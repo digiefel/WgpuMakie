@@ -183,6 +183,39 @@ function _serialize_plain_insets(screen::Screen)
     return out
 end
 
+# Each column of the plot's data with its kind and its first few distinct values, for the
+# editor's column picker. Reads at most 200 rows of each column.
+function _editor_columns(ep, names::Vector{String})
+    G = parentmodule(typeof(ep))
+    src = ep.data[] !== nothing ? ep.data[] : ep.initial_data
+    out = Any[]
+    src === nothing && return out
+    cols = try
+        G.Tables.columns(src isa G.Columns ? src.columns : src)
+    catch
+        return out
+    end
+    for name in names
+        col = try
+            G.Tables.getcolumn(cols, Symbol(name))
+        catch
+            continue
+        end
+        T = nonmissingtype(eltype(col))
+        kind = T <: Number ? "number" :
+            T <: Union{AbstractString, Symbol, AbstractChar} ? "text" :
+            nameof(parentmodule(T)) === :Dates ? "time" : "other"
+        samples = String[]
+        for v in Iterators.take(col, 200)
+            s = first(string(v isa AbstractFloat ? round(v; sigdigits = 3) : v), 24)
+            s in samples || push!(samples, s)
+            length(samples) == 3 && break
+        end
+        push!(out, Dict{String, Any}("name" => name, "kind" => kind, "samples" => samples))
+    end
+    return out
+end
+
 function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = screen.last_editor_error)
     ep = _find_grafico_editable(screen)
     if ep !== nothing
@@ -283,6 +316,7 @@ function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = 
             "revision" => UInt64(ep.revision),
             "has_grafico" => true,
             "available_columns" => cols,
+            "columns" => _editor_columns(ep, cols),
             "header_data_expr" => doc.header_data_expr,
             "header_mapping" => Any[_serialize_mapping_entry(m) for m in doc.header_mapping],
             "layers" => layers,

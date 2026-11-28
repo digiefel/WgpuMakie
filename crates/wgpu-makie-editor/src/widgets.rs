@@ -13,6 +13,10 @@ pub const CLEAR_SLOT_WIDTH: f32 = 26.0;
 pub const COMPACT_LABEL_WIDTH: f32 = 48.0;
 
 pub const MUTED_LABEL: egui::Color32 = egui::Color32::from_rgb(168, 178, 192);
+/// Text of values and names: near-white, since egui's default gray is too faint on the cards.
+pub const VALUE_TEXT: egui::Color32 = egui::Color32::from_rgb(222, 226, 232);
+/// Background of text fields: a dark gray close to the dropdowns.
+pub const FIELD_FILL: egui::Color32 = egui::Color32::from_rgb(22, 25, 30);
 pub const CARD_FILL: egui::Color32 = egui::Color32::from_rgb(31, 35, 42);
 pub const CARD_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 60, 72);
 
@@ -617,6 +621,201 @@ pub fn text_or_expr_row(
             let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
             out = o;
             resp
+        });
+    });
+    out
+}
+
+/// One choice in a [`fuzzy_pick`] list: its text, and a dim note to its right.
+pub struct PickItem<'a> {
+    pub label: &'a str,
+    pub note: &'a str,
+}
+
+/// The places (char indices) in `label` of the letters of `query`, found in the same order and
+/// ignoring case, or `None` when `label` lacks one of them. Spaces in `query` are ignored. This
+/// matches `_fuzzy_match` in the browser's `ListPicker`, so filtering feels the same in both.
+pub fn fuzzy_match(query: &str, label: &str) -> Option<Vec<usize>> {
+    let mut found = Vec::new();
+    let mut rest = label.chars().enumerate();
+    for q in query.chars().filter(|c| !c.is_whitespace()) {
+        let q: String = q.to_lowercase().collect();
+        loop {
+            let (i, c) = rest.next()?;
+            if c.to_lowercase().collect::<String>() == q {
+                found.push(i);
+                break;
+            }
+        }
+    }
+    Some(found)
+}
+
+#[derive(Clone, Default)]
+struct PickState {
+    query: String,
+    cursor: usize,
+}
+
+/// Draw a button that shows `current`. A click on it opens a search field over a scrolling list
+/// of `items`: typing filters the list with [`fuzzy_match`], the arrow keys move, and Enter or a
+/// click picks. Returns the index in `items` of the picked item.
+pub fn fuzzy_pick(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    current: &str,
+    items: &[PickItem],
+    width: f32,
+) -> (Option<usize>, egui::Response) {
+    let height = ui.spacing().interact_size.y;
+    let (rect, button) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let popup_id = ui.make_persistent_id(id_salt).with("pick");
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    // Painted like egui's ComboBox, so both kinds of dropdown look the same.
+    let wv = if open { ui.visuals().widgets.open } else { *ui.style().interact(&button) };
+    ui.painter().rect(rect, wv.corner_radius, wv.weak_bg_fill, wv.bg_stroke, egui::StrokeKind::Inside);
+    let text_rect = rect.shrink2(egui::vec2(6.0, 0.0));
+    ui.painter().with_clip_rect(text_rect.with_max_x(rect.right() - 18.0)).text(
+        text_rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        current,
+        egui::TextStyle::Body.resolve(ui.style()),
+        wv.text_color(),
+    );
+    let c = egui::pos2(rect.right() - 10.0, rect.center().y);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![c + egui::vec2(-4.5, -2.5), c + egui::vec2(4.5, -2.5), c + egui::vec2(0.0, 3.0)],
+        wv.fg_stroke.color,
+        egui::Stroke::NONE,
+    ));
+    let button = button.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    let mut picked = None;
+    egui::Popup::from_toggle_button_response(&button)
+        .id(popup_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(width.max(200.0))
+        .show(|ui| {
+            ui.visuals_mut().extreme_bg_color = FIELD_FILL;
+            let mut state: PickState = ui.data(|d| d.get_temp(popup_id)).unwrap_or_default();
+            let mut shown: Vec<(usize, Vec<usize>)> = items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, it)| fuzzy_match(&state.query, it.label).map(|m| (i, m)))
+                .collect();
+            // Tighter matches first: the letters closest together, then the earliest.
+            shown.sort_by_key(|(_, m)| match (m.first(), m.last()) {
+                (Some(&a), Some(&b)) => (b - a, a),
+                _ => (0, 0),
+            });
+            // Take the arrow keys and Enter before the search field sees them.
+            let (down, up, enter) = ui.input_mut(|i| {
+                (
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                )
+            });
+            if down {
+                state.cursor += 1;
+            }
+            if up {
+                state.cursor = state.cursor.saturating_sub(1);
+            }
+            state.cursor = state.cursor.min(shown.len().saturating_sub(1));
+
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut state.query)
+                        .hint_text("Type to filter")
+                        .desired_width(ui.available_width() - 56.0),
+                );
+                field.request_focus();
+                if field.changed() {
+                    state.cursor = 0;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{} of {}", shown.len(), items.len()))
+                            .color(MUTED_LABEL)
+                            .small(),
+                    );
+                });
+            });
+            if enter {
+                picked = shown.get(state.cursor).map(|(i, _)| *i);
+            }
+
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let text_col = VALUE_TEXT;
+            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                for (row, (i, letters)) in shown.iter().enumerate() {
+                    let mut job = egui::text::LayoutJob::default();
+                    for (ci, ch) in items[*i].label.chars().enumerate() {
+                        let color = if letters.contains(&ci) { ACCENT_TEAL } else { text_col };
+                        job.append(&ch.to_string(), 0.0, egui::TextFormat::simple(font.clone(), color));
+                    }
+                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                    let (r, resp) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), galley.size().y + 8.0),
+                        egui::Sense::click(),
+                    );
+                    if row == state.cursor || resp.hovered() {
+                        ui.painter().rect_filled(r, 3.0, egui::Color32::from_rgb(45, 74, 71));
+                    }
+                    // The note stays right of the label, cut off where it would reach it.
+                    let note_clip = r.shrink(2.0).with_min_x(r.left() + galley.size().x + 20.0);
+                    ui.painter().galley(r.left_center() - egui::vec2(-6.0, galley.size().y / 2.0), galley, text_col);
+                    ui.painter().with_clip_rect(note_clip).text(
+                        r.right_center() - egui::vec2(6.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        items[*i].note,
+                        egui::TextStyle::Small.resolve(ui.style()),
+                        MUTED_LABEL,
+                    );
+                    if row == state.cursor && (down || up) {
+                        resp.scroll_to_me(None);
+                    }
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        picked = Some(*i);
+                    }
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(popup_id, state));
+        });
+    if picked.is_some() {
+        egui::Popup::close_id(ui.ctx(), popup_id);
+        ui.data_mut(|d| d.remove::<PickState>(popup_id));
+    }
+    (picked, button)
+}
+
+/// Property row for a data column, picked with [`fuzzy_pick`], or Julia code when `ƒ` is on.
+/// `columns` holds one item per column, labeled `:name`.
+pub fn column_or_expr_row(
+    ui: &mut egui::Ui,
+    model: &mut EditorModel,
+    key: &str,
+    label: &str,
+    current_expr: &str,
+    columns: &[PickItem],
+) -> Option<String> {
+    let trimmed = current_expr.trim();
+    if !columns.iter().any(|c| c.label == trimmed) {
+        model.expr_mode.insert(key.to_string());
+    }
+    let mut out = None;
+    prop_row(ui, label, LABEL_COL_WIDTH, |ui| {
+        with_expr_toggle(ui, model, key, |ui, model, w| {
+            if model.expr_mode.contains(key) {
+                let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
+                out = o;
+                resp
+            } else {
+                let (pick, resp) = fuzzy_pick(ui, key, trimmed, columns, w);
+                out = pick.map(|i| columns[i].label.to_string()).filter(|c| c != trimmed);
+                resp
+            }
         });
     });
     out

@@ -3,7 +3,8 @@
 use crate::icons::{draw_icon, icon_button, icon_button_colored, tab_icon_button, IconKind};
 use crate::model::{EditorAction, EditorModel, EditorTab};
 use crate::widgets::{
-    add_slot_button, bool_or_expr_row, clear_slot_button, color_or_expr_row, colormap_or_expr_row, combo_or_expr_row,
+    add_slot_button, bool_or_expr_row, clear_slot_button, color_or_expr_row, colormap_or_expr_row, column_or_expr_row,
+    combo_or_expr_row, fuzzy_pick, PickItem, FIELD_FILL, VALUE_TEXT,
     format_rgba_expr, parse_makie_color_expr, prop_row, section_card, segmented_choice,
     slider_or_expr_row, text_or_expr_row, ACCENT_AMBER, ACCENT_INDIGO,
     ACCENT_STEEL, ACCENT_TEAL, ACCENT_VIOLET, CARD_STROKE, CLEAR_SLOT_WIDTH, LABEL_COL_WIDTH,
@@ -324,14 +325,11 @@ pub fn draw_editor_panel(
     let mut actions = Vec::new();
     ui.spacing_mut().item_spacing = egui::vec2(4.0, 5.0);
     ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
-    // egui's default dark text (gray 140) is too faint on the dark cards; values and names are
-    // near-white, and property labels keep MUTED_LABEL.
-    let text = egui::Color32::from_rgb(222, 226, 232);
+    // Values and names in VALUE_TEXT, and text fields in FIELD_FILL; labels keep MUTED_LABEL.
     let widgets = &mut ui.visuals_mut().widgets;
-    widgets.noninteractive.fg_stroke.color = text;
-    widgets.inactive.fg_stroke.color = text;
-    // Text fields in a dark gray close to the dropdowns, instead of egui's pure black.
-    ui.visuals_mut().extreme_bg_color = egui::Color32::from_rgb(22, 25, 30);
+    widgets.noninteractive.fg_stroke.color = VALUE_TEXT;
+    widgets.inactive.fg_stroke.color = VALUE_TEXT;
+    ui.visuals_mut().extreme_bg_color = FIELD_FILL;
 
     if let Some(err) = model.doc.as_ref().and_then(|d| d.error.clone()) {
         if model.dismissed_error.as_deref() != Some(err.as_str()) {
@@ -730,25 +728,23 @@ fn draw_mapping_rows(
     entries: &[wgpu_makie_proto::EditorMappingEntry],
     actions: &mut Vec<EditorAction>,
 ) {
+    // The column picker lists each column as `:name`, with a few of its values beside it.
+    let labels: Vec<String> = doc.available_columns.iter().map(|c| format!(":{c}")).collect();
+    let notes: Vec<String> = doc
+        .available_columns
+        .iter()
+        .map(|c| {
+            doc.columns.iter().find(|col| &col.name == c).map(|col| col.samples.join(", ")).unwrap_or_default()
+        })
+        .collect();
+    let columns: Vec<PickItem> =
+        labels.iter().zip(&notes).map(|(label, note)| PickItem { label, note }).collect();
     for entry in entries {
         let row_key = format!("map_{layer_id:?}_{}", entry.role);
         let mut next_val: Option<String> = None;
         let cleared = with_clear_button(ui, true, |ui| {
-            if !doc.available_columns.is_empty() && !model.expr_mode.contains(&row_key) {
-                let choices: Vec<String> = doc
-                    .available_columns
-                    .iter()
-                    .map(|c| format!(":{c}"))
-                    .collect();
-                let choice_refs: Vec<&str> = choices.iter().map(|s| s.as_str()).collect();
-                next_val = combo_or_expr_row(
-                    ui,
-                    model,
-                    &row_key,
-                    &entry.role,
-                    &entry.value_expr,
-                    &choice_refs,
-                );
+            if !columns.is_empty() && !model.expr_mode.contains(&row_key) {
+                next_val = column_or_expr_row(ui, model, &row_key, &entry.role, &entry.value_expr, &columns);
             } else {
                 next_val = text_or_expr_row(
                     ui,
@@ -822,19 +818,14 @@ fn draw_mapping_rows(
                 }
             });
         let val_w = (ui.available_width() - CLEAR_SLOT_WIDTH).max(36.0);
-        if !doc.available_columns.is_empty() {
+        if !columns.is_empty() {
             if model.add_mapping_col.trim().is_empty() {
-                model.add_mapping_col = format!(":{}", doc.available_columns[0]);
+                model.add_mapping_col = columns[0].label.to_string();
             }
-            egui::ComboBox::from_id_salt(format!("add_map_col_{layer_id:?}"))
-                .selected_text(model.add_mapping_col.trim())
-                .width(val_w)
-                .show_ui(ui, |ui| {
-                    for col in &doc.available_columns {
-                        let sym = format!(":{col}");
-                        ui.selectable_value(&mut model.add_mapping_col, sym.clone(), sym);
-                    }
-                });
+            let current = model.add_mapping_col.trim().to_string();
+            if let (Some(i), _) = fuzzy_pick(ui, &format!("add_map_col_{layer_id:?}"), &current, &columns, val_w) {
+                model.add_mapping_col = columns[i].label.to_string();
+            }
         } else {
             ui.add(
                 egui::TextEdit::singleline(&mut model.add_mapping_col)

@@ -628,6 +628,16 @@ pub struct EditorEntryValue {
     pub is_literal: bool,
 }
 
+/// One column of the plot's data, as the editor's column picker lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditorColumn {
+    pub name: String,
+    /// What the column holds: "number", "text", "time" or "other".
+    pub kind: String,
+    /// The first few distinct values, as text.
+    pub samples: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditorMappingEntry {
     pub role: String,
@@ -786,6 +796,8 @@ pub struct EditorDocumentSnapshot {
     pub revision: u64,
     pub has_grafico: bool,
     pub available_columns: Vec<String>,
+    #[serde(default)]
+    pub columns: Vec<EditorColumn>,
     pub header_data_expr: Option<String>,
     pub header_mapping: Vec<EditorMappingEntry>,
     pub layers: Vec<EditorLayerSpec>,
@@ -1249,6 +1261,7 @@ mod tests {
                 revision: 2,
                 has_grafico: true,
                 available_columns: vec!["x".into(), "y".into()],
+            columns: Vec::new(),
                 header_data_expr: Some("rows".into()),
                 header_mapping: vec![EditorMappingEntry {
                     role: "x".into(),

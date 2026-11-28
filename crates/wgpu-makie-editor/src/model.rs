@@ -543,6 +543,7 @@ mod tests {
             revision: 1,
             has_grafico: true,
             available_columns: vec!["x".into(), "y".into()],
+            columns: Vec::new(),
             header_data_expr: Some("rows".into()),
             header_mapping: vec![],
             layers: vec![EditorLayerSpec {
