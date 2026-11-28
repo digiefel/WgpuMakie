@@ -1236,6 +1236,80 @@ end
         @test length(scr_m.id_to_scene) <= n_scenes_0 + 5
         @test length(scr_m.id_to_scene) <= n_scenes_after_cat
         @test length(scr_m.id_to_plot) <= n_plots_after_cat
+
+        # Cross-kind color mapping switch preserves scales(color=(; categories=...)) without error
+        for col in ("signal", "series")
+            WgpuMakie._handle_viewer_event!(scr_m, Dict(
+                "op" => "editor_command",
+                "command" => Dict(
+                    "cmd" => "set_mapping",
+                    "layer_id" => nothing,
+                    "role" => "color",
+                    "value_expr" => ":$col",
+                    "label" => nothing,
+                    "transform_expr" => nothing,
+                ),
+            ))
+            @test isnothing(scr_m.last_editor_error)
+        end
+
+        # Live :latexfonts font switch + reset
+        _collect_selected_fonts(sc) = begin
+            out = String[]
+            visit(pl) = begin
+                haskey(pl.attributes, :selected_font) && push!(out, string(pl.attributes[:selected_font][]))
+                for ch in pl.plots
+                    visit(ch)
+                end
+            end
+            for pl in sc.plots
+                visit(pl)
+            end
+            for ch in sc.children
+                append!(out, _collect_selected_fonts(ch))
+            end
+            return out
+        end
+        WgpuMakie._handle_viewer_event!(scr_m, Dict(
+            "op" => "editor_command",
+            "command" => Dict("cmd" => "set_theme", "base" => "latexfonts", "key" => nothing, "expr" => nothing),
+        ))
+        @test isnothing(scr_m.last_editor_error)
+        ltx_fonts = _collect_selected_fonts(fig_m.scene)
+        @test !isempty(ltx_fonts) && all(f -> occursin("NewComputerModern", f), ltx_fonts)
+        WgpuMakie._handle_viewer_event!(scr_m, Dict(
+            "op" => "editor_command",
+            "command" => Dict("cmd" => "set_theme", "base" => nothing, "key" => nothing, "expr" => nothing),
+        ))
+        reset_fonts = _collect_selected_fonts(fig_m.scene)
+        @test !isempty(reset_fonts) && all(f -> occursin("TeX Gyre Heros", f), reset_fonts)
+
+        # move_block legend :inside -> :right clears :halign/:valign and matches Dock Right candidate bbox
+        leg_m = only(filter(b -> b isa Makie.Legend, fig_m.content))
+        leg_bid = UInt64(objectid(leg_m))
+        meta_pre = WgpuMakie._extract_layout_meta(scr_m, fig_m)
+        right_cand = first(c for c in first(s["candidates"] for s in meta_pre["drag_specs"] if s["block_id"] == leg_bid) if c["id"] == "right")
+        WgpuMakie._handle_viewer_event!(scr_m, Dict(
+            "op" => "editor_command",
+            "command" => Dict("cmd" => "move_block", "block_id" => leg_bid, "kind" => "legend", "dock_position" => "inside", "halign" => 1.0, "valign" => 1.0),
+        ))
+        @test haskey(ep_m.doc.legend, :halign)
+        leg_bid2 = UInt64(objectid(only(filter(b -> b isa Makie.Legend, fig_m.content))))
+        WgpuMakie._handle_viewer_event!(scr_m, Dict(
+            "op" => "editor_command",
+            "command" => Dict("cmd" => "move_block", "block_id" => leg_bid2, "kind" => "legend", "dock_position" => "right", "halign" => 0.5, "valign" => 0.5),
+        ))
+        @test !haskey(ep_m.doc.legend, :halign)
+        @test !haskey(ep_m.doc.legend, :valign)
+        real_right_bb = WgpuMakie._block_bbox_px(only(filter(b -> b isa Makie.Legend, fig_m.content)))
+        @test all(i -> abs(right_cand["target_bbox_px"][i] - real_right_bb[i]) < 6.0f0, 1:4)
+
+        # Fast resize skips speculative drag specs immediately and keeps valid figure size
+        WgpuMakie._apply_resize!(scr_m, 760, 520, 1.0)
+        @test size(fig_m.scene) == (760, 520)
+        fast_meta = WgpuMakie._extract_layout_meta(scr_m, fig_m; include_drag_specs = false)
+        @test isempty(fast_meta["drag_specs"])
+
         close(scr_m)
     end
 end

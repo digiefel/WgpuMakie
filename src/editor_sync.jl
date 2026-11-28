@@ -902,11 +902,12 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
         va = Float32(cmd["valign"])
         if ep_check !== nothing && bkind == "legend"
             G = parentmodule(typeof(ep_check))
-            G.set_legend_expr!(ep_check, :position, ":$dock")
-            if dock == "inside"
-                G.set_legend_expr!(ep_check, :halign, string(round(ha; digits = 3)))
-                G.set_legend_expr!(ep_check, :valign, string(round(va; digits = 3)))
-            end
+            G.set_legend_position!(
+                ep_check,
+                Symbol(dock);
+                halign = dock == "inside" ? ha : nothing,
+                valign = dock == "inside" ? va : nothing,
+            )
         elseif ep_check !== nothing && bkind == "colorbar"
             G = parentmodule(typeof(ep_check))
             G.set_colorbar_expr!(ep_check, :position, ":$dock")
@@ -1228,7 +1229,7 @@ function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
         _handle_grafico_editor_cmd!(screen, ep, kind, cmd)
         structure_changed = ep.compiled[] !== prev_compiled
         need_axes = structure_changed || !(kind in ("set_visual", "set_annotation_visible", "move_annotation"))
-        need_layout = need_axes && (structure_changed || kind != "set_theme")
+        need_layout = need_axes && (structure_changed || kind != "set_theme" || get(cmd, "key", nothing) === nothing)
         screen.defer_flush[] = prev_defer
         flush_updates!(screen; include_axes = need_axes, include_layout = need_layout)
         sync_editor_state!(screen)

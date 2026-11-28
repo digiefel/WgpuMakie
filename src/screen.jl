@@ -68,6 +68,7 @@ mutable struct Screen <: Makie.MakieScreen
     pending_events::Vector{Dict{String, Any}}
     event_wake::Channel{Nothing}
     event_worker::Union{Nothing, Task}
+    resize_drag_spec_timer::Ref{Union{Nothing, Timer}}
     syncing_from_viewer::Ref{Bool}
     syncing_editor::Ref{Bool}
     selection::Observable{Any}
@@ -125,6 +126,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Dict{String, Any}[],
         Channel{Nothing}(1),
         nothing,
+        Ref{Union{Nothing, Timer}}(nothing),
         Ref(false),
         Ref(false),
         Observable{Any}(nothing),
@@ -335,6 +337,14 @@ function Base.delete!(screen::Screen, scene::Scene)
 end
 
 function _clear_observers!(screen::Screen)
+    t = screen.resize_drag_spec_timer[]
+    screen.resize_drag_spec_timer[] = nothing
+    if !isnothing(t)
+        try
+            close(t)
+        catch
+        end
+    end
     for (_, list) in screen.scene_observers
         for o in list
             try

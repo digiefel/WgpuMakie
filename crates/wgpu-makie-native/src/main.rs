@@ -209,6 +209,8 @@ struct ViewerApp {
     interaction_seq: u64,
     window_shown: bool,
     last_resize_send: Instant,
+    resize_in_flight: bool,
+    pending_resize_deadline: Option<Instant>,
 }
 
 impl ViewerApp {
@@ -243,6 +245,8 @@ impl ViewerApp {
             interaction_seq: 0,
             window_shown: false,
             last_resize_send: Instant::now(),
+            resize_in_flight: false,
+            pending_resize_deadline: None,
         }
     }
 
@@ -422,9 +426,9 @@ impl ViewerApp {
             if self.graph.editor_visible {
                 egui::Panel::right("wgpu_makie_editor")
                     .resizable(true)
-                    .default_size(235.0)
-                    .min_size(195.0)
-                    .max_size(380.0)
+                    .default_size(268.0)
+                    .min_size(225.0)
+                    .max_size(420.0)
                     .show(ui, |ui| {
                         editor_actions.extend(draw_editor_panel(ui, &mut self.editor, &mut self.graph));
                     });
@@ -501,18 +505,27 @@ impl ViewerApp {
         self.plot_rect_pts = central_rect;
         let win_h_pts = (h as f32) / pixels_per_point;
         let ox = (central_rect.min.x * pixels_per_point).round().max(0.0);
+        let oy_top = (central_rect.min.y * pixels_per_point).round().max(0.0);
         let oy_bottom = ((win_h_pts - central_rect.max.y) * pixels_per_point)
             .round()
             .max(0.0);
+        let clip_w_px = (central_rect.width() * pixels_per_point).round().max(0.0);
+        let clip_h_px = (central_rect.height() * pixels_per_point).round().max(0.0);
         ws.renderer.set_plot_offset_px([ox, oy_bottom]);
+        ws.renderer
+            .set_plot_clip_rect_px(Some([ox, oy_top, clip_w_px, clip_h_px]));
 
         let cw = central_rect.width().round().max(64.0) as u32;
         let ch = central_rect.height().round().max(64.0) as u32;
         let mut pending_resize = None;
         if self.window_shown && self.last_sent_plot_size != [cw, ch] {
-            if self.last_resize_send.elapsed().as_millis() >= 25 {
+            let elapsed_ms = self.last_resize_send.elapsed().as_millis();
+            let ready = (!self.resize_in_flight && elapsed_ms >= 33) || elapsed_ms >= 180;
+            if ready {
                 self.last_sent_plot_size = [cw, ch];
                 self.last_resize_send = Instant::now();
+                self.resize_in_flight = true;
+                self.pending_resize_deadline = None;
                 self.graph.size = [cw, ch];
                 pending_resize = Some(ClientMessage::ResizeEvent {
                     width: cw,
@@ -520,8 +533,12 @@ impl ViewerApp {
                     px_per_unit: scale,
                 });
             } else {
-                needs_redraw = true;
+                let wait_ms = if self.resize_in_flight { 180 } else { 35 };
+                self.pending_resize_deadline =
+                    Some(self.last_resize_send + std::time::Duration::from_millis(wait_ms));
             }
+        } else {
+            self.pending_resize_deadline = None;
         }
 
         if full_output
@@ -599,6 +616,8 @@ impl ViewerApp {
                     if !self.graph.editor_visible {
                         self.close_editor_interactions();
                     }
+                    self.resize_in_flight = false;
+                    self.pending_resize_deadline = None;
                     self.last_resize_send = Instant::now() - std::time::Duration::from_millis(100);
                     needs_redraw = true;
                     self.send(ClientMessage::EditorVisibilityChanged {
@@ -804,7 +823,25 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                     self.last_sent_plot_size = [size[0].max(64), size[1].max(64)];
                 }
                 if matches!(&msg, ServerMessage::SetEditorVisible { .. }) {
+                    self.resize_in_flight = false;
+                    self.pending_resize_deadline = None;
                     self.last_resize_send = Instant::now() - std::time::Duration::from_millis(100);
+                }
+                if matches!(
+                    &msg,
+                    ServerMessage::Batch { .. }
+                        | ServerMessage::UpsertScene { .. }
+                        | ServerMessage::UpsertLayoutMeta { .. }
+                ) {
+                    self.resize_in_flight = false;
+                    if self.last_sent_plot_size != [
+                        self.plot_rect_pts.width().round().max(64.0) as u32,
+                        self.plot_rect_pts.height().round().max(64.0) as u32,
+                    ] {
+                        self.pending_resize_deadline = Some(Instant::now());
+                    } else {
+                        self.pending_resize_deadline = None;
+                    }
                 }
                 let is_sync_editor = matches!(&msg, ServerMessage::SyncEditorState { .. });
                 let is_editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
@@ -1375,6 +1412,21 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 ws.window.request_redraw();
             }
         }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(deadline) = self.pending_resize_deadline {
+            if Instant::now() >= deadline {
+                self.pending_resize_deadline = None;
+                if let Some(ws) = &self.win {
+                    ws.window.request_redraw();
+                }
+            } else {
+                event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(deadline));
+                return;
+            }
+        }
+        event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
     }
 }
 

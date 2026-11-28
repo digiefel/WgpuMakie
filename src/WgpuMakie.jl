@@ -75,7 +75,7 @@ export Screen, ScreenConfig
         fig = Makie.Figure(size = (400, 300))
         ax = Makie.Axis(fig[1, 1]; title = "Precompile", xlabel = "x", ylabel = "y")
         Makie.lines!(ax, xs, ys; color = :steelblue, linewidth = 2, label = "line")
-        Makie.scatter!(ax, xs, ys; color = :crimson, markersize = 8)
+        sc_plot = Makie.scatter!(ax, xs, ys; color = :crimson, markersize = 8)
         Makie.Legend(fig[1, 2], ax)
         Makie.update_state_before_display!(fig)
 
@@ -99,12 +99,55 @@ export Screen, ScreenConfig
             "buttons" => 0x00,
             "modifiers" => 0x00,
         ))
+        _apply_resize!(scr, 440, 320, 1.0)
+        resize_msgs = _collect_flush_msgs!(
+            scr;
+            include_layout = true,
+            include_drag_specs = false,
+            update_layout = false,
+            reconcile_tree = false,
+        )
+        MsgPack.pack(Dict{String, Any}("op" => "batch", "messages" => resize_msgs))
         _handle_editor_command!(scr, Dict{String, Any}(
             "cmd" => "set_axis_attr",
             "axis_id" => UInt64(objectid(ax)),
             "key" => "title",
             "expr" => "\"Updated\"",
         ))
+        _handle_editor_command!(scr, Dict{String, Any}(
+            "cmd" => "set_axis_attr",
+            "axis_id" => UInt64(objectid(ax)),
+            "key" => "xscale",
+            "expr" => "log10",
+        ))
+        _handle_editor_command!(scr, Dict{String, Any}(
+            "cmd" => "set_axis_attr",
+            "axis_id" => UInt64(objectid(ax)),
+            "key" => "xscale",
+            "expr" => "identity",
+        ))
+        _handle_editor_command!(scr, Dict{String, Any}(
+            "cmd" => "set_axis_attr",
+            "axis_id" => UInt64(objectid(ax)),
+            "key" => "xgridvisible",
+            "expr" => "false",
+        ))
+        if !isempty(scr.id_to_plot)
+            first_pid = first(keys(scr.id_to_plot))
+            _handle_editor_command!(scr, Dict{String, Any}(
+                "cmd" => "set_plot_attr",
+                "plot_id" => first_pid,
+                "key" => "alpha",
+                "expr" => "0.7",
+            ))
+            _handle_editor_command!(scr, Dict{String, Any}(
+                "cmd" => "set_plot_attr",
+                "plot_id" => UInt64(objectid(sc_plot)),
+                "key" => "markersize",
+                "expr" => "10",
+            ))
+        end
+        _collect_flush_msgs!(scr; include_axes = true, include_layout = false)
         _clear_observers!(scr)
         scr.open = false
     end

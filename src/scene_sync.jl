@@ -776,7 +776,7 @@ function _dock_position_for_block(blk, rspan, cspan, nrows::Int, ncols::Int)::St
     return "right"
 end
 
-function _extract_layout_meta(screen, figure::Makie.Figure)
+function _extract_layout_meta(screen, figure::Makie.Figure; include_drag_specs::Bool = true)
     active_gl = _active_gridlayout(figure)
     nrows, ncols = size(active_gl)
     spans = IdDict{Any, Tuple{UnitRange{Int}, UnitRange{Int}}}()
@@ -921,15 +921,20 @@ function _extract_layout_meta(screen, figure::Makie.Figure)
         "figure_size" => Float32[fig_w, fig_h],
         "blocks" => blocks_meta,
         "splits" => splits,
-        "drag_specs" => _build_block_drag_specs(figure, active_gl, primary_ax),
+        "drag_specs" => include_drag_specs ? _build_block_drag_specs(figure, active_gl, primary_ax) : Dict{String, Any}[],
     )
 end
 
-function _collect_layout_meta_msg!(screen, figure::Union{Nothing, Makie.Figure}, msgs::Vector{Dict{String, Any}})
+function _collect_layout_meta_msg!(
+    screen,
+    figure::Union{Nothing, Makie.Figure},
+    msgs::Vector{Dict{String, Any}};
+    include_drag_specs::Bool = true,
+)
     isnothing(figure) && return nothing
     push!(msgs, Dict{String, Any}(
         "op" => "upsert_layout_meta",
-        "layout" => _extract_layout_meta(screen, figure),
+        "layout" => _extract_layout_meta(screen, figure; include_drag_specs = include_drag_specs),
     ))
     return nothing
 end
@@ -1064,6 +1069,9 @@ function _collect_flush_msgs!(
     ack_seq::UInt64 = UInt64(0),
     include_layout::Bool = false,
     include_axes::Bool = false,
+    include_drag_specs::Bool = true,
+    update_layout::Bool = true,
+    reconcile_tree::Bool = (include_axes || include_layout),
 )::Vector{Dict{String, Any}}
     isnothing(screen.scene) && return Dict{String, Any}[]
     @lock screen.flush_lock begin
@@ -1079,7 +1087,7 @@ function _collect_flush_msgs!(
                 push!(msgs, Dict{String, Any}("op" => "ack_interaction", "seq" => ack_seq))
             end
 
-            if screen.tree_dirty[] || include_axes || include_layout
+            if screen.tree_dirty[] || reconcile_tree
                 screen.tree_dirty[] = false
                 _reconcile_live_tree!(screen, msgs, emitted_plots, emitted_scenes)
             end
@@ -1090,7 +1098,7 @@ function _collect_flush_msgs!(
                 if plot isa Makie.ComputePlots
                     sc = Makie.parent_scene(plot)
                     sc === nothing && continue
-                    for key in (:positions_transformed_f32c, :per_char_positions_transformed_f32c, :scaled_color, :text_color, :uniform_linewidth, :quad_scale, :visible)
+                    for key in (:positions_transformed_f32c, :per_char_positions_transformed_f32c, :scaled_color, :text_color, :font_per_char, :uniform_linewidth, :quad_scale, :visible)
                         if haskey(plot.attributes, key)
                             try
                                 plot.attributes[key][]
@@ -1139,11 +1147,13 @@ function _collect_flush_msgs!(
             end
 
             if include_layout && !isnothing(screen.figure)
-                try
-                    Makie.GridLayoutBase.update!(screen.figure.layout)
-                catch
+                if update_layout
+                    try
+                        Makie.GridLayoutBase.update!(screen.figure.layout)
+                    catch
+                    end
                 end
-                _collect_layout_meta_msg!(screen, screen.figure, msgs)
+                _collect_layout_meta_msg!(screen, screen.figure, msgs; include_drag_specs = include_drag_specs)
             end
 
             if !isempty(dirty_pl)
@@ -1168,13 +1178,29 @@ function _collect_flush_msgs!(
 end
 
 """
-    flush_updates!(screen; ack_seq = 0, include_layout = false, include_axes = false)
+    flush_updates!(screen; ack_seq = 0, include_layout = false, include_axes = false, include_drag_specs = true, update_layout = true, reconcile_tree = (include_axes || include_layout))
 
 Push any pending scene, axis, or plot updates to the Rust viewer in one atomic batch.
 """
-function flush_updates!(screen; ack_seq::UInt64 = UInt64(0), include_layout::Bool = false, include_axes::Bool = false)
+function flush_updates!(
+    screen;
+    ack_seq::UInt64 = UInt64(0),
+    include_layout::Bool = false,
+    include_axes::Bool = false,
+    include_drag_specs::Bool = true,
+    update_layout::Bool = true,
+    reconcile_tree::Bool = (include_axes || include_layout),
+)
     (isnothing(screen.viewer) || !screen.open || isnothing(screen.scene)) && return nothing
-    msgs = _collect_flush_msgs!(screen; ack_seq, include_layout, include_axes)
+    msgs = _collect_flush_msgs!(
+        screen;
+        ack_seq,
+        include_layout,
+        include_axes,
+        include_drag_specs,
+        update_layout,
+        reconcile_tree,
+    )
     if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
         send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
     end

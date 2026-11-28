@@ -3,6 +3,14 @@
 function _apply_resize!(screen, w::Int, h::Int, ppu::Float64)
     scene = screen.scene
     isnothing(scene) && return nothing
+    old_t = screen.resize_drag_spec_timer[]
+    screen.resize_drag_spec_timer[] = nothing
+    if !isnothing(old_t)
+        try
+            close(old_t)
+        catch
+        end
+    end
     evs = Makie.events(scene)
     prev_defer = screen.defer_flush[]
     screen.defer_flush[] = true
@@ -16,7 +24,24 @@ function _apply_resize!(screen, w::Int, h::Int, ppu::Float64)
     finally
         screen.defer_flush[] = prev_defer
     end
-    flush_updates!(screen; include_layout = true)
+    # Send viewport and block positions immediately without recomputing speculative drag specs.
+    flush_updates!(
+        screen;
+        include_layout = true,
+        include_drag_specs = false,
+        update_layout = false,
+        reconcile_tree = false,
+    )
+    if !isnothing(screen.viewer) && screen.open && !isnothing(screen.figure)
+        screen.resize_drag_spec_timer[] = Timer(0.18) do _
+            try
+                if screen.open && !isnothing(screen.viewer) && screen.viewer.open[] && !isnothing(screen.figure)
+                    @lock screen.flush_lock _sync_layout_meta!(screen, screen.figure)
+                end
+            catch
+            end
+        end
+    end
     return nothing
 end
 
@@ -166,6 +191,8 @@ function _editor_command_coalesce_key(cmd::AbstractDict)
         return ("resize_layout_split", get(cmd, "is_vertical", nothing), get(cmd, "index", nothing))
     elseif kind == "timeline_seek"
         return ("timeline_seek",)
+    elseif kind == "set_inspector"
+        return ("set_inspector",)
     end
     return nothing
 end

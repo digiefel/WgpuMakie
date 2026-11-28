@@ -53,6 +53,7 @@ pub struct WgpuRenderer {
     atlas_tex: (wgpu::Texture, wgpu::TextureView),
     atlas_size: u32,
     plot_offset_px: [f32; 2],
+    plot_clip_rect_px: Option<[f32; 4]>,
     msaa_color_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
     depth_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
     pick_color_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
@@ -117,6 +118,7 @@ impl WgpuRenderer {
             atlas_tex,
             atlas_size,
             plot_offset_px: [0.0, 0.0],
+            plot_clip_rect_px: None,
             msaa_color_tex: None,
             depth_tex: None,
             pick_color_tex: None,
@@ -134,6 +136,71 @@ impl WgpuRenderer {
     /// Set the physical bottom-left pixel offset `[x, y_bottom]` of the plot region inside the surface.
     pub fn set_plot_offset_px(&mut self, offset_px: [f32; 2]) {
         self.plot_offset_px = offset_px;
+    }
+
+    /// Set an optional physical top-left clip rectangle `[x, y_top, w, h]` for the central plot pane.
+    pub fn set_plot_clip_rect_px(&mut self, clip_rect_px: Option<[f32; 4]>) {
+        self.plot_clip_rect_px = clip_rect_px;
+    }
+
+    fn scene_viewport_and_scissor(
+        &self,
+        graph: &SceneGraph,
+        scene: &wgpu_makie_proto::SceneState,
+        fb_width: u32,
+        fb_height: u32,
+    ) -> Option<([f32; 4], [u32; 4])> {
+        let ppu = graph.px_per_unit.max(0.5);
+        let vw = (scene.viewport[2] * ppu).round().max(1.0);
+        let vh = (scene.viewport[3] * ppu).round().max(1.0);
+        let fb_w = fb_width.max(1) as f32;
+        let fb_h = fb_height.max(1) as f32;
+
+        let (vx, vy_top, clip) = if let Some([cx, cy_top, cw, ch]) = self.plot_clip_rect_px {
+            let root_h_px = graph
+                .scenes
+                .values()
+                .find(|s| s.state.parent.is_none())
+                .map(|s| (s.state.viewport[3] * ppu).round().max(1.0))
+                .unwrap_or(ch.max(1.0));
+            let vx = (cx + scene.viewport[0] * ppu).round();
+            let vy_top = (cy_top + root_h_px - (scene.viewport[1] * ppu + vh)).round();
+            let c_x0 = cx.max(0.0);
+            let c_y0 = cy_top.max(0.0);
+            let c_x1 = (cx + cw.max(0.0)).min(fb_w);
+            let c_y1 = (cy_top + ch.max(0.0)).min(fb_h);
+            (vx, vy_top, [c_x0, c_y0, c_x1, c_y1])
+        } else {
+            let vx = (self.plot_offset_px[0] + scene.viewport[0] * ppu).round();
+            let makie_y = self.plot_offset_px[1] + scene.viewport[1] * ppu;
+            let vy_top = (fb_h - (makie_y + vh)).round();
+            (vx, vy_top, [0.0, 0.0, fb_w, fb_h])
+        };
+
+        let sx0 = vx.max(clip[0]).ceil();
+        let sy0 = vy_top.max(clip[1]).ceil();
+        let sx1 = (vx + vw).min(clip[2]).floor();
+        let sy1 = (vy_top + vh).min(clip[3]).floor();
+        if sx1 <= sx0 || sy1 <= sy0 || sx0 >= fb_w || sy0 >= fb_h {
+            return None;
+        }
+
+        // wgpu validates viewport origin/extent inside [0..fb_w, 0..fb_h]; keep scale un-squished by
+        // only clamping when the scene starts near or outside the edge.
+        let vx_c = vx.clamp(0.0, (fb_w - 1.0).max(0.0));
+        let vy_c = vy_top.clamp(0.0, (fb_h - 1.0).max(0.0));
+        let vw_c = if vx < 0.0 { vw + vx } else { vw }.min(fb_w - vx_c).max(1.0);
+        let vh_c = if vy_top < 0.0 { vh + vy_top } else { vh }.min(fb_h - vy_c).max(1.0);
+
+        Some((
+            [vx_c, vy_c, vw_c, vh_c],
+            [
+                sx0 as u32,
+                sy0 as u32,
+                (sx1 - sx0).max(1.0) as u32,
+                (sy1 - sy0).max(1.0) as u32,
+            ],
+        ))
     }
 
     /// Sync pending glyph atlas patches and plot GPU buffers with `SceneGraph`.
@@ -389,12 +456,10 @@ impl WgpuRenderer {
         if !scene.visible {
             return false;
         }
-        let ppu = graph.px_per_unit.max(0.5);
-        let vx = (self.plot_offset_px[0] + scene.viewport[0] * ppu).round().max(0.0);
-        let vh = (scene.viewport[3] * ppu).round().max(1.0);
-        let makie_y = self.plot_offset_px[1] + scene.viewport[1] * ppu;
-        let vy_top = ((fb_height as f32) - (makie_y + vh)).round().max(0.0);
-        if vx >= fb_width as f32 || vy_top >= fb_height as f32 {
+        if self
+            .scene_viewport_and_scissor(graph, scene, fb_width, fb_height)
+            .is_none()
+        {
             return false;
         }
         graph.plot_order.iter().any(|pid| {
@@ -636,7 +701,6 @@ impl WgpuRenderer {
         fb_height: u32,
         mode: RenderMode,
     ) {
-        let ppu = graph.px_per_unit.max(0.5);
         for &sid in scene_ids {
             let Some(scene_node) = graph.scenes.get(&sid) else {
                 continue;
@@ -645,23 +709,12 @@ impl WgpuRenderer {
             if !scene.visible {
                 continue;
             }
-            let vx = (self.plot_offset_px[0] + scene.viewport[0] * ppu).round().max(0.0);
-            let vw = (scene.viewport[2] * ppu).round().max(1.0);
-            let vh = (scene.viewport[3] * ppu).round().max(1.0);
-            let makie_y = self.plot_offset_px[1] + scene.viewport[1] * ppu;
-            let vy_top = ((fb_height as f32) - (makie_y + vh)).round().max(0.0);
-            if vx >= fb_width as f32 || vy_top >= fb_height as f32 {
+            let Some((vp, sc)) = self.scene_viewport_and_scissor(graph, scene, fb_width, fb_height)
+            else {
                 continue;
-            }
-            let clamped_w = vw.min((fb_width as f32) - vx).max(1.0);
-            let clamped_h = vh.min((fb_height as f32) - vy_top).max(1.0);
-            rpass.set_viewport(vx, vy_top, clamped_w, clamped_h, 0.0, 1.0);
-            rpass.set_scissor_rect(
-                vx as u32,
-                vy_top as u32,
-                clamped_w as u32,
-                clamped_h as u32,
-            );
+            };
+            rpass.set_viewport(vp[0], vp[1], vp[2], vp[3], 0.0, 1.0);
+            rpass.set_scissor_rect(sc[0], sc[1], sc[2], sc[3]);
 
             for &pid in &graph.plot_order {
                 let entry = &graph.plots[&pid];
@@ -779,10 +832,13 @@ impl WgpuRenderer {
         let bg = root_clear_color(graph);
 
         let prev_offset = self.plot_offset_px;
+        let prev_clip = self.plot_clip_rect_px;
         self.plot_offset_px = [0.0, 0.0];
+        self.plot_clip_rect_px = None;
         let mut encoder = device.create_command_encoder(&Default::default());
         self.encode_render_pass(&mut encoder, &view, graph, w, h, bg);
         self.plot_offset_px = prev_offset;
+        self.plot_clip_rect_px = prev_clip;
 
         let unpadded_bpr = w * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
