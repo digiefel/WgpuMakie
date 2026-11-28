@@ -18,6 +18,9 @@ pub enum IconKind {
     Style,
     Timeline,
     Code,
+    ArrowUp,
+    ArrowDown,
+    Swap,
 }
 
 /// Draw a vector icon inside `rect` with the given stroke/fill `color`.
@@ -222,6 +225,24 @@ pub fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: IconKind, colo
                 [egui::pos2(c.x + s * 0.75, c.y), egui::pos2(c.x + s * 0.2, c.y + s * 0.55)],
                 stroke,
             );
+        }
+        IconKind::ArrowUp | IconKind::ArrowDown => {
+            // Vertical shaft with a chevron head at the top or bottom
+            let dir = if kind == IconKind::ArrowUp { -1.0 } else { 1.0 };
+            let tip = egui::pos2(c.x, c.y + dir * s * 0.75);
+            painter.line_segment([egui::pos2(c.x, c.y - dir * s * 0.75), tip], stroke);
+            painter.line_segment([tip, egui::pos2(c.x - s * 0.5, tip.y - dir * s * 0.5)], stroke);
+            painter.line_segment([tip, egui::pos2(c.x + s * 0.5, tip.y - dir * s * 0.5)], stroke);
+        }
+        IconKind::Swap => {
+            // Horizontal shaft with chevron heads at both ends
+            let l = egui::pos2(c.x - s * 0.8, c.y);
+            let r = egui::pos2(c.x + s * 0.8, c.y);
+            painter.line_segment([l, r], stroke);
+            for (tip, dx) in [(l, 1.0), (r, -1.0)] {
+                painter.line_segment([tip, egui::pos2(tip.x + dx * s * 0.45, c.y - s * 0.45)], thin);
+                painter.line_segment([tip, egui::pos2(tip.x + dx * s * 0.45, c.y + s * 0.45)], thin);
+            }
         }
     }
 }

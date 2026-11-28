@@ -1,14 +1,128 @@
-//! Reusable egui property rows with per-field `ƒ` Julia expression toggles.
+//! Reusable egui property rows, section cards, and swatches for the plot editor.
 
 use crate::model::EditorModel;
 use std::ops::RangeInclusive;
 
-/// Draw the `ƒ` toggle button for `key`, switching between a typed UI control and raw Julia code.
-pub fn expr_toggle_button(ui: &mut egui::Ui, model: &mut EditorModel, key: &str) -> bool {
+/// Standard width for right-aligned property labels inside section cards.
+pub const LABEL_COL_WIDTH: f32 = 74.0;
+/// Width of the `ƒ` toggle joined to the right edge of each property control.
+pub const EXPR_TOGGLE_WIDTH: f32 = 22.0;
+/// Width of the slot that holds the `×` button at the end of a property row.
+pub const CLEAR_SLOT_WIDTH: f32 = 26.0;
+/// Compact width for short labels such as mapping roles (`x`, `y`, `color`).
+pub const COMPACT_LABEL_WIDTH: f32 = 48.0;
+
+pub const MUTED_LABEL: egui::Color32 = egui::Color32::from_rgb(168, 178, 192);
+pub const CARD_FILL: egui::Color32 = egui::Color32::from_rgb(31, 35, 42);
+pub const CARD_STROKE: egui::Color32 = egui::Color32::from_rgb(54, 60, 72);
+
+pub const ACCENT_INDIGO: egui::Color32 = egui::Color32::from_rgb(112, 146, 245);
+pub const ACCENT_TEAL: egui::Color32 = egui::Color32::from_rgb(64, 190, 178);
+pub const ACCENT_AMBER: egui::Color32 = egui::Color32::from_rgb(232, 168, 66);
+pub const ACCENT_CORAL: egui::Color32 = egui::Color32::from_rgb(230, 118, 96);
+pub const ACCENT_STEEL: egui::Color32 = egui::Color32::from_rgb(110, 165, 220);
+pub const ACCENT_VIOLET: egui::Color32 = egui::Color32::from_rgb(170, 128, 232);
+
+/// Draw a collapsible rounded card with a subtle colored left accent strip.
+pub fn section_card(
+    ui: &mut egui::Ui,
+    title: &str,
+    accent: egui::Color32,
+    id_salt: &str,
+    default_open: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    let state_id = ui.make_persistent_id(id_salt);
+    let mut is_open = ui
+        .ctx()
+        .data_mut(|d| d.get_persisted::<bool>(state_id).unwrap_or(default_open));
+
+    egui::Frame::NONE
+        .fill(CARD_FILL)
+        .stroke(egui::Stroke::new(1.0, CARD_STROKE))
+        .corner_radius(5.0)
+        .inner_margin(egui::Margin::symmetric(7, 5))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let hdr_resp = ui
+                .horizontal(|ui| {
+                    let (bar_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(3.0, 13.0), egui::Sense::hover());
+                    ui.painter().rect_filled(bar_rect, 1.5, accent);
+                    // egui's default fonts have no triangle glyphs, so the chevron is painted.
+                    let (icon_rect, icon_resp) =
+                        ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    egui::collapsing_header::paint_default_icon(
+                        ui,
+                        if is_open { 1.0 } else { 0.0 },
+                        &icon_resp.with_new_rect(icon_rect),
+                    );
+                    ui.label(egui::RichText::new(title).strong())
+                })
+                .response;
+            let click_rect = hdr_resp.rect;
+            let interact = ui
+                .interact(click_rect, state_id.with("hdr"), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if interact.clicked() {
+                is_open = !is_open;
+                ui.ctx().data_mut(|d| d.insert_persisted(state_id, is_open));
+            }
+            if is_open {
+                ui.add_space(3.0);
+                body(ui);
+            }
+        });
+}
+
+/// Draw the `+` button that ends an "add" row, sized to the column of the `×` buttons above it.
+pub fn add_slot_button(ui: &mut egui::Ui, tooltip: &str) -> egui::Response {
+    let btn = egui::Button::new(egui::RichText::new("+").size(16.0).color(ACCENT_TEAL))
+        .fill(egui::Color32::from_rgba_unmultiplied(64, 190, 178, 28))
+        .min_size(egui::vec2(CLEAR_SLOT_WIDTH - ui.spacing().item_spacing.x, 20.0));
+    ui.add(btn).on_hover_text(tooltip)
+}
+
+/// Draw one property row with a fixed-width, right-aligned label and a value column.
+pub fn prop_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    label_width: f32,
+    add_value: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        if !label.is_empty() && label_width > 0.0 {
+            ui.allocate_ui_with_layout(
+                egui::vec2(label_width, 18.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(label).color(MUTED_LABEL))
+                            .truncate(),
+                    );
+                },
+            );
+        }
+        add_value(ui);
+    });
+}
+
+/// Draw the `ƒ` toggle that switches a property between a typed control and raw Julia code.
+pub fn expr_toggle_button(ui: &mut egui::Ui, model: &mut EditorModel, key: &str, height: f32) -> bool {
     let active = model.expr_mode.contains(key);
-    let resp = ui
-        .selectable_label(active, "ƒ")
-        .on_hover_text("Toggle Julia expression mode");
+    let (fill, text_col) = if active {
+        (egui::Color32::from_rgba_unmultiplied(64, 190, 178, 70), egui::Color32::WHITE)
+    } else {
+        (egui::Color32::from_rgb(52, 58, 70), ACCENT_TEAL)
+    };
+    // Square left corners so the toggle reads as the end of the control before it.
+    let btn = egui::Button::new(egui::RichText::new("ƒ").strong().color(text_col))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, CARD_STROKE))
+        .corner_radius(egui::CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 })
+        .min_size(egui::vec2(EXPR_TOGGLE_WIDTH, height));
+    let hover = if active { "Show the control" } else { "Edit as Julia code" };
+    let resp = ui.add(btn).on_hover_text(hover);
     if resp.clicked() {
         if active {
             model.expr_mode.remove(key);
@@ -20,6 +134,70 @@ pub fn expr_toggle_button(ui: &mut egui::Ui, model: &mut EditorModel, key: &str)
     false
 }
 
+/// Draw a property control with the `ƒ` toggle joined to its right edge.
+/// `control` receives the width it may use and returns its response.
+fn with_expr_toggle(
+    ui: &mut egui::Ui,
+    model: &mut EditorModel,
+    key: &str,
+    control: impl FnOnce(&mut egui::Ui, &mut EditorModel, f32) -> egui::Response,
+) {
+    let w = (ui.available_width() - EXPR_TOGGLE_WIDTH).max(36.0);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let left_only = egui::CornerRadius { nw: 4, sw: 4, ne: 0, se: 0 };
+        let v = &mut ui.visuals_mut().widgets;
+        for wv in [&mut v.inactive, &mut v.hovered, &mut v.active, &mut v.open] {
+            wv.corner_radius = left_only;
+        }
+        let resp = control(ui, model, w);
+        expr_toggle_button(ui, model, key, resp.rect.height().max(18.0));
+    });
+}
+
+/// Draw a compact segmented pill selector, returning the clicked value when changed.
+pub fn segmented_choice(
+    ui: &mut egui::Ui,
+    current: &str,
+    options: &[(&str, &str)],
+    accent: egui::Color32,
+) -> Option<String> {
+    let mut picked = None;
+    let cur_trimmed = current.trim();
+    let count = options.len().max(1) as f32;
+    let spacing = ui.spacing().item_spacing.x;
+    let total_w = ui.available_width().max(40.0);
+    let btn_w = ((total_w - spacing * (count - 1.0)) / count).max(18.0);
+    ui.horizontal(|ui| {
+        for &(label, val) in options {
+            let selected = cur_trimmed == val;
+            let fill = if selected {
+                egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 55)
+            } else {
+                egui::Color32::from_rgb(40, 45, 54)
+            };
+            let stroke = if selected {
+                egui::Stroke::new(1.0, accent)
+            } else {
+                egui::Stroke::new(1.0, CARD_STROKE)
+            };
+            let txt_col = if selected {
+                egui::Color32::WHITE
+            } else {
+                MUTED_LABEL
+            };
+            let btn = egui::Button::new(egui::RichText::new(label).small().color(txt_col))
+                .fill(fill)
+                .stroke(stroke)
+                .min_size(egui::vec2(btn_w, 18.0));
+            if ui.add(btn).clicked() && !selected {
+                picked = Some(val.to_string());
+            }
+        }
+    });
+    picked
+}
+
 /// Draw a text input synced to `current_expr` via `model.drafts`, committing on Enter or focus loss.
 pub fn expr_text_input(
     ui: &mut egui::Ui,
@@ -27,25 +205,21 @@ pub fn expr_text_input(
     key: &str,
     current_expr: &str,
     width: f32,
-) -> Option<String> {
+) -> (Option<String>, egui::Response) {
     let draft = model
         .drafts
         .entry(key.to_string())
         .or_insert_with(|| current_expr.to_string());
     let resp = ui.add(
         egui::TextEdit::singleline(draft)
-            .desired_width(width)
+            .desired_width(width.max(44.0))
             .font(egui::TextStyle::Monospace),
     );
-    let commit =
-        resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) || (resp.lost_focus() && draft.as_str() != current_expr);
-    if commit {
-        let trimmed = draft.trim().to_string();
-        if !trimmed.is_empty() && trimmed != current_expr {
-            return Some(trimmed);
-        }
-    }
-    None
+    let commit = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        || (resp.lost_focus() && draft.as_str() != current_expr);
+    let trimmed = draft.trim().to_string();
+    let out = (commit && !trimmed.is_empty() && trimmed != current_expr).then_some(trimmed);
+    (out, resp)
 }
 
 /// Parse common Makie color expressions (`:steelblue`, `"#RRGGBB"`, `RGBf(...)`, `RGBAf(...)`).
@@ -86,15 +260,29 @@ pub fn parse_makie_color_expr(expr: &str) -> Option<[f32; 4]> {
     let named = match name.as_str() {
         "black" => [0.0, 0.0, 0.0, 1.0],
         "white" => [1.0, 1.0, 1.0, 1.0],
+        "transparent" => [0.0, 0.0, 0.0, 0.0],
         "red" => [1.0, 0.0, 0.0, 1.0],
         "green" => [0.0, 0.5, 0.0, 1.0],
         "blue" => [0.0, 0.0, 1.0, 1.0],
+        "cyan" => [0.0, 1.0, 1.0, 1.0],
+        "magenta" => [1.0, 0.0, 1.0, 1.0],
+        "yellow" => [1.0, 1.0, 0.0, 1.0],
         "steelblue" => [0.275, 0.510, 0.706, 1.0],
+        "dodgerblue" => [0.118, 0.565, 1.0, 1.0],
+        "royalblue" => [0.255, 0.412, 0.882, 1.0],
         "crimson" => [0.863, 0.078, 0.235, 1.0],
+        "firebrick" => [0.698, 0.133, 0.133, 1.0],
         "orange" => [1.0, 0.647, 0.0, 1.0],
+        "darkorange" => [1.0, 0.549, 0.0, 1.0],
+        "forestgreen" => [0.133, 0.545, 0.133, 1.0],
         "teal" => [0.0, 0.502, 0.502, 1.0],
         "purple" => [0.502, 0.0, 0.502, 1.0],
         "gray" | "grey" => [0.5, 0.5, 0.5, 1.0],
+        "gray10" => [0.1, 0.1, 0.1, 1.0],
+        "gray90" => [0.9, 0.9, 0.9, 1.0],
+        "lightgray" | "lightgrey" => [0.827, 0.827, 0.827, 1.0],
+        "darkgray" | "darkgrey" => [0.663, 0.663, 0.663, 1.0],
+        "slategray" | "slategrey" => [0.439, 0.502, 0.565, 1.0],
         "navy" => [0.0, 0.0, 0.502, 1.0],
         "tomato" => [1.0, 0.388, 0.278, 1.0],
         "gold" => [1.0, 0.843, 0.0, 1.0],
@@ -123,7 +311,43 @@ pub fn format_rgba_expr(rgba: [f32; 4]) -> String {
     }
 }
 
-/// Property row for colors (picker swatch + `ƒ` expression input).
+fn colormap_stops(name: &str) -> [[u8; 3]; 5] {
+    match name.trim().trim_start_matches(':').trim_matches('"') {
+        "plasma" => [[13, 8, 135], [126, 3, 168], [204, 71, 120], [248, 149, 64], [240, 249, 33]],
+        "inferno" => [[0, 0, 4], [87, 16, 110], [188, 55, 84], [249, 142, 9], [252, 255, 164]],
+        "magma" => [[0, 0, 4], [81, 18, 124], [183, 55, 121], [252, 137, 97], [252, 253, 191]],
+        "cividis" => [[0, 34, 78], [65, 77, 107], [124, 123, 120], [188, 175, 111], [254, 232, 56]],
+        "turbo" => [[48, 18, 59], [40, 188, 235], [164, 252, 60], [251, 126, 33], [122, 4, 3]],
+        "coolwarm" => [[59, 76, 192], [124, 159, 249], [221, 221, 221], [244, 154, 123], [180, 4, 38]],
+        "RdBu" => [[103, 0, 31], [214, 96, 77], [247, 247, 247], [67, 147, 195], [5, 48, 97]],
+        "grays" => [[15, 15, 15], [75, 75, 75], [135, 135, 135], [195, 195, 195], [245, 245, 245]],
+        "thermal" => [[4, 35, 51], [67, 50, 128], [165, 67, 102], [238, 136, 54], [251, 238, 108]],
+        "haline" => [[42, 24, 108], [33, 98, 141], [44, 159, 132], [148, 211, 90], [253, 238, 136]],
+        "batlow" => [[1, 25, 89], [36, 91, 96], [111, 128, 55], [211, 146, 126], [250, 204, 250]],
+        "balance" => [[24, 28, 67], [68, 130, 195], [241, 236, 235], [197, 83, 68], [60, 9, 18]],
+        "roma" => [[126, 23, 0], [199, 133, 55], [190, 212, 182], [65, 145, 182], [2, 49, 152]],
+        "vik" => [[0, 18, 97], [84, 155, 208], [235, 234, 231], [199, 108, 63], [89, 0, 7]],
+        _ => [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]],
+    }
+}
+
+/// Draw a 5-stop colormap gradient strip preview inside `rect`.
+pub fn draw_colormap_strip(painter: &egui::Painter, rect: egui::Rect, name: &str) {
+    let stops = colormap_stops(name);
+    let n = stops.len() as f32;
+    let bw = rect.width() / n;
+    for (i, c) in stops.iter().enumerate() {
+        let br = egui::Rect::from_min_max(
+            egui::pos2(rect.min.x + i as f32 * bw, rect.min.y),
+            egui::pos2(rect.min.x + (i + 1) as f32 * bw, rect.max.y),
+        );
+        let col = egui::Color32::from_rgb(c[0], c[1], c[2]);
+        painter.rect_filled(br, if i == 0 || i + 1 == stops.len() { 1.5 } else { 0.0 }, col);
+    }
+    painter.rect_stroke(rect, 1.5, egui::Stroke::new(0.8, CARD_STROKE), egui::StrokeKind::Inside);
+}
+
+/// Property row for colors (picker swatch, or Julia code when `ƒ` is on).
 pub fn color_or_expr_row(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
@@ -132,40 +356,43 @@ pub fn color_or_expr_row(
     current_expr: &str,
     is_literal: bool,
 ) -> Option<String> {
-    if !is_literal && !model.expr_mode.contains(key) && parse_makie_color_expr(current_expr).is_none()
-    {
+    let rgba = parse_makie_color_expr(current_expr);
+    if !is_literal && rgba.is_none() {
         model.expr_mode.insert(key.to_string());
     }
     let mut out = None;
-    ui.horizontal(|ui| {
-        expr_toggle_button(ui, model, key);
-        ui.label(label);
-        if model.expr_mode.contains(key) {
-            out = expr_text_input(ui, model, key, current_expr, 130.0);
-        } else if let Some(rgba) = parse_makie_color_expr(current_expr) {
-            let mut srgba = [
-                (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u8,
-                (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u8,
-                (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u8,
-                (rgba[3].clamp(0.0, 1.0) * 255.0).round() as u8,
-            ];
-            if ui.color_edit_button_srgba_unmultiplied(&mut srgba).changed() {
-                out = Some(format_rgba_expr([
-                    srgba[0] as f32 / 255.0,
-                    srgba[1] as f32 / 255.0,
-                    srgba[2] as f32 / 255.0,
-                    srgba[3] as f32 / 255.0,
-                ]));
+    prop_row(ui, label, LABEL_COL_WIDTH, |ui| {
+        with_expr_toggle(ui, model, key, |ui, model, w| match rgba {
+            Some(rgba) if !model.expr_mode.contains(key) => {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, 20.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let mut srgba = rgba.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                        if ui.color_edit_button_srgba_unmultiplied(&mut srgba).changed() {
+                            out = Some(format_rgba_expr(srgba.map(|c| c as f32 / 255.0)));
+                        }
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(current_expr).color(MUTED_LABEL))
+                                .truncate(),
+                        );
+                        ui.add_space(ui.available_width());
+                    },
+                )
+                .response
             }
-            ui.small(current_expr);
-        } else {
-            out = expr_text_input(ui, model, key, current_expr, 130.0);
-        }
+            _ => {
+                let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
+                out = o;
+                resp
+            }
+        });
     });
     out
 }
 
-/// Property row for numeric values (`DragValue` slider + `ƒ` expression input).
+/// Property row for numeric values (`DragValue`, or Julia code when `ƒ` is on).
 pub fn slider_or_expr_row(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
@@ -177,34 +404,69 @@ pub fn slider_or_expr_row(
     speed: f64,
 ) -> Option<String> {
     let parsed_num = current_expr.trim().parse::<f64>().ok();
-    if (!is_literal || parsed_num.is_none()) && !model.expr_mode.contains(key) {
+    if !is_literal || parsed_num.is_none() {
         model.expr_mode.insert(key.to_string());
     }
     let mut out = None;
-    ui.horizontal(|ui| {
-        expr_toggle_button(ui, model, key);
-        ui.label(label);
-        if model.expr_mode.contains(key) {
-            out = expr_text_input(ui, model, key, current_expr, 120.0);
-        } else if let Some(mut v) = parsed_num {
-            let resp = ui.add(egui::DragValue::new(&mut v).speed(speed).range(range));
-            if resp.changed() {
-                let txt = if (v - v.round()).abs() < 1e-6 && speed >= 0.5 {
-                    format!("{}", v.round() as i64)
-                } else {
-                    format!("{:.3}", v)
-                        .trim_end_matches('0')
-                        .trim_end_matches('.')
-                        .to_string()
-                };
-                out = Some(txt);
+    prop_row(ui, label, LABEL_COL_WIDTH, |ui| {
+        with_expr_toggle(ui, model, key, |ui, model, w| match parsed_num {
+            Some(mut v) if !model.expr_mode.contains(key) => {
+                let resp = ui.add_sized(
+                    egui::vec2(w, 20.0),
+                    egui::DragValue::new(&mut v).speed(speed).range(range),
+                );
+                if resp.changed() {
+                    out = Some(if (v - v.round()).abs() < 1e-6 && speed >= 0.5 {
+                        format!("{}", v.round() as i64)
+                    } else {
+                        format!("{:.3}", v)
+                            .trim_end_matches('0')
+                            .trim_end_matches('.')
+                            .to_string()
+                    });
+                }
+                resp
             }
-        }
+            _ => {
+                let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
+                out = o;
+                resp
+            }
+        });
     });
     out
 }
 
-/// Property row for discrete choice selectors (`ComboBox` + `ƒ` expression input).
+/// Draw a `ComboBox` of `choices`, with an optional painted preview left of each choice.
+fn choice_combo(
+    ui: &mut egui::Ui,
+    key: &str,
+    current: &str,
+    choices: &[&str],
+    width: f32,
+    preview: Option<fn(&egui::Painter, egui::Rect, &str)>,
+    out: &mut Option<String>,
+) -> egui::Response {
+    egui::ComboBox::from_id_salt(key)
+        .selected_text(current)
+        .width(width)
+        .show_ui(ui, |ui| {
+            for &choice in choices {
+                ui.horizontal(|ui| {
+                    if let Some(paint) = preview {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 9.0), egui::Sense::hover());
+                        paint(ui.painter(), r, choice);
+                    }
+                    if ui.selectable_label(current == choice, choice).clicked() && choice != current {
+                        *out = Some(choice.to_string());
+                    }
+                });
+            }
+        })
+        .response
+}
+
+/// Property row for discrete choices (`ComboBox`, or Julia code when `ƒ` is on).
 pub fn combo_or_expr_row(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
@@ -214,34 +476,58 @@ pub fn combo_or_expr_row(
     choices: &[&str],
 ) -> Option<String> {
     let trimmed = current_expr.trim();
-    if !choices.contains(&trimmed) && !model.expr_mode.contains(key) {
+    if !choices.contains(&trimmed) {
         model.expr_mode.insert(key.to_string());
     }
     let mut out = None;
-    ui.horizontal(|ui| {
-        expr_toggle_button(ui, model, key);
-        ui.label(label);
-        if model.expr_mode.contains(key) {
-            out = expr_text_input(ui, model, key, current_expr, 130.0);
-        } else {
-            egui::ComboBox::from_id_salt(key)
-                .selected_text(trimmed)
-                .width(120.0)
-                .show_ui(ui, |ui| {
-                    for &choice in choices {
-                        if ui.selectable_label(trimmed == choice, choice).clicked()
-                            && choice != trimmed
-                        {
-                            out = Some(choice.to_string());
-                        }
-                    }
-                });
-        }
+    let lw = if label.is_empty() { 0.0 } else { LABEL_COL_WIDTH };
+    prop_row(ui, label, lw, |ui| {
+        with_expr_toggle(ui, model, key, |ui, model, w| {
+            if model.expr_mode.contains(key) {
+                let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
+                out = o;
+                resp
+            } else {
+                choice_combo(ui, key, trimmed, choices, w, None, &mut out)
+            }
+        });
     });
     out
 }
 
-/// Property row for booleans (`checkbox` + `ƒ` expression input).
+/// Property row for colormaps (`ComboBox` with gradient previews, or Julia code when `ƒ` is on).
+pub fn colormap_or_expr_row(
+    ui: &mut egui::Ui,
+    model: &mut EditorModel,
+    key: &str,
+    label: &str,
+    current_expr: &str,
+    choices: &[&str],
+) -> Option<String> {
+    let trimmed = current_expr.trim();
+    if !choices.contains(&trimmed) {
+        model.expr_mode.insert(key.to_string());
+    }
+    let mut out = None;
+    prop_row(ui, label, LABEL_COL_WIDTH, |ui| {
+        with_expr_toggle(ui, model, key, |ui, model, w| {
+            if model.expr_mode.contains(key) {
+                let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
+                out = o;
+                resp
+            } else {
+                let (srect, _) = ui.allocate_exact_size(egui::vec2(22.0, 10.0), egui::Sense::hover());
+                draw_colormap_strip(ui.painter(), srect, trimmed);
+                ui.add_space(4.0);
+                let cw = (w - 26.0).max(36.0);
+                choice_combo(ui, key, trimmed, choices, cw, Some(draw_colormap_strip), &mut out)
+            }
+        });
+    });
+    out
+}
+
+/// Property row for booleans (checkbox, or Julia code when `ƒ` is on).
 pub fn bool_or_expr_row(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
@@ -254,25 +540,36 @@ pub fn bool_or_expr_row(
         "false" => Some(false),
         _ => None,
     };
-    if parsed_bool.is_none() && !model.expr_mode.contains(key) {
+    if parsed_bool.is_none() {
         model.expr_mode.insert(key.to_string());
     }
     let mut out = None;
-    ui.horizontal(|ui| {
-        expr_toggle_button(ui, model, key);
-        if model.expr_mode.contains(key) {
-            ui.label(label);
-            out = expr_text_input(ui, model, key, current_expr, 120.0);
-        } else if let Some(mut flag) = parsed_bool {
-            if ui.checkbox(&mut flag, label).changed() {
-                out = Some(if flag { "true".into() } else { "false".into() });
+    prop_row(ui, label, LABEL_COL_WIDTH, |ui| {
+        with_expr_toggle(ui, model, key, |ui, model, w| match parsed_bool {
+            Some(mut flag) if !model.expr_mode.contains(key) => {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, 20.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        if ui.checkbox(&mut flag, "").changed() {
+                            out = Some(flag.to_string());
+                        }
+                        ui.add_space(ui.available_width());
+                    },
+                )
+                .response
             }
-        }
+            _ => {
+                let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
+                out = o;
+                resp
+            }
+        });
     });
     out
 }
 
-/// Property row for plain text / string literals (`text` + `ƒ` expression input).
+/// Property row for plain text and other Julia code.
 pub fn text_or_expr_row(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
@@ -281,10 +578,13 @@ pub fn text_or_expr_row(
     current_expr: &str,
 ) -> Option<String> {
     let mut out = None;
-    ui.horizontal(|ui| {
-        expr_toggle_button(ui, model, key);
-        ui.label(label);
-        out = expr_text_input(ui, model, key, current_expr, 130.0);
+    let lw = if label.is_empty() { 0.0 } else { LABEL_COL_WIDTH };
+    prop_row(ui, label, lw, |ui| {
+        with_expr_toggle(ui, model, key, |ui, model, w| {
+            let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
+            out = o;
+            resp
+        });
     });
     out
 }

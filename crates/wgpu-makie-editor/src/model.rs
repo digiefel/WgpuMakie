@@ -91,6 +91,8 @@ pub struct EditorModel {
     pub add_mapping_role: String,
     pub add_mapping_col: String,
     pub add_scale_role: String,
+    pub add_scale_key: String,
+    pub add_scale_expr: String,
     pub add_inspector_field: String,
     pub inspector_title_draft: String,
     pub tool_mode: ToolMode,
@@ -116,10 +118,12 @@ impl EditorModel {
     pub fn new() -> Self {
         Self {
             show_inspector_dock: false,
-            add_attr_key: "alpha".into(),
-            add_attr_expr: "0.8".into(),
+            add_attr_key: String::new(),
+            add_attr_expr: String::new(),
             add_mapping_role: "color".into(),
             add_scale_role: "color".into(),
+            add_scale_key: "colormap".into(),
+            add_scale_expr: ":viridis".into(),
             new_ann_text: "Note".into(),
             new_ann_source: "f".into(),
             html_export_path: "figure.html".into(),

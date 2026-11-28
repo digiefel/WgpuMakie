@@ -382,6 +382,31 @@ mod tests {
     }
 
     #[test]
+    fn editor_text_has_no_missing_glyphs() {
+        // Every non-ASCII character in the editor source must exist in egui's default fonts;
+        // a missing one renders as an empty box (tofu).
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let sources = [
+            include_str!("panels.rs"),
+            include_str!("widgets.rs"),
+            include_str!("model.rs"),
+        ];
+        let font = egui::FontId::proportional(13.0);
+        let missing: Vec<char> = sources
+            .iter()
+            .flat_map(|src| src.lines())
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(|line| line.chars())
+            .filter(|c| !c.is_ascii())
+            .filter(|&c| !ctx.fonts_mut(|f| f.has_glyph(&font, c)))
+            .collect();
+        assert!(missing.is_empty(), "glyphs missing from default fonts: {missing:?}");
+    }
+
+    #[test]
     fn default_fonts_resolve_ui_glyphs() {
         let ctx = egui::Context::default();
         let mut graph = sample_graph();
