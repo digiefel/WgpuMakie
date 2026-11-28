@@ -382,6 +382,33 @@ mod tests {
     }
 
     #[test]
+    fn unfolded_layer_shows_only_what_the_spec_sets() {
+        let ctx = egui::Context::default();
+        let mut graph = sample_graph();
+        let mut model = EditorModel::new();
+        model.apply_server_message(&ServerMessage::SyncEditorState { state: sample_snapshot() });
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::Panel::right("editor").exact_size(268.0).show(ui, |ui| {
+                let _ = draw_editor_panel(ui, &mut model, &mut graph);
+            });
+        });
+        out.textures_delta.clear();
+        let texts: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|cs| match &cs.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        let shown = |s: &str| texts.iter().any(|t| t == s);
+        // The layer sets markersize and color, and gets x and y from the header.
+        assert!(shown("markersize") && shown("color"), "{texts:?}");
+        assert!(shown("header"), "inherited header mappings are listed: {texts:?}");
+        assert!(!shown("alpha") && !shown("marker"), "no rows for attributes the spec does not set: {texts:?}");
+    }
+
+    #[test]
     fn dragging_a_layer_onto_another_moves_it() {
         let mut snap = sample_snapshot();
         let mut lines = snap.layers[0].clone();

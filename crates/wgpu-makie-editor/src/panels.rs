@@ -137,44 +137,6 @@ fn plottype_badge_color(pt: &str) -> egui::Color32 {
     }
 }
 
-struct QuickVisualDefault {
-    key: &'static str,
-    default_expr: &'static str,
-}
-
-fn quick_visual_defaults(plottype_expr: &str) -> &'static [QuickVisualDefault] {
-    match plottype_expr.trim() {
-        "Scatter" | "MeshScatter" => &[
-            QuickVisualDefault { key: "color", default_expr: ":steelblue" },
-            QuickVisualDefault { key: "markersize", default_expr: "8" },
-            QuickVisualDefault { key: "marker", default_expr: ":circle" },
-            QuickVisualDefault { key: "alpha", default_expr: "1.0" },
-            QuickVisualDefault { key: "strokewidth", default_expr: "0" },
-            QuickVisualDefault { key: "strokecolor", default_expr: ":black" },
-        ],
-        "Lines" | "LineSegments" | "Stairs" | "Stem" => &[
-            QuickVisualDefault { key: "color", default_expr: ":steelblue" },
-            QuickVisualDefault { key: "linewidth", default_expr: "2" },
-            QuickVisualDefault { key: "linestyle", default_expr: ":solid" },
-            QuickVisualDefault { key: "alpha", default_expr: "1.0" },
-        ],
-        "BarPlot" | "Hist" | "Density" | "Violin" | "BoxPlot" | "Band" => &[
-            QuickVisualDefault { key: "color", default_expr: ":steelblue" },
-            QuickVisualDefault { key: "alpha", default_expr: "0.8" },
-            QuickVisualDefault { key: "strokewidth", default_expr: "0" },
-            QuickVisualDefault { key: "strokecolor", default_expr: ":black" },
-        ],
-        "Heatmap" | "Surface" | "Contour" => &[
-            QuickVisualDefault { key: "colormap", default_expr: ":viridis" },
-            QuickVisualDefault { key: "alpha", default_expr: "1.0" },
-        ],
-        _ => &[
-            QuickVisualDefault { key: "color", default_expr: ":steelblue" },
-            QuickVisualDefault { key: "alpha", default_expr: "1.0" },
-        ],
-    }
-}
-
 const ANNOTATE_MENU_TOOLS: &[(ToolMode, &str)] = &[
     (ToolMode::AddText, "Text"),
     (ToolMode::AddArrow, "Arrow"),
@@ -632,7 +594,9 @@ fn draw_layers_tab(
         return;
     }
 
-    draw_mapping_editor(ui, model, &doc, None, &doc.header_mapping, "Header Mappings", ACCENT_INDIGO, actions);
+    section_card(ui, "Header Mappings", ACCENT_INDIGO, "mapping_header", true, |ui| {
+        draw_mapping_rows(ui, model, &doc, None, &doc.header_mapping, &[], actions);
+    });
     ui.add_space(5.0);
 
     let drawn_layers: Vec<&wgpu_makie_proto::EditorLayerSpec> =
@@ -701,9 +665,9 @@ fn draw_layers_tab(
                             } else {
                                 format!("#{} {}", layer.id, layer.plottype_expr)
                             };
-                            if ui.selectable_label(is_sel, title).clicked() {
-                                model.selected_layer = Some(layer.id);
-                            }
+                            // Clicking the name or the arrow unfolds the layer, or folds it again.
+                            let name = ui.selectable_label(is_sel, title);
+                            let mut toggle = name.clicked();
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if drawn_layers.len() > 1
                                     && clear_slot_button(ui, "Remove layer").clicked()
@@ -714,8 +678,23 @@ fn draw_layers_tab(
                                         None,
                                     );
                                 }
+                                let (arrow_rect, arrow) =
+                                    ui.allocate_exact_size(egui::vec2(16.0, 18.0), egui::Sense::click());
+                                egui::collapsing_header::paint_default_icon(
+                                    ui,
+                                    if is_sel { 1.0 } else { 0.0 },
+                                    &arrow.clone().with_new_rect(arrow_rect.shrink2(egui::vec2(3.0, 4.0))),
+                                );
+                                toggle |= arrow.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                             });
+                            if toggle {
+                                model.selected_layer = if is_sel { None } else { Some(layer.id) };
+                            }
                         });
+                        if is_sel {
+                            ui.add_space(4.0);
+                            draw_layer_properties(ui, model, &doc, layer, actions);
+                        }
                     })
                     .response;
                 let delta = |src: u32| doc_index(layer.id) - doc_index(src);
@@ -750,160 +729,163 @@ fn draw_layers_tab(
             );
         }
     });
-
-    ui.add_space(5.0);
-    if let Some(sel_id) = model.selected_layer {
-        if let Some(layer) = doc.layers.iter().find(|l| l.id == sel_id) {
-            draw_selected_layer_details(ui, model, &doc, layer, actions);
-        }
-    }
 }
 
-fn draw_mapping_editor(
+/// Draw the mapping rows of the header (`layer_id` is `None`) or of one layer. A layer also lists
+/// the header's mappings that it does not replace, read-only, in `inherited`.
+fn draw_mapping_rows(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
     doc: &EditorDocumentSnapshot,
     layer_id: Option<u32>,
     entries: &[wgpu_makie_proto::EditorMappingEntry],
-    heading: &str,
-    accent: egui::Color32,
+    inherited: &[wgpu_makie_proto::EditorMappingEntry],
     actions: &mut Vec<EditorAction>,
 ) {
-    let salt = format!("mapping_{layer_id:?}");
-    let open_by_default = layer_id.is_none() || !entries.is_empty();
-    section_card(ui, heading, accent, &salt, open_by_default, |ui| {
-        for entry in entries {
-            let row_key = format!("map_{layer_id:?}_{}", entry.role);
-            let mut next_val: Option<String> = None;
-            let cleared = with_clear_button(ui, true, |ui| {
-                if !doc.available_columns.is_empty() && !model.expr_mode.contains(&row_key) {
-                    let choices: Vec<String> = doc
-                        .available_columns
-                        .iter()
-                        .map(|c| format!(":{c}"))
-                        .collect();
-                    let choice_refs: Vec<&str> = choices.iter().map(|s| s.as_str()).collect();
-                    next_val = combo_or_expr_row(
-                        ui,
-                        model,
-                        &row_key,
-                        &entry.role,
-                        &entry.value_expr,
-                        &choice_refs,
-                    );
-                } else {
-                    next_val = text_or_expr_row(
-                        ui,
-                        model,
-                        &row_key,
-                        &entry.role,
-                        &entry.value_expr,
-                    );
-                }
-            });
-            if let Some(new_val) = next_val {
-                let prev_val = entry.value_expr.clone();
-                let next_label = if new_val == prev_val {
-                    entry.label.clone()
-                } else {
-                    None
-                };
-                model.push_command(
-                    actions,
-                    EditorCommand::SetMapping {
-                        layer_id,
-                        role: entry.role.clone(),
-                        value_expr: new_val,
-                        label: next_label,
-                        transform_expr: entry.transform_expr.clone(),
-                    },
-                    Some(EditorCommand::SetMapping {
-                        layer_id,
-                        role: entry.role.clone(),
-                        value_expr: prev_val,
-                        label: entry.label.clone(),
-                        transform_expr: entry.transform_expr.clone(),
-                    }),
-                );
-            }
-            if cleared {
-                model.push_command(
-                    actions,
-                    EditorCommand::RemoveMapping {
-                        layer_id,
-                        role: entry.role.clone(),
-                    },
-                    Some(EditorCommand::SetMapping {
-                        layer_id,
-                        role: entry.role.clone(),
-                        value_expr: entry.value_expr.clone(),
-                        label: entry.label.clone(),
-                        transform_expr: entry.transform_expr.clone(),
-                    }),
-                );
-            }
-        }
-        // Add a mapping for a role that has none yet; `+` sits in the column of the `×` buttons.
-        let unmapped: Vec<&str> = MAPPING_ROLES
-            .iter()
-            .copied()
-            .filter(|r| !entries.iter().any(|e| e.role == *r))
-            .collect();
-        if !unmapped.contains(&model.add_mapping_role.as_str()) {
-            if let Some(first) = unmapped.first() {
-                model.add_mapping_role = first.to_string();
-            }
-        }
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt(format!("add_map_role_{layer_id:?}"))
-                .selected_text(&model.add_mapping_role)
-                .width(LABEL_COL_WIDTH)
-                .show_ui(ui, |ui| {
-                    for &r in &unmapped {
-                        ui.selectable_value(&mut model.add_mapping_role, r.to_string(), r);
-                    }
-                });
-            let val_w = (ui.available_width() - CLEAR_SLOT_WIDTH).max(36.0);
-            if !doc.available_columns.is_empty() {
-                if model.add_mapping_col.trim().is_empty() {
-                    model.add_mapping_col = format!(":{}", doc.available_columns[0]);
-                }
-                egui::ComboBox::from_id_salt(format!("add_map_col_{layer_id:?}"))
-                    .selected_text(model.add_mapping_col.trim())
-                    .width(val_w)
-                    .show_ui(ui, |ui| {
-                        for col in &doc.available_columns {
-                            let sym = format!(":{col}");
-                            ui.selectable_value(&mut model.add_mapping_col, sym.clone(), sym);
-                        }
-                    });
-            } else {
+    for entry in inherited.iter().filter(|h| !entries.iter().any(|e| e.role == h.role)) {
+        with_clear_button(ui, false, |ui| {
+            prop_row(ui, &entry.role, LABEL_COL_WIDTH, |ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut model.add_mapping_col)
-                        .hint_text(":column")
-                        .desired_width(val_w),
+                    egui::Label::new(egui::RichText::new(&entry.value_expr).monospace().color(MUTED_LABEL))
+                        .truncate(),
                 );
-            }
-            if add_slot_button(ui, "Add mapping").clicked()
-                && !unmapped.is_empty()
-                && !model.add_mapping_col.trim().is_empty()
-            {
-                model.push_command(
-                    actions,
-                    EditorCommand::SetMapping {
-                        layer_id,
-                        role: model.add_mapping_role.clone(),
-                        value_expr: model.add_mapping_col.trim().to_string(),
-                        label: None,
-                        transform_expr: None,
-                    },
-                    Some(EditorCommand::RemoveMapping {
-                        layer_id,
-                        role: model.add_mapping_role.clone(),
-                    }),
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new("header").small().color(MUTED_LABEL));
+                });
+            });
+        });
+    }
+    for entry in entries {
+        let row_key = format!("map_{layer_id:?}_{}", entry.role);
+        let mut next_val: Option<String> = None;
+        let cleared = with_clear_button(ui, true, |ui| {
+            if !doc.available_columns.is_empty() && !model.expr_mode.contains(&row_key) {
+                let choices: Vec<String> = doc
+                    .available_columns
+                    .iter()
+                    .map(|c| format!(":{c}"))
+                    .collect();
+                let choice_refs: Vec<&str> = choices.iter().map(|s| s.as_str()).collect();
+                next_val = combo_or_expr_row(
+                    ui,
+                    model,
+                    &row_key,
+                    &entry.role,
+                    &entry.value_expr,
+                    &choice_refs,
+                );
+            } else {
+                next_val = text_or_expr_row(
+                    ui,
+                    model,
+                    &row_key,
+                    &entry.role,
+                    &entry.value_expr,
                 );
             }
         });
+        if let Some(new_val) = next_val {
+            let prev_val = entry.value_expr.clone();
+            let next_label = if new_val == prev_val {
+                entry.label.clone()
+            } else {
+                None
+            };
+            model.push_command(
+                actions,
+                EditorCommand::SetMapping {
+                    layer_id,
+                    role: entry.role.clone(),
+                    value_expr: new_val,
+                    label: next_label,
+                    transform_expr: entry.transform_expr.clone(),
+                },
+                Some(EditorCommand::SetMapping {
+                    layer_id,
+                    role: entry.role.clone(),
+                    value_expr: prev_val,
+                    label: entry.label.clone(),
+                    transform_expr: entry.transform_expr.clone(),
+                }),
+            );
+        }
+        if cleared {
+            model.push_command(
+                actions,
+                EditorCommand::RemoveMapping {
+                    layer_id,
+                    role: entry.role.clone(),
+                },
+                Some(EditorCommand::SetMapping {
+                    layer_id,
+                    role: entry.role.clone(),
+                    value_expr: entry.value_expr.clone(),
+                    label: entry.label.clone(),
+                    transform_expr: entry.transform_expr.clone(),
+                }),
+            );
+        }
+    }
+    // Add a mapping for a role that has none yet; `+` sits in the column of the `×` buttons.
+    let unmapped: Vec<&str> = MAPPING_ROLES
+        .iter()
+        .copied()
+        .filter(|r| !entries.iter().chain(inherited).any(|e| e.role == *r))
+        .collect();
+    if !unmapped.contains(&model.add_mapping_role.as_str()) {
+        if let Some(first) = unmapped.first() {
+            model.add_mapping_role = first.to_string();
+        }
+    }
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt(format!("add_map_role_{layer_id:?}"))
+            .selected_text(&model.add_mapping_role)
+            .width(LABEL_COL_WIDTH)
+            .show_ui(ui, |ui| {
+                for &r in &unmapped {
+                    ui.selectable_value(&mut model.add_mapping_role, r.to_string(), r);
+                }
+            });
+        let val_w = (ui.available_width() - CLEAR_SLOT_WIDTH).max(36.0);
+        if !doc.available_columns.is_empty() {
+            if model.add_mapping_col.trim().is_empty() {
+                model.add_mapping_col = format!(":{}", doc.available_columns[0]);
+            }
+            egui::ComboBox::from_id_salt(format!("add_map_col_{layer_id:?}"))
+                .selected_text(model.add_mapping_col.trim())
+                .width(val_w)
+                .show_ui(ui, |ui| {
+                    for col in &doc.available_columns {
+                        let sym = format!(":{col}");
+                        ui.selectable_value(&mut model.add_mapping_col, sym.clone(), sym);
+                    }
+                });
+        } else {
+            ui.add(
+                egui::TextEdit::singleline(&mut model.add_mapping_col)
+                    .hint_text(":column")
+                    .desired_width(val_w),
+            );
+        }
+        if add_slot_button(ui, "Add mapping").clicked()
+            && !unmapped.is_empty()
+            && !model.add_mapping_col.trim().is_empty()
+        {
+            model.push_command(
+                actions,
+                EditorCommand::SetMapping {
+                    layer_id,
+                    role: model.add_mapping_role.clone(),
+                    value_expr: model.add_mapping_col.trim().to_string(),
+                    label: None,
+                    transform_expr: None,
+                },
+                Some(EditorCommand::RemoveMapping {
+                    layer_id,
+                    role: model.add_mapping_role.clone(),
+                }),
+            );
+        }
     });
 }
 
@@ -914,17 +896,11 @@ fn draw_visual_attr_row(
     k: &str,
     expr: &str,
     is_literal: bool,
-    is_explicit: bool,
     actions: &mut Vec<EditorAction>,
 ) {
     let vkey = format!("vis_{}_{}", layer.id, k);
     let mut changed: Option<String> = None;
-    // A row the spec does not set shows a default value, dimmed until the user edits it.
-    let cleared = ui.scope(|ui| {
-        if !is_explicit {
-            ui.multiply_opacity(0.5);
-        }
-        with_clear_button(ui, is_explicit, |ui| {
+    let cleared = with_clear_button(ui, true, |ui| {
         changed = match k {
             "color" | "strokecolor" | "glowcolor" => {
                 color_or_expr_row(ui, model, &vkey, k, expr, is_literal)
@@ -964,21 +940,12 @@ fn draw_visual_attr_row(
             "linestyle" => combo_or_expr_row(ui, model, &vkey, k, expr, LINESTYLES),
             _ => text_or_expr_row(ui, model, &vkey, k, expr),
         };
-        })
-    })
-    .inner;
+    });
     if let Some(new_expr) = changed {
-        let inv = if is_explicit {
-            EditorCommand::SetVisual {
-                layer_id: layer.id,
-                key: k.to_string(),
-                expr: expr.to_string(),
-            }
-        } else {
-            EditorCommand::RemoveVisual {
-                layer_id: layer.id,
-                key: k.to_string(),
-            }
+        let inv = EditorCommand::SetVisual {
+            layer_id: layer.id,
+            key: k.to_string(),
+            expr: expr.to_string(),
         };
         model.push_command(
             actions,
@@ -1006,176 +973,117 @@ fn draw_visual_attr_row(
     }
 }
 
-fn draw_selected_layer_details(
+/// Draw the properties of one layer inside its unfolded row in the Layers card.
+fn draw_layer_properties(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
     doc: &EditorDocumentSnapshot,
     layer: &wgpu_makie_proto::EditorLayerSpec,
     actions: &mut Vec<EditorAction>,
 ) {
-    // Same name as the selected row of the Layers card, so the link between the two is visible.
-    let title = if layer.plottype_expr.is_empty() {
-        format!("Selected: Layer #{}", layer.id)
-    } else {
-        format!("Selected: #{} {}", layer.id, layer.plottype_expr)
-    };
-    section_card(
+    let pt_key = format!("pt_{}", layer.id);
+    if let Some(new_pt) = combo_or_expr_row(
         ui,
-        &title,
-        plottype_badge_color(&layer.plottype_expr),
-        &format!("layer_props_{}", layer.id),
-        true,
-        |ui| {
-            let pt_key = format!("pt_{}", layer.id);
-            if let Some(new_pt) = combo_or_expr_row(
-                ui,
-                model,
-                &pt_key,
-                "Plot Type",
-                &layer.plottype_expr,
-                PLOTTYPES,
-            ) {
-                let prev_pt = layer.plottype_expr.clone();
-                model.push_command(
-                    actions,
-                    EditorCommand::SetLayerPlottype {
-                        layer_id: layer.id,
-                        plottype_expr: new_pt,
-                    },
-                    Some(EditorCommand::SetLayerPlottype {
-                        layer_id: layer.id,
-                        plottype_expr: prev_pt,
-                    }),
-                );
-            }
+        model,
+        &pt_key,
+        "Plot Type",
+        &layer.plottype_expr,
+        PLOTTYPES,
+    ) {
+        let prev_pt = layer.plottype_expr.clone();
+        model.push_command(
+            actions,
+            EditorCommand::SetLayerPlottype {
+                layer_id: layer.id,
+                plottype_expr: new_pt,
+            },
+            Some(EditorCommand::SetLayerPlottype {
+                layer_id: layer.id,
+                plottype_expr: prev_pt,
+            }),
+        );
+    }
 
-            let analysis_cur = layer.analysis_expr.as_deref().unwrap_or("none");
-            let analysis_key = format!("analysis_{}", layer.id);
-            if let Some(new_an) =
-                combo_or_expr_row(ui, model, &analysis_key, "Analysis", analysis_cur, ANALYSES)
-            {
-                let prev_an = layer.analysis_expr.clone();
-                let next = if new_an == "none" {
-                    None
-                } else {
-                    Some(new_an)
-                };
-                model.push_command(
-                    actions,
-                    EditorCommand::SetAnalysis {
-                        layer_id: layer.id,
-                        analysis_expr: next,
-                    },
-                    Some(EditorCommand::SetAnalysis {
-                        layer_id: layer.id,
-                        analysis_expr: prev_an,
-                    }),
-                );
-            }
+    let analysis_cur = layer.analysis_expr.as_deref().unwrap_or("none");
+    let analysis_key = format!("analysis_{}", layer.id);
+    if let Some(new_an) =
+        combo_or_expr_row(ui, model, &analysis_key, "Analysis", analysis_cur, ANALYSES)
+    {
+        let prev_an = layer.analysis_expr.clone();
+        let next = if new_an == "none" {
+            None
+        } else {
+            Some(new_an)
+        };
+        model.push_command(
+            actions,
+            EditorCommand::SetAnalysis {
+                layer_id: layer.id,
+                analysis_expr: next,
+            },
+            Some(EditorCommand::SetAnalysis {
+                layer_id: layer.id,
+                analysis_expr: prev_an,
+            }),
+        );
+    }
 
-            ui.add_space(3.0);
-            draw_mapping_editor(
-                ui,
-                model,
-                doc,
-                Some(layer.id),
-                &layer.mapping,
-                "Layer Mappings",
-                ACCENT_STEEL,
+    // Sub-headings carry the code's names: `mapping(...)` and `visual(...)`.
+    ui.add_space(3.0);
+    ui.label(egui::RichText::new("mapping").monospace().color(MUTED_LABEL));
+    draw_mapping_rows(ui, model, doc, Some(layer.id), &layer.mapping, &doc.header_mapping, actions);
+
+    ui.add_space(3.0);
+    ui.label(egui::RichText::new("visual").monospace().color(MUTED_LABEL));
+    for (k, ev) in &layer.visual_kwargs {
+        draw_visual_attr_row(ui, model, layer, k, &ev.expr, ev.is_literal, actions);
+    }
+
+    // Add an attribute the rows above do not show; `+` sits in the column of the `×` buttons.
+    ui.horizontal(|ui| {
+        let val_w = (ui.available_width() - LABEL_COL_WIDTH - CLEAR_SLOT_WIDTH - 8.0).max(36.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut model.add_attr_key)
+                .hint_text("attribute")
+                .desired_width(LABEL_COL_WIDTH - 4.0),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut model.add_attr_expr)
+                .hint_text("value")
+                .font(egui::TextStyle::Monospace)
+                .desired_width(val_w),
+        );
+        if add_slot_button(ui, "Add attribute").clicked()
+            && !model.add_attr_key.trim().is_empty()
+            && !model.add_attr_expr.trim().is_empty()
+        {
+            let key = model.add_attr_key.trim().to_string();
+            let inv = layer
+                .visual_kwargs
+                .iter()
+                .find(|(k, _)| k == &key)
+                .map(|(k, ev)| EditorCommand::SetVisual {
+                    layer_id: layer.id,
+                    key: k.clone(),
+                    expr: ev.expr.clone(),
+                })
+                .unwrap_or_else(|| EditorCommand::RemoveVisual {
+                    layer_id: layer.id,
+                    key: key.clone(),
+                });
+            model.push_command(
                 actions,
+                EditorCommand::SetVisual {
+                    layer_id: layer.id,
+                    key,
+                    expr: model.add_attr_expr.trim().to_string(),
+                },
+                Some(inv),
             );
-
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new("Visual Attributes").strong().color(MUTED_LABEL));
-            let quick = quick_visual_defaults(&layer.plottype_expr);
-            for qd in quick {
-                if let Some((_, ev)) = layer.visual_kwargs.iter().find(|(k, _)| k == qd.key) {
-                    draw_visual_attr_row(
-                        ui,
-                        model,
-                        layer,
-                        qd.key,
-                        &ev.expr,
-                        ev.is_literal,
-                        true,
-                        actions,
-                    );
-                } else {
-                    draw_visual_attr_row(
-                        ui,
-                        model,
-                        layer,
-                        qd.key,
-                        qd.default_expr,
-                        true,
-                        false,
-                        actions,
-                    );
-                }
-            }
-            for (k, ev) in &layer.visual_kwargs {
-                if quick.iter().any(|qd| qd.key == k.as_str()) {
-                    continue;
-                }
-                draw_visual_attr_row(
-                    ui,
-                    model,
-                    layer,
-                    k,
-                    &ev.expr,
-                    ev.is_literal,
-                    true,
-                    actions,
-                );
-            }
-
-            // Add an attribute the rows above do not show; `+` sits in the column of the `×` buttons.
-            ui.horizontal(|ui| {
-                let val_w = (ui.available_width() - LABEL_COL_WIDTH - CLEAR_SLOT_WIDTH - 8.0).max(36.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut model.add_attr_key)
-                        .hint_text("attribute")
-                        .desired_width(LABEL_COL_WIDTH - 4.0),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut model.add_attr_expr)
-                        .hint_text("value")
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(val_w),
-                );
-                if add_slot_button(ui, "Add attribute").clicked()
-                    && !model.add_attr_key.trim().is_empty()
-                    && !model.add_attr_expr.trim().is_empty()
-                {
-                    let key = model.add_attr_key.trim().to_string();
-                    let inv = layer
-                        .visual_kwargs
-                        .iter()
-                        .find(|(k, _)| k == &key)
-                        .map(|(k, ev)| EditorCommand::SetVisual {
-                            layer_id: layer.id,
-                            key: k.clone(),
-                            expr: ev.expr.clone(),
-                        })
-                        .unwrap_or_else(|| EditorCommand::RemoveVisual {
-                            layer_id: layer.id,
-                            key: key.clone(),
-                        });
-                    model.push_command(
-                        actions,
-                        EditorCommand::SetVisual {
-                            layer_id: layer.id,
-                            key,
-                            expr: model.add_attr_expr.trim().to_string(),
-                        },
-                        Some(inv),
-                    );
-                    model.add_attr_key.clear();
-                    model.add_attr_expr.clear();
-                }
-            });
-        },
-    );
+            model.add_attr_key.clear();
+            model.add_attr_expr.clear();
+        }
+    });
 }
 
 fn primitive_display_name(prim: &wgpu_makie_proto::PrimitiveKind) -> &'static str {

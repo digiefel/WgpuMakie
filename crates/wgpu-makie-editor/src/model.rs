@@ -142,18 +142,28 @@ impl EditorModel {
                 if let Some(insp) = &state.inspector {
                     self.inspector_title_draft = insp.title.clone().unwrap_or_default();
                 }
-                if self.selected_layer.is_none()
-                    || !state
+                // `selected_layer` is the unfolded layer row. The first snapshot unfolds the first
+                // layer, a new layer unfolds when it appears, and a removed layer folds.
+                let drawn = |l: &&wgpu_makie_proto::EditorLayerSpec| !l.is_statement_only;
+                let added = self.doc.as_ref().and_then(|prev| {
+                    state
                         .layers
                         .iter()
-                        .any(|l| Some(l.id) == self.selected_layer && !l.is_statement_only)
-                {
+                        .filter(drawn)
+                        .find(|l| !prev.layers.iter().any(|p| p.id == l.id))
+                        .map(|l| l.id)
+                });
+                if self.doc.is_none() {
                     self.selected_layer = state
                         .layers
                         .iter()
-                        .find(|l| !l.is_statement_only)
+                        .find(drawn)
                         .map(|l| l.id)
                         .or_else(|| if state.has_grafico { Some(0) } else { None });
+                } else if added.is_some() {
+                    self.selected_layer = added;
+                } else if !state.layers.iter().filter(drawn).any(|l| Some(l.id) == self.selected_layer) {
+                    self.selected_layer = None;
                 }
                 if self.add_mapping_col.is_empty() {
                     if let Some(first_col) = state.available_columns.first() {
