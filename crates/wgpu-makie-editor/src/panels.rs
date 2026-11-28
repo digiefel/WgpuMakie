@@ -333,6 +333,14 @@ pub fn draw_editor_panel(
     let mut actions = Vec::new();
     ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
     ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
+    // egui's default dark text (gray 140) is too faint on the dark cards; values and names are
+    // near-white, and property labels keep MUTED_LABEL.
+    let text = egui::Color32::from_rgb(222, 226, 232);
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.noninteractive.fg_stroke.color = text;
+    widgets.inactive.fg_stroke.color = text;
+    // Text fields in a dark gray close to the dropdowns, instead of egui's pure black.
+    ui.visuals_mut().extreme_bg_color = egui::Color32::from_rgb(22, 25, 30);
 
     if let Some(err) = model.doc.as_ref().and_then(|d| d.error.clone()) {
         if model.dismissed_error.as_deref() != Some(err.as_str()) {
@@ -595,7 +603,7 @@ fn draw_layers_tab(
     }
 
     section_card(ui, "Header Mappings", ACCENT_INDIGO, "mapping_header", true, |ui| {
-        draw_mapping_rows(ui, model, &doc, None, &doc.header_mapping, &[], actions);
+        draw_mapping_rows(ui, model, &doc, None, &doc.header_mapping, actions);
     });
     ui.add_space(5.0);
 
@@ -612,19 +620,9 @@ fn draw_layers_tab(
             let doc_index = |id: u32| doc.layers.iter().position(|l| l.id == id).unwrap_or(0) as i32;
             for layer in &drawn_layers {
                 let is_sel = model.selected_layer == Some(layer.id);
-                let row_fill = if is_sel {
-                    egui::Color32::from_rgba_unmultiplied(64, 190, 178, 28)
-                } else {
-                    egui::Color32::from_rgb(38, 43, 51)
-                };
-                let row_stroke = if is_sel {
-                    egui::Stroke::new(1.0, ACCENT_TEAL)
-                } else {
-                    egui::Stroke::new(1.0, CARD_STROKE)
-                };
                 let row = egui::Frame::NONE
-                    .fill(row_fill)
-                    .stroke(row_stroke)
+                    .fill(egui::Color32::from_rgb(38, 43, 51))
+                    .stroke(egui::Stroke::new(1.0, CARD_STROKE))
                     .corner_radius(4.0)
                     .inner_margin(egui::Margin::symmetric(5, 3))
                     .show(ui, |ui| {
@@ -665,9 +663,11 @@ fn draw_layers_tab(
                             } else {
                                 format!("#{} {}", layer.id, layer.plottype_expr)
                             };
-                            // Clicking the name or the arrow unfolds the layer, or folds it again.
-                            let name = ui.selectable_label(is_sel, title);
-                            let mut toggle = name.clicked();
+                            // A click on the header outside its controls unfolds the layer, or folds it.
+                            let mut toggle = ui
+                                .add(egui::Label::new(title).selectable(false).sense(egui::Sense::click()))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked();
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if drawn_layers.len() > 1
                                     && clear_slot_button(ui, "Remove layer").clicked()
@@ -686,6 +686,11 @@ fn draw_layers_tab(
                                     &arrow.clone().with_new_rect(arrow_rect.shrink2(egui::vec2(3.0, 4.0))),
                                 );
                                 toggle |= arrow.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                                let (_, gap) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 18.0),
+                                    egui::Sense::click(),
+                                );
+                                toggle |= gap.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                             });
                             if toggle {
                                 model.selected_layer = if is_sel { None } else { Some(layer.id) };
@@ -731,30 +736,15 @@ fn draw_layers_tab(
     });
 }
 
-/// Draw the mapping rows of the header (`layer_id` is `None`) or of one layer. A layer also lists
-/// the header's mappings that it does not replace, read-only, in `inherited`.
+/// Draw the mapping rows of the header (`layer_id` is `None`) or of one layer.
 fn draw_mapping_rows(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
     doc: &EditorDocumentSnapshot,
     layer_id: Option<u32>,
     entries: &[wgpu_makie_proto::EditorMappingEntry],
-    inherited: &[wgpu_makie_proto::EditorMappingEntry],
     actions: &mut Vec<EditorAction>,
 ) {
-    for entry in inherited.iter().filter(|h| !entries.iter().any(|e| e.role == h.role)) {
-        with_clear_button(ui, false, |ui| {
-            prop_row(ui, &entry.role, LABEL_COL_WIDTH, |ui| {
-                ui.add(
-                    egui::Label::new(egui::RichText::new(&entry.value_expr).monospace().color(MUTED_LABEL))
-                        .truncate(),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new("header").small().color(MUTED_LABEL));
-                });
-            });
-        });
-    }
     for entry in entries {
         let row_key = format!("map_{layer_id:?}_{}", entry.role);
         let mut next_val: Option<String> = None;
@@ -830,7 +820,7 @@ fn draw_mapping_rows(
     let unmapped: Vec<&str> = MAPPING_ROLES
         .iter()
         .copied()
-        .filter(|r| !entries.iter().chain(inherited).any(|e| e.role == *r))
+        .filter(|r| !entries.iter().any(|e| e.role == *r))
         .collect();
     if !unmapped.contains(&model.add_mapping_role.as_str()) {
         if let Some(first) = unmapped.first() {
@@ -981,15 +971,13 @@ fn draw_layer_properties(
     layer: &wgpu_makie_proto::EditorLayerSpec,
     actions: &mut Vec<EditorAction>,
 ) {
+    // These rows have nothing to remove, but keep the empty `×` slot so their `ƒ` lines up.
     let pt_key = format!("pt_{}", layer.id);
-    if let Some(new_pt) = combo_or_expr_row(
-        ui,
-        model,
-        &pt_key,
-        "Plot Type",
-        &layer.plottype_expr,
-        PLOTTYPES,
-    ) {
+    let mut picked_pt = None;
+    with_clear_button(ui, false, |ui| {
+        picked_pt = combo_or_expr_row(ui, model, &pt_key, "Plot Type", &layer.plottype_expr, PLOTTYPES);
+    });
+    if let Some(new_pt) = picked_pt {
         let prev_pt = layer.plottype_expr.clone();
         model.push_command(
             actions,
@@ -1006,9 +994,11 @@ fn draw_layer_properties(
 
     let analysis_cur = layer.analysis_expr.as_deref().unwrap_or("none");
     let analysis_key = format!("analysis_{}", layer.id);
-    if let Some(new_an) =
-        combo_or_expr_row(ui, model, &analysis_key, "Analysis", analysis_cur, ANALYSES)
-    {
+    let mut picked_an = None;
+    with_clear_button(ui, false, |ui| {
+        picked_an = combo_or_expr_row(ui, model, &analysis_key, "Analysis", analysis_cur, ANALYSES);
+    });
+    if let Some(new_an) = picked_an {
         let prev_an = layer.analysis_expr.clone();
         let next = if new_an == "none" {
             None
@@ -1028,25 +1018,31 @@ fn draw_layer_properties(
         );
     }
 
-    // Sub-headings carry the code's names: `mapping(...)` and `visual(...)`.
-    ui.add_space(3.0);
-    ui.label(egui::RichText::new("mapping").monospace().color(MUTED_LABEL));
-    draw_mapping_rows(ui, model, doc, Some(layer.id), &layer.mapping, &doc.header_mapping, actions);
+    // Sub-headings carry the code's names, `mapping` and `visual`, with a rule to the right edge.
+    let sub_heading = |ui: &mut egui::Ui, name: &str| {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(name).strong());
+            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
+            ui.painter().hline(r.x_range(), r.center().y, egui::Stroke::new(1.0, CARD_STROKE));
+        });
+    };
+    sub_heading(ui, "mapping");
+    draw_mapping_rows(ui, model, doc, Some(layer.id), &layer.mapping, actions);
 
-    ui.add_space(3.0);
-    ui.label(egui::RichText::new("visual").monospace().color(MUTED_LABEL));
+    sub_heading(ui, "visual");
     for (k, ev) in &layer.visual_kwargs {
         draw_visual_attr_row(ui, model, layer, k, &ev.expr, ev.is_literal, actions);
     }
 
     // Add an attribute the rows above do not show; `+` sits in the column of the `×` buttons.
     ui.horizontal(|ui| {
-        let val_w = (ui.available_width() - LABEL_COL_WIDTH - CLEAR_SLOT_WIDTH - 8.0).max(36.0);
         ui.add(
             egui::TextEdit::singleline(&mut model.add_attr_key)
                 .hint_text("attribute")
-                .desired_width(LABEL_COL_WIDTH - 4.0),
+                .desired_width(LABEL_COL_WIDTH),
         );
+        let val_w = (ui.available_width() - CLEAR_SLOT_WIDTH).max(36.0);
         ui.add(
             egui::TextEdit::singleline(&mut model.add_attr_expr)
                 .hint_text("value")
