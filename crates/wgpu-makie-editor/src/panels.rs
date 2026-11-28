@@ -57,7 +57,7 @@ const MAPPING_ROLES: &[&str] = &[
     "linewidth",
     "row",
     "col",
-    "layout",
+    "wrap",
     "group",
 ];
 

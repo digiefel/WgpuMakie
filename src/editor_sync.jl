@@ -678,6 +678,8 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
         !isnothing(sc) && @lock screen.sync_lock push!(screen.dirty_plots, (sc, plt))
         return :flush_plots
     elseif kind == "resize_layout_split"
+        # A plot made by `@plot` keeps the sizes in its `layout` line, which the Grafico commands write.
+        isnothing(_find_grafico_editable(screen)) || return :unhandled
         fig = screen.figure
         if !isnothing(fig)
             _resize_layout_split!(fig, Bool(cmd["is_vertical"]), Int(cmd["index"]), Float32(cmd["share"]))
@@ -863,6 +865,10 @@ function _handle_grafico_editor_cmd!(screen::Screen, ep, kind::String, cmd::Dict
         G.remove_inset!(ep, Int(cmd["id"]))
     elseif kind == "set_layout_attr"
         G.set_layout_expr!(ep, Symbol(cmd["key"]), string(cmd["expr"]))
+    elseif kind == "resize_layout_split"
+        is_vert = Bool(cmd["is_vertical"])
+        sizes = _split_sizes(_active_gridlayout(screen.figure), is_vert, Int(cmd["index"]), Float32(cmd["share"]))
+        G.set_layout_expr!(ep, is_vert ? :colsizes : :rowsizes, _sizes_code(sizes))
     elseif kind == "set_colorbar_attr"
         G.set_colorbar_expr!(ep, Symbol(cmd["key"]), string(cmd["expr"]))
     end

@@ -665,15 +665,33 @@ end
 _split_share(gl::Makie.GridLayout, is_vert::Bool, idx::Int) =
     let (a, b) = _split_weights(gl, is_vert, idx); a / (a + b) end
 
-# Give the first of the two columns (or rows) beside the split `idx` the share `share` of both,
-# keeping the sum of their weights, so that the other columns keep their size.
-function _set_split_share!(gl::Makie.GridLayout, is_vert::Bool, idx::Int, share::Real)
+# The sizes of the columns (or rows) of `gl` with the share `share` of the two beside the split
+# `idx` given to the first. The two keep the sum of their weights, so the others keep their size.
+function _split_sizes(gl::Makie.GridLayout, is_vert::Bool, idx::Int, share::Real)
     a, b = _split_weights(gl, is_vert, idx)
     share = clamp(Float32(share), 0.05f0, 0.95f0)
+    sizes = collect(Any, is_vert ? gl.colsizes : gl.rowsizes)
+    sizes[idx] = Makie.Auto(round((a + b) * share; sigdigits = 3))
+    sizes[idx + 1] = Makie.Auto(round((a + b) * (1 - share); sigdigits = 3))
+    return sizes
+end
+
+function _set_split_share!(gl::Makie.GridLayout, is_vert::Bool, idx::Int, share::Real)
+    sizes = _split_sizes(gl, is_vert, idx, share)
     setsize! = is_vert ? Makie.colsize! : Makie.rowsize!
-    setsize!(gl, idx, Makie.Auto((a + b) * share))
-    setsize!(gl, idx + 1, Makie.Auto((a + b) * (1 - share)))
+    setsize!(gl, idx, sizes[idx])
+    setsize!(gl, idx + 1, sizes[idx + 1])
     return nothing
+end
+
+# The code of the sizes of a grid's columns or rows, as the `layout` line of `@plot` takes them:
+# `[Auto(1.4), Auto(0.6), 200]`, where a number is a size in pixels.
+function _sizes_code(sizes)
+    code(s::Makie.Auto) = "Auto($(s.ratio))"
+    code(s::Makie.Fixed) = string(s.x)
+    code(s::Makie.Relative) = "Relative($(s.x))"
+    code(s) = repr(s)
+    return "[" * join(map(code, sizes), ", ") * "]"
 end
 
 # The shares at which the editor solves a split ahead of a drag; it interpolates between them.
