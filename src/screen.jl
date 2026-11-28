@@ -74,12 +74,6 @@ mutable struct Screen <: Makie.MakieScreen
     selection::Observable{Any}
     brush_selection::Observable{Any}
     id_to_block::Dict{UInt64, Any}
-    plain_annotations::Vector{Dict{Symbol, Any}}
-    plain_annotation_plots::Dict{Int, Vector{AbstractPlot}}
-    plain_annotation_observers::Dict{Int, Vector{Any}}
-    next_plain_ann_id::Int
-    plain_insets::Dict{Int, Tuple{Makie.Axis, Any}}
-    next_plain_inset_id::Int
     editor_include_imports::Bool
     editor_include_figure::Bool
     last_editor_error::Union{Nothing, String}
@@ -132,12 +126,6 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Observable{Any}(nothing),
         Observable{Any}(nothing),
         Dict{UInt64, Any}(),
-        Dict{Symbol, Any}[],
-        Dict{Int, Vector{AbstractPlot}}(),
-        Dict{Int, Vector{Any}}(),
-        1,
-        Dict{Int, Tuple{Makie.Axis, Any}}(),
-        1,
         false,
         false,
         nothing,
@@ -387,18 +375,6 @@ function _clear_observers!(screen::Screen)
     empty!(screen.plot_zorder)
     empty!(screen.id_to_axis)
     empty!(screen.id_to_block)
-    empty!(screen.plain_annotations)
-    empty!(screen.plain_annotation_plots)
-    for obs_list in values(screen.plain_annotation_observers)
-        for o in obs_list
-            try
-                Observables.off(o)
-            catch
-            end
-        end
-    end
-    empty!(screen.plain_annotation_observers)
-    empty!(screen.plain_insets)
     empty!(screen.dirty_scenes)
     empty!(screen.dirty_axes)
     empty!(screen.dirty_plots)

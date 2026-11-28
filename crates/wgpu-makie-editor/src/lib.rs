@@ -15,8 +15,8 @@ pub use panels::{
 mod tests {
     use super::*;
     use wgpu_makie_proto::{
-        AxisMeta, AxisScale, CameraState, ColorSource, CoordSpace, EditorAnnotationSpec,
-        EditorCommand, EditorDocumentSnapshot, EditorEntryValue, EditorInsetSpec,
+        AxisMeta, AxisScale, CameraState, ColorSource, CoordSpace, EditorCommand,
+        EditorDocumentSnapshot, EditorEntryValue, EditorInsetSpec, EditorMarkHandle, EditorMarkSpec,
         EditorInspectorSpec, EditorLayerSpec, EditorMappingEntry, InspectorMeta, LightState,
         LinesData, PlotPayload, PrimitiveKind, ScalarOrBuffer, SceneState, ServerMessage,
         TypedBuffer,
@@ -82,14 +82,16 @@ mod tests {
                 digits: 4,
                 has_callback: false,
             }),
-            annotations: vec![EditorAnnotationSpec {
+            marks: vec![EditorMarkSpec {
                 id: 1,
-                kind: "text".into(),
-                text: "Marker".into(),
-                source_expr: None,
+                code: "T(0.5rel, 0.5rel) * TextMark(\"Marker\")".into(),
                 visible: true,
                 axis_id: None,
-                kwargs: vec![],
+                handles: vec![EditorMarkHandle {
+                    name: "place".into(),
+                    x: Some((0.5, true)),
+                    y: Some((0.5, true)),
+                }],
             }],
             insets: vec![EditorInsetSpec {
                 id: 1,
@@ -246,53 +248,36 @@ mod tests {
         model.redo(&mut actions);
         assert_eq!(actions.len(), 3);
 
-        // Add annotation -> server assigns id 7 -> undo removes id 7 -> redo re-adds -> server assigns id 9 -> undo removes id 9
+        // Add mark -> server assigns id 7 -> undo removes id 7 -> redo re-adds -> server assigns id 9 -> undo removes id 9
         let mut actions2 = Vec::new();
-        model.push_add_annotation(
-            &mut actions2,
-            EditorCommand::AddAnnotation {
-                kind: "text".into(),
-                text: "Peak".into(),
-                source_expr: None,
-                axis_id: Some(10),
-                kwargs: vec![("x".into(), "1.0".into()), ("y".into(), "2.0".into())],
-            },
-        );
-        let mut snap7 = sample_snapshot();
-        snap7.annotations.push(EditorAnnotationSpec {
-            id: 7,
-            kind: "text".into(),
-            text: "Peak".into(),
-            source_expr: None,
+        let code = "T(1, 2) * TextMark(\"Peak\")".to_string();
+        model.push_add_mark(&mut actions2, EditorCommand::AddMark { code: code.clone() });
+        let mark = |id| EditorMarkSpec {
+            id,
+            code: code.clone(),
             visible: true,
             axis_id: Some(10),
-            kwargs: vec![],
-        });
+            handles: vec![],
+        };
+        let mut snap7 = sample_snapshot();
+        snap7.marks.push(mark(7));
         model.apply_server_message(&ServerMessage::SyncEditorState { state: snap7 });
         model.undo(&mut actions2);
         assert!(matches!(
             actions2.last(),
             Some(EditorAction::Send(wgpu_makie_proto::ClientMessage::EditorCommand {
-                command: EditorCommand::RemoveAnnotation { id: 7 }
+                command: EditorCommand::RemoveLayer { layer_id: 7 }
             }))
         ));
         model.redo(&mut actions2);
         let mut snap9 = sample_snapshot();
-        snap9.annotations.push(EditorAnnotationSpec {
-            id: 9,
-            kind: "text".into(),
-            text: "Peak".into(),
-            source_expr: None,
-            visible: true,
-            axis_id: Some(10),
-            kwargs: vec![],
-        });
+        snap9.marks.push(mark(9));
         model.apply_server_message(&ServerMessage::SyncEditorState { state: snap9 });
         model.undo(&mut actions2);
         assert!(matches!(
             actions2.last(),
             Some(EditorAction::Send(wgpu_makie_proto::ClientMessage::EditorCommand {
-                command: EditorCommand::RemoveAnnotation { id: 9 }
+                command: EditorCommand::RemoveLayer { layer_id: 9 }
             }))
         ));
     }

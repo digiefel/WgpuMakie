@@ -770,15 +770,25 @@ pub struct LayoutMeta {
     pub drag_specs: Vec<BlockDragSpec>,
 }
 
+/// One mark line of the plot code, such as `T(4.2, 1.6) * TextMark("peak")` or `VSpanMark(3, 5)`.
+/// Its `id` is the id of its line, so the layer commands hide and remove it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EditorAnnotationSpec {
+pub struct EditorMarkSpec {
     pub id: u32,
-    pub kind: String,
-    pub text: String,
-    pub source_expr: Option<String>,
+    pub code: String,
     pub visible: bool,
     pub axis_id: Option<u64>,
-    pub kwargs: Vec<(String, EditorEntryValue)>,
+    pub handles: Vec<EditorMarkHandle>,
+}
+
+/// A point of a mark that the editor shows and drags, such as the place `T(x, y)` of a label or an
+/// edge of a span. Each coordinate is `(value, relative)`: a value on the axis, or a fraction of the
+/// panel when `relative` is true. A coordinate is `None` on an axis that the handle does not move.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditorMarkHandle {
+    pub name: String,
+    pub x: Option<(f64, bool)>,
+    pub y: Option<(f64, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -807,7 +817,7 @@ pub struct EditorDocumentSnapshot {
     pub theme: Option<EditorThemeSpec>,
     pub inspector: Option<EditorInspectorSpec>,
     #[serde(default)]
-    pub annotations: Vec<EditorAnnotationSpec>,
+    pub marks: Vec<EditorMarkSpec>,
     #[serde(default)]
     pub insets: Vec<EditorInsetSpec>,
     #[serde(default)]
@@ -939,28 +949,21 @@ pub enum EditorCommand {
         element_index: u32,
         pos: [f64; 3],
     },
-    AddAnnotation {
-        kind: String,
-        text: String,
-        source_expr: Option<String>,
-        axis_id: Option<u64>,
-        kwargs: Vec<(String, String)>,
+    /// Add the mark `code` as the last line of the plot.
+    AddMark {
+        code: String,
     },
-    SetAnnotationAttr {
+    /// Replace the code of the mark line `id`.
+    SetMark {
         id: u32,
-        key: String,
-        expr: String,
+        code: String,
     },
-    MoveAnnotation {
+    /// Move the handle `handle` of the mark line `id`, each coordinate in the unit of that handle.
+    MoveMark {
         id: u32,
-        updates: Vec<(String, f64)>,
-    },
-    SetAnnotationVisible {
-        id: u32,
-        visible: bool,
-    },
-    RemoveAnnotation {
-        id: u32,
+        handle: String,
+        x: Option<f64>,
+        y: Option<f64>,
     },
     AddInset {
         axis_id: Option<u64>,
@@ -1298,14 +1301,16 @@ mod tests {
                     digits: 4,
                     has_callback: false,
                 }),
-                annotations: vec![EditorAnnotationSpec {
+                marks: vec![EditorMarkSpec {
                     id: 1,
-                    kind: "callout".into(),
-                    text: "Peak".into(),
-                    source_expr: None,
+                    code: "T(4, 2) * TextMark(\"Peak\")".into(),
                     visible: true,
                     axis_id: Some(10),
-                    kwargs: vec![],
+                    handles: vec![EditorMarkHandle {
+                        name: "place".into(),
+                        x: Some((4.0, false)),
+                        y: Some((0.9, true)),
+                    }],
                 }],
                 insets: vec![EditorInsetSpec {
                     id: 1,

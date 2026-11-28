@@ -4,6 +4,7 @@ use crate::icons::{draw_icon, icon_button, icon_button_colored, tab_icon_button,
 use crate::model::{EditorAction, EditorModel, EditorTab};
 use crate::widgets::{
     add_slot_button, bool_or_expr_row, clear_slot_button, color_or_expr_row, colormap_or_expr_row, column_or_expr_row,
+    expr_text_input,
     combo_or_expr_row, fuzzy_pick, PickItem, FIELD_FILL, VALUE_TEXT,
     format_rgba_expr, parse_makie_color_expr, prop_row, section_card, segmented_choice,
     slider_or_expr_row, text_or_expr_row, ACCENT_AMBER, ACCENT_INDIGO,
@@ -11,11 +12,12 @@ use crate::widgets::{
     MUTED_LABEL,
 };
 use wgpu_makie_proto::{
-    ClientMessage, EditorAnnotationSpec, EditorCommand, EditorDocumentSnapshot,
+    ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorMarkSpec,
 };
 use wgpu_makie_scene::inspector::format_tooltip;
 use wgpu_makie_scene::manipulate::{
-    data_to_pixel, default_inset_bbox, DirectManipController, ToolMode,
+    data_to_pixel, default_inset_bbox, fmt_f64, replace_text_mark_literal, DirectManipController,
+    ToolMode,
 };
 use wgpu_makie_scene::scene::SceneGraph;
 
@@ -195,7 +197,7 @@ pub fn draw_toolbar(
                 ui,
                 IconKind::Annotate,
                 is_annotate_tool(model.tool_mode) || model.annotate_menu_open,
-                "Add annotation or inset",
+                "Add mark or inset",
             );
             plus_btn_rect = plus_resp.rect;
             plus_hovered = plus_resp.hovered();
@@ -530,37 +532,20 @@ pub fn draw_inspector_dock(
             ui.monospace(format!("Y: [{:.4}, {:.4}]  mean {:.4}", brush.y_min, brush.y_max, brush.y_mean));
         }
         ui.horizontal(|ui| {
+            let [x0, y0, x1, y1] = brush.rect_data;
             if ui.button("Save as Rect").clicked() {
-                model.push_add_annotation(
-                    &mut actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "rect".into(),
-                        text: format!("{} pts", brush.total_points),
-                        source_expr: None,
-                        axis_id: Some(brush.axis_id),
-                        kwargs: vec![
-                            ("xmin".into(), format!("{:.4}", brush.rect_data[0])),
-                            ("ymin".into(), format!("{:.4}", brush.rect_data[1])),
-                            ("xmax".into(), format!("{:.4}", brush.rect_data[2])),
-                            ("ymax".into(), format!("{:.4}", brush.rect_data[3])),
-                        ],
-                    },
+                let code = format!(
+                    "T({}, {}) * RectMark(w = {}, h = {}, color = (:gray50, 0.2))",
+                    fmt_f64(0.5 * (x0 + x1)),
+                    fmt_f64(0.5 * (y0 + y1)),
+                    fmt_f64(x1 - x0),
+                    fmt_f64(y1 - y0)
                 );
+                model.push_add_mark(&mut actions, EditorCommand::AddMark { code });
             }
             if ui.button("Save as V-Span").clicked() {
-                model.push_add_annotation(
-                    &mut actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "vspan".into(),
-                        text: String::new(),
-                        source_expr: None,
-                        axis_id: Some(brush.axis_id),
-                        kwargs: vec![
-                            ("xmin".into(), format!("{:.4}", brush.rect_data[0])),
-                            ("xmax".into(), format!("{:.4}", brush.rect_data[2])),
-                        ],
-                    },
-                );
+                let code = format!("VSpanMark({}, {})", fmt_f64(x0), fmt_f64(x1));
+                model.push_add_mark(&mut actions, EditorCommand::AddMark { code });
             }
             if ui.button("Clear Brush").clicked() {
                 let axis_id = brush.axis_id;
@@ -2749,140 +2734,64 @@ fn draw_annotations_tab(
         .and_then(|id| graph.axes.get(&id))
         .map(|a| [0.5 * (a.limits[0] + a.limits[2]), 0.5 * (a.limits[1] + a.limits[3]), a.limits[2] - a.limits[0], a.limits[3] - a.limits[1]])
         .unwrap_or([0.5, 0.5, 1.0, 1.0]);
+    // A new mark goes at fractions of the panel: values on the axis when its limits are known,
+    // otherwise `rel` values. `x_at` and `y_at` give a place, `w_of` and `h_of` a length.
+    let limits = default_axis_id.and_then(|id| graph.axes.get(&id)).map(|a| a.limits);
+    let rel = |f: f64| format!("{}rel", fmt_f64(f));
+    let x_at = |f: f64| limits.map_or_else(|| rel(f), |l| fmt_f64(l[0] + f * (l[2] - l[0])));
+    let y_at = |f: f64| limits.map_or_else(|| rel(f), |l| fmt_f64(l[1] + f * (l[3] - l[1])));
+    let w_of = |f: f64| limits.map_or_else(|| rel(f), |l| fmt_f64(f * (l[2] - l[0])));
+    let h_of = |f: f64| limits.map_or_else(|| rel(f), |l| fmt_f64(f * (l[3] - l[1])));
 
-    section_card(ui, "Add Annotation or Inset", ACCENT_AMBER, "ann_add_card", true, |ui| {
+    section_card(ui, "Add Mark or Inset", ACCENT_AMBER, "ann_add_card", true, |ui| {
         prop_row(ui, "Text", LABEL_COL_WIDTH, |ui| {
             let w = (ui.available_width() - 8.0).clamp(50.0, 180.0);
             ui.add(egui::TextEdit::singleline(&mut model.new_ann_text).desired_width(w));
         });
+        let mut add = None;
         ui.horizontal_wrapped(|ui| {
             if ui.small_button("+ Text").clicked() {
-                model.push_add_annotation(
-                    actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "text".into(),
-                        text: model.new_ann_text.clone(),
-                        source_expr: None,
-                        axis_id: default_axis_id,
-                        kwargs: vec![
-                            ("x".into(), format!("{:.3}", default_center[0])),
-                            ("y".into(), format!("{:.3}", default_center[1])),
-                        ],
-                    },
-                );
+                add = replace_text_mark_literal("T(0.5rel, 0.5rel) * TextMark(\"\")", &model.new_ann_text);
             }
             if ui.small_button("+ Arrow").clicked() {
-                let dx = default_center[2] * 0.15;
-                let dy = default_center[3] * 0.15;
-                model.push_add_annotation(
-                    actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "arrow".into(),
-                        text: String::new(),
-                        source_expr: None,
-                        axis_id: default_axis_id,
-                        kwargs: vec![
-                            ("x".into(), format!("{:.3}", default_center[0] - dx)),
-                            ("y".into(), format!("{:.3}", default_center[1] - dy)),
-                            ("x2".into(), format!("{:.3}", default_center[0] + dx)),
-                            ("y2".into(), format!("{:.3}", default_center[1] + dy)),
-                        ],
-                    },
-                );
+                add = Some(format!(
+                    "ArrowMark(({}, {}), ({}, {}))",
+                    x_at(0.35),
+                    y_at(0.35),
+                    x_at(0.65),
+                    y_at(0.65)
+                ));
             }
             if ui.small_button("+ Callout").clicked() {
-                let dx = default_center[2] * 0.14;
-                let dy = default_center[3] * 0.14;
-                model.push_add_annotation(
-                    actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "callout".into(),
-                        text: model.new_ann_text.clone(),
-                        source_expr: None,
-                        axis_id: default_axis_id,
-                        kwargs: vec![
-                            ("x".into(), format!("{:.3}", default_center[0])),
-                            ("y".into(), format!("{:.3}", default_center[1])),
-                            ("tx".into(), format!("{:.3}", default_center[0] + dx)),
-                            ("ty".into(), format!("{:.3}", default_center[1] + dy)),
-                        ],
-                    },
+                let code = format!(
+                    "T({}, {}) * (TextMark(\"\") + ArrowMark((0, 0), ({}, {})))",
+                    x_at(0.5),
+                    y_at(0.5),
+                    w_of(0.14),
+                    h_of(0.14)
                 );
+                add = replace_text_mark_literal(&code, &model.new_ann_text);
             }
             if ui.small_button("+ V-Span").clicked() {
-                let hw = default_center[2] * 0.12;
-                model.push_add_annotation(
-                    actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "vspan".into(),
-                        text: String::new(),
-                        source_expr: None,
-                        axis_id: default_axis_id,
-                        kwargs: vec![
-                            ("xmin".into(), format!("{:.3}", default_center[0] - hw)),
-                            ("xmax".into(), format!("{:.3}", default_center[0] + hw)),
-                        ],
-                    },
-                );
+                add = Some(format!("VSpanMark({}, {})", x_at(0.38), x_at(0.62)));
             }
             if ui.small_button("+ H-Span").clicked() {
-                let hh = default_center[3] * 0.12;
-                model.push_add_annotation(
-                    actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "hspan".into(),
-                        text: String::new(),
-                        source_expr: None,
-                        axis_id: default_axis_id,
-                        kwargs: vec![
-                            ("ymin".into(), format!("{:.3}", default_center[1] - hh)),
-                            ("ymax".into(), format!("{:.3}", default_center[1] + hh)),
-                        ],
-                    },
-                );
+                add = Some(format!("HSpanMark({}, {})", y_at(0.38), y_at(0.62)));
             }
             if ui.small_button("+ Rect").clicked() {
-                let hw = default_center[2] * 0.12;
-                let hh = default_center[3] * 0.12;
-                model.push_add_annotation(
-                    actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "rect".into(),
-                        text: String::new(),
-                        source_expr: None,
-                        axis_id: default_axis_id,
-                        kwargs: vec![
-                            ("xmin".into(), format!("{:.3}", default_center[0] - hw)),
-                            ("xmax".into(), format!("{:.3}", default_center[0] + hw)),
-                            ("ymin".into(), format!("{:.3}", default_center[1] - hh)),
-                            ("ymax".into(), format!("{:.3}", default_center[1] + hh)),
-                        ],
-                    },
-                );
+                add = Some(format!(
+                    "T({}, {}) * RectMark(w = {}, h = {}, color = (:gray50, 0.2))",
+                    x_at(0.5),
+                    y_at(0.5),
+                    w_of(0.24),
+                    h_of(0.24)
+                ));
             }
             if ui.small_button("+ H-Line").clicked() {
-                model.push_add_annotation(
-                    actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "hline".into(),
-                        text: String::new(),
-                        source_expr: None,
-                        axis_id: default_axis_id,
-                        kwargs: vec![("y".into(), format!("{:.3}", default_center[1]))],
-                    },
-                );
+                add = Some(format!("HLineMark({})", y_at(0.5)));
             }
             if ui.small_button("+ V-Line").clicked() {
-                model.push_add_annotation(
-                    actions,
-                    EditorCommand::AddAnnotation {
-                        kind: "vline".into(),
-                        text: String::new(),
-                        source_expr: None,
-                        axis_id: default_axis_id,
-                        kwargs: vec![("x".into(), format!("{:.3}", default_center[0]))],
-                    },
-                );
+                add = Some(format!("VLineMark({})", x_at(0.5)));
             }
             if ui.small_button("+ Zoom Inset").clicked() {
                 let hw = default_center[2] * 0.2;
@@ -2898,147 +2807,47 @@ fn draw_annotations_tab(
                 );
             }
         });
-
-        if model.has_grafico() {
-            prop_row(ui, "Fit Var", LABEL_COL_WIDTH, |ui| {
-                let fw = (ui.available_width() - 78.0).clamp(36.0, 110.0);
-                ui.add(egui::TextEdit::singleline(&mut model.new_ann_source).desired_width(fw));
-                if ui.small_button("+ Fit Label").clicked() && !model.new_ann_source.trim().is_empty() {
-                    model.push_add_annotation(
-                        actions,
-                        EditorCommand::AddAnnotation {
-                            kind: "fit_label".into(),
-                            text: String::new(),
-                            source_expr: Some(model.new_ann_source.trim().to_string()),
-                            axis_id: default_axis_id,
-                            kwargs: vec![
-                                ("x".into(), "0.05".into()),
-                                ("y".into(), "0.94".into()),
-                                ("space".into(), ":relative".into()),
-                            ],
-                        },
-                    );
-                }
-            });
+        if let Some(code) = add {
+            model.push_add_mark(actions, EditorCommand::AddMark { code });
         }
+
+        // TODO: add a fit label as a mark once a mark line can show the result of a fit.
     });
 
     ui.add_space(5.0);
     let doc_opt = model.doc.clone();
-    let anns: Vec<EditorAnnotationSpec> = doc_opt
-        .as_ref()
-        .map(|d| d.annotations.clone())
-        .unwrap_or_default();
+    let marks: Vec<EditorMarkSpec> = doc_opt.as_ref().map(|d| d.marks.clone()).unwrap_or_default();
 
-    section_card(ui, &format!("Annotations ({})", anns.len()), ACCENT_INDIGO, "ann_list_card", true, |ui| {
-    for ann in &anns {
-        let is_sel = model.selected_annotation == Some(ann.id);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+    // One row for each mark line: its visibility, its code and a button that removes it.
+    section_card(ui, &format!("Marks ({})", marks.len()), ACCENT_INDIGO, "ann_list_card", true, |ui| {
+        for mark in &marks {
             ui.horizontal(|ui| {
-                let mut vis = ann.visible;
+                let mut vis = mark.visible;
                 if ui.checkbox(&mut vis, "").changed() {
                     model.push_command(
                         actions,
-                        EditorCommand::SetAnnotationVisible {
-                            id: ann.id,
-                            visible: vis,
-                        },
-                        Some(EditorCommand::SetAnnotationVisible {
-                            id: ann.id,
-                            visible: !vis,
-                        }),
+                        EditorCommand::SetLayerVisible { layer_id: mark.id, visible: vis },
+                        Some(EditorCommand::SetLayerVisible { layer_id: mark.id, visible: !vis }),
                     );
                 }
-                let summary = if ann.text.is_empty() {
-                    ann.source_expr
-                        .as_deref()
-                        .map(|s| format!("#{} :{} ({s})", ann.id, ann.kind))
-                        .unwrap_or_else(|| format!("#{} :{}", ann.id, ann.kind))
-                } else {
-                    format!("#{} :{} \"{}\"", ann.id, ann.kind, ann.text.replace('\n', " "))
-                };
-                if ui.selectable_label(is_sel, summary).clicked() {
-                    model.selected_annotation = Some(ann.id);
+                let w = ui.available_width() - 28.0;
+                let key = format!("mark_code_{}", mark.id);
+                let (new_code, resp) = expr_text_input(ui, model, &key, &mark.code, w);
+                if resp.gained_focus() {
+                    model.selected_mark = Some(mark.id);
+                }
+                if let Some(code) = new_code {
+                    model.push_command(
+                        actions,
+                        EditorCommand::SetMark { id: mark.id, code },
+                        Some(EditorCommand::SetMark { id: mark.id, code: mark.code.clone() }),
+                    );
                 }
                 if ui.small_button("×").clicked() {
-                    model.push_remove_annotation(actions, ann.id);
+                    model.push_remove_mark(actions, mark.id);
                 }
             });
-            if is_sel {
-                if ann.source_expr.is_none() {
-                    if let Some(new_t) = text_or_expr_row(
-                        ui,
-                        model,
-                        &format!("ann_text_{}", ann.id),
-                        "text",
-                        &ann.text,
-                    ) {
-                        model.push_command(
-                            actions,
-                            EditorCommand::SetAnnotationAttr {
-                                id: ann.id,
-                                key: "text".into(),
-                                expr: new_t,
-                            },
-                            Some(EditorCommand::SetAnnotationAttr {
-                                id: ann.id,
-                                key: "text".into(),
-                                expr: format!("{:?}", ann.text),
-                            }),
-                        );
-                    }
-                }
-                for (k, ev) in &ann.kwargs {
-                    let row_k = format!("ann_{}_{}", ann.id, k);
-                    let changed = match k.as_str() {
-                        "color" | "strokecolor" | "bgcolor" | "bordercolor" | "textcolor" => {
-                            color_or_expr_row(ui, model, &row_k, k, &ev.expr, ev.is_literal)
-                        }
-                        "fontsize" | "linewidth" | "strokewidth" | "arrowsize" => {
-                            slider_or_expr_row(
-                                ui,
-                                model,
-                                &row_k,
-                                k,
-                                &ev.expr,
-                                ev.is_literal,
-                                0.5..=48.0,
-                                0.25,
-                            )
-                        }
-                        "space" => combo_or_expr_row(
-                            ui,
-                            model,
-                            &row_k,
-                            k,
-                            &ev.expr,
-                            &[":data", ":relative"],
-                        ),
-                        "linestyle" => {
-                            combo_or_expr_row(ui, model, &row_k, k, &ev.expr, LINESTYLES)
-                        }
-                        _ => text_or_expr_row(ui, model, &row_k, k, &ev.expr),
-                    };
-                    if let Some(new_expr) = changed {
-                        let prev = ev.expr.clone();
-                        model.push_command(
-                            actions,
-                            EditorCommand::SetAnnotationAttr {
-                                id: ann.id,
-                                key: k.clone(),
-                                expr: new_expr,
-                            },
-                            Some(EditorCommand::SetAnnotationAttr {
-                                id: ann.id,
-                                key: k.clone(),
-                                expr: prev,
-                            }),
-                        );
-                    }
-                }
-            }
-        });
-    }
+        }
     });
 
     if let Some(doc) = &doc_opt {
@@ -3356,7 +3165,7 @@ pub fn show_timeline_bar(ui: &mut egui::Ui, model: &mut EditorModel) -> Vec<Edit
     actions
 }
 
-/// Draw annotation control handles, subplot resize dividers, guide drag previews, and brush overlays.
+/// Draw mark handles, subplot resize dividers, guide drag previews, and brush overlays.
 pub fn draw_canvas_overlays(
     ctx: &egui::Context,
     graph: &SceneGraph,
@@ -3446,7 +3255,7 @@ pub fn draw_canvas_overlays(
         }
 
         for h in manip.compute_handles(graph, model.doc.as_ref()) {
-            let selected = model.selected_annotation == Some(h.ann_id);
+            let selected = model.selected_mark == Some(h.mark_id);
             let fill = if selected {
                 egui::Color32::from_rgb(245, 140, 30)
             } else {
@@ -3780,7 +3589,7 @@ fn draw_sample_indicator(
     painter.circle_filled(center, 2.0, color);
 }
 
-/// Draw a floating inline text box when editing a text or callout annotation on the canvas.
+/// Draw a floating inline text box when editing the text of a `TextMark` on the canvas.
 pub fn draw_inline_text_editor(
     ctx: &egui::Context,
     graph: &SceneGraph,
@@ -3788,7 +3597,7 @@ pub fn draw_inline_text_editor(
     plot_rect_pts: egui::Rect,
 ) -> Vec<EditorAction> {
     let mut actions = Vec::new();
-    let Some(mut ed) = model.inline_edit_ann.take() else {
+    let Some(mut ed) = model.inline_edit_mark.take() else {
         return actions;
     };
     let scale = graph.px_per_unit.max(0.5) / ctx.pixels_per_point().max(0.5);
@@ -3821,23 +3630,23 @@ pub fn draw_inline_text_editor(
     if escape {
         // Discard changes
     } else if enter || lost_focus {
-        if ed.draft != ed.orig_text {
-            model.push_command(
-                &mut actions,
-                EditorCommand::SetAnnotationAttr {
-                    id: ed.ann_id,
-                    key: "text".into(),
-                    expr: ed.draft.clone(),
-                },
-                Some(EditorCommand::SetAnnotationAttr {
-                    id: ed.ann_id,
-                    key: "text".into(),
-                    expr: ed.orig_text.clone(),
-                }),
-            );
+        let old_code = model
+            .doc
+            .as_ref()
+            .and_then(|d| d.marks.iter().find(|m| m.id == ed.mark_id))
+            .map(|m| m.code.clone());
+        let new_code = old_code.as_deref().and_then(|c| replace_text_mark_literal(c, &ed.draft));
+        if let (Some(old), Some(new)) = (old_code, new_code) {
+            if ed.draft != ed.orig_text {
+                model.push_command(
+                    &mut actions,
+                    EditorCommand::SetMark { id: ed.mark_id, code: new },
+                    Some(EditorCommand::SetMark { id: ed.mark_id, code: old }),
+                );
+            }
         }
     } else {
-        model.inline_edit_ann = Some(ed);
+        model.inline_edit_mark = Some(ed);
     }
 
     actions

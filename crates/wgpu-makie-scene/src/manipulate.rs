@@ -1,9 +1,9 @@
-//! Direct manipulation controller for interactive annotations, layout resizing, guide dragging, insets, and brushing.
+//! Direct manipulation controller for mark handles, layout resizing, guide dragging, insets, and brushing.
 
 use crate::camera::{apply_scale, inverse_scale};
 use crate::scene::SceneGraph;
 use wgpu_makie_proto::{
-    AxisMeta, ClientMessage, EditorAnnotationSpec, EditorCommand, EditorDocumentSnapshot,
+    AxisMeta, ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorMarkSpec,
     LayoutBlockKind, LayoutMeta, PrimitiveKind,
 };
 
@@ -47,24 +47,16 @@ impl ToolMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnnHandleKind {
-    Primary,
-    Endpoint2,
-    TextAnchor,
-    LeftEdge,
-    RightEdge,
-    BottomEdge,
-    TopEdge,
-    Body,
-}
-
+/// A handle of a mark line placed on screen, in bottom-left unitless Makie pixels.
+/// `x` and `y` are the coordinates sent by Julia: `(value, relative)`, or `None` on an axis that the
+/// handle does not move.
 #[derive(Debug, Clone, PartialEq)]
-pub struct AnnotationHandleVisual {
-    pub ann_id: u32,
-    pub kind: AnnHandleKind,
+pub struct MarkHandleVisual {
+    pub mark_id: u32,
+    pub handle: String,
     pub axis_id: u64,
-    pub is_relative: bool,
+    pub x: Option<(f64, bool)>,
+    pub y: Option<(f64, bool)>,
     pub pos_px: [f32; 2],
 }
 
@@ -87,13 +79,13 @@ pub struct BrushSummary {
 
 #[derive(Debug, Clone)]
 pub enum DragTarget {
-    AnnotationHandle {
-        ann_id: u32,
-        handle_kind: AnnHandleKind,
+    MarkHandle {
+        mark_id: u32,
+        handle: String,
         axis_id: u64,
-        is_relative: bool,
+        x: Option<(f64, bool)>,
+        y: Option<(f64, bool)>,
         start_px: [f64; 2],
-        orig_vals: Vec<(String, f64)>,
     },
     InsetResize {
         inset_id: u32,
@@ -139,7 +131,7 @@ pub enum DragTarget {
 pub struct ManipOutcome {
     pub messages: Vec<ClientMessage>,
     pub undo_pair: Option<(EditorCommand, EditorCommand)>,
-    pub selected_annotation: Option<u32>,
+    pub selected_mark: Option<u32>,
     pub brush: Option<BrushSummary>,
     pub clear_brush: bool,
 }
@@ -168,7 +160,7 @@ impl DirectManipController {
         self.preview_drag = None;
     }
 
-    /// Return `true` while dragging out a new arrow or callout annotation.
+    /// Return `true` while dragging out a new arrow or callout mark.
     pub fn is_creating_arrow_like(&self) -> bool {
         matches!(
             self.active_drag,
@@ -190,8 +182,9 @@ impl DirectManipController {
         }
     }
 
-    /// Hit-test a text or callout annotation anchor or label box in bottom-left unitless pixels.
-    pub fn hit_text_annotation(
+    /// Hit-test the place or the label box of a mark with a `TextMark("…")`, in bottom-left unitless
+    /// pixels. Return the mark id, its text and the place on screen.
+    pub fn hit_text_mark(
         &self,
         graph: &SceneGraph,
         doc_opt: Option<&EditorDocumentSnapshot>,
@@ -199,219 +192,67 @@ impl DirectManipController {
     ) -> Option<(u32, String, [f32; 2])> {
         let doc = doc_opt?;
         for h in self.compute_handles(graph, Some(doc)) {
-            let Some(ann) = doc.annotations.iter().find(|a| a.id == h.ann_id) else {
-                continue;
-            };
-            let matches_kind = (ann.kind == "text" && h.kind == AnnHandleKind::Primary)
-                || (ann.kind == "callout" && h.kind == AnnHandleKind::TextAnchor);
-            if !matches_kind {
+            if h.handle != "place" {
                 continue;
             }
-            let w_est = (ann.text.len().max(4) as f64) * 8.5 + 16.0;
+            let Some(mark) = doc.marks.iter().find(|m| m.id == h.mark_id) else {
+                continue;
+            };
+            let Some((_, text)) = text_mark_literal(&mark.code) else {
+                continue;
+            };
+            let w_est = (text.len().max(4) as f64) * 8.5 + 16.0;
             if pos_px[0] >= (h.pos_px[0] as f64) - 12.0
                 && pos_px[0] <= (h.pos_px[0] as f64) + w_est
                 && (pos_px[1] - (h.pos_px[1] as f64)).abs() <= 18.0
             {
-                return Some((ann.id, ann.text.clone(), h.pos_px));
+                return Some((mark.id, text, h.pos_px));
             }
         }
         None
     }
 
-    /// Compute screen-space annotation handles (in bottom-left unitless Makie pixels).
+    /// Compute the screen-space handles of the visible marks (in bottom-left unitless Makie pixels).
     pub fn compute_handles(
         &self,
         graph: &SceneGraph,
         doc_opt: Option<&EditorDocumentSnapshot>,
-    ) -> Vec<AnnotationHandleVisual> {
+    ) -> Vec<MarkHandleVisual> {
         let Some(doc) = doc_opt else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for ann in &doc.annotations {
-            if !ann.visible {
-                continue;
-            }
-            let Some(ax) = resolve_ann_axis(graph, ann) else {
+        for mark in doc.marks.iter().filter(|m| m.visible) {
+            let Some(ax) = resolve_mark_axis(graph, mark) else {
                 continue;
             };
             let Some(vp) = graph.scenes.get(&ax.data_scene_id).map(|s| s.state.viewport) else {
                 continue;
             };
-            let is_rel = kw_str(&ann.kwargs, "space").as_deref() == Some(":relative")
-                || (ann.kind == "fit_label" && kw_str(&ann.kwargs, "space").is_none());
-
-            let to_px = |x: f64, y: f64| -> Option<[f32; 2]> {
-                if is_rel {
-                    Some(relative_to_pixel(vp, [x, y]))
-                } else {
-                    data_to_pixel(ax, vp, [x, y])
-                }
-            };
-
-            match ann.kind.as_str() {
-                "text" | "fit_label" => {
-                    let x = kw_f64(&ann.kwargs, "x")
-                        .unwrap_or(if ann.kind == "fit_label" { 0.04 } else { 0.5 });
-                    let y = kw_f64(&ann.kwargs, "y")
-                        .unwrap_or(if ann.kind == "fit_label" { 0.94 } else { 0.5 });
-                    if let Some(p) = to_px(x, y) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::Primary,
-                            axis_id: ax.axis_id,
-                            is_relative: is_rel,
-                            pos_px: p,
-                        });
-                    }
-                }
-                "arrow" => {
-                    let x = kw_f64(&ann.kwargs, "x").unwrap_or(0.0);
-                    let y = kw_f64(&ann.kwargs, "y").unwrap_or(0.0);
-                    let x2 = kw_f64(&ann.kwargs, "x2").unwrap_or(x + 1.0);
-                    let y2 = kw_f64(&ann.kwargs, "y2").unwrap_or(y + 1.0);
-                    if let Some(p1) = to_px(x, y) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::Primary,
-                            axis_id: ax.axis_id,
-                            is_relative: is_rel,
-                            pos_px: p1,
-                        });
-                    }
-                    if let Some(p2) = to_px(x2, y2) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::Endpoint2,
-                            axis_id: ax.axis_id,
-                            is_relative: is_rel,
-                            pos_px: p2,
-                        });
-                    }
-                }
-                "callout" => {
-                    let x = kw_f64(&ann.kwargs, "x").unwrap_or(0.5);
-                    let y = kw_f64(&ann.kwargs, "y").unwrap_or(0.5);
-                    let tx = kw_f64(&ann.kwargs, "tx")
-                        .unwrap_or_else(|| x + kw_f64(&ann.kwargs, "dx").unwrap_or(0.5));
-                    let ty = kw_f64(&ann.kwargs, "ty")
-                        .unwrap_or_else(|| y + kw_f64(&ann.kwargs, "dy").unwrap_or(0.5));
-                    if let Some(p1) = to_px(x, y) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::Primary,
-                            axis_id: ax.axis_id,
-                            is_relative: is_rel,
-                            pos_px: p1,
-                        });
-                    }
-                    if let Some(pt) = to_px(tx, ty) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::TextAnchor,
-                            axis_id: ax.axis_id,
-                            is_relative: is_rel,
-                            pos_px: pt,
-                        });
-                    }
-                }
-                "vspan" => {
-                    let xmin = kw_f64(&ann.kwargs, "xmin").unwrap_or(0.0);
-                    let xmax = kw_f64(&ann.kwargs, "xmax").unwrap_or(1.0);
-                    let ymid = 0.5 * (ax.limits[1] + ax.limits[3]);
-                    if let Some(pl) = data_to_pixel(ax, vp, [xmin, ymid]) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::LeftEdge,
-                            axis_id: ax.axis_id,
-                            is_relative: false,
-                            pos_px: pl,
-                        });
-                    }
-                    if let Some(pr) = data_to_pixel(ax, vp, [xmax, ymid]) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::RightEdge,
-                            axis_id: ax.axis_id,
-                            is_relative: false,
-                            pos_px: pr,
-                        });
-                    }
-                }
-                "hspan" => {
-                    let ymin = kw_f64(&ann.kwargs, "ymin").unwrap_or(0.0);
-                    let ymax = kw_f64(&ann.kwargs, "ymax").unwrap_or(1.0);
-                    let xmid = 0.5 * (ax.limits[0] + ax.limits[2]);
-                    if let Some(pb) = data_to_pixel(ax, vp, [xmid, ymin]) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::BottomEdge,
-                            axis_id: ax.axis_id,
-                            is_relative: false,
-                            pos_px: pb,
-                        });
-                    }
-                    if let Some(pt) = data_to_pixel(ax, vp, [xmid, ymax]) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::TopEdge,
-                            axis_id: ax.axis_id,
-                            is_relative: false,
-                            pos_px: pt,
-                        });
-                    }
-                }
-                "rect" => {
-                    let xmin = kw_f64(&ann.kwargs, "xmin").unwrap_or(0.0);
-                    let xmax = kw_f64(&ann.kwargs, "xmax").unwrap_or(1.0);
-                    let ymin = kw_f64(&ann.kwargs, "ymin").unwrap_or(0.0);
-                    let ymax = kw_f64(&ann.kwargs, "ymax").unwrap_or(1.0);
-                    if let Some(p1) = to_px(xmin, ymin) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::Primary,
-                            axis_id: ax.axis_id,
-                            is_relative: is_rel,
-                            pos_px: p1,
-                        });
-                    }
-                    if let Some(p2) = to_px(xmax, ymax) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::Endpoint2,
-                            axis_id: ax.axis_id,
-                            is_relative: is_rel,
-                            pos_px: p2,
-                        });
-                    }
-                }
-                "hline" => {
-                    let y = kw_f64(&ann.kwargs, "y").unwrap_or(0.0);
-                    let xmid = 0.5 * (ax.limits[0] + ax.limits[2]);
-                    if let Some(p) = data_to_pixel(ax, vp, [xmid, y]) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::Primary,
-                            axis_id: ax.axis_id,
-                            is_relative: false,
-                            pos_px: p,
-                        });
-                    }
-                }
-                "vline" => {
-                    let x = kw_f64(&ann.kwargs, "x").unwrap_or(0.0);
-                    let ymid = 0.5 * (ax.limits[1] + ax.limits[3]);
-                    if let Some(p) = data_to_pixel(ax, vp, [x, ymid]) {
-                        out.push(AnnotationHandleVisual {
-                            ann_id: ann.id,
-                            kind: AnnHandleKind::Primary,
-                            axis_id: ax.axis_id,
-                            is_relative: false,
-                            pos_px: p,
-                        });
-                    }
-                }
-                _ => {}
+            for h in &mark.handles {
+                // A coordinate on the axis goes through the axis scale, a relative one is a fraction
+                // of the panel, and a missing one sits at the middle of the axis limits.
+                let mid = [0.5 * (ax.limits[0] + ax.limits[2]), 0.5 * (ax.limits[1] + ax.limits[3])];
+                let on_axis = |c: Option<(f64, bool)>, i: usize| match c {
+                    Some((v, false)) => v,
+                    _ => mid[i],
+                };
+                let Some(data_px) = data_to_pixel(ax, vp, [on_axis(h.x, 0), on_axis(h.y, 1)]) else {
+                    continue;
+                };
+                let rel_px = relative_to_pixel(vp, [h.x.map_or(0.5, |c| c.0), h.y.map_or(0.5, |c| c.0)]);
+                let is_rel = |c: Option<(f64, bool)>| c.is_some_and(|c| c.1);
+                out.push(MarkHandleVisual {
+                    mark_id: mark.id,
+                    handle: h.name.clone(),
+                    axis_id: ax.axis_id,
+                    x: h.x,
+                    y: h.y,
+                    pos_px: [
+                        if is_rel(h.x) { rel_px[0] } else { data_px[0] },
+                        if is_rel(h.y) { rel_px[1] } else { data_px[1] },
+                    ],
+                });
             }
         }
         out
@@ -432,25 +273,21 @@ impl DirectManipController {
         self.cancel_drag();
 
         if tool == ToolMode::Edit {
-            // 1. Annotation handles first (small targets on top).
-            let handles = self.compute_handles(graph, doc_opt);
-            for h in &handles {
+            // 1. Mark handles first (small targets on top).
+            for h in self.compute_handles(graph, doc_opt) {
                 let dx = pos_px[0] - h.pos_px[0] as f64;
                 let dy = pos_px[1] - h.pos_px[1] as f64;
                 if dx * dx + dy * dy <= HANDLE_HIT_PX * HANDLE_HIT_PX {
-                    if let Some(ann) = doc_opt.and_then(|d| d.annotations.iter().find(|a| a.id == h.ann_id)) {
-                        let orig_vals = capture_ann_coords(ann);
-                        out.selected_annotation = Some(h.ann_id);
-                        self.active_drag = Some(DragTarget::AnnotationHandle {
-                            ann_id: h.ann_id,
-                            handle_kind: h.kind,
-                            axis_id: h.axis_id,
-                            is_relative: h.is_relative,
-                            start_px: pos_px,
-                            orig_vals,
-                        });
-                        return out;
-                    }
+                    out.selected_mark = Some(h.mark_id);
+                    self.active_drag = Some(DragTarget::MarkHandle {
+                        mark_id: h.mark_id,
+                        handle: h.handle,
+                        axis_id: h.axis_id,
+                        x: h.x,
+                        y: h.y,
+                        start_px: pos_px,
+                    });
+                    return out;
                 }
             }
 
@@ -606,7 +443,7 @@ impl DirectManipController {
             return out;
         };
         match drag {
-            DragTarget::AnnotationHandle { start_px, .. } => {
+            DragTarget::MarkHandle { start_px, .. } => {
                 self.preview_line_px = Some((
                     [start_px[0] as f32, start_px[1] as f32],
                     [pos_px[0] as f32, pos_px[1] as f32],
@@ -747,7 +584,7 @@ impl DirectManipController {
     pub fn on_pointer_up(
         &mut self,
         graph: &SceneGraph,
-        doc_opt: Option<&EditorDocumentSnapshot>,
+        _doc_opt: Option<&EditorDocumentSnapshot>,
         pos_px: [f64; 2],
     ) -> ManipOutcome {
         let mut out = ManipOutcome::default();
@@ -761,13 +598,13 @@ impl DirectManipController {
         self.preview_drag = None;
 
         match drag {
-            DragTarget::AnnotationHandle {
-                ann_id,
-                handle_kind,
+            DragTarget::MarkHandle {
+                mark_id,
+                handle,
                 axis_id,
-                is_relative,
+                x,
+                y,
                 start_px,
-                orig_vals,
             } => {
                 self.preview_rect_px = None;
                 let moved = (pos_px[0] - start_px[0]).abs() > 1.0
@@ -781,31 +618,31 @@ impl DirectManipController {
                 let Some(vp) = graph.scenes.get(&ax.data_scene_id).map(|s| s.state.viewport) else {
                     return out;
                 };
-                let Some(ann) = doc_opt.and_then(|d| d.annotations.iter().find(|a| a.id == ann_id)) else {
+                // Each coordinate goes back in the unit of the handle: on the axis or relative.
+                let data = pixel_to_data(ax, vp, pos_px);
+                let rel = pixel_to_relative(vp, pos_px);
+                let in_unit = |c: Option<(f64, bool)>, i: usize| match c {
+                    None => Some(None),
+                    Some((_, true)) => Some(Some(rel[i])),
+                    Some((_, false)) => data.map(|d| Some(d[i])),
+                };
+                let (Some(new_x), Some(new_y)) = (in_unit(x, 0), in_unit(y, 1)) else {
                     return out;
                 };
-                let updates = compute_handle_updates(
-                    ax,
-                    vp,
-                    &ann.kind,
-                    handle_kind,
-                    is_relative,
-                    start_px,
-                    pos_px,
-                    &orig_vals,
-                );
-                if !updates.is_empty() {
-                    let fwd = EditorCommand::MoveAnnotation {
-                        id: ann_id,
-                        updates,
-                    };
-                    let inv = EditorCommand::MoveAnnotation {
-                        id: ann_id,
-                        updates: orig_vals,
-                    };
-                    out.undo_pair = Some((fwd.clone(), inv));
-                    out.messages.push(ClientMessage::EditorCommand { command: fwd });
-                }
+                let fwd = EditorCommand::MoveMark {
+                    id: mark_id,
+                    handle: handle.clone(),
+                    x: new_x,
+                    y: new_y,
+                };
+                let inv = EditorCommand::MoveMark {
+                    id: mark_id,
+                    handle,
+                    x: x.map(|c| c.0),
+                    y: y.map(|c| c.0),
+                };
+                out.undo_pair = Some((fwd.clone(), inv));
+                out.messages.push(ClientMessage::EditorCommand { command: fwd });
             }
             DragTarget::InsetResize {
                 inset_id,
@@ -1331,11 +1168,8 @@ fn hit_smallest_2d_axis<'a>(graph: &'a SceneGraph, pos_px: [f64; 2]) -> Option<&
     best.map(|(_, ax)| ax)
 }
 
-fn resolve_ann_axis<'a>(
-    graph: &'a SceneGraph,
-    ann: &EditorAnnotationSpec,
-) -> Option<&'a AxisMeta> {
-    if let Some(id) = ann.axis_id {
+fn resolve_mark_axis<'a>(graph: &'a SceneGraph, mark: &EditorMarkSpec) -> Option<&'a AxisMeta> {
+    if let Some(id) = mark.axis_id {
         if let Some(ax) = graph.axes.get(&id) {
             return Some(ax);
         }
@@ -1345,71 +1179,33 @@ fn resolve_ann_axis<'a>(
     ids.first().and_then(|id| graph.axes.get(id))
 }
 
-fn kw_f64(kwargs: &[(String, wgpu_makie_proto::EditorEntryValue)], key: &str) -> Option<f64> {
-    kwargs
-        .iter()
-        .find(|(k, _)| k == key)
-        .and_then(|(_, ev)| ev.expr.trim().parse::<f64>().ok())
-}
-
-fn kw_str(kwargs: &[(String, wgpu_makie_proto::EditorEntryValue)], key: &str) -> Option<String> {
-    kwargs
-        .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, ev)| ev.expr.trim().to_string())
-}
-
-fn capture_ann_coords(ann: &EditorAnnotationSpec) -> Vec<(String, f64)> {
-    let mut out = Vec::new();
-    for key in ["x", "y", "x2", "y2", "tx", "ty", "xmin", "xmax", "ymin", "ymax"] {
-        if let Some(v) = kw_f64(&ann.kwargs, key) {
-            out.push((key.to_string(), v));
+/// Find the string literal of the first `TextMark("…")` in the mark code `code`.
+/// Return its byte range, quotes included, and its text with `\"`, `\\` and `\$` unescaped.
+pub fn text_mark_literal(code: &str) -> Option<(std::ops::Range<usize>, String)> {
+    let open = code.find("TextMark(\"")? + "TextMark(".len();
+    let mut text = String::new();
+    let mut chars = code[open + 1..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Some((open..open + 1 + i + 1, text)),
+            '\\' => match chars.next()? {
+                (_, e @ ('"' | '\\' | '$')) => text.push(e),
+                (_, e) => {
+                    text.push('\\');
+                    text.push(e);
+                }
+            },
+            _ => text.push(c),
         }
     }
-    if out.is_empty() && matches!(ann.kind.as_str(), "text" | "fit_label") {
-        let dx = if ann.kind == "fit_label" { 0.04 } else { 0.5 };
-        let dy = if ann.kind == "fit_label" { 0.94 } else { 0.5 };
-        out.push(("x".into(), dx));
-        out.push(("y".into(), dy));
-    }
-    out
+    None
 }
 
-#[allow(clippy::too_many_arguments)]
-fn compute_handle_updates(
-    ax: &AxisMeta,
-    vp: [f32; 4],
-    kind: &str,
-    handle_kind: AnnHandleKind,
-    is_relative: bool,
-    _start_px: [f64; 2],
-    pos_px: [f64; 2],
-    _orig_vals: &[(String, f64)],
-) -> Vec<(String, f64)> {
-    let cur_coord = if is_relative {
-        Some(pixel_to_relative(vp, pos_px))
-    } else {
-        pixel_to_data(ax, vp, pos_px)
-    };
-    let Some([cx, cy]) = cur_coord else {
-        return Vec::new();
-    };
-    match (kind, handle_kind) {
-        ("text" | "fit_label", _) => vec![("x".into(), cx), ("y".into(), cy)],
-        ("arrow", AnnHandleKind::Primary) => vec![("x".into(), cx), ("y".into(), cy)],
-        ("arrow", AnnHandleKind::Endpoint2) => vec![("x2".into(), cx), ("y2".into(), cy)],
-        ("callout", AnnHandleKind::Primary) => vec![("x".into(), cx), ("y".into(), cy)],
-        ("callout", AnnHandleKind::TextAnchor) => vec![("tx".into(), cx), ("ty".into(), cy)],
-        ("vspan", AnnHandleKind::LeftEdge) => vec![("xmin".into(), cx)],
-        ("vspan", AnnHandleKind::RightEdge) => vec![("xmax".into(), cx)],
-        ("hspan", AnnHandleKind::BottomEdge) => vec![("ymin".into(), cy)],
-        ("hspan", AnnHandleKind::TopEdge) => vec![("ymax".into(), cy)],
-        ("rect", AnnHandleKind::Primary) => vec![("xmin".into(), cx), ("ymin".into(), cy)],
-        ("rect", AnnHandleKind::Endpoint2) => vec![("xmax".into(), cx), ("ymax".into(), cy)],
-        ("hline", _) => vec![("y".into(), cy)],
-        ("vline", _) => vec![("x".into(), cx)],
-        _ => Vec::new(),
-    }
+/// Replace the text of the first `TextMark("…")` in the mark code `code` with `text`.
+pub fn replace_text_mark_literal(code: &str, text: &str) -> Option<String> {
+    let (range, _) = text_mark_literal(code)?;
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$");
+    Some(format!("{}\"{}\"{}", &code[..range.start], escaped, &code[range.end..]))
 }
 
 fn find_parent_axis_bbox(layout: &LayoutMeta, blk: &wgpu_makie_proto::LayoutBlockMeta) -> [f32; 4] {
@@ -1494,11 +1290,24 @@ fn norm_rect_px(p0: [f64; 2], p1: [f64; 2]) -> [f32; 4] {
     [x0, y0, w, h]
 }
 
-fn fmt_f64(v: f64) -> String {
-    format!("{:.4}", v)
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string()
+/// Write a number for plot code with six significant digits, as Julia rounds a dragged handle, so
+/// that a value such as `2.5e-9` on an axis of currents stays exact.
+pub fn fmt_f64(v: f64) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return "0".into();
+    }
+    let decimals = 5 - v.abs().log10().floor() as i32;
+    if (0..=12).contains(&decimals) {
+        let s = format!("{:.*}", decimals as usize, v);
+        let s = s.trim_end_matches('0').trim_end_matches('.');
+        return if s == "-0" { "0".into() } else { s.into() };
+    }
+    if decimals < 0 && v.abs() < 1e15 {
+        return format!("{}", v.round());
+    }
+    let s = format!("{:.5e}", v);
+    let (mantissa, exponent) = s.split_once('e').unwrap_or((&s, "0"));
+    format!("{}e{}", mantissa.trim_end_matches('0').trim_end_matches('.'), exponent)
 }
 
 /// Pick a clean default `[xmin, xmax, ymin, ymax]` placement box for a new zoom inset,
@@ -1553,109 +1362,46 @@ fn build_create_command(
     let has_drag = dx_px >= MIN_DRAG_PX || dy_px >= MIN_DRAG_PX;
     let aid = Some(ax.axis_id);
 
+    let f = fmt_f64;
+    let mark = |code: String| Some(EditorCommand::AddMark { code });
+
     match mode {
-        ToolMode::AddText => Some(EditorCommand::AddAnnotation {
-            kind: "text".into(),
-            text: "Note".into(),
-            source_expr: None,
-            axis_id: aid,
-            kwargs: vec![("x".into(), fmt_f64(d1[0])), ("y".into(), fmt_f64(d1[1]))],
-        }),
-        ToolMode::AddHLine => Some(EditorCommand::AddAnnotation {
-            kind: "hline".into(),
-            text: String::new(),
-            source_expr: None,
-            axis_id: aid,
-            kwargs: vec![("y".into(), fmt_f64(d1[1]))],
-        }),
-        ToolMode::AddVLine => Some(EditorCommand::AddAnnotation {
-            kind: "vline".into(),
-            text: String::new(),
-            source_expr: None,
-            axis_id: aid,
-            kwargs: vec![("x".into(), fmt_f64(d1[0]))],
-        }),
-        ToolMode::AddArrow => {
-            if !has_drag {
-                return None;
-            }
-            Some(EditorCommand::AddAnnotation {
-                kind: "arrow".into(),
-                text: String::new(),
-                source_expr: None,
-                axis_id: aid,
-                kwargs: vec![
-                    ("x".into(), fmt_f64(d0[0])),
-                    ("y".into(), fmt_f64(d0[1])),
-                    ("x2".into(), fmt_f64(d1[0])),
-                    ("y2".into(), fmt_f64(d1[1])),
-                ],
-            })
-        }
-        ToolMode::AddCallout => {
-            if !has_drag {
-                return None;
-            }
-            Some(EditorCommand::AddAnnotation {
-                kind: "callout".into(),
-                text: "Callout".into(),
-                source_expr: None,
-                axis_id: aid,
-                kwargs: vec![
-                    ("tx".into(), fmt_f64(d0[0])),
-                    ("ty".into(), fmt_f64(d0[1])),
-                    ("x".into(), fmt_f64(d1[0])),
-                    ("y".into(), fmt_f64(d1[1])),
-                ],
-            })
-        }
-        ToolMode::AddVSpan => {
-            if !has_drag {
-                return None;
-            }
-            Some(EditorCommand::AddAnnotation {
-                kind: "vspan".into(),
-                text: String::new(),
-                source_expr: None,
-                axis_id: aid,
-                kwargs: vec![
-                    ("xmin".into(), fmt_f64(d0[0].min(d1[0]))),
-                    ("xmax".into(), fmt_f64(d0[0].max(d1[0]))),
-                ],
-            })
-        }
-        ToolMode::AddHSpan => {
-            if !has_drag {
-                return None;
-            }
-            Some(EditorCommand::AddAnnotation {
-                kind: "hspan".into(),
-                text: String::new(),
-                source_expr: None,
-                axis_id: aid,
-                kwargs: vec![
-                    ("ymin".into(), fmt_f64(d0[1].min(d1[1]))),
-                    ("ymax".into(), fmt_f64(d0[1].max(d1[1]))),
-                ],
-            })
-        }
-        ToolMode::AddRect => {
-            if !has_drag {
-                return None;
-            }
-            Some(EditorCommand::AddAnnotation {
-                kind: "rect".into(),
-                text: String::new(),
-                source_expr: None,
-                axis_id: aid,
-                kwargs: vec![
-                    ("xmin".into(), fmt_f64(d0[0].min(d1[0]))),
-                    ("xmax".into(), fmt_f64(d0[0].max(d1[0]))),
-                    ("ymin".into(), fmt_f64(d0[1].min(d1[1]))),
-                    ("ymax".into(), fmt_f64(d0[1].max(d1[1]))),
-                ],
-            })
-        }
+        ToolMode::AddText => mark(format!("T({}, {}) * TextMark(\"Note\")", f(d1[0]), f(d1[1]))),
+        ToolMode::AddHLine => mark(format!("HLineMark({})", f(d1[1]))),
+        ToolMode::AddVLine => mark(format!("VLineMark({})", f(d1[0]))),
+        ToolMode::AddArrow if has_drag => mark(format!(
+            "ArrowMark(({}, {}), ({}, {}))",
+            f(d0[0]),
+            f(d0[1]),
+            f(d1[0]),
+            f(d1[1])
+        )),
+        // The text sits at the drag start and the arrow points to the release.
+        ToolMode::AddCallout if has_drag => mark(format!(
+            "T({}, {}) * (TextMark(\"Callout\") + ArrowMark((0, 0), ({}, {})))",
+            f(d0[0]),
+            f(d0[1]),
+            f(d1[0] - d0[0]),
+            f(d1[1] - d0[1])
+        )),
+        ToolMode::AddVSpan if has_drag => mark(format!(
+            "VSpanMark({}, {})",
+            f(d0[0].min(d1[0])),
+            f(d0[0].max(d1[0]))
+        )),
+        ToolMode::AddHSpan if has_drag => mark(format!(
+            "HSpanMark({}, {})",
+            f(d0[1].min(d1[1])),
+            f(d0[1].max(d1[1]))
+        )),
+        // TODO: resize handles for RectMark
+        ToolMode::AddRect if has_drag => mark(format!(
+            "T({}, {}) * RectMark(w = {}, h = {}, color = (:gray50, 0.2))",
+            f(0.5 * (d0[0] + d1[0])),
+            f(0.5 * (d0[1] + d1[1])),
+            f((d1[0] - d0[0]).abs()),
+            f((d1[1] - d0[1]).abs())
+        )),
         ToolMode::AddInset => {
             if !has_drag {
                 return None;
@@ -1677,7 +1423,7 @@ fn build_create_command(
 mod tests {
     use super::*;
     use wgpu_makie_proto::{
-        AxisScale, CameraState, ColorSource, CoordSpace, EditorEntryValue, EditorInsetSpec,
+        AxisScale, CameraState, ColorSource, CoordSpace, EditorInsetSpec,
         LayoutBlockMeta, LayoutSplitMeta, LightState, PlotPayload, ScatterData, ScalarOrBuffer,
         SceneState, ServerMessage, TypedBuffer,
     };
@@ -1846,6 +1592,7 @@ mod tests {
             revision: 1,
             has_grafico: true,
             available_columns: vec!["x".into(), "y".into()],
+            columns: Vec::new(),
             header_data_expr: None,
             header_mapping: vec![],
             layers: vec![],
@@ -1854,29 +1601,16 @@ mod tests {
             legend: vec![],
             theme: None,
             inspector: None,
-            annotations: vec![EditorAnnotationSpec {
+            marks: vec![EditorMarkSpec {
                 id: 1,
-                kind: "text".into(),
-                text: "Hello".into(),
-                source_expr: None,
+                code: "T(5, 5) * TextMark(\"Hello\")".into(),
                 visible: true,
                 axis_id: Some(10),
-                kwargs: vec![
-                    (
-                        "x".into(),
-                        EditorEntryValue {
-                            expr: "5.0".into(),
-                            is_literal: true,
-                        },
-                    ),
-                    (
-                        "y".into(),
-                        EditorEntryValue {
-                            expr: "5.0".into(),
-                            is_literal: true,
-                        },
-                    ),
-                ],
+                handles: vec![wgpu_makie_proto::EditorMarkHandle {
+                    name: "place".into(),
+                    x: Some((5.0, false)),
+                    y: Some((5.0, false)),
+                }],
             }],
             insets: vec![EditorInsetSpec {
                 id: 1,
@@ -1913,19 +1647,19 @@ mod tests {
     }
 
     #[test]
-    fn drag_annotation_split_legend_and_brush() {
+    fn drag_mark_split_legend_and_brush() {
         let (g, doc) = test_scene_graph();
         let mut ctrl = DirectManipController::default();
 
-        // 1. Annotation handle hit & move at center (250, 200)
+        // 1. Mark handle hit & move at center (250, 200)
         let down = ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Edit, [250.0, 200.0], 0);
-        assert_eq!(down.selected_annotation, Some(1));
+        assert_eq!(down.selected_mark, Some(1));
         ctrl.on_pointer_move(&g, Some(&doc), [330.0, 260.0]);
         let up = ctrl.on_pointer_up(&g, Some(&doc), [330.0, 260.0]);
         assert!(matches!(
             up.messages.first(),
             Some(ClientMessage::EditorCommand {
-                command: EditorCommand::MoveAnnotation { id: 1, .. }
+                command: EditorCommand::MoveMark { id: 1, .. }
             })
         ));
         assert!(up.undo_pair.is_some());
@@ -1973,8 +1707,8 @@ mod tests {
         assert!(matches!(
             ar_up.messages.first(),
             Some(ClientMessage::EditorCommand {
-                command: EditorCommand::AddAnnotation { kind, .. }
-            }) if kind == "arrow"
+                command: EditorCommand::AddMark { code }
+            }) if code.starts_with("ArrowMark(")
         ));
 
         // 4b. Callout requires a drag and places text at drag start and arrowhead at drag release
@@ -1990,22 +1724,20 @@ mod tests {
         let end_data = pixel_to_data(&g.axes[&10], g.scenes[&1].state.viewport, [250.0, 200.0]).unwrap();
         match callout_up.messages.first() {
             Some(ClientMessage::EditorCommand {
-                command: EditorCommand::AddAnnotation { kind, kwargs, .. },
+                command: EditorCommand::AddMark { code },
             }) => {
-                assert_eq!(kind, "callout");
-                let kw = |k: &str| {
-                    kwargs
-                        .iter()
-                        .find(|(key, _)| key == k)
-                        .and_then(|(_, v)| v.parse::<f64>().ok())
-                        .unwrap()
-                };
-                assert!((kw("tx") - start_data[0]).abs() < 1e-3);
-                assert!((kw("ty") - start_data[1]).abs() < 1e-3);
-                assert!((kw("x") - end_data[0]).abs() < 1e-3);
-                assert!((kw("y") - end_data[1]).abs() < 1e-3);
+                let nums: Vec<f64> = code
+                    .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                    .filter_map(|t| t.parse().ok())
+                    .collect();
+                // T(x0, y0) * (TextMark("Callout") + ArrowMark((0, 0), (x1 - x0, y1 - y0)))
+                assert!(code.contains("TextMark(\"Callout\")"));
+                assert!((nums[0] - start_data[0]).abs() < 1e-3);
+                assert!((nums[1] - start_data[1]).abs() < 1e-3);
+                assert!((nums[4] - (end_data[0] - start_data[0])).abs() < 1e-3);
+                assert!((nums[5] - (end_data[1] - start_data[1])).abs() < 1e-3);
             }
-            other => panic!("expected callout AddAnnotation command, got {other:?}"),
+            other => panic!("expected callout AddMark command, got {other:?}"),
         }
 
         // 5. Brush selection picks points (2,2) and (3,4) in data [1..5] x [1..5]
@@ -2031,12 +1763,12 @@ mod tests {
         ));
         assert!(ctrl.preview_rect_px.is_none());
 
-        // 6. Hit-test text annotation anchor and text body
-        let ann_px = data_to_pixel(ax, vp, [5.0, 5.0]).unwrap();
-        let hit_anchor = ctrl.hit_text_annotation(&g, Some(&doc), [ann_px[0] as f64, ann_px[1] as f64]);
-        assert_eq!(hit_anchor, Some((1, "Hello".to_string(), ann_px)));
-        let hit_body = ctrl.hit_text_annotation(&g, Some(&doc), [ann_px[0] as f64 + 18.0, ann_px[1] as f64]);
-        assert_eq!(hit_body, Some((1, "Hello".to_string(), ann_px)));
+        // 6. Hit-test text mark place and text body
+        let mark_px = data_to_pixel(ax, vp, [5.0, 5.0]).unwrap();
+        let hit_place = ctrl.hit_text_mark(&g, Some(&doc), [mark_px[0] as f64, mark_px[1] as f64]);
+        assert_eq!(hit_place, Some((1, "Hello".to_string(), mark_px)));
+        let hit_body = ctrl.hit_text_mark(&g, Some(&doc), [mark_px[0] as f64 + 18.0, mark_px[1] as f64]);
+        assert_eq!(hit_body, Some((1, "Hello".to_string(), mark_px)));
     }
 
     #[test]

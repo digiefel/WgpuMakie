@@ -33,10 +33,10 @@ pub enum EditorAction {
     CopyToClipboard(String),
 }
 
-/// Pending inline canvas text-annotation edit state.
+/// Pending inline canvas edit of the text of a `TextMark`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineTextEdit {
-    pub ann_id: u32,
+    pub mark_id: u32,
     pub draft: String,
     pub orig_text: String,
     pub anchor_px: [f32; 2],
@@ -46,7 +46,7 @@ pub struct InlineTextEdit {
 /// Deferred undo binding for commands whose server-assigned ID arrives on the next snapshot.
 #[derive(Debug, Clone)]
 pub enum PendingUndoBind {
-    AddAnnotation {
+    AddMark {
         fwd: EditorCommand,
         clear_redo: bool,
     },
@@ -54,7 +54,7 @@ pub enum PendingUndoBind {
         fwd: EditorCommand,
         clear_redo: bool,
     },
-    RestoreAnnotation {
+    RestoreMark {
         inv_add: EditorCommand,
     },
     RestoreInset {
@@ -84,7 +84,7 @@ pub struct EditorModel {
     pub show_fps: bool,
     pub annotate_menu_open: bool,
     pub expanded_plots: HashSet<u64>,
-    pub inline_edit_ann: Option<InlineTextEdit>,
+    pub inline_edit_mark: Option<InlineTextEdit>,
     pub pending_edit_newest_text: bool,
     pub add_attr_key: String,
     pub add_attr_expr: String,
@@ -96,11 +96,10 @@ pub struct EditorModel {
     pub add_inspector_field: String,
     pub inspector_title_draft: String,
     pub tool_mode: ToolMode,
-    pub selected_annotation: Option<u32>,
+    pub selected_mark: Option<u32>,
     pub selected_inset: Option<u32>,
     pub brush: Option<BrushSummary>,
     pub new_ann_text: String,
-    pub new_ann_source: String,
     pub timeline: Option<TimelineState>,
     pub html_export_path: String,
     pub html_export_fps: u32,
@@ -125,7 +124,6 @@ impl EditorModel {
             add_scale_key: "colormap".into(),
             add_scale_expr: ":viridis".into(),
             new_ann_text: "Note".into(),
-            new_ann_source: "f".into(),
             html_export_path: "figure.html".into(),
             html_export_fps: 30,
             swap_panel_a: 0,
@@ -290,9 +288,9 @@ impl EditorModel {
             return;
         };
         match bind {
-            PendingUndoBind::AddAnnotation { fwd, clear_redo } => {
-                if let Some(new_id) = state.annotations.iter().map(|a| a.id).max() {
-                    let inv = EditorCommand::RemoveAnnotation { id: new_id };
+            PendingUndoBind::AddMark { fwd, clear_redo } => {
+                if let Some(new_id) = state.marks.iter().map(|m| m.id).max() {
+                    let inv = EditorCommand::RemoveLayer { layer_id: new_id };
                     self.undo_stack.push((
                         ClientMessage::EditorCommand { command: fwd },
                         ClientMessage::EditorCommand { command: inv },
@@ -320,9 +318,9 @@ impl EditorModel {
                     }
                 }
             }
-            PendingUndoBind::RestoreAnnotation { inv_add } => {
-                if let Some(new_id) = state.annotations.iter().map(|a| a.id).max() {
-                    let fwd_rm = EditorCommand::RemoveAnnotation { id: new_id };
+            PendingUndoBind::RestoreMark { inv_add } => {
+                if let Some(new_id) = state.marks.iter().map(|m| m.id).max() {
+                    let fwd_rm = EditorCommand::RemoveLayer { layer_id: new_id };
                     self.redo_stack.push((
                         ClientMessage::EditorCommand { command: fwd_rm },
                         ClientMessage::EditorCommand { command: inv_add },
@@ -359,9 +357,9 @@ impl EditorModel {
         self.redo_stack.clear();
     }
 
-    /// Record a deferred undo inverse for an `AddAnnotation` command already queued for sending.
-    pub fn record_pending_add_annotation(&mut self, fwd: EditorCommand) {
-        self.pending_undo_bind = Some(PendingUndoBind::AddAnnotation {
+    /// Record a deferred undo inverse for an `AddMark` command already queued for sending.
+    pub fn record_pending_add_mark(&mut self, fwd: EditorCommand) {
+        self.pending_undo_bind = Some(PendingUndoBind::AddMark {
             fwd,
             clear_redo: true,
         });
@@ -402,9 +400,9 @@ impl EditorModel {
         );
     }
 
-    /// Emit an `AddAnnotation` command and bind its `RemoveAnnotation` inverse once the ID is assigned.
-    pub fn push_add_annotation(&mut self, actions: &mut Vec<EditorAction>, fwd: EditorCommand) {
-        self.record_pending_add_annotation(fwd.clone());
+    /// Emit an `AddMark` command and bind its `RemoveLayer` inverse once the new line has an id.
+    pub fn push_add_mark(&mut self, actions: &mut Vec<EditorAction>, fwd: EditorCommand) {
+        self.record_pending_add_mark(fwd.clone());
         actions.push(EditorAction::Send(ClientMessage::EditorCommand {
             command: fwd,
         }));
@@ -418,24 +416,14 @@ impl EditorModel {
         }));
     }
 
-    /// Emit `RemoveAnnotation` with a full `AddAnnotation` inverse captured from the current snapshot.
-    pub fn push_remove_annotation(&mut self, actions: &mut Vec<EditorAction>, id: u32) {
+    /// Remove the mark line `id`; undo adds its code back as the last line of the plot.
+    pub fn push_remove_mark(&mut self, actions: &mut Vec<EditorAction>, id: u32) {
         let inv = self
             .doc
             .as_ref()
-            .and_then(|d| d.annotations.iter().find(|a| a.id == id))
-            .map(|ann| EditorCommand::AddAnnotation {
-                kind: ann.kind.clone(),
-                text: ann.text.clone(),
-                source_expr: ann.source_expr.clone(),
-                axis_id: ann.axis_id,
-                kwargs: ann
-                    .kwargs
-                    .iter()
-                    .map(|(k, ev)| (k.clone(), ev.expr.clone()))
-                    .collect(),
-            });
-        self.push_command(actions, EditorCommand::RemoveAnnotation { id }, inv);
+            .and_then(|d| d.marks.iter().find(|m| m.id == id))
+            .map(|m| EditorCommand::AddMark { code: m.code.clone() });
+        self.push_command(actions, EditorCommand::RemoveLayer { layer_id: id }, inv);
     }
 
     /// Emit `RemoveInset` with an `AddInset` inverse captured from the current snapshot.
@@ -466,9 +454,9 @@ impl EditorModel {
             actions.push(EditorAction::Send(inv.clone()));
             match &inv {
                 ClientMessage::EditorCommand {
-                    command: cmd @ EditorCommand::AddAnnotation { .. },
+                    command: cmd @ EditorCommand::AddMark { .. },
                 } => {
-                    self.pending_undo_bind = Some(PendingUndoBind::RestoreAnnotation {
+                    self.pending_undo_bind = Some(PendingUndoBind::RestoreMark {
                         inv_add: cmd.clone(),
                     });
                 }
@@ -491,9 +479,9 @@ impl EditorModel {
             actions.push(EditorAction::Send(fwd.clone()));
             match &fwd {
                 ClientMessage::EditorCommand {
-                    command: cmd @ EditorCommand::AddAnnotation { .. },
+                    command: cmd @ EditorCommand::AddMark { .. },
                 } => {
-                    self.pending_undo_bind = Some(PendingUndoBind::AddAnnotation {
+                    self.pending_undo_bind = Some(PendingUndoBind::AddMark {
                         fwd: cmd.clone(),
                         clear_redo: false,
                     });
@@ -528,7 +516,7 @@ fn undo_coalesce_key(msg: &ClientMessage) -> Option<String> {
         EditorCommand::SetTheme { key, .. } => {
             Some(format!("theme:{}", key.as_deref().unwrap_or("")))
         }
-        EditorCommand::MoveAnnotation { id, .. } => Some(format!("move_ann:{id}")),
+        EditorCommand::MoveMark { id, handle, .. } => Some(format!("move_mark:{id}:{handle}")),
         EditorCommand::MoveInset { id, .. } => Some(format!("move_ins:{id}")),
         _ => None,
     }
@@ -568,7 +556,7 @@ mod tests {
             legend: vec![],
             theme: None,
             inspector: None,
-            annotations: vec![],
+            marks: vec![],
             insets: vec![],
             layout_settings: vec![],
             colorbar: vec![],

@@ -81,21 +81,23 @@ function _primary_axis_id(screen::Screen)::Union{Nothing, UInt64}
     return first(sort!(collect(keys(screen.id_to_axis))))
 end
 
-function _serialize_annotations_doc(doc, axis_id)
+# Each mark line of the plot, such as `T(4.2, 1.6) * TextMark("peak")`, with the handles that the
+# editor drags. A handle coordinate is `(value, relative)`, or `nothing` on an axis it does not move.
+function _serialize_marks(G, doc, axis_id)
     out = Any[]
-    for a in doc.annotations
-        kw = Any[
-            Any[string(k), _serialize_entry_value(a.kwargs[k])]
-            for k in sort!(collect(keys(a.kwargs)); by = string)
+    for l in doc.layers
+        G.is_mark(l) || continue
+        coord(c) = c === nothing ? nothing : Any[c[1], c[2] === :relative]
+        handles = Any[
+            Dict{String, Any}("name" => string(h.name), "x" => coord(h.x), "y" => coord(h.y))
+            for h in G.mark_handles(l)
         ]
         push!(out, Dict{String, Any}(
-            "id" => UInt32(a.id),
-            "kind" => string(a.kind),
-            "text" => string(a.text),
-            "source_expr" => a.source_expr,
-            "visible" => Bool(a.visible),
+            "id" => UInt32(l.id),
+            "code" => string(l.analysis_expr),
+            "visible" => Bool(l.visible),
             "axis_id" => axis_id,
-            "kwargs" => kw,
+            "handles" => handles,
         ))
     end
     return out
@@ -139,45 +141,6 @@ function _serialize_insets_doc(doc)
             "xlimits" => xlims,
             "ylimits" => ylims,
             "kwargs" => kw,
-        ))
-    end
-    return out
-end
-
-function _serialize_plain_annotations(screen::Screen)
-    out = Any[]
-    for rec in screen.plain_annotations
-        kw_dict = rec[:kwargs]
-        kw = Any[
-            Any[string(k), Dict{String, Any}("expr" => string(kw_dict[k]), "is_literal" => true)]
-            for k in sort!(collect(keys(kw_dict)); by = string)
-        ]
-        push!(out, Dict{String, Any}(
-            "id" => UInt32(rec[:id]),
-            "kind" => string(rec[:kind]),
-            "text" => string(rec[:text]),
-            "source_expr" => nothing,
-            "visible" => Bool(rec[:visible]),
-            "axis_id" => UInt64(rec[:axis_id]),
-            "kwargs" => kw,
-        ))
-    end
-    return out
-end
-
-function _serialize_plain_insets(screen::Screen)
-    out = Any[]
-    for iid in sort!(collect(keys(screen.plain_insets)))
-        ax, meta = screen.plain_insets[iid]
-        lims = ax.finallimits[]
-        mn = minimum(lims); mx = maximum(lims)
-        push!(out, Dict{String, Any}(
-            "id" => UInt32(iid),
-            "visible" => true,
-            "bbox" => Float64[meta[:bbox]...],
-            "xlimits" => Float64[mn[1], mx[1]],
-            "ylimits" => Float64[mn[2], mx[2]],
-            "kwargs" => Any[],
         ))
     end
     return out
@@ -245,6 +208,7 @@ function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = 
             ))
         else
             for l in doc.layers
+                G.is_mark(l) && continue
                 vk = Any[
                     Any[string(k), _serialize_entry_value(l.visual_kwargs[k])]
                     for k in sort!(collect(keys(l.visual_kwargs)); by = string)
@@ -325,7 +289,7 @@ function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = 
             "legend" => legend_vec,
             "theme" => theme_dict,
             "inspector" => insp_dict,
-            "annotations" => _serialize_annotations_doc(doc, _primary_axis_id(screen)),
+            "marks" => _serialize_marks(G, doc, _primary_axis_id(screen)),
             "insets" => _serialize_insets_doc(doc),
             "layout_settings" => lay_vec,
             "colorbar" => cb_vec,
@@ -357,8 +321,8 @@ function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = 
         "legend" => Any[],
         "theme" => nothing,
         "inspector" => nothing,
-        "annotations" => _serialize_plain_annotations(screen),
-        "insets" => _serialize_plain_insets(screen),
+        "marks" => Any[],
+        "insets" => Any[],
         "layout_settings" => Any[],
         "colorbar" => Any[],
         "code" => readonly_code,
@@ -494,188 +458,6 @@ function _attach_editor_observers!(screen::Screen)
     return nothing
 end
 
-function _target_axis_for_id(screen::Screen, aid_raw)
-    if !isnothing(aid_raw)
-        ax = get(screen.id_to_axis, UInt64(aid_raw), nothing)
-        isnothing(ax) || return ax
-    end
-    pid = _primary_axis_id(screen)
-    return isnothing(pid) ? nothing : get(screen.id_to_axis, pid, nothing)
-end
-
-function _clear_plain_ann_plots!(screen::Screen, aid::Int)
-    for o in pop!(screen.plain_annotation_observers, aid, Any[])
-        try
-            Observables.off(o)
-        catch
-        end
-    end
-    old = pop!(screen.plain_annotation_plots, aid, AbstractPlot[])
-    for p in old
-        sc = Makie.parent_scene(p)
-        if !isnothing(sc)
-            try
-                Makie.delete!(sc, p)
-            catch
-            end
-        end
-    end
-    return nothing
-end
-
-function _plain_arrow_screen_angle(sc::Makie.Scene, p1::Point2f, p2::Point2f, space::Symbol, pv, vp)::Float32
-    w = Float32(max(1.0, Makie.widths(vp)[1]))
-    h = Float32(max(1.0, Makie.widths(vp)[2]))
-    if space === :relative
-        dx = (p2[1] - p1[1]) * w
-        dy = (p2[2] - p1[2]) * h
-        return Float32(atan(dy, dx))
-    elseif space === :pixel
-        return Float32(atan(p2[2] - p1[2], p2[1] - p1[1]))
-    else
-        tf = sc.transformation.transform_func[]
-        t1 = try
-            Makie.apply_transform(tf, p1)
-        catch
-            p1
-        end
-        t2 = try
-            Makie.apply_transform(tf, p2)
-        catch
-            p2
-        end
-        c1 = pv * Makie.Vec4f(Float32(t1[1]), Float32(t1[2]), 0.0f0, 1.0f0)
-        c2 = pv * Makie.Vec4f(Float32(t2[1]), Float32(t2[2]), 0.0f0, 1.0f0)
-        abs(c1[4]) > 1.0f-12 && (c1 = c1 / c1[4])
-        abs(c2[4]) > 1.0f-12 && (c2 = c2 / c2[4])
-        dx = (c2[1] - c1[1]) * 0.5f0 * w
-        dy = (c2[2] - c1[2]) * 0.5f0 * h
-        return Float32(atan(dy, dx))
-    end
-end
-
-function _add_plain_arrow_head!(
-    screen::Screen,
-    ax::Makie.Axis,
-    id::Int,
-    plts::Vector{AbstractPlot},
-    p1::Point2f,
-    p2::Point2f,
-    col,
-    space::Symbol,
-    vis::Bool,
-)
-    sc = ax.scene
-    rot_obs = Observable{Float32}(
-        _plain_arrow_screen_angle(sc, p1, p2, space, sc.camera.projectionview[], Makie.viewport(sc)[]),
-    )
-    o1 = on(sc.camera.projectionview) do pv
-        rot_obs[] = _plain_arrow_screen_angle(sc, p1, p2, space, pv, Makie.viewport(sc)[])
-    end
-    o2 = on(Makie.viewport(sc)) do vp
-        rot_obs[] = _plain_arrow_screen_angle(sc, p1, p2, space, sc.camera.projectionview[], vp)
-    end
-    append!(get!(Vector{Any}, screen.plain_annotation_observers, id), Any[o1, o2])
-    push!(
-        plts,
-        Makie.scatter!(
-            ax,
-            [p2];
-            marker = :rtriangle,
-            markersize = 12,
-            markerspace = :pixel,
-            color = col,
-            rotation = rot_obs,
-            space = space,
-            visible = vis,
-            inspectable = false,
-        ),
-    )
-    return nothing
-end
-
-function _eval_plain_kw(kw::Dict{Symbol, String}, key::Symbol, default)
-    haskey(kw, key) || return default
-    try
-        return _eval_wgpu_expr(kw[key])
-    catch
-        return default
-    end
-end
-
-function _rebuild_plain_annotation!(screen::Screen, rec::Dict{Symbol, Any})
-    id = Int(rec[:id])
-    _clear_plain_ann_plots!(screen, id)
-    ax = get(screen.id_to_axis, UInt64(rec[:axis_id]), nothing)
-    isnothing(ax) && return nothing
-
-    kind = Symbol(rec[:kind])
-    txt = string(rec[:text])
-    vis = Bool(rec[:visible])
-    kw = rec[:kwargs]::Dict{Symbol, String}
-    col = _eval_plain_kw(kw, :color, :black)
-    fs = Float32(_eval_plain_kw(kw, :fontsize, 13))
-    lw = Float32(_eval_plain_kw(kw, :linewidth, 2.0))
-    ls = _eval_plain_kw(kw, :linestyle, :solid)
-    sp = _eval_plain_kw(kw, :space, :data)
-    plts = AbstractPlot[]
-
-    if kind === :text || kind === :fit_label
-        pt = Point2f(Float32(_eval_plain_kw(kw, :x, 0.5)), Float32(_eval_plain_kw(kw, :y, 0.5)))
-        isempty(txt) || push!(plts, Makie.text!(ax, pt; text = txt, color = col, fontsize = fs, space = sp, visible = vis, inspectable = false))
-    elseif kind === :arrow
-        p1 = Point2f(Float32(_eval_plain_kw(kw, :x, 0.0)), Float32(_eval_plain_kw(kw, :y, 0.0)))
-        p2 = Point2f(Float32(_eval_plain_kw(kw, :x2, p1[1] + 1.0)), Float32(_eval_plain_kw(kw, :y2, p1[2] + 1.0)))
-        push!(plts, Makie.lines!(ax, [p1, p2]; color = col, linewidth = lw, linestyle = ls, space = sp, visible = vis, inspectable = false))
-        _add_plain_arrow_head!(screen, ax, id, plts, p1, p2, col, Symbol(sp), vis)
-    elseif kind === :callout
-        px = Float32(_eval_plain_kw(kw, :x, 0.5))
-        py = Float32(_eval_plain_kw(kw, :y, 0.5))
-        tx = Float32(_eval_plain_kw(kw, :tx, px + 0.5))
-        ty = Float32(_eval_plain_kw(kw, :ty, py + 0.5))
-        p_t = Point2f(px, py); p_l = Point2f(tx, ty)
-        push!(plts, Makie.lines!(ax, [p_l, p_t]; color = col, linewidth = lw, linestyle = ls, space = sp, visible = vis, inspectable = false))
-        _add_plain_arrow_head!(screen, ax, id, plts, p_l, p_t, col, Symbol(sp), vis)
-        isempty(txt) || push!(plts, Makie.text!(ax, p_l; text = txt, color = col, fontsize = fs, space = sp, visible = vis, inspectable = false))
-    elseif kind === :vspan
-        xmin = Float32(_eval_plain_kw(kw, :xmin, 0.0))
-        xmax = Float32(_eval_plain_kw(kw, :xmax, 1.0))
-        push!(plts, Makie.vspan!(ax, min(xmin, xmax), max(xmin, xmax); color = _eval_plain_kw(kw, :color, (:gold, 0.22)), visible = vis, inspectable = false))
-    elseif kind === :hspan
-        ymin = Float32(_eval_plain_kw(kw, :ymin, 0.0))
-        ymax = Float32(_eval_plain_kw(kw, :ymax, 1.0))
-        push!(plts, Makie.hspan!(ax, min(ymin, ymax), max(ymin, ymax); color = _eval_plain_kw(kw, :color, (:teal, 0.22)), visible = vis, inspectable = false))
-    elseif kind === :rect
-        x0 = Float32(_eval_plain_kw(kw, :xmin, 0.0))
-        x1 = Float32(_eval_plain_kw(kw, :xmax, 1.0))
-        y0 = Float32(_eval_plain_kw(kw, :ymin, 0.0))
-        y1 = Float32(_eval_plain_kw(kw, :ymax, 1.0))
-        rx0, rx1 = minmax(x0, x1); ry0, ry1 = minmax(y0, y1)
-        push!(plts, Makie.poly!(ax, GeometryBasics.Rect2f(rx0, ry0, max(rx1 - rx0, 1.0f-5), max(ry1 - ry0, 1.0f-5));
-            color = _eval_plain_kw(kw, :color, (:steelblue, 0.16)),
-            strokecolor = _eval_plain_kw(kw, :strokecolor, :steelblue),
-            strokewidth = Float32(_eval_plain_kw(kw, :strokewidth, 1.5)), visible = vis, inspectable = false))
-    elseif kind === :hline
-        push!(plts, Makie.hlines!(ax, [Float32(_eval_plain_kw(kw, :y, 0.0))]; color = col, linewidth = lw, linestyle = ls, visible = vis, inspectable = false))
-    elseif kind === :vline
-        push!(plts, Makie.vlines!(ax, [Float32(_eval_plain_kw(kw, :x, 0.0))]; color = col, linewidth = lw, linestyle = ls, visible = vis, inspectable = false))
-    end
-    screen.plain_annotation_plots[id] = plts
-    return nothing
-end
-
-function _apply_plain_inset_bbox!(ax::Makie.Axis, bbox)
-    w = clamp(Float64(bbox[2] - bbox[1]), 0.08, 0.94)
-    h = clamp(Float64(bbox[4] - bbox[3]), 0.08, 0.94)
-    hx = w < 0.999 ? clamp(Float64(bbox[1]) / (1.0 - w), 0.0, 1.0) : 0.5
-    hy = h < 0.999 ? clamp(Float64(bbox[3]) / (1.0 - h), 0.0, 1.0) : 0.5
-    ax.width = Makie.Relative(w)
-    ax.height = Makie.Relative(h)
-    ax.halign = hx
-    ax.valign = hy
-    return nothing
-end
-
 function _normalize_grid_spans!(gl::Makie.GridLayout)
     isempty(gl.content) && return nothing
     min_r = minimum(c.span.rows.start for c in gl.content)
@@ -715,21 +497,6 @@ function _move_plain_block!(screen::Screen, fig::Makie.Figure, bid::UInt64, kind
     blk = get(screen.id_to_block, bid, nothing)
     isnothing(blk) && return nothing
     gl = _active_gridlayout(fig)
-    if kind_str == "inset" && blk isa Makie.Axis
-        w_rel = blk.width[] isa Makie.Relative ? Float64(blk.width[].x) : 0.35
-        h_rel = blk.height[] isa Makie.Relative ? Float64(blk.height[].x) : 0.35
-        blk.halign = clamp(Float64(halign), 0.0, 1.0)
-        blk.valign = clamp(Float64(valign), 0.0, 1.0)
-        for (iid, (iax, meta)) in screen.plain_insets
-            if iax === blk
-                x0 = clamp(Float64(halign) * (1.0 - w_rel), 0.0, 1.0 - w_rel)
-                y0 = clamp(Float64(valign) * (1.0 - h_rel), 0.0, 1.0 - h_rel)
-                meta[:bbox] = (x0, x0 + w_rel, y0, y0 + h_rel)
-                break
-            end
-        end
-        return nothing
-    end
     gc = blk.layoutobservables.gridcontent[]
     isnothing(gc) || Makie.GridLayoutBase.remove_from_gridlayout!(gc)
     Makie.GridLayoutBase.trim!(gl)
@@ -1012,109 +779,7 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
 end
 
 function _handle_plain_editor_cmd!(screen::Screen, kind::String, cmd::Dict{String, Any})
-    if kind == "add_annotation"
-        ax = _target_axis_for_id(screen, get(cmd, "axis_id", nothing))
-        if !isnothing(ax)
-            aid = screen.next_plain_ann_id
-            screen.next_plain_ann_id += 1
-            kw = Dict{Symbol, String}(Symbol(p[1]) => string(p[2]) for p in get(cmd, "kwargs", Any[]))
-            rec = Dict{Symbol, Any}(
-                :id => aid,
-                :kind => string(cmd["kind"]),
-                :text => string(get(cmd, "text", "")),
-                :visible => true,
-                :axis_id => UInt64(objectid(ax)),
-                :kwargs => kw,
-            )
-            push!(screen.plain_annotations, rec)
-            _rebuild_plain_annotation!(screen, rec)
-        end
-    elseif kind == "set_annotation_attr"
-        tid = Int(cmd["id"])
-        idx = findfirst(r -> Int(r[:id]) == tid, screen.plain_annotations)
-        if idx !== nothing
-            rec = screen.plain_annotations[idx]
-            k = Symbol(cmd["key"])
-            ex = string(cmd["expr"])
-            if k === :text
-                parsed = try
-                    Meta.parse(ex)
-                catch
-                    nothing
-                end
-                rec[:text] = parsed isa AbstractString ? String(parsed) : ex
-            else
-                rec[:kwargs][k] = ex
-            end
-            _rebuild_plain_annotation!(screen, rec)
-        end
-    elseif kind == "move_annotation"
-        tid = Int(cmd["id"])
-        idx = findfirst(r -> Int(r[:id]) == tid, screen.plain_annotations)
-        if idx !== nothing
-            rec = screen.plain_annotations[idx]
-            for u in cmd["updates"]
-                rec[:kwargs][Symbol(u[1])] = string(round(Float64(u[2]); sigdigits = 6))
-            end
-            _rebuild_plain_annotation!(screen, rec)
-        end
-    elseif kind == "set_annotation_visible"
-        tid = Int(cmd["id"])
-        idx = findfirst(r -> Int(r[:id]) == tid, screen.plain_annotations)
-        if idx !== nothing
-            rec = screen.plain_annotations[idx]
-            rec[:visible] = Bool(cmd["visible"])
-            _rebuild_plain_annotation!(screen, rec)
-        end
-    elseif kind == "remove_annotation"
-        tid = Int(cmd["id"])
-        _clear_plain_ann_plots!(screen, tid)
-        filter!(r -> Int(r[:id]) != tid, screen.plain_annotations)
-    elseif kind == "add_inset" && !isnothing(screen.figure)
-        ax = _target_axis_for_id(screen, get(cmd, "axis_id", nothing))
-        if !isnothing(ax)
-            iid = screen.next_plain_inset_id
-            screen.next_plain_inset_id += 1
-            b = cmd["bbox"]
-            bbox = (Float64(b[1]), Float64(b[2]), Float64(b[3]), Float64(b[4]))
-            ins_ax = Makie.Axis(screen.figure[1, 1]; tellwidth = false, tellheight = false, backgroundcolor = :white)
-            _apply_plain_inset_bbox!(ins_ax, bbox)
-            for p in ax.scene.plots
-                (haskey(p, :inspectable) && p.inspectable[] === false) && continue
-                if p isa Makie.Lines
-                    Makie.lines!(ins_ax, p[1][]; color = p.color[], linewidth = p.linewidth[])
-                elseif p isa Makie.LineSegments
-                    Makie.linesegments!(ins_ax, p[1][]; color = p.color[], linewidth = p.linewidth[])
-                elseif p isa Makie.Scatter
-                    Makie.scatter!(ins_ax, p[1][]; color = p.color[], markersize = p.markersize[])
-                end
-            end
-            xl = get(cmd, "xlimits", nothing)
-            yl = get(cmd, "ylimits", nothing)
-            !isnothing(xl) && Makie.xlims!(ins_ax, Float64(xl[1]), Float64(xl[2]))
-            !isnothing(yl) && Makie.ylims!(ins_ax, Float64(yl[1]), Float64(yl[2]))
-            screen.plain_insets[iid] = (ins_ax, Dict{Symbol, Any}(:bbox => bbox))
-        end
-    elseif kind == "move_inset"
-        iid = Int(cmd["id"])
-        if haskey(screen.plain_insets, iid)
-            ins_ax, meta = screen.plain_insets[iid]
-            b = cmd["bbox"]
-            bbox = (Float64(b[1]), Float64(b[2]), Float64(b[3]), Float64(b[4]))
-            meta[:bbox] = bbox
-            _apply_plain_inset_bbox!(ins_ax, bbox)
-        end
-    elseif kind == "remove_inset"
-        iid = Int(cmd["id"])
-        if haskey(screen.plain_insets, iid)
-            ins_ax, _ = pop!(screen.plain_insets, iid)
-            delete!(screen.id_to_axis, UInt64(objectid(ins_ax)))
-            gc = ins_ax.layoutobservables.gridcontent[]
-            isnothing(gc) || Makie.GridLayoutBase.remove_from_gridlayout!(gc)
-            filter!(x -> x !== ins_ax, screen.figure.content)
-            try Makie.delete!(ins_ax.scene) catch end
-        end
-    elseif kind == "set_layout_attr" && !isnothing(screen.figure)
+    if kind == "set_layout_attr" && !isnothing(screen.figure)
         gl = _active_gridlayout(screen.figure)
         lk = Symbol(cmd["key"])
         val = _eval_wgpu_expr(string(cmd["expr"]))
@@ -1181,25 +846,13 @@ function _handle_grafico_editor_cmd!(screen::Screen, ep, kind::String, cmd::Dict
             digits = Int(cmd["digits"]),
         )
         G.set_inspector!(ep, spec)
-    elseif kind == "add_annotation"
-        kw = Dict{Symbol, String}(Symbol(p[1]) => string(p[2]) for p in get(cmd, "kwargs", Any[]))
-        src_ex = get(cmd, "source_expr", nothing)
-        G.add_annotation!(
-            ep,
-            Symbol(cmd["kind"]);
-            text = string(get(cmd, "text", "")),
-            source_expr = isnothing(src_ex) ? nothing : string(src_ex),
-            kwargs_exprs = kw,
-        )
-    elseif kind == "set_annotation_attr"
-        G.set_annotation_expr!(ep, Int(cmd["id"]), Symbol(cmd["key"]), string(cmd["expr"]))
-    elseif kind == "move_annotation"
-        kws = [Symbol(u[1]) => Float64(u[2]) for u in cmd["updates"]]
-        G.move_annotation!(ep, Int(cmd["id"]); kws...)
-    elseif kind == "set_annotation_visible"
-        G.set_annotation_visible!(ep, Int(cmd["id"]), Bool(cmd["visible"]))
-    elseif kind == "remove_annotation"
-        G.remove_annotation!(ep, Int(cmd["id"]))
+    elseif kind == "add_mark"
+        G.add_mark!(ep, string(cmd["code"]))
+    elseif kind == "set_mark"
+        G.set_mark!(ep, Int(cmd["id"]), string(cmd["code"]))
+    elseif kind == "move_mark"
+        coord(v) = v === nothing ? nothing : Float64(v)
+        G.move_mark!(ep, Int(cmd["id"]), Symbol(cmd["handle"]), coord(cmd["x"]), coord(cmd["y"]))
     elseif kind == "add_inset"
         b = cmd["bbox"]
         bbox = (Float64(b[1]), Float64(b[2]), Float64(b[3]), Float64(b[4]))
@@ -1262,7 +915,7 @@ function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
         prev_compiled = ep.compiled[]
         _handle_grafico_editor_cmd!(screen, ep, kind, cmd)
         structure_changed = ep.compiled[] !== prev_compiled
-        need_axes = structure_changed || !(kind in ("set_visual", "set_annotation_visible", "move_annotation"))
+        need_axes = structure_changed || !(kind in ("set_visual", "move_mark"))
         need_layout = need_axes && (structure_changed || kind != "set_theme" || get(cmd, "key", nothing) === nothing)
         screen.defer_flush[] = prev_defer
         flush_updates!(screen; include_axes = need_axes, include_layout = need_layout)

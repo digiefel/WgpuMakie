@@ -16,7 +16,7 @@ use wgpu_makie_proto::{
 };
 use wgpu_makie_render::{HeadlessRenderer, WgpuRenderer};
 use wgpu_makie_scene::{
-    element_data_pos, format_tooltip, point_inside_legend, resolve_picked_sample, AnnHandleKind,
+    element_data_pos, format_tooltip, point_inside_legend, resolve_picked_sample, text_mark_literal,
     CameraController, DirectManipController, DragTarget, InteractionUpdate, SceneGraph, ToolMode,
 };
 use winit::application::ApplicationHandler;
@@ -258,7 +258,7 @@ impl ViewerApp {
 
     fn close_editor_interactions(&mut self) {
         self.manip.cancel_drag();
-        self.editor.inline_edit_ann = None;
+        self.editor.inline_edit_mark = None;
         self.editor.annotate_menu_open = false;
         self.editor.pending_edit_newest_text = false;
         if self.editor.tool_mode != ToolMode::Brush {
@@ -854,27 +854,20 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 if is_sync_editor && self.editor.pending_edit_newest_text {
                     self.editor.pending_edit_newest_text = false;
                     if let Some(doc) = &self.editor.doc {
-                        if let Some(newest) = doc
-                            .annotations
+                        // Open the text of the newest mark with a `TextMark("…")` at its place.
+                        let newest = doc
+                            .marks
                             .iter()
-                            .filter(|a| a.kind == "text" || a.kind == "callout")
-                            .max_by_key(|a| a.id)
-                        {
-                            let want_handle = if newest.kind == "callout" {
-                                AnnHandleKind::TextAnchor
-                            } else {
-                                AnnHandleKind::Primary
-                            };
+                            .filter_map(|m| text_mark_literal(&m.code).map(|(_, text)| (m.id, text)))
+                            .max_by_key(|(id, _)| *id);
+                        if let Some((id, text)) = newest {
                             let handles = self.manip.compute_handles(&self.graph, Some(doc));
-                            if let Some(h) = handles
-                                .iter()
-                                .find(|h| h.ann_id == newest.id && h.kind == want_handle)
-                            {
-                                self.editor.selected_annotation = Some(newest.id);
-                                self.editor.inline_edit_ann = Some(InlineTextEdit {
-                                    ann_id: newest.id,
-                                    draft: newest.text.clone(),
-                                    orig_text: newest.text.clone(),
+                            if let Some(h) = handles.iter().find(|h| h.mark_id == id && h.handle == "place") {
+                                self.editor.selected_mark = Some(id);
+                                self.editor.inline_edit_mark = Some(InlineTextEdit {
+                                    mark_id: id,
+                                    draft: text.clone(),
+                                    orig_text: text,
                                     anchor_px: h.pos_px,
                                     needs_focus: true,
                                 });
@@ -977,9 +970,9 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                         }
                         Key::Named(NamedKey::Delete) | Key::Named(NamedKey::Backspace) => {
                             if self.graph.editor_visible {
-                                if let Some(aid) = self.editor.selected_annotation.take() {
+                                if let Some(id) = self.editor.selected_mark.take() {
                                     let mut acts = Vec::new();
-                                    self.editor.push_remove_annotation(&mut acts, aid);
+                                    self.editor.push_remove_mark(&mut acts, id);
                                     for act in acts {
                                         if let EditorAction::Send(m) = act {
                                             self.send(m);
@@ -1108,8 +1101,8 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                                 self.pointer_unitless,
                                 btn,
                             );
-                            if mo.selected_annotation.is_some() {
-                                self.editor.selected_annotation = mo.selected_annotation;
+                            if mo.selected_mark.is_some() {
+                                self.editor.selected_mark = mo.selected_mark;
                             }
                             for msg in mo.messages {
                                 self.send(msg);
@@ -1128,15 +1121,15 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                             });
                             if is_edit_dbl {
                                 self.last_edit_click = None;
-                                if let Some((aid, txt, anchor_px)) = self.manip.hit_text_annotation(
+                                if let Some((id, txt, anchor_px)) = self.manip.hit_text_mark(
                                     &self.graph,
                                     self.editor.doc.as_ref(),
                                     self.pointer_unitless,
                                 ) {
                                     self.manip.cancel_drag();
-                                    self.editor.selected_annotation = Some(aid);
-                                    self.editor.inline_edit_ann = Some(InlineTextEdit {
-                                        ann_id: aid,
+                                    self.editor.selected_mark = Some(id);
+                                    self.editor.inline_edit_mark = Some(InlineTextEdit {
+                                        mark_id: id,
                                         draft: txt.clone(),
                                         orig_text: txt,
                                         anchor_px,
@@ -1157,8 +1150,8 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                                     0,
                                 );
                                 if self.manip.active_drag.is_some() {
-                                    if mo.selected_annotation.is_some() {
-                                        self.editor.selected_annotation = mo.selected_annotation;
+                                    if mo.selected_mark.is_some() {
+                                        self.editor.selected_mark = mo.selected_mark;
                                     }
                                     for msg in mo.messages {
                                         self.send(msg);
@@ -1260,8 +1253,8 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                                 for msg in mo.messages {
                                     match &msg {
                                         ClientMessage::EditorCommand {
-                                            command: cmd @ EditorCommand::AddAnnotation { .. },
-                                        } => self.editor.record_pending_add_annotation(cmd.clone()),
+                                            command: cmd @ EditorCommand::AddMark { .. },
+                                        } => self.editor.record_pending_add_mark(cmd.clone()),
                                         ClientMessage::EditorCommand {
                                             command: cmd @ EditorCommand::AddInset { .. },
                                         } => self.editor.record_pending_add_inset(cmd.clone()),

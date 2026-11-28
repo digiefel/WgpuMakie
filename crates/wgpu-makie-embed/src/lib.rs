@@ -72,7 +72,7 @@ impl EmbeddedViewer {
 
     fn close_editor_interactions(&mut self) {
         self.manip.cancel_drag();
-        self.editor.inline_edit_ann = None;
+        self.editor.inline_edit_mark = None;
         self.editor.annotate_menu_open = false;
         self.editor.pending_edit_newest_text = false;
         if self.editor.tool_mode != ToolMode::Brush {
@@ -163,7 +163,7 @@ impl EmbeddedViewer {
         }
     }
 
-    /// Render annotation handles, layout split dividers, and brush overlays over the canvas.
+    /// Render mark handles, layout split dividers, and brush overlays over the canvas.
     pub fn draw_overlays_ui(&self, ctx: &egui::Context, plot_rect_pts: egui::Rect) {
         draw_canvas_overlays(ctx, &self.graph, &self.manip, &self.editor, plot_rect_pts);
     }
@@ -282,8 +282,8 @@ impl EmbeddedViewer {
                     self.pointer_unitless,
                     button,
                 );
-                if mo.selected_annotation.is_some() {
-                    self.editor.selected_annotation = mo.selected_annotation;
+                if mo.selected_mark.is_some() {
+                    self.editor.selected_mark = mo.selected_mark;
                 }
                 self.outbound.extend(mo.messages);
                 handled_by_manip = true;
@@ -300,8 +300,8 @@ impl EmbeddedViewer {
                     0,
                 );
                 if self.manip.active_drag.is_some() {
-                    if mo.selected_annotation.is_some() {
-                        self.editor.selected_annotation = mo.selected_annotation;
+                    if mo.selected_mark.is_some() {
+                        self.editor.selected_mark = mo.selected_mark;
                     }
                     self.outbound.extend(mo.messages);
                     handled_by_manip = true;
@@ -395,8 +395,8 @@ impl EmbeddedViewer {
                     for msg in mo.messages {
                         match &msg {
                             ClientMessage::EditorCommand {
-                                command: cmd @ EditorCommand::AddAnnotation { .. },
-                            } => self.editor.record_pending_add_annotation(cmd.clone()),
+                                command: cmd @ EditorCommand::AddMark { .. },
+                            } => self.editor.record_pending_add_mark(cmd.clone()),
                             ClientMessage::EditorCommand {
                                 command: cmd @ EditorCommand::AddInset { .. },
                             } => self.editor.record_pending_add_inset(cmd.clone()),
@@ -715,6 +715,7 @@ mod tests {
                     revision: 0,
                     has_grafico: true,
                     available_columns: vec!["x".into(), "y".into()],
+                    columns: Vec::new(),
                     header_data_expr: Some("rows".into()),
                     header_mapping: vec![],
                     layers: vec![EditorLayerSpec {
@@ -733,7 +734,7 @@ mod tests {
                     legend: vec![],
                     theme: None,
                     inspector: None,
-                    annotations: vec![],
+                    marks: vec![],
                     insets: vec![],
                     layout_settings: vec![],
                     colorbar: vec![],

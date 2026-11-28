@@ -9,6 +9,9 @@ let
 end
 using Grafico
 
+# A plot evaluates its code again in `Main` when the editor changes it, so its functions live here.
+fit_fn(x; a = 1.0, b = 0.0) = a * x + b
+
 function count_non_white(img)
     return count(c -> (red(c) < 0.96 || green(c) < 0.96 || blue(c) < 0.96), img)
 end
@@ -331,8 +334,7 @@ end
     @testset "Milestone 2: Annotations, Layout Manipulation & Brushing" begin
         WgpuMakie.activate!(; visible = false)
 
-        # 1. Grafico.EditablePlot annotations, fit_label persistence, and zero-recompile moves
-        fit_fn(x; a = 1.0, b = 0.0) = a * x + b
+        # 1. Grafico.EditablePlot mark lines and fit_label persistence
         xs = collect(range(0.0, 5.0; length = 20))
         d1 = (x = xs, y = 2.0 .* xs .+ 1.0)
         d2 = (x = xs, y = 4.0 .* xs .+ 2.0)
@@ -352,62 +354,43 @@ end
         img0 = copy(Makie.colorbuffer(scr; update = true))
         @test length(ep.doc.annotations) == 1
 
-        compile_fires = Ref(0)
-        on(ep.compiled) do _
-            compile_fires[] += 1
-        end
-
-        # Add rect + move zero-recompile + style + toggle visibility + remove
+        # Add a rectangle mark, move it, hide it and remove it
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "add_annotation",
-                "kind" => "rect",
-                "text" => "ROI",
-                "source_expr" => nothing,
-                "axis_id" => nothing,
-                "kwargs" => [["xmin", "1.0"], ["xmax", "3.0"], ["ymin", "2.0"], ["ymax", "8.0"]],
-            ),
+            "command" => Dict("cmd" => "add_mark", "code" => "T(2, 5) * RectMark(w = 2, h = 6, color = (:gray50, 0.2))"),
         ))
-        @test length(ep.doc.annotations) == 2
+        rect_id = only(l.id for l in ep.doc.layers if Grafico.is_mark(l))
         img1 = copy(Makie.colorbuffer(scr; update = true))
         @test img1 != img0
 
-        fires_before_move = compile_fires[]
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "move_annotation",
-                "id" => 1,
-                "updates" => [["x", 0.45], ["y", 0.28]],
-            ),
+            "command" => Dict("cmd" => "move_mark", "id" => rect_id, "handle" => "place", "x" => 2.5, "y" => nothing),
         ))
-        @test compile_fires[] == fires_before_move
-        @test occursin("x = 0.45", Grafico.to_code(ep))
+        @test occursin("T(2.5, 5) * RectMark", Grafico.to_code(ep))
         img2 = copy(Makie.colorbuffer(scr; update = true))
         @test img2 != img1
 
-        # Updating underlying data updates fit_label while keeping moved (x, y)
+        # Updating underlying data updates fit_label
         old_txt = ep.annotation_obs[1][].text
         ep.data[] = d2
         WgpuMakie.flush_updates!(scr)
         @test ep.annotation_obs[1][].text != old_txt
-        @test ep.annotation_obs[1][].kwargs.x == 0.45
 
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
-            "command" => Dict("cmd" => "set_annotation_visible", "id" => 2, "visible" => false),
+            "command" => Dict("cmd" => "set_layer_visible", "layer_id" => rect_id, "visible" => false),
         ))
         img_hidden = copy(Makie.colorbuffer(scr; update = true))
         @test img_hidden != img2
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
-            "command" => Dict("cmd" => "remove_annotation", "id" => 2),
+            "command" => Dict("cmd" => "remove_layer", "layer_id" => rect_id),
         ))
-        @test length(ep.doc.annotations) == 1
+        @test !any(Grafico.is_mark, ep.doc.layers)
         close(scr)
 
-        # 2. Multi-panel plain Makie layout, insets, legend move, split resize, and brushing
+        # 2. Multi-panel plain Makie layout, legend move, split resize, and brushing
         fig_m = Figure(size = (800, 480))
         ax_l = Axis(fig_m[1, 1]; title = "L")
         ax_r = Axis(fig_m[1, 2]; title = "R")
@@ -426,19 +409,6 @@ end
         leg_block = only(filter(b -> b["kind"] == "legend", lmeta["blocks"]))
         @test leg_block["dock_position"] == "right"
 
-        # Plain Makie annotation add + move + remove
-        WgpuMakie._handle_viewer_event!(mscr, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "add_annotation",
-                "kind" => "vspan",
-                "text" => "",
-                "source_expr" => nothing,
-                "axis_id" => UInt64(objectid(ax_l)),
-                "kwargs" => [["xmin", "1.5"], ["xmax", "4.5"]],
-            ),
-        ))
-        @test length(mscr.plain_annotations) == 1
         m_before = copy(Makie.colorbuffer(mscr; update = true))
 
         # Resize vertical split cleanly
@@ -471,28 +441,6 @@ end
         lmeta2 = WgpuMakie._extract_layout_meta(mscr, fig_m)
         leg_block2 = only(filter(b -> b["kind"] == "legend", lmeta2["blocks"]))
         @test leg_block2["dock_position"] == "inside"
-
-        # Add inset & move inset
-        WgpuMakie._handle_viewer_event!(mscr, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "add_inset",
-                "axis_id" => UInt64(objectid(ax_l)),
-                "bbox" => [0.55, 0.95, 0.55, 0.95],
-                "xlimits" => [0.5, 2.5],
-                "ylimits" => [1.5, 4.5],
-            ),
-        ))
-        @test length(mscr.plain_insets) == 1
-        WgpuMakie._handle_viewer_event!(mscr, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "move_inset",
-                "id" => 1,
-                "bbox" => [0.50, 0.92, 0.45, 0.88],
-            ),
-        ))
-        @test mscr.plain_insets[1][2][:bbox][1] ≈ 0.50
 
         # Brush selection event translates zero-based Rust vertex indices into 1-based Julia indices
         WgpuMakie._handle_viewer_event!(mscr, Dict(
@@ -532,25 +480,6 @@ end
         end
         @test pl_s.visible[] == true
 
-        # Inline text annotation update handles plain text cleanly
-        WgpuMakie._handle_viewer_event!(mscr, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "add_annotation",
-                "kind" => "text",
-                "text" => "Note",
-                "source_expr" => nothing,
-                "axis_id" => UInt64(objectid(ax_l)),
-                "kwargs" => [["x", "2.0"], ["y", "3.0"]],
-            ),
-        ))
-        txt_id = mscr.plain_annotations[end][:id]
-        WgpuMakie._handle_viewer_event!(mscr, Dict(
-            "op" => "editor_command",
-            "command" => Dict("cmd" => "set_annotation_attr", "id" => txt_id, "key" => "text", "expr" => "Peak A"),
-        ))
-        @test mscr.plain_annotations[end][:text] == "Peak A"
-
         @test !hasfield(WgpuMakie.ScreenConfig, :show_editor)
         @test mscr.editor_visible[] == false
         WgpuMakie.set_editor!(fig_m, true)
@@ -573,72 +502,7 @@ end
         close(mscr)
     end
 
-    @testset "Plain annotation arrowhead rotation tracks pixel space" begin
-        fig_arr = Makie.Figure(size = (800, 600))
-        ax_arr = Makie.Axis(fig_arr[1, 1]; limits = (0, 10, 0, 1))
-        Makie.lines!(ax_arr, [0.0, 10.0], [0.0, 1.0])
-        scr_arr = WgpuMakie.Screen(; visible = false)
-        display(scr_arr, fig_arr.scene; figure = fig_arr)
-
-        WgpuMakie._handle_viewer_event!(scr_arr, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "add_annotation",
-                "kind" => "arrow",
-                "text" => "",
-                "source_expr" => nothing,
-                "axis_id" => UInt64(objectid(ax_arr)),
-                "kwargs" => [["x", "1.0"], ["y", "0.1"], ["x2", "5.0"], ["y2", "0.9"]],
-            ),
-        ))
-        arr_id = scr_arr.plain_annotations[end][:id]
-        arr_head = scr_arr.plain_annotation_plots[arr_id][2]
-
-        WgpuMakie._handle_viewer_event!(scr_arr, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "add_annotation",
-                "kind" => "callout",
-                "text" => "Peak",
-                "source_expr" => nothing,
-                "axis_id" => UInt64(objectid(ax_arr)),
-                "kwargs" => [["tx", "1.0"], ["ty", "0.1"], ["x", "5.0"], ["y", "0.9"]],
-            ),
-        ))
-        cal_id = scr_arr.plain_annotations[end][:id]
-        cal_head = scr_arr.plain_annotation_plots[cal_id][2]
-
-        exp1 = WgpuMakie._plain_arrow_screen_angle(
-            ax_arr.scene,
-            GeometryBasics.Point2f(1.0f0, 0.1f0),
-            GeometryBasics.Point2f(5.0f0, 0.9f0),
-            :data,
-            ax_arr.scene.camera.projectionview[],
-            Makie.viewport(ax_arr.scene)[],
-        )
-        data_angle = atan(0.8f0, 4.0f0)
-        @test isapprox(Float32(arr_head.rotation[]), exp1; atol = 1.0f-4)
-        @test isapprox(Float32(cal_head.rotation[]), exp1; atol = 1.0f-4)
-        @test abs(Float32(arr_head.rotation[]) - data_angle) > 0.4f0
-
-        Makie.ylims!(ax_arr, 0, 10)
-        exp2 = WgpuMakie._plain_arrow_screen_angle(
-            ax_arr.scene,
-            GeometryBasics.Point2f(1.0f0, 0.1f0),
-            GeometryBasics.Point2f(5.0f0, 0.9f0),
-            :data,
-            ax_arr.scene.camera.projectionview[],
-            Makie.viewport(ax_arr.scene)[],
-        )
-        @test abs(exp2 - exp1) > 0.4f0
-        @test isapprox(Float32(arr_head.rotation[]), exp2; atol = 1.0f-4)
-        @test isapprox(Float32(cal_head.rotation[]), exp2; atol = 1.0f-4)
-
-        close(scr_arr)
-        @test isempty(scr_arr.plain_annotation_observers)
-    end
-
-    @testset "Insets keep zoom and opaque background; decorations in AxisMeta" begin
+    @testset "Camera interactions and decorations in AxisMeta" begin
         fig_i = Makie.Figure(size = (640, 480))
         ax_i = Makie.Axis(fig_i[1, 1])
         Makie.lines!(ax_i, 0.0:0.5:10.0, 0.0:0.5:10.0; color = :blue, linewidth = 12)
@@ -667,57 +531,6 @@ end
             ),
         ))
         @test ax_i.topspinevisible[] == false
-
-        # Plain annotations stay non-inspectable
-        WgpuMakie._handle_viewer_event!(scr_i, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "add_annotation",
-                "kind" => "text",
-                "text" => "Note",
-                "source_expr" => nothing,
-                "axis_id" => UInt64(objectid(ax_i)),
-                "kwargs" => [["x", "2.0"], ["y", "2.0"]],
-            ),
-        ))
-        ann_id = scr_i.plain_annotations[end][:id]
-        @test all(p -> p.inspectable[] === false, scr_i.plain_annotation_plots[ann_id])
-
-        # Zoom main axis, add an inset, move it, and verify both keep their limits
-        Makie.xlims!(ax_i, 2.0, 8.0)
-        Makie.ylims!(ax_i, 2.0, 8.0)
-        zoomed_lims = ax_i.finallimits[]
-        WgpuMakie._handle_viewer_event!(scr_i, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "add_inset",
-                "axis_id" => UInt64(objectid(ax_i)),
-                "bbox" => [0.10, 0.90, 0.10, 0.90],
-                "xlimits" => [0.5, 2.5],
-                "ylimits" => [7.0, 9.0],
-            ),
-        ))
-        @test ax_i.finallimits[] == zoomed_lims
-        ins_ax = scr_i.plain_insets[1][1]
-        ins_lims = ins_ax.finallimits[]
-
-        WgpuMakie._handle_viewer_event!(scr_i, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "move_inset",
-                "id" => 1,
-                "bbox" => [0.15, 0.85, 0.15, 0.85],
-            ),
-        ))
-        @test ax_i.finallimits[] == zoomed_lims
-        @test ins_ax.finallimits[] == ins_lims
-
-        # Inset white background occludes the main diagonal blue line underneath
-        img = Makie.colorbuffer(scr_i)
-        center_px = img[size(img, 1) ÷ 2, size(img, 2) ÷ 2]
-        @test Float64(Colors.red(center_px)) > 0.9
-        @test Float64(Colors.green(center_px)) > 0.9
-        @test Float64(Colors.blue(center_px)) > 0.9
 
         # Invalid log10 xscale rolls back axis scale, transform_func, and limits cleanly
         Makie.xlims!(ax_i, -1.0, 8.0)

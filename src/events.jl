@@ -181,10 +181,10 @@ function _editor_command_coalesce_key(cmd::AbstractDict)
         return ("set_coord", get(cmd, "key", nothing))
     elseif kind == "set_scale"
         return ("set_scale", get(cmd, "role", nothing), get(cmd, "key", nothing))
-    elseif kind == "set_annotation_attr"
-        return ("set_annotation_attr", get(cmd, "id", nothing), get(cmd, "key", nothing))
-    elseif kind == "move_annotation"
-        return ("move_annotation", get(cmd, "id", nothing))
+    elseif kind == "set_mark"
+        return ("set_mark", get(cmd, "id", nothing))
+    elseif kind == "move_mark"
+        return ("move_mark", get(cmd, "id", nothing), get(cmd, "handle", nothing))
     elseif kind == "move_inset"
         return ("move_inset", get(cmd, "id", nothing))
     elseif kind == "resize_layout_split"
