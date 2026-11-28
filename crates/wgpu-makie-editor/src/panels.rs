@@ -5,7 +5,7 @@ use crate::model::{EditorAction, EditorModel, EditorTab};
 use crate::widgets::{
     add_slot_button, bool_or_expr_row, clear_slot_button, color_or_expr_row, colormap_or_expr_row, combo_or_expr_row,
     format_rgba_expr, parse_makie_color_expr, prop_row, section_card, segmented_choice,
-    slider_or_expr_row, text_or_expr_row, ACCENT_AMBER, ACCENT_CORAL, ACCENT_INDIGO,
+    slider_or_expr_row, text_or_expr_row, ACCENT_AMBER, ACCENT_INDIGO,
     ACCENT_STEEL, ACCENT_TEAL, ACCENT_VIOLET, CARD_STROKE, CLEAR_SLOT_WIDTH, LABEL_COL_WIDTH,
     MUTED_LABEL,
 };
@@ -38,7 +38,8 @@ const PLOTTYPES: &[&str] = &[
     "Errorbars",
     "Rangebars",
     "Contour",
-    "Text",
+    // `Text` alone means Base's `Text` wherever Makie is loaded, so the code needs the module.
+    "Makie.Text",
 ];
 
 const MAPPING_ROLES: &[&str] = &[
@@ -125,16 +126,6 @@ fn with_clear_button(
         cleared = clear_slot_button(ui, "Remove from the spec").clicked();
     });
     cleared
-}
-
-fn plottype_badge_color(pt: &str) -> egui::Color32 {
-    match pt.trim() {
-        "Scatter" | "MeshScatter" => ACCENT_STEEL,
-        "Lines" | "LineSegments" | "Stairs" | "Stem" => ACCENT_TEAL,
-        "BarPlot" | "Hist" | "Density" | "Violin" | "BoxPlot" => ACCENT_AMBER,
-        "Heatmap" | "Surface" | "Image" | "Contour" => ACCENT_VIOLET,
-        _ => ACCENT_CORAL,
-    }
 }
 
 const ANNOTATE_MENU_TOOLS: &[(ToolMode, &str)] = &[
@@ -331,7 +322,7 @@ pub fn draw_editor_panel(
     graph: &mut SceneGraph,
 ) -> Vec<EditorAction> {
     let mut actions = Vec::new();
-    ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+    ui.spacing_mut().item_spacing = egui::vec2(4.0, 5.0);
     ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
     // egui's default dark text (gray 140) is too faint on the dark cards; values and names are
     // near-white, and property labels keep MUTED_LABEL.
@@ -651,17 +642,11 @@ fn draw_layers_tab(
                                     }),
                                 );
                             }
-                            let (drect, _) =
-                                ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                            ui.painter().circle_filled(
-                                drect.center(),
-                                3.5,
-                                plottype_badge_color(&layer.plottype_expr),
-                            );
-                            let title = if layer.plottype_expr.is_empty() {
-                                format!("Layer #{}", layer.id)
-                            } else {
-                                format!("#{} {}", layer.id, layer.plottype_expr)
+                            // The layer's name in the code when it has one, else its plot type.
+                            let title = match (&layer.name, layer.plottype_expr.is_empty()) {
+                                (Some(name), _) => name.clone(),
+                                (None, false) => layer.plottype_expr.clone(),
+                                (None, true) => "Layer".to_string(),
                             };
                             // A click on the header outside its controls unfolds the layer, or folds it.
                             let mut toggle = ui
