@@ -75,12 +75,49 @@ pub fn section_card(
         });
 }
 
-/// Draw the `+` button that ends an "add" row, sized to the column of the `×` buttons above it.
+/// Draw a small text button in its own colors that lightens on hover and press.
+/// A button with a fixed `fill` keeps that fill in every state, so these are painted by hand.
+pub fn tinted_button(
+    ui: &mut egui::Ui,
+    text: &str,
+    size: egui::Vec2,
+    text_color: egui::Color32,
+    fill: egui::Color32,
+    corners: egui::CornerRadius,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, stroke) = if resp.is_pointer_button_down_on() {
+            (fill.lerp_to_gamma(text_color, 0.45), text_color)
+        } else if resp.hovered() {
+            (fill.lerp_to_gamma(text_color, 0.25), text_color)
+        } else {
+            (fill, CARD_STROKE)
+        };
+        ui.painter().rect(rect, corners, fill, egui::Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(15.0),
+            text_color,
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Draw the `×` button that removes a property, in the column at the end of each row.
+pub fn clear_slot_button(ui: &mut egui::Ui, tooltip: &str) -> egui::Response {
+    let size = egui::vec2(CLEAR_SLOT_WIDTH - ui.spacing().item_spacing.x, 20.0);
+    let fill = egui::Color32::from_rgba_unmultiplied(230, 118, 96, 28);
+    tinted_button(ui, "×", size, ACCENT_CORAL, fill, egui::CornerRadius::same(4)).on_hover_text(tooltip)
+}
+
+/// Draw the `+` button that ends an "add" row, in the same column as the `×` buttons above it.
 pub fn add_slot_button(ui: &mut egui::Ui, tooltip: &str) -> egui::Response {
-    let btn = egui::Button::new(egui::RichText::new("+").size(16.0).color(ACCENT_TEAL))
-        .fill(egui::Color32::from_rgba_unmultiplied(64, 190, 178, 28))
-        .min_size(egui::vec2(CLEAR_SLOT_WIDTH - ui.spacing().item_spacing.x, 20.0));
-    ui.add(btn).on_hover_text(tooltip)
+    let size = egui::vec2(CLEAR_SLOT_WIDTH - ui.spacing().item_spacing.x, 20.0);
+    let fill = egui::Color32::from_rgba_unmultiplied(64, 190, 178, 28);
+    tinted_button(ui, "+", size, ACCENT_TEAL, fill, egui::CornerRadius::same(4)).on_hover_text(tooltip)
 }
 
 /// Draw one property row with a fixed-width, right-aligned label and a value column.
@@ -111,27 +148,23 @@ pub fn prop_row(
 pub fn expr_toggle_button(ui: &mut egui::Ui, model: &mut EditorModel, key: &str, height: f32) -> bool {
     let active = model.expr_mode.contains(key);
     let (fill, text_col) = if active {
-        (egui::Color32::from_rgba_unmultiplied(64, 190, 178, 70), egui::Color32::WHITE)
+        (egui::Color32::from_rgb(40, 96, 92), egui::Color32::WHITE)
     } else {
         (egui::Color32::from_rgb(52, 58, 70), ACCENT_TEAL)
     };
     // Square left corners so the toggle reads as the end of the control before it.
-    let btn = egui::Button::new(egui::RichText::new("ƒ").strong().color(text_col))
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0, CARD_STROKE))
-        .corner_radius(egui::CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 })
-        .min_size(egui::vec2(EXPR_TOGGLE_WIDTH, height));
+    let corners = egui::CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 };
+    let size = egui::vec2(EXPR_TOGGLE_WIDTH, height);
     let hover = if active { "Show the control" } else { "Edit as Julia code" };
-    let resp = ui.add(btn).on_hover_text(hover);
-    if resp.clicked() {
+    let clicked = tinted_button(ui, "ƒ", size, text_col, fill, corners).on_hover_text(hover).clicked();
+    if clicked {
         if active {
             model.expr_mode.remove(key);
         } else {
             model.expr_mode.insert(key.to_string());
         }
-        return true;
     }
-    false
+    clicked
 }
 
 /// Draw a property control with the `ƒ` toggle joined to its right edge.

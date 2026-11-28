@@ -18,9 +18,8 @@ pub enum IconKind {
     Style,
     Timeline,
     Code,
-    ArrowUp,
-    ArrowDown,
     Swap,
+    Grip,
 }
 
 /// Draw a vector icon inside `rect` with the given stroke/fill `color`.
@@ -226,13 +225,13 @@ pub fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: IconKind, colo
                 stroke,
             );
         }
-        IconKind::ArrowUp | IconKind::ArrowDown => {
-            // Vertical shaft with a chevron head at the top or bottom
-            let dir = if kind == IconKind::ArrowUp { -1.0 } else { 1.0 };
-            let tip = egui::pos2(c.x, c.y + dir * s * 0.75);
-            painter.line_segment([egui::pos2(c.x, c.y - dir * s * 0.75), tip], stroke);
-            painter.line_segment([tip, egui::pos2(c.x - s * 0.5, tip.y - dir * s * 0.5)], stroke);
-            painter.line_segment([tip, egui::pos2(c.x + s * 0.5, tip.y - dir * s * 0.5)], stroke);
+        IconKind::Grip => {
+            // Two columns of three dots, the usual handle for dragging a row
+            for dx in [-0.35, 0.35] {
+                for dy in [-0.7, 0.0, 0.7] {
+                    painter.circle_filled(egui::pos2(c.x + s * dx, c.y + s * dy), 1.3, color);
+                }
+            }
         }
         IconKind::Swap => {
             // Horizontal shaft with chevron heads at both ends

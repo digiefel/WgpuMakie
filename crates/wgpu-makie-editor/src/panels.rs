@@ -3,7 +3,7 @@
 use crate::icons::{draw_icon, icon_button, icon_button_colored, tab_icon_button, IconKind};
 use crate::model::{EditorAction, EditorModel, EditorTab};
 use crate::widgets::{
-    add_slot_button, bool_or_expr_row, color_or_expr_row, colormap_or_expr_row, combo_or_expr_row,
+    add_slot_button, bool_or_expr_row, clear_slot_button, color_or_expr_row, colormap_or_expr_row, combo_or_expr_row,
     format_rgba_expr, parse_makie_color_expr, prop_row, section_card, segmented_choice,
     slider_or_expr_row, text_or_expr_row, ACCENT_AMBER, ACCENT_CORAL, ACCENT_INDIGO,
     ACCENT_STEEL, ACCENT_TEAL, ACCENT_VIOLET, CARD_STROKE, CLEAR_SLOT_WIDTH, LABEL_COL_WIDTH,
@@ -122,10 +122,7 @@ fn with_clear_button(
             ui.allocate_exact_size(slot, egui::Sense::hover());
             return;
         }
-        let btn = egui::Button::new(egui::RichText::new("×").size(16.0).color(ACCENT_CORAL))
-            .fill(egui::Color32::from_rgba_unmultiplied(230, 118, 96, 28))
-            .min_size(slot);
-        cleared = ui.add(btn).on_hover_text("Remove from the spec").clicked();
+        cleared = clear_slot_button(ui, "Remove from the spec").clicked();
     });
     cleared
 }
@@ -645,7 +642,11 @@ fn draw_layers_tab(
             model.selected_layer = Some(0);
             ui.label(egui::RichText::new("Single-layer header plot").color(MUTED_LABEL).small());
         } else {
-            for (pos_idx, layer) in drawn_layers.iter().enumerate() {
+            // Drag a row by its grip and drop it on another row to reorder the layers.
+            #[derive(Clone, Copy)]
+            struct DraggedLayer(u32);
+            let doc_index = |id: u32| doc.layers.iter().position(|l| l.id == id).unwrap_or(0) as i32;
+            for layer in &drawn_layers {
                 let is_sel = model.selected_layer == Some(layer.id);
                 let row_fill = if is_sel {
                     egui::Color32::from_rgba_unmultiplied(64, 190, 178, 28)
@@ -657,13 +658,23 @@ fn draw_layers_tab(
                 } else {
                     egui::Stroke::new(1.0, CARD_STROKE)
                 };
-                egui::Frame::NONE
+                let row = egui::Frame::NONE
                     .fill(row_fill)
                     .stroke(row_stroke)
                     .corner_radius(4.0)
                     .inner_margin(egui::Margin::symmetric(5, 3))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            let (grip_rect, grip) =
+                                ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::drag());
+                            let grip_col = if grip.hovered() || grip.dragged() {
+                                egui::Color32::WHITE
+                            } else {
+                                MUTED_LABEL
+                            };
+                            draw_icon(ui.painter(), grip_rect, IconKind::Grip, grip_col);
+                            grip.on_hover_cursor(egui::CursorIcon::Grab)
+                                .dnd_set_drag_payload(DraggedLayer(layer.id));
                             let mut vis = layer.visible;
                             if ui.checkbox(&mut vis, "").changed() {
                                 model.push_command(
@@ -694,12 +705,8 @@ fn draw_layers_tab(
                                 model.selected_layer = Some(layer.id);
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let remove = egui::Button::new(
-                                    egui::RichText::new("×").size(16.0).color(ACCENT_CORAL),
-                                )
-                                .frame(false);
                                 if drawn_layers.len() > 1
-                                    && ui.add(remove).on_hover_text("Remove layer").clicked()
+                                    && clear_slot_button(ui, "Remove layer").clicked()
                                 {
                                     model.push_command(
                                         actions,
@@ -707,39 +714,29 @@ fn draw_layers_tab(
                                         None,
                                     );
                                 }
-                                if pos_idx + 1 < drawn_layers.len()
-                                    && icon_button(ui, IconKind::ArrowDown, false, "Move down").clicked()
-                                {
-                                    model.push_command(
-                                        actions,
-                                        EditorCommand::MoveLayer {
-                                            layer_id: layer.id,
-                                            delta: 1,
-                                        },
-                                        Some(EditorCommand::MoveLayer {
-                                            layer_id: layer.id,
-                                            delta: -1,
-                                        }),
-                                    );
-                                }
-                                if pos_idx > 0
-                                    && icon_button(ui, IconKind::ArrowUp, false, "Move up").clicked()
-                                {
-                                    model.push_command(
-                                        actions,
-                                        EditorCommand::MoveLayer {
-                                            layer_id: layer.id,
-                                            delta: -1,
-                                        },
-                                        Some(EditorCommand::MoveLayer {
-                                            layer_id: layer.id,
-                                            delta: 1,
-                                        }),
-                                    );
-                                }
                             });
                         });
-                    });
+                    })
+                    .response;
+                let delta = |src: u32| doc_index(layer.id) - doc_index(src);
+                if let Some(src) = row.dnd_hover_payload::<DraggedLayer>() {
+                    // A line on the edge where the dragged layer will land
+                    let d = delta(src.0);
+                    if d != 0 {
+                        let y = if d < 0 { row.rect.top() } else { row.rect.bottom() };
+                        ui.painter().hline(row.rect.x_range(), y, egui::Stroke::new(2.0, ACCENT_TEAL));
+                    }
+                }
+                if let Some(src) = row.dnd_release_payload::<DraggedLayer>() {
+                    let d = delta(src.0);
+                    if d != 0 {
+                        model.push_command(
+                            actions,
+                            EditorCommand::MoveLayer { layer_id: src.0, delta: d },
+                            Some(EditorCommand::MoveLayer { layer_id: src.0, delta: -d }),
+                        );
+                    }
+                }
             }
         }
         ui.add_space(2.0);
@@ -1795,15 +1792,15 @@ fn draw_axes_scales_tab(
                     });
 
                     prop_row(ui, "Limits", LABEL_COL_WIDTH, |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "[{:.2},{:.2}] × [{:.2},{:.2}]",
-                                ax.limits[0], ax.limits[2], ax.limits[1], ax.limits[3]
-                            ))
-                            .small()
-                            .monospace()
-                            .color(MUTED_LABEL),
+                        let limits = format!(
+                            "[{:.2},{:.2}] × [{:.2},{:.2}]",
+                            ax.limits[0], ax.limits[2], ax.limits[1], ax.limits[3]
                         );
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&limits).monospace().color(MUTED_LABEL))
+                                .truncate(),
+                        )
+                        .on_hover_text(&limits);
                     });
 
                     ui.add_space(2.0);
@@ -1893,12 +1890,8 @@ fn draw_axes_scales_tab(
 
                     for (role, entries) in &doc.scales {
                         ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(format!("scale({role})"))
-                                .small()
-                                .strong()
-                                .color(ACCENT_VIOLET),
-                        );
+                        ui.label(egui::RichText::new(format!("Scale of {role}")).strong().color(MUTED_LABEL))
+                            .on_hover_text(format!("scales({role} = (; …)) in the spec"));
                         for (k, ev) in entries {
                             let skey = format!("scale_{role}_{k}");
                             let mut changed = None;
@@ -1948,8 +1941,6 @@ fn draw_axes_scales_tab(
                     ui.horizontal(|ui| {
                         let role_w = 50.0;
                         let key_w = 64.0;
-                        let gaps = 3.0 * ui.spacing().item_spacing.x;
-                        let expr_w = (ui.available_width() - role_w - key_w - CLEAR_SLOT_WIDTH - gaps).max(36.0);
                         egui::ComboBox::from_id_salt("add_scale_role")
                             .selected_text(&model.add_scale_role)
                             .width(role_w)
@@ -1966,6 +1957,8 @@ fn draw_axes_scales_tab(
                                     ui.selectable_value(&mut model.add_scale_key, k.to_string(), k);
                                 }
                             });
+                        // Measure after the dropdowns: they grow past their width to fit long names.
+                        let expr_w = (ui.available_width() - CLEAR_SLOT_WIDTH - ui.spacing().item_spacing.x).max(36.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut model.add_scale_expr)
                                 .font(egui::TextStyle::Monospace)
