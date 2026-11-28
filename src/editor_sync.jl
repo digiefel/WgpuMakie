@@ -840,7 +840,9 @@ function _handle_grafico_editor_cmd!(screen::Screen, ep, kind::String, cmd::Dict
         G.set_mark!(ep, Int(cmd["id"]), string(cmd["code"]))
     elseif kind == "move_mark"
         coord(v) = v === nothing ? nothing : Float64(v)
-        G.move_mark!(ep, Int(cmd["id"]), Symbol(cmd["handle"]), coord(cmd["x"]), coord(cmd["y"]))
+        relative = get(cmd, "relative", nothing)
+        unit = relative === nothing ? nothing : relative ? :relative : :data
+        G.move_mark!(ep, Int(cmd["id"]), Symbol(cmd["handle"]), coord(cmd["x"]), coord(cmd["y"]); unit)
     elseif kind == "add_inset"
         b = cmd["bbox"]
         bbox = (Float64(b[1]), Float64(b[2]), Float64(b[3]), Float64(b[4]))

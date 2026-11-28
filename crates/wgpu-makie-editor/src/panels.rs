@@ -3267,6 +3267,13 @@ pub fn draw_canvas_overlays(
         }
     }
 
+    if let Some(c) = manip.preview_snap_px {
+        // The corner of the panel where a dragged label will snap.
+        let pt = to_egui_pt(c);
+        let col = egui::Color32::from_rgb(55, 165, 95);
+        painter.circle_stroke(pt, 9.0, egui::Stroke::new(2.0, col));
+        painter.circle_filled(pt, 3.0, col);
+    }
     if let Some((is_v, pos, smin, smax)) = manip.preview_split_px {
         let (p0, p1) = if is_v {
             (to_egui_pt([pos, smin]), to_egui_pt([pos, smax]))

@@ -977,6 +977,10 @@ pub enum EditorCommand {
         handle: String,
         x: Option<f64>,
         y: Option<f64>,
+        /// Write both coordinates in this unit: fractions of the panel when true, values on the axes
+        /// when false. `None` keeps the unit of each coordinate.
+        #[serde(default)]
+        relative: Option<bool>,
     },
     AddInset {
         axis_id: Option<u64>,

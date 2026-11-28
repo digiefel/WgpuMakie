@@ -10,6 +10,19 @@ use wgpu_makie_proto::{
 const HANDLE_HIT_PX: f64 = 10.0;
 const SPLIT_HIT_PX: f64 = 7.0;
 const MIN_DRAG_PX: f64 = 4.0;
+const LABEL_SNAP_PX: f64 = 24.0;
+
+/// Corners of the panel where a dragged label snaps, as fractions of the panel.
+const LABEL_CORNERS: [[f64; 2]; 4] = [[0.03, 0.97], [0.97, 0.97], [0.03, 0.03], [0.97, 0.03]];
+
+/// The corner of the panel `vp` within snapping distance of the pointer, as fractions of the panel.
+fn label_corner(vp: [f32; 4], pos_px: [f64; 2]) -> Option<[f64; 2]> {
+    LABEL_CORNERS.into_iter().find(|c| {
+        let p = relative_to_pixel(vp, *c);
+        let (dx, dy) = (pos_px[0] - p[0] as f64, pos_px[1] - p[1] as f64);
+        dx * dx + dy * dy <= LABEL_SNAP_PX * LABEL_SNAP_PX
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolMode {
@@ -85,6 +98,9 @@ pub enum DragTarget {
         axis_id: u64,
         x: Option<(f64, bool)>,
         y: Option<(f64, bool)>,
+        /// The code of a label, `T(x, y) * TextMark(...)`: dropped near a corner of the panel it
+        /// snaps there in `rel` units, and elsewhere it takes values on the axes.
+        label_code: Option<String>,
         start_px: [f64; 2],
     },
     InsetResize {
@@ -145,6 +161,8 @@ pub struct DirectManipController {
     pub preview_split_px: Option<(bool, f32, f32, f32)>,
     /// Boxes of the grid's blocks while a split is dragged, as `(block_id, bbox_px)`.
     pub preview_split_blocks: Vec<(u64, [f32; 4])>,
+    /// The corner where a dragged label will snap, in pixels.
+    pub preview_snap_px: Option<[f32; 2]>,
     pub preview_block_px: Option<[f32; 4]>,
     pub preview_dock_zone: Option<String>,
     pub preview_drag: Option<crate::dragology::DragPreview>,
@@ -158,6 +176,7 @@ impl DirectManipController {
         self.preview_line_px = None;
         self.preview_split_px = None;
         self.preview_split_blocks.clear();
+        self.preview_snap_px = None;
         self.preview_block_px = None;
         self.preview_dock_zone = None;
         self.preview_drag = None;
@@ -283,12 +302,23 @@ impl DirectManipController {
                 let dy = pos_px[1] - h.pos_px[1] as f64;
                 if dx * dx + dy * dy <= HANDLE_HIT_PX * HANDLE_HIT_PX {
                     out.selected_mark = Some(h.mark_id);
+                    let mark = doc_opt.and_then(|d| d.marks.iter().find(|m| m.id == h.mark_id));
+                    let label_code = mark
+                        .filter(|m| {
+                            m.handles.len() == 1
+                                && h.handle == "place"
+                                && m.code.starts_with("T(")
+                                && m.code.contains("TextMark(")
+                                && !m.code.contains("ArrowMark(")
+                        })
+                        .map(|m| m.code.clone());
                     self.active_drag = Some(DragTarget::MarkHandle {
                         mark_id: h.mark_id,
                         handle: h.handle,
                         axis_id: h.axis_id,
                         x: h.x,
                         y: h.y,
+                        label_code,
                         start_px: pos_px,
                     });
                     return out;
@@ -449,11 +479,20 @@ impl DirectManipController {
             return out;
         };
         match drag {
-            DragTarget::MarkHandle { start_px, .. } => {
+            DragTarget::MarkHandle { start_px, axis_id, label_code, .. } => {
                 self.preview_line_px = Some((
                     [start_px[0] as f32, start_px[1] as f32],
                     [pos_px[0] as f32, pos_px[1] as f32],
                 ));
+                let vp = graph
+                    .axes
+                    .get(axis_id)
+                    .and_then(|ax| graph.scenes.get(&ax.data_scene_id))
+                    .map(|s| s.state.viewport);
+                self.preview_snap_px = match (label_code.is_some(), vp) {
+                    (true, Some(vp)) => label_corner(vp, pos_px).map(|c| relative_to_pixel(vp, c)),
+                    _ => None,
+                };
             }
             DragTarget::InsetResize {
                 corner,
@@ -608,6 +647,7 @@ impl DirectManipController {
         self.preview_line_px = None;
         self.preview_split_px = None;
         self.preview_split_blocks.clear();
+        self.preview_snap_px = None;
         self.preview_block_px = None;
         self.preview_dock_zone = None;
         self.preview_drag = None;
@@ -619,6 +659,7 @@ impl DirectManipController {
                 axis_id,
                 x,
                 y,
+                label_code,
                 start_px,
             } => {
                 self.preview_rect_px = None;
@@ -633,8 +674,35 @@ impl DirectManipController {
                 let Some(vp) = graph.scenes.get(&ax.data_scene_id).map(|s| s.state.viewport) else {
                     return out;
                 };
-                // Each coordinate goes back in the unit of the handle: on the axis or relative.
                 let data = pixel_to_data(ax, vp, pos_px);
+                if let Some(code) = label_code {
+                    let fwd = match label_corner(vp, pos_px) {
+                        Some(c) => EditorCommand::MoveMark {
+                            id: mark_id,
+                            handle,
+                            x: Some(c[0]),
+                            y: Some(c[1]),
+                            relative: Some(true),
+                        },
+                        None => {
+                            let Some(d) = data else {
+                                return out;
+                            };
+                            EditorCommand::MoveMark {
+                                id: mark_id,
+                                handle,
+                                x: Some(d[0]),
+                                y: Some(d[1]),
+                                relative: Some(false),
+                            }
+                        }
+                    };
+                    let inv = EditorCommand::SetMark { id: mark_id, code };
+                    out.undo_pair = Some((fwd.clone(), inv));
+                    out.messages.push(ClientMessage::EditorCommand { command: fwd });
+                    return out;
+                }
+                // Each coordinate goes back in the unit of the handle: on the axis or relative.
                 let rel = pixel_to_relative(vp, pos_px);
                 let in_unit = |c: Option<(f64, bool)>, i: usize| match c {
                     None => Some(None),
@@ -649,12 +717,14 @@ impl DirectManipController {
                     handle: handle.clone(),
                     x: new_x,
                     y: new_y,
+                    relative: None,
                 };
                 let inv = EditorCommand::MoveMark {
                     id: mark_id,
                     handle,
                     x: x.map(|c| c.0),
                     y: y.map(|c| c.0),
+                    relative: None,
                 };
                 out.undo_pair = Some((fwd.clone(), inv));
                 out.messages.push(ClientMessage::EditorCommand { command: fwd });
