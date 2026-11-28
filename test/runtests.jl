@@ -418,8 +418,7 @@ end
                 "cmd" => "resize_layout_split",
                 "is_vertical" => true,
                 "index" => 1,
-                "prev_frac" => 0.72f0,
-                "next_frac" => 0.28f0,
+                "share" => 0.72f0,
             ),
         ))
         m_split = copy(Makie.colorbuffer(mscr; update = true))

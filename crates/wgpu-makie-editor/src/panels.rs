@@ -3274,6 +3274,17 @@ pub fn draw_canvas_overlays(
             (to_egui_pt([smin, pos]), to_egui_pt([smax, pos]))
         };
         painter.line_segment([p0, p1], egui::Stroke::new(2.5, egui::Color32::from_rgb(255, 140, 40)));
+        // Where each panel will land, interpolated from the layouts solved ahead of the drag.
+        for (_, sb) in &manip.preview_split_blocks {
+            let sr = to_egui_rect(*sb);
+            painter.rect_filled(sr, 2.0, egui::Color32::from_rgba_unmultiplied(70, 140, 225, 22));
+            painter.rect_stroke(
+                sr,
+                2.0,
+                egui::Stroke::new(1.5, egui::Color32::from_rgba_unmultiplied(70, 140, 225, 145)),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
     if let Some(dp) = &manip.preview_drag {
         if let Some(layout) = &graph.layout {

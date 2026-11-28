@@ -653,6 +653,101 @@ function _speculative_solve_block_state(
     return target_box, other_boxes
 end
 
+# The weights of the two columns (or rows) beside the split `idx`: their `Auto` ratios, or 1 for
+# any other size.
+function _split_weights(gl::Makie.GridLayout, is_vert::Bool, idx::Int)
+    sizes = is_vert ? gl.colsizes : gl.rowsizes
+    weight(s) = s isa Makie.Auto ? Float32(s.ratio) : 1.0f0
+    return weight(sizes[idx]), weight(sizes[idx + 1])
+end
+
+# The share of the two columns (or rows) beside the split `idx` that goes to the first.
+_split_share(gl::Makie.GridLayout, is_vert::Bool, idx::Int) =
+    let (a, b) = _split_weights(gl, is_vert, idx); a / (a + b) end
+
+# Give the first of the two columns (or rows) beside the split `idx` the share `share` of both,
+# keeping the sum of their weights, so that the other columns keep their size.
+function _set_split_share!(gl::Makie.GridLayout, is_vert::Bool, idx::Int, share::Real)
+    a, b = _split_weights(gl, is_vert, idx)
+    share = clamp(Float32(share), 0.05f0, 0.95f0)
+    setsize! = is_vert ? Makie.colsize! : Makie.rowsize!
+    setsize!(gl, idx, Makie.Auto((a + b) * share))
+    setsize!(gl, idx + 1, Makie.Auto((a + b) * (1 - share)))
+    return nothing
+end
+
+# The shares at which the editor solves a split ahead of a drag; it interpolates between them.
+const _SPLIT_SAMPLE_SHARES = Float32[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+
+# The layout of `gl` with the split `idx` at each of `_SPLIT_SAMPLE_SHARES`, solved on stand-in
+# blocks: for each share, the pixel position of the split and the box of each block.
+function _split_samples(gl::Makie.GridLayout, is_vert::Bool, idx::Int)
+    nrows, ncols = size(gl)
+    sgl = Makie.GridLayoutBase.GridLayout(
+        nrows, ncols;
+        bbox = gl.layoutobservables.computedbbox[],
+        alignmode = gl.alignmode[],
+        default_colgap = gl.default_colgap,
+        default_rowgap = gl.default_rowgap,
+    )
+    for c in 1:ncols
+        Makie.colsize!(sgl, c, gl.colsizes[c])
+        c < ncols && Makie.colgap!(sgl, c, gl.addedcolgaps[c])
+    end
+    for r in 1:nrows
+        Makie.rowsize!(sgl, r, gl.rowsizes[r])
+        r < nrows && Makie.rowgap!(sgl, r, gl.addedrowgaps[r])
+    end
+    entries = Tuple{Any, Makie.GridLayoutBase.Span, _SpecLayoutBlock}[]
+    for gc in gl.content
+        obj = gc.content
+        hasproperty(obj, :layoutobservables) || continue
+        lo = obj.layoutobservables
+        proxy = _make_spec_block(
+            hasproperty(obj, :width) ? obj.width[] : Makie.Auto(),
+            hasproperty(obj, :height) ? obj.height[] : Makie.Auto(),
+            _tell_flag(obj, :tellwidth), _tell_flag(obj, :tellheight),
+            hasproperty(obj, :halign) ? obj.halign[] : :center,
+            hasproperty(obj, :valign) ? obj.valign[] : :center,
+            lo.protrusions[],
+            hasproperty(obj, :alignmode) ? obj.alignmode[] : Makie.Inside(),
+            lo.autosize[],
+        )
+        sgl[gc.span.rows, gc.span.cols] = proxy
+        push!(entries, (obj, gc.span, proxy))
+    end
+    samples = Dict{String, Any}[]
+    for share in _SPLIT_SAMPLE_SHARES
+        _set_split_share!(sgl, is_vert, idx, share)
+        Makie.GridLayoutBase.update!(sgl)
+        boxes = Any[]
+        before, after = -Inf32, Inf32
+        for (obj, span, proxy) in entries
+            bb = proxy.layoutobservables.computedbbox[]
+            o, w = minimum(bb), widths(bb)
+            push!(boxes, Any[UInt64(objectid(obj)), Float32[o[1], o[2], w[1], w[2]]])
+            # The split lies between the blocks that fill the cells on either side of it.
+            _tell_flag(obj, is_vert ? :tellwidth : :tellheight) || continue
+            range = is_vert ? span.cols : span.rows
+            # Rows count from the top, so the first row lies above the split.
+            lo_edge, hi_edge = is_vert ? (o[1], o[1] + w[1]) : (o[2] + w[2], o[2])
+            if range.stop == idx
+                before = is_vert ? max(before, hi_edge) : max(before, -hi_edge)
+            elseif range.start == idx + 1
+                after = is_vert ? min(after, lo_edge) : min(after, -lo_edge)
+            end
+        end
+        (isfinite(before) && isfinite(after)) || return Dict{String, Any}[]
+        pos = 0.5f0 * (before + after)
+        push!(samples, Dict{String, Any}(
+            "share" => share,
+            "pos_px" => is_vert ? pos : -pos,
+            "layout_blocks" => boxes,
+        ))
+    end
+    return samples
+end
+
 function _build_block_drag_specs(figure::Makie.Figure, active_gl::Makie.GridLayout, primary_ax)
     specs = Dict{String, Any}[]
     isnothing(primary_ax) && return specs
@@ -858,13 +953,8 @@ function _extract_layout_meta(screen, figure::Makie.Figure; include_drag_specs::
     end
 
     splits = Dict{String, Any}[]
-    col_widths = Float32[
-        haskey(col_axes, c) ? maximum(b[3] for b in col_axes[c]) : 0.0f0
-        for c in 1:ncols
-    ]
-    tot_col_w = max(1.0f0, sum(col_widths))
     for c in 1:(ncols - 1)
-        (haskey(col_axes, c) && haskey(col_axes, c + 1)) || continue
+        (haskey(col_axes, c) && haskey(col_axes, c + 1) && c < size(active_gl)[2]) || continue
         x_right = maximum(b[1] + b[3] for b in col_axes[c])
         x_left = minimum(b[1] for b in col_axes[c + 1])
         ymin = min(minimum(b[2] for b in col_axes[c]), minimum(b[2] for b in col_axes[c + 1]))
@@ -875,18 +965,13 @@ function _extract_layout_meta(screen, figure::Makie.Figure; include_drag_specs::
             "pos_px" => 0.5f0 * (x_right + x_left),
             "span_min_px" => ymin,
             "span_max_px" => ymax,
-            "prev_frac" => col_widths[c] / tot_col_w,
-            "next_frac" => col_widths[c + 1] / tot_col_w,
+            "share" => _split_share(active_gl, true, c),
+            "samples" => include_drag_specs ? _split_samples(active_gl, true, c) : Dict{String, Any}[],
         ))
     end
 
-    row_heights = Float32[
-        haskey(row_axes, r) ? maximum(b[4] for b in row_axes[r]) : 0.0f0
-        for r in 1:nrows
-    ]
-    tot_row_h = max(1.0f0, sum(row_heights))
     for r in 1:(nrows - 1)
-        (haskey(row_axes, r) && haskey(row_axes, r + 1)) || continue
+        (haskey(row_axes, r) && haskey(row_axes, r + 1) && r < size(active_gl)[1]) || continue
         y_bot = minimum(b[2] for b in row_axes[r])
         y_top = maximum(b[2] + b[4] for b in row_axes[r + 1])
         xmin = min(minimum(b[1] for b in row_axes[r]), minimum(b[1] for b in row_axes[r + 1]))
@@ -897,8 +982,8 @@ function _extract_layout_meta(screen, figure::Makie.Figure; include_drag_specs::
             "pos_px" => 0.5f0 * (y_bot + y_top),
             "span_min_px" => xmin,
             "span_max_px" => xmax,
-            "prev_frac" => row_heights[r] / tot_row_h,
-            "next_frac" => row_heights[r + 1] / tot_row_h,
+            "share" => _split_share(active_gl, false, r),
+            "samples" => include_drag_specs ? _split_samples(active_gl, false, r) : Dict{String, Any}[],
         ))
     end
 

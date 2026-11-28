@@ -711,8 +711,21 @@ pub struct LayoutSplitMeta {
     pub pos_px: f32,
     pub span_min_px: f32,
     pub span_max_px: f32,
-    pub prev_frac: f32,
-    pub next_frac: f32,
+    /// Share of the two columns (or rows) beside the split that goes to the first.
+    pub share: f32,
+    /// The layout solved ahead of a drag at several shares; the editor interpolates between them.
+    #[serde(default)]
+    pub samples: Vec<SplitSample>,
+}
+
+/// The layout with a split at one share, solved by Julia ahead of a drag.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SplitSample {
+    pub share: f32,
+    /// Position of the split along the drag, in unitless bottom-left figure coordinates.
+    pub pos_px: f32,
+    /// `[block_id, bbox_px]` of every block of the grid at this share.
+    pub layout_blocks: Vec<(u64, [f32; 4])>,
 }
 
 /// Model state written when dropping a legend or colorbar in a layout slot.
@@ -990,11 +1003,11 @@ pub enum EditorCommand {
         halign: f32,
         valign: f32,
     },
+    /// Give the first of the two columns (or rows) beside a split the share `share` of both.
     ResizeLayoutSplit {
         is_vertical: bool,
         index: u32,
-        prev_frac: f32,
-        next_frac: f32,
+        share: f32,
     },
     SetLayoutAttr {
         key: String,
@@ -1382,8 +1395,8 @@ mod tests {
                     pos_px: 420.0,
                     span_min_px: 40.0,
                     span_max_px: 560.0,
-                    prev_frac: 0.5,
-                    next_frac: 0.5,
+                    share: 0.5,
+                    samples: vec![],
                 }],
                 drag_specs: vec![BlockDragSpec {
                     block_id: 99,

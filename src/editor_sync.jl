@@ -574,16 +574,10 @@ function _move_plain_block!(screen::Screen, fig::Makie.Figure, bid::UInt64, kind
     return nothing
 end
 
-function _resize_layout_split!(fig::Makie.Figure, is_vert::Bool, idx::Int, prev_frac::Float32, next_frac::Float32)
+function _resize_layout_split!(fig::Makie.Figure, is_vert::Bool, idx::Int, share::Float32)
     gl = _active_gridlayout(fig)
-    nrows, ncols = size(gl)
-    if is_vert && 1 <= idx < ncols
-        Makie.colsize!(gl, idx, Makie.Auto(max(0.05f0, prev_frac)))
-        Makie.colsize!(gl, idx + 1, Makie.Auto(max(0.05f0, next_frac)))
-    elseif !is_vert && 1 <= idx < nrows
-        Makie.rowsize!(gl, idx, Makie.Auto(max(0.05f0, prev_frac)))
-        Makie.rowsize!(gl, idx + 1, Makie.Auto(max(0.05f0, next_frac)))
-    end
+    n = size(gl)[is_vert ? 2 : 1]
+    1 <= idx < n && _set_split_share!(gl, is_vert, idx, share)
     return nothing
 end
 
@@ -686,13 +680,7 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
     elseif kind == "resize_layout_split"
         fig = screen.figure
         if !isnothing(fig)
-            _resize_layout_split!(
-                fig,
-                Bool(cmd["is_vertical"]),
-                Int(cmd["index"]),
-                Float32(cmd["prev_frac"]),
-                Float32(cmd["next_frac"]),
-            )
+            _resize_layout_split!(fig, Bool(cmd["is_vertical"]), Int(cmd["index"]), Float32(cmd["share"]))
         end
         return :flush_layout
     elseif kind == "move_block"

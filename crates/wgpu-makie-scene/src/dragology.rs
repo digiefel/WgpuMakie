@@ -3,7 +3,7 @@
 //! the live pointer-dragged bounding box without reimplementing layout solver geometry.
 
 use wgpu_makie_proto::{
-    BlockDragCandidate, BlockDragSpec, BlockDragState, BlockDragVaryDomain,
+    BlockDragCandidate, BlockDragSpec, BlockDragState, BlockDragVaryDomain, SplitSample,
 };
 
 /// Resolved live drag preview produced by evaluating a [`BlockDragSpec`].
@@ -206,6 +206,38 @@ fn evaluate_outer_closest(
         state: cand.state.clone(),
         layout_blocks: cand.layout_blocks.clone(),
     })
+}
+
+/// A split dragged to a position: its share, its position and the box of every block of the grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitPreview {
+    pub share: f32,
+    pub pos_px: f32,
+    pub layout_blocks: Vec<(u64, [f32; 4])>,
+}
+
+/// Dragology's `between`: interpolate the layouts that Julia solved at several shares of a split, by
+/// the position of the split along the drag. Past the first or the last sample, the split stops.
+pub fn evaluate_split(samples: &[SplitSample], pos_px: f32) -> Option<SplitPreview> {
+    let mut sorted: Vec<&SplitSample> = samples.iter().collect();
+    sorted.sort_by(|a, b| a.pos_px.total_cmp(&b.pos_px));
+    let (first, last) = (*sorted.first()?, *sorted.last()?);
+    let pos = pos_px.clamp(first.pos_px, last.pos_px);
+    let i = sorted
+        .windows(2)
+        .position(|w| pos <= w[1].pos_px)
+        .unwrap_or(0);
+    let (a, b) = (sorted[i], sorted.get(i + 1).copied().unwrap_or(sorted[i]));
+    let span = b.pos_px - a.pos_px;
+    let t = if span.abs() < 1e-6 { 0.0 } else { (pos - a.pos_px) / span };
+    let lerp = |x: f32, y: f32| x + t * (y - x);
+    let layout_blocks = a
+        .layout_blocks
+        .iter()
+        .zip(&b.layout_blocks)
+        .map(|((id, ba), (_, bb))| (*id, std::array::from_fn(|k| lerp(ba[k], bb[k]))))
+        .collect();
+    Some(SplitPreview { share: lerp(a.share, b.share), pos_px: pos, layout_blocks })
 }
 
 /// Evaluate a speculative [`BlockDragSpec`] at the dragged block's current bounding box.

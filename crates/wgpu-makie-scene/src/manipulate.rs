@@ -110,8 +110,9 @@ pub enum DragTarget {
         index: u32,
         span_min: f32,
         span_max: f32,
-        total_frac: f32,
+        orig_share: f32,
         orig_pos: f32,
+        samples: Vec<wgpu_makie_proto::SplitSample>,
         start_px: [f64; 2],
     },
     CreateShape {
@@ -142,6 +143,8 @@ pub struct DirectManipController {
     pub preview_rect_px: Option<[f32; 4]>,
     pub preview_line_px: Option<([f32; 2], [f32; 2])>,
     pub preview_split_px: Option<(bool, f32, f32, f32)>,
+    /// Boxes of the grid's blocks while a split is dragged, as `(block_id, bbox_px)`.
+    pub preview_split_blocks: Vec<(u64, [f32; 4])>,
     pub preview_block_px: Option<[f32; 4]>,
     pub preview_dock_zone: Option<String>,
     pub preview_drag: Option<crate::dragology::DragPreview>,
@@ -154,6 +157,7 @@ impl DirectManipController {
         self.preview_rect_px = None;
         self.preview_line_px = None;
         self.preview_split_px = None;
+        self.preview_split_blocks.clear();
         self.preview_block_px = None;
         self.preview_dock_zone = None;
         self.preview_drag = None;
@@ -368,8 +372,9 @@ impl DirectManipController {
                                 index: sp.index,
                                 span_min: sp.span_min_px,
                                 span_max: sp.span_max_px,
-                                total_frac: sp.prev_frac + sp.next_frac,
+                                orig_share: sp.share,
                                 orig_pos: sp.pos_px,
+                                samples: sp.samples.clone(),
                                 start_px: pos_px,
                             });
                             self.preview_split_px = Some((true, sp.pos_px, sp.span_min_px, sp.span_max_px));
@@ -384,8 +389,9 @@ impl DirectManipController {
                             index: sp.index,
                             span_min: sp.span_min_px,
                             span_max: sp.span_max_px,
-                            total_frac: sp.prev_frac + sp.next_frac,
+                            orig_share: sp.share,
                             orig_pos: sp.pos_px,
+                            samples: sp.samples.clone(),
                             start_px: pos_px,
                         });
                         self.preview_split_px = Some((false, sp.pos_px, sp.span_min_px, sp.span_max_px));
@@ -518,6 +524,7 @@ impl DirectManipController {
                 span_min,
                 span_max,
                 orig_pos,
+                samples,
                 start_px,
                 ..
             } => {
@@ -526,7 +533,14 @@ impl DirectManipController {
                 } else {
                     (pos_px[1] - start_px[1]) as f32
                 };
-                self.preview_split_px = Some((*is_vertical, *orig_pos + delta, *span_min, *span_max));
+                let pos = *orig_pos + delta;
+                match crate::dragology::evaluate_split(samples, pos) {
+                    Some(p) => {
+                        self.preview_split_px = Some((*is_vertical, p.pos_px, *span_min, *span_max));
+                        self.preview_split_blocks = p.layout_blocks;
+                    }
+                    None => self.preview_split_px = Some((*is_vertical, pos, *span_min, *span_max)),
+                }
             }
             DragTarget::CreateShape {
                 mode,
@@ -593,6 +607,7 @@ impl DirectManipController {
         };
         self.preview_line_px = None;
         self.preview_split_px = None;
+        self.preview_split_blocks.clear();
         self.preview_block_px = None;
         self.preview_dock_zone = None;
         self.preview_drag = None;
@@ -745,15 +760,13 @@ impl DirectManipController {
             DragTarget::LayoutSplit {
                 is_vertical,
                 index,
-                total_frac,
+                orig_share,
                 orig_pos,
+                samples,
                 start_px,
                 ..
             } => {
                 self.preview_rect_px = None;
-                let Some(layout) = &graph.layout else {
-                    return out;
-                };
                 let delta = if is_vertical {
                     (pos_px[0] - start_px[0]) as f32
                 } else {
@@ -762,37 +775,13 @@ impl DirectManipController {
                 if delta.abs() < 2.0 {
                     return out;
                 }
-                let sp = layout
-                    .splits
-                    .iter()
-                    .find(|s| s.is_vertical == is_vertical && s.index == index);
-                if let Some(sp) = sp {
-                    let total_px = if is_vertical {
-                        layout.figure_size[0].max(100.0) * total_frac
-                    } else {
-                        layout.figure_size[1].max(100.0) * total_frac
-                    };
-                    let share = ((sp.prev_frac / total_frac.max(1e-4))
-                        + if is_vertical { delta } else { -delta } / total_px.max(40.0))
-                    .clamp(0.15, 0.85);
-                    let prev_frac = total_frac * share;
-                    let next_frac = total_frac * (1.0 - share);
-                    let fwd = EditorCommand::ResizeLayoutSplit {
-                        is_vertical,
-                        index,
-                        prev_frac,
-                        next_frac,
-                    };
-                    let inv = EditorCommand::ResizeLayoutSplit {
-                        is_vertical,
-                        index,
-                        prev_frac: sp.prev_frac,
-                        next_frac: sp.next_frac,
-                    };
-                    out.undo_pair = Some((fwd.clone(), inv));
-                    out.messages.push(ClientMessage::EditorCommand { command: fwd });
-                    let _ = orig_pos;
-                }
+                let Some(p) = crate::dragology::evaluate_split(&samples, orig_pos + delta) else {
+                    return out;
+                };
+                let fwd = EditorCommand::ResizeLayoutSplit { is_vertical, index, share: p.share };
+                let inv = EditorCommand::ResizeLayoutSplit { is_vertical, index, share: orig_share };
+                out.undo_pair = Some((fwd.clone(), inv));
+                out.messages.push(ClientMessage::EditorCommand { command: fwd });
             }
             DragTarget::CreateShape {
                 mode,
@@ -1582,8 +1571,11 @@ mod tests {
                     pos_px: 455.0,
                     span_min_px: 50.0,
                     span_max_px: 350.0,
-                    prev_frac: 0.5,
-                    next_frac: 0.5,
+                    share: 0.5,
+                    samples: vec![
+                        wgpu_makie_proto::SplitSample { share: 0.1, pos_px: 155.0, layout_blocks: vec![] },
+                        wgpu_makie_proto::SplitSample { share: 0.9, pos_px: 755.0, layout_blocks: vec![] },
+                    ],
                 }],
                 drag_specs: vec![],
             },
