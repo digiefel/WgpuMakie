@@ -1,4 +1,4 @@
-# Live bi-directional editor with Grafico.EditablePlot.
+# The live editor of a Grafico plot: each edit in the panel changes the plot, and the panel shows its code.
 # Open the editor panel in the toolbar to edit layers, scales, theme, or copy Grafico code.
 
 using Grafico
@@ -19,8 +19,7 @@ spec = @plot data(rows) * mapping(:x => "Time (s)", :signal => "Signal (V)"; col
     inspector(:series; title = "Signal Trace", digits = 4)
 end
 
-ep = editable(spec)
-fig = Grafico.figure(ep)
+fig = Grafico.figure(spec)
 
 screen = display(fig; title = "WgpuMakie Live Editor")
 isinteractive() || wait(screen)

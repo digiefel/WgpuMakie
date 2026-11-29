@@ -1,4 +1,4 @@
-# Declarative plot annotations and a live fit label edited through Grafico.EditablePlot.
+# Plot annotations and a live fit label, which the editor changes like the rest of the plot.
 # Switch to the Edit, Text, Arrow, or Callout tools in the top bar to modify overlays.
 
 using Grafico
@@ -22,8 +22,7 @@ p = @plot data(df) * mapping(:t => "Time (ms)", :v => "Voltage (V)") begin
     annotate(:text, "Steady tail"; x = 7.8, y = 0.72, color = :gray25)
 end
 
-ep = editable(p)
-fig = Grafico.figure(ep; figure_kw = (; size = (980, 620)))
+fig = Grafico.figure(p; figure_kw = (; size = (980, 620)))
 
 screen = display(fig; title = "WgpuMakie Annotations & Fit Label")
 isinteractive() || wait(screen)
