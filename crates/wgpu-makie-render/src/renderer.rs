@@ -1222,7 +1222,7 @@ fn try_stream_update_in_place(
             && matches!(d.colors, ColorSource::Uniform { .. })
             && matches!(d.linewidth, ScalarOrBuffer::Scalar1(_)) =>
         {
-            let Ok(new_pos) = d.positions.as_f32_vec() else {
+            let Ok(new_pos) = d.positions.as_f32() else {
                 return false;
             };
             if new_pos.len() / 3 != *raw_point_count {
@@ -1230,7 +1230,7 @@ fn try_stream_update_in_place(
             }
             let pos4 = pad_vec3_to_vec4(&new_pos);
             queue.write_buffer(pos_buf, 0, bytemuck::cast_slice(&pos4));
-            *raw_positions = new_pos;
+            *raw_positions = new_pos.into_owned();
             rec.revision = entry.revision;
             true
         }
@@ -1252,7 +1252,7 @@ fn try_stream_update_in_place(
             && matches!(d.rotation, ScalarOrBuffer::Scalar4(_))
             && matches!(d.sdf_uv, ScalarOrBuffer::Scalar4(_)) =>
         {
-            let Ok(new_pos) = d.positions.as_f32_vec() else {
+            let Ok(new_pos) = d.positions.as_f32() else {
                 return false;
             };
             if new_pos.len() / 3 != *raw_point_count {
@@ -1260,7 +1260,7 @@ fn try_stream_update_in_place(
             }
             let pos4 = pad_vec3_to_vec4(&new_pos);
             queue.write_buffer(pos_buf, 0, bytemuck::cast_slice(&pos4));
-            *raw_positions = new_pos;
+            *raw_positions = new_pos.into_owned();
             rec.revision = entry.revision;
             true
         }

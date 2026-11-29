@@ -1148,7 +1148,7 @@ fn paint_plot_swatch(
                 return;
             }
             wgpu_makie_proto::ColorSource::PerVertexRgba { data } => {
-                if let Ok(floats) = data.as_f32_vec() {
+                if let Ok(floats) = data.as_f32() {
                     if floats.len() >= 4 {
                         let col = egui::Color32::from_rgba_unmultiplied(
                             (floats[0].clamp(0.0, 1.0) * 255.0).round() as u8,

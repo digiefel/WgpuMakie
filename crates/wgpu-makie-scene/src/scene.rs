@@ -296,7 +296,7 @@ impl SceneGraph {
 fn build_lods(primitive: &PrimitiveKind) -> (Option<LineLod>, Option<ScatterLod>) {
     match primitive {
         PrimitiveKind::Lines(lines) if !lines.is_segments => {
-            if let Ok(pos) = lines.positions.as_f32_vec() {
+            if let Ok(pos) = lines.positions.as_f32() {
                 let lod = LineLod::build(&pos);
                 if !lod.levels.is_empty() {
                     return (Some(lod), None);
@@ -305,7 +305,7 @@ fn build_lods(primitive: &PrimitiveKind) -> (Option<LineLod>, Option<ScatterLod>
             (None, None)
         }
         PrimitiveKind::Scatter(scatter) => {
-            if let Ok(pos) = scatter.positions.as_f32_vec() {
+            if let Ok(pos) = scatter.positions.as_f32() {
                 let lod = ScatterLod::build(&pos);
                 if !lod.levels.is_empty() {
                     return (None, Some(lod));

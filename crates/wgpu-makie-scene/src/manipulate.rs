@@ -1031,7 +1031,7 @@ pub fn compute_brush(
                     PrimitiveKind::Lines(l) if !l.is_segments => &l.positions,
                     _ => continue,
                 };
-                let Ok(floats) = buf.as_f32_vec() else {
+                let Ok(floats) = buf.as_f32() else {
                     continue;
                 };
                 let mut hit_idx = Vec::new();

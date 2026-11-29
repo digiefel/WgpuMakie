@@ -221,7 +221,7 @@ pub fn color_source_buffers(
             create_dummy_storage(device, "dummy_col_scalar"),
         ),
         ColorSource::PerVertexRgba { data } => {
-            let f32s = data.as_f32_vec().unwrap_or_default();
+            let f32s = data.as_f32().unwrap_or_default();
             let buf = create_buffer_with_data(
                 device,
                 "vertex_rgba",
@@ -237,7 +237,7 @@ pub fn color_source_buffers(
             )
         }
         ColorSource::PerVertexScalar { data } => {
-            let f32s = data.as_f32_vec().unwrap_or_default();
+            let f32s = data.as_f32().unwrap_or_default();
             let buf = create_buffer_with_data(
                 device,
                 "vertex_scalar",
@@ -356,7 +356,7 @@ pub fn build_lines_gpu(
     data: &LinesData,
     has_lod: bool,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.as_f32_vec().unwrap_or_default();
+    let raw_positions = data.positions.as_f32().unwrap_or_default().into_owned();
     let count = raw_positions.len() / 3;
     let (pos_buf, orig_idx_buf, uploaded_idx_count) = if has_lod {
         (
@@ -385,7 +385,7 @@ pub fn build_lines_gpu(
         color_source_buffers(device, dummy, &data.colors);
     let width_buf = match &data.linewidth {
         ScalarOrBuffer::Buffer { data: wb, .. } => {
-            let f = wb.as_f32_vec().unwrap_or_default();
+            let f = wb.as_f32().unwrap_or_default();
             create_buffer_with_data(
                 device,
                 "lines_width",
@@ -429,7 +429,7 @@ pub fn build_lines_gpu(
 fn scalar_or_buf_vec4(device: &wgpu::Device, sob: &ScalarOrBuffer, label: &str) -> wgpu::Buffer {
     match sob {
         ScalarOrBuffer::Buffer { stride, data } => {
-            let f = pad_stride_to_vec4(&data.as_f32_vec().unwrap_or_default(), *stride);
+            let f = pad_stride_to_vec4(&data.as_f32().unwrap_or_default(), *stride);
             create_buffer_with_data(
                 device,
                 label,
@@ -454,36 +454,36 @@ fn pack_sprite_attrs(
     let n = count.max(1);
     let qs_vec = match quad_scale {
         ScalarOrBuffer::Buffer { stride, data } => {
-            pad_stride_to_vec2(&data.as_f32_vec().unwrap_or_default(), *stride)
+            pad_stride_to_vec2(&data.as_f32().unwrap_or_default(), *stride)
         }
         _ => Vec::new(),
     };
     let qo_vec = match quad_offset {
         ScalarOrBuffer::Buffer { stride, data } => {
-            pad_stride_to_vec2(&data.as_f32_vec().unwrap_or_default(), *stride)
+            pad_stride_to_vec2(&data.as_f32().unwrap_or_default(), *stride)
         }
         _ => Vec::new(),
     };
     let mo_vec = match marker_offset {
         ScalarOrBuffer::Buffer { stride, data } => {
-            pad_stride_to_vec4(&data.as_f32_vec().unwrap_or_default(), *stride)
+            pad_stride_to_vec4(&data.as_f32().unwrap_or_default(), *stride)
         }
         _ => Vec::new(),
     };
     let rot_vec = match rotation {
         ScalarOrBuffer::Buffer { stride, data } => {
-            pad_stride_to_vec4(&data.as_f32_vec().unwrap_or_default(), *stride)
+            pad_stride_to_vec4(&data.as_f32().unwrap_or_default(), *stride)
         }
         _ => Vec::new(),
     };
     let suv_vec = match sdf_uv {
         ScalarOrBuffer::Buffer { stride, data } => {
-            pad_stride_to_vec4(&data.as_f32_vec().unwrap_or_default(), *stride)
+            pad_stride_to_vec4(&data.as_f32().unwrap_or_default(), *stride)
         }
         _ => Vec::new(),
     };
     let sc_vec = match strokecolor {
-        ColorSource::PerVertexRgba { data } => data.as_f32_vec().unwrap_or_default(),
+        ColorSource::PerVertexRgba { data } => data.as_f32().unwrap_or_default().into_owned(),
         _ => Vec::new(),
     };
     let mut attrs = Vec::with_capacity(n);
@@ -544,7 +544,7 @@ pub fn build_scatter_gpu(
     data: &ScatterData,
     has_lod: bool,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.as_f32_vec().unwrap_or_default();
+    let raw_positions = data.positions.as_f32().unwrap_or_default().into_owned();
     let count = raw_positions.len() / 3;
     let (pos_buf, orig_idx_buf, instance_count) = if has_lod {
         (
@@ -622,7 +622,7 @@ pub fn build_text_gpu(
     nearest_samp: &wgpu::Sampler,
     data: &TextData,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.as_f32_vec().unwrap_or_default();
+    let raw_positions = data.positions.as_f32().unwrap_or_default().into_owned();
     let count = raw_positions.len() / 3;
     let pos4 = pad_vec3_to_vec4(&raw_positions);
     let pos_buf = create_buffer_with_data(
@@ -690,24 +690,24 @@ pub fn build_mesh_gpu(
     nearest_samp: &wgpu::Sampler,
     data: &MeshData,
 ) -> CachedPlotGpu {
-    let pos = data.positions.as_f32_vec().unwrap_or_default();
+    let pos = data.positions.as_f32().unwrap_or_default();
     let vcount = pos.len() / 3;
     let normals = data
         .normals
         .as_ref()
-        .and_then(|n| n.as_f32_vec().ok())
+        .and_then(|n| n.as_f32().ok())
         .unwrap_or_default();
     let uvs = data
         .uvs
         .as_ref()
-        .and_then(|u| u.as_f32_vec().ok())
+        .and_then(|u| u.as_f32().ok())
         .unwrap_or_default();
     let vertex_rgba = match &data.colors {
-        ColorSource::PerVertexRgba { data: cb } => cb.as_f32_vec().unwrap_or_default(),
+        ColorSource::PerVertexRgba { data: cb } => cb.as_f32().unwrap_or_default().into_owned(),
         _ => Vec::new(),
     };
     let vertex_scalar = match &data.colors {
-        ColorSource::PerVertexScalar { data: sb } => sb.as_f32_vec().unwrap_or_default(),
+        ColorSource::PerVertexScalar { data: sb } => sb.as_f32().unwrap_or_default().into_owned(),
         _ => Vec::new(),
     };
 
@@ -847,17 +847,17 @@ pub fn build_meshscatter_gpu(
     nearest_samp: &wgpu::Sampler,
     data: &MeshScatterData,
 ) -> CachedPlotGpu {
-    let pos = data.mesh_positions.as_f32_vec().unwrap_or_default();
+    let pos = data.mesh_positions.as_f32().unwrap_or_default();
     let vcount = pos.len() / 3;
     let normals = data
         .mesh_normals
         .as_ref()
-        .and_then(|n| n.as_f32_vec().ok())
+        .and_then(|n| n.as_f32().ok())
         .unwrap_or_default();
     let uvs = data
         .mesh_uvs
         .as_ref()
-        .and_then(|u| u.as_f32_vec().ok())
+        .and_then(|u| u.as_f32().ok())
         .unwrap_or_default();
     let mut verts = Vec::with_capacity(vcount);
     for i in 0..vcount {
@@ -891,7 +891,7 @@ pub fn build_meshscatter_gpu(
         wgpu::BufferUsages::INDEX,
         bytemuck::cast_slice(&faces),
     );
-    let inst_pos_raw = data.instance_positions.as_f32_vec().unwrap_or_default();
+    let inst_pos_raw = data.instance_positions.as_f32().unwrap_or_default();
     let instance_count = (inst_pos_raw.len() / 3) as u32;
     let inst_pos4 = pad_vec3_to_vec4(&inst_pos_raw);
     let inst_pos_buf = create_buffer_with_data(
@@ -1022,7 +1022,7 @@ pub fn build_volume_gpu(
     let ny = data.dims[1].max(1);
     let nz = data.dims[2].max(1);
     let expected = (nx as usize) * (ny as usize) * (nz as usize);
-    let mut scalars = data.data.as_f32_vec().unwrap_or_default();
+    let mut scalars = data.data.as_f32().unwrap_or_default().into_owned();
     scalars.resize(expected, 0.0);
 
     let tex = device.create_texture(&wgpu::TextureDescriptor {

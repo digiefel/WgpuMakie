@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use thiserror::Error;
 
@@ -110,7 +111,9 @@ impl TypedBuffer {
         }
     }
 
-    pub fn as_f32_vec(&self) -> Result<Vec<f32>, ProtoError> {
+    /// The values of an `f32` buffer. They are read in place when the bytes are aligned for `f32`, as
+    /// buffers from the allocator are, and copied otherwise.
+    pub fn as_f32(&self) -> Result<Cow<'_, [f32]>, ProtoError> {
         let count = self.len as usize;
         match self.dtype {
             BufferDType::F32 => {
@@ -121,11 +124,16 @@ impl TypedBuffer {
                         found: self.bytes.len(),
                     });
                 }
-                Ok(self
-                    .bytes
-                    .chunks_exact(4)
-                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                    .collect())
+                #[cfg(target_endian = "little")]
+                if let Ok(values) = bytemuck::try_cast_slice(&self.bytes) {
+                    return Ok(Cow::Borrowed(values));
+                }
+                Ok(Cow::Owned(
+                    self.bytes
+                        .chunks_exact(4)
+                        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                        .collect(),
+                ))
             }
             _ => Err(ProtoError::InvalidBufferLength {
                 expected: count * self.dtype.byte_size(),

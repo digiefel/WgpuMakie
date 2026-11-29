@@ -3125,6 +3125,7 @@ dependencies = [
 name = "wgpu-makie-proto"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "rmp-serde",
  "serde",
  "serde_bytes",

@@ -14,7 +14,7 @@ pub fn element_data_pos(prim: &PrimitiveKind, idx: u32) -> Option<[f64; 3]> {
         PrimitiveKind::MeshScatter(ms) => &ms.instance_positions,
         _ => return None,
     };
-    let floats = buf.as_f32_vec().ok()?;
+    let floats = buf.as_f32().ok()?;
     let base = (idx as usize) * 3;
     if base + 2 >= floats.len() {
         return None;

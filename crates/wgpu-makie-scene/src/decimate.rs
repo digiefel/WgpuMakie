@@ -152,26 +152,26 @@ fn m4_buckets(raw: &[f32], block_size: usize) -> Option<Vec<Bucket>> {
     let mut prev_x = f32::NEG_INFINITY;
     for start in (0..count).step_by(block_size) {
         let end = (start + block_size).min(count);
-        let (mut min, mut max) = (start, start);
-        let (mut min_y, mut max_y) = (raw[start * 3 + 1], raw[start * 3 + 1]);
-        let mut any_finite = min_y.is_finite();
-        for i in start..end {
-            let x = raw[i * 3];
-            if !x.is_finite() || x < prev_x {
-                return None;
-            }
-            prev_x = x;
-            let y = raw[i * 3 + 1];
-            if i > start && y.is_finite() {
-                if !any_finite || y < min_y {
-                    (min_y, min) = (y, i);
-                }
-                if !any_finite || y > max_y {
-                    (max_y, max) = (y, i);
-                }
-                any_finite = true;
-            }
+        let block = &raw[start * 3..end * 3];
+        // Without branches, so the loop stays fast: the extreme values first, then where they are.
+        let mut ordered = true;
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for p in block.chunks_exact(3) {
+            ordered &= p[0] >= prev_x && p[0].is_finite();
+            prev_x = p[0];
+            // A comparison, not `f32::min`: `y` is never NaN here, and in WebAssembly the NaN rules
+            // of `f32::min` take several instructions.
+            let finite = p[1].is_finite();
+            let (y_lo, y_hi) = if finite { (p[1], p[1]) } else { (f32::INFINITY, f32::NEG_INFINITY) };
+            lo = if y_lo < lo { y_lo } else { lo };
+            hi = if y_hi > hi { y_hi } else { hi };
         }
+        if !ordered {
+            return None;
+        }
+        let find = |v: f32| block.chunks_exact(3).position(|p| p[1] == v).map_or(start, |k| start + k);
+        let min = if lo < f32::INFINITY { find(lo) } else { start };
+        let max = if hi > f32::NEG_INFINITY { find(hi) } else { start };
         buckets.push(Bucket { first: start, min, max, last: end - 1 });
     }
     Some(buckets)
