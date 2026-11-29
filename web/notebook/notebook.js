@@ -25,11 +25,14 @@ async function mount(slot, first) {
   canvas.width = Math.round(WIDTH * dpr);
   canvas.height = Math.round(HEIGHT * dpr);
   const viewer = await WebViewer.create(canvas);
-  viewer.resize(WIDTH, HEIGHT, dpr);
+  // The recorded hello message sets the pixel density that Julia used, so the screen's density comes after it.
   viewer.apply_message_bytes(first);
+  viewer.resize(WIDTH, HEIGHT, dpr);
   let dirty = 0;
   const redraw = () => {
     viewer.render_frame();
+    // The viewer queues messages for Julia, such as new axis limits; with no Julia they are dropped.
+    viewer.drain_outbound_bytes();
     if (--dirty > 0) requestAnimationFrame(redraw);
   };
   // Some frames in a row, so that uploads that arrive one frame late still show.
@@ -147,6 +150,7 @@ async function editCell(slot, cell, [first, ...frames], button, show) {
         const due = Math.min(stop, from + 1 + Math.floor((now - start) / (1000 / 30)));
         while (at < due) view.viewer.apply_message_bytes(frames[at++]);
         view.viewer.render_frame();
+        view.viewer.drain_outbound_bytes();
         at < stop ? requestAnimationFrame(step) : done();
       };
       requestAnimationFrame(step);
@@ -204,13 +208,21 @@ async function streamCell(root, cell, [first]) {
   resize();
   ui.points.addEventListener("change", resize);
 
-  // Points of both channels at this phase; the x of each point stays from 0 to 4π.
+  // Points of both channels at this phase; the x of each point stays from 0 to 4π. Each wave turns
+  // by a fixed angle from one point to the next, so a point costs a few multiplications and no sine:
+  // the page stands in for Julia, and must stay cheaper than the viewer it measures.
   const compute = () => {
     const [a, b] = waves, step = (4 * Math.PI) / Math.max(1, n - 1);
+    const turn = (angle) => [Math.cos(angle), Math.sin(angle)];
+    const [ca, sa] = turn(step), [cb, sb] = turn(2 * step);
+    let [xa, ya] = [Math.cos(phase), Math.sin(phase)], [xb, yb] = [Math.cos(1.5 * phase), -Math.sin(1.5 * phase)];
     for (let i = 0; i < n; i++) {
-      const x = i * step, j = 3 * i;
-      a[j] = x; a[j + 1] = Math.sin(x + phase) * (0.85 + 0.15 * Math.cos(0.3 * x - phase));
-      b[j] = x; b[j + 1] = 0.55 * Math.cos(2 * x - 1.5 * phase) - 1.5;
+      const j = 3 * i, x = i * step;
+      a[j] = x; a[j + 1] = ya;
+      b[j] = x; b[j + 1] = 0.55 * xb - 1.5;
+      const xa2 = xa * ca - ya * sa, xb2 = xb * cb - yb * sb;
+      ya = xa * sa + ya * ca; yb = xb * sb + yb * cb;
+      xa = xa2; xb = xb2;
     }
   };
 
@@ -224,6 +236,7 @@ async function streamCell(root, cell, [first]) {
     const t2 = performance.now();
     view.viewer.render_frame();
     const t3 = performance.now();
+    view.viewer.drain_outbound_bytes();
     if (last) {
       const interval = now - last;
       history.push(interval); if (history.length > 240) history.shift();
