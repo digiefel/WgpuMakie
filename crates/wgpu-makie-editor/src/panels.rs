@@ -592,7 +592,10 @@ fn draw_layers_tab(
             #[derive(Clone, Copy)]
             struct DraggedLayer(u32);
             let doc_index = |id: u32| doc.layers.iter().position(|l| l.id == id).unwrap_or(0) as i32;
-            for layer in &drawn_layers {
+            // A named line, such as `f = fit(...)`, comes after the drawn layers. It is not drawn, so it
+            // has no checkbox, grip, plot type or visual, and other lines may use it, so it stays.
+            for layer in &doc.layers {
+                let named = layer.is_statement_only;
                 let is_sel = model.selected_layer == Some(layer.id);
                 let row = egui::Frame::NONE
                     .fill(egui::Color32::from_rgb(38, 43, 51))
@@ -601,18 +604,22 @@ fn draw_layers_tab(
                     .inner_margin(egui::Margin::symmetric(5, 3))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let (grip_rect, grip) =
-                                ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::drag());
-                            let grip_col = if grip.hovered() || grip.dragged() {
-                                egui::Color32::WHITE
-                            } else {
-                                MUTED_LABEL
-                            };
-                            draw_icon(ui.painter(), grip_rect, IconKind::Grip, grip_col);
-                            grip.on_hover_cursor(egui::CursorIcon::Grab)
-                                .dnd_set_drag_payload(DraggedLayer(layer.id));
+                            let (grip_rect, grip) = ui.allocate_exact_size(
+                                egui::vec2(12.0, 18.0),
+                                if named { egui::Sense::hover() } else { egui::Sense::drag() },
+                            );
+                            if !named {
+                                let grip_col = if grip.hovered() || grip.dragged() {
+                                    egui::Color32::WHITE
+                                } else {
+                                    MUTED_LABEL
+                                };
+                                draw_icon(ui.painter(), grip_rect, IconKind::Grip, grip_col);
+                                grip.on_hover_cursor(egui::CursorIcon::Grab)
+                                    .dnd_set_drag_payload(DraggedLayer(layer.id));
+                            }
                             let mut vis = layer.visible;
-                            if ui.checkbox(&mut vis, "").changed() {
+                            if !named && ui.checkbox(&mut vis, "").changed() {
                                 model.push_command(
                                     actions,
                                     EditorCommand::SetLayerVisible {
@@ -637,7 +644,8 @@ fn draw_layers_tab(
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked();
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if drawn_layers.len() > 1
+                                if !named
+                                    && drawn_layers.len() > 1
                                     && clear_slot_button(ui, "Remove layer").clicked()
                                 {
                                     model.push_command(
@@ -671,6 +679,9 @@ fn draw_layers_tab(
                     })
                     .response;
                 let delta = |src: u32| doc_index(layer.id) - doc_index(src);
+                if named {
+                    continue;
+                }
                 if let Some(src) = row.dnd_hover_payload::<DraggedLayer>() {
                     // A line on the edge where the dragged layer will land
                     let d = delta(src.0);
@@ -932,12 +943,16 @@ fn draw_layer_properties(
     layer: &wgpu_makie_proto::EditorLayerSpec,
     actions: &mut Vec<EditorAction>,
 ) {
-    // These rows have nothing to remove, but keep the empty `×` slot so their `ƒ` lines up.
+    // These rows have nothing to remove, but keep the empty `×` slot so their `ƒ` lines up. A named
+    // line is not drawn, so it has no plot type and no visual.
+    let named = layer.is_statement_only;
     let pt_key = format!("pt_{}", layer.id);
     let mut picked_pt = None;
-    with_clear_button(ui, false, |ui| {
-        picked_pt = combo_or_expr_row(ui, model, &pt_key, "Plot Type", &layer.plottype_expr, PLOTTYPES);
-    });
+    if !named {
+        with_clear_button(ui, false, |ui| {
+            picked_pt = combo_or_expr_row(ui, model, &pt_key, "Plot Type", &layer.plottype_expr, PLOTTYPES);
+        });
+    }
     if let Some(new_pt) = picked_pt {
         let prev_pt = layer.plottype_expr.clone();
         model.push_command(
@@ -991,6 +1006,9 @@ fn draw_layer_properties(
     sub_heading(ui, "mapping");
     draw_mapping_rows(ui, model, doc, Some(layer.id), &layer.mapping, actions);
 
+    if named {
+        return;
+    }
     sub_heading(ui, "visual");
     for (k, ev) in &layer.visual_kwargs {
         draw_visual_attr_row(ui, model, layer, k, &ev.expr, ev.is_literal, actions);

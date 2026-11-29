@@ -706,10 +706,15 @@ end
 
 # The plot after the editor command `cmd`, such as `{"cmd": "set_visual", "layer_id": 2, "key":
 # "color", "expr": ":red"}`. A `layer_id` or an `id` is the place of a line among the lines of the
-# plot, and a `layer_id` of `nothing` or 0 is the header.
+# plot, a `layer_id` after them is a named line, such as `f = fit(...)`, and a `layer_id` of `nothing`
+# or 0 is the header.
 function _edited_graphic(screen::Screen, G::Module, plot, kind::String, cmd::Dict{String, Any})
     value(key) = _eval_editor(G, string(cmd[key]))
-    line() = cmd["layer_id"] === nothing || cmd["layer_id"] == 0 ? nothing : Int(cmd["layer_id"])
+    function line()
+        (cmd["layer_id"] === nothing || cmd["layer_id"] == 0) && return nothing
+        id = Int(cmd["layer_id"])
+        return id > length(plot.lines) ? first(plot.steps[id - length(plot.lines)]) : id
+    end
     key() = Symbol(cmd["key"])
     floats(v) = v === nothing ? nothing : Tuple(round(Float64(x); sigdigits = 5) for x in v)
     if kind == "set_visual"
