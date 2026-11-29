@@ -56,7 +56,8 @@
   .slot.failed { color: var(--bad); font-size: 0.9rem; aspect-ratio: auto; }
   .hint { font-size: 0.85rem; color: var(--muted); }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-  .controls label { font-size: 0.85rem; color: var(--muted); }
+  .controls label { font-size: 0.85rem; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; }
+  input[type=range] { width: 140px; accent-color: var(--accent); }
   select { font: 0.9rem var(--sans); padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line);
     background: var(--surface); color: var(--fg); }
   .readout { display: flex; flex-wrap: wrap; gap: 4px 16px; font: 0.85rem var(--mono); color: var(--muted);
@@ -90,7 +91,8 @@
   <header style="display: flex; flex-direction: column; gap: 10px;">
     <h1>WgpuMakie Offline Notebook</h1>
     <p class="lead">Each plot on this page is drawn by the WgpuMakie viewer, compiled to WebAssembly and running in this
-      browser with WebGPU. Julia made the plots beforehand; nothing on this page talks to Julia.</p>
+      browser with WebGPU. Julia laid out each figure beforehand. The page computes the data of the live plots, and
+      nothing on this page talks to Julia.</p>
     <span id="status">Loading</span>
   </header>
 
@@ -121,6 +123,54 @@
       the three times stay low, the GPU is the limit.</p>
   </section>
 
+  <section class="cell" data-cell="points">
+    <h2>Points colored by a value</h2>
+    <p>4,000 points turn around the center, the inner ones faster. The color of each point is its distance from the center, through a color map.</p>
+    <div class="slot"></div>
+    <div class="controls">
+      <button class="edit play" type="button">Play</button>
+      <label>Twist <input type="range" min="0" max="1" step="0.01" value="0.3"></label>
+    </div>
+    <div class="readout"></div>
+    <p class="hint">The page sends the positions and the values of all points in each frame.</p>
+  </section>
+
+  <section class="cell" data-cell="heatmap">
+    <h2>A heatmap</h2>
+    <p>The field of two wave sources on a grid of 160 by 120 cells. The colors run from blue at −2 to red at 2, as the color bar shows.</p>
+    <div class="slot"></div>
+    <div class="controls">
+      <button class="edit play" type="button">Play</button>
+      <label>Distance between the sources (m) <input type="range" min="0" max="4" step="0.05" value="1.5"></label>
+    </div>
+    <div class="readout"></div>
+    <p class="hint">The page sends the 19,200 values in each frame; the viewer maps them to colors.</p>
+  </section>
+
+  <section class="cell" data-cell="surface">
+    <h2>A surface in 3D</h2>
+    <p>A ripple that spreads from the center and fades with the distance. Drag with one finger or the left mouse button to rotate the scene; the viewer turns the camera without Julia.</p>
+    <div class="slot"></div>
+    <div class="controls">
+      <button class="edit play" type="button">Play</button>
+      <label>Wave number <input type="range" min="0.5" max="4" step="0.05" value="2"></label>
+    </div>
+    <div class="readout"></div>
+    <p class="hint">The page sends the heights, the normals that shade the surface, and the colors.</p>
+  </section>
+
+  <section class="cell" data-cell="bars">
+    <h2>Bars</h2>
+    <p>Twelve bars whose heights follow a wave along the channels.</p>
+    <div class="slot"></div>
+    <div class="controls">
+      <button class="edit play" type="button">Play</button>
+      <label>Wave number <input type="range" min="0" max="1.5" step="0.01" value="0.5"></label>
+    </div>
+    <div class="readout"></div>
+    <p class="hint">The page moves the top corners of each bar.</p>
+  </section>
+
   <section>
     <h2>How the page works</h2>
     <p>On a computer, Julia holds the plot and sends the viewer the shapes to draw: points, lines, text and axes.
@@ -136,7 +186,7 @@
         <path d="M174 75 H212" marker-end="url(#arrow)"/>
         <rect x="214" y="45" width="120" height="60" rx="6"/>
         <text x="226" y="70">messages</text>
-        <text x="226" y="90" class="muted">cells/*.bin</text>
+        <text x="226" y="90" class="muted">cells/*.txt</text>
         <path d="M334 75 H372" marker-end="url(#arrow)"/>
         <rect x="374" y="20" width="180" height="110" rx="6" class="here"/>
         <text x="386" y="42">This page</text>
@@ -200,6 +250,8 @@
         <tbody>
           <tr><td>Draw the plot</td><td>Yes</td><td>Yes</td></tr>
           <tr><td>Pan, zoom, ticks</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>New data for a plot, computed by the page</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Limits and color ranges that follow new data</td><td>No, they stay as recorded</td><td>Yes</td></tr>
           <tr><td>The recorded edit and its motion</td><td>Yes</td><td>Yes</td></tr>
           <tr><td>Any other edit, such as a new mapping</td><td>No</td><td>Yes</td></tr>
           <tr><td>A new layout after a resize</td><td>No, the canvas scales</td><td>Yes</td></tr>

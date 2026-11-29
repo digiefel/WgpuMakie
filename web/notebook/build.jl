@@ -8,8 +8,8 @@
 # frames, the same framing as the socket between Julia and the native viewer. The first part draws
 # the figure. In a cell with an edit, each further part is one frame of the motion between the two
 # plots: the changes since the frame before, so the page applies them in order. `cells.json` lists
-# the cells with their code and the byte size of each part. The stream cell gets its figure and the
-# ids of its lines; the page sends their points.
+# the cells with their code and the byte size of each part. A live cell gets its figure and the ids
+# of the plots whose data the page computes.
 #
 # WIP: this is the frozen kind of export. Edits and motion exist only as recorded frames; any other
 # edit needs Grafico compiled to WebAssembly.
@@ -111,29 +111,75 @@ end
 colored = Grafico.set_mapping(plain, 1, :color, :parity)
 cell!("edit", plain; edit = (plot = colored, call = "next = Grafico.set_mapping(plot, 1, :color, :parity)"))
 
-# The stream: two lines whose points the page computes for every frame and sends to the viewer as
-# `update_plot_buffer` messages, which replace the positions of one plot. Julia records the figure and
-# the id of each line in the viewer.
-function stream_cell!()
-    xs = collect(Float32, range(0, 4π; length = 2))
-    fig = Makie.Figure(size = SIZE)
-    ax = Makie.Axis(fig[1, 1]; xlabel = "Phase (rad)", ylabel = "Voltage (V)")
-    lines = [Makie.lines!(ax, Makie.Point2f.(xs, 0); color, linewidth = 1.5) for color in (:dodgerblue, :darkorange)]
-    Makie.limits!(ax, 0, 4π, -2.5, 1.5)
+# A live cell: the page computes the data of some plots and sends each plot to the viewer again. Julia
+# records the figure, with limits and color ranges fixed, and the id in the viewer of each plot that
+# the page changes; `plots` names them, each a primitive plot such as the mesh of a barplot.
+function live_cell!(name, fig, plots; info...)
     msgs = first_messages(offline_screen(fig))
     sent = Set(m["plot"]["id"] for m in msgs if m["op"] == "upsert_plot")
-    ids = map(lines) do line
-        id = only(UInt64(objectid(p)) for p in Makie.collect_atomic_plots(line) if UInt64(objectid(p)) in sent)
-        string(id; base = 16)
+    ids = Dict{String,Any}()
+    for (key, plot) in plots
+        id = UInt64(objectid(plot))
+        id in sent || error("the plot `$key` of the cell `$name` was not sent to the viewer")
+        ids[key] = string(id; base = 16)
     end
-    save_parts!(Dict{String,Any}("name" => "stream", "ids" => ids), [frames(msgs; hello = true)])
+    save_parts!(Dict{String,Any}("name" => name, "live" => ids, (string(k) => v for (k, v) in info)...),
+        [frames(msgs; hello = true)])
 end
-stream_cell!()
+atomic(plot, type) = only(p for p in Makie.collect_atomic_plots(plot) if p isa type)
 
-# JSON of strings, integers and dictionaries, the only values the cells hold.
+# The stream: two lines whose points the page computes for every frame and sends as
+# `update_plot_buffer` messages, which replace only the positions.
+let xs = collect(Float32, range(0, 4π; length = 2))
+    fig = Makie.Figure(size = SIZE)
+    ax = Makie.Axis(fig[1, 1]; xlabel = "Phase (rad)", ylabel = "Voltage (V)")
+    a, b = [Makie.lines!(ax, Makie.Point2f.(xs, 0); color, linewidth = 1.5) for color in (:dodgerblue, :darkorange)]
+    Makie.limits!(ax, 0, 4π, -2.5, 1.5)
+    live_cell!("stream", fig, ("a" => atomic(a, Lines), "b" => atomic(b, Lines)))
+end
+
+# Points colored by a value: the page moves 4,000 points and sets the value of each, its radius.
+let n = 4000
+    fig = Makie.Figure(size = SIZE)
+    ax = Makie.Axis(fig[1, 1]; aspect = Makie.DataAspect(), xlabel = "x", ylabel = "y")
+    points = Makie.scatter!(ax, rand(Makie.Point2f, n); color = rand(Float32, n), colorrange = (0, 1.1),
+        colormap = :magma, markersize = 3)
+    Makie.limits!(ax, -1.25, 1.25, -1.25, 1.25)
+    live_cell!("points", fig, ("points" => atomic(points, Scatter),))
+end
+
+# A heatmap: the page sets the value of each cell, the field of two wave sources.
+let nx = 160, ny = 120, xs = range(-4, 4; length = nx), ys = range(-3, 3; length = ny)
+    fig = Makie.Figure(size = SIZE)
+    ax = Makie.Axis(fig[1, 1]; aspect = Makie.DataAspect(), xlabel = "x (m)", ylabel = "y (m)")
+    field = Makie.heatmap!(ax, xs, ys, zeros(Float32, nx, ny); colorrange = (-2, 2), colormap = :RdBu)
+    Makie.Colorbar(fig[1, 2], field; label = "Amplitude")
+    live_cell!("heatmap", fig, ("field" => atomic(field, Makie.Heatmap),); x = [first(xs), last(xs)], y = [first(ys), last(ys)])
+end
+
+# A surface in a 3D scene: the page sets its heights, normals and colors. The viewer rotates the scene
+# without Julia.
+let xs = range(-4, 4; length = 70)
+    fig = Makie.Figure(size = SIZE)
+    scene = Makie.LScene(fig[1, 1]; show_axis = true)
+    surface = Makie.surface!(scene, xs, xs, zeros(Float32, 70, 70); colorrange = (-1, 1), colormap = :viridis)
+    live_cell!("surface", fig, ("surface" => atomic(surface, Makie.Surface),))
+end
+
+# Bars: the page sets the height of each bar by moving the top corners of its rectangle.
+let n = 12
+    fig = Makie.Figure(size = SIZE)
+    ax = Makie.Axis(fig[1, 1]; xlabel = "Channel", ylabel = "Counts", xticks = 1:n)
+    bars = Makie.barplot!(ax, 1:n, fill(5.0f0, n); color = :teal)
+    Makie.limits!(ax, 0.3, n + 0.7, 0, 10)
+    live_cell!("bars", fig, ("bars" => atomic(bars, Makie.Mesh),); bars = n)
+end
+
+# JSON of the values that the cells hold.
 json(io, s::AbstractString) = (print(io, '"'); foreach(c -> c == '"' ? print(io, "\\\"") : c == '\\' ? print(io, "\\\\") :
     c < ' ' ? print(io, "\\u", string(UInt16(c); base = 16, pad = 4)) : print(io, c), s); print(io, '"'))
 json(io, n::Integer) = print(io, n)
+json(io, x::AbstractFloat) = print(io, Float64(x))
 json(io, d::AbstractDict) = (print(io, '{'); join(io, (sprint(json, k) * ":" * sprint(json, v) for (k, v) in d), ','); print(io, '}'))
 json(io, v::AbstractVector) = (print(io, '['); join(io, (sprint(json, x) for x in v), ','); print(io, ']'))
 open(io -> json(io, cells), joinpath(outdir, "cells.json"), "w")
