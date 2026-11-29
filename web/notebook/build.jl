@@ -22,33 +22,11 @@ outdir = abspath(get(ARGS, 1, "notebook-out"))
 mkpath(outdir)
 const SIZE = (360, 270)
 
-# A screen without a viewer process: messages are collected instead of sent.
-function offline_screen(fig)
-    Makie.resize!(fig.scene, SIZE...)
-    Makie.update_state_before_display!(fig)
-    screen = W.Screen(nothing, W.ScreenConfig("notebook", false, 1.0f0, SIZE))
-    screen.scene = fig.scene
-    screen.figure = fig
-    screen.open = true
-    return screen
-end
-
-function frames(msgs; hello = false)
+function frames(msgs; hello = nothing)
     io = IOBuffer()
-    hello && W.write_frame(io, Dict{String,Any}("op" => "hello", "protocol_version" => W.PROTOCOL_VERSION,
-        "title" => "notebook", "size" => UInt32[SIZE...], "px_per_unit" => 1.0f0))
+    hello === nothing || W.write_frame(io, W.hello_message(hello))
     W.write_frame(io, Dict{String,Any}("op" => "batch", "messages" => msgs))
     return take!(io)
-end
-
-# The messages that draw the whole figure, as `display` sends them.
-function first_messages(screen)
-    msgs = Dict{String,Any}[]
-    W._collect_figure_axes_msgs!(screen, screen.figure, msgs)
-    W._collect_layout_meta_msg!(screen, screen.figure, msgs)
-    W._collect_subtree_msgs!(screen, screen.scene, nothing, msgs)
-    append!(msgs, W._collect_flush_msgs!(screen; include_axes = true, include_layout = true))
-    return msgs
 end
 
 function save_parts!(entry, parts)
@@ -81,8 +59,8 @@ rows = [(x = Float64(i), y = 0.8i + 0.6sin(i), parity = isodd(i) ? "odd" : "even
 cells = Any[]
 function cell!(name, plot; edit = nothing)
     fig = Grafico.figure(plot)
-    screen = offline_screen(fig)
-    parts = [frames(first_messages(screen); hello = true)]
+    screen = W.offline_screen(fig; size = SIZE)
+    parts = [frames(W.drawn_messages(screen); hello = screen)]
     entry = Dict{String,Any}("name" => name, "code" => repr(plot))
     if edit !== nothing
         steps = motion_frames(screen, fig, edit.plot, plot)
@@ -115,7 +93,8 @@ cell!("edit", plain; edit = (plot = colored, call = "next = Grafico.set_mapping(
 # records the figure, with limits and color ranges fixed, and the id in the viewer of each plot that
 # the page changes; `plots` names them, each a primitive plot such as the mesh of a barplot.
 function live_cell!(name, fig, plots; info...)
-    msgs = first_messages(offline_screen(fig))
+    screen = W.offline_screen(fig; size = SIZE)
+    msgs = W.drawn_messages(screen)
     sent = Set(m["plot"]["id"] for m in msgs if m["op"] == "upsert_plot")
     ids = Dict{String,Any}()
     for (key, plot) in plots
@@ -124,7 +103,7 @@ function live_cell!(name, fig, plots; info...)
         ids[key] = string(id; base = 16)
     end
     save_parts!(Dict{String,Any}("name" => name, "live" => ids, (string(k) => v for (k, v) in info)...),
-        [frames(msgs; hello = true)])
+        [frames(msgs; hello = screen)])
 end
 atomic(plot, type) = only(p for p in Makie.collect_atomic_plots(plot) if p isa type)
 
