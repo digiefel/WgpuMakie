@@ -185,7 +185,7 @@ impl SceneGraph {
                 data,
             } => {
                 if let Some(entry) = self.plots.get_mut(&id) {
-                    if apply_buffer_patch(&mut entry.payload.primitive, &field, offset_elems, total_elems, &data) {
+                    if apply_buffer_patch(&mut entry.payload.primitive, &field, offset_elems, total_elems, data) {
                         let (ll, sl) = build_lods(&entry.payload.primitive);
                         entry.line_lod = ll;
                         entry.scatter_lod = sl;
@@ -322,7 +322,7 @@ fn apply_buffer_patch(
     field: &str,
     offset_elems: u32,
     total_elems: u32,
-    patch: &TypedBuffer,
+    patch: TypedBuffer,
 ) -> bool {
     let target = match (primitive, field) {
         (PrimitiveKind::Lines(l), "positions") => &mut l.positions,
@@ -335,6 +335,11 @@ fn apply_buffer_patch(
     let elem_bytes = target.dtype.byte_size();
     let total_bytes = (total_elems as usize) * elem_bytes;
     let offset_bytes = (offset_elems as usize) * elem_bytes;
+    // A patch that replaces the whole buffer, as each frame of a stream does, is kept as it came.
+    if offset_bytes == 0 && patch.bytes.len() == total_bytes {
+        target.set_raw_bytes(total_elems, patch.bytes.into_vec());
+        return true;
+    }
     let mut vec = target.bytes.to_vec();
     if vec.len() != total_bytes {
         vec.resize(total_bytes, 0);

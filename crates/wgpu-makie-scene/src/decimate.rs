@@ -41,7 +41,8 @@ impl LineLod {
             };
         }
 
-        let monotonic = is_non_decreasing_x(raw_positions);
+        let finest = m4_buckets(raw_positions, 16);
+        let monotonic = finest.is_some();
         if !monotonic && count <= GENERIC_LOD_THRESHOLD {
             return Self {
                 is_monotonic_x: false,
@@ -51,10 +52,12 @@ impl LineLod {
         }
 
         let mut levels = Vec::new();
-        if monotonic {
+        if let Some(mut buckets) = finest {
+            // Each coarser level merges four buckets of the level below, so the points are read once.
             let mut block_size = 16usize;
             while count / block_size >= 1024 {
-                levels.push(build_m4_level(raw_positions, block_size));
+                levels.push(m4_level(raw_positions, &buckets, block_size));
+                buckets = buckets.chunks(4).map(|four| merge_buckets(raw_positions, four)).collect();
                 block_size *= 4;
             }
         } else {
@@ -131,73 +134,82 @@ pub fn raw_x_range(raw_positions: &[f32], xmin: f32, xmax: f32) -> (usize, usize
     x_range_in_slice(raw_positions, xmin, xmax)
 }
 
-fn is_non_decreasing_x(positions: &[f32]) -> bool {
-    let count = positions.len() / 3;
-    if count < 2 {
-        return true;
-    }
-    let mut prev = positions[0];
-    if !prev.is_finite() {
-        return false;
-    }
-    for i in 1..count {
-        let x = positions[i * 3];
-        if !x.is_finite() || x < prev {
-            return false;
-        }
-        prev = x;
-    }
-    true
+// One block of an M4 level, as indices of raw points: its first point, the points with the lowest
+// and the highest finite y (the first point when no y is finite), and its last point.
+#[derive(Debug, Clone, Copy)]
+struct Bucket {
+    first: usize,
+    min: usize,
+    max: usize,
+    last: usize,
 }
 
-fn build_m4_level(raw: &[f32], block_size: usize) -> LineLodLevel {
+// The buckets of `block_size` points each, in one pass that also checks that x never decreases;
+// `None` when it does, or when an x is not finite.
+fn m4_buckets(raw: &[f32], block_size: usize) -> Option<Vec<Bucket>> {
     let count = raw.len() / 3;
-    let num_blocks = count.div_ceil(block_size);
-    let mut positions = Vec::with_capacity(num_blocks * 4 * 3);
-    let mut original_indices = Vec::with_capacity(num_blocks * 4);
-
-    for b in 0..num_blocks {
-        let start = b * block_size;
-        let end = ((b + 1) * block_size).min(count);
-        if start >= end {
-            continue;
-        }
-        let mut min_idx = start;
-        let mut max_idx = start;
-        let mut min_y = raw[start * 3 + 1];
-        let mut max_y = min_y;
+    let mut buckets = Vec::with_capacity(count.div_ceil(block_size));
+    let mut prev_x = f32::NEG_INFINITY;
+    for start in (0..count).step_by(block_size) {
+        let end = (start + block_size).min(count);
+        let (mut min, mut max) = (start, start);
+        let (mut min_y, mut max_y) = (raw[start * 3 + 1], raw[start * 3 + 1]);
         let mut any_finite = min_y.is_finite();
-
-        for i in (start + 1)..end {
+        for i in start..end {
+            let x = raw[i * 3];
+            if !x.is_finite() || x < prev_x {
+                return None;
+            }
+            prev_x = x;
             let y = raw[i * 3 + 1];
-            if y.is_finite() {
+            if i > start && y.is_finite() {
                 if !any_finite || y < min_y {
-                    min_y = y;
-                    min_idx = i;
+                    (min_y, min) = (y, i);
                 }
                 if !any_finite || y > max_y {
-                    max_y = y;
-                    max_idx = i;
+                    (max_y, max) = (y, i);
                 }
                 any_finite = true;
             }
         }
+        buckets.push(Bucket { first: start, min, max, last: end - 1 });
+    }
+    Some(buckets)
+}
 
-        let last = end - 1;
-        let mut bucket = [start, min_idx, max_idx, last];
+// The bucket that covers `children`, in order; ties keep the earliest point, as a scan of the raw
+// points does.
+fn merge_buckets(raw: &[f32], children: &[Bucket]) -> Bucket {
+    let y = |i: usize| raw[i * 3 + 1];
+    let mut merged = Bucket { last: children[children.len() - 1].last, ..children[0] };
+    let mut any_finite = y(merged.min).is_finite();
+    for child in &children[1..] {
+        if y(child.min).is_finite() && (!any_finite || y(child.min) < y(merged.min)) {
+            merged.min = child.min;
+        }
+        if y(child.max).is_finite() && (!any_finite || y(child.max) > y(merged.max)) {
+            merged.max = child.max;
+        }
+        any_finite |= y(child.min).is_finite();
+    }
+    merged
+}
+
+fn m4_level(raw: &[f32], buckets: &[Bucket], block_size: usize) -> LineLodLevel {
+    let mut positions = Vec::with_capacity(buckets.len() * 4 * 3);
+    let mut original_indices = Vec::with_capacity(buckets.len() * 4);
+    for b in buckets {
+        let mut bucket = [b.first, b.min, b.max, b.last];
         bucket.sort_unstable();
         let mut prev = usize::MAX;
         for idx in bucket {
             if idx != prev {
-                positions.push(raw[idx * 3]);
-                positions.push(raw[idx * 3 + 1]);
-                positions.push(raw[idx * 3 + 2]);
+                positions.extend_from_slice(&raw[idx * 3..idx * 3 + 3]);
                 original_indices.push(idx as u32);
                 prev = idx;
             }
         }
     }
-
     LineLodLevel {
         block_size,
         positions,
