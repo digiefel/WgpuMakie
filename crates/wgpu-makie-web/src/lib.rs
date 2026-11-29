@@ -22,6 +22,18 @@ mod wasm_host {
     use wasm_bindgen::prelude::*;
     use wgpu_makie_embed::EmbeddedViewer;
 
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = console)]
+        fn error(message: &str);
+    }
+
+    // A panic shows only as "unreachable" in the browser; print its message to the console first.
+    fn report_panics() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| std::panic::set_hook(Box::new(|info| error(&info.to_string()))));
+    }
+
     /// Browser WebGPU / WebGL2 viewer handle exported via `wasm-bindgen`.
     #[wasm_bindgen]
     pub struct WebViewer {
@@ -36,6 +48,7 @@ mod wasm_host {
     impl WebViewer {
         /// Create a `WebViewer` attached to an HTML `<canvas>` using WebGPU or WebGL2 fallback.
         pub async fn create(canvas: web_sys::HtmlCanvasElement) -> Result<WebViewer, JsValue> {
+            report_panics();
             let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
             desc.backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
             let instance = wgpu::Instance::new(desc);
