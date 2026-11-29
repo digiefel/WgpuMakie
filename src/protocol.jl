@@ -2,9 +2,17 @@
 #
 # Every dictionary key sent to `MsgPack.pack` is a `String` matching the
 # `rmp_serde` schema in `crates/wgpu-makie-proto/src/lib.rs`, and every
-# binary payload is materialized as a concrete `Vector{UInt8}`.
+# binary payload is a `Binary`.
 
 const PROTOCOL_VERSION = UInt32(1)
+
+# Bytes that MessagePack sends as one binary value. MsgPack.jl sends a plain `Vector{UInt8}` as an
+# array with one integer for each byte, which takes ~90 ms for a line of 1M points.
+struct Binary
+    bytes::Vector{UInt8}
+end
+MsgPack.msgpack_type(::Type{Binary}) = MsgPack.BinaryType()
+MsgPack.to_msgpack(::MsgPack.BinaryType, b::Binary) = b.bytes
 
 """
     write_frame(io::IO, msg)
@@ -12,13 +20,21 @@ const PROTOCOL_VERSION = UInt32(1)
 Write a 4-byte little-endian length-prefixed MessagePack frame to `io`.
 """
 function write_frame(io::IO, msg)
-    payload = Vector{UInt8}(MsgPack.pack(msg))
-    len = htol(UInt32(length(payload)))
-    write(io, Ref(len))
+    # The buffer starts at the size of the binary values: growing it on the way to the 12 MB of a
+    # 1M-point line costs ~9 ms, packing ~1 ms.
+    buffer = IOBuffer(sizehint = _binary_size(msg) + 4096)
+    MsgPack.pack(buffer, msg)
+    payload = take!(buffer)
+    write(io, Ref(htol(UInt32(length(payload)))))
     write(io, payload)
     flush(io)
     return nothing
 end
+
+_binary_size(x) = 0
+_binary_size(b::Binary) = length(b.bytes)
+_binary_size(d::AbstractDict) = sum(_binary_size, values(d); init = 0)
+_binary_size(v::AbstractVector) = eltype(v) <: Number ? 0 : sum(_binary_size, v; init = 0)
 
 """
     read_frame(io::IO)
@@ -43,8 +59,10 @@ function read_frame(io::IO)
     return MsgPack.unpack(payload)
 end
 
+# TODO: the other packers still fill a typed array and copy it here; `pack_vec3_buf` writes into the
+# bytes directly. Do the same for any buffer that streams, such as per-vertex colors.
 @inline function _raw_bytes(arr::Vector{T}) where {T}
-    return copy(reinterpret(UInt8, arr))
+    return Binary(copy(reinterpret(UInt8, arr)))
 end
 
 function _flatten_f32(xs::AbstractVector)
@@ -107,7 +125,10 @@ end
 
 function pack_vec3_buf(xs::AbstractVector)
     n = length(xs)
-    out = Vector{Float32}(undef, n * 3)
+    # The floats go straight into the bytes that are sent: a separate copy of a 1M-point line costs
+    # ~5 ms of allocation, ten times the loop.
+    bytes = Vector{UInt8}(undef, n * 12)
+    out = reinterpret(Float32, bytes)
     idx = 1
     @inbounds for item in xs
         if length(item) >= 3
@@ -128,7 +149,7 @@ function pack_vec3_buf(xs::AbstractVector)
     return Dict{String, Any}(
         "dtype" => "f32",
         "len" => UInt32(length(out)),
-        "bytes" => _raw_bytes(out),
+        "bytes" => Binary(bytes),
     )
 end
 
@@ -162,7 +183,7 @@ function pack_u8_buf(xs::AbstractVector{UInt8})
     return Dict{String, Any}(
         "dtype" => "u8",
         "len" => UInt32(length(arr)),
-        "bytes" => arr,
+        "bytes" => Binary(arr),
     )
 end
 
