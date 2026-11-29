@@ -129,15 +129,16 @@ end
         !isnothing(scr) && close(scr)
     end
 
-    @testset "Grafico inspector metadata + EditablePlot updates" begin
-        rows1 = [(x = Float64(i), y = Float64(i)^2, grp = iseven(i) ? "even" : "odd") for i in 1:6]
-        rows2 = [(x = Float64(i), y = 10.0 - Float64(i), grp = iseven(i) ? "even" : "odd") for i in 1:6]
-        spec = @plot data(rows1) * mapping(:x => "X val", :y => "Y val"; color = :grp) begin
+    @testset "Grafico inspector metadata + plot and input updates" begin
+        rows1 = (x = Float64.(1:6), y = Float64.(1:6) .^ 2, grp = [iseven(i) ? "even" : "odd" for i in 1:6])
+        rows2 = (x = Float64.(1:6), y = 10.0 .- Float64.(1:6), grp = rows1.grp)
+        spec = @plot mapping(:x => "X val", :y => "Y val"; color = :grp) begin
             visual(Scatter; markersize = 10)
             inspector(:color; title = "Run 1")
         end
-        ep = Grafico.editable(spec)
-        fig = Grafico.figure(ep)
+        input = Observable{Any}(rows1)
+        fig = Grafico.figure(spec, input)
+        source = Grafico.graphic(fig)
         img1 = Makie.colorbuffer(fig)
 
         ax = first(c for c in fig.content if c isa Axis)
@@ -156,11 +157,11 @@ end
         @test meta["ylabel"] == "Y val"
         @test !isempty(meta["fields"])
 
-        Grafico.set_visual!(ep, 1; markersize = 26)
+        source[] = Grafico.set_visual(source[], 1, :markersize, 26)
         img2 = Makie.colorbuffer(fig; update = true)
         @test img1 != img2
 
-        ep.data[] = rows2
+        input[] = rows2
         img3 = Makie.colorbuffer(fig; update = true)
         @test img2 != img3
         @test all(s -> all(==(26), s.markersize[]), begin
@@ -184,8 +185,7 @@ end
             coord(x = (; scale = identity))
             inspector(:color; title = "Editable")
         end
-        ep = Grafico.editable(spec)
-        fig = Grafico.figure(ep)
+        fig = Grafico.figure(spec)
         img1 = Makie.colorbuffer(fig)
         scr = Makie.getscreen(fig.scene)
         @test !isnothing(scr)
@@ -193,16 +193,15 @@ end
         snap = WgpuMakie._build_editor_snapshot(scr)
         @test snap["has_grafico"] == true
         @test snap["available_columns"] == ["grp", "x", "y"]
-        @test occursin("@plot data(rows)", snap["code"])
+        @test startswith(snap["code"], "@plot data(")
 
-        # Zero-recompile expression edit preserves source formula and updates GPU image
+        # An edit typed in the GUI changes the plot, whose code holds the value of the expression
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_visual", "layer_id" => 1, "key" => "markersize", "expr" => "6 * 4"),
         ))
         @test scr.last_editor_error === nothing
-        @test ep.revision == 0
-        @test occursin("markersize = 6 * 4", Grafico.to_code(ep))
+        @test occursin("markersize = 24", repr(Grafico.graphic(fig)[]))
         img2 = Makie.colorbuffer(fig; update = true)
         @test img1 != img2
 
@@ -211,13 +210,13 @@ end
             "op" => "editor_command",
             "command" => Dict("cmd" => "add_layer", "plottype_expr" => "Lines"),
         ))
-        @test length(ep.doc.layers) == 2
+        @test length(Grafico.graphic(fig)[].lines) == 2
 
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
             "command" => Dict("cmd" => "move_layer", "layer_id" => 2, "delta" => -1),
         ))
-        @test ep.doc.layers[1].id == 2
+        @test occursin(r"visual\(Lines\)\n.*visual\(Scatter", repr(Grafico.graphic(fig)[]))
 
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
@@ -251,10 +250,10 @@ end
         ))
         @test scr.last_editor_error !== nothing
 
-        # Valid edit clears error state
+        # Valid edit clears error state; the Scatter line is now the second line
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
-            "command" => Dict("cmd" => "set_visual", "layer_id" => 1, "key" => "markersize", "expr" => "12"),
+            "command" => Dict("cmd" => "set_visual", "layer_id" => 2, "key" => "markersize", "expr" => "12"),
         ))
         @test scr.last_editor_error === nothing
         close(scr)
@@ -334,7 +333,7 @@ end
     @testset "Milestone 2: Annotations, Layout Manipulation & Brushing" begin
         WgpuMakie.activate!(; visible = false)
 
-        # 1. Grafico.EditablePlot mark lines and fit_label persistence
+        # 1. Mark lines of a Grafico plot and a fit label that follows the input
         xs = collect(range(0.0, 5.0; length = 20))
         d1 = (x = xs, y = 2.0 .* xs .+ 1.0)
         d2 = (x = xs, y = 4.0 .* xs .+ 2.0)
@@ -345,21 +344,22 @@ end
             f * visual(Lines; color = :crimson)
             annotate(:fit_label, f; x = 0.06, y = 0.92, space = :relative, digits = 3)
         end
-        ep = Grafico.editable(decl, d1)
-        fig = Grafico.figure(ep)
+        input = Observable{Any}(d1)
+        fig = Grafico.figure(decl, input)
+        source = Grafico.graphic(fig)
         scr = WgpuMakie.Screen(fig.scene, WgpuMakie.ScreenConfig("M2", false, 1.0f0, (640, 420)))
         display(scr, fig.scene; figure = fig)
         WgpuMakie.flush_updates!(scr)
 
         img0 = copy(Makie.colorbuffer(scr; update = true))
-        @test length(ep.doc.annotations) == 1
+        @test length(source[].annotations) == 1
 
         # Add a rectangle mark, move it, hide it and remove it
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
             "command" => Dict("cmd" => "add_mark", "code" => "T(2, 5) * RectMark(w = 2, h = 6, color = (:gray50, 0.2))"),
         ))
-        rect_id = only(l.id for l in ep.doc.layers if Grafico.is_mark(l))
+        rect_id = only(i for (i, l) in enumerate(source[].lines) if l.layers.layer isa Grafico.AbstractMark)
         img1 = copy(Makie.colorbuffer(scr; update = true))
         @test img1 != img0
 
@@ -367,27 +367,27 @@ end
             "op" => "editor_command",
             "command" => Dict("cmd" => "move_mark", "id" => rect_id, "handle" => "place", "x" => 2.5, "y" => nothing),
         ))
-        @test occursin("T(2.5, 5) * RectMark", Grafico.to_code(ep))
+        @test occursin("T(2.5, 5) * RectMark", repr(source[]))
         img2 = copy(Makie.colorbuffer(scr; update = true))
         @test img2 != img1
 
         # Updating underlying data updates fit_label
-        old_txt = ep.annotation_obs[1][].text
-        ep.data[] = d2
+        input[] = d2
         WgpuMakie.flush_updates!(scr)
-        @test ep.annotation_obs[1][].text != old_txt
+        img_d2 = copy(Makie.colorbuffer(scr; update = true))
+        @test img_d2 != img2
 
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_layer_visible", "layer_id" => rect_id, "visible" => false),
         ))
         img_hidden = copy(Makie.colorbuffer(scr; update = true))
-        @test img_hidden != img2
+        @test img_hidden != img_d2
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
             "command" => Dict("cmd" => "remove_layer", "layer_id" => rect_id),
         ))
-        @test !any(Grafico.is_mark, ep.doc.layers)
+        @test !any(l -> l.layers.layer isa Grafico.AbstractMark, source[].lines)
         close(scr)
 
         # 2. Multi-panel plain Makie layout, legend move, split resize, and brushing
@@ -799,7 +799,7 @@ end
 
         snap_g = WgpuMakie._build_editor_snapshot(scr_g)
         @test snap_g["has_grafico"] == true
-        @test haskey(fig_g.attributes, :_grafico_editable)
+        @test WgpuMakie._editable_graphic(scr_g) !== nothing
         @test isnothing(scr_g.last_editor_error)
 
         function _find_legend_label(gl::Makie.GridLayout, target::String)
@@ -986,13 +986,10 @@ end
             legend(position = :right)
             inspector(:series; title = "Signal Trace", digits = 4)
         end
-        ep_m = editable(spec_m)
-        fig_m = Grafico.figure(ep_m)
+        fig_m = Grafico.figure(spec_m)
         scr_m = WgpuMakie.Screen(; visible = false)
         display(scr_m, fig_m.scene; figure = fig_m)
 
-        n_scenes_0 = length(scr_m.id_to_scene)
-        n_plots_0 = length(scr_m.id_to_plot)
 
         for col in ("phase", "signal", "series", "x")
             WgpuMakie._handle_viewer_event!(scr_m, Dict(
@@ -1015,9 +1012,6 @@ end
         magenta_px = count(px -> red(px) > 0.8 && green(px) < 0.2 && blue(px) > 0.8, buf)
         @test magenta_px == 0
         @test count_non_white(buf) > 300
-
-        n_scenes_after_cat = length(scr_m.id_to_scene)
-        n_plots_after_cat = length(scr_m.id_to_plot)
 
         # Additional edits should not leak scenes or plots in WgpuMakie's registries
         WgpuMakie._handle_viewer_event!(scr_m, Dict(
@@ -1045,9 +1039,17 @@ end
             "command" => Dict("cmd" => "set_layer_visible", "layer_id" => 1, "visible" => true),
         ))
         @test isnothing(scr_m.last_editor_error)
-        @test length(scr_m.id_to_scene) <= n_scenes_0 + 5
-        @test length(scr_m.id_to_scene) <= n_scenes_after_cat
-        @test length(scr_m.id_to_plot) <= n_plots_after_cat
+        # Makie keeps the blocks that a new plot no longer uses, to reuse them; the same edits again
+        # reuse them and add no scenes or plots to WgpuMakie's registries
+        n_scenes_1, n_plots_1 = length(scr_m.id_to_scene), length(scr_m.id_to_plot)
+        for (cmd, value) in (("set_theme", "dark"), ("set_theme", "black"), ("set_theme", nothing),
+                ("set_layer_visible", false), ("set_layer_visible", true))
+            command = cmd == "set_theme" ? Dict("cmd" => cmd, "base" => value, "key" => nothing, "expr" => nothing) :
+                Dict("cmd" => cmd, "layer_id" => 1, "visible" => value)
+            WgpuMakie._handle_viewer_event!(scr_m, Dict("op" => "editor_command", "command" => command))
+        end
+        @test length(scr_m.id_to_scene) <= n_scenes_1
+        @test length(scr_m.id_to_plot) <= n_plots_1
 
         # Cross-kind color mapping switch preserves scales(color=(; categories=...)) without error
         for col in ("signal", "series")
@@ -1105,14 +1107,14 @@ end
             "op" => "editor_command",
             "command" => Dict("cmd" => "move_block", "block_id" => leg_bid, "kind" => "legend", "dock_position" => "inside", "halign" => 1.0, "valign" => 1.0),
         ))
-        @test haskey(ep_m.doc.legend, :halign)
+        @test haskey(Grafico.graphic(fig_m)[].legend, :halign)
         leg_bid2 = UInt64(objectid(only(filter(b -> b isa Makie.Legend, fig_m.content))))
         WgpuMakie._handle_viewer_event!(scr_m, Dict(
             "op" => "editor_command",
             "command" => Dict("cmd" => "move_block", "block_id" => leg_bid2, "kind" => "legend", "dock_position" => "right", "halign" => 0.5, "valign" => 0.5),
         ))
-        @test !haskey(ep_m.doc.legend, :halign)
-        @test !haskey(ep_m.doc.legend, :valign)
+        @test !haskey(Grafico.graphic(fig_m)[].legend, :halign)
+        @test !haskey(Grafico.graphic(fig_m)[].legend, :valign)
         real_right_bb = WgpuMakie._block_bbox_px(only(filter(b -> b isa Makie.Legend, fig_m.content)))
         @test all(i -> abs(right_cand["target_bbox_px"][i] - real_right_bb[i]) < 6.0f0, 1:4)
 

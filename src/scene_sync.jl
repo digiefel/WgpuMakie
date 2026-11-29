@@ -684,16 +684,6 @@ function _set_split_share!(gl::Makie.GridLayout, is_vert::Bool, idx::Int, share:
     return nothing
 end
 
-# The code of the sizes of a grid's columns or rows, as the `layout` line of `@plot` takes them:
-# `[Auto(1.4), Auto(0.6), 200]`, where a number is a size in pixels.
-function _sizes_code(sizes)
-    code(s::Makie.Auto) = "Auto($(s.ratio))"
-    code(s::Makie.Fixed) = string(s.x)
-    code(s::Makie.Relative) = "Relative($(s.x))"
-    code(s) = repr(s)
-    return "[" * join(map(code, sizes), ", ") * "]"
-end
-
 # The shares at which the editor solves a split ahead of a drag; it interpolates between them.
 const _SPLIT_SAMPLE_SHARES = Float32[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 

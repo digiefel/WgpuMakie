@@ -1,4 +1,4 @@
-# Bi-directional synchronization between the Rust editor panel and Grafico `EditablePlot` or Makie scenes.
+# Bi-directional synchronization between the Rust editor panel and a Grafico plot or a Makie figure.
 
 function _eval_wgpu_expr(expr_text::AbstractString)
     parsed = Meta.parse(expr_text)
@@ -15,61 +15,6 @@ function _eval_wgpu_expr(expr_text::AbstractString)
     return Base.invokelatest(Core.eval, Makie, parsed)
 end
 
-function _serialize_entry_value(ev)
-    return Dict{String, Any}(
-        "expr" => string(ev.expr_text),
-        "is_literal" => Bool(ev.is_literal),
-    )
-end
-
-function _serialize_mapping_entry(m)
-    return Dict{String, Any}(
-        "role" => string(m.role),
-        "value_expr" => string(m.value_expr),
-        "label" => m.label === nothing ? nothing : string(m.label),
-        "transform_expr" => m.transform_expr === nothing ? nothing : string(m.transform_expr),
-    )
-end
-
-function _serialize_coords(coords)
-    out = Any[]
-    for step in coords
-        for k in sort!(collect(keys(step)); by = string)
-            v = step[k]
-            if k in (:x, :y) && v isa AbstractDict
-                for sk in sort!(collect(keys(v)); by = string)
-                    push!(out, Any[string(k, sk), _serialize_entry_value(v[sk])])
-                end
-            elseif hasproperty(v, :expr_text)
-                push!(out, Any[string(k), _serialize_entry_value(v)])
-            end
-        end
-    end
-    return out
-end
-
-function _find_grafico_editable(screen::Screen)
-    fig = screen.figure
-    isnothing(fig) && return nothing
-    if haskey(fig.attributes, :_grafico_editable)
-        ep = fig.attributes[:_grafico_editable][]
-        if ep !== nothing && hasproperty(ep, :doc) && hasproperty(ep, :compiled)
-            return ep
-        end
-    end
-    if haskey(fig.attributes, :_grafico_compilation)
-        comp = fig.attributes[:_grafico_compilation][]
-        G = parentmodule(typeof(comp))
-        if isdefined(G, :ensure_editable!)
-            ep = G.ensure_editable!(fig)
-            if ep !== nothing && hasproperty(ep, :doc) && hasproperty(ep, :compiled)
-                return ep
-            end
-        end
-    end
-    return nothing
-end
-
 function _primary_axis_id(screen::Screen)::Union{Nothing, UInt64}
     fig = screen.figure
     if !isnothing(fig)
@@ -81,89 +26,146 @@ function _primary_axis_id(screen::Screen)::Union{Nothing, UInt64}
     return first(sort!(collect(keys(screen.id_to_axis))))
 end
 
+# The plot that the editor changes: the Observable of the `Graphic` that a Grafico figure draws, or
+# `nothing` for a plain Makie figure or a plot that takes its input when drawn.
+function _editable_graphic(screen::Screen)
+    fig = screen.figure
+    (isnothing(fig) || !haskey(fig.attributes, :_grafico_compilation)) && return nothing
+    G = parentmodule(typeof(fig.attributes[:_grafico_compilation][]))
+    return G.graphic(fig)
+end
+_grafico(source) = parentmodule(typeof(source[]))
+
+# A module in which the editor evaluates the code typed in the GUI, with the names of Makie and
+# Grafico. A name defined in neither, such as the curve of a fit, comes from `Main`.
+const _EDITOR_MODULES = Dict{Module, Module}()
+function _editor_module(G::Module)
+    get!(_EDITOR_MODULES, G) do
+        m = Module(:WgpuMakieEditor)
+        Core.eval(m, :(const Makie = $Makie; const Grafico = $G; using .Makie, .Grafico))
+        m
+    end
+end
+function _eval_editor(G::Module, text::AbstractString)
+    m = _editor_module(G)
+    ## The name of a keyword, such as `color` in `visual(; color = :red)`, stays a name.
+    function from_main(e)
+        e isa Symbol && return !isdefined(m, e) && isdefined(Main, e) ? GlobalRef(Main, e) : e
+        (e isa Expr && e.head !== :quote) || return e
+        e.head in (:kw, :(=)) && return Expr(e.head, e.args[1], map(from_main, e.args[2:end])...)
+        return Expr(e.head, map(from_main, e.args)...)
+    end
+    return Base.invokelatest(Core.eval, m, from_main(Meta.parse(text)))
+end
+
+# The value of a line typed in the GUI, such as `linear() * visual(Lines)` or `fit(curve, (a = 1,))`:
+# what the line adds to the header of a `@plot` block, with its paths, such as `:data.V`, as values.
+_eval_line(G::Module, text::AbstractString) =
+    only(_eval_editor(G, "@plot mapping() begin\n$text\nend").lines).layers.layer
+
+# The value of a mapping typed in the GUI, such as `:data.V => log10 => "V (log)"`.
+_eval_mapped(G::Module, text::AbstractString) = only(_eval_editor(G, "@plot mapping($text)").lines).layers.layer.positional[1]
+
+# The code of a value and whether it is a literal, such as a number or a symbol.
+function _entry(G::Module, value)
+    literal = value isa Union{Number, Symbol, AbstractString, Bool, Nothing} ||
+        value isa Tuple && all(v -> v isa Union{Number, Symbol, AbstractString, Bool}, value)
+    return Dict{String, Any}("expr" => G.code(value), "is_literal" => literal)
+end
+_entries(G::Module, settings) = Any[Any[string(k), _entry(G, v)] for (k, v) in pairs(settings)]
+
+# The roles of a layer's mapping, each with its value, its label and its function after `=>`.
+function _mapping_entries(G::Module, layer)
+    layer isa G.Layer || return Any[]
+    roles = Tuple{Symbol, Any}[(G.POSITIONAL_ROLES[i], v) for (i, v) in enumerate(layer.positional) if i <= 3 && v !== nothing]
+    append!(roles, [(k, v) for (k, v) in pairs(layer.named)])
+    entries = Any[]
+    for (role, value) in roles
+        label, transform = nothing, nothing
+        if value isa Pair
+            value, rest = first(value), last(value)
+            rest isa Pair ? ((transform, label) = (first(rest), last(rest))) :
+                rest isa AbstractString ? (label = rest) : (transform = rest)
+        end
+        push!(entries, Dict{String, Any}("role" => string(role), "value_expr" => G.code(value),
+            "label" => label === nothing ? nothing : string(label),
+            "transform_expr" => transform === nothing ? nothing : G.code(transform)))
+    end
+    return entries
+end
+
+# A line of the plot as the editor's layers list shows it. `id` is its place among the lines, and
+# after them come the named lines, such as `f = fit(...)`.
+function _layer_entry(G::Module, id::Int, name, line, visible::Bool, header)
+    layer = line.layer
+    found = layer isa G.Layer ? G.steps(layer.transformation) : Any[]
+    visual = findlast(step -> step isa G.Visual, found)
+    analyses = layer isa G.Layer ? filter(step -> !(step isa G.Visual), found) : Any[layer]
+    ## A line that draws a named result, such as `f * visual(Lines)`, starts with its name.
+    analysis = String[line.result === nothing ? String[] : [string(line.result)]; map(G.code, analyses)]
+    data = layer isa G.Layer && layer.data !== nothing && (header === nothing || layer.data !== header.data) ?
+        G.code(G.Layer(; data = layer.data)) : nothing
+    return Dict{String, Any}(
+        "id" => UInt32(id),
+        "name" => name === nothing ? nothing : string(name),
+        "visible" => visible,
+        "data_expr" => data,
+        "mapping" => _mapping_entries(G, layer),
+        "analysis_expr" => isempty(analysis) ? nothing : join(analysis, " * "),
+        "plottype_expr" => visual === nothing || found[visual].plottype === Makie.Plot{Makie.plot} ? "" : G.code(found[visual].plottype),
+        "visual_kwargs" => visual === nothing ? Any[] : _entries(G, found[visual].attributes),
+        "is_statement_only" => name !== nothing,
+    )
+end
+
 # Each mark line of the plot, such as `T(4.2, 1.6) * TextMark("peak")`, with the handles that the
 # editor drags. A handle coordinate is `(value, relative)`, or `nothing` on an axis it does not move.
-function _serialize_marks(G, doc, axis_id)
+function _serialize_marks(G::Module, plot, axis_id)
     out = Any[]
-    for l in doc.layers
-        G.is_mark(l) || continue
+    for (id, line) in enumerate(plot.lines)
+        mark = line.layers.layer
+        mark isa G.AbstractMark || continue
         coord(c) = c === nothing ? nothing : Any[c[1], c[2] === :relative]
-        handles = Any[
-            Dict{String, Any}("name" => string(h.name), "x" => coord(h.x), "y" => coord(h.y))
-            for h in G.mark_handles(l)
-        ]
         push!(out, Dict{String, Any}(
-            "id" => UInt32(l.id),
-            "code" => string(l.analysis_expr),
-            "visible" => Bool(l.visible),
+            "id" => UInt32(id),
+            "code" => G.code(mark),
+            "visible" => line.drawn,
             "axis_id" => axis_id,
-            "handles" => handles,
+            "handles" => Any[Dict{String, Any}("name" => string(h.name), "x" => coord(h.x), "y" => coord(h.y))
+                for h in G.mark_handles(mark)],
         ))
     end
     return out
 end
 
-function _serialize_insets_doc(doc)
-    out = Any[]
-    for ins in doc.insets
-        bbox = Float64[0.56, 0.95, 0.56, 0.95]
-        xlims = nothing
-        ylims = nothing
-        kw = Any[]
-        for k in sort!(collect(keys(ins.kwargs)); by = string)
-            ev = ins.kwargs[k]
-            if k === :bbox
-                try
-                    v = _eval_wgpu_expr(ev.expr_text)
-                    bbox = Float64[Float64(v[1]), Float64(v[2]), Float64(v[3]), Float64(v[4])]
-                catch
-                end
-            elseif k === :xlimits
-                try
-                    v = _eval_wgpu_expr(ev.expr_text)
-                    xlims = v === nothing ? nothing : Float64[Float64(v[1]), Float64(v[2])]
-                catch
-                end
-            elseif k === :ylimits
-                try
-                    v = _eval_wgpu_expr(ev.expr_text)
-                    ylims = v === nothing ? nothing : Float64[Float64(v[1]), Float64(v[2])]
-                catch
-                end
-            else
-                push!(kw, Any[string(k), _serialize_entry_value(ev)])
-            end
-        end
-        push!(out, Dict{String, Any}(
-            "id" => UInt32(ins.id),
-            "visible" => Bool(ins.visible),
-            "bbox" => bbox,
-            "xlimits" => xlims,
-            "ylimits" => ylims,
-            "kwargs" => kw,
-        ))
+function _serialize_insets(G::Module, plot)
+    floats(v) = v === nothing ? nothing : Float64[Float64(x) for x in v]
+    return Any[Dict{String, Any}(
+        "id" => UInt32(i),
+        "visible" => ins.visible,
+        "bbox" => floats(ins.bbox),
+        "xlimits" => floats(ins.xlimits),
+        "ylimits" => floats(ins.ylimits),
+        "kwargs" => _entries(G, ins.kwargs),
+    ) for (i, ins) in enumerate(plot.insets)]
+end
+
+# The table of the plot's data: that of the header, or else of its first line with data.
+function _plot_table(G::Module, plot)
+    for layer in (plot.header, (line.layers.layer for line in plot.lines)...)
+        layer isa G.Layer && layer.data isa G.Columns && return layer.data.columns
     end
-    return out
+    return nothing
 end
 
 # Each column of the plot's data with its kind and its first few distinct values, for the
 # editor's column picker. Reads at most 200 rows of each column.
-function _editor_columns(ep, names::Vector{String})
-    G = parentmodule(typeof(ep))
-    src = ep.data[] !== nothing ? ep.data[] : ep.initial_data
+function _editor_columns(G::Module, table)
     out = Any[]
-    src === nothing && return out
-    cols = try
-        G.Tables.columns(src isa G.Columns ? src.columns : src)
-    catch
-        return out
-    end
-    for name in names
-        col = try
-            G.Tables.getcolumn(cols, Symbol(name))
-        catch
-            continue
-        end
+    table === nothing && return out
+    cols = G.Tables.columns(table)
+    for name in sort!(string.(collect(G.Tables.columnnames(cols))))
+        col = G.Tables.getcolumn(cols, Symbol(name))
         T = nonmissingtype(eltype(col))
         kind = T <: Number ? "number" :
             T <: Union{AbstractString, Symbol, AbstractChar} ? "text" :
@@ -179,133 +181,70 @@ function _editor_columns(ep, names::Vector{String})
     return out
 end
 
+# The code of the plot, with `using` and the drawing of the figure when the editor asks for them.
+function _editor_code(screen::Screen, plot)
+    code = repr(plot)
+    screen.editor_include_figure && (code = "plot = $code\nfig = figure(plot)")
+    screen.editor_include_imports && (code = "using Makie, Grafico\n\n$code")
+    return code
+end
+
 function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = screen.last_editor_error)
-    ep = _find_grafico_editable(screen)
-    if ep !== nothing
-        G = parentmodule(typeof(ep))
-        doc = ep.doc
-        cols = String[]
-        try
-            cols = G.available_columns(ep)
-        catch
+    source = _editable_graphic(screen)
+    if source !== nothing
+        plot = source[]
+        G = _grafico(source)
+        n = length(plot.lines)
+        layers = Any[_layer_entry(G, id, nothing, line.layers, line.drawn, plot.header)
+            for (id, line) in enumerate(plot.lines) if !(line.layers.layer isa G.AbstractMark)]
+        append!(layers, [_layer_entry(G, n + k, name, line, true, plot.header) for (k, (name, line)) in enumerate(plot.steps)])
+        coords = Any[]
+        for step in plot.coords, (k, v) in pairs(step)
+            k in (:x, :y) ? append!(coords, [Any[string(k, sk), _entry(G, sv)] for (sk, sv) in pairs(v)]) :
+                push!(coords, Any[string(k), _entry(G, v)])
         end
-        layers = Any[]
-        if !doc.has_block && isempty(doc.layers)
-            vk = Any[
-                Any[string(k), _serialize_entry_value(doc.header_visual_kwargs[k])]
-                for k in sort!(collect(keys(doc.header_visual_kwargs)); by = string)
-            ]
-            push!(layers, Dict{String, Any}(
-                "id" => UInt32(0),
-                "name" => nothing,
-                "visible" => true,
-                "data_expr" => doc.header_data_expr,
-                "mapping" => Any[],
-                "analysis_expr" => doc.header_analysis_expr,
-                "plottype_expr" => string(doc.header_plottype_expr),
-                "visual_kwargs" => vk,
-                "is_statement_only" => false,
-            ))
-        else
-            for l in doc.layers
-                G.is_mark(l) && continue
-                vk = Any[
-                    Any[string(k), _serialize_entry_value(l.visual_kwargs[k])]
-                    for k in sort!(collect(keys(l.visual_kwargs)); by = string)
-                ]
-                push!(layers, Dict{String, Any}(
-                    "id" => UInt32(l.id),
-                    "name" => l.name === nothing ? nothing : string(l.name),
-                    "visible" => Bool(l.visible),
-                    "data_expr" => l.data_expr,
-                    "mapping" => Any[_serialize_mapping_entry(m) for m in l.mapping],
-                    "analysis_expr" => l.analysis_expr,
-                    "plottype_expr" => string(l.plottype_expr),
-                    "visual_kwargs" => vk,
-                    "is_statement_only" => Bool(l.is_statement_only),
-                ))
-            end
-        end
-        scales_vec = Any[]
-        for role in sort!(collect(keys(doc.scales)); by = string)
-            inner = doc.scales[role]
-            inner_vec = Any[
-                Any[string(k), _serialize_entry_value(inner[k])]
-                for k in sort!(collect(keys(inner)); by = string)
-            ]
-            push!(scales_vec, Any[string(role), inner_vec])
-        end
-        legend_vec = Any[
-            Any[string(k), _serialize_entry_value(doc.legend[k])]
-            for k in sort!(collect(keys(doc.legend)); by = string)
-        ]
-        theme_dict = if doc.theme === nothing
-            nothing
-        else
-            Dict{String, Any}(
-                "base" => doc.theme.base === nothing ? nothing : string(doc.theme.base),
-                "settings" => Any[
-                    Any[string(k), _serialize_entry_value(doc.theme.settings[k])]
-                    for k in sort!(collect(keys(doc.theme.settings)); by = string)
-                ],
-            )
-        end
-        insp_dict = if doc.inspector === nothing
-            nothing
-        else
-            ins = doc.inspector
-            Dict{String, Any}(
-                "show" => Bool(ins.show),
-                "title" => ins.title,
-                "fields" => String[string(f) for f in ins.fields],
-                "show_coords" => Bool(ins.show_coords),
-                "digits" => UInt32(ins.digits),
-                "has_callback" => (ins.callback !== nothing),
-            )
-        end
-        lay_vec = Any[
-            Any[string(k), _serialize_entry_value(doc.layout_settings[k])]
-            for k in sort!(collect(keys(doc.layout_settings)); by = string)
-        ]
-        cb_vec = Any[
-            Any[string(k), _serialize_entry_value(doc.colorbar[k])]
-            for k in sort!(collect(keys(doc.colorbar)); by = string)
-        ]
-        code = try
-            G.to_code(ep; include_imports = screen.editor_include_imports, include_figure = screen.editor_include_figure)
-        catch
-            ""
-        end
+        theme = plot.theme === nothing ? nothing : Dict{String, Any}(
+            "base" => plot.theme.base === nothing ? nothing : string(plot.theme.base),
+            "settings" => _entries(G, plot.theme.settings))
+        ins = plot.inspector
+        inspector = ins === nothing ? nothing : Dict{String, Any}(
+            "show" => ins.show, "title" => ins.title, "fields" => String[string(f) for f in ins.fields],
+            "show_coords" => ins.show_coords, "digits" => UInt32(ins.digits), "has_callback" => ins.callback !== nothing)
+        table = _plot_table(G, plot)
+        columns = _editor_columns(G, table)
         return Dict{String, Any}(
-            "revision" => UInt64(ep.revision),
+            ## The revision changes with each new plot.
+            "revision" => UInt64(objectid(plot)),
             "has_grafico" => true,
-            "available_columns" => cols,
-            "columns" => _editor_columns(ep, cols),
-            "header_data_expr" => doc.header_data_expr,
-            "header_mapping" => Any[_serialize_mapping_entry(m) for m in doc.header_mapping],
+            "available_columns" => String[c["name"] for c in columns],
+            "columns" => columns,
+            "header_data_expr" => plot.header isa G.Layer && plot.header.data !== nothing ? G.code(G.Layer(; data = plot.header.data)) : nothing,
+            "header_mapping" => _mapping_entries(G, plot.header),
             "layers" => layers,
-            "scales" => scales_vec,
-            "coords" => _serialize_coords(doc.coords),
-            "legend" => legend_vec,
-            "theme" => theme_dict,
-            "inspector" => insp_dict,
-            "marks" => _serialize_marks(G, doc, _primary_axis_id(screen)),
-            "insets" => _serialize_insets_doc(doc),
-            "layout_settings" => lay_vec,
-            "colorbar" => cb_vec,
-            "code" => code,
+            "scales" => Any[Any[string(role), _entries(G, settings)] for (role, settings) in plot.scales],
+            "coords" => coords,
+            "legend" => [_entries(G, plot.legend); _entries(G, plot.texts)],
+            "theme" => theme,
+            "inspector" => inspector,
+            "marks" => _serialize_marks(G, plot, _primary_axis_id(screen)),
+            "insets" => _serialize_insets(G, plot),
+            "layout_settings" => plot.layout === nothing ? Any[] : _entries(G, plot.layout.settings),
+            "colorbar" => _entries(G, plot.colorbar),
+            "code" => _editor_code(screen, plot),
             "error" => error,
         )
     end
 
+    ## A Grafico figure that the editor cannot change, such as a plot that takes its input, shows its code.
     readonly_code = ""
     fig = screen.figure
     if !isnothing(fig) && haskey(fig.attributes, :_grafico_compilation)
-        try
-            comp = fig.attributes[:_grafico_compilation][]
-            G = parentmodule(typeof(comp))
-            readonly_code = G.to_code(fig; include_imports = screen.editor_include_imports, include_figure = screen.editor_include_figure)
+        plot = fig.attributes[:_grafico_compilation][].declaration
+        plot = plot isa Makie.Observable ? plot[] : plot
+        readonly_code = try
+            _editor_code(screen, plot)
         catch
+            ""
         end
     end
 
@@ -441,10 +380,10 @@ end
 
 function _attach_editor_observers!(screen::Screen)
     isempty(screen.editor_observers) || return nothing
-    ep = _find_grafico_editable(screen)
-    isnothing(ep) && return nothing
+    source = _editable_graphic(screen)
+    isnothing(source) && return nothing
     weak_scr = WeakRef(screen)
-    o = on(ep.compiled) do _
+    o = on(source) do _
         scr = weak_scr.value
         scr === nothing && return
         scr.syncing_editor[] && return
@@ -679,32 +618,18 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
         return :flush_plots
     elseif kind == "resize_layout_split"
         # A plot made by `@plot` keeps the sizes in its `layout` line, which the Grafico commands write.
-        isnothing(_find_grafico_editable(screen)) || return :unhandled
+        isnothing(_editable_graphic(screen)) || return :unhandled
         fig = screen.figure
         if !isnothing(fig)
             _resize_layout_split!(fig, Bool(cmd["is_vertical"]), Int(cmd["index"]), Float32(cmd["share"]))
         end
         return :flush_layout
     elseif kind == "move_block"
-        ep_check = _find_grafico_editable(screen)
+        # A legend or a colorbar of a plot made by `@plot` moves by its `legend` or `colorbar` line.
         bkind = string(cmd["kind"])
-        dock = string(cmd["dock_position"])
-        ha = Float32(cmd["halign"])
-        va = Float32(cmd["valign"])
-        if ep_check !== nothing && bkind == "legend"
-            G = parentmodule(typeof(ep_check))
-            G.set_legend_position!(
-                ep_check,
-                Symbol(dock);
-                halign = dock == "inside" ? ha : nothing,
-                valign = dock == "inside" ? va : nothing,
-            )
-        elseif ep_check !== nothing && bkind == "colorbar"
-            G = parentmodule(typeof(ep_check))
-            G.set_colorbar_expr!(ep_check, :position, ":$dock")
-        elseif !isnothing(screen.figure)
-            _move_plain_block!(screen, screen.figure, UInt64(cmd["block_id"]), bkind, dock, ha, va)
-        end
+        _editable_graphic(screen) === nothing || !(bkind in ("legend", "colorbar")) || return :unhandled
+        isnothing(screen.figure) || _move_plain_block!(screen, screen.figure, UInt64(cmd["block_id"]), bkind,
+            string(cmd["dock_position"]), Float32(cmd["halign"]), Float32(cmd["valign"]))
         return :flush_layout
     elseif kind == "timeline_seek"
         tl = screen.timeline
@@ -726,7 +651,7 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
     elseif kind == "timeline_export_html"
         out_path = string(cmd["path"])
         fps = max(1, Int(get(cmd, "framerate", 30)))
-        target = something(_find_grafico_editable(screen), screen.figure)
+        target = screen.figure
         if !isnothing(target) && isdefined(@__MODULE__, :export_html)
             export_html(out_path, target; motion = screen.timeline, framerate = fps)
         end
@@ -779,100 +704,93 @@ function _handle_plain_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Strin
     return nothing
 end
 
-function _handle_grafico_editor_cmd!(screen::Screen, ep, kind::String, cmd::Dict{String, Any})
-    G = parentmodule(typeof(ep))
+# The plot after the editor command `cmd`, such as `{"cmd": "set_visual", "layer_id": 2, "key":
+# "color", "expr": ":red"}`. A `layer_id` or an `id` is the place of a line among the lines of the
+# plot, and a `layer_id` of `nothing` or 0 is the header.
+function _edited_graphic(screen::Screen, G::Module, plot, kind::String, cmd::Dict{String, Any})
+    value(key) = _eval_editor(G, string(cmd[key]))
+    line() = cmd["layer_id"] === nothing || cmd["layer_id"] == 0 ? nothing : Int(cmd["layer_id"])
+    key() = Symbol(cmd["key"])
+    floats(v) = v === nothing ? nothing : Tuple(round(Float64(x); sigdigits = 5) for x in v)
     if kind == "set_visual"
-        G.set_visual_expr!(ep, Int(cmd["layer_id"]), Symbol(cmd["key"]), string(cmd["expr"]))
+        return G.set_visual(plot, line(), key(), value("expr"))
     elseif kind == "remove_visual"
-        G.remove_visual!(ep, Int(cmd["layer_id"]), Symbol(cmd["key"]))
+        return G.set_visual(plot, line(), key(), nothing)
     elseif kind == "set_layer_visible"
-        G.set_layer_visible!(ep, Int(cmd["layer_id"]), Bool(cmd["visible"]))
+        return G.set_visible(plot, line(), Bool(cmd["visible"]))
     elseif kind == "set_layer_plottype"
-        G.set_layer_plottype!(ep, Int(cmd["layer_id"]), string(cmd["plottype_expr"]))
+        return G.set_plottype(plot, line(), value("plottype_expr"))
     elseif kind == "add_layer"
-        G.add_layer!(ep; plottype = string(cmd["plottype_expr"]))
+        return G.add_line(plot, G.visual(value("plottype_expr")))
     elseif kind == "remove_layer"
-        G.remove_layer!(ep, Int(cmd["layer_id"]))
+        return G.remove_line(plot, line())
     elseif kind == "move_layer"
-        G.move_layer!(ep, Int(cmd["layer_id"]), Int(cmd["delta"]))
-    elseif kind == "set_mapping"
-        lid = cmd["layer_id"] === nothing ? nothing : Int(cmd["layer_id"])
-        G.set_mapping!(
-            ep,
-            lid,
-            Symbol(cmd["role"]),
-            string(cmd["value_expr"]);
-            label = cmd["label"],
-            transform = cmd["transform_expr"],
-        )
-    elseif kind == "remove_mapping"
-        lid = cmd["layer_id"] === nothing ? nothing : Int(cmd["layer_id"])
-        G.remove_mapping!(ep, lid, Symbol(cmd["role"]))
+        return G.move_line(plot, line(), Int(cmd["delta"]))
+    elseif kind in ("set_mapping", "remove_mapping")
+        ## A mapping such as `:V => log10 => "V (log)"`: the value, its function and its label.
+        parts = kind == "remove_mapping" ? String[] : String[string(cmd["value_expr"])]
+        isempty(parts) || get(cmd, "transform_expr", nothing) === nothing || push!(parts, string(cmd["transform_expr"]))
+        isempty(parts) || get(cmd, "label", nothing) === nothing || push!(parts, repr(string(cmd["label"])))
+        mapped = isempty(parts) ? nothing : _eval_mapped(G, join(parts, " => "))
+        return G.set_mapping(plot, line(), Symbol(cmd["role"]), mapped)
     elseif kind == "set_analysis"
-        G.set_analysis!(ep, Int(cmd["layer_id"]), cmd["analysis_expr"])
+        return G.set_analysis(plot, line(), cmd["analysis_expr"] === nothing ? nothing : _eval_line(G, string(cmd["analysis_expr"])))
     elseif kind == "set_scale"
-        G.set_scale_expr!(ep, Symbol(cmd["role"]), Symbol(cmd["key"]), string(cmd["expr"]))
+        return G.set_scale(plot, Symbol(cmd["role"]), key(), value("expr"))
     elseif kind == "remove_scale"
-        k = cmd["key"] === nothing ? nothing : Symbol(cmd["key"])
-        G.remove_scale!(ep, Symbol(cmd["role"]), k)
+        role = Symbol(cmd["role"])
+        keys = cmd["key"] === nothing ? [k for (r, settings) in plot.scales if r === role for k in Base.keys(settings)] : [key()]
+        return foldl((p, k) -> G.set_scale(p, role, k, nothing), keys; init = plot)
     elseif kind == "set_coord"
-        G.set_coord_expr!(ep, Symbol(cmd["key"]), string(cmd["expr"]))
+        return G.set_coord(plot, key(), value("expr"))
     elseif kind == "set_legend"
-        G.set_legend_expr!(ep, Symbol(cmd["key"]), string(cmd["expr"]))
+        return G.set_legend(plot, key(), value("expr"))
     elseif kind == "remove_legend"
-        G.remove_legend!(ep, Symbol(cmd["key"]))
+        return G.set_legend(plot, key(), nothing)
     elseif kind == "set_theme"
-        b = cmd["base"] === nothing ? nothing : Symbol(cmd["base"])
-        k = cmd["key"] === nothing ? nothing : Symbol(cmd["key"])
-        ex = cmd["expr"] === nothing ? nothing : string(cmd["expr"])
-        G.set_theme_expr!(ep; base = b, key = k, expr_text = ex)
+        base = cmd["base"] === nothing ? nothing : Symbol(cmd["base"])
+        cmd["key"] === nothing && return G.set_theme(plot; base)
+        return G.set_theme(plot; base, key = key(), value = cmd["expr"] === nothing ? nothing : value("expr"))
     elseif kind == "set_inspector"
-        fields = Symbol[Symbol(f) for f in cmd["fields"]]
-        spec = G.inspector(
-            fields...;
-            show = Bool(cmd["show"]),
-            title = cmd["title"],
-            show_coords = Bool(cmd["show_coords"]),
-            digits = Int(cmd["digits"]),
-        )
-        G.set_inspector!(ep, spec)
+        return G.set_inspector(plot, G.inspector(Symbol.(cmd["fields"])...; show = Bool(cmd["show"]),
+            title = cmd["title"], show_coords = Bool(cmd["show_coords"]), digits = Int(cmd["digits"])))
     elseif kind == "add_mark"
-        G.add_mark!(ep, string(cmd["code"]))
+        return G.add_line(plot, value("code"))
     elseif kind == "set_mark"
-        G.set_mark!(ep, Int(cmd["id"]), string(cmd["code"]))
+        return G.set_line(plot, Int(cmd["id"]), value("code"))
     elseif kind == "move_mark"
         coord(v) = v === nothing ? nothing : Float64(v)
         relative = get(cmd, "relative", nothing)
         unit = relative === nothing ? nothing : relative ? :relative : :data
-        G.move_mark!(ep, Int(cmd["id"]), Symbol(cmd["handle"]), coord(cmd["x"]), coord(cmd["y"]); unit)
+        id = Int(cmd["id"])
+        moved = G.move_mark(plot.lines[id].layers.layer, Symbol(cmd["handle"]), coord(cmd["x"]), coord(cmd["y"]); unit)
+        return G.set_line(plot, id, moved)
     elseif kind == "add_inset"
-        b = cmd["bbox"]
-        bbox = (Float64(b[1]), Float64(b[2]), Float64(b[3]), Float64(b[4]))
-        xl = get(cmd, "xlimits", nothing)
-        yl = get(cmd, "ylimits", nothing)
-        G.add_inset!(
-            ep;
-            bbox = bbox,
-            xlimits = isnothing(xl) ? nothing : (Float64(xl[1]), Float64(xl[2])),
-            ylimits = isnothing(yl) ? nothing : (Float64(yl[1]), Float64(yl[2])),
-        )
+        settings = (; bbox = floats(cmd["bbox"]), xlimits = floats(get(cmd, "xlimits", nothing)), ylimits = floats(get(cmd, "ylimits", nothing)))
+        return G.add_inset(plot, G.inset(; (k => v for (k, v) in pairs(settings) if v !== nothing)...))
     elseif kind == "set_inset_attr"
-        G.set_inset_expr!(ep, Int(cmd["id"]), Symbol(cmd["key"]), string(cmd["expr"]))
+        return G.set_inset(plot, Int(cmd["id"]), key(), value("expr"))
     elseif kind == "move_inset"
-        b = cmd["bbox"]
-        G.move_inset!(ep, Int(cmd["id"]), (Float64(b[1]), Float64(b[2]), Float64(b[3]), Float64(b[4])))
+        return G.set_inset(plot, Int(cmd["id"]), :bbox, floats(cmd["bbox"]))
     elseif kind == "remove_inset"
-        G.remove_inset!(ep, Int(cmd["id"]))
+        return G.remove_inset(plot, Int(cmd["id"]))
     elseif kind == "set_layout_attr"
-        G.set_layout_expr!(ep, Symbol(cmd["key"]), string(cmd["expr"]))
+        return G.set_layout(plot, key(), value("expr"))
     elseif kind == "resize_layout_split"
         is_vert = Bool(cmd["is_vertical"])
         sizes = _split_sizes(_active_gridlayout(screen.figure), is_vert, Int(cmd["index"]), Float32(cmd["share"]))
-        G.set_layout_expr!(ep, is_vert ? :colsizes : :rowsizes, _sizes_code(sizes))
+        return G.set_layout(plot, is_vert ? :colsizes : :rowsizes, sizes)
     elseif kind == "set_colorbar_attr"
-        G.set_colorbar_expr!(ep, Symbol(cmd["key"]), string(cmd["expr"]))
+        return G.set_colorbar(plot, key(), value("expr"))
+    elseif kind == "move_block" && cmd["kind"] == "legend"
+        dock = Symbol(cmd["dock_position"])
+        plot = G.set_legend(plot, :position, dock)
+        dock === :inside || return plot
+        return G.set_legend(G.set_legend(plot, :halign, Float64(cmd["halign"])), :valign, Float64(cmd["valign"]))
+    elseif kind == "move_block" && cmd["kind"] == "colorbar"
+        return G.set_colorbar(plot, :position, Symbol(cmd["dock_position"]))
     end
-    return nothing
+    return plot
 end
 
 function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
@@ -899,8 +817,8 @@ function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
             return nothing
         end
 
-        ep = _find_grafico_editable(screen)
-        if isnothing(ep)
+        source = _editable_graphic(screen)
+        if isnothing(source)
             _handle_plain_editor_cmd!(screen, kind, cmd)
             screen.defer_flush[] = prev_defer
             flush_updates!(screen; include_axes = true, include_layout = true)
@@ -908,13 +826,18 @@ function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
             return nothing
         end
 
-        prev_compiled = ep.compiled[]
-        _handle_grafico_editor_cmd!(screen, ep, kind, cmd)
-        structure_changed = ep.compiled[] !== prev_compiled
-        need_axes = structure_changed || !(kind in ("set_visual", "move_mark"))
-        need_layout = need_axes && (structure_changed || kind != "set_theme" || get(cmd, "key", nothing) === nothing)
+        ## The figure draws the new plot; a plot that fails to draw gives way to the one before.
+        old = source[]
+        edited = _edited_graphic(screen, _grafico(source), old, kind, cmd)
+        try
+            source[] = edited
+        catch
+            source[] = old
+            rethrow()
+        end
+        # TODO: an edit of one attribute, such as a drag of a mark, flushes every axis and the layout.
         screen.defer_flush[] = prev_defer
-        flush_updates!(screen; include_axes = need_axes, include_layout = need_layout)
+        flush_updates!(screen; include_axes = true, include_layout = true)
         sync_editor_state!(screen)
     catch err
         screen.defer_flush[] = prev_defer
