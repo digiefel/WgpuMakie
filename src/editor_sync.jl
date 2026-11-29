@@ -651,9 +651,10 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
     elseif kind == "timeline_export_html"
         out_path = string(cmd["path"])
         fps = max(1, Int(get(cmd, "framerate", 30)))
-        target = screen.figure
-        if !isnothing(target) && isdefined(@__MODULE__, :export_html)
-            export_html(out_path, target; motion = screen.timeline, framerate = fps)
+        # Grafico writes the page; this screen's figure moves through the attached timeline in it.
+        # TODO: not yet tried from the editor's button.
+        if !isnothing(screen.figure) && !isnothing(screen.timeline)
+            Makie.record(screen.figure, out_path, screen.timeline; framerate = fps)
         end
         return :noop
     elseif kind == "compose_equalize_splits" && !isnothing(screen.figure)
