@@ -1,4 +1,4 @@
-//! WebAssembly WebGPU + WebGL2 fallback entrypoint for WgpuMakie browser and Tauri WebViews.
+//! The WgpuMakie viewer compiled to WebAssembly, which draws with WebGPU into a canvas of a page.
 
 use std::io::Cursor;
 use wgpu_makie_proto::{read_frame, ProtoError, ServerMessage};
@@ -34,7 +34,7 @@ mod wasm_host {
         ONCE.call_once(|| std::panic::set_hook(Box::new(|info| error(&info.to_string()))));
     }
 
-    /// Browser WebGPU / WebGL2 viewer handle exported via `wasm-bindgen`.
+    /// The viewer of one canvas, exported via `wasm-bindgen`.
     #[wasm_bindgen]
     pub struct WebViewer {
         surface: wgpu::Surface<'static>,
@@ -46,11 +46,11 @@ mod wasm_host {
 
     #[wasm_bindgen]
     impl WebViewer {
-        /// Create a `WebViewer` attached to an HTML `<canvas>` using WebGPU or WebGL2 fallback.
+        /// Create a `WebViewer` that draws into an HTML `<canvas>` with WebGPU.
         pub async fn create(canvas: web_sys::HtmlCanvasElement) -> Result<WebViewer, JsValue> {
             report_panics();
             let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-            desc.backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
+            desc.backends = wgpu::Backends::BROWSER_WEBGPU;
             let instance = wgpu::Instance::new(desc);
             let target = wgpu::SurfaceTarget::Canvas(canvas.clone());
             let surface = instance
@@ -65,14 +65,13 @@ mod wasm_host {
                     ..Default::default()
                 })
                 .await
-                .map_err(|e| JsValue::from_str(&format!("no WebGPU/WebGL2 adapter found: {e}")))?;
+                .map_err(|e| JsValue::from_str(&format!("no WebGPU adapter found: {e}")))?;
 
-            let limits = wgpu::Limits::downlevel_webgl2_defaults()
-                .using_resolution(adapter.limits());
             let (device, queue) = adapter
                 .request_device(&wgpu::DeviceDescriptor {
                     label: Some("wgpu_makie_web_device"),
-                    required_limits: limits,
+                    // The limits of the graphics card, so that a plot can use its largest buffers.
+                    required_limits: adapter.limits(),
                     ..Default::default()
                 })
                 .await
