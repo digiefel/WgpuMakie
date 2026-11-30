@@ -17,7 +17,7 @@ use wgpu_makie_proto::{
 use wgpu_makie_render::{HeadlessRenderer, WgpuRenderer};
 use wgpu_makie_scene::{
     element_data_pos, format_tooltip, point_inside_legend, resolve_picked_sample, text_mark_literal,
-    CameraController, DirectManipController, DragTarget, InteractionUpdate, SceneGraph, ToolMode,
+    CameraController, DirectManipController, InteractionUpdate, SceneGraph, ToolMode,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -845,7 +845,11 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 }
                 let is_sync_editor = matches!(&msg, ServerMessage::SyncEditorState { .. });
                 let is_editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
-                if !self.editor.apply_server_message(&msg) {
+                if let ServerMessage::LayoutPreview { seq, boxes } = msg {
+                    if let Some(next) = self.manip.on_layout_preview(seq, boxes) {
+                        self.send(next);
+                    }
+                } else if !self.editor.apply_server_message(&msg) {
                     self.graph.apply(msg);
                 }
                 if is_editor_off {
@@ -1145,7 +1149,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                                 let mo = self.manip.on_pointer_down(
                                     &self.graph,
                                     self.editor.doc.as_ref(),
-                                    ToolMode::Edit,
+                                    ToolMode::Navigate,
                                     self.pointer_unitless,
                                     0,
                                 );
@@ -1201,20 +1205,26 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                         }
                     } else {
                         self.buttons_mask &= !bit;
-                        let click_pos = if btn == 0 {
+                        let mut click_pos = if btn == 0 {
                             self.left_down_pos.take()
                         } else {
                             None
                         };
+                        let clicked = self
+                            .manip
+                            .clicked_block(self.pointer_unitless)
+                            .filter(|_| btn == 0);
+                        // A click on a plot or an inset that a drag could move selects a point.
+                        let clicked_plot = matches!(
+                            clicked,
+                            Some(LayoutBlockKind::Axis | LayoutBlockKind::Axis3 | LayoutBlockKind::Inset)
+                        );
+                        if clicked_plot {
+                            self.manip.cancel_drag();
+                            click_pos = Some(self.pointer_unitless);
+                        }
                         if btn == 0 && self.manip.active_drag.is_some() {
-                            let quick_legend_click = matches!(
-                                self.manip.active_drag,
-                                Some(DragTarget::BlockMove { kind: LayoutBlockKind::Legend, start_px, .. })
-                                if (start_px[0] - self.pointer_unitless[0])
-                                    .hypot(start_px[1] - self.pointer_unitless[1])
-                                    < 4.0
-                            );
-                            if quick_legend_click {
+                            if clicked == Some(LayoutBlockKind::Legend) {
                                 self.manip.cancel_drag();
                                 self.send(ClientMessage::PointerEvent {
                                     x: self.pointer_unitless[0],
@@ -1284,7 +1294,8 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                                 }
                             }
                         } else {
-                            let had_gesture = self.camera_ctrl.gesture_2d.is_some()
+                            let had_gesture = clicked_plot
+                                || self.camera_ctrl.gesture_2d.is_some()
                                 || self.camera_ctrl.gesture_3d.is_some();
                             let upd = self
                                 .camera_ctrl

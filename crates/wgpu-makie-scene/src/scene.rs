@@ -228,6 +228,7 @@ impl SceneGraph {
             | ServerMessage::RequestPick { .. }
             | ServerMessage::SyncEditorState { .. }
             | ServerMessage::LayerClicked { .. }
+            | ServerMessage::LayoutPreview { .. }
             | ServerMessage::CodeExportReply { .. }
             | ServerMessage::InspectorTooltipReply { .. }
             | ServerMessage::SyncTimelineState { .. }

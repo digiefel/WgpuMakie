@@ -18,7 +18,6 @@ pub enum IconKind {
     Style,
     Timeline,
     Code,
-    Swap,
     Grip,
 }
 
@@ -231,16 +230,6 @@ pub fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: IconKind, colo
                 for dy in [-0.7, 0.0, 0.7] {
                     painter.circle_filled(egui::pos2(c.x + s * dx, c.y + s * dy), 1.3, color);
                 }
-            }
-        }
-        IconKind::Swap => {
-            // Horizontal shaft with chevron heads at both ends
-            let l = egui::pos2(c.x - s * 0.8, c.y);
-            let r = egui::pos2(c.x + s * 0.8, c.y);
-            painter.line_segment([l, r], stroke);
-            for (tip, dx) in [(l, 1.0), (r, -1.0)] {
-                painter.line_segment([tip, egui::pos2(tip.x + dx * s * 0.45, c.y - s * 0.45)], thin);
-                painter.line_segment([tip, egui::pos2(tip.x + dx * s * 0.45, c.y + s * 0.45)], thin);
             }
         }
     }

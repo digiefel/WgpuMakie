@@ -407,7 +407,7 @@ end
         @test length(lmeta["blocks"]) == 4
         @test any(s -> s["is_vertical"] == true && s["index"] == UInt32(1), lmeta["splits"])
         leg_block = only(filter(b -> b["kind"] == "legend", lmeta["blocks"]))
-        @test leg_block["dock_position"] == "right"
+        @test isnothing(leg_block["parent_id"])
 
         m_before = copy(Makie.colorbuffer(mscr; update = true))
 
@@ -415,31 +415,41 @@ end
         WgpuMakie._handle_viewer_event!(mscr, Dict(
             "op" => "editor_command",
             "command" => Dict(
-                "cmd" => "resize_layout_split",
-                "is_vertical" => true,
-                "index" => 1,
-                "share" => 0.72f0,
+                "cmd" => "change_layout",
+                "undo_id" => 1,
+                "change" => Dict(
+                    "kind" => "resize_split",
+                    "grid_id" => only(lmeta["splits"])["grid_id"],
+                    "is_vertical" => true,
+                    "index" => 1,
+                    "share" => 0.72f0,
+                ),
             ),
         ))
         m_split = copy(Makie.colorbuffer(mscr; update = true))
         @test m_split != m_before
         @test widths(ax_l.layoutobservables.computedbbox[])[1] > widths(ax_r.layoutobservables.computedbbox[])[1] * 1.5
 
-        # Move legend inside cell
+        # Move the legend inside the right plot
         WgpuMakie._handle_viewer_event!(mscr, Dict(
             "op" => "editor_command",
             "command" => Dict(
-                "cmd" => "move_block",
-                "block_id" => leg_block["block_id"],
-                "kind" => "legend",
-                "dock_position" => "inside",
-                "halign" => 0.2f0,
-                "valign" => 0.85f0,
+                "cmd" => "change_layout",
+                "undo_id" => 2,
+                "change" => Dict(
+                    "kind" => "move_block",
+                    "block_id" => leg_block["block_id"],
+                    "place" => Dict(
+                        "at" => "inside",
+                        "target_id" => UInt64(objectid(ax_r)),
+                        "bbox_px" => Float32[600, 300, 80, 40],
+                    ),
+                ),
             ),
         ))
         lmeta2 = WgpuMakie._extract_layout_meta(mscr, fig_m)
         leg_block2 = only(filter(b -> b["kind"] == "legend", lmeta2["blocks"]))
-        @test leg_block2["dock_position"] == "inside"
+        @test leg_block2["parent_id"] == UInt64(objectid(ax_r))
 
         # Brush selection event translates zero-based Rust vertex indices into 1-based Julia indices
         WgpuMakie._handle_viewer_event!(mscr, Dict(
@@ -549,148 +559,49 @@ end
         close(scr_i)
     end
 
-    @testset "Legend moves between outside docks and inside without phantom cells" begin
-        fig_d = Makie.Figure(size = (640, 480))
+    @testset "A block lands where its preview shows it, and undo moves it back" begin
+        fig_d = Makie.Figure(size = (900, 600))
         ax_d = Makie.Axis(fig_d[1, 1])
         Makie.lines!(ax_d, 1:5, 1:5; label = "a")
-        leg_d = Makie.axislegend(ax_d)
+        ax_e = Makie.Axis(fig_d[1, 2])
+        leg_d = Makie.Legend(fig_d[1, 3], ax_d)
+        cb_d = Makie.Colorbar(fig_d[2, 1:2]; vertical = false, limits = (0, 1))
         scr_d = WgpuMakie.Screen(; visible = false)
         display(scr_d, fig_d.scene; figure = fig_d)
-        bid = UInt64(objectid(leg_d))
+        id(blk) = UInt64(objectid(blk))
+        boxes() = [WgpuMakie._block_bbox_px(blk) for blk in fig_d.content]
+        command(; kw...) = WgpuMakie._handle_viewer_event!(scr_d, Dict(
+            "op" => "editor_command",
+            "command" => Dict{String, Any}(string(k) => v for (k, v) in kw),
+        ))
 
-        for (dock, hx, hy) in (
-            ("top", 0.5, 0.95),
-            ("top", 0.25, 0.95),
-            ("left", 0.05, 0.5),
-            ("left", 0.05, 0.25),
-            ("bottom", 0.5, 0.05),
-            ("right", 0.95, 0.5),
-            ("top", 0.5, 0.95),
-            ("inside", 0.85, 0.85),
-        )
-            WgpuMakie._handle_viewer_event!(scr_d, Dict(
-                "op" => "editor_command",
-                "command" => Dict(
-                    "cmd" => "move_block",
-                    "block_id" => bid,
-                    "kind" => "legend",
-                    "dock_position" => dock,
-                    "halign" => hx,
-                    "valign" => hy,
-                ),
-            ))
-            gl_d = WgpuMakie._active_gridlayout(fig_d)
-            expected_sz = if dock in ("top", "bottom")
-                (2, 1)
-            elseif dock in ("left", "right")
-                (1, 2)
-            else
-                (1, 1)
-            end
-            @test size(gl_d) == expected_sz
-            @test all(c -> c.span.rows.start >= 1 && c.span.cols.start >= 1, gl_d.content)
-            @test widths(ax_d.layoutobservables.computedbbox[])[2] > 250.0
+        start = boxes()
+        places = [
+            (leg_d, Dict("at" => "edge", "side" => "right")),
+            (cb_d, Dict("at" => "edge", "side" => "bottom")),
+            (leg_d, Dict("at" => "inside", "target_id" => id(ax_e), "bbox_px" => Float32[600, 400, 60, 40])),
+            (leg_d, Dict("at" => "beside", "side" => "top", "target_id" => id(ax_d))),
+            (ax_d, Dict("at" => "swap", "target_id" => id(ax_e))),
+            (ax_d, Dict("at" => "beside", "side" => "bottom", "target_id" => id(ax_e))),
+            (cb_d, Dict("at" => "beside_all", "side" => "right")),
+        ]
+        for (undo_id, (blk, place)) in enumerate(places)
+            change = Dict("kind" => "move_block", "block_id" => id(blk), "place" => place)
+            preview = Dict(WgpuMakie._preview_boxes(scr_d, change))
+            command(; cmd = "change_layout", undo_id, change)
+            @test isnothing(scr_d.last_editor_error)
+            @test all(b -> maximum(abs.(preview[id(b)] .- WgpuMakie._block_bbox_px(b))) < 2.0f0, fig_d.content)
+            # Every row and column of the figure holds a block.
+            spans = [c.span for c in fig_d.layout.content]
+            @test all(row -> any(s -> row in s.rows, spans), 1:size(fig_d.layout)[1])
+            @test all(col -> any(s -> col in s.cols, spans), 1:size(fig_d.layout)[2])
         end
-        @test size(WgpuMakie._active_gridlayout(fig_d)) == (1, 1)
-        @test leg_d.orientation[] === :vertical
-        ax_h = widths(ax_d.layoutobservables.computedbbox[])[2]
-        @test ax_h > 300.0
-
-        # Symbolic :rt aligns serialize to (1.0, 1.0) and corner moves reach flush edges
-        leg_d.halign = :right
-        leg_d.valign = :top
-        meta_rt = WgpuMakie._extract_layout_meta(scr_d, fig_d)
-        leg_meta_rt = first(b for b in meta_rt["blocks"] if b["kind"] == "legend")
-        @test leg_meta_rt["halign"] == 1.0f0
-        @test leg_meta_rt["valign"] == 1.0f0
-
-        rt_bbox = leg_d.layoutobservables.computedbbox[]
-        WgpuMakie._handle_viewer_event!(scr_d, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "move_block",
-                "block_id" => bid,
-                "kind" => "legend",
-                "dock_position" => "inside",
-                "halign" => 0.0,
-                "valign" => 0.0,
-            ),
-        ))
-        lb_bbox = leg_d.layoutobservables.computedbbox[]
-        ax_bbox = ax_d.layoutobservables.computedbbox[]
-        @test abs(minimum(lb_bbox)[1] - minimum(ax_bbox)[1]) < 2.0f0
-        @test abs(minimum(lb_bbox)[2] - minimum(ax_bbox)[2]) < 2.0f0
-
-        WgpuMakie._handle_viewer_event!(scr_d, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "move_block",
-                "block_id" => bid,
-                "kind" => "legend",
-                "dock_position" => "inside",
-                "halign" => 1.0,
-                "valign" => 1.0,
-            ),
-        ))
-        rt_after = leg_d.layoutobservables.computedbbox[]
-        @test abs(minimum(rt_after)[1] - minimum(rt_bbox)[1]) < 2.0f0
-        @test abs(minimum(rt_after)[2] - minimum(rt_bbox)[2]) < 2.0f0
+        moved = boxes()
+        foreach(undo_id -> command(; cmd = "restore_layout", undo_id), reverse(eachindex(places)))
+        @test boxes() ≈ start
+        foreach(undo_id -> command(; cmd = "restore_layout", undo_id), eachindex(places))
+        @test boxes() ≈ moved
         close(scr_d)
-    end
-
-    @testset "Declarative speculative drag specs for Legend and Colorbar" begin
-        fig_s = Makie.Figure(size = (900, 600))
-        ax_s = Makie.Axis(fig_s[1, 1])
-        Makie.lines!(ax_s, 0.0:0.5:6.0, sin; label = "sin(x)")
-        Makie.lines!(ax_s, 0.0:0.5:6.0, cos; label = "cos(x)")
-        leg_s = Makie.axislegend(ax_s; position = :rt)
-        scr_s = WgpuMakie.Screen(; visible = false)
-        display(scr_s, fig_s.scene; figure = fig_s)
-
-        ori_before = leg_s.orientation[]
-        ax_bb_before = ax_s.layoutobservables.computedbbox[]
-        meta_s = WgpuMakie._extract_layout_meta(scr_s, fig_s)
-        @test leg_s.orientation[] === ori_before
-        @test ax_s.layoutobservables.computedbbox[] == ax_bb_before
-        @test haskey(meta_s, "drag_specs")
-        @test length(meta_s["drag_specs"]) == 1
-
-        leg_spec = meta_s["drag_specs"][1]
-        @test leg_spec["kind"] == "legend"
-        @test length(leg_spec["candidates"]) == 8
-        @test !isnothing(leg_spec["vary"])
-        top_cand = first(c for c in leg_spec["candidates"] if c["id"] == "top")
-        ax_bid = UInt64(objectid(ax_s))
-        spec_ax_top = first(pair[2] for pair in top_cand["layout_blocks"] if pair[1] == ax_bid)
-
-        WgpuMakie._handle_viewer_event!(scr_s, Dict(
-            "op" => "editor_command",
-            "command" => Dict(
-                "cmd" => "move_block",
-                "block_id" => UInt64(objectid(leg_s)),
-                "kind" => "legend",
-                "dock_position" => "top",
-                "halign" => 0.5,
-                "valign" => 0.5,
-            ),
-        ))
-        real_leg_top = WgpuMakie._block_bbox_px(leg_s)
-        real_ax_top = WgpuMakie._block_bbox_px(ax_s)
-        @test all(i -> abs(top_cand["target_bbox_px"][i] - real_leg_top[i]) < 2.0f0, 1:4)
-        @test all(i -> abs(spec_ax_top[i] - real_ax_top[i]) < 2.0f0, 1:4)
-        close(scr_s)
-
-        fig_cb = Makie.Figure(size = (700, 500))
-        ax_cb = Makie.Axis(fig_cb[1, 1])
-        hm = Makie.heatmap!(ax_cb, rand(8, 8))
-        cb = Makie.Colorbar(fig_cb[1, 2], hm)
-        scr_cb = WgpuMakie.Screen(; visible = false)
-        display(scr_cb, fig_cb.scene; figure = fig_cb)
-        meta_cb = WgpuMakie._extract_layout_meta(scr_cb, fig_cb)
-        cb_spec = first(s for s in meta_cb["drag_specs"] if s["kind"] == "colorbar")
-        @test length(cb_spec["candidates"]) == 4
-        @test isnothing(cb_spec["vary"])
-        close(scr_cb)
     end
 
     @testset "Axis3 reset, child inspectability, and colormap names" begin
@@ -1096,31 +1007,28 @@ end
         reset_fonts = _collect_selected_fonts(fig_m.scene)
         @test !isempty(reset_fonts) && all(f -> occursin("TeX Gyre Heros", f), reset_fonts)
 
-        # move_block legend :inside -> :right clears :halign/:valign and matches Dock Right candidate bbox
-        leg_m = only(filter(b -> b isa Makie.Legend, fig_m.content))
-        leg_bid = UInt64(objectid(leg_m))
-        meta_pre = WgpuMakie._extract_layout_meta(scr_m, fig_m)
-        right_cand = first(c for c in first(s["candidates"] for s in meta_pre["drag_specs"] if s["block_id"] == leg_bid) if c["id"] == "right")
-        WgpuMakie._handle_viewer_event!(scr_m, Dict(
-            "op" => "editor_command",
-            "command" => Dict("cmd" => "move_block", "block_id" => leg_bid, "kind" => "legend", "dock_position" => "inside", "halign" => 1.0, "valign" => 1.0),
-        ))
+        # A legend moved inside and back to the right has no alignment left, and lands at its preview
+        legend_m() = only(filter(b -> b isa Makie.Legend, fig_m.content))
+        function move_legend(undo_id, place)
+            WgpuMakie._extract_layout_meta(scr_m, fig_m)
+            change = Dict("kind" => "move_block", "block_id" => UInt64(objectid(legend_m())), "place" => place)
+            preview = Dict(WgpuMakie._preview_boxes(scr_m, change))[change["block_id"]]
+            WgpuMakie._handle_viewer_event!(scr_m, Dict(
+                "op" => "editor_command",
+                "command" => Dict("cmd" => "change_layout", "undo_id" => undo_id, "change" => change),
+            ))
+            return preview
+        end
+        ax_id = UInt64(objectid(first(filter(b -> b isa Makie.Axis, fig_m.content))))
+        move_legend(1, Dict("at" => "inside", "target_id" => ax_id, "bbox_px" => Float32[300, 300, 60, 40]))
         @test haskey(Grafico.graphic(fig_m)[].legend, :halign)
-        leg_bid2 = UInt64(objectid(only(filter(b -> b isa Makie.Legend, fig_m.content))))
-        WgpuMakie._handle_viewer_event!(scr_m, Dict(
-            "op" => "editor_command",
-            "command" => Dict("cmd" => "move_block", "block_id" => leg_bid2, "kind" => "legend", "dock_position" => "right", "halign" => 0.5, "valign" => 0.5),
-        ))
+        preview_right = move_legend(2, Dict("at" => "beside_all", "side" => "right"))
         @test !haskey(Grafico.graphic(fig_m)[].legend, :halign)
         @test !haskey(Grafico.graphic(fig_m)[].legend, :valign)
-        real_right_bb = WgpuMakie._block_bbox_px(only(filter(b -> b isa Makie.Legend, fig_m.content)))
-        @test all(i -> abs(right_cand["target_bbox_px"][i] - real_right_bb[i]) < 6.0f0, 1:4)
+        @test all(abs.(preview_right .- WgpuMakie._block_bbox_px(legend_m())) .< 6.0f0)
 
-        # Fast resize skips speculative drag specs immediately and keeps valid figure size
         WgpuMakie._apply_resize!(scr_m, 760, 520, 1.0)
         @test size(fig_m.scene) == (760, 520)
-        fast_meta = WgpuMakie._extract_layout_meta(scr_m, fig_m; include_drag_specs = false)
-        @test isempty(fast_meta["drag_specs"])
 
         close(scr_m)
     end

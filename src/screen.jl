@@ -71,12 +71,14 @@ mutable struct Screen <: Makie.MakieScreen
     pending_events::Vector{Dict{String, Any}}
     event_wake::Channel{Nothing}
     event_worker::Union{Nothing, Task}
-    resize_drag_spec_timer::Ref{Union{Nothing, Timer}}
     syncing_from_viewer::Ref{Bool}
     syncing_editor::Ref{Bool}
     selection::Observable{Any}
     brush_selection::Observable{Any}
     id_to_block::Dict{UInt64, Any}
+    # What undo and redo exchange with the current layout, by the undo id of each change of the
+    # layout: an `Arrangement`, or the plot of a figure made by `@plot`.
+    saved_layouts::Dict{UInt64, Any}
     editor_include_imports::Bool
     editor_include_figure::Bool
     last_editor_error::Union{Nothing, String}
@@ -125,11 +127,11 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Dict{String, Any}[],
         Channel{Nothing}(1),
         nothing,
-        Ref{Union{Nothing, Timer}}(nothing),
         Ref(false),
         Ref(false),
         Observable{Any}(nothing),
         Observable{Any}(nothing),
+        Dict{UInt64, Any}(),
         Dict{UInt64, Any}(),
         false,
         false,
@@ -342,14 +344,6 @@ function Base.delete!(screen::Screen, scene::Scene)
 end
 
 function _clear_observers!(screen::Screen)
-    t = screen.resize_drag_spec_timer[]
-    screen.resize_drag_spec_timer[] = nothing
-    if !isnothing(t)
-        try
-            close(t)
-        catch
-        end
-    end
     for (_, list) in screen.scene_observers
         for o in list
             try
@@ -389,6 +383,7 @@ function _clear_observers!(screen::Screen)
     empty!(screen.plot_zorder)
     empty!(screen.id_to_axis)
     empty!(screen.id_to_block)
+    empty!(screen.saved_layouts)
     empty!(screen.dirty_scenes)
     empty!(screen.dirty_axes)
     empty!(screen.dirty_plots)

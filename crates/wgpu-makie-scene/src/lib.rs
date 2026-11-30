@@ -1,8 +1,8 @@
 pub mod camera;
 pub mod decimate;
-pub mod dragology;
 pub mod inspector;
 pub mod manipulate;
+pub mod place;
 pub mod scene;
 pub mod ticks;
 
@@ -11,14 +11,13 @@ pub use camera::{
     InteractionUpdate,
 };
 pub use decimate::{LineLod, LineView, ScatterLod};
-pub use dragology::{evaluate_drag_spec, evaluate_split, DragPreview, SplitPreview};
 pub use inspector::{element_data_pos, format_tooltip, project_plot_point_px, resolve_picked_sample};
 pub use manipulate::{
-    classify_block_dock_zone, classify_dock_zone, compute_brush, data_to_pixel, fmt_f64,
-    pixel_to_data, pixel_to_relative, relative_to_pixel, replace_text_mark_literal,
-    text_mark_literal, BrushSummary, DirectManipController, DragTarget, ManipOutcome,
+    compute_brush, data_to_pixel, fmt_f64, grip_px, pixel_to_data, pixel_to_relative, relative_to_pixel, replace_text_mark_literal,
+    text_mark_literal, BrushSummary, DirectManipController, DragTarget, LayoutDrag, ManipOutcome,
     MarkHandleVisual, ToolMode,
 };
+pub use place::is_plot;
 pub use scene::{
     effective_light_dir, resolve_scene_lights, space_matrices, PlotEntry, ResolvedLights,
     SceneGraph, SceneNode, SpaceMatrices,

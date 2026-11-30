@@ -26,6 +26,7 @@ include("protocol.jl")
 include("transport.jl")
 include("primitives.jl")
 include("scene_sync.jl")
+include("layout.jl")
 include("events.jl")
 include("screen.jl")
 include("offline.jl")
@@ -110,7 +111,6 @@ export Screen, ScreenConfig
         resize_msgs = _collect_flush_msgs!(
             scr;
             include_layout = true,
-            include_drag_specs = false,
             update_layout = false,
             reconcile_tree = false,
         )

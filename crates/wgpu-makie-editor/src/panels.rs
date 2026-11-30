@@ -12,13 +12,15 @@ use crate::widgets::{
     MUTED_LABEL,
 };
 use wgpu_makie_proto::{
-    ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorMarkSpec,
+    BlockPlace, ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorMarkSpec, LayoutChange,
+    Side,
 };
 use wgpu_makie_scene::inspector::format_tooltip;
 use wgpu_makie_scene::manipulate::{
-    data_to_pixel, default_inset_bbox, fmt_f64, replace_text_mark_literal, DirectManipController,
-    ToolMode,
+    data_to_pixel, default_inset_bbox, fmt_f64, grip_px, replace_text_mark_literal,
+    DirectManipController, ToolMode,
 };
+use wgpu_makie_scene::place::is_plot;
 use wgpu_makie_scene::scene::SceneGraph;
 
 const PLOTTYPES: &[&str] = &[
@@ -2981,70 +2983,6 @@ fn draw_annotations_tab(
             }
         });
     }
-
-    if let Some(layout) = &graph.layout {
-        let panel_count = layout
-            .blocks
-            .iter()
-            .filter(|b| {
-                matches!(
-                    b.kind,
-                    wgpu_makie_proto::LayoutBlockKind::Axis
-                        | wgpu_makie_proto::LayoutBlockKind::Axis3
-                )
-            })
-            .count() as u32;
-        if panel_count >= 2 {
-            ui.add_space(6.0);
-            ui.separator();
-            ui.heading(format!("Panel Composition ({panel_count})"));
-            if ui.button("Equalize Splits").clicked() {
-                model.push_command(actions, EditorCommand::ComposeEqualizeSplits, None);
-            }
-            ui.horizontal(|ui| {
-                ui.label("Swap");
-                egui::ComboBox::from_id_salt("compose_swap_a")
-                    .selected_text(format!("Panel {}", model.swap_panel_a + 1))
-                    .width(76.0)
-                    .show_ui(ui, |ui| {
-                        for idx in 0..panel_count {
-                            ui.selectable_value(
-                                &mut model.swap_panel_a,
-                                idx,
-                                format!("Panel {}", idx + 1),
-                            );
-                        }
-                    });
-                let (swap_rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                draw_icon(ui.painter(), swap_rect, IconKind::Swap, MUTED_LABEL);
-                egui::ComboBox::from_id_salt("compose_swap_b")
-                    .selected_text(format!("Panel {}", model.swap_panel_b + 1))
-                    .width(76.0)
-                    .show_ui(ui, |ui| {
-                        for idx in 0..panel_count {
-                            ui.selectable_value(
-                                &mut model.swap_panel_b,
-                                idx,
-                                format!("Panel {}", idx + 1),
-                            );
-                        }
-                    });
-            });
-            if model.swap_panel_a != model.swap_panel_b && ui.button("Swap Panels").clicked() {
-                model.push_command(
-                    actions,
-                    EditorCommand::ComposeSwapPanels {
-                        a_index: model.swap_panel_a,
-                        b_index: model.swap_panel_b,
-                    },
-                    Some(EditorCommand::ComposeSwapPanels {
-                        a_index: model.swap_panel_b,
-                        b_index: model.swap_panel_a,
-                    }),
-                );
-            }
-        }
-    }
 }
 
 fn draw_timeline_controls_row(
@@ -3263,28 +3201,27 @@ pub fn draw_canvas_overlays(
                 let mid = egui::pos2(0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y));
                 painter.circle_filled(mid, 4.0, egui::Color32::from_rgb(70, 130, 220));
             }
-            for blk in &layout.blocks {
-                if matches!(
-                    blk.kind,
-                    wgpu_makie_proto::LayoutBlockKind::Legend
-                        | wgpu_makie_proto::LayoutBlockKind::Colorbar
-                        | wgpu_makie_proto::LayoutBlockKind::Inset
-                ) {
-                    let rect = to_egui_rect(blk.bbox_px);
-                    painter.rect_stroke(
-                        rect,
-                        2.0,
-                        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(120, 170, 230, 180)),
-                        egui::StrokeKind::Inside,
-                    );
-                    if blk.kind == wgpu_makie_proto::LayoutBlockKind::Inset {
-                        for corner in [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()] {
-                            painter.rect_filled(
-                                egui::Rect::from_center_size(corner, egui::vec2(7.0, 7.0)),
-                                1.0,
-                                egui::Color32::from_rgb(245, 160, 40),
-                            );
-                        }
+            for blk in layout.blocks.iter().filter(|b| b.movable) {
+                if is_plot(blk) {
+                    let grip = egui::Rect::from_center_size(to_egui_pt(grip_px(layout, blk)), egui::Vec2::splat(16.0));
+                    painter.rect_filled(grip, 3.0, egui::Color32::from_rgba_unmultiplied(70, 130, 220, 40));
+                    draw_icon(&painter, grip, IconKind::Grip, egui::Color32::from_rgb(70, 130, 220));
+                    continue;
+                }
+                let rect = to_egui_rect(blk.bbox_px);
+                painter.rect_stroke(
+                    rect,
+                    2.0,
+                    egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(120, 170, 230, 180)),
+                    egui::StrokeKind::Inside,
+                );
+                if blk.kind == wgpu_makie_proto::LayoutBlockKind::Inset {
+                    for corner in [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom()] {
+                        painter.rect_filled(
+                            egui::Rect::from_center_size(corner, egui::vec2(7.0, 7.0)),
+                            1.0,
+                            egui::Color32::from_rgb(245, 160, 40),
+                        );
                     }
                 }
             }
@@ -3310,160 +3247,66 @@ pub fn draw_canvas_overlays(
         painter.circle_stroke(pt, 9.0, egui::Stroke::new(2.0, col));
         painter.circle_filled(pt, 3.0, col);
     }
-    if let Some((is_v, pos, smin, smax)) = manip.preview_split_px {
-        let (p0, p1) = if is_v {
-            (to_egui_pt([pos, smin]), to_egui_pt([pos, smax]))
-        } else {
-            (to_egui_pt([smin, pos]), to_egui_pt([smax, pos]))
+    if let Some(drag) = &manip.layout_drag {
+        let blue = |alpha| egui::Color32::from_rgba_unmultiplied(70, 140, 225, alpha);
+        let outline = |rect: egui::Rect, fill, stroke: egui::Stroke| {
+            painter.rect_filled(rect, 2.0, fill);
+            painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
         };
-        painter.line_segment([p0, p1], egui::Stroke::new(2.5, egui::Color32::from_rgb(255, 140, 40)));
-        // Where each panel will land, interpolated from the layouts solved ahead of the drag.
-        for (_, sb) in &manip.preview_split_blocks {
-            let sr = to_egui_rect(*sb);
-            painter.rect_filled(sr, 2.0, egui::Color32::from_rgba_unmultiplied(70, 140, 225, 22));
-            painter.rect_stroke(
-                sr,
-                2.0,
-                egui::Stroke::new(1.5, egui::Color32::from_rgba_unmultiplied(70, 140, 225, 145)),
-                egui::StrokeKind::Inside,
-            );
-        }
-    }
-    if let Some(dp) = &manip.preview_drag {
-        if let Some(layout) = &graph.layout {
-            for (bid, sb) in &dp.layout_blocks {
-                let changed = layout
-                    .blocks
-                    .iter()
-                    .find(|b| b.block_id == *bid)
-                    .is_some_and(|cur| {
-                        (0..4).any(|i| (cur.bbox_px[i] - sb[i]).abs() > 2.0)
-                    });
-                if changed {
-                    let sr = to_egui_rect(*sb);
-                    painter.rect_filled(
-                        sr,
-                        2.0,
-                        egui::Color32::from_rgba_unmultiplied(70, 140, 225, 22),
-                    );
-                    painter.rect_stroke(
-                        sr,
-                        2.0,
-                        egui::Stroke::new(
-                            1.5,
-                            egui::Color32::from_rgba_unmultiplied(70, 140, 225, 145),
-                        ),
-                        egui::StrokeKind::Inside,
-                    );
-                }
+        let moved = match &drag.change {
+            Some(LayoutChange::MoveBlock { block_id, place }) => Some((*block_id, place)),
+            _ => None,
+        };
+        // Where the other blocks land.
+        for (id, bbox) in drag.boxes.iter().filter(|_| drag.change.is_some()) {
+            let shown = graph.layout.as_ref().and_then(|l| l.blocks.iter().find(|b| b.block_id == *id));
+            let changes = shown.is_some_and(|b| (0..4).any(|i| (b.bbox_px[i] - bbox[i]).abs() > 2.0));
+            if changes && moved.is_none_or(|(block_id, _)| block_id != *id) {
+                outline(to_egui_rect(*bbox), blue(22), egui::Stroke::new(1.5, blue(145)));
             }
         }
-
-        let target_r = to_egui_rect(dp.target_bbox_px);
-        let stroke_col = if dp.is_inside {
-            egui::Color32::from_rgb(55, 165, 95)
-        } else {
-            egui::Color32::from_rgb(255, 140, 40)
-        };
-        let fill_col = if dp.is_inside {
-            egui::Color32::from_rgba_unmultiplied(55, 165, 95, 32)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(255, 140, 40, 32)
-        };
-        painter.rect_filled(target_r, 2.0, fill_col);
-        painter.rect_stroke(
-            target_r,
-            2.0,
-            egui::Stroke::new(2.0, stroke_col),
-            egui::StrokeKind::Inside,
-        );
-
-        let float_r = to_egui_rect(dp.floating_bbox_px);
-        if (float_r.center() - target_r.center()).length() > 4.0 {
-            painter.rect_filled(
-                float_r,
-                2.0,
-                egui::Color32::from_rgba_unmultiplied(40, 45, 55, 24),
-            );
-            painter.rect_stroke(
-                float_r,
-                2.0,
-                egui::Stroke::new(
-                    1.2,
-                    egui::Color32::from_rgba_unmultiplied(80, 90, 105, 160),
-                ),
-                egui::StrokeKind::Inside,
-            );
+        if let Some((is_vertical, pos, span_min, span_max)) = drag.split_px {
+            let ends = [span_min, span_max].map(|along| to_egui_pt(if is_vertical { [pos, along] } else { [along, pos] }));
+            painter.line_segment(ends, egui::Stroke::new(2.5, egui::Color32::from_rgb(255, 140, 40)));
         }
-
-        let galley = painter.layout_no_wrap(
-            dp.label.clone(),
-            egui::FontId::proportional(11.0),
-            egui::Color32::WHITE,
-        );
-        let pad = egui::vec2(6.0, 2.0);
-        let pill_size = galley.size() + pad * 2.0;
-        let raw_y = if target_r.min.y - pill_size.y - 4.0 >= plot_rect_pts.min.y {
-            target_r.min.y - pill_size.y - 4.0
-        } else {
-            target_r.max.y + 4.0
-        };
-        let pill_min = egui::pos2(
-            (target_r.center().x - 0.5 * pill_size.x).clamp(
-                plot_rect_pts.min.x + 2.0,
-                (plot_rect_pts.max.x - pill_size.x - 2.0).max(plot_rect_pts.min.x + 2.0),
-            ),
-            raw_y.clamp(
-                plot_rect_pts.min.y + 2.0,
-                (plot_rect_pts.max.y - pill_size.y - 2.0).max(plot_rect_pts.min.y + 2.0),
-            ),
-        );
-        let pill_rect = egui::Rect::from_min_size(pill_min, pill_size);
-        painter.rect_filled(pill_rect, 3.0, stroke_col);
-        painter.galley(pill_min + pad, galley, egui::Color32::WHITE);
-    } else if let Some(br) = manip.preview_block_px {
-        let r = to_egui_rect(br);
-        let is_inside = manip.preview_dock_zone.as_deref() == Some("inside");
-        let stroke_col = if is_inside {
-            egui::Color32::from_rgb(55, 165, 95)
-        } else {
-            egui::Color32::from_rgb(255, 140, 40)
-        };
-        painter.rect_stroke(r, 2.0, egui::Stroke::new(2.0, stroke_col), egui::StrokeKind::Inside);
-        if let Some(zone) = &manip.preview_dock_zone {
-            let label = match zone.as_str() {
-                "inside" => "Inside",
-                "left" => "Dock Left",
-                "right" => "Dock Right",
-                "top" => "Dock Top",
-                "bottom" => "Dock Bottom",
-                other => other,
-            };
-            let galley = painter.layout_no_wrap(
-                label.to_string(),
-                egui::FontId::proportional(11.0),
-                egui::Color32::WHITE,
-            );
-            let pad = egui::vec2(6.0, 2.0);
-            let pill_size = galley.size() + pad * 2.0;
-            let raw_y = if r.min.y - pill_size.y - 4.0 >= plot_rect_pts.min.y {
-                r.min.y - pill_size.y - 4.0
-            } else {
-                r.max.y + 4.0
-            };
-            let pill_min = egui::pos2(
-                (r.center().x - 0.5 * pill_size.x).clamp(
-                    plot_rect_pts.min.x + 2.0,
-                    (plot_rect_pts.max.x - pill_size.x - 2.0).max(plot_rect_pts.min.x + 2.0),
-                ),
-                raw_y.clamp(
-                    plot_rect_pts.min.y + 2.0,
-                    (plot_rect_pts.max.y - pill_size.y - 2.0).max(plot_rect_pts.min.y + 2.0),
-                ),
-            );
-            let pill_rect = egui::Rect::from_min_size(pill_min, pill_size);
-            painter.rect_filled(pill_rect, 3.0, stroke_col);
-            painter.galley(pill_min + pad, galley, egui::Color32::WHITE);
+        if let Some(floating) = drag.floating_px {
+            let gray = |alpha| egui::Color32::from_rgba_unmultiplied(80, 90, 105, alpha);
+            outline(to_egui_rect(floating), gray(24), egui::Stroke::new(1.2, gray(160)));
+        }
+        // Where the dragged block lands, with the name of its place.
+        if let Some((block_id, place)) = moved {
+            if let Some((_, bbox)) = drag.boxes.iter().find(|(id, _)| *id == block_id) {
+                let target = to_egui_rect(*bbox);
+                let (label, [r, g, b]) = match place {
+                    BlockPlace::Inside { .. } => ("Inside", [55, 165, 95]),
+                    BlockPlace::Swap { .. } => ("Swap", [70, 140, 225]),
+                    BlockPlace::Beside { side: Side::Left, .. } => ("Left", [255, 140, 40]),
+                    BlockPlace::Beside { side: Side::Right, .. } => ("Right", [255, 140, 40]),
+                    BlockPlace::Beside { side: Side::Top, .. } => ("Above", [255, 140, 40]),
+                    BlockPlace::Beside { side: Side::Bottom, .. } => ("Below", [255, 140, 40]),
+                    BlockPlace::BesideAll { .. } => ("All plots", [255, 140, 40]),
+                    BlockPlace::Edge { .. } => ("Figure edge", [255, 140, 40]),
+                };
+                let color = egui::Color32::from_rgb(r, g, b);
+                let fill = egui::Color32::from_rgba_unmultiplied(r, g, b, 32);
+                outline(target, fill, egui::Stroke::new(2.0, color));
+                let galley = painter.layout_no_wrap(
+                    label.to_string(),
+                    egui::FontId::proportional(11.0),
+                    egui::Color32::WHITE,
+                );
+                let pad = egui::vec2(6.0, 2.0);
+                let size = galley.size() + pad * 2.0;
+                let above = target.min.y - size.y - 4.0;
+                let y = if above >= plot_rect_pts.min.y { above } else { target.max.y + 4.0 };
+                let inside = plot_rect_pts.shrink(2.0);
+                let min = egui::pos2(
+                    (target.center().x - 0.5 * size.x).min(inside.max.x - size.x).max(inside.min.x),
+                    y.min(inside.max.y - size.y).max(inside.min.y),
+                );
+                painter.rect_filled(egui::Rect::from_min_size(min, size), 3.0, color);
+                painter.galley(min + pad, galley, egui::Color32::WHITE);
+            }
         }
     }
     if let Some((p0, p1)) = manip.preview_line_px {

@@ -1,6 +1,7 @@
-# Multi-panel figure with a zoom inset, dockable legend, colorbar, and brush selection callback.
-# Select Edit in the toolbar to drag subplot dividers, the legend, the colorbar, or inset corners;
-# select Brush to drag a selection rectangle over points.
+# Two plots with a zoom inset, a legend and a colorbar, and a callback for the selected points.
+# Open the editor to drag any of them, or the divider between the plots. Drag a plot by the handle above
+# its top left corner, or by any point with the Edit tool. With the Brush tool, drag a rectangle over
+# points to select them.
 
 using WgpuMakie
 

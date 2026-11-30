@@ -105,8 +105,6 @@ pub struct EditorModel {
     pub timeline: Option<TimelineState>,
     pub html_export_path: String,
     pub html_export_fps: u32,
-    pub swap_panel_a: u32,
-    pub swap_panel_b: u32,
     pub playback_accum_secs: f64,
     pub undo_stack: Vec<(ClientMessage, ClientMessage)>,
     pub redo_stack: Vec<(ClientMessage, ClientMessage)>,
@@ -128,8 +126,6 @@ impl EditorModel {
             new_ann_text: "Note".into(),
             html_export_path: "figure.html".into(),
             html_export_fps: 30,
-            swap_panel_a: 0,
-            swap_panel_b: 1,
             ..Default::default()
         }
     }
@@ -535,7 +531,6 @@ fn undo_coalesce_key(msg: &ClientMessage) -> Option<String> {
             Some(format!("theme:{}", key.as_deref().unwrap_or("")))
         }
         EditorCommand::MoveMark { id, handle, .. } => Some(format!("move_mark:{id}:{handle}")),
-        EditorCommand::MoveInset { id, .. } => Some(format!("move_ins:{id}")),
         _ => None,
     }
 }

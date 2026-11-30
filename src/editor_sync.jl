@@ -411,129 +411,6 @@ function _attach_editor_observers!(screen::Screen)
     return nothing
 end
 
-function _normalize_grid_spans!(gl::Makie.GridLayout)
-    isempty(gl.content) && return nothing
-    min_r = minimum(c.span.rows.start for c in gl.content)
-    min_c = minimum(c.span.cols.start for c in gl.content)
-    (min_r == 1 && min_c == 1) && return nothing
-    items = [
-        (c.content, c.span.rows .- (min_r - 1), c.span.cols .- (min_c - 1))
-        for c in copy(gl.content)
-    ]
-    for c in copy(gl.content)
-        Makie.GridLayoutBase.remove_from_gridlayout!(c)
-    end
-    Makie.GridLayoutBase.trim!(gl)
-    for (obj, rs, cs) in items
-        gl[rs, cs] = obj
-    end
-    return nothing
-end
-
-function _shift_grid_contents!(gl::Makie.GridLayout, dr::Int, dc::Int)
-    isempty(gl.content) && return nothing
-    items = [
-        (c.content, c.span.rows .+ dr, c.span.cols .+ dc)
-        for c in copy(gl.content)
-    ]
-    for c in copy(gl.content)
-        Makie.GridLayoutBase.remove_from_gridlayout!(c)
-    end
-    Makie.GridLayoutBase.trim!(gl)
-    for (obj, rs, cs) in items
-        gl[rs, cs] = obj
-    end
-    return nothing
-end
-
-function _move_plain_block!(screen::Screen, fig::Makie.Figure, bid::UInt64, kind_str::String, dock::String, halign::Float32, valign::Float32)
-    blk = get(screen.id_to_block, bid, nothing)
-    isnothing(blk) && return nothing
-    gl = _active_gridlayout(fig)
-    gc = blk.layoutobservables.gridcontent[]
-    isnothing(gc) || Makie.GridLayoutBase.remove_from_gridlayout!(gc)
-    Makie.GridLayoutBase.trim!(gl)
-    _normalize_grid_spans!(gl)
-
-    primary_ax = nothing
-    for x in fig.content
-        if (x isa Makie.Axis || x isa Makie.Axis3) && x !== blk
-            tw = hasproperty(x, :tellwidth) ? x.tellwidth[] : true
-            th = hasproperty(x, :tellheight) ? x.tellheight[] : true
-            if tw || th
-                primary_ax = x
-                break
-            end
-            isnothing(primary_ax) && (primary_ax = x)
-        end
-    end
-    ax_gc = isnothing(primary_ax) ? nothing : primary_ax.layoutobservables.gridcontent[]
-    ax_rows = isnothing(ax_gc) ? (1:1) : ax_gc.span.rows
-    ax_cols = isnothing(ax_gc) ? (1:1) : ax_gc.span.cols
-    if isempty(gl.content)
-        r_lo, r_hi, c_lo, c_hi = 1, 1, 1, 1
-    else
-        r_lo = minimum(c.span.rows.start for c in gl.content)
-        r_hi = maximum(c.span.rows.stop for c in gl.content)
-        c_lo = minimum(c.span.cols.start for c in gl.content)
-        c_hi = maximum(c.span.cols.stop for c in gl.content)
-    end
-
-    if dock == "inside"
-        hasproperty(blk, :orientation) && (blk.orientation = :vertical)
-        blk isa Makie.Colorbar && (blk.vertical = true)
-        hasproperty(blk, :tellwidth) && (blk.tellwidth = false)
-        hasproperty(blk, :tellheight) && (blk.tellheight = false)
-        hasproperty(blk, :halign) && (blk.halign = clamp(halign, 0.0f0, 1.0f0))
-        hasproperty(blk, :valign) && (blk.valign = clamp(valign, 0.0f0, 1.0f0))
-        gl[ax_rows, ax_cols] = blk
-    elseif dock == "left"
-        _shift_grid_contents!(gl, 0, 1)
-        hasproperty(blk, :orientation) && (blk.orientation = :vertical)
-        blk isa Makie.Colorbar && (blk.vertical = true)
-        hasproperty(blk, :tellwidth) && (blk.tellwidth = true)
-        hasproperty(blk, :tellheight) && (blk.tellheight = false)
-        hasproperty(blk, :halign) && (blk.halign = :center)
-        hasproperty(blk, :valign) && (blk.valign = :center)
-        gl[r_lo:r_hi, 1] = blk
-    elseif dock == "right"
-        hasproperty(blk, :orientation) && (blk.orientation = :vertical)
-        blk isa Makie.Colorbar && (blk.vertical = true)
-        hasproperty(blk, :tellwidth) && (blk.tellwidth = true)
-        hasproperty(blk, :tellheight) && (blk.tellheight = false)
-        hasproperty(blk, :halign) && (blk.halign = :center)
-        hasproperty(blk, :valign) && (blk.valign = :center)
-        gl[r_lo:r_hi, c_hi + 1] = blk
-    elseif dock == "top"
-        _shift_grid_contents!(gl, 1, 0)
-        hasproperty(blk, :tellwidth) && (blk.tellwidth = false)
-        hasproperty(blk, :tellheight) && (blk.tellheight = true)
-        hasproperty(blk, :orientation) && (blk.orientation = :horizontal)
-        blk isa Makie.Colorbar && (blk.vertical = false)
-        hasproperty(blk, :halign) && (blk.halign = :center)
-        hasproperty(blk, :valign) && (blk.valign = :center)
-        gl[1, c_lo:c_hi] = blk
-    elseif dock == "bottom"
-        hasproperty(blk, :tellwidth) && (blk.tellwidth = false)
-        hasproperty(blk, :tellheight) && (blk.tellheight = true)
-        hasproperty(blk, :orientation) && (blk.orientation = :horizontal)
-        blk isa Makie.Colorbar && (blk.vertical = false)
-        hasproperty(blk, :halign) && (blk.halign = :center)
-        hasproperty(blk, :valign) && (blk.valign = :center)
-        gl[r_hi + 1, c_lo:c_hi] = blk
-    end
-    Makie.GridLayoutBase.trim!(gl)
-    Makie.GridLayoutBase.update!(fig.layout)
-    return nothing
-end
-
-function _resize_layout_split!(fig::Makie.Figure, is_vert::Bool, idx::Int, share::Float32)
-    gl = _active_gridlayout(fig)
-    n = size(gl)[is_vert ? 2 : 1]
-    1 <= idx < n && _set_split_share!(gl, is_vert, idx, share)
-    return nothing
-end
-
 _to_string_dict(d::Dict{String, Any}) = d
 _to_string_dict(d::AbstractDict) = Dict{String, Any}(string(k) => v for (k, v) in pairs(d))
 
@@ -563,6 +440,15 @@ function _handle_readonly_editor_cmd!(screen::Screen, kind::String, cmd::Dict{St
                 "plot_id" => pid,
                 "element_index" => idx0,
                 "text" => text,
+            ))
+        end
+        return true
+    elseif kind == "preview_layout"
+        if !isnothing(screen.viewer) && screen.open
+            send_msg!(screen.viewer, Dict{String, Any}(
+                "op" => "layout_preview",
+                "seq" => cmd["seq"],
+                "boxes" => _preview_boxes(screen, cmd["change"]),
             ))
         end
         return true
@@ -630,20 +516,22 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
         sc = Makie.parent_scene(plt)
         !isnothing(sc) && @lock screen.sync_lock push!(screen.dirty_plots, (sc, plt))
         return :flush_plots
-    elseif kind == "resize_layout_split"
-        # A plot made by `@plot` keeps the sizes in its `layout` line, which the Grafico commands write.
-        isnothing(_editable_graphic(screen)) || return :unhandled
-        fig = screen.figure
-        if !isnothing(fig)
-            _resize_layout_split!(fig, Bool(cmd["is_vertical"]), Int(cmd["index"]), Float32(cmd["share"]))
-        end
+    elseif kind == "change_layout" && isnothing(_editable_graphic(screen))
+        # TODO: a figure that combines several plots made by `@plot` has no code for its layout, so its
+        # next update can undo this change.
+        screen.saved_layouts[UInt64(cmd["undo_id"])] = arrangement(screen.figure.layout)
+        root = arrangement(screen.figure.layout)
+        change_layout!(root, screen, cmd["change"])
+        apply_layout!(root)
         return :flush_layout
-    elseif kind == "move_block"
-        # A legend or a colorbar of a plot made by `@plot` moves by its `legend` or `colorbar` line.
-        bkind = string(cmd["kind"])
-        _editable_graphic(screen) === nothing || !(bkind in ("legend", "colorbar")) || return :unhandled
-        isnothing(screen.figure) || _move_plain_block!(screen, screen.figure, UInt64(cmd["block_id"]), bkind,
-            string(cmd["dock_position"]), Float32(cmd["halign"]), Float32(cmd["valign"]))
+    elseif kind == "restore_layout" && isnothing(_editable_graphic(screen))
+        # Undo and redo: exchange the layout of the figure and the saved one.
+        saved = screen.saved_layouts[UInt64(cmd["undo_id"])]
+        before = arrangement(screen.figure.layout)
+        blocks(a) = Set(objectid(c.content) for g in _grids(a) for c in g.cells if !(c.content isa Arrangement))
+        blocks(saved) == blocks(before) || error("The figure has gained or lost blocks since this change of its layout.")
+        screen.saved_layouts[UInt64(cmd["undo_id"])] = before
+        apply_layout!(saved)
         return :flush_layout
     elseif kind == "timeline_seek"
         tl = screen.timeline
@@ -671,39 +559,6 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
             Makie.record(screen.figure, out_path, screen.timeline; framerate = fps)
         end
         return :noop
-    elseif kind == "compose_equalize_splits" && !isnothing(screen.figure)
-        gl = _active_gridlayout(screen.figure)
-        nrows, ncols = size(gl)
-        for c in 1:ncols
-            Makie.colsize!(gl, c, Makie.Auto())
-        end
-        for r in 1:nrows
-            Makie.rowsize!(gl, r, Makie.Auto())
-        end
-        Makie.GridLayoutBase.update!(screen.figure.layout)
-        return :flush_layout
-    elseif kind == "compose_swap_panels" && !isnothing(screen.figure)
-        fig = screen.figure
-        panels = [blk for blk in fig.content if blk isa Makie.Axis || blk isa Makie.Axis3]
-        ia = Int(cmd["a_index"]) + 1
-        ib = Int(cmd["b_index"]) + 1
-        if 1 <= ia <= length(panels) && 1 <= ib <= length(panels) && ia != ib
-            ba, bb = panels[ia], panels[ib]
-            ga = ba.layoutobservables.gridcontent[]
-            gb = bb.layoutobservables.gridcontent[]
-            if !isnothing(ga) && !isnothing(gb) && ga.parent === gb.parent
-                gl_parent = ga.parent
-                ra, ca = ga.span.rows, ga.span.cols
-                rb, cb = gb.span.rows, gb.span.cols
-                Makie.GridLayoutBase.remove_from_gridlayout!(ga)
-                Makie.GridLayoutBase.remove_from_gridlayout!(gb)
-                gl_parent[rb, cb] = ba
-                gl_parent[ra, ca] = bb
-                Makie.GridLayoutBase.trim!(gl_parent)
-                Makie.GridLayoutBase.update!(fig.layout)
-            end
-        end
-        return :flush_layout
     end
     return :unhandled
 end
@@ -717,6 +572,34 @@ function _handle_plain_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Strin
         lk === :rowgaps && Makie.rowgap!(gl, Float32(val))
     end
     return nothing
+end
+
+# The plot after a change of its layout, read from the arrangement that its preview shows.
+function _change_grafico_layout(screen::Screen, G::Module, plot, change)
+    root = arrangement(screen.figure.layout)
+    change_layout!(root, screen, change)
+    if change["kind"] == "resize_split"
+        dim = Bool(change["is_vertical"]) ? COLS : ROWS
+        sizes = _find_grid(root, _active_gridlayout(screen.figure)).sizes[dim]
+        return G.set_layout(plot, dim == COLS ? :colsizes : :rowsizes, sizes)
+    end
+    blk = screen.id_to_block[UInt64(change["block_id"])]
+    _, cell = _find(root, blk)
+    s = cell.settings
+    if blk isa Makie.AbstractAxis
+        ## The figure has an axis for each visible inset, in the order of the plot.
+        shown = [b for b in screen.figure.content if b isa Makie.AbstractAxis && !isnothing(_find(root, b)[2].parent)]
+        index = findall(ins -> ins.visible, plot.insets)[findfirst(==(blk), shown)]
+        side(size, align) = (start = align * (1 - size); (start, start + size))
+        bbox = round.((side(s[:width].x, s[:halign])..., side(s[:height].x, s[:valign])...); digits = 4)
+        return G.set_inset(plot, index, :bbox, bbox)
+    elseif blk isa Makie.Colorbar
+        return G.set_colorbar(plot, :position, _grafico_side(root, blk))
+    end
+    position = _grafico_side(root, blk)
+    plot = G.set_legend(plot, :position, position)
+    position === :inside || return plot
+    return G.set_legend(G.set_legend(plot, :halign, s[:halign]), :valign, s[:valign])
 end
 
 # The plot after the editor command `cmd`, such as `{"cmd": "set_visual", "layer_id": 2, "key":
@@ -790,25 +673,19 @@ function _edited_graphic(screen::Screen, G::Module, plot, kind::String, cmd::Dic
         return G.add_inset(plot, G.inset(; (k => v for (k, v) in pairs(settings) if v !== nothing)...))
     elseif kind == "set_inset_attr"
         return G.set_inset(plot, Int(cmd["id"]), key(), value("expr"))
-    elseif kind == "move_inset"
-        return G.set_inset(plot, Int(cmd["id"]), :bbox, floats(cmd["bbox"]))
     elseif kind == "remove_inset"
         return G.remove_inset(plot, Int(cmd["id"]))
     elseif kind == "set_layout_attr"
         return G.set_layout(plot, key(), value("expr"))
-    elseif kind == "resize_layout_split"
-        is_vert = Bool(cmd["is_vertical"])
-        sizes = _split_sizes(_active_gridlayout(screen.figure), is_vert, Int(cmd["index"]), Float32(cmd["share"]))
-        return G.set_layout(plot, is_vert ? :colsizes : :rowsizes, sizes)
     elseif kind == "set_colorbar_attr"
         return G.set_colorbar(plot, key(), value("expr"))
-    elseif kind == "move_block" && cmd["kind"] == "legend"
-        dock = Symbol(cmd["dock_position"])
-        plot = G.set_legend(plot, :position, dock)
-        dock === :inside || return plot
-        return G.set_legend(G.set_legend(plot, :halign, Float64(cmd["halign"])), :valign, Float64(cmd["valign"]))
-    elseif kind == "move_block" && cmd["kind"] == "colorbar"
-        return G.set_colorbar(plot, :position, Symbol(cmd["dock_position"]))
+    elseif kind == "change_layout"
+        screen.saved_layouts[UInt64(cmd["undo_id"])] = plot
+        return _change_grafico_layout(screen, G, plot, cmd["change"])
+    elseif kind == "restore_layout"
+        saved = screen.saved_layouts[UInt64(cmd["undo_id"])]
+        screen.saved_layouts[UInt64(cmd["undo_id"])] = plot
+        return saved
     end
     return plot
 end

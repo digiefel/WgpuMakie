@@ -741,6 +741,7 @@ pub enum LayoutBlockKind {
     Legend,
     Colorbar,
     Inset,
+    Label,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -749,96 +750,83 @@ pub struct LayoutBlockMeta {
     pub kind: LayoutBlockKind,
     /// `[x, y, width, height]` in unitless bottom-left figure coordinates.
     pub bbox_px: [f32; 4],
-    pub parent_axis_id: Option<u64>,
+    /// The plot that holds this block, such as an inset or a legend in its corner.
+    pub parent_id: Option<u64>,
     #[serde(default)]
     pub scene_id: Option<u64>,
-    pub row_span: [u32; 2],
-    pub col_span: [u32; 2],
-    pub halign: f32,
-    pub valign: f32,
-    pub rel_size: [f32; 2],
-    pub dock_position: String,
+    /// True for a legend, colorbar or label that stands in a column.
+    pub is_vertical: bool,
+    /// Whether the figure has another place for this block.
+    pub movable: bool,
 }
 
+/// The divider between two columns or two rows of plots.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayoutSplitMeta {
-    /// True for a column boundary (vertical divider line); false for a row boundary.
+    pub grid_id: u64,
+    /// True for a divider between two columns, false between two rows.
     pub is_vertical: bool,
-    /// Left column index or top row index (`1`-based).
+    /// The column at its left or the row above it, counted from 1.
     pub index: u32,
+    /// Where the column at its left starts, or the row above it, along the drag.
+    pub start_px: f32,
     pub pos_px: f32,
+    /// Where the column at its right stops, or the row below it.
+    pub stop_px: f32,
+    /// The space between the two columns or rows.
+    pub gap_px: f32,
     pub span_min_px: f32,
     pub span_max_px: f32,
-    /// Share of the two columns (or rows) beside the split that goes to the first.
-    pub share: f32,
-    /// The layout solved ahead of a drag at several shares; the editor interpolates between them.
-    #[serde(default)]
-    pub samples: Vec<SplitSample>,
-}
-
-/// The layout with a split at one share, solved by Julia ahead of a drag.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SplitSample {
-    pub share: f32,
-    /// Position of the split along the drag, in unitless bottom-left figure coordinates.
-    pub pos_px: f32,
-    /// `[block_id, bbox_px]` of every block of the grid at this share.
-    pub layout_blocks: Vec<(u64, [f32; 4])>,
-}
-
-/// Model state written when dropping a legend or colorbar in a layout slot.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BlockDragState {
-    pub dock_position: String,
-    pub halign: f32,
-    pub valign: f32,
-}
-
-/// One candidate drop state and its solved layout rectangles.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BlockDragCandidate {
-    pub id: String,
-    pub label: String,
-    pub state: BlockDragState,
-    /// `[x, y, width, height]` in unitless bottom-left figure coordinates.
-    pub target_bbox_px: [f32; 4],
-    /// Solved `[block_id, bbox_px]` pairs for neighbor layout blocks in this state.
-    pub layout_blocks: Vec<(u64, [f32; 4])>,
-}
-
-/// Continuous inside placement domain used outside candidate corner snap radii.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BlockDragVaryDomain {
-    pub dock_position: String,
-    /// Container box `[x, y, width, height]` in unitless bottom-left figure coordinates.
-    pub container_bbox_px: [f32; 4],
-    /// Dragged block `[width, height]` when placed inside.
-    pub block_size_px: [f32; 2],
-    /// Solved `[block_id, bbox_px]` pairs for neighbor layout blocks when placed inside.
-    pub layout_blocks: Vec<(u64, [f32; 4])>,
-}
-
-/// Speculatively solved drag specification for one legend or colorbar block.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BlockDragSpec {
-    pub block_id: u64,
-    pub kind: LayoutBlockKind,
-    pub snap_radius_px: f32,
-    /// Inside region `[x, y, width, height]` in unitless bottom-left figure coordinates.
-    pub activation_bbox_px: [f32; 4],
-    pub candidates: Vec<BlockDragCandidate>,
-    pub vary: Option<BlockDragVaryDomain>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayoutMeta {
-    pub nrows: u32,
-    pub ncols: u32,
     pub figure_size: [f32; 2],
     pub blocks: Vec<LayoutBlockMeta>,
     pub splits: Vec<LayoutSplitMeta>,
-    #[serde(default)]
-    pub drag_specs: Vec<BlockDragSpec>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// A place in the figure where a block can go.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "snake_case")]
+pub enum BlockPlace {
+    /// On one side of another block.
+    Beside { target_id: u64, side: Side },
+    /// On one side of all the plots.
+    BesideAll { side: Side },
+    /// At one edge of the figure, along all its blocks.
+    Edge { side: Side },
+    /// Inside a plot, where the box `bbox_px` lies. An inset also takes the size of the box.
+    Inside { target_id: u64, bbox_px: [f32; 4] },
+    /// In the place of another plot, which takes the place of the block.
+    Swap { target_id: u64 },
+}
+
+/// A change of the layout of the figure. Julia makes it in a copy of the layout for a preview, and
+/// in the figure for a drop.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LayoutChange {
+    MoveBlock {
+        block_id: u64,
+        place: BlockPlace,
+    },
+    /// Give the first of the two columns (or rows) beside a divider the share `share` of both.
+    ResizeSplit {
+        grid_id: u64,
+        is_vertical: bool,
+        index: u32,
+        share: f32,
+    },
 }
 
 /// One mark line of the plot code, such as `T(4.2, 1.6) * TextMark("peak")` or `VSpanMark(3, 5)`.
@@ -1051,25 +1039,22 @@ pub enum EditorCommand {
         key: String,
         expr: String,
     },
-    MoveInset {
-        id: u32,
-        bbox: [f64; 4],
-    },
     RemoveInset {
         id: u32,
     },
-    MoveBlock {
-        block_id: u64,
-        kind: LayoutBlockKind,
-        dock_position: String,
-        halign: f32,
-        valign: f32,
+    /// Ask for the boxes of the blocks after a change, which arrive as `LayoutPreview`.
+    PreviewLayout {
+        seq: u64,
+        change: LayoutChange,
     },
-    /// Give the first of the two columns (or rows) beside a split the share `share` of both.
-    ResizeLayoutSplit {
-        is_vertical: bool,
-        index: u32,
-        share: f32,
+    /// Change the layout, and keep the layout before the change under `undo_id`.
+    ChangeLayout {
+        undo_id: u64,
+        change: LayoutChange,
+    },
+    /// Exchange the layout of the figure and the one kept under `undo_id`, for undo and for redo.
+    RestoreLayout {
+        undo_id: u64,
     },
     SetLayoutAttr {
         key: String,
@@ -1092,11 +1077,6 @@ pub enum EditorCommand {
         path: String,
         framerate: u32,
     },
-    ComposeSwapPanels {
-        a_index: u32,
-        b_index: u32,
-    },
-    ComposeEqualizeSplits,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1156,6 +1136,11 @@ pub enum ServerMessage {
     },
     SetEditorVisible {
         visible: bool,
+    },
+    /// The answer to `PreviewLayout`: the box of each block after the change.
+    LayoutPreview {
+        seq: u64,
+        boxes: Vec<(u64, [f32; 4])>,
     },
     /// The layer of the Grafico plot that drew the plot of the last `SelectionChanged`.
     LayerClicked {
@@ -1439,53 +1424,26 @@ mod tests {
 
         let lay_msg = ServerMessage::UpsertLayoutMeta {
             layout: LayoutMeta {
-                nrows: 1,
-                ncols: 2,
                 figure_size: [900.0, 600.0],
                 blocks: vec![LayoutBlockMeta {
                     block_id: 99,
                     kind: LayoutBlockKind::Legend,
                     bbox_px: [780.0, 220.0, 100.0, 160.0],
-                    parent_axis_id: None,
+                    parent_id: None,
                     scene_id: None,
-                    row_span: [1, 1],
-                    col_span: [2, 2],
-                    halign: 0.95,
-                    valign: 0.95,
-                    rel_size: [0.3, 0.3],
-                    dock_position: "right".into(),
+                    is_vertical: true,
+                    movable: true,
                 }],
                 splits: vec![LayoutSplitMeta {
+                    grid_id: 5,
                     is_vertical: true,
                     index: 1,
+                    start_px: 50.0,
                     pos_px: 420.0,
+                    stop_px: 790.0,
+                    gap_px: 20.0,
                     span_min_px: 40.0,
                     span_max_px: 560.0,
-                    share: 0.5,
-                    samples: vec![],
-                }],
-                drag_specs: vec![BlockDragSpec {
-                    block_id: 99,
-                    kind: LayoutBlockKind::Legend,
-                    snap_radius_px: 24.0,
-                    activation_bbox_px: [50.0, 50.0, 700.0, 500.0],
-                    candidates: vec![BlockDragCandidate {
-                        id: "top".into(),
-                        label: "Dock Top".into(),
-                        state: BlockDragState {
-                            dock_position: "top".into(),
-                            halign: 0.5,
-                            valign: 0.5,
-                        },
-                        target_bbox_px: [300.0, 540.0, 200.0, 44.0],
-                        layout_blocks: vec![(10, [50.0, 50.0, 700.0, 440.0])],
-                    }],
-                    vary: Some(BlockDragVaryDomain {
-                        dock_position: "inside".into(),
-                        container_bbox_px: [50.0, 50.0, 700.0, 500.0],
-                        block_size_px: [100.0, 80.0],
-                        layout_blocks: vec![(10, [50.0, 50.0, 700.0, 500.0])],
-                    }),
                 }],
             },
         };
@@ -1494,6 +1452,20 @@ mod tests {
         let mut lcur = Cursor::new(lbuf);
         let ldec: ServerMessage = read_frame(&mut lcur).unwrap().unwrap();
         assert_eq!(lay_msg, ldec);
+
+        let move_msg = ClientMessage::EditorCommand {
+            command: EditorCommand::ChangeLayout {
+                undo_id: 3,
+                change: LayoutChange::MoveBlock {
+                    block_id: 99,
+                    place: BlockPlace::Beside { target_id: 10, side: Side::Right },
+                },
+            },
+        };
+        let mut mbuf = Vec::new();
+        write_frame(&mut mbuf, &move_msg).unwrap();
+        let mdec: ClientMessage = read_frame(&mut Cursor::new(mbuf)).unwrap().unwrap();
+        assert_eq!(move_msg, mdec);
 
         let brush_msg = ClientMessage::BrushSelectionChanged {
             axis_id: 10,

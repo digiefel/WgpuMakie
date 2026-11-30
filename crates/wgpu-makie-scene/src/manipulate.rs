@@ -1,14 +1,16 @@
 //! Direct manipulation controller for mark handles, layout resizing, guide dragging, insets, and brushing.
 
 use crate::camera::{apply_scale, inverse_scale, point_to_value};
+use crate::place::{block_place, contains, is_plot, split_share};
 use crate::scene::SceneGraph;
 use wgpu_makie_proto::{
-    AxisMeta, ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorMarkSpec,
-    LayoutBlockKind, LayoutMeta, PrimitiveKind,
+    AxisMeta, BlockPlace, ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorMarkSpec,
+    LayoutBlockKind, LayoutBlockMeta, LayoutChange, LayoutMeta, LayoutSplitMeta, PrimitiveKind,
 };
 
 const HANDLE_HIT_PX: f64 = 10.0;
 const SPLIT_HIT_PX: f64 = 7.0;
+const GRIP_HIT_PX: f64 = 9.0;
 const MIN_DRAG_PX: f64 = 4.0;
 const LABEL_SNAP_PX: f64 = 24.0;
 
@@ -104,31 +106,19 @@ pub enum DragTarget {
         start_px: [f64; 2],
     },
     InsetResize {
-        inset_id: u32,
-        corner: u8,
+        block_id: u64,
+        parent_id: u64,
         parent_bbox: [f32; 4],
-        orig_bbox_rel: [f64; 4],
+        corner: u8,
+        orig_bbox: [f32; 4],
         start_px: [f64; 2],
     },
     BlockMove {
-        block_id: u64,
-        kind: LayoutBlockKind,
-        inset_id: Option<u32>,
-        parent_bbox: Option<[f32; 4]>,
-        orig_bbox: [f32; 4],
-        orig_dock: String,
-        orig_halign: f32,
-        orig_valign: f32,
+        block: LayoutBlockMeta,
         start_px: [f64; 2],
     },
     LayoutSplit {
-        is_vertical: bool,
-        index: u32,
-        span_min: f32,
-        span_max: f32,
-        orig_share: f32,
-        orig_pos: f32,
-        samples: Vec<wgpu_makie_proto::SplitSample>,
+        split: LayoutSplitMeta,
         start_px: [f64; 2],
     },
     CreateShape {
@@ -153,20 +143,35 @@ pub struct ManipOutcome {
     pub clear_brush: bool,
 }
 
+/// A drag that changes the layout.
+#[derive(Debug, Default)]
+pub struct LayoutDrag {
+    /// The change that a drop makes now, or `None` where a drop changes nothing.
+    pub change: Option<LayoutChange>,
+    /// The dragged block, under the pointer.
+    pub floating_px: Option<[f32; 4]>,
+    /// The divider, as its position along the drag and the span that it covers.
+    pub split_px: Option<(bool, f32, f32, f32)>,
+    /// The boxes of the blocks after a change, as `(block_id, bbox_px)`: Julia's last answer.
+    pub boxes: Vec<(u64, [f32; 4])>,
+    /// The last change sent to Julia, and whether its answer has arrived. The next change waits for
+    /// the answer, so that a fast drag does not fill the queue of Julia.
+    asked: Option<LayoutChange>,
+    answered: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct DirectManipController {
     pub active_drag: Option<DragTarget>,
     pub preview_rect_px: Option<[f32; 4]>,
     pub preview_line_px: Option<([f32; 2], [f32; 2])>,
-    pub preview_split_px: Option<(bool, f32, f32, f32)>,
-    /// Boxes of the grid's blocks while a split is dragged, as `(block_id, bbox_px)`.
-    pub preview_split_blocks: Vec<(u64, [f32; 4])>,
     /// The corner where a dragged label will snap, in pixels.
     pub preview_snap_px: Option<[f32; 2]>,
-    pub preview_block_px: Option<[f32; 4]>,
-    pub preview_dock_zone: Option<String>,
-    pub preview_drag: Option<crate::dragology::DragPreview>,
+    pub layout_drag: Option<LayoutDrag>,
     pub last_brush: Option<BrushSummary>,
+    /// Counts the previews asked from Julia, so that an answer to an earlier drag is left out.
+    preview_seq: u64,
+    undo_id: u64,
 }
 
 impl DirectManipController {
@@ -174,13 +179,48 @@ impl DirectManipController {
         self.active_drag = None;
         self.preview_rect_px = None;
         self.preview_line_px = None;
-        self.preview_split_px = None;
-        self.preview_split_blocks.clear();
         self.preview_snap_px = None;
-        self.preview_block_px = None;
-        self.preview_dock_zone = None;
-        self.preview_drag = None;
-        self.preview_drag = None;
+        self.layout_drag = None;
+    }
+
+    /// The kind of the pressed block when the pointer has not moved it: its release at `pos_px` is
+    /// a click, such as on an entry of a legend or a point of a plot.
+    pub fn clicked_block(&self, pos_px: [f64; 2]) -> Option<LayoutBlockKind> {
+        match &self.active_drag {
+            Some(DragTarget::BlockMove { block, start_px })
+                if self.layout_drag.is_none() && !is_drag(*start_px, pos_px) =>
+            {
+                Some(block.kind)
+            }
+            _ => None,
+        }
+    }
+
+    /// Ask Julia for the layout after the change that a drop makes now.
+    fn ask_preview(&mut self) -> Option<ClientMessage> {
+        let drag = self.layout_drag.as_mut()?;
+        let change = drag.change.clone()?;
+        if (drag.asked.is_some() && !drag.answered) || drag.asked.as_ref() == Some(&change) {
+            return None;
+        }
+        drag.asked = Some(change.clone());
+        drag.answered = false;
+        self.preview_seq += 1;
+        Some(ClientMessage::EditorCommand {
+            command: EditorCommand::PreviewLayout { seq: self.preview_seq, change },
+        })
+    }
+
+    /// Show the layout that Julia sent, and return the question about the place that the
+    /// pointer has reached since.
+    pub fn on_layout_preview(&mut self, seq: u64, boxes: Vec<(u64, [f32; 4])>) -> Option<ClientMessage> {
+        let drag = self.layout_drag.as_mut()?;
+        if seq != self.preview_seq || drag.answered {
+            return None;
+        }
+        drag.boxes = boxes;
+        drag.answered = true;
+        self.ask_preview()
     }
 
     /// Return `true` while dragging out a new arrow or callout mark.
@@ -295,7 +335,7 @@ impl DirectManipController {
         }
         self.cancel_drag();
 
-        if tool == ToolMode::Edit {
+        if matches!(tool, ToolMode::Navigate | ToolMode::Edit) {
             // 1. Mark handles first (small targets on top).
             for h in self.compute_handles(graph, doc_opt) {
                 let dx = pos_px[0] - h.pos_px[0] as f64;
@@ -325,109 +365,9 @@ impl DirectManipController {
                 }
             }
 
-            // 2. Inset corner resize & block move (Inset / Legend / Colorbar).
+            // 2. Insets and their corners, then the other blocks, the dividers and the plots.
             if let Some(layout) = &graph.layout {
-                if let Some((ins_idx, blk, corner)) = hit_inset_corner(layout, pos_px) {
-                    if let Some(doc) = doc_opt {
-                        if let Some(ins_spec) = doc.insets.get(ins_idx) {
-                            let parent_bbox = find_parent_axis_bbox(layout, blk);
-                            self.active_drag = Some(DragTarget::InsetResize {
-                                inset_id: ins_spec.id,
-                                corner,
-                                parent_bbox,
-                                orig_bbox_rel: ins_spec.bbox,
-                                start_px: pos_px,
-                            });
-                            return out;
-                        }
-                    }
-                }
-
-                // Prefer Inset over Legend over Colorbar when overlapping.
-                let mut inset_counter = 0usize;
-                for blk in &layout.blocks {
-                    if blk.kind == LayoutBlockKind::Inset {
-                        let cur_ins_id = doc_opt
-                            .and_then(|d| d.insets.get(inset_counter))
-                            .map(|i| i.id);
-                        inset_counter += 1;
-                        if inside_bbox(pos_px, blk.bbox_px) {
-                            let parent_bbox = Some(find_parent_axis_bbox(layout, blk));
-                            self.active_drag = Some(DragTarget::BlockMove {
-                                block_id: blk.block_id,
-                                kind: blk.kind,
-                                inset_id: cur_ins_id,
-                                parent_bbox,
-                                orig_bbox: blk.bbox_px,
-                                orig_dock: blk.dock_position.clone(),
-                                orig_halign: blk.halign,
-                                orig_valign: blk.valign,
-                                start_px: pos_px,
-                            });
-                            self.preview_block_px = Some(blk.bbox_px);
-                            return out;
-                        }
-                    }
-                }
-
-                for blk in &layout.blocks {
-                    if matches!(blk.kind, LayoutBlockKind::Legend | LayoutBlockKind::Colorbar)
-                        && inside_bbox(pos_px, blk.bbox_px)
-                    {
-                        self.active_drag = Some(DragTarget::BlockMove {
-                            block_id: blk.block_id,
-                            kind: blk.kind,
-                            inset_id: None,
-                            parent_bbox: None,
-                            orig_bbox: blk.bbox_px,
-                            orig_dock: blk.dock_position.clone(),
-                            orig_halign: blk.halign,
-                            orig_valign: blk.valign,
-                            start_px: pos_px,
-                        });
-                        self.preview_block_px = Some(blk.bbox_px);
-                        return out;
-                    }
-                }
-
-                // 3. Subplot divider splits.
-                for sp in &layout.splits {
-                    if sp.is_vertical {
-                        if (pos_px[0] - sp.pos_px as f64).abs() <= SPLIT_HIT_PX
-                            && pos_px[1] >= sp.span_min_px as f64
-                            && pos_px[1] <= sp.span_max_px as f64
-                        {
-                            self.active_drag = Some(DragTarget::LayoutSplit {
-                                is_vertical: true,
-                                index: sp.index,
-                                span_min: sp.span_min_px,
-                                span_max: sp.span_max_px,
-                                orig_share: sp.share,
-                                orig_pos: sp.pos_px,
-                                samples: sp.samples.clone(),
-                                start_px: pos_px,
-                            });
-                            self.preview_split_px = Some((true, sp.pos_px, sp.span_min_px, sp.span_max_px));
-                            return out;
-                        }
-                    } else if (pos_px[1] - sp.pos_px as f64).abs() <= SPLIT_HIT_PX
-                        && pos_px[0] >= sp.span_min_px as f64
-                        && pos_px[0] <= sp.span_max_px as f64
-                    {
-                        self.active_drag = Some(DragTarget::LayoutSplit {
-                            is_vertical: false,
-                            index: sp.index,
-                            span_min: sp.span_min_px,
-                            span_max: sp.span_max_px,
-                            orig_share: sp.share,
-                            orig_pos: sp.pos_px,
-                            samples: sp.samples.clone(),
-                            start_px: pos_px,
-                        });
-                        self.preview_split_px = Some((false, sp.pos_px, sp.span_min_px, sp.span_max_px));
-                        return out;
-                    }
-                }
+                self.active_drag = hit_layout(layout, tool, pos_px);
             }
             return out;
         }
@@ -494,92 +434,43 @@ impl DirectManipController {
                     _ => None,
                 };
             }
-            DragTarget::InsetResize {
-                corner,
-                parent_bbox,
-                orig_bbox_rel,
-                start_px,
-                ..
-            } => {
-                let next_rel = updated_inset_bbox(*parent_bbox, *orig_bbox_rel, *corner, *start_px, pos_px);
-                self.preview_block_px = Some([
-                    parent_bbox[0] + next_rel[0] as f32 * parent_bbox[2],
-                    parent_bbox[1] + next_rel[2] as f32 * parent_bbox[3],
-                    ((next_rel[1] - next_rel[0]) as f32) * parent_bbox[2],
-                    ((next_rel[3] - next_rel[2]) as f32) * parent_bbox[3],
-                ]);
+            DragTarget::InsetResize { start_px, .. }
+            | DragTarget::BlockMove { start_px, .. }
+            | DragTarget::LayoutSplit { start_px, .. }
+                if self.layout_drag.is_none() && !is_drag(*start_px, pos_px) => {}
+            DragTarget::InsetResize { block_id, parent_id, parent_bbox, corner, orig_bbox, start_px } => {
+                let bbox_px = resized_inset(*parent_bbox, *orig_bbox, *corner, *start_px, pos_px);
+                let place = BlockPlace::Inside { target_id: *parent_id, bbox_px };
+                let layout_drag = self.layout_drag.get_or_insert_default();
+                layout_drag.change = Some(LayoutChange::MoveBlock { block_id: *block_id, place });
+                layout_drag.floating_px = Some(bbox_px);
+                out.messages.extend(self.ask_preview());
             }
-            DragTarget::BlockMove {
-                block_id,
-                kind,
-                orig_bbox,
-                start_px,
-                ..
-            } => {
-                let dx = (pos_px[0] - start_px[0]) as f32;
-                let dy = (pos_px[1] - start_px[1]) as f32;
-                let dragged = [
-                    orig_bbox[0] + dx,
-                    orig_bbox[1] + dy,
-                    orig_bbox[2],
-                    orig_bbox[3],
-                ];
-                if let Some(spec) = graph
+            DragTarget::BlockMove { block, start_px } => {
+                let [x, y, w, h] = block.bbox_px;
+                let (dx, dy) = (pos_px[0] - start_px[0], pos_px[1] - start_px[1]);
+                let floating = [x + dx as f32, y + dy as f32, w, h];
+                let place = graph
                     .layout
                     .as_ref()
-                    .and_then(|l| l.drag_specs.iter().find(|s| s.block_id == *block_id))
-                {
-                    let dp = crate::dragology::evaluate_drag_spec(spec, dragged);
-                    self.preview_block_px = Some(dp.target_bbox_px);
-                    self.preview_dock_zone = Some(dp.state.dock_position.clone());
-                    self.preview_drag = Some(dp);
-                } else if *kind == LayoutBlockKind::Legend {
-                    self.preview_drag = None;
-                    if let Some(layout) = &graph.layout {
-                        let (zone, _, _, snapped_box) = classify_block_dock_zone(layout, dragged);
-                        self.preview_block_px = Some(snapped_box);
-                        self.preview_dock_zone = Some(zone);
-                    } else {
-                        self.preview_block_px = Some(dragged);
-                    }
-                } else if *kind == LayoutBlockKind::Colorbar {
-                    self.preview_drag = None;
-                    self.preview_block_px = Some(dragged);
-                    if let Some(layout) = &graph.layout {
-                        let (mut zone, _, _, _) = classify_block_dock_zone(layout, dragged);
-                        if zone == "inside" {
-                            zone = nearest_outer_dock(layout, dragged);
-                        }
-                        self.preview_dock_zone = Some(zone);
-                    }
-                } else {
-                    self.preview_drag = None;
-                    self.preview_block_px = Some(dragged);
-                    self.preview_dock_zone = None;
-                }
+                    .and_then(|layout| block_place(layout, block, pos_px, floating));
+                let layout_drag = self.layout_drag.get_or_insert_default();
+                layout_drag.change =
+                    place.map(|place| LayoutChange::MoveBlock { block_id: block.block_id, place });
+                layout_drag.floating_px = Some(floating);
+                out.messages.extend(self.ask_preview());
             }
-            DragTarget::LayoutSplit {
-                is_vertical,
-                span_min,
-                span_max,
-                orig_pos,
-                samples,
-                start_px,
-                ..
-            } => {
-                let delta = if *is_vertical {
-                    (pos_px[0] - start_px[0]) as f32
-                } else {
-                    (pos_px[1] - start_px[1]) as f32
-                };
-                let pos = *orig_pos + delta;
-                match crate::dragology::evaluate_split(samples, pos) {
-                    Some(p) => {
-                        self.preview_split_px = Some((*is_vertical, p.pos_px, *span_min, *span_max));
-                        self.preview_split_blocks = p.layout_blocks;
-                    }
-                    None => self.preview_split_px = Some((*is_vertical, pos, *span_min, *span_max)),
-                }
+            DragTarget::LayoutSplit { split, .. } => {
+                let (share, at) = split_share(split, pos_px[if split.is_vertical { 0 } else { 1 }]);
+                let layout_drag = self.layout_drag.get_or_insert_default();
+                layout_drag.change = Some(LayoutChange::ResizeSplit {
+                    grid_id: split.grid_id,
+                    is_vertical: split.is_vertical,
+                    index: split.index,
+                    share,
+                });
+                layout_drag.split_px = Some((split.is_vertical, at, split.span_min_px, split.span_max_px));
+                out.messages.extend(self.ask_preview());
             }
             DragTarget::CreateShape {
                 mode,
@@ -645,12 +536,8 @@ impl DirectManipController {
             return out;
         };
         self.preview_line_px = None;
-        self.preview_split_px = None;
-        self.preview_split_blocks.clear();
         self.preview_snap_px = None;
-        self.preview_block_px = None;
-        self.preview_dock_zone = None;
-        self.preview_drag = None;
+        let layout_drag = self.layout_drag.take();
 
         match drag {
             DragTarget::MarkHandle {
@@ -729,129 +616,16 @@ impl DirectManipController {
                 out.undo_pair = Some((fwd.clone(), inv));
                 out.messages.push(ClientMessage::EditorCommand { command: fwd });
             }
-            DragTarget::InsetResize {
-                inset_id,
-                corner,
-                parent_bbox,
-                orig_bbox_rel,
-                start_px,
-            } => {
-                self.preview_rect_px = None;
-                let next_rel = updated_inset_bbox(parent_bbox, orig_bbox_rel, corner, start_px, pos_px);
-                let fwd = EditorCommand::MoveInset {
-                    id: inset_id,
-                    bbox: next_rel,
-                };
-                let inv = EditorCommand::MoveInset {
-                    id: inset_id,
-                    bbox: orig_bbox_rel,
-                };
-                out.undo_pair = Some((fwd.clone(), inv));
-                out.messages.push(ClientMessage::EditorCommand { command: fwd });
-            }
-            DragTarget::BlockMove {
-                block_id,
-                kind,
-                inset_id,
-                parent_bbox,
-                orig_bbox,
-                orig_dock,
-                orig_halign,
-                orig_valign,
-                start_px,
-            } => {
-                self.preview_rect_px = None;
-                let dx = (pos_px[0] - start_px[0]) as f32;
-                let dy = (pos_px[1] - start_px[1]) as f32;
-                if dx.abs() < 2.0 && dy.abs() < 2.0 {
-                    return out;
+            DragTarget::InsetResize { .. } | DragTarget::BlockMove { .. } | DragTarget::LayoutSplit { .. } => {
+                if let Some(change) = layout_drag.and_then(|d| d.change) {
+                    self.undo_id += 1;
+                    let undo_id = self.undo_id;
+                    let restore = EditorCommand::RestoreLayout { undo_id };
+                    out.undo_pair = Some((restore.clone(), restore));
+                    out.messages.push(ClientMessage::EditorCommand {
+                        command: EditorCommand::ChangeLayout { undo_id, change },
+                    });
                 }
-                if kind == LayoutBlockKind::Inset {
-                    if let (Some(iid), Some(pb)) = (inset_id, parent_bbox) {
-                        let w = (orig_bbox[2] / pb[2].max(1.0)) as f64;
-                        let h = (orig_bbox[3] / pb[3].max(1.0)) as f64;
-                        let x0 = (((orig_bbox[0] + dx - pb[0]) / pb[2].max(1.0)) as f64)
-                            .clamp(0.02, 0.98 - w);
-                        let y0 = (((orig_bbox[1] + dy - pb[1]) / pb[3].max(1.0)) as f64)
-                            .clamp(0.02, 0.98 - h);
-                        let orig_x0 = ((orig_bbox[0] - pb[0]) / pb[2].max(1.0)) as f64;
-                        let orig_y0 = ((orig_bbox[1] - pb[1]) / pb[3].max(1.0)) as f64;
-                        let fwd = EditorCommand::MoveInset {
-                            id: iid,
-                            bbox: [x0, x0 + w, y0, y0 + h],
-                        };
-                        let inv = EditorCommand::MoveInset {
-                            id: iid,
-                            bbox: [orig_x0, orig_x0 + w, orig_y0, orig_y0 + h],
-                        };
-                        out.undo_pair = Some((fwd.clone(), inv));
-                        out.messages.push(ClientMessage::EditorCommand { command: fwd });
-                    }
-                } else if let Some(layout) = &graph.layout {
-                    let dragged = [
-                        orig_bbox[0] + dx,
-                        orig_bbox[1] + dy,
-                        orig_bbox[2],
-                        orig_bbox[3],
-                    ];
-                    let (mut zone, halign, valign) = if let Some(spec) =
-                        layout.drag_specs.iter().find(|s| s.block_id == block_id)
-                    {
-                        let dp = crate::dragology::evaluate_drag_spec(spec, dragged);
-                        (dp.state.dock_position, dp.state.halign, dp.state.valign)
-                    } else {
-                        let (mut z, ha, va, _) = classify_block_dock_zone(layout, dragged);
-                        if kind == LayoutBlockKind::Colorbar && z == "inside" {
-                            z = nearest_outer_dock(layout, dragged);
-                        }
-                        (z, ha, va)
-                    };
-                    if kind == LayoutBlockKind::Colorbar && zone == "inside" {
-                        zone = nearest_outer_dock(layout, dragged);
-                    }
-                    let fwd = EditorCommand::MoveBlock {
-                        block_id,
-                        kind,
-                        dock_position: zone,
-                        halign,
-                        valign,
-                    };
-                    let inv = EditorCommand::MoveBlock {
-                        block_id,
-                        kind,
-                        dock_position: orig_dock,
-                        halign: orig_halign,
-                        valign: orig_valign,
-                    };
-                    out.undo_pair = Some((fwd.clone(), inv));
-                    out.messages.push(ClientMessage::EditorCommand { command: fwd });
-                }
-            }
-            DragTarget::LayoutSplit {
-                is_vertical,
-                index,
-                orig_share,
-                orig_pos,
-                samples,
-                start_px,
-                ..
-            } => {
-                self.preview_rect_px = None;
-                let delta = if is_vertical {
-                    (pos_px[0] - start_px[0]) as f32
-                } else {
-                    (pos_px[1] - start_px[1]) as f32
-                };
-                if delta.abs() < 2.0 {
-                    return out;
-                }
-                let Some(p) = crate::dragology::evaluate_split(&samples, orig_pos + delta) else {
-                    return out;
-                };
-                let fwd = EditorCommand::ResizeLayoutSplit { is_vertical, index, share: p.share };
-                let inv = EditorCommand::ResizeLayoutSplit { is_vertical, index, share: orig_share };
-                out.undo_pair = Some((fwd.clone(), inv));
-                out.messages.push(ClientMessage::EditorCommand { command: fwd });
             }
             DragTarget::CreateShape {
                 mode,
@@ -1091,119 +865,6 @@ pub fn compute_brush(
     }
 }
 
-/// Classify a dragged block rectangle into an outer dock (`left`/`right`/`top`/`bottom`) or
-/// an `inside` alignment `(halign, valign)` with its resolved canvas rectangle.
-pub fn classify_block_dock_zone(
-    layout: &LayoutMeta,
-    dragged_bbox: [f32; 4],
-) -> (String, f32, f32, [f32; 4]) {
-    let lw = (dragged_bbox[2] as f64).max(0.0);
-    let lh = (dragged_bbox[3] as f64).max(0.0);
-    let cx = dragged_bbox[0] as f64 + 0.5 * lw;
-    let cy = dragged_bbox[1] as f64 + 0.5 * lh;
-
-    if let Some(ax_blk) = layout
-        .blocks
-        .iter()
-        .find(|b| matches!(b.kind, LayoutBlockKind::Axis | LayoutBlockKind::Axis3))
-    {
-        let ax_x0 = ax_blk.bbox_px[0] as f64;
-        let ax_y0 = ax_blk.bbox_px[1] as f64;
-        let ax_w = (ax_blk.bbox_px[2] as f64).max(1.0);
-        let ax_h = (ax_blk.bbox_px[3] as f64).max(1.0);
-        let ax_x1 = ax_x0 + ax_w;
-        let ax_y1 = ax_y0 + ax_h;
-
-        if cx >= ax_x0 && cx <= ax_x1 && cy >= ax_y0 && cy <= ax_y1 {
-            let span_x = (ax_w - lw).max(1.0);
-            let span_y = (ax_h - lh).max(1.0);
-            let mut hx = ((dragged_bbox[0] as f64 - ax_x0) / span_x).clamp(0.0, 1.0) as f32;
-            let mut hy = ((dragged_bbox[1] as f64 - ax_y0) / span_y).clamp(0.0, 1.0) as f32;
-
-            // Snap to frame edges when dragged within 12 px so corners are effortless to hit.
-            const EDGE_SNAP_PX: f64 = 12.0;
-            if dragged_bbox[0] as f64 - ax_x0 <= EDGE_SNAP_PX {
-                hx = 0.0;
-            } else if ax_x1 - (dragged_bbox[0] as f64 + lw) <= EDGE_SNAP_PX {
-                hx = 1.0;
-            }
-            if dragged_bbox[1] as f64 - ax_y0 <= EDGE_SNAP_PX {
-                hy = 0.0;
-            } else if ax_y1 - (dragged_bbox[1] as f64 + lh) <= EDGE_SNAP_PX {
-                hy = 1.0;
-            }
-
-            let snap_x = ax_x0 as f32 + hx * (ax_w - lw).max(0.0) as f32;
-            let snap_y = ax_y0 as f32 + hy * (ax_h - lh).max(0.0) as f32;
-            return (
-                "inside".into(),
-                hx,
-                hy,
-                [snap_x, snap_y, dragged_bbox[2], dragged_bbox[3]],
-            );
-        }
-
-        let dx_left = (ax_x0 - cx).max(0.0);
-        let dx_right = (cx - ax_x1).max(0.0);
-        let dy_bot = (ax_y0 - cy).max(0.0);
-        let dy_top = (cy - ax_y1).max(0.0);
-        let max_d = dx_left.max(dx_right).max(dy_bot).max(dy_top);
-        let hx = ((cx - ax_x0) / ax_w).clamp(0.0, 1.0) as f32;
-        let hy = ((cy - ax_y0) / ax_h).clamp(0.0, 1.0) as f32;
-        let zone = if max_d == dx_left {
-            ("left".into(), 0.0, hy)
-        } else if max_d == dx_right {
-            ("right".into(), 1.0, hy)
-        } else if max_d == dy_bot {
-            ("bottom".into(), hx, 0.0)
-        } else {
-            ("top".into(), hx, 1.0)
-        };
-        return (zone.0, zone.1, zone.2, dragged_bbox);
-    }
-
-    let w = (layout.figure_size[0] as f64 - lw).max(1.0);
-    let h = (layout.figure_size[1] as f64 - lh).max(1.0);
-    let fx = (dragged_bbox[0] as f64 / w).clamp(0.0, 1.0) as f32;
-    let fy = (dragged_bbox[1] as f64 / h).clamp(0.0, 1.0) as f32;
-    ("inside".into(), fx, fy, dragged_bbox)
-}
-
-fn nearest_outer_dock(layout: &LayoutMeta, dragged_bbox: [f32; 4]) -> String {
-    let cx = dragged_bbox[0] as f64 + 0.5 * (dragged_bbox[2] as f64).max(0.0);
-    let cy = dragged_bbox[1] as f64 + 0.5 * (dragged_bbox[3] as f64).max(0.0);
-    if let Some(ax_blk) = layout
-        .blocks
-        .iter()
-        .find(|b| matches!(b.kind, LayoutBlockKind::Axis | LayoutBlockKind::Axis3))
-    {
-        let ax_x0 = ax_blk.bbox_px[0] as f64;
-        let ax_y0 = ax_blk.bbox_px[1] as f64;
-        let ax_x1 = ax_x0 + (ax_blk.bbox_px[2] as f64).max(1.0);
-        let ax_y1 = ax_y0 + (ax_blk.bbox_px[3] as f64).max(1.0);
-        let d_left = (cx - ax_x0).abs();
-        let d_right = (ax_x1 - cx).abs();
-        let d_bot = (cy - ax_y0).abs();
-        let d_top = (ax_y1 - cy).abs();
-        let m = d_left.min(d_right).min(d_bot).min(d_top);
-        if m == d_left {
-            return "left".into();
-        } else if m == d_bot {
-            return "bottom".into();
-        } else if m == d_top {
-            return "top".into();
-        }
-    }
-    "right".into()
-}
-
-/// Classify a pointer drop position into dock edge (`left`/`right`/`top`/`bottom`) or floating `inside` (`halign`, `valign`).
-pub fn classify_dock_zone(layout: &LayoutMeta, pos_px: [f64; 2]) -> (String, f32, f32) {
-    let (zone, hx, hy, _) =
-        classify_block_dock_zone(layout, [pos_px[0] as f32, pos_px[1] as f32, 0.0, 0.0]);
-    (zone, hx, hy)
-}
-
 fn inside_bbox(pos_px: [f64; 2], bbox: [f32; 4]) -> bool {
     pos_px[0] >= bbox[0] as f64
         && pos_px[0] <= (bbox[0] + bbox[2]) as f64
@@ -1267,78 +928,83 @@ pub fn replace_text_mark_literal(code: &str, text: &str) -> Option<String> {
     Some(format!("{}\"{}\"{}", &code[..range.start], escaped, &code[range.end..]))
 }
 
-fn find_parent_axis_bbox(layout: &LayoutMeta, blk: &wgpu_makie_proto::LayoutBlockMeta) -> [f32; 4] {
-    if let Some(pid) = blk.parent_axis_id {
-        if let Some(ax_b) = layout.blocks.iter().find(|b| b.block_id == pid) {
-            return ax_b.bbox_px;
-        }
-    }
-    layout
-        .blocks
-        .iter()
-        .find(|b| b.kind == LayoutBlockKind::Axis && b.row_span == blk.row_span && b.col_span == blk.col_span)
-        .map(|b| b.bbox_px)
-        .unwrap_or([0.0, 0.0, layout.figure_size[0].max(1.0), layout.figure_size[1].max(1.0)])
+fn is_drag(start_px: [f64; 2], pos_px: [f64; 2]) -> bool {
+    (pos_px[0] - start_px[0]).hypot(pos_px[1] - start_px[1]) >= MIN_DRAG_PX
 }
 
-fn hit_inset_corner<'a>(
-    layout: &'a LayoutMeta,
-    pos_px: [f64; 2],
-) -> Option<(usize, &'a wgpu_makie_proto::LayoutBlockMeta, u8)> {
-    let mut idx = 0usize;
-    for blk in &layout.blocks {
-        if blk.kind != LayoutBlockKind::Inset {
-            continue;
-        }
-        let [x, y, w, h] = blk.bbox_px;
-        let corners = [
-            (0u8, [x, y]),
-            (1u8, [x + w, y]),
-            (2u8, [x + w, y + h]),
-            (3u8, [x, y + h]),
-        ];
-        for (c, cp) in corners {
-            let dx = pos_px[0] - cp[0] as f64;
-            let dy = pos_px[1] - cp[1] as f64;
-            if dx * dx + dy * dy <= HANDLE_HIT_PX * HANDLE_HIT_PX {
-                return Some((idx, blk, c));
-            }
-        }
-        idx += 1;
-    }
-    None
+/// The center of the handle that moves a plot, above its top left corner.
+pub fn grip_px(layout: &LayoutMeta, block: &LayoutBlockMeta) -> [f32; 2] {
+    let [x, y, _, h] = block.bbox_px;
+    [x + 8.0, (y + h + 9.0).min(layout.figure_size[1] - 9.0)]
 }
 
-fn updated_inset_bbox(
-    parent_bbox: [f32; 4],
-    orig: [f64; 4],
+/// What a press at `pos_px` drags: an inset by a corner or whole, another block, a divider, or
+/// a plot. A plot moves by its handle, and with the Edit tool by any point, because a drag in a plot
+/// otherwise zooms.
+fn hit_layout(layout: &LayoutMeta, tool: ToolMode, pos_px: [f64; 2]) -> Option<DragTarget> {
+    let start_px = pos_px;
+    let movable = || layout.blocks.iter().filter(|b| b.movable);
+    let near = |p: [f32; 2], radius: f64| {
+        (pos_px[0] - p[0] as f64).hypot(pos_px[1] - p[1] as f64) <= radius
+    };
+    let insets = || movable().filter(|b| b.kind == LayoutBlockKind::Inset);
+    for block in insets() {
+        let parent = layout.blocks.iter().find(|b| Some(b.block_id) == block.parent_id);
+        let [x, y, w, h] = block.bbox_px;
+        let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        let corner = corners.into_iter().position(|c| near(c, HANDLE_HIT_PX));
+        if let (Some(parent), Some(corner)) = (parent, corner) {
+            return Some(DragTarget::InsetResize {
+                block_id: block.block_id,
+                parent_id: parent.block_id,
+                parent_bbox: parent.bbox_px,
+                corner: corner as u8,
+                orig_bbox: block.bbox_px,
+                start_px,
+            });
+        }
+    }
+    let grabbed = |b: &&LayoutBlockMeta| contains(b.bbox_px, pos_px);
+    let others = || movable().filter(|b| !is_plot(b) && b.kind != LayoutBlockKind::Inset);
+    let grip = || movable().find(|b| is_plot(b) && near(grip_px(layout, b), GRIP_HIT_PX));
+    if let Some(block) = insets().find(grabbed).or_else(|| others().find(grabbed)).or_else(grip) {
+        return Some(DragTarget::BlockMove { block: block.clone(), start_px });
+    }
+    let split = layout.splits.iter().find(|sp| {
+        let (across, along) = if sp.is_vertical { (0, 1) } else { (1, 0) };
+        (pos_px[across] - sp.pos_px as f64).abs() <= SPLIT_HIT_PX
+            && (sp.span_min_px as f64..=sp.span_max_px as f64).contains(&pos_px[along])
+    });
+    if let Some(split) = split {
+        return Some(DragTarget::LayoutSplit { split: split.clone(), start_px });
+    }
+    movable()
+        .find(|b| tool == ToolMode::Edit && is_plot(b) && grabbed(b))
+        .map(|block| DragTarget::BlockMove { block: block.clone(), start_px })
+}
+
+/// The box of an inset after a drag of one of its corners. It stays inside its plot.
+fn resized_inset(
+    parent: [f32; 4],
+    orig: [f32; 4],
     corner: u8,
     start_px: [f64; 2],
     pos_px: [f64; 2],
-) -> [f64; 4] {
-    let dfx = (pos_px[0] - start_px[0]) / (parent_bbox[2] as f64).max(1.0);
-    let dfy = (pos_px[1] - start_px[1]) / (parent_bbox[3] as f64).max(1.0);
-    let [mut x0, mut x1, mut y0, mut y1] = orig;
-    match corner {
-        0 => {
-            x0 = (x0 + dfx).clamp(0.02, x1 - 0.10);
-            y0 = (y0 + dfy).clamp(0.02, y1 - 0.10);
+) -> [f32; 4] {
+    let moves_stop = [corner == 1 || corner == 2, corner == 2 || corner == 3];
+    let mut bbox = orig;
+    for i in 0..2 {
+        let delta = (pos_px[i] - start_px[i]) as f32;
+        let min_size = 0.1 * parent[i + 2];
+        let (mut start, mut stop) = (orig[i], orig[i] + orig[i + 2]);
+        if moves_stop[i] {
+            stop = (stop + delta).min(parent[i] + parent[i + 2]).max(start + min_size);
+        } else {
+            start = (start + delta).max(parent[i]).min(stop - min_size);
         }
-        1 => {
-            x1 = (x1 + dfx).clamp(x0 + 0.10, 0.98);
-            y0 = (y0 + dfy).clamp(0.02, y1 - 0.10);
-        }
-        2 => {
-            x1 = (x1 + dfx).clamp(x0 + 0.10, 0.98);
-            y1 = (y1 + dfy).clamp(y0 + 0.10, 0.98);
-        }
-        3 => {
-            x0 = (x0 + dfx).clamp(0.02, x1 - 0.10);
-            y1 = (y1 + dfy).clamp(y0 + 0.10, 0.98);
-        }
-        _ => {}
+        (bbox[i], bbox[i + 2]) = (start, stop - start);
     }
-    [x0, x1, y0, y1]
+    bbox
 }
 
 fn norm_rect_px(p0: [f64; 2], p1: [f64; 2]) -> [f32; 4] {
@@ -1483,7 +1149,7 @@ mod tests {
     use super::*;
     use wgpu_makie_proto::{
         AxisScale, CameraState, ColorSource, CoordSpace, EditorInsetSpec,
-        LayoutBlockMeta, LayoutSplitMeta, LightState, PlotPayload, ScatterData, ScalarOrBuffer,
+        LightState, PlotPayload, ScatterData, ScalarOrBuffer,
         SceneState, ServerMessage, TypedBuffer,
     };
 
@@ -1593,63 +1259,47 @@ mod tests {
         });
         g.apply(ServerMessage::UpsertLayoutMeta {
             layout: LayoutMeta {
-                nrows: 1,
-                ncols: 2,
                 figure_size: [900.0, 400.0],
                 blocks: vec![
                     LayoutBlockMeta {
                         block_id: 10,
                         kind: LayoutBlockKind::Axis,
                         bbox_px: [50.0, 50.0, 400.0, 300.0],
-                        parent_axis_id: None,
+                        parent_id: None,
                         scene_id: Some(1),
-                        row_span: [1, 1],
-                        col_span: [1, 1],
-                        halign: 0.5,
-                        valign: 0.5,
-                        rel_size: [1.0, 1.0],
-                        dock_position: "left".into(),
+                        is_vertical: false,
+                        movable: true,
                     },
                     LayoutBlockMeta {
                         block_id: 99,
                         kind: LayoutBlockKind::Legend,
                         bbox_px: [780.0, 160.0, 100.0, 80.0],
-                        parent_axis_id: None,
+                        parent_id: None,
                         scene_id: None,
-                        row_span: [1, 1],
-                        col_span: [2, 2],
-                        halign: 0.95,
-                        valign: 0.95,
-                        rel_size: [0.2, 0.2],
-                        dock_position: "right".into(),
+                        is_vertical: true,
+                        movable: true,
                     },
                     LayoutBlockMeta {
                         block_id: 11,
                         kind: LayoutBlockKind::Inset,
                         bbox_px: [274.0, 218.0, 156.0, 117.0],
-                        parent_axis_id: Some(10),
+                        parent_id: Some(10),
                         scene_id: None,
-                        row_span: [1, 1],
-                        col_span: [1, 1],
-                        halign: 0.9,
-                        valign: 0.9,
-                        rel_size: [0.39, 0.39],
-                        dock_position: "inside".into(),
+                        is_vertical: false,
+                        movable: true,
                     },
                 ],
                 splits: vec![LayoutSplitMeta {
+                    grid_id: 7,
                     is_vertical: true,
                     index: 1,
+                    start_px: 50.0,
                     pos_px: 455.0,
+                    stop_px: 860.0,
+                    gap_px: 10.0,
                     span_min_px: 50.0,
                     span_max_px: 350.0,
-                    share: 0.5,
-                    samples: vec![
-                        wgpu_makie_proto::SplitSample { share: 0.1, pos_px: 155.0, layout_blocks: vec![] },
-                        wgpu_makie_proto::SplitSample { share: 0.9, pos_px: 755.0, layout_blocks: vec![] },
-                    ],
                 }],
-                drag_specs: vec![],
             },
         });
         let doc = EditorDocumentSnapshot {
@@ -1728,39 +1378,74 @@ mod tests {
         ));
         assert!(up.undo_pair.is_some());
 
-        // 2. Legend drag onto canvas -> dock_position = "inside"
+        // 2. A legend dragged into the plot: Julia gets one question about its place at a time, then
+        // the change, and undo restores the layout before it.
         ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Edit, [820.0, 200.0], 0);
-        ctrl.on_pointer_move(&g, Some(&doc), [150.0, 280.0]);
-        let leg_up = ctrl.on_pointer_up(&g, Some(&doc), [150.0, 280.0]);
+        assert_eq!(ctrl.clicked_block([821.0, 200.0]), Some(LayoutBlockKind::Legend));
+        let asked = ctrl.on_pointer_move(&g, Some(&doc), [150.0, 280.0]);
+        let Some(ClientMessage::EditorCommand {
+            command: EditorCommand::PreviewLayout { seq, .. },
+        }) = asked.messages.first()
+        else {
+            panic!("expected a question about the layout, got {:?}", asked.messages);
+        };
+        assert!(ctrl.on_pointer_move(&g, Some(&doc), [160.0, 280.0]).messages.is_empty());
+        assert!(ctrl.on_layout_preview(*seq, vec![(99, [110.0, 240.0, 100.0, 80.0])]).is_some());
+        assert_eq!(ctrl.layout_drag.as_ref().unwrap().boxes.len(), 1);
+        let leg_up = ctrl.on_pointer_up(&g, Some(&doc), [160.0, 280.0]);
+        assert!(ctrl.layout_drag.is_none());
         assert!(matches!(
             leg_up.messages.first(),
             Some(ClientMessage::EditorCommand {
-                command: EditorCommand::MoveBlock {
-                    kind: LayoutBlockKind::Legend,
-                    dock_position,
-                    ..
+                command: EditorCommand::ChangeLayout {
+                    undo_id: 1,
+                    change: LayoutChange::MoveBlock {
+                        block_id: 99,
+                        place: BlockPlace::Inside { target_id: 10, .. },
+                    },
                 }
-            }) if dock_position == "inside"
+            })
         ));
-        let layout_ref = g.layout.as_ref().unwrap();
-        assert_eq!(classify_dock_zone(layout_ref, [430.0, 330.0]).0, "inside");
-        assert_eq!(classify_dock_zone(layout_ref, [470.0, 200.0]).0, "right");
-        assert_eq!(classify_dock_zone(layout_ref, [250.0, 370.0]).0, "top");
+        let restore = EditorCommand::RestoreLayout { undo_id: 1 };
+        assert_eq!(leg_up.undo_pair, Some((restore.clone(), restore)));
 
-        // 3. Split drag
-        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Edit, [455.0, 200.0], 0);
+        // 3. A drag of the divider, and of a corner of the inset
+        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Navigate, [455.0, 200.0], 0);
         ctrl.on_pointer_move(&g, Some(&doc), [500.0, 200.0]);
         let sp_up = ctrl.on_pointer_up(&g, Some(&doc), [500.0, 200.0]);
         assert!(matches!(
             sp_up.messages.first(),
             Some(ClientMessage::EditorCommand {
-                command: EditorCommand::ResizeLayoutSplit {
-                    is_vertical: true,
-                    index: 1,
+                command: EditorCommand::ChangeLayout {
+                    change: LayoutChange::ResizeSplit { grid_id: 7, is_vertical: true, index: 1, .. },
                     ..
                 }
             })
         ));
+        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Navigate, [274.0, 218.0], 0);
+        ctrl.on_pointer_move(&g, Some(&doc), [254.0, 198.0]);
+        let inset_up = ctrl.on_pointer_up(&g, Some(&doc), [254.0, 198.0]);
+        assert!(matches!(
+            inset_up.messages.first(),
+            Some(ClientMessage::EditorCommand {
+                command: EditorCommand::ChangeLayout {
+                    change: LayoutChange::MoveBlock {
+                        block_id: 11,
+                        place: BlockPlace::Inside { target_id: 10, bbox_px: [254.0, 198.0, 176.0, 137.0] },
+                    },
+                    ..
+                }
+            })
+        ));
+
+        // A drag inside a plot moves it only with the Edit tool; its handle moves it with both.
+        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Navigate, [100.0, 100.0], 0);
+        assert!(ctrl.active_drag.is_none());
+        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Navigate, [58.0, 359.0], 0);
+        assert!(matches!(ctrl.active_drag, Some(DragTarget::BlockMove { .. })));
+        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Edit, [100.0, 100.0], 0);
+        assert!(matches!(ctrl.active_drag, Some(DragTarget::BlockMove { .. })));
+        ctrl.cancel_drag();
 
         // 4. Create arrow
         ctrl.on_pointer_down(&g, Some(&doc), ToolMode::AddArrow, [100.0, 100.0], 0);
@@ -1833,58 +1518,5 @@ mod tests {
         assert_eq!(hit_place, Some((1, "Hello".to_string(), mark_px)));
         let hit_body = ctrl.hit_text_mark(&g, Some(&doc), [mark_px[0] as f64 + 18.0, mark_px[1] as f64]);
         assert_eq!(hit_body, Some((1, "Hello".to_string(), mark_px)));
-    }
-
-    #[test]
-    fn legend_corner_drag_snaps_to_corners_and_centers_outside() {
-        let (g, doc) = test_scene_graph();
-        let layout_ref = g.layout.as_ref().unwrap();
-        let mut ctrl = DirectManipController::default();
-
-        // Axis box is [50, 50, 400, 300] (x in 50..450, y in 50..350); legend size is 100x80 at [780, 160].
-        // Dragging near top-right corner while grabbing the left half of the legend:
-        // start at [800, 180], move to [368, 286] => dragged bbox [348, 266, 100, 80], center [398, 306] (inside),
-        // within 12 px of right (450) and top (350) => snaps to ("inside", 1.0, 1.0) and [350, 270, 100, 80].
-        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Edit, [800.0, 180.0], 0);
-        ctrl.on_pointer_move(&g, Some(&doc), [368.0, 286.0]);
-        assert_eq!(ctrl.preview_dock_zone.as_deref(), Some("inside"));
-        assert_eq!(ctrl.preview_block_px, Some([350.0, 270.0, 100.0, 80.0]));
-        let up_rt = ctrl.on_pointer_up(&g, Some(&doc), [368.0, 286.0]);
-        assert!(ctrl.preview_block_px.is_none());
-        assert!(ctrl.preview_dock_zone.is_none());
-        assert!(matches!(
-            up_rt.messages.first(),
-            Some(ClientMessage::EditorCommand {
-                command: EditorCommand::MoveBlock {
-                    kind: LayoutBlockKind::Legend,
-                    dock_position,
-                    halign,
-                    valign,
-                    ..
-                }
-            }) if dock_position == "inside" && (*halign - 1.0).abs() < 1e-5 && (*valign - 1.0).abs() < 1e-5
-        ));
-
-        // Dragging near bottom-left corner => snaps to ("inside", 0.0, 0.0).
-        let (zone_lb, hx_lb, hy_lb, box_lb) =
-            classify_block_dock_zone(layout_ref, [55.0, 55.0, 100.0, 80.0]);
-        assert_eq!(zone_lb, "inside");
-        assert!((hx_lb - 0.0).abs() < 1e-5 && (hy_lb - 0.0).abs() < 1e-5);
-        assert_eq!(box_lb, [50.0, 50.0, 100.0, 80.0]);
-
-        // Midway inside => smooth un-snapped fractional alignment: x0 = 200 out of travel 300 => halign = 0.5.
-        let (zone_mid, hx_mid, hy_mid, _) =
-            classify_block_dock_zone(layout_ref, [200.0, 160.0, 100.0, 80.0]);
-        assert_eq!(zone_mid, "inside");
-        assert!((hx_mid - 0.5).abs() < 1e-5);
-        assert!((hy_mid - 0.5).abs() < 1e-5);
-
-        // Dragging box center outside right spine [410, 160, 100, 80] (center x=460 > 450) => "right".
-        let (zone_right, _, _, _) = classify_block_dock_zone(layout_ref, [410.0, 160.0, 100.0, 80.0]);
-        assert_eq!(zone_right, "right");
-
-        // Dragging box center outside top spine [200, 320, 100, 80] (center y=360 > 350) => "top".
-        let (zone_top, _, _, _) = classify_block_dock_zone(layout_ref, [200.0, 320.0, 100.0, 80.0]);
-        assert_eq!(zone_top, "top");
     }
 }

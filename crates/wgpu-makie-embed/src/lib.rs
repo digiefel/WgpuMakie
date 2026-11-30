@@ -13,7 +13,7 @@ use wgpu_makie_render::WgpuRenderer;
 #[cfg(not(target_arch = "wasm32"))]
 use wgpu_makie_scene::{element_data_pos, format_tooltip, resolve_picked_sample};
 use wgpu_makie_scene::{
-    point_inside_legend, CameraController, DirectManipController, DragTarget, InteractionUpdate,
+    point_inside_legend, CameraController, DirectManipController, InteractionUpdate,
     SceneGraph, ToolMode,
 };
 
@@ -62,7 +62,9 @@ impl EmbeddedViewer {
     /// Apply a decoded [`ServerMessage`] to either the editor model or the retained scene graph.
     pub fn apply_server_message(&mut self, msg: ServerMessage) {
         let editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
-        if !self.editor.apply_server_message(&msg) {
+        if let ServerMessage::LayoutPreview { seq, boxes } = msg {
+            self.outbound.extend(self.manip.on_layout_preview(seq, boxes));
+        } else if !self.editor.apply_server_message(&msg) {
             self.graph.apply(msg);
         }
         if editor_off {
@@ -290,7 +292,7 @@ impl EmbeddedViewer {
                 let mo = self.manip.on_pointer_down(
                     &self.graph,
                     self.editor.doc.as_ref(),
-                    ToolMode::Edit,
+                    ToolMode::Navigate,
                     self.pointer_unitless,
                     0,
                 );
@@ -346,14 +348,7 @@ impl EmbeddedViewer {
             let bit = 1u8 << button;
             self.buttons_mask &= !bit;
             if button == 0 && self.manip.active_drag.is_some() {
-                let quick_legend_click = matches!(
-                    self.manip.active_drag,
-                    Some(DragTarget::BlockMove { kind: LayoutBlockKind::Legend, start_px, .. })
-                    if (start_px[0] - self.pointer_unitless[0])
-                        .hypot(start_px[1] - self.pointer_unitless[1])
-                        < 4.0
-                );
-                if quick_legend_click {
+                if self.manip.clicked_block(self.pointer_unitless) == Some(LayoutBlockKind::Legend) {
                     self.manip.cancel_drag();
                     self.outbound.push(ClientMessage::PointerEvent {
                         x: self.pointer_unitless[0],
@@ -399,7 +394,7 @@ impl EmbeddedViewer {
                         }
                         self.outbound.push(msg);
                     }
-                    if created && self.editor.tool_mode != ToolMode::Brush {
+                    if created && !matches!(self.editor.tool_mode, ToolMode::Brush | ToolMode::Edit) {
                         self.editor.tool_mode = ToolMode::Navigate;
                     }
                 }

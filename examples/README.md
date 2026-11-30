@@ -21,11 +21,22 @@ cd lib/WgpuMakie/crates && cargo build --release --bin wgpu-makie-viewer
 - `07_live_streaming_60hz.jl`: Live 2-channel `Observable` waveform and peak marker updated at 60 Hz.
 - `08_linked_axes_and_3d_compose.jl`: Multi-panel figure with linked linear and `log10` 2D axes, a colorbar, and a 3D `Axis3` scene.
 - `09_annotations_and_fit_labels.jl`: Declarative annotations (`:fit_label`, `:callout`, `:arrow`, `:vspan`, `:hline`, `:text`) that the editor changes like the rest of the plot.
-- `10_interactive_layout_insets_brush.jl`: Multi-panel layout with a zoom inset axis, dockable legend, colorbar, subplot dividers, and a `screen.brush_selection` callback.
+- `10_interactive_layout_insets_brush.jl`: Two plots with a zoom inset, a legend and a colorbar, which you can all drag to other places, and a `screen.brush_selection` callback.
 
 ## Interactive Toolbar Modes
 
-Select `Edit` in the top toolbar to drag annotation handles, subplot dividers, legends, colorbars, and zoom inset corners. Select `Text`, `Arrow`, `Callout`, `V-Span`, `H-Span`, `Rect`, or `Inset` to add overlays directly on the canvas, or select `Brush` to select a rectangular data subset.
+While the editor is open, drag any of these to change the layout of the figure:
+
+- **A plot**: drag it by the handle above its top left corner. With the `Edit` tool, you can also drag it by any point inside it. Drop it near a side of another plot to put it on that side, or in the middle to swap the two plots.
+- **A legend, colorbar or label**: drop it beside a plot, or beside another legend, colorbar or label. To place it along several plots, drop it just outside them, near the gap between two plots. You can also drop a legend inside any plot.
+- **An inset**: drag it to move it, or drag one of its corners to resize it. You can drop it in any plot.
+- **The divider between two rows or columns of plots**: drag it to resize them.
+
+Near an edge of the figure, a drop places a plot, legend, colorbar or label along that whole edge. During a drag, the viewer shows where everything will land, and undo brings back the layout from before the drop.
+
+In a plot made with `@plot`, you can drag the legend, the colorbars and the insets, and each change also changes the code of the plot. If the plot has no colorbar, you can drag its dividers too. A legend or an inset inside a plot always goes in the first one.
+
+You can also drag the handles of an annotation. Select `Text`, `Arrow`, `Callout`, `V-Span`, `H-Span`, `Rect`, or `Inset` to add overlays directly on the canvas, or select `Brush` to select a rectangular data subset.
 
 ## Running
 

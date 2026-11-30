@@ -941,39 +941,28 @@ mod tests {
         // Topmost inset overlapping a legend blocks legend hit
         graph.apply(wgpu_makie_proto::ServerMessage::UpsertLayoutMeta {
             layout: wgpu_makie_proto::LayoutMeta {
-                nrows: 1,
-                ncols: 1,
                 figure_size: [500.0, 500.0],
                 blocks: vec![
                     wgpu_makie_proto::LayoutBlockMeta {
                         block_id: 1,
                         kind: LayoutBlockKind::Legend,
                         bbox_px: [300.0, 200.0, 100.0, 80.0],
-                        parent_axis_id: None,
+                        parent_id: None,
                         scene_id: None,
-                        row_span: [1, 1],
-                        col_span: [1, 1],
-                        halign: 0.9,
-                        valign: 0.9,
-                        rel_size: [0.2, 0.2],
-                        dock_position: "inside".into(),
+                        is_vertical: true,
+                        movable: true,
                     },
                     wgpu_makie_proto::LayoutBlockMeta {
                         block_id: 2,
                         kind: LayoutBlockKind::Inset,
                         bbox_px: [290.0, 190.0, 120.0, 100.0],
-                        parent_axis_id: Some(10),
+                        parent_id: Some(10),
                         scene_id: None,
-                        row_span: [1, 1],
-                        col_span: [1, 1],
-                        halign: 0.9,
-                        valign: 0.9,
-                        rel_size: [0.3, 0.3],
-                        dock_position: "inside".into(),
+                        is_vertical: false,
+                        movable: true,
                     },
                 ],
                 splits: vec![],
-                drag_specs: vec![],
             },
         });
         assert!(!point_inside_legend(&graph, [340.0, 230.0]));
