@@ -160,6 +160,12 @@ Makie.isvisible(screen::Screen) = screen.config.visible
 Base.isopen(screen::Screen) = screen.open && !isnothing(screen.viewer) && screen.viewer.open[]
 Makie.px_per_unit(screen::Screen)::Float64 = Float64(screen.config.px_per_unit)
 Base.size(screen::Screen) = isnothing(screen.scene) ? screen.config.size : Base.size(screen.scene)
+# Makie calls this after it resizes the figure.
+# TODO: resize the window of the native viewer too.
+function Base.resize!(screen::Screen, width, height)
+    screen.defer_flush[] || flush_updates!(screen; include_axes = true, include_layout = true)
+    return nothing
+end
 
 function _ensure_viewer!(screen::Screen, scene::Scene)
     if !isnothing(screen.viewer) && screen.viewer.open[]
