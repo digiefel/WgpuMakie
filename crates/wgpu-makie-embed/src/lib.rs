@@ -232,11 +232,6 @@ impl EmbeddedViewer {
     pub fn on_resize(&mut self, logical_width: u32, logical_height: u32, px_per_unit: f32) {
         self.graph.px_per_unit = px_per_unit.max(0.5);
         self.graph.size = [logical_width.max(1), logical_height.max(1)];
-        self.outbound.push(ClientMessage::ResizeEvent {
-            width: self.graph.size[0],
-            height: self.graph.size[1],
-            px_per_unit: self.graph.px_per_unit,
-        });
     }
 
     /// Handle pointer movement in Makie unitless bottom-left coordinates.

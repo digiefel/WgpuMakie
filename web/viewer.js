@@ -1,107 +1,101 @@
-// Browser glue connecting `wgpu_makie_web` WASM to a WebSocket MessagePack stream.
+// The viewer of WgpuMakie in a web page: it draws one figure on a canvas, and turns the mouse into
+// the messages that change the figure. The page brings the messages to it and from it:
+//
+//     display_in_client ── messages ──▶ page ── receive ──▶ viewer ──▶ canvas
+//     receive!          ◀─ messages ─── page ◀── send ───── viewer ◀── mouse
+//
+// `build.sh` builds the WebAssembly module that this file loads.
+// TODO: touch, and the keys.
+// TODO: tooltips: the WebAssembly viewer does not look for the point under the mouse.
 
-export async function startWgpuMakieWeb({
-  wasmModuleUrl = "./pkg/wgpu_makie_web.js",
-  wsUrl = null,
-} = {}) {
-  const canvas = document.getElementById("wgpu-canvas");
-  const statusEl = document.getElementById("status");
-  const tooltipEl = document.getElementById("tooltip");
-  const copyBtn = document.getElementById("copy-code");
+import init, { WebViewer } from '../crates/target/web-module/wgpu_makie_web.js'
 
-  const wasm = await import(wasmModuleUrl);
-  await wasm.default();
-  const viewer = await wasm.WebViewer.create(canvas);
-  statusEl.textContent = "Ready";
+let loading
 
-  function syncSize() {
-    const rect = canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.round(rect.width * dpr));
-    canvas.height = Math.max(1, Math.round(rect.height * dpr));
-    viewer.resize(Math.max(1, Math.round(rect.width)), Math.max(1, Math.round(rect.height)), dpr);
+/**
+ * Draw a figure in `element`, in place of what it holds, at the size of `element`.
+ *
+ * `first` holds the first messages of the figure, as `display_in_client` gives them. `send` is
+ * called with each message for `receive!`.
+ *
+ * `receive` applies later messages, and the viewer draws them at the next frame. The viewer does
+ * not follow the size of `element`, nor tell the host of it: call `resize` after a change, and give
+ * the figure in Julia the same size.
+ *
+ * @param {HTMLElement} element
+ * @param {Uint8Array[]} first
+ * @param {(message: Uint8Array) => void} send
+ * @returns {Promise<{ receive(messages: Uint8Array[]): void, resize(): void, close(): void }>}
+ */
+export async function openViewer(element, first, send) {
+  await (loading ??= init())
+  const canvas = document.createElement('canvas')
+  canvas.style.cssText = 'display: block; width: 100%; height: 100%; touch-action: none'
+  const viewer = await WebViewer.create(canvas)
+
+  // Draw at the next frame, and at the two after it, which show what reaches the graphics card late.
+  let frames = 0
+  const frame = () => {
+    if (!frames) return
+    viewer.render_frame()
+    if (--frames) requestAnimationFrame(frame)
   }
-  syncSize();
-  window.addEventListener("resize", syncSize);
-
-  let ws = null;
-  if (wsUrl) {
-    ws = new WebSocket(wsUrl);
-    ws.binaryType = "arraybuffer";
-    ws.onmessage = (ev) => {
-      viewer.apply_message_bytes(new Uint8Array(ev.data));
-    };
-    ws.onopen = () => {
-      statusEl.textContent = "Connected";
-    };
-    ws.onclose = () => {
-      statusEl.textContent = "Disconnected";
-    };
+  const draw = () => {
+    if (!frames) requestAnimationFrame(frame)
+    frames = 3
+  }
+  const resize = () => {
+    const { clientWidth: width, clientHeight: height } = element
+    if (!width || !height) return
+    canvas.width = Math.round(width * devicePixelRatio)
+    canvas.height = Math.round(height * devicePixelRatio)
+    viewer.resize(width, height, devicePixelRatio)
+    draw()
+  }
+  const receive = messages => {
+    for (const message of messages) viewer.apply_message_bytes(message)
+    draw()
   }
 
-  function flushOutbound() {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    const frames = viewer.drain_outbound_bytes();
-    for (const f of frames) {
-      ws.send(f);
-    }
+  // The viewer counts the mouse in logical pixels from the bottom left corner, and numbers the
+  // buttons left, right, middle.
+  const button = event => [0, 2, 1][event.button] ?? 0
+  const modifiers = event => (event.shiftKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.altKey ? 4 : 0)
+  const on = (name, f) =>
+    canvas.addEventListener(name, event => {
+      const box = canvas.getBoundingClientRect()
+      viewer.on_pointer_move(event.clientX - box.left, box.bottom - event.clientY)
+      f(event)
+      for (const message of viewer.drain_outbound_bytes()) send(message)
+      draw()
+    })
+  on('pointermove', () => {})
+  on('pointerdown', event => {
+    // A drag goes on outside the canvas.
+    canvas.setPointerCapture(event.pointerId)
+    viewer.on_pointer_down(button(event), modifiers(event))
+  })
+  on('pointerup', event => viewer.on_pointer_up(button(event)))
+  on('wheel', event => {
+    event.preventDefault()
+    viewer.on_wheel(event.deltaX / 40, -event.deltaY / 40, modifiers(event))
+  })
+  // The right button pans.
+  canvas.addEventListener('contextmenu', event => event.preventDefault())
+
+  // The first message has the size at which Julia made the figure, so the size of the page comes after it.
+  for (const message of first) viewer.apply_message_bytes(message)
+  resize()
+  viewer.render_frame()
+  element.replaceChildren(canvas)
+
+  return {
+    receive,
+    resize,
+    close() {
+      frames = 0
+      canvas.remove()
+      viewer.free()
+    },
   }
-
-  function modifiersOf(ev) {
-    return (ev.shiftKey ? 1 : 0) | ((ev.ctrlKey || ev.metaKey) ? 2 : 0) | (ev.altKey ? 4 : 0);
-  }
-
-  function pointerCoords(ev) {
-    const rect = canvas.getBoundingClientRect();
-    return [ev.clientX - rect.left, rect.height - (ev.clientY - rect.top)];
-  }
-
-  canvas.addEventListener("pointermove", (ev) => {
-    const [x, y] = pointerCoords(ev);
-    viewer.on_pointer_move(x, y);
-    const tip = viewer.hover_tooltip();
-    if (tip) {
-      tooltipEl.style.display = "block";
-      tooltipEl.style.left = `${ev.clientX + 12}px`;
-      tooltipEl.style.top = `${ev.clientY - 12}px`;
-      tooltipEl.textContent = tip;
-    } else {
-      tooltipEl.style.display = "none";
-    }
-    flushOutbound();
-  });
-
-  canvas.addEventListener("pointerdown", (ev) => {
-    const [x, y] = pointerCoords(ev);
-    viewer.on_pointer_move(x, y);
-    viewer.on_pointer_down(ev.button, modifiersOf(ev));
-    flushOutbound();
-  });
-
-  canvas.addEventListener("pointerup", (ev) => {
-    viewer.on_pointer_up(ev.button);
-    flushOutbound();
-  });
-
-  canvas.addEventListener("wheel", (ev) => {
-    ev.preventDefault();
-    viewer.on_wheel(ev.deltaX / 40, -ev.deltaY / 40, modifiersOf(ev));
-    flushOutbound();
-  }, { passive: false });
-
-  copyBtn.addEventListener("click", async () => {
-    const code = viewer.exported_code();
-    if (code && navigator.clipboard) {
-      await navigator.clipboard.writeText(code);
-      statusEl.textContent = "Copied Grafico Code";
-    }
-  });
-
-  function frameLoop() {
-    viewer.render_frame();
-    requestAnimationFrame(frameLoop);
-  }
-  requestAnimationFrame(frameLoop);
-
-  return viewer;
 }

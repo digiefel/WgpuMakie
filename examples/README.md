@@ -38,8 +38,9 @@ julia -i --project=. lib/WgpuMakie/examples/01_lines_scatter_2d.jl
 
 ## WebAssembly Viewer
 
-Build the WebAssembly bundle and serve `lib/WgpuMakie/web/index.html` alongside `wasm-pack` output when targeting a browser or Tauri WebView:
+Build the viewer for web pages. A page draws a figure with `openViewer` of
+`lib/WgpuMakie/web/viewer.js`, from the messages of `WgpuMakie.display_in_client`:
 
 ```bash
-cd lib/WgpuMakie/crates && cargo build --release --target wasm32-unknown-unknown -p wgpu-makie-web
+sh lib/WgpuMakie/web/build.sh
 ```
