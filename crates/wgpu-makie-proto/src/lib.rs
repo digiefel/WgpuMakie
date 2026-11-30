@@ -74,7 +74,11 @@ impl BufferDType {
 pub struct TypedBuffer {
     pub dtype: BufferDType,
     pub len: u32,
+    /// Empty in a message when the viewer already has the array with this `id`.
     pub bytes: ByteBuf,
+    /// The id of these values, or 0 for an array that has none.
+    #[serde(default)]
+    pub id: u64,
 }
 
 impl TypedBuffer {
@@ -87,6 +91,7 @@ impl TypedBuffer {
             dtype: BufferDType::F32,
             len: values.len() as u32,
             bytes: ByteBuf::from(bytes),
+            id: 0,
         }
     }
 
@@ -99,6 +104,7 @@ impl TypedBuffer {
             dtype: BufferDType::U32,
             len: values.len() as u32,
             bytes: ByteBuf::from(bytes),
+            id: 0,
         }
     }
 
@@ -108,6 +114,7 @@ impl TypedBuffer {
             dtype: BufferDType::U8,
             len,
             bytes: ByteBuf::from(values),
+            id: 0,
         }
     }
 
@@ -187,6 +194,7 @@ impl TypedBuffer {
     pub fn set_raw_bytes(&mut self, len: u32, bytes: Vec<u8>) {
         self.len = len;
         self.bytes = ByteBuf::from(bytes);
+        self.id = 0;
     }
 }
 

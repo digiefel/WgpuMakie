@@ -158,11 +158,15 @@ impl SceneGraph {
                 self.layout = Some(layout);
                 self.revision += 1;
             }
-            ServerMessage::UpsertPlot { plot } => {
+            ServerMessage::UpsertPlot { mut plot } => {
                 let id = plot.id;
                 let rev = self.revision + 1;
                 self.revision = rev;
-                let (line_lod, scatter_lod) = build_lods(&plot.primitive);
+                let (line_lod, scatter_lod) = self
+                    .plots
+                    .get_mut(&id)
+                    .and_then(|old| take_points(&mut plot.primitive, old))
+                    .unwrap_or_else(|| build_lods(&plot.primitive));
                 let is_new = !self.plots.contains_key(&id);
                 self.plots.insert(
                     id,
@@ -293,6 +297,26 @@ impl SceneGraph {
     }
 }
 
+fn positions_mut(primitive: &mut PrimitiveKind) -> Option<&mut TypedBuffer> {
+    match primitive {
+        PrimitiveKind::Lines(l) => Some(&mut l.positions),
+        PrimitiveKind::Scatter(s) => Some(&mut s.positions),
+        _ => None,
+    }
+}
+
+/// When `new` gives the id of the points of `old` without the points, move them from `old` into
+/// `new`, and return the simplified versions made from them.
+fn take_points(new: &mut PrimitiveKind, old: &mut PlotEntry) -> Option<(Option<LineLod>, Option<ScatterLod>)> {
+    let new_points = positions_mut(new)?;
+    let old_points = positions_mut(&mut old.payload.primitive)?;
+    if new_points.id == 0 || new_points.id != old_points.id || !new_points.bytes.is_empty() {
+        return None;
+    }
+    std::mem::swap(new_points, old_points);
+    Some((old.line_lod.take(), old.scatter_lod.take()))
+}
+
 fn build_lods(primitive: &PrimitiveKind) -> (Option<LineLod>, Option<ScatterLod>) {
     match primitive {
         PrimitiveKind::Lines(lines) if !lines.is_segments => {
@@ -324,10 +348,8 @@ fn apply_buffer_patch(
     total_elems: u32,
     patch: TypedBuffer,
 ) -> bool {
-    let target = match (primitive, field) {
-        (PrimitiveKind::Lines(l), "positions") => &mut l.positions,
-        (PrimitiveKind::Scatter(s), "positions") => &mut s.positions,
-        _ => return false,
+    let Some(target) = positions_mut(primitive).filter(|_| field == "positions") else {
+        return false;
     };
     if target.dtype != patch.dtype {
         return false;

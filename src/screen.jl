@@ -50,6 +50,7 @@ mutable struct Screen <: Makie.MakieScreen
     axis3_initial::Dict{UInt64, Tuple{Float64, Float64, Float64}}
     scene_observers::Dict{UInt64, Vector{Any}}
     plot_observers::Dict{UInt64, Tuple{AbstractPlot, Any}}
+    sent_points::Dict{UInt64, UInt64}  # plot => id of the points that the viewer has
     plot_zorder::Dict{UInt64, Int32}
     plot_effective_inspectable::Dict{UInt64, Bool}
     axis_observers::Dict{UInt64, Any}
@@ -102,6 +103,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Dict{UInt64, Tuple{Float64, Float64, Float64}}(),
         Dict{UInt64, Vector{Any}}(),
         Dict{UInt64, Tuple{AbstractPlot, Any}}(),
+        Dict{UInt64, UInt64}(),
         Dict{UInt64, Int32}(),
         Dict{UInt64, Bool}(),
         Dict{UInt64, Any}(),
@@ -178,6 +180,7 @@ end
 # Make `vp` the viewer of `screen`, and send it the messages that come before the figure.
 function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     screen.viewer = vp
+    @lock screen.flush_lock empty!(screen.sent_points)
     screen.closed_event = Base.Event()
     screen.open = true
     _ensure_event_worker!(screen)
@@ -245,10 +248,7 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, motion = n
         _ensure_viewer!(screen, scene)
         Makie.events(scene).window_open[] = true
         if !isempty(init_msgs) && !isnothing(screen.viewer) && screen.open
-            send_msg!(screen.viewer, Dict{String, Any}(
-                "op" => "batch",
-                "messages" => init_msgs,
-            ))
+            _send_batch!(screen, init_msgs)
         end
     finally
         screen.defer_flush[] = false
@@ -276,7 +276,7 @@ function Base.insert!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
         z = Ref(Int32(length(screen.id_to_plot)))
         msgs = Dict{String, Any}[]
         _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
-        !isempty(msgs) && send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
+        !isempty(msgs) && _send_batch!(screen, msgs)
     end
     return nothing
 end
@@ -302,7 +302,7 @@ function Base.delete!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
         end
     end
     if !isnothing(screen.viewer) && screen.viewer.open[]
-        send_msg!(screen.viewer, Dict{String, Any}("op" => "remove_plot", "id" => pid))
+        _send_batch!(screen, [Dict{String, Any}("op" => "remove_plot", "id" => pid)])
     end
     return nothing
 end

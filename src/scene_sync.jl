@@ -322,10 +322,22 @@ function _sync_subtree!(screen, scene::Scene, parent_id::Union{Nothing, UInt64},
     _collect_subtree_msgs!(screen, scene, parent_id, msgs, z_counter)
 
     if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
-        send_msg!(screen.viewer, Dict{String, Any}(
-            "op" => "batch",
-            "messages" => msgs,
-        ))
+        _send_batch!(screen, msgs)
+    end
+    return nothing
+end
+
+# Send `msgs`, which can draw or remove plots, and then note the points that the viewer has.
+function _send_batch!(screen, msgs)
+    @lock screen.flush_lock begin
+        send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
+        for msg in msgs
+            if msg["op"] == "remove_plot"
+                delete!(screen.sent_points, msg["id"])
+            elseif msg["op"] == "upsert_plot" && msg["plot"]["primitive"]["kind"] in ("lines", "scatter")
+                screen.sent_points[msg["plot"]["id"]] = get(msg["plot"]["primitive"]["positions"], "id", UInt64(0))
+            end
+        end
     end
     return nothing
 end
@@ -1257,7 +1269,8 @@ function _collect_flush_msgs!(
                     haskey(screen.id_to_plot, pid) || continue
                     z = get(screen.plot_zorder, pid, Int32(0))
                     insp_ov = get(screen.plot_effective_inspectable, pid, nothing)
-                    msg, extras = _build_plot_payload(screen, sc, plot, pid, UInt64(objectid(sc)), z; inspectable_override = insp_ov)
+                    msg, extras = _build_plot_payload(screen, sc, plot, pid, UInt64(objectid(sc)), z;
+                        inspectable_override = insp_ov, sent_points = get(screen.sent_points, pid, UInt64(0)))
                     append!(msgs, extras)
                     !isnothing(msg) && push!(msgs, msg)
                 end
@@ -1299,7 +1312,7 @@ function flush_updates!(
             reconcile_tree,
         )
         if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
-            send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
+            _send_batch!(screen, msgs)
         end
     end
     return nothing

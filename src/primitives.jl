@@ -255,7 +255,30 @@ function _ensure_clip_planes!(attr, clip_sym = nothing)
     end
 end
 
-function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plot_id::UInt64, scene_id::UInt64, z_order::Int32; inspectable_override::Union{Nothing, Bool} = nothing)
+const POINTS_ID = Threads.Atomic{UInt64}(0)
+
+# The points of a line or scatter plot, with an id that changes whenever they do. The viewer keeps
+# the points that it has when a message gives their id without them, so points whose id is
+# `sent_id` are left out.
+function _pack_points(attr, sent_id::UInt64)
+    if !haskey(attr, :wgpu_points_id)
+        # Makie runs this only when the points change.
+        Makie.ComputePipeline.register_computation!(attr, [:positions_transformed_f32c], [:wgpu_points_id]) do _, _, _
+            return (Threads.atomic_add!(POINTS_ID, UInt64(1)) + UInt64(1),)
+        end
+    end
+    # The id is read first: if the points change in between, they are sent again with the next id.
+    id = attr[:wgpu_points_id][]::UInt64
+    points = attr[:positions_transformed_f32c][]
+    buffer = id == sent_id ? Dict{String, Any}("dtype" => "f32", "len" => UInt32(3 * length(points)), "bytes" => Binary(UInt8[])) :
+             pack_vec3_buf(points)
+    buffer["id"] = id
+    return buffer
+end
+
+# With `sent_points`, the id of the points that the viewer has for `plot`, the message leaves out
+# those points. Only an update of a plot that the viewer already shows can use it.
+function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plot_id::UInt64, scene_id::UInt64, z_order::Int32; inspectable_override::Union{Nothing, Bool} = nothing, sent_points::UInt64 = UInt64(0))
     attr = plot.attributes
     extra_msgs = Dict{String, Any}[]
 
@@ -265,7 +288,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         if plot isa Lines && !haskey(attr, :gl_miter_limit)
             Makie.add_computation!(attr, :gl_miter_limit)
         end
-        positions = attr[:positions_transformed_f32c][]
+        points = _pack_points(attr, sent_points)
         scolor = attr[:scaled_color][]
         cmap = _extract_colormap(attr)
         lw = attr[:uniform_linewidth][]
@@ -281,7 +304,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         prim = Dict{String, Any}(
             "kind" => "lines",
             "is_segments" => (plot isa LineSegments),
-            "positions" => pack_vec3_buf(positions),
+            "positions" => points,
             "colors" => _pack_color_source(scolor),
             "linewidth" => pack_scalar_or_f32_buf(lw),
             "linecap" => _linecap_code(attr[:linecap][]),
@@ -313,7 +336,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
             !isnothing(atlas_msg) && push!(extra_msgs, atlas_msg)
         end
 
-        positions = attr[:positions_transformed_f32c][]
+        points = _pack_points(attr, sent_points)
         m = attr[:marker][]
         scolor = m isa AbstractMatrix ? Makie.to_color(m) : attr[:scaled_color][]
         cmap = _extract_colormap(attr)
@@ -322,7 +345,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
 
         prim = Dict{String, Any}(
             "kind" => "scatter",
-            "positions" => pack_vec3_buf(positions),
+            "positions" => points,
             "colors" => _pack_color_source(scolor),
             "quad_scale" => pack_scalar_or_vec2_buf(attr[:quad_scale][]),
             "quad_offset" => pack_scalar_or_vec2_buf(attr[:quad_offset][]),
