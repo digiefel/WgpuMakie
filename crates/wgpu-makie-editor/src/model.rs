@@ -72,6 +72,8 @@ pub struct EditorModel {
     pub selected_layer: Option<u32>,
     pub selected_elem: Option<(u64, u32)>,
     pub selected_pos: Option<[f64; 3]>,
+    /// The layer of the Grafico plot that drew `selected_elem`.
+    pub clicked_layer: Option<u32>,
     pub hovered_sample: Option<(u64, u32, [f64; 3])>,
     pub custom_tooltips: HashMap<(u64, u32), String>,
     pub expr_mode: HashSet<String>,
@@ -175,6 +177,14 @@ impl EditorModel {
                 self.doc = Some(state.clone());
                 true
             }
+            ServerMessage::LayerClicked { layer_id } => {
+                let listed = self.doc.as_ref().is_some_and(|d| d.layers.iter().any(|l| l.id == *layer_id));
+                if self.selected_elem.is_some() && listed {
+                    self.clicked_layer = Some(*layer_id);
+                    self.selected_layer = Some(*layer_id);
+                }
+                true
+            }
             ServerMessage::CodeExportReply {
                 code,
                 include_imports,
@@ -256,10 +266,18 @@ impl EditorModel {
         None
     }
 
-    /// Record the user's clicked plot element for the Inspector tab and dock.
+    /// While the inspector is on, mark the plot element that the user clicked, and open its plot in
+    /// the layers of a figure without a Grafico plot. Julia tells which layer of a Grafico plot drew it.
     pub fn set_selection(&mut self, sel: Option<(u64, u32)>, pos: Option<[f64; 3]>) {
+        if !self.show_inspector_dock {
+            return;
+        }
         self.selected_elem = sel;
         self.selected_pos = pos;
+        self.clicked_layer = None;
+        if let Some((plot_id, _)) = sel {
+            self.expanded_plots = HashSet::from([plot_id]);
+        }
     }
 
     /// Return `true` when the active Grafico inspector uses a custom Julia callback function.

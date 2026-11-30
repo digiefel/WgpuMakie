@@ -563,7 +563,9 @@ impl EmbeddedViewer {
                     plot_id: pid,
                     element_index: idx,
                 });
-                if let (Some((p, i)), Some(ppos)) = (sel, pos) {
+                if let (Some((p, i)), Some(ppos)) =
+                    (self.editor.selected_elem, self.editor.selected_pos)
+                {
                     if self.editor.has_custom_inspector_callback() {
                         self.outbound.push(ClientMessage::EditorCommand {
                             command: EditorCommand::RequestCustomTooltip {
@@ -764,6 +766,7 @@ mod tests {
         ev.prepare_and_encode(&hr.device, &hr.queue, &mut encoder, &view, 200, 200);
         hr.queue.submit(Some(encoder.finish()));
 
+        ev.editor.show_inspector_dock = true;
         ev.on_pointer_move(100.0, 100.0);
         ev.pick_and_select(&hr.device, &hr.queue, 200, 200);
         assert_eq!(ev.editor.selected_elem.map(|(p, _)| p), Some(77));

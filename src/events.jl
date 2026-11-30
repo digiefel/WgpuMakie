@@ -315,6 +315,8 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
             plt = get(screen.id_to_plot, UInt64(pid_raw), nothing)
             idx = isnothing(idx_raw) ? nothing : Int(idx_raw) + 1
             screen.selection[] = isnothing(plt) ? nothing : (plt, idx)
+            layer = _layer_id(screen, plt)
+            isnothing(layer) || send_msg!(screen.viewer, Dict{String, Any}("op" => "layer_clicked", "layer_id" => UInt32(layer)))
         end
     elseif op == "brush_selection_changed"
         aid = UInt64(msg["axis_id"])

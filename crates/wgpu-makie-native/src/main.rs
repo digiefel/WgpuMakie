@@ -1332,7 +1332,9 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                                                 plot_id: pid,
                                                 element_index: idx,
                                             });
-                                            if let (Some((p, i)), Some(ppos)) = (sel, pos) {
+                                            if let (Some((p, i)), Some(ppos)) =
+                                                (self.editor.selected_elem, self.editor.selected_pos)
+                                            {
                                                 if self.editor.has_custom_inspector_callback() {
                                                     self.send(ClientMessage::EditorCommand {
                                                         command:

@@ -227,6 +227,7 @@ impl SceneGraph {
             ServerMessage::RequestColorBuffer { .. }
             | ServerMessage::RequestPick { .. }
             | ServerMessage::SyncEditorState { .. }
+            | ServerMessage::LayerClicked { .. }
             | ServerMessage::CodeExportReply { .. }
             | ServerMessage::InspectorTooltipReply { .. }
             | ServerMessage::SyncTimelineState { .. }

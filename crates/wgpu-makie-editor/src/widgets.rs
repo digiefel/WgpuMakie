@@ -61,7 +61,7 @@ pub fn section_card(
                         if is_open { 1.0 } else { 0.0 },
                         &icon_resp.with_new_rect(icon_rect),
                     );
-                    ui.label(egui::RichText::new(title).strong())
+                    ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate())
                 })
                 .response;
             let click_rect = hdr_resp.rect;

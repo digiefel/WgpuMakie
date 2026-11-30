@@ -8,7 +8,7 @@ use crate::widgets::{
     combo_or_expr_row, fuzzy_pick, PickItem, FIELD_FILL, VALUE_TEXT,
     format_rgba_expr, parse_makie_color_expr, prop_row, section_card, segmented_choice,
     slider_or_expr_row, text_or_expr_row, ACCENT_AMBER, ACCENT_INDIGO,
-    ACCENT_STEEL, ACCENT_TEAL, ACCENT_VIOLET, CARD_STROKE, CLEAR_SLOT_WIDTH, LABEL_COL_WIDTH,
+    ACCENT_CORAL, ACCENT_STEEL, ACCENT_TEAL, ACCENT_VIOLET, CARD_STROKE, CLEAR_SLOT_WIDTH, LABEL_COL_WIDTH,
     MUTED_LABEL,
 };
 use wgpu_makie_proto::{
@@ -263,6 +263,7 @@ pub fn draw_toolbar(
             )
             .clicked()
             {
+                model.set_selection(None, None);
                 model.show_inspector_dock = !model.show_inspector_dock;
             }
             if model.show_fps {
@@ -325,6 +326,13 @@ pub fn draw_editor_panel(
     graph: &mut SceneGraph,
 ) -> Vec<EditorAction> {
     let mut actions = Vec::new();
+    // A panel of egui grows to fit what it shows and stays that wide. Here the contents get an area of
+    // their own, so only the user changes the width.
+    let area = ui.available_rect_before_wrap();
+    let mut contents = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    contents.shrink_clip_rect(area);
+    ui.advance_cursor_after_rect(area);
+    let ui = &mut contents;
     ui.spacing_mut().item_spacing = egui::vec2(4.0, 5.0);
     ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
     // Values and names in VALUE_TEXT, and text fields in FIELD_FILL; labels keep MUTED_LABEL.
@@ -459,6 +467,7 @@ pub fn draw_inspector_dock(
                 let text = format_tooltip(entry.payload.inspector.as_ref(), pos, idx, is_3d);
                 egui::Grid::new("inspector_fields_grid")
                     .num_columns(2)
+                    .max_col_width(0.5 * ui.available_width() - ui.spacing().item_spacing.x)
                     .striped(true)
                     .show(ui, |ui| {
                         let meta = entry.payload.inspector.as_ref();
@@ -518,6 +527,8 @@ pub fn draw_inspector_dock(
                 }
             });
         }
+    } else if !model.show_inspector_dock {
+        ui.label("Inspector off");
     } else if model.brush.is_none() {
         ui.label("Click a data point or curve to inspect its values, or use Brush to select a region.");
     }
@@ -597,9 +608,10 @@ fn draw_layers_tab(
             for layer in &doc.layers {
                 let named = layer.is_statement_only;
                 let is_sel = model.selected_layer == Some(layer.id);
+                let clicked = model.clicked_layer == Some(layer.id);
                 let row = egui::Frame::NONE
                     .fill(egui::Color32::from_rgb(38, 43, 51))
-                    .stroke(egui::Stroke::new(1.0, CARD_STROKE))
+                    .stroke(egui::Stroke::new(1.0, if clicked { ACCENT_CORAL } else { CARD_STROKE }))
                     .corner_radius(4.0)
                     .inner_margin(egui::Margin::symmetric(5, 3))
                     .show(ui, |ui| {
@@ -639,8 +651,15 @@ fn draw_layers_tab(
                                 (None, true) => "Layer".to_string(),
                             };
                             // A click on the header outside its controls unfolds the layer, or folds it.
+                            // The title leaves room for the remove button and the arrow.
+                            let title_width = ui.available_width() - CLEAR_SLOT_WIDTH - 24.0;
                             let mut toggle = ui
-                                .add(egui::Label::new(title).selectable(false).sense(egui::Sense::click()))
+                                .scope(|ui| {
+                                    ui.set_max_width(title_width);
+                                    let title = egui::Label::new(title).selectable(false).truncate();
+                                    ui.add(title.sense(egui::Sense::click()))
+                                })
+                                .inner
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked();
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1235,23 +1254,11 @@ fn draw_plain_layers_fallback(
     graph: &mut SceneGraph,
     actions: &mut Vec<EditorAction>,
 ) {
-    let inset_axis_ids: std::collections::HashSet<u64> = graph
-        .layout
-        .as_ref()
-        .map(|l| {
-            l.blocks
-                .iter()
-                .filter(|b| b.kind == wgpu_makie_proto::LayoutBlockKind::Inset)
-                .map(|b| b.block_id)
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut data_scene_ids: std::collections::HashSet<u64> = graph
-        .axes
-        .values()
-        .filter(|a| !inset_axis_ids.contains(&a.axis_id))
-        .map(|a| a.data_scene_id)
-        .collect();
+    // The scene of a 2D axis holds only the user's plots. A 3D scene can also hold parts of its axis,
+    // which are not inspectable.
+    let axis_titles: std::collections::HashMap<u64, String> =
+        graph.axes.values().map(|a| (a.data_scene_id, a.title.clone())).collect();
+    let mut data_scene_ids: std::collections::HashSet<u64> = axis_titles.keys().copied().collect();
     if let Some(layout) = &graph.layout {
         for blk in &layout.blocks {
             if blk.kind == wgpu_makie_proto::LayoutBlockKind::Axis3 {
@@ -1272,18 +1279,26 @@ fn draw_plain_layers_fallback(
         .copied()
         .filter(|pid| {
             graph.plots.get(pid).is_some_and(|e| {
-                e.payload.inspectable
-                    && (data_scene_ids.is_empty() || data_scene_ids.contains(&e.payload.scene_id))
+                axis_titles.contains_key(&e.payload.scene_id)
+                    || (e.payload.inspectable
+                        && (data_scene_ids.is_empty() || data_scene_ids.contains(&e.payload.scene_id)))
             })
         })
         .collect();
     if display_ids.is_empty() {
-        ui.label("No inspectable plot layers.");
+        ui.label("No layers");
         return;
     }
     let mut touched_rev = false;
+    let mut last_scene = None;
     for (idx, pid) in display_ids.into_iter().enumerate() {
         if let Some(entry) = graph.plots.get_mut(&pid) {
+            // With several axes, the title of each comes before its plots.
+            if axis_titles.len() > 1 && last_scene.replace(entry.payload.scene_id) != Some(entry.payload.scene_id) {
+                let title = axis_titles.get(&entry.payload.scene_id).map_or("", String::as_str);
+                let text = egui::RichText::new(if title.is_empty() { "Axis" } else { title });
+                ui.add(egui::Label::new(text.color(MUTED_LABEL).small()).truncate());
+            }
             let mut vis = entry.payload.visible;
             let color_mode = plain_plot_color_mode(&entry.payload.primitive);
             let size_spec = plain_plot_size_attr(&entry.payload.primitive);
@@ -1297,7 +1312,10 @@ fn draw_plain_layers_fallback(
                 .unwrap_or(fallback_name.as_str())
                 .to_string();
             let expanded = model.expanded_plots.contains(&pid);
-            ui.horizontal(|ui| {
+            let clicked_in_plot = model.selected_elem.is_some_and(|(plot_id, _)| plot_id == pid);
+            let row = egui::Frame::NONE.corner_radius(4.0);
+            let row = if clicked_in_plot { row.stroke(egui::Stroke::new(1.0, ACCENT_CORAL)) } else { row };
+            row.show(ui, |ui| ui.horizontal(|ui| {
                 if ui.checkbox(&mut vis, "").changed() {
                     entry.payload.visible = vis;
                     model.push_message(
@@ -1314,14 +1332,14 @@ fn draw_plain_layers_fallback(
                 }
                 let (srect, _) = ui.allocate_exact_size(egui::vec2(14.0, 10.0), egui::Sense::hover());
                 paint_plot_swatch(ui.painter(), srect, &entry.payload.primitive);
-                if ui.selectable_label(expanded, &label).clicked() {
+                if ui.add(egui::Button::selectable(expanded, &label).truncate()).clicked() {
                     if expanded {
                         model.expanded_plots.remove(&pid);
                     } else {
                         model.expanded_plots.insert(pid);
                     }
                 }
-            });
+            }));
             if expanded {
                 ui.indent(format!("plain_indent_{pid}"), |ui| {
                     match color_mode {
@@ -3511,7 +3529,7 @@ pub fn draw_canvas_overlays(
         }
     }
 
-    if model.show_inspector_dock || graph.editor_visible {
+    if model.show_inspector_dock {
         if let (Some((pid, _)), Some(pos)) = (model.selected_elem, model.selected_pos) {
             draw_sample_indicator(
                 &painter,
@@ -3525,8 +3543,6 @@ pub fn draw_canvas_overlays(
                 6.2,
             );
         }
-    }
-    if model.show_inspector_dock {
         if let Some((pid, _, pos)) = model.hovered_sample {
             draw_sample_indicator(
                 &painter,

@@ -1157,6 +1157,10 @@ pub enum ServerMessage {
     SetEditorVisible {
         visible: bool,
     },
+    /// The layer of the Grafico plot that drew the plot of the last `SelectionChanged`.
+    LayerClicked {
+        layer_id: u32,
+    },
     SyncEditorState {
         state: EditorDocumentSnapshot,
     },

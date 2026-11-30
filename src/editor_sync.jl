@@ -36,6 +36,21 @@ function _editable_graphic(screen::Screen)
 end
 _grafico(source) = parentmodule(typeof(source[]))
 
+# The place, among the lines of the Grafico plot, of the line that drew a Makie plot or its parent,
+# and `nothing` for other plots.
+function _layer_id(screen::Screen, plot)
+    source = _editable_graphic(screen)
+    isnothing(source) && return nothing
+    G = _grafico(source)
+    while plot isa AbstractPlot && !haskey(G.DRAWN_LINES, plot)
+        plot = plot.parent
+    end
+    plot isa AbstractPlot || return nothing
+    lines = source[].lines
+    ## TODO: Grafico knows a line such as `f * visual(Lines)` by `f`, so the first line that draws `f` is found.
+    return findfirst(i -> something(lines[i].layers.result, Symbol("line ", i)) === G.DRAWN_LINES[plot], eachindex(lines))
+end
+
 # A module in which the editor evaluates the code typed in the GUI, with the names of Makie and
 # Grafico. A name defined in neither, such as the curve of a fit, comes from `Main`.
 const _EDITOR_MODULES = Dict{Module, Module}()

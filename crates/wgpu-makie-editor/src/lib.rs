@@ -292,8 +292,8 @@ mod tests {
         model.apply_server_message(&ServerMessage::SyncEditorState {
             state: sample_snapshot(),
         });
-        model.set_selection(Some((20, 0)), Some([1.0, 2.0, 0.0]));
         model.show_inspector_dock = true;
+        model.set_selection(Some((20, 0)), Some([1.0, 2.0, 0.0]));
         model.hovered_sample = Some((20, 0, [1.0, 2.0, 0.0]));
 
         for tab in [
@@ -469,4 +469,3 @@ mod tests {
         assert!(central_with_dismissed.width() >= 650.0);
     }
 }
-
