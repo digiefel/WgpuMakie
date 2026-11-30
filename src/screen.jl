@@ -41,7 +41,7 @@ mutable struct Screen <: Makie.MakieScreen
     config::ScreenConfig
     scene::Union{Nothing, Scene}
     figure::Union{Nothing, Makie.Figure}
-    viewer::Union{Nothing, ViewerProcess}
+    viewer::Union{Nothing, Viewer}
     atlas_tracker::Set{UInt32}
     id_to_scene::Dict{UInt64, Scene}
     id_to_plot::Dict{UInt64, AbstractPlot}
@@ -166,7 +166,11 @@ function _ensure_viewer!(screen::Screen, scene::Scene)
         return screen.viewer
     end
     headless = !screen.config.visible
-    vp = start_viewer!(msg -> _enqueue_viewer_event!(screen, msg); headless = headless)
+    return _connect!(screen, scene, start_viewer!(msg -> _enqueue_viewer_event!(screen, msg); headless = headless))
+end
+
+# Make `vp` the viewer of `screen`, and send it the messages that come before the figure.
+function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     screen.viewer = vp
     screen.closed_event = Base.Event()
     screen.open = true
@@ -393,6 +397,32 @@ function Base.empty!(screen::Screen)
     screen.figure = nothing
     return nothing
 end
+
+"""
+    display_in_client(send, fig; size = (800, 600), px_per_unit = 1) -> Screen
+
+Show `fig` in a viewer that runs in a client, such as the WebAssembly viewer in a web page, laid out
+at `size` in logical pixels. `send` is called with the bytes of each message for the viewer: first
+the messages that draw the whole figure, and then a message for each change. Each one builds on
+those before it, so the viewer needs all of them, in order. The calls of `send` do not overlap.
+
+Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
+"""
+function display_in_client(send, fig::Makie.Figure; size = (800, 600), px_per_unit = 1)
+    Makie.resize!(fig.scene, size...)
+    screen = Screen(fig.scene, ScreenConfig("", true, px_per_unit, Tuple(size)))
+    _connect!(screen, fig.scene, ClientViewer(send))
+    return display(screen, fig.scene; figure = fig)
+end
+
+"""
+    receive!(screen, bytes)
+
+Apply a message from the client that shows `screen`, such as a new size or the axis limits after a
+zoom. `bytes` is one of the messages that `drain_outbound_bytes` of the WebAssembly viewer gives.
+The call can return before the message is applied.
+"""
+receive!(screen::Screen, bytes::AbstractVector{UInt8}) = _enqueue_viewer_event!(screen, MsgPack.unpack(bytes))
 
 """
     wait(screen::WgpuMakie.Screen)

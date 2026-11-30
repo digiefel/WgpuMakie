@@ -1,4 +1,7 @@
-# Subprocess Unix-socket transport between Julia and `wgpu-makie-viewer`.
+# How a screen exchanges messages with its viewer, the program that draws the figure. A viewer is
+# the process `wgpu-makie-viewer`, reached through a Unix socket, or runs in a client.
+
+abstract type Viewer end
 
 function find_viewer_binary()
     env_bin = get(ENV, "WGPU_MAKIE_VIEWER", "")
@@ -16,7 +19,7 @@ function find_viewer_binary()
     )
 end
 
-mutable struct ViewerProcess
+mutable struct ViewerProcess <: Viewer
     socket_path::String
     server::Sockets.PipeServer
     conn::Union{Nothing, Sockets.PipeEndpoint}
@@ -164,6 +167,28 @@ function send_msg!(vp::ViewerProcess, msg)
     end
     return nothing
 end
+
+# A viewer that runs in a client. `send` gets each message as the bytes of one frame.
+struct ClientViewer <: Viewer
+    send::Any
+    lock::ReentrantLock
+    open::Threads.Atomic{Bool}
+end
+ClientViewer(send) = ClientViewer(send, ReentrantLock(), Threads.Atomic{Bool}(true))
+
+function send_msg!(viewer::ClientViewer, msg)
+    frame = IOBuffer()
+    write_frame(frame, msg)
+    @lock viewer.lock viewer.open[] && viewer.send(take!(frame))
+    return nothing
+end
+
+close_viewer!(viewer::ClientViewer) = (viewer.open[] = false; nothing)
+
+# TODO: ask the client for an image of the figure, and for the plots at a point.
+request_colorbuffer(::ClientViewer, width::Integer, height::Integer, px_per_unit::Real) =
+    error("A figure shown in a client gives no image yet")
+request_pick(::ClientViewer, x::Integer, y::Integer, range::Integer, sorted::Bool) = Tuple{UInt64, UInt32}[]
 
 function request_colorbuffer(vp::ViewerProcess, width::Integer, height::Integer, px_per_unit::Real)
     vp.open[] || error("Viewer is closed")
