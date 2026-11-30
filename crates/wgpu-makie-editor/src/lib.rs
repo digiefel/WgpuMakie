@@ -153,6 +153,7 @@ mod tests {
                 yscale: AxisScale::Linear,
                 xreversed: false,
                 yreversed: false,
+                rescaling: Default::default(),
                 protrusions: [30.0, 10.0, 30.0, 10.0],
                 xaxis_top: false,
                 yaxis_right: false,

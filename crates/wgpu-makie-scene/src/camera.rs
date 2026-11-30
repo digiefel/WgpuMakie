@@ -73,6 +73,17 @@ pub fn inverse_scale(v: f64, scale: AxisScale) -> f64 {
     }
 }
 
+/// The coordinate that the points of a plot have for the value `v` on the axis, in x (`dim` 0) or y (1).
+fn value_to_point(axis: &AxisMeta, dim: usize, v: f64) -> f64 {
+    axis.rescaling.scale[dim] * apply_scale(v, [axis.xscale, axis.yscale][dim]) + axis.rescaling.offset[dim]
+}
+
+/// The value on the axis of a coordinate of a point, in x (`dim` 0) or y (1).
+pub fn point_to_value(axis: &AxisMeta, dim: usize, p: f64) -> f64 {
+    let scaled = (p - axis.rescaling.offset[dim]) / axis.rescaling.scale[dim];
+    inverse_scale(scaled, [axis.xscale, axis.yscale][dim])
+}
+
 /// Build an OpenGL-convention orthographic projection matrix matching Makie's `orthographicprojection`.
 pub fn makie_ortho(left: f32, right: f32, bottom: f32, top: f32, znear: f32, zfar: f32) -> [f32; 16] {
     let rl = if (right - left).abs() < 1e-12 { 1.0 } else { right - left };
@@ -101,10 +112,7 @@ pub fn makie_ortho(left: f32, right: f32, bottom: f32, top: f32, znear: f32, zfa
 
 /// Compute local 2D projection/view matrices from `AxisMeta` limits and scales.
 pub fn recompute_2d_axis_camera(axis: &AxisMeta, scene: &mut SceneNode) {
-    let xmin = apply_scale(axis.limits[0], axis.xscale) as f32;
-    let ymin = apply_scale(axis.limits[1], axis.yscale) as f32;
-    let xmax = apply_scale(axis.limits[2], axis.xscale) as f32;
-    let ymax = apply_scale(axis.limits[3], axis.yscale) as f32;
+    let [xmin, ymin, xmax, ymax] = [0, 1, 2, 3].map(|i| value_to_point(axis, i % 2, axis.limits[i]) as f32);
     if !xmin.is_finite() || !xmax.is_finite() || !ymin.is_finite() || !ymax.is_finite() {
         return;
     }
@@ -858,6 +866,7 @@ mod tests {
                 yscale: AxisScale::Linear,
                 xreversed: false,
                 yreversed: false,
+                rescaling: Default::default(),
                 protrusions: [40.0, 10.0, 40.0, 10.0],
                 xaxis_top: false,
                 yaxis_right: false,
@@ -884,6 +893,7 @@ mod tests {
                 yscale: AxisScale::Log10,
                 xreversed: false,
                 yreversed: false,
+                rescaling: Default::default(),
                 protrusions: [40.0, 10.0, 40.0, 10.0],
                 xaxis_top: false,
                 yaxis_right: false,

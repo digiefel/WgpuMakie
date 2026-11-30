@@ -1,13 +1,16 @@
 //! Declarative hover tooltip formatting and picked sample projection from `InspectorMeta` and `SceneGraph`.
 
+use crate::camera::point_to_value;
 use crate::manipulate::data_to_pixel;
 use crate::scene::SceneGraph;
 use crate::ticks::format_tick_number;
 use wgpu_makie_proto::{InspectorMeta, PrimitiveKind};
 
-/// Extract finite `[x, y, z]` coordinates for element `idx` from a point-backed plot primitive.
-pub fn element_data_pos(prim: &PrimitiveKind, idx: u32) -> Option<[f64; 3]> {
-    let buf = match prim {
+/// The finite `[x, y, z]` of element `idx` of a plot made of points: its values on the axis, or the
+/// coordinates of its point for a plot in no axis, as in 3D.
+pub fn element_data_pos(graph: &SceneGraph, plot_id: u64, idx: u32) -> Option<[f64; 3]> {
+    let payload = &graph.plots.get(&plot_id)?.payload;
+    let buf = match &payload.primitive {
         PrimitiveKind::Lines(l) => &l.positions,
         PrimitiveKind::Scatter(s) => &s.positions,
         PrimitiveKind::Mesh(m) => &m.positions,
@@ -19,11 +22,14 @@ pub fn element_data_pos(prim: &PrimitiveKind, idx: u32) -> Option<[f64; 3]> {
     if base + 2 >= floats.len() {
         return None;
     }
-    let pt = [
+    let mut pt = [
         floats[base] as f64,
         floats[base + 1] as f64,
         floats[base + 2] as f64,
     ];
+    if let Some(axis) = graph.axes.values().find(|a| a.data_scene_id == payload.scene_id) {
+        pt = [point_to_value(axis, 0, pt[0]), point_to_value(axis, 1, pt[1]), pt[2]];
+    }
     if pt.iter().all(|v| v.is_finite()) {
         Some(pt)
     } else {
@@ -104,7 +110,7 @@ pub fn resolve_picked_sample(
         };
         let mut best: Option<(f64, u32, [f64; 3], [f32; 2])> = None;
         for &cidx in &candidates[..count] {
-            let Some(pos) = element_data_pos(&entry.payload.primitive, cidx) else {
+            let Some(pos) = element_data_pos(graph, plot_id, cidx) else {
                 continue;
             };
             let Some((px, _, _)) = project_plot_point_px(graph, plot_id, pos) else {
@@ -122,7 +128,7 @@ pub fn resolve_picked_sample(
         }
     }
 
-    let pos = element_data_pos(&entry.payload.primitive, elem_idx)?;
+    let pos = element_data_pos(graph, plot_id, elem_idx)?;
     let (px, _, _) = project_plot_point_px(graph, plot_id, pos)?;
     Some((elem_idx, pos, px))
 }
@@ -261,6 +267,7 @@ mod tests {
                     yscale: AxisScale::Linear,
                     xreversed: false,
                     yreversed: false,
+                    rescaling: Default::default(),
                     protrusions: [0.0; 4],
                     xaxis_top: false,
                     yaxis_right: false,

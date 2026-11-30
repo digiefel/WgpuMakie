@@ -1,6 +1,6 @@
 //! Direct manipulation controller for mark handles, layout resizing, guide dragging, insets, and brushing.
 
-use crate::camera::{apply_scale, inverse_scale};
+use crate::camera::{apply_scale, inverse_scale, point_to_value};
 use crate::scene::SceneGraph;
 use wgpu_makie_proto::{
     AxisMeta, ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorMarkSpec,
@@ -1039,8 +1039,8 @@ pub fn compute_brush(
                 for i in 0..n {
                     let tx = floats[i * 3] as f64;
                     let ty = floats[i * 3 + 1] as f64;
-                    let dx = inverse_scale(tx, ax.xscale);
-                    let dy = inverse_scale(ty, ax.yscale);
+                    let dx = point_to_value(ax, 0, tx);
+                    let dy = point_to_value(ax, 1, ty);
                     if dx >= rect_data[0]
                         && dx <= rect_data[2]
                         && dy >= rect_data[1]
@@ -1498,6 +1498,7 @@ mod tests {
             yscale: AxisScale::Linear,
             xreversed,
             yreversed: false,
+            rescaling: Default::default(),
             protrusions: [30.0, 10.0, 30.0, 20.0],
             xaxis_top: false,
             yaxis_right: false,

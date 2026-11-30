@@ -548,11 +548,7 @@ impl EmbeddedViewer {
                         {
                             (Some((p, ri)), Some(rpos))
                         } else {
-                            let fallback_pos = self
-                                .graph
-                                .plots
-                                .get(&p)
-                                .and_then(|e| element_data_pos(&e.payload.primitive, raw_i));
+                            let fallback_pos = element_data_pos(&self.graph, p, raw_i);
                             (Some((p, raw_i)), fallback_pos)
                         }
                     }
@@ -653,6 +649,7 @@ mod tests {
                     yscale: AxisScale::Linear,
                     xreversed: false,
                     yreversed: false,
+                    rescaling: Default::default(),
                     protrusions: [0.0; 4],
                     xaxis_top: false,
                     yaxis_right: false,

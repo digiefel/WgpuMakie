@@ -145,8 +145,10 @@ impl SceneGraph {
                 }
                 let dsid = axis.data_scene_id;
                 let aid = axis.axis_id;
+                // A zoom in the viewer can make Makie rescale the points. Julia then sends no camera.
+                let rescaled = self.axes.get(&aid).is_some_and(|a| a.rescaling != axis.rescaling);
                 self.axes.insert(aid, axis);
-                if axis_pending {
+                if axis_pending || rescaled {
                     if let (Some(ax), Some(sc)) = (self.axes.get(&aid), self.scenes.get_mut(&dsid))
                     {
                         crate::camera::recompute_2d_axis_camera(ax, sc);
@@ -536,6 +538,7 @@ mod tests {
             yscale: AxisScale::Linear,
             xreversed: false,
             yreversed: false,
+            rescaling: Default::default(),
             protrusions: [0.0; 4],
             xaxis_top: false,
             yaxis_right: false,

@@ -372,6 +372,20 @@ impl Default for AxisInteractions {
     }
 }
 
+/// How Makie rescales the points of an axis, in x and y, after the scale of the axis such as
+/// `log10`: `scale * value + offset`. Makie changes it when the limits are too close for `f32`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AxisRescaling {
+    pub scale: [f64; 2],
+    pub offset: [f64; 2],
+}
+
+impl Default for AxisRescaling {
+    fn default() -> Self {
+        Self { scale: [1.0; 2], offset: [0.0; 2] }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AxisMeta {
     pub axis_id: u64,
@@ -385,6 +399,8 @@ pub struct AxisMeta {
     pub yscale: AxisScale,
     pub xreversed: bool,
     pub yreversed: bool,
+    #[serde(default)]
+    pub rescaling: AxisRescaling,
     /// `[left, right, bottom, top]` layout protrusions in unitless pixels.
     pub protrusions: [f32; 4],
     pub xaxis_top: bool,

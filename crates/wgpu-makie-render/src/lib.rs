@@ -353,6 +353,7 @@ mod tests {
                 yscale: wgpu_makie_proto::AxisScale::Linear,
                 xreversed: false,
                 yreversed: false,
+                rescaling: Default::default(),
                 protrusions: [0.0; 4],
                 xaxis_top: false,
                 yaxis_right: false,

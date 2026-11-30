@@ -173,6 +173,7 @@ end
 
 function _extract_axis_meta(ax::Makie.Axis)
     aid = UInt64(objectid(ax))
+    rescaling = ax.scene.float32convert.scaling[]
     lims = ax.finallimits[]
     mn = minimum(lims)
     mx = maximum(lims)
@@ -192,6 +193,10 @@ function _extract_axis_meta(ax::Makie.Axis)
         "yscale" => pack_axis_scale(ax.yscale[]),
         "xreversed" => Bool(ax.xreversed[]),
         "yreversed" => Bool(ax.yreversed[]),
+        "rescaling" => Dict{String, Any}(
+            "scale" => Float64[rescaling.scale[1], rescaling.scale[2]],
+            "offset" => Float64[rescaling.offset[1], rescaling.offset[2]],
+        ),
         "protrusions" => Float32[Float32(prot.left), Float32(prot.right), Float32(prot.bottom), Float32(prot.top)],
         "xaxis_top" => (ax.xaxisposition[] === :top),
         "yaxis_right" => (ax.yaxisposition[] === :right),
