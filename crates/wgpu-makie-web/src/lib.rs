@@ -188,6 +188,12 @@ mod wasm_host {
             self.viewer.on_scroll(dx, dy, modifiers);
         }
 
+        /// The rectangle of a drag that zooms, which the page draws: left, bottom, width and
+        /// height, in logical pixels from the bottom left corner.
+        pub fn zoom_rectangle(&self) -> Option<Vec<f32>> {
+            self.viewer.camera.overlay_rect_px.map(|rectangle| rectangle.to_vec())
+        }
+
         pub fn hover_tooltip(&self) -> Option<String> {
             self.viewer.hover_tooltip.clone()
         }

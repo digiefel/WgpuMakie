@@ -33,6 +33,15 @@ export async function openViewer(element, first, send) {
   canvas.style.cssText = 'display: block; width: 100%; height: 100%; touch-action: none'
   const viewer = await WebViewer.create(canvas)
 
+  // The rectangle of a drag that zooms, above the canvas.
+  const rectangle = document.createElement('div')
+  rectangle.hidden = true
+  rectangle.style.cssText =
+    'position: absolute; box-sizing: border-box; pointer-events: none; border: 1.5px solid rgb(60 140 230); background: rgb(60 140 230 / 20%)'
+  const figure = document.createElement('div')
+  figure.style.cssText = 'position: relative; width: 100%; height: 100%; overflow: hidden'
+  figure.append(canvas, rectangle)
+
   // Draw at the next frame, and at the two after it, which show what reaches the graphics card late.
   let frames = 0
   const frame = () => {
@@ -67,6 +76,9 @@ export async function openViewer(element, first, send) {
       viewer.on_pointer_move(event.clientX - box.left, box.bottom - event.clientY)
       f(event)
       for (const message of viewer.drain_outbound_bytes()) send(message)
+      const zoom = viewer.zoom_rectangle()
+      rectangle.hidden = !zoom
+      if (zoom) ['left', 'bottom', 'width', 'height'].forEach((side, i) => (rectangle.style[side] = `${zoom[i]}px`))
       draw()
     })
   on('pointermove', () => {})
@@ -87,14 +99,14 @@ export async function openViewer(element, first, send) {
   for (const message of first) viewer.apply_message_bytes(message)
   resize()
   viewer.render_frame()
-  element.replaceChildren(canvas)
+  element.replaceChildren(figure)
 
   return {
     receive,
     resize,
     close() {
       frames = 0
-      canvas.remove()
+      figure.remove()
       viewer.free()
     },
   }
