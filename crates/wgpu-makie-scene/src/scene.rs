@@ -548,6 +548,7 @@ mod tests {
             ylabel: String::new(),
             title: String::new(),
             decorations: Default::default(),
+            interactions: Default::default(),
         }
     }
 

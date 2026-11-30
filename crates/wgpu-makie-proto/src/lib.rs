@@ -348,6 +348,30 @@ impl Default for AxisDecorations {
     }
 }
 
+/// What the mouse can change on an axis. A pair of values is for x and y.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AxisInteractions {
+    pub rectangle_zoom: [bool; 2],
+    pub scroll_zoom: [bool; 2],
+    pub pan: [bool; 2],
+    /// The button whose drag pans: 0 = left, 1 = right, 2 = middle.
+    pub pan_button: u8,
+    pub reset: bool,
+}
+
+impl Default for AxisInteractions {
+    fn default() -> Self {
+        Self {
+            rectangle_zoom: [true; 2],
+            scroll_zoom: [true; 2],
+            pan: [true; 2],
+            pan_button: 1,
+            reset: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AxisMeta {
     pub axis_id: u64,
@@ -375,6 +399,8 @@ pub struct AxisMeta {
     pub title: String,
     #[serde(default)]
     pub decorations: AxisDecorations,
+    #[serde(default)]
+    pub interactions: AxisInteractions,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

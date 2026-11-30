@@ -165,6 +165,7 @@ mod tests {
                 ylabel: "y".into(),
                 title: "Main".into(),
                 decorations: Default::default(),
+                interactions: Default::default(),
             },
         });
         graph.apply(ServerMessage::UpsertPlot {

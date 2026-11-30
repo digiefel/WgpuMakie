@@ -665,6 +665,7 @@ mod tests {
                     ylabel: "y".into(),
                     title: "Embed".into(),
                     decorations: Default::default(),
+                    interactions: Default::default(),
                 },
             },
             ServerMessage::UpsertPlot {

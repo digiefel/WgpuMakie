@@ -2,7 +2,7 @@
 
 use crate::scene::{SceneGraph, SceneNode};
 use glam::{Mat4, Vec3};
-use wgpu_makie_proto::{AxisMeta, AxisScale, LayoutBlockKind};
+use wgpu_makie_proto::{AxisInteractions, AxisMeta, AxisScale, LayoutBlockKind};
 
 const ZOOM_PER_STEP: f64 = 0.1;
 const MIN_RECT_PX: f64 = 5.0;
@@ -11,6 +11,16 @@ const MIN_RECT_PX: f64 = 5.0;
 pub enum GestureKind {
     Pan,
     RectangleZoom,
+}
+
+impl GestureKind {
+    /// Whether the gesture can change x and y.
+    fn directions(self, interactions: &AxisInteractions) -> [bool; 2] {
+        match self {
+            GestureKind::Pan => interactions.pan,
+            GestureKind::RectangleZoom => interactions.rectangle_zoom,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +238,7 @@ impl CameraController {
             }
         }
 
+        hit_axes.retain(|id| graph.axes[id].interactions.reset);
         if !hit_axes.is_empty() {
             let updates = reset_axes(graph, &hit_axes);
             return if updates.is_empty() {
@@ -273,7 +284,10 @@ impl CameraController {
     ) -> InteractionUpdate {
         let ctrl = (modifiers & 0b0010) != 0;
         if ctrl && button == 0 {
-            return self.reset_at(graph, pos_px);
+            let update = self.reset_at(graph, pos_px);
+            if !matches!(update, InteractionUpdate::None) {
+                return update;
+            }
         }
         let hold_x = (modifiers & 0b01000) != 0;
         let hold_y = (modifiers & 0b10000) != 0;
@@ -329,27 +343,27 @@ impl CameraController {
         }
 
         if !hit_axes.is_empty() {
-            if ctrl && button == 0 {
-                let updates = reset_axes(graph, &hit_axes);
-                return if updates.is_empty() {
-                    InteractionUpdate::None
-                } else {
-                    InteractionUpdate::AxisLimits(updates)
-                };
+            let interactions = graph.axes[&hit_axes[0]].interactions;
+            let kind = if button == 0 && !on_strip && interactions.rectangle_zoom != [false; 2] {
+                GestureKind::RectangleZoom
+            } else if button == interactions.pan_button || (button == 0 && on_strip) {
+                GestureKind::Pan
+            } else {
+                return InteractionUpdate::None;
+            };
+            // The gesture moves the axes that it can change, each in the directions that it allows.
+            let can_change = |id: &u64, d: usize| dims[d] && kind.directions(&graph.axes[id].interactions)[d];
+            hit_axes.retain(|id| can_change(id, 0) || can_change(id, 1));
+            if hit_axes.is_empty() {
+                return InteractionUpdate::None;
             }
+            let dims = [0, 1].map(|d| hit_axes.iter().any(|id| can_change(id, d)));
             let vp = graph
                 .axes
                 .get(&hit_axes[0])
                 .and_then(|ax| graph.scenes.get(&ax.data_scene_id))
                 .map(|s| s.state.viewport)
                 .unwrap_or([0.0; 4]);
-            let kind = if button == 0 && !on_strip {
-                GestureKind::RectangleZoom
-            } else if button == 1 || (button == 0 && on_strip) {
-                GestureKind::Pan
-            } else {
-                return InteractionUpdate::None;
-            };
             self.gesture_2d = Some(ActiveGesture {
                 kind,
                 button,
@@ -388,7 +402,7 @@ impl CameraController {
                     let updates = reframe_axes(graph, &g.axis_ids, |ax, vp| {
                         let mut w = [[0.0, 1.0]; 2];
                         for d in 0..2 {
-                            if g.dims[d] {
+                            if g.dims[d] && ax.interactions.pan[d] {
                                 let moved = axis_fraction(ax, vp, d, pos_px)
                                     - axis_fraction(ax, vp, d, g.last_px);
                                 w[d] = [-moved, 1.0 - moved];
@@ -470,7 +484,7 @@ impl CameraController {
                 let updates = reframe_axes(graph, &g.axis_ids, |ax, vp| {
                     let mut w = [[0.0, 1.0]; 2];
                     for d in 0..2 {
-                        if g.dims[d] {
+                        if g.dims[d] && ax.interactions.rectangle_zoom[d] {
                             let f0 = axis_fraction(ax, vp, d, g.start_px).clamp(0.0, 1.0);
                             let f1 = axis_fraction(ax, vp, d, pos_px).clamp(0.0, 1.0);
                             w[d] = [f0.min(f1), f0.max(f1)];
@@ -546,12 +560,13 @@ impl CameraController {
             }
         }
 
+        hit_axes.retain(|id| (0..2).any(|d| dims[d] && graph.axes[id].interactions.scroll_zoom[d]));
         if !hit_axes.is_empty() {
             let share = (1.0 - ZOOM_PER_STEP).powf(delta_y);
             let updates = reframe_axes(graph, &hit_axes, |ax, vp| {
                 let mut w = [[0.0, 1.0]; 2];
                 for d in 0..2 {
-                    if dims[d] {
+                    if dims[d] && ax.interactions.scroll_zoom[d] {
                         w[d] = zoomed_window(axis_fraction(ax, vp, d, pos_px), share);
                     }
                 }
@@ -855,6 +870,7 @@ mod tests {
                 ylabel: "y".into(),
                 title: "".into(),
                 decorations: Default::default(),
+                interactions: Default::default(),
             },
         });
         graph.apply(wgpu_makie_proto::ServerMessage::UpsertAxisMeta {
@@ -880,6 +896,7 @@ mod tests {
                 ylabel: "y2".into(),
                 title: "".into(),
                 decorations: Default::default(),
+                interactions: Default::default(),
             },
         });
 

@@ -273,6 +273,7 @@ mod tests {
                     ylabel: "y".into(),
                     title: String::new(),
                     decorations: Default::default(),
+                    interactions: Default::default(),
                 },
             });
         }

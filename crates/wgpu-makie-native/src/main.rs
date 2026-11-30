@@ -1579,6 +1579,7 @@ mod tests {
                 ylabel: "y".into(),
                 title: "UI Check".into(),
                 decorations: Default::default(),
+                interactions: Default::default(),
             },
         });
         graph.apply(ServerMessage::UpsertPlot {

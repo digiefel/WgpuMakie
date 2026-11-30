@@ -140,6 +140,37 @@ function _axis_dim_reset_limits(ax::Makie.Axis, dim::Int, fb_lo::Float64, fb_hi:
     )
 end
 
+# Stands in for a zoom, pan or reset interaction of Makie, which the viewer does instead. Makie has
+# no method for it, so it does nothing. With both, a legend that takes the release of the mouse
+# leaves Makie in a drag, which draws a second zoom rectangle. The axis keeps whether the
+# interaction is active, which the viewer follows.
+struct ViewerInteraction end
+
+function _replace_interactions!(ax::Makie.Axis)
+    for (name, (active, interaction)) in ax.interactions
+        if interaction isa Union{Makie.RectangleZoom, Makie.ScrollZoom, Makie.DragPan, Makie.LimitReset}
+            ax.interactions[name] = (active, ViewerInteraction())
+        end
+    end
+    return nothing
+end
+
+# What the mouse can change on the axis, in x and y.
+# TODO: `zoombutton`, and the keys that limit a zoom or a pan to one direction or reset the limits.
+function _extract_axis_interactions(ax::Makie.Axis)
+    function active(name)
+        on, interaction = get(ax.interactions, name, (false, nothing))
+        return on && interaction isa ViewerInteraction
+    end
+    return Dict{String, Any}(
+        "rectangle_zoom" => Bool[active(:rectanglezoom) && ax.xrectzoom[], active(:rectanglezoom) && ax.yrectzoom[]],
+        "scroll_zoom" => Bool[active(:scrollzoom) && !ax.xzoomlock[], active(:scrollzoom) && !ax.yzoomlock[]],
+        "pan" => Bool[active(:dragpan) && !ax.xpanlock[], active(:dragpan) && !ax.ypanlock[]],
+        "pan_button" => Int(ax.panbutton[]),
+        "reset" => active(:limitreset),
+    )
+end
+
 function _extract_axis_meta(ax::Makie.Axis)
     aid = UInt64(objectid(ax))
     lims = ax.finallimits[]
@@ -186,6 +217,7 @@ function _extract_axis_meta(ax::Makie.Axis)
             "bottomspinevisible" => Bool(ax.bottomspinevisible[]),
             "leftspinevisible" => Bool(ax.leftspinevisible[]),
         ),
+        "interactions" => _extract_axis_interactions(ax),
     )
 end
 
@@ -355,22 +387,15 @@ function _collect_figure_axes_msgs!(
             aid = UInt64(objectid(blk))
             push!(live_axes, aid)
             screen.id_to_axis[aid] = blk
+            _replace_interactions!(blk)
             push!(msgs, Dict{String, Any}(
                 "op" => "upsert_axis_meta",
                 "axis" => _extract_axis_meta(blk),
             ))
             !isnothing(emitted_axes) && push!(emitted_axes, aid)
             if !haskey(screen.axis_observers, aid)
-                # Rust CameraController owns zoom, pan, and reset so Makie does not start competing drags behind overlays
-                for iname in (:rectanglezoom, :dragpan, :scrollzoom, :limitreset)
-                    if haskey(blk.interactions, iname)
-                        try
-                            Makie.deactivate_interaction!(blk, iname)
-                        catch
-                        end
-                    end
-                end
-                screen.axis_observers[aid] = on(_AxisDirtyHook(screen, blk), blk.finallimits)
+                settings = (blk.xrectzoom, blk.yrectzoom, blk.xzoomlock, blk.yzoomlock, blk.xpanlock, blk.ypanlock, blk.panbutton)
+                screen.axis_observers[aid] = [on(_AxisDirtyHook(screen, blk), o) for o in (blk.finallimits, settings...)]
             end
         elseif blk isa Makie.Axis3
             aid = UInt64(objectid(blk))
@@ -385,10 +410,7 @@ function _collect_figure_axes_msgs!(
             pop!(screen.id_to_axis, aid, nothing)
             o = pop!(screen.axis_observers, aid, nothing)
             if !isnothing(o)
-                try
-                    Observables.off(o)
-                catch
-                end
+                foreach(Observables.off, o)
             end
         end
     end

@@ -508,11 +508,9 @@ end
         scr_i = WgpuMakie.Screen(; visible = false)
         display(scr_i, fig_i.scene; figure = fig_i)
 
-        # Deactivated Makie camera interactions prevent ghost marquee zoom behind overlays
+        # The viewer zooms in place of Makie, which would draw a second rectangle behind a legend
         for iname in (:rectanglezoom, :dragpan, :scrollzoom, :limitreset)
-            if haskey(ax_i.interactions, iname)
-                @test !ax_i.interactions[iname][1]
-            end
+            @test ax_i.interactions[iname] == (true, WgpuMakie.ViewerInteraction())
         end
 
         # Decorations metadata reports Axis defaults and updates via set_axis_attr
