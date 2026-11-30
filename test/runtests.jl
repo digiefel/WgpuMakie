@@ -293,7 +293,7 @@ end
     @testset "High-throughput streaming & large-N LOD rendering" begin
         WgpuMakie.activate!(; visible = false)
 
-        # 1) Large-N (>100k) monotonic-X line triggers Rust M4 LOD builder and preserves spikes
+        # 1) Large-N (>100k) monotonic-X line is simplified and keeps its spikes
         n_lod = 200_000
         xs_lod = collect(Float32, range(0.0f0, 100.0f0; length = n_lod))
         ys_lod = sin.(xs_lod .* 0.5f0)

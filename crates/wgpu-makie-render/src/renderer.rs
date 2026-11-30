@@ -12,8 +12,8 @@ use crate::uniforms::{
 use glam::{Mat3, Mat4};
 use std::collections::HashMap;
 use thiserror::Error;
-use wgpu_makie_proto::{ColorSource, PrimitiveKind, ScalarOrBuffer};
-use wgpu_makie_scene::{resolve_scene_lights, space_matrices, PlotEntry, SceneGraph};
+use wgpu_makie_proto::{ColorSource, LinesData, PrimitiveKind, ScalarOrBuffer};
+use wgpu_makie_scene::{resolve_scene_lights, space_matrices, LineView, PlotEntry, SceneGraph};
 
 #[derive(Debug, Error)]
 pub enum RenderError {
@@ -1203,34 +1203,41 @@ impl HeadlessRenderer {
     }
 }
 
+/// Whether the color of each pixel depends only on how far it is from the line. The line can then
+/// be drawn with fewer points. A style that uses the length or the direction of the line, or a
+/// value of each point, needs every point.
+fn only_shape_matters(line: &LinesData) -> bool {
+    // Every field is listed, so that a new one has to be considered here.
+    let LinesData {
+        colors,
+        linewidth,
+        pattern,
+        is_segments: _,
+        positions: _,
+        linecap: _,
+        // The shader draws every join round. A miter join would depend on the direction of the line.
+        joinstyle: _,
+        miter_limit: _,
+        pattern_length: _,
+        colormap: _,
+    } = line;
+    // Where a transparent line crosses itself, its color depends on the number of segments.
+    matches!(colors, ColorSource::Uniform { rgba } if rgba[3] >= 1.0)
+        && matches!(linewidth, ScalarOrBuffer::Scalar1(_))
+        && pattern.is_none()
+}
+
 fn try_stream_update_in_place(
     queue: &wgpu::Queue,
     rec: &mut GpuPlotRecord,
     entry: &PlotEntry,
 ) -> bool {
     match (&entry.payload.primitive, &mut rec.gpu) {
-        (
-            PrimitiveKind::Lines(d),
-            CachedPlotGpu::Lines {
-                pos_buf,
-                raw_point_count,
-                raw_positions,
-                ..
-            },
-        ) if entry.line_lod.is_none()
-            && *raw_point_count > 0
-            && matches!(d.colors, ColorSource::Uniform { .. })
-            && matches!(d.linewidth, ScalarOrBuffer::Scalar1(_)) =>
+        // `update_one_plot` chooses and uploads the new points.
+        (PrimitiveKind::Lines(d), CachedPlotGpu::Lines { .. })
+            if matches!(d.colors, ColorSource::Uniform { .. })
+                && matches!(d.linewidth, ScalarOrBuffer::Scalar1(_)) =>
         {
-            let Ok(new_pos) = d.positions.as_f32() else {
-                return false;
-            };
-            if new_pos.len() / 3 != *raw_point_count {
-                return false;
-            }
-            let pos4 = pad_vec3_to_vec4(&new_pos);
-            queue.write_buffer(pos_buf, 0, bytemuck::cast_slice(&pos4));
-            *raw_positions = new_pos.into_owned();
             rec.revision = entry.revision;
             true
         }
@@ -1316,78 +1323,31 @@ fn update_one_plot(
                 cmap_tex,
                 cmap_nearest,
                 bind_group,
-                raw_point_count,
-                raw_positions,
                 uploaded_idx_count,
-                last_lod_key,
+                chosen_for,
             },
         ) => {
-            // Apply invisible M4 LOD slice when applicable (both zoomed-out pyramid and zoomed-in raw range).
-            if let Some(lod) = &entry.line_lod {
-                let lims = axis_limits_pair
-                    .map(|(l, _)| l)
-                    .unwrap_or([-1e30, -1e30, 1e30, 1e30]);
-                let is_2d = !scene.camera.is_3d
-                    && matches!(payload.space, wgpu_makie_proto::CoordSpace::Data);
-                if let Some((start_idx, slice)) =
-                    lod.select_slice(lims[0], lims[2], res[0] * px_per_unit, is_2d)
-                {
-                    let key = (
-                        entry.revision,
-                        start_idx as u32,
-                        slice.original_indices.len() as u32,
-                    );
-                    if *last_lod_key != key {
-                        let pos4 = pad_vec3_to_vec4(slice.positions);
-                        *pos_buf = create_buffer_with_data(
-                            device,
-                            "lines_lod_pos",
-                            wgpu::BufferUsages::STORAGE,
-                            bytemuck::cast_slice(&pos4),
-                        );
-                        *orig_idx_buf = create_buffer_with_data(
-                            device,
-                            "lines_lod_idx",
-                            wgpu::BufferUsages::STORAGE,
-                            bytemuck::cast_slice(slice.original_indices),
-                        );
-                        *uploaded_idx_count = slice.original_indices.len();
-                        *last_lod_key = key;
-                        *bind_group = None;
-                    }
-                } else {
-                    let (start, end) = if lod.is_monotonic_x && is_2d && axis_limits_pair.is_some() {
-                        wgpu_makie_scene::decimate::raw_x_range(
-                            raw_positions,
-                            lims[0] as f32,
-                            lims[2] as f32,
-                        )
-                    } else {
-                        (0, *raw_point_count)
-                    };
-                    let slice_len = end.saturating_sub(start);
-                    let key = (entry.revision, start as u32, slice_len as u32);
-                    if *last_lod_key != key {
-                        let sub = &raw_positions[start * 3..end * 3];
-                        let pos4 = pad_vec3_to_vec4(sub);
-                        *pos_buf = create_buffer_with_data(
-                            device,
-                            "lines_raw_pos",
-                            wgpu::BufferUsages::STORAGE,
-                            bytemuck::cast_slice(&pos4),
-                        );
-                        let idxs: Vec<u32> = (start as u32..end as u32).collect();
-                        *orig_idx_buf = create_buffer_with_data(
-                            device,
-                            "lines_raw_idx",
-                            wgpu::BufferUsages::STORAGE,
-                            bytemuck::cast_slice(&idxs),
-                        );
-                        *uploaded_idx_count = slice_len;
-                        *last_lod_key = key;
-                        *bind_group = None;
-                    }
-                }
+            // Choose the points to draw again when the plot or its view changes.
+            let to_clip = pv * Mat4::from_cols_array(&payload.model);
+            let lod = entry.line_lod.as_ref().filter(|_| only_shape_matters(d));
+            let view = lod.and_then(|_| LineView::new(&to_clip, res.map(|side| side * px_per_unit)));
+            if *chosen_for != Some((entry.revision, view)) {
+                let points = d.positions.as_f32().unwrap_or_default();
+                let chosen = match (lod, &view) {
+                    (Some(lod), Some(view)) => lod.select(view),
+                    _ => (0..(points.len() / 3) as u32).collect(),
+                };
+                let pos4: Vec<[f32; 4]> = chosen
+                    .iter()
+                    .map(|&i| i as usize * 3)
+                    .map(|i| [points[i], points[i + 1], points[i + 2], 1.0])
+                    .collect();
+                let usage = wgpu::BufferUsages::STORAGE;
+                *pos_buf = create_buffer_with_data(device, "lines_pos", usage, bytemuck::cast_slice(&pos4));
+                *orig_idx_buf = create_buffer_with_data(device, "lines_orig_idx", usage, bytemuck::cast_slice(&chosen));
+                *uploaded_idx_count = chosen.len();
+                *chosen_for = Some((entry.revision, view));
+                *bind_group = None;
             }
 
             let (color_mode, uniform_color) = color_mode_and_rgba(&d.colors);

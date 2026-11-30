@@ -1,4 +1,4 @@
-# 10,000,000-point curve with single-sample spikes preserved by M4 decimation.
+# 10,000,000-point curve with single-sample spikes kept when the line is simplified.
 
 using WgpuMakie
 
@@ -17,7 +17,7 @@ ax = Axis(
     fig[1, 1];
     xlabel = "Time (s)",
     ylabel = "Signal (a.u.)",
-    title = "10,000,000 Points (M4 Spike-Preserving LOD)",
+    title = "10,000,000 Points (Simplified Line with Its Spikes)",
 )
 lines!(ax, xs, ys; color = :royalblue, linewidth = 1.5, label = "10M samples")
 ylims!(ax, -9.0, 9.0)

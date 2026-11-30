@@ -321,10 +321,7 @@ fn build_lods(primitive: &PrimitiveKind) -> (Option<LineLod>, Option<ScatterLod>
     match primitive {
         PrimitiveKind::Lines(lines) if !lines.is_segments => {
             if let Ok(pos) = lines.positions.as_f32() {
-                let lod = LineLod::build(&pos);
-                if !lod.levels.is_empty() {
-                    return (Some(lod), None);
-                }
+                return (Some(LineLod::build(&pos)), None);
             }
             (None, None)
         }

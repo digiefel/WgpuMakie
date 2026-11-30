@@ -6,7 +6,7 @@ use wgpu_makie_proto::{
     BufferDType, ColorSource, ColormapData, LinesData, MeshData, MeshScatterData, PrimitiveKind,
     ScalarOrBuffer, ScatterData, TextData, TextureFormatKind, TypedBuffer, VolumeData, VoxelsData,
 };
-use wgpu_makie_scene::PlotEntry;
+use wgpu_makie_scene::{LineView, PlotEntry};
 
 pub fn create_buffer_with_data(
     device: &wgpu::Device,
@@ -271,10 +271,9 @@ pub enum CachedPlotGpu {
         cmap_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
         cmap_nearest: bool,
         bind_group: Option<wgpu::BindGroup>,
-        raw_point_count: usize,
-        raw_positions: Vec<f32>,
         uploaded_idx_count: usize,
-        last_lod_key: (u64, u32, u32),
+        /// The revision of the plot, and the view, that the points in `pos_buf` were chosen for.
+        chosen_for: Option<(u64, Option<LineView>)>,
     },
     Sprites {
         uniform_buf: wgpu::Buffer,
@@ -354,33 +353,7 @@ pub fn build_lines_gpu(
     linear_samp: &wgpu::Sampler,
     nearest_samp: &wgpu::Sampler,
     data: &LinesData,
-    has_lod: bool,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.as_f32().unwrap_or_default().into_owned();
-    let count = raw_positions.len() / 3;
-    let (pos_buf, orig_idx_buf, uploaded_idx_count) = if has_lod {
-        (
-            create_dummy_storage(device, "lines_lod_placeholder_pos"),
-            create_dummy_storage(device, "lines_lod_placeholder_idx"),
-            0usize,
-        )
-    } else {
-        let pos4 = pad_vec3_to_vec4(&raw_positions);
-        let pbuf = create_buffer_with_data(
-            device,
-            "lines_pos",
-            wgpu::BufferUsages::STORAGE,
-            bytemuck::cast_slice(&pos4),
-        );
-        let orig_indices: Vec<u32> = (0..count as u32).collect();
-        let ibuf = create_buffer_with_data(
-            device,
-            "lines_orig_idx",
-            wgpu::BufferUsages::STORAGE,
-            bytemuck::cast_slice(&orig_indices),
-        );
-        (pbuf, ibuf, count)
-    };
     let (_, _, col_rgba_buf, col_scalar_buf) =
         color_source_buffers(device, dummy, &data.colors);
     let width_buf = match &data.linewidth {
@@ -411,18 +384,16 @@ pub fn build_lines_gpu(
     });
     CachedPlotGpu::Lines {
         uniform_buf,
-        pos_buf,
+        pos_buf: create_dummy_storage(device, "lines_pos"),
         col_rgba_buf,
         col_scalar_buf,
         width_buf,
-        orig_idx_buf,
+        orig_idx_buf: create_dummy_storage(device, "lines_orig_idx"),
         cmap_tex,
         cmap_nearest,
         bind_group: None,
-        raw_point_count: count,
-        raw_positions,
-        uploaded_idx_count,
-        last_lod_key: (0, 0, 0),
+        uploaded_idx_count: 0,
+        chosen_for: None,
     }
 }
 
@@ -953,7 +924,6 @@ pub fn build_plot_gpu(
             linear_samp,
             nearest_samp,
             d,
-            entry.line_lod.is_some(),
         ),
         PrimitiveKind::Scatter(d) => build_scatter_gpu(
             device,

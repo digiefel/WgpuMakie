@@ -182,7 +182,10 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let dir = select(vec2<f32>(1.0, 0.0), diff / seg_len, seg_len > 1e-4);
     let norm = vec2<f32>(-dir.y, dir.x);
 
-    let lw_raw = select(u.uniform_linewidth, select(linewidths[idx0], linewidths[idx1], qx > 0.5), u.has_vertex_width != 0u);
+    // Colors and widths are those of all the points, of which only some are drawn.
+    let point0 = orig_indices[idx0];
+    let point1 = orig_indices[idx1];
+    let lw_raw = select(u.uniform_linewidth, select(linewidths[point0], linewidths[point1], qx > 0.5), u.has_vertex_width != 0u);
     let lw_px = max(0.8, lw_raw * u.px_per_unit);
     let halfwidth = 0.5 * lw_px;
     let aa_pad = 1.0;
@@ -198,10 +201,10 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     out.quad_sdf = vec2<f32>(mix(-ext, seg_len + ext, qx), qy * ext);
     out.halfwidth = halfwidth;
     out.seg_len = seg_len;
-    let col0 = fetch_color(idx0);
-    let col1 = fetch_color(idx1);
+    let col0 = fetch_color(point0);
+    let col1 = fetch_color(point1);
     out.color = mix(col0, col1, qx);
-    out.instance_id = orig_indices[select(idx0, idx1, qx > 0.5)];
+    out.instance_id = select(point0, point1, qx > 0.5);
 
     let w_pos = mix(w0_world.xyz, w1_world.xyz, qx);
     var cd0 = vec4<f32>(1.0);

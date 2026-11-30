@@ -10,7 +10,7 @@ pub use camera::{
     point_inside_legend, recompute_2d_axis_camera, reset_3d_scenes, reset_axes, CameraController,
     InteractionUpdate,
 };
-pub use decimate::{raw_x_range, LineLod, ScatterLod};
+pub use decimate::{LineLod, LineView, ScatterLod};
 pub use dragology::{evaluate_drag_spec, evaluate_split, DragPreview, SplitPreview};
 pub use inspector::{element_data_pos, format_tooltip, project_plot_point_px, resolve_picked_sample};
 pub use manipulate::{

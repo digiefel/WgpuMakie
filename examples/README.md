@@ -17,7 +17,7 @@ cd lib/WgpuMakie/crates && cargo build --release --bin wgpu-makie-viewer
 - `03_heatmap_image.jl`: Colormapped `heatmap!` with a colorbar and RGBA `image!`.
 - `04_grafico_quickstart.jl`: Grammar-of-graphics `Grafico.@plot` rendered by `WgpuMakie`.
 - `05_live_editor.jl`: The live editor of a Grafico plot, which shows the code of the edited plot.
-- `06_10m_points_lod.jl`: 10,000,000-point curve rendered with M4 spike-preserving decimation.
+- `06_10m_points_lod.jl`: 10,000,000-point curve drawn as a simplified line that keeps its spikes.
 - `07_live_streaming_60hz.jl`: Live 2-channel `Observable` waveform and peak marker updated at 60 Hz.
 - `08_linked_axes_and_3d_compose.jl`: Multi-panel figure with linked linear and `log10` 2D axes, a colorbar, and a 3D `Axis3` scene.
 - `09_annotations_and_fit_labels.jl`: Declarative annotations (`:fit_label`, `:callout`, `:arrow`, `:vspan`, `:hline`, `:text`) that the editor changes like the rest of the plot.
