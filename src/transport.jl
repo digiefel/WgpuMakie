@@ -173,13 +173,24 @@ struct ClientViewer <: Viewer
     send::Any
     lock::ReentrantLock
     open::Threads.Atomic{Bool}
+    # The number of messages sent, and how many of them the client has applied.
+    sent::Threads.Atomic{Int}
+    applied::Threads.Atomic{Int}
 end
-ClientViewer(send) = ClientViewer(send, ReentrantLock(), Threads.Atomic{Bool}(true))
+ClientViewer(send) = ClientViewer(send, ReentrantLock(), Threads.Atomic{Bool}(true), Threads.Atomic{Int}(0), Threads.Atomic{Int}(0))
+
+# Whether the next update can go to the viewer.
+ready(::Viewer) = true
+ready(viewer::ClientViewer) = viewer.applied[] >= viewer.sent[]
 
 function send_msg!(viewer::ClientViewer, msg)
     frame = IOBuffer()
     write_frame(frame, msg)
-    @lock viewer.lock viewer.open[] && viewer.send(take!(frame))
+    @lock viewer.lock if viewer.open[]
+        ## Counted first, as the client can apply the message before `send` returns.
+        Threads.atomic_add!(viewer.sent, 1)
+        viewer.send(take!(frame))
+    end
     return nothing
 end
 

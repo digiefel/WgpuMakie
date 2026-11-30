@@ -61,6 +61,8 @@ mutable struct Screen <: Makie.MakieScreen
     tree_dirty::Ref{Bool}
     flush_scheduled::Threads.Atomic{Bool}
     flush_lock::ReentrantLock
+    # The options of the updates that wait for the client to apply the earlier messages.
+    held_update::Union{Nothing, NamedTuple}
     sync_lock::ReentrantLock
     event_lock::ReentrantLock
     pending_resize::Ref{Union{Nothing, Tuple{Int, Int, Float64}}}
@@ -114,6 +116,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Ref(false),
         Threads.Atomic{Bool}(false),
         ReentrantLock(),
+        nothing,
         ReentrantLock(),
         ReentrantLock(),
         Ref{Union{Nothing, Tuple{Int, Int, Float64}}}(nothing),
@@ -180,7 +183,10 @@ end
 # Make `vp` the viewer of `screen`, and send it the messages that come before the figure.
 function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     screen.viewer = vp
-    @lock screen.flush_lock empty!(screen.sent_points)
+    @lock screen.flush_lock begin
+        empty!(screen.sent_points)
+        screen.held_update = nothing
+    end
     screen.closed_event = Base.Event()
     screen.open = true
     _ensure_event_worker!(screen)
@@ -414,6 +420,9 @@ at `size` in logical pixels. `send` is called with the bytes of each message for
 the messages that draw the whole figure, and then a message for each change. Each one builds on
 those before it, so the viewer needs all of them, in order. The calls of `send` do not overlap.
 
+Call [`confirm!`](@ref) once the viewer has applied messages. The changes made until it has
+applied all of them go to it together, in one update.
+
 Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
 """
 function display_in_client(send, fig::Makie.Figure; size = (800, 600), px_per_unit = 1)
@@ -431,6 +440,20 @@ zoom. `bytes` is one of the messages that `drain_outbound_bytes` of the WebAssem
 The call can return before the message is applied.
 """
 receive!(screen::Screen, bytes::AbstractVector{UInt8}) = _enqueue_viewer_event!(screen, MsgPack.unpack(bytes))
+
+"""
+    confirm!(screen, count)
+
+Tell `screen` that the viewer in the client has applied the first `count` messages given to the
+`send` of [`display_in_client`](@ref). Once the viewer has applied all of them, `screen` sends it
+the changes made in the meantime. A `count` lower than an earlier one changes nothing.
+"""
+function confirm!(screen::Screen, count::Integer)
+    viewer = screen.viewer
+    viewer isa ClientViewer || return nothing
+    Threads.atomic_max!(viewer.applied, Int(count))
+    return _wake_event_worker!(screen)
+end
 
 """
     wait(screen::WgpuMakie.Screen)
@@ -483,8 +506,7 @@ function Makie.colorbuffer(
         display(screen, scene; figure = screen.figure)
     end
     if update
-        _sync_figure_axes!(screen, screen.figure)
-        flush_updates!(screen)
+        flush_updates!(screen; include_axes = true, reconcile_tree = false)
     end
     w, h = Base.size(scene)
     reply = request_colorbuffer(screen.viewer, w, h, Float32(px_per_unit))

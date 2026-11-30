@@ -388,9 +388,8 @@ function _attach_editor_observers!(screen::Screen)
         scr === nothing && return
         scr.syncing_editor[] && return
         !scr.open && return
-        _sync_figure_axes!(scr, scr.figure)
-        _sync_layout_meta!(scr, scr.figure)
-        flush_updates!(scr)
+        flush_updates!(scr; include_axes = true, include_layout = true, reconcile_tree = false)
+        # TODO: hold back the editor and timeline states too while the client applies messages.
         sync_editor_state!(scr)
     end
     push!(screen.editor_observers, o)

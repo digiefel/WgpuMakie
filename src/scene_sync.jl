@@ -395,16 +395,6 @@ function _collect_figure_axes_msgs!(
     return nothing
 end
 
-function _sync_figure_axes!(screen, figure::Union{Nothing, Makie.Figure})
-    isnothing(figure) && return nothing
-    msgs = Dict{String, Any}[]
-    _collect_figure_axes_msgs!(screen, figure, msgs)
-    if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
-        send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
-    end
-    return nothing
-end
-
 function _active_gridlayout(figure::Makie.Figure)
     gl = figure.layout
     while length(gl.content) == 1 && gl.content[1].content isa Makie.GridLayout
@@ -1044,19 +1034,6 @@ function _collect_layout_meta_msg!(
     return nothing
 end
 
-function _sync_layout_meta!(screen, figure::Union{Nothing, Makie.Figure})
-    (isnothing(figure) || isnothing(screen.viewer) || !screen.open) && return nothing
-    try
-        Makie.GridLayoutBase.update!(figure.layout)
-    catch
-    end
-    send_msg!(screen.viewer, Dict{String, Any}(
-        "op" => "upsert_layout_meta",
-        "layout" => _extract_layout_meta(screen, figure),
-    ))
-    return nothing
-end
-
 function _walk_live_plots!(
     screen,
     scene::Scene,
@@ -1286,7 +1263,9 @@ end
 """
     flush_updates!(screen; ack_seq = 0, include_layout = false, include_axes = false, include_drag_specs = true, update_layout = true, reconcile_tree = (include_axes || include_layout))
 
-Push any pending scene, axis, or plot updates to the Rust viewer in one atomic batch.
+Push any pending scene, axis, or plot updates to the Rust viewer in one atomic batch. While a
+viewer in a client still has messages to apply, the update waits for it, and the updates that
+follow join it (see [`confirm!`](@ref)).
 """
 function flush_updates!(
     screen;
@@ -1302,15 +1281,17 @@ function flush_updates!(
     # TODO: `insert!` and `delete!` send their messages without this lock.
     @lock screen.flush_lock begin
         (EXITING[] || isnothing(screen.viewer) || !screen.open || isnothing(screen.scene)) && return nothing
-        msgs = _collect_flush_msgs!(
-            screen;
-            ack_seq,
-            include_layout,
-            include_axes,
-            include_drag_specs,
-            update_layout,
-            reconcile_tree,
-        )
+        ## The last two say what to do with the layout, when the update has one.
+        options = (; ack_seq, include_layout, include_axes, reconcile_tree,
+            include_drag_specs = include_layout && include_drag_specs, update_layout = include_layout && update_layout)
+        ## One update with what any of the updates that waited asked for: `max` of two `Bool`s is `true` when one is.
+        isnothing(screen.held_update) || (options = map(max, screen.held_update, options))
+        if !ready(screen.viewer)
+            screen.held_update = options
+            return nothing
+        end
+        screen.held_update = nothing
+        msgs = _collect_flush_msgs!(screen; options...)
         if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
             _send_batch!(screen, msgs)
         end

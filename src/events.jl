@@ -36,7 +36,7 @@ function _apply_resize!(screen, w::Int, h::Int, ppu::Float64)
         screen.resize_drag_spec_timer[] = Timer(0.18) do _
             try
                 if screen.open && !isnothing(screen.viewer) && screen.viewer.open[] && !isnothing(screen.figure)
-                    @lock screen.flush_lock _sync_layout_meta!(screen, screen.figure)
+                    flush_updates!(screen; include_layout = true, reconcile_tree = false)
                 end
             catch
             end
@@ -160,6 +160,12 @@ function _ensure_event_worker!(screen)
                     @warn "Error processing viewer event" exception = (err, catch_backtrace())
                 end
             end
+            ## A confirmation also wakes this task. After the events, so that one update has both.
+            try
+                @lock screen.flush_lock isnothing(screen.held_update) || flush_updates!(screen)
+            catch err
+                @warn "Failed to send the held update" exception = (err, catch_backtrace())
+            end
         end
     end
     return nothing
@@ -252,6 +258,10 @@ function _enqueue_viewer_event!(screen, msg::AbstractDict)
             push!(screen.pending_events, Dict{String, Any}(string(k) => v for (k, v) in pairs(msg)))
         end
     end
+    return _wake_event_worker!(screen)
+end
+
+function _wake_event_worker!(screen)
     if isopen(screen.event_wake) && !isready(screen.event_wake)
         try
             put!(screen.event_wake, nothing)
