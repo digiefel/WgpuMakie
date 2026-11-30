@@ -54,8 +54,14 @@ function activate!(; inline::Union{Makie.Automatic, Bool} = LAST_INLINE[], scree
     return nothing
 end
 
+# Whether Julia is exiting. FreeType frees its fonts then, and an update that uses them would crash.
+const EXITING = Threads.Atomic{Bool}(false)
+
 function __init__()
     activate!()
+    # This runs before the exit function of FreeTypeAbstraction, which was loaded first.
+    # TODO: wait for an update that already runs on another thread.
+    atexit(() -> EXITING[] = true)
     return nothing
 end
 

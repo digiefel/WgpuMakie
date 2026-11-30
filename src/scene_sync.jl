@@ -1288,7 +1288,7 @@ function flush_updates!(
     ## the order in which they were collected.
     # TODO: `insert!` and `delete!` send their messages without this lock.
     @lock screen.flush_lock begin
-        (isnothing(screen.viewer) || !screen.open || isnothing(screen.scene)) && return nothing
+        (EXITING[] || isnothing(screen.viewer) || !screen.open || isnothing(screen.scene)) && return nothing
         msgs = _collect_flush_msgs!(
             screen;
             ack_seq,
