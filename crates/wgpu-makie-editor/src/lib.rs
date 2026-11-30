@@ -253,7 +253,7 @@ mod tests {
         // Add mark -> server assigns id 7 -> undo removes id 7 -> redo re-adds -> server assigns id 9 -> undo removes id 9
         let mut actions2 = Vec::new();
         let code = "T(1, 2) * TextMark(\"Peak\")".to_string();
-        model.push_add_mark(&mut actions2, EditorCommand::AddMark { code: code.clone() });
+        model.push_add_mark(&mut actions2, EditorCommand::AddMark { axis_id: Some(10), code: code.clone() });
         let mark = |id| EditorMarkSpec {
             id,
             code: code.clone(),

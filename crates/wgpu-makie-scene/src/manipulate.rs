@@ -245,7 +245,7 @@ impl DirectManipController {
         }
     }
 
-    /// Hit-test the place or the label box of a mark with a `TextMark("…")`, in bottom-left unitless
+    /// Hit-test the place or the label box of a mark with a text, in bottom-left unitless
     /// pixels. Return the mark id, its text and the place on screen.
     pub fn hit_text_mark(
         &self,
@@ -528,7 +528,7 @@ impl DirectManipController {
     pub fn on_pointer_up(
         &mut self,
         graph: &SceneGraph,
-        _doc_opt: Option<&EditorDocumentSnapshot>,
+        doc_opt: Option<&EditorDocumentSnapshot>,
         pos_px: [f64; 2],
     ) -> ManipOutcome {
         let mut out = ManipOutcome::default();
@@ -640,8 +640,9 @@ impl DirectManipController {
                 let Some(vp) = graph.scenes.get(&ax.data_scene_id).map(|s| s.state.viewport) else {
                     return out;
                 };
+                let in_plot = doc_opt.is_some_and(|doc| doc.has_grafico);
                 if let Some(cmd) =
-                    build_create_command(graph, mode, ax, vp, start_px, pos_px)
+                    build_create_command(graph, in_plot, mode, ax, vp, start_px, pos_px)
                 {
                     out.messages.push(ClientMessage::EditorCommand { command: cmd });
                 }
@@ -899,10 +900,11 @@ fn resolve_mark_axis<'a>(graph: &'a SceneGraph, mark: &EditorMarkSpec) -> Option
     ids.first().and_then(|id| graph.axes.get(id))
 }
 
-/// Find the string literal of the first `TextMark("…")` in the mark code `code`.
+/// Find the text in the mark code `code`: the string of `TextMark("…")` or of `text = "…"`.
 /// Return its byte range, quotes included, and its text with `\"`, `\\` and `\$` unescaped.
 pub fn text_mark_literal(code: &str) -> Option<(std::ops::Range<usize>, String)> {
-    let open = code.find("TextMark(\"")? + "TextMark(".len();
+    let start = |prefix: &str| code.find(&format!("{prefix}\"")).map(|i| i + prefix.len());
+    let open = start("TextMark(").or_else(|| start("text = "))?;
     let mut text = String::new();
     let mut chars = code[open + 1..].char_indices();
     while let Some((i, c)) = chars.next() {
@@ -921,11 +923,16 @@ pub fn text_mark_literal(code: &str) -> Option<(std::ops::Range<usize>, String)>
     None
 }
 
-/// Replace the text of the first `TextMark("…")` in the mark code `code` with `text`.
+/// Replace the text in the mark code `code`, such as `TextMark("…")` or `text = "…"`, with `text`.
 pub fn replace_text_mark_literal(code: &str, text: &str) -> Option<String> {
     let (range, _) = text_mark_literal(code)?;
+    Some(format!("{}{}{}", &code[..range.start], quoted(text), &code[range.end..]))
+}
+
+/// `text` as a string of Julia code.
+fn quoted(text: &str) -> String {
     let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$");
-    Some(format!("{}\"{}\"{}", &code[..range.start], escaped, &code[range.end..]))
+    format!("\"{escaped}\"")
 }
 
 fn is_drag(start_px: [f64; 2], pos_px: [f64; 2]) -> bool {
@@ -1072,8 +1079,86 @@ pub fn default_inset_bbox(graph: &SceneGraph, axis_id: Option<u64>) -> [f64; 4] 
     }
 }
 
+/// A mark to add, at places on the axes.
+pub enum NewMark<'a> {
+    Text([f64; 2], &'a str),
+    Arrow([f64; 2], [f64; 2]),
+    /// The place of the text, the point of the arrow and the text.
+    Callout([f64; 2], [f64; 2], &'a str),
+    VSpan(f64, f64),
+    HSpan(f64, f64),
+    /// Two opposite corners.
+    Rect([f64; 2], [f64; 2]),
+    HLine(f64),
+    VLine(f64),
+}
+
+impl NewMark<'_> {
+    /// The line that draws the mark: a line of an `@plot` if the figure has one (`in_plot`), and
+    /// a Makie call otherwise.
+    pub fn code(&self, in_plot: bool) -> String {
+        let f = fmt_f64;
+        let arrow = "labelspace = :data, style = Ann.Styles.LineArrow()";
+        match *self {
+            Self::Text([x, y], text) if in_plot => {
+                format!("T({}, {}) * TextMark({})", f(x), f(y), quoted(text))
+            }
+            Self::Text([x, y], text) => {
+                format!("text!(ax, {}, {}; text = {})", f(x), f(y), quoted(text))
+            }
+            Self::Arrow([x0, y0], [x1, y1]) if in_plot => {
+                format!("ArrowMark(({}, {}), ({}, {}))", f(x0), f(y0), f(x1), f(y1))
+            }
+            Self::Arrow([x0, y0], [x1, y1]) => {
+                format!("annotation!(ax, {}, {}, {}, {}; {arrow})", f(x0), f(y0), f(x1), f(y1))
+            }
+            Self::Callout([x0, y0], [x1, y1], text) if in_plot => format!(
+                "T({}, {}) * (TextMark({}) + ArrowMark((0, 0), ({}, {})))",
+                f(x0),
+                f(y0),
+                quoted(text),
+                f(x1 - x0),
+                f(y1 - y0)
+            ),
+            Self::Callout([x0, y0], [x1, y1], text) => format!(
+                "annotation!(ax, {}, {}, {}, {}; text = {}, {arrow})",
+                f(x0),
+                f(y0),
+                f(x1),
+                f(y1),
+                quoted(text)
+            ),
+            Self::VSpan(a, b) | Self::HSpan(a, b) => {
+                let name = if matches!(self, Self::VSpan(..)) { ("VSpanMark", "vspan!") } else { ("HSpanMark", "hspan!") };
+                let (lo, hi) = (f(a.min(b)), f(a.max(b)));
+                if in_plot {
+                    format!("{}({lo}, {hi})", name.0)
+                } else {
+                    format!("{}(ax, {lo}, {hi}; color = (:gray50, 0.2))", name.1)
+                }
+            }
+            // TODO: resize handles for a rectangle
+            Self::Rect([x0, y0], [x1, y1]) => {
+                let (w, h) = (f((x1 - x0).abs()), f((y1 - y0).abs()));
+                if in_plot {
+                    let (x, y) = (f(0.5 * (x0 + x1)), f(0.5 * (y0 + y1)));
+                    format!("T({x}, {y}) * RectMark(w = {w}, h = {h}, color = (:gray50, 0.2))")
+                } else {
+                    let (x, y) = (f(x0.min(x1)), f(y0.min(y1)));
+                    format!("poly!(ax, Rect2d({x}, {y}, {w}, {h}); color = (:gray50, 0.2))")
+                }
+            }
+            Self::HLine(y) if in_plot => format!("HLineMark({})", f(y)),
+            Self::HLine(y) => format!("hlines!(ax, {})", f(y)),
+            Self::VLine(x) if in_plot => format!("VLineMark({})", f(x)),
+            Self::VLine(x) => format!("vlines!(ax, {})", f(x)),
+        }
+    }
+}
+
 fn build_create_command(
     graph: &SceneGraph,
+    in_plot: bool,
     mode: ToolMode,
     ax: &AxisMeta,
     vp: [f32; 4],
@@ -1087,46 +1172,18 @@ fn build_create_command(
     let has_drag = dx_px >= MIN_DRAG_PX || dy_px >= MIN_DRAG_PX;
     let aid = Some(ax.axis_id);
 
-    let f = fmt_f64;
-    let mark = |code: String| Some(EditorCommand::AddMark { code });
+    let mark = |mark: NewMark| Some(EditorCommand::AddMark { axis_id: aid, code: mark.code(in_plot) });
 
     match mode {
-        ToolMode::AddText => mark(format!("T({}, {}) * TextMark(\"Note\")", f(d1[0]), f(d1[1]))),
-        ToolMode::AddHLine => mark(format!("HLineMark({})", f(d1[1]))),
-        ToolMode::AddVLine => mark(format!("VLineMark({})", f(d1[0]))),
-        ToolMode::AddArrow if has_drag => mark(format!(
-            "ArrowMark(({}, {}), ({}, {}))",
-            f(d0[0]),
-            f(d0[1]),
-            f(d1[0]),
-            f(d1[1])
-        )),
+        ToolMode::AddText => mark(NewMark::Text(d1, "Note")),
+        ToolMode::AddHLine => mark(NewMark::HLine(d1[1])),
+        ToolMode::AddVLine => mark(NewMark::VLine(d1[0])),
+        ToolMode::AddArrow if has_drag => mark(NewMark::Arrow(d0, d1)),
         // The text sits at the drag start and the arrow points to the release.
-        ToolMode::AddCallout if has_drag => mark(format!(
-            "T({}, {}) * (TextMark(\"Callout\") + ArrowMark((0, 0), ({}, {})))",
-            f(d0[0]),
-            f(d0[1]),
-            f(d1[0] - d0[0]),
-            f(d1[1] - d0[1])
-        )),
-        ToolMode::AddVSpan if has_drag => mark(format!(
-            "VSpanMark({}, {})",
-            f(d0[0].min(d1[0])),
-            f(d0[0].max(d1[0]))
-        )),
-        ToolMode::AddHSpan if has_drag => mark(format!(
-            "HSpanMark({}, {})",
-            f(d0[1].min(d1[1])),
-            f(d0[1].max(d1[1]))
-        )),
-        // TODO: resize handles for RectMark
-        ToolMode::AddRect if has_drag => mark(format!(
-            "T({}, {}) * RectMark(w = {}, h = {}, color = (:gray50, 0.2))",
-            f(0.5 * (d0[0] + d1[0])),
-            f(0.5 * (d0[1] + d1[1])),
-            f((d1[0] - d0[0]).abs()),
-            f((d1[1] - d0[1]).abs())
-        )),
+        ToolMode::AddCallout if has_drag => mark(NewMark::Callout(d0, d1, "Callout")),
+        ToolMode::AddVSpan if has_drag => mark(NewMark::VSpan(d0[0], d1[0])),
+        ToolMode::AddHSpan if has_drag => mark(NewMark::HSpan(d0[1], d1[1])),
+        ToolMode::AddRect if has_drag => mark(NewMark::Rect(d0, d1)),
         ToolMode::AddInset => {
             if !has_drag {
                 return None;
@@ -1456,7 +1513,7 @@ mod tests {
         assert!(matches!(
             ar_up.messages.first(),
             Some(ClientMessage::EditorCommand {
-                command: EditorCommand::AddMark { code }
+                command: EditorCommand::AddMark { code, .. }
             }) if code.starts_with("ArrowMark(")
         ));
 
@@ -1473,7 +1530,7 @@ mod tests {
         let end_data = pixel_to_data(&g.axes[&10], g.scenes[&1].state.viewport, [250.0, 200.0]).unwrap();
         match callout_up.messages.first() {
             Some(ClientMessage::EditorCommand {
-                command: EditorCommand::AddMark { code },
+                command: EditorCommand::AddMark { code, .. },
             }) => {
                 let nums: Vec<f64> = code
                     .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))

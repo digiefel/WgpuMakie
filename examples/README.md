@@ -36,7 +36,9 @@ Near an edge of the figure, a drop places a plot, legend, colorbar or label alon
 
 In a plot made with `@plot`, you can drag the legend, the colorbars and the insets, and each change also changes the code of the plot. If the plot has no colorbar, you can drag its dividers too. A legend or an inset inside a plot always goes in the first one.
 
-You can also drag the handles of an annotation. Select `Text`, `Arrow`, `Callout`, `V-Span`, `H-Span`, `Rect`, or `Inset` to add overlays directly on the canvas, or select `Brush` to select a rectangular data subset.
+To add an annotation, select one from the menu, such as `Text` or `Arrow`, and click or drag in a plot. You can then drag its handles. The `Annotations & Layout` tab shows the line of code that draws each annotation, where you can also edit, hide or remove it. In a plot made with `@plot`, this is a line of the plot. In any other figure, it is a Makie line such as `text!(ax, 3.1, 0.5; text = "Note")`, where `ax` is the axis, and you can copy it into your script. Only a plot made with `@plot` can get a new zoom inset.
+
+Select `Brush` to select the points in a rectangle.
 
 ## Running
 

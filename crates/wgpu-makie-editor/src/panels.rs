@@ -17,8 +17,8 @@ use wgpu_makie_proto::{
 };
 use wgpu_makie_scene::inspector::format_tooltip;
 use wgpu_makie_scene::manipulate::{
-    data_to_pixel, default_inset_bbox, fmt_f64, grip_px, replace_text_mark_literal,
-    DirectManipController, ToolMode,
+    data_to_pixel, default_inset_bbox, grip_px, replace_text_mark_literal,
+    DirectManipController, NewMark, ToolMode,
 };
 use wgpu_makie_scene::place::is_plot;
 use wgpu_makie_scene::scene::SceneGraph;
@@ -288,6 +288,10 @@ pub fn draw_toolbar(
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(120.0);
                     for &(mode, name) in ANNOTATE_MENU_TOOLS {
+                        // TODO: zoom insets in a figure without an `@plot`.
+                        if mode == ToolMode::AddInset && !model.has_grafico() {
+                            continue;
+                        }
                         if ui
                             .selectable_label(model.tool_mode == mode, name)
                             .clicked()
@@ -547,18 +551,12 @@ pub fn draw_inspector_dock(
         ui.horizontal(|ui| {
             let [x0, y0, x1, y1] = brush.rect_data;
             if ui.button("Save as Rect").clicked() {
-                let code = format!(
-                    "T({}, {}) * RectMark(w = {}, h = {}, color = (:gray50, 0.2))",
-                    fmt_f64(0.5 * (x0 + x1)),
-                    fmt_f64(0.5 * (y0 + y1)),
-                    fmt_f64(x1 - x0),
-                    fmt_f64(y1 - y0)
-                );
-                model.push_add_mark(&mut actions, EditorCommand::AddMark { code });
+                let code = NewMark::Rect([x0, y0], [x1, y1]).code(model.has_grafico());
+                model.push_add_mark(&mut actions, EditorCommand::AddMark { axis_id: Some(brush.axis_id), code });
             }
             if ui.button("Save as V-Span").clicked() {
-                let code = format!("VSpanMark({}, {})", fmt_f64(x0), fmt_f64(x1));
-                model.push_add_mark(&mut actions, EditorCommand::AddMark { code });
+                let code = NewMark::VSpan(x0, x1).code(model.has_grafico());
+                model.push_add_mark(&mut actions, EditorCommand::AddMark { axis_id: Some(brush.axis_id), code });
             }
             if ui.button("Clear Brush").clicked() {
                 let axis_id = brush.axis_id;
@@ -2763,94 +2761,60 @@ fn draw_annotations_tab(
     graph: &SceneGraph,
     actions: &mut Vec<EditorAction>,
 ) {
-    let default_axis_id = {
-        let mut ids: Vec<u64> = graph.axes.keys().copied().collect();
-        ids.sort_unstable();
-        ids.first().copied()
-    };
-    let default_center = default_axis_id
-        .and_then(|id| graph.axes.get(&id))
-        .map(|a| [0.5 * (a.limits[0] + a.limits[2]), 0.5 * (a.limits[1] + a.limits[3]), a.limits[2] - a.limits[0], a.limits[3] - a.limits[1]])
-        .unwrap_or([0.5, 0.5, 1.0, 1.0]);
-    // A new mark goes at fractions of the panel: values on the axis when its limits are known,
-    // otherwise `rel` values. `x_at` and `y_at` give a place, `w_of` and `h_of` a length.
-    let limits = default_axis_id.and_then(|id| graph.axes.get(&id)).map(|a| a.limits);
-    let rel = |f: f64| format!("{}rel", fmt_f64(f));
-    let x_at = |f: f64| limits.map_or_else(|| rel(f), |l| fmt_f64(l[0] + f * (l[2] - l[0])));
-    let y_at = |f: f64| limits.map_or_else(|| rel(f), |l| fmt_f64(l[1] + f * (l[3] - l[1])));
-    let w_of = |f: f64| limits.map_or_else(|| rel(f), |l| fmt_f64(f * (l[2] - l[0])));
-    let h_of = |f: f64| limits.map_or_else(|| rel(f), |l| fmt_f64(f * (l[3] - l[1])));
+    let in_plot = model.has_grafico();
+    let first_axis = graph.axes.values().min_by_key(|a| a.axis_id).map(|a| (a.axis_id, a.limits));
+    if let Some((axis_id, [x0, y0, x1, y1])) = first_axis {
+        // A place in the panel of the axis, from fractions of its size.
+        let at = |fx: f64, fy: f64| [x0 + fx * (x1 - x0), y0 + fy * (y1 - y0)];
 
-    section_card(ui, "Add Mark or Inset", ACCENT_AMBER, "ann_add_card", true, |ui| {
-        prop_row(ui, "Text", LABEL_COL_WIDTH, |ui| {
-            let w = (ui.available_width() - 8.0).clamp(50.0, 180.0);
-            ui.add(egui::TextEdit::singleline(&mut model.new_ann_text).desired_width(w));
-        });
-        let mut add = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui.small_button("+ Text").clicked() {
-                add = replace_text_mark_literal("T(0.5rel, 0.5rel) * TextMark(\"\")", &model.new_ann_text);
+        section_card(ui, "Add Mark or Inset", ACCENT_AMBER, "ann_add_card", true, |ui| {
+            prop_row(ui, "Text", LABEL_COL_WIDTH, |ui| {
+                let w = (ui.available_width() - 8.0).clamp(50.0, 180.0);
+                ui.add(egui::TextEdit::singleline(&mut model.new_ann_text).desired_width(w));
+            });
+            let mut add = None;
+            let text = model.new_ann_text.clone();
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("+ Text").clicked() {
+                    // In an `@plot`, the text keeps its place in the panel when the limits change.
+                    add = if in_plot {
+                        replace_text_mark_literal("T(0.5rel, 0.5rel) * TextMark(\"\")", &text)
+                    } else {
+                        Some(NewMark::Text(at(0.5, 0.5), &text).code(in_plot))
+                    };
+                }
+                let mut button = |ui: &mut egui::Ui, label: &str, mark: NewMark| {
+                    if ui.small_button(label).clicked() {
+                        add = Some(mark.code(in_plot));
+                    }
+                };
+                button(ui, "+ Arrow", NewMark::Arrow(at(0.35, 0.35), at(0.65, 0.65)));
+                button(ui, "+ Callout", NewMark::Callout(at(0.5, 0.5), at(0.64, 0.64), &text));
+                button(ui, "+ V-Span", NewMark::VSpan(at(0.38, 0.0)[0], at(0.62, 0.0)[0]));
+                button(ui, "+ H-Span", NewMark::HSpan(at(0.0, 0.38)[1], at(0.0, 0.62)[1]));
+                button(ui, "+ Rect", NewMark::Rect(at(0.38, 0.38), at(0.62, 0.62)));
+                button(ui, "+ H-Line", NewMark::HLine(at(0.0, 0.5)[1]));
+                button(ui, "+ V-Line", NewMark::VLine(at(0.5, 0.0)[0]));
+                if in_plot && ui.small_button("+ Zoom Inset").clicked() {
+                    let ([xmin, ymin], [xmax, ymax]) = (at(0.3, 0.3), at(0.7, 0.7));
+                    model.push_add_inset(
+                        actions,
+                        EditorCommand::AddInset {
+                            axis_id: Some(axis_id),
+                            bbox: default_inset_bbox(graph, Some(axis_id)),
+                            xlimits: Some([xmin, xmax]),
+                            ylimits: Some([ymin, ymax]),
+                        },
+                    );
+                }
+            });
+            if let Some(code) = add {
+                model.push_add_mark(actions, EditorCommand::AddMark { axis_id: Some(axis_id), code });
             }
-            if ui.small_button("+ Arrow").clicked() {
-                add = Some(format!(
-                    "ArrowMark(({}, {}), ({}, {}))",
-                    x_at(0.35),
-                    y_at(0.35),
-                    x_at(0.65),
-                    y_at(0.65)
-                ));
-            }
-            if ui.small_button("+ Callout").clicked() {
-                let code = format!(
-                    "T({}, {}) * (TextMark(\"\") + ArrowMark((0, 0), ({}, {})))",
-                    x_at(0.5),
-                    y_at(0.5),
-                    w_of(0.14),
-                    h_of(0.14)
-                );
-                add = replace_text_mark_literal(&code, &model.new_ann_text);
-            }
-            if ui.small_button("+ V-Span").clicked() {
-                add = Some(format!("VSpanMark({}, {})", x_at(0.38), x_at(0.62)));
-            }
-            if ui.small_button("+ H-Span").clicked() {
-                add = Some(format!("HSpanMark({}, {})", y_at(0.38), y_at(0.62)));
-            }
-            if ui.small_button("+ Rect").clicked() {
-                add = Some(format!(
-                    "T({}, {}) * RectMark(w = {}, h = {}, color = (:gray50, 0.2))",
-                    x_at(0.5),
-                    y_at(0.5),
-                    w_of(0.24),
-                    h_of(0.24)
-                ));
-            }
-            if ui.small_button("+ H-Line").clicked() {
-                add = Some(format!("HLineMark({})", y_at(0.5)));
-            }
-            if ui.small_button("+ V-Line").clicked() {
-                add = Some(format!("VLineMark({})", x_at(0.5)));
-            }
-            if ui.small_button("+ Zoom Inset").clicked() {
-                let hw = default_center[2] * 0.2;
-                let hh = default_center[3] * 0.2;
-                model.push_add_inset(
-                    actions,
-                    EditorCommand::AddInset {
-                        axis_id: default_axis_id,
-                        bbox: default_inset_bbox(graph, default_axis_id),
-                        xlimits: Some([default_center[0] - hw, default_center[0] + hw]),
-                        ylimits: Some([default_center[1] - hh, default_center[1] + hh]),
-                    },
-                );
-            }
-        });
-        if let Some(code) = add {
-            model.push_add_mark(actions, EditorCommand::AddMark { code });
-        }
 
-        // TODO: add a fit label as a mark once a mark line can show the result of a fit.
-    });
+            // TODO: add a fit label as a mark once a mark line can show the result of a fit.
+        });
+    }
 
     ui.add_space(5.0);
     let doc_opt = model.doc.clone();

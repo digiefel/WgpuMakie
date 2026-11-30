@@ -858,7 +858,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 if is_sync_editor && self.editor.pending_edit_newest_text {
                     self.editor.pending_edit_newest_text = false;
                     if let Some(doc) = &self.editor.doc {
-                        // Open the text of the newest mark with a `TextMark("…")` at its place.
+                        // Open the text of the newest mark that has one, at its place.
                         let newest = doc
                             .marks
                             .iter()

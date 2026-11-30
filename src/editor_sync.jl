@@ -275,7 +275,7 @@ function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = 
         "legend" => Any[],
         "theme" => nothing,
         "inspector" => nothing,
-        "marks" => Any[],
+        "marks" => _serialize_annotations(screen),
         "insets" => Any[],
         "layout_settings" => Any[],
         "colorbar" => Any[],
@@ -570,6 +570,8 @@ function _handle_plain_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Strin
         val = _eval_wgpu_expr(string(cmd["expr"]))
         lk === :colgaps && Makie.colgap!(gl, Float32(val))
         lk === :rowgaps && Makie.rowgap!(gl, Float32(val))
+    else
+        _edit_annotations!(screen, kind, cmd)
     end
     return nothing
 end

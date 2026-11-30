@@ -436,7 +436,7 @@ impl EditorModel {
             .doc
             .as_ref()
             .and_then(|d| d.marks.iter().find(|m| m.id == id))
-            .map(|m| EditorCommand::AddMark { code: m.code.clone() });
+            .map(|m| EditorCommand::AddMark { axis_id: m.axis_id, code: m.code.clone() });
         self.push_command(actions, EditorCommand::RemoveLayer { layer_id: id }, inv);
     }
 

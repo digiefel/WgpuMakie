@@ -829,8 +829,9 @@ pub enum LayoutChange {
     },
 }
 
-/// One mark line of the plot code, such as `T(4.2, 1.6) * TextMark("peak")` or `VSpanMark(3, 5)`.
-/// Its `id` is the id of its line, so the layer commands hide and remove it.
+/// One mark line of the plot code, such as `T(4.2, 1.6) * TextMark("peak")` or `VSpanMark(3, 5)`. In a
+/// figure without an `@plot`, it is the Makie line of an annotation, such as
+/// `text!(ax, 4.2, 1.6; text = "peak")`. The layer commands hide and remove it by its `id`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditorMarkSpec {
     pub id: u32,
@@ -1008,8 +1009,10 @@ pub enum EditorCommand {
         element_index: u32,
         pos: [f64; 3],
     },
-    /// Add the mark `code` as the last line of the plot.
+    /// Add the mark `code` as the last line of the plot, or the annotation `code` to the axis `axis_id`
+    /// of a figure without an `@plot`.
     AddMark {
+        axis_id: Option<u64>,
         code: String,
     },
     /// Replace the code of the mark line `id`.
