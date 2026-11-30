@@ -234,6 +234,8 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, motion = n
     if !isnothing(screen.figure)
         Makie.update_state_before_display!(screen.figure)
     end
+    # A new viewer has no glyphs yet.
+    (isnothing(screen.viewer) || !screen.viewer.open[]) && empty!(screen.atlas_tracker)
     init_msgs = Dict{String, Any}[]
     screen.defer_flush[] = true
     try
