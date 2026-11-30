@@ -43,6 +43,13 @@ struct VsOut {
     @location(5) clip_d0: vec4<f32>,
     @location(6) clip_d1: vec4<f32>,
     @location(7) @interpolate(flat) join_caps: vec2<f32>,
+    // On the screen: the point before the segment and its first point, then its last point and the next one.
+    @location(8) @interpolate(flat) before_start: vec4<f32>,
+    @location(9) @interpolate(flat) end_after: vec4<f32>,
+    // Whether to compare with the segment before and with the one after, and whether those two
+    // join another segment at their far ends.
+    @location(10) @interpolate(flat) neighbors: vec4<f32>,
+    @location(11) pos_px: vec2<f32>,
 };
 
 fn is_valid_pt(p: vec3<f32>) -> bool {
@@ -81,6 +88,10 @@ fn to_screen(clip: vec4<f32>) -> vec3<f32> {
     let ndc = clip.xyz / clip.w;
     let xy = (ndc.xy * 0.5 + 0.5) * u.px_per_unit * u.resolution;
     return vec3<f32>(xy, ndc.z);
+}
+
+fn to_clip(idx: u32) -> vec4<f32> {
+    return u.proj_view * (u.model * vec4<f32>(positions[idx].xyz, 1.0));
 }
 
 @vertex
@@ -133,8 +144,23 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let w0_world = u.model * vec4<f32>(p0_raw, 1.0);
     let w1_world = u.model * vec4<f32>(p1_raw, 1.0);
 
-    var c0 = u.proj_view * w0_world;
-    var c1 = u.proj_view * w1_world;
+    var c0 = to_clip(idx0);
+    var c1 = to_clip(idx1);
+
+    // Compare with the neighbors, unless a point is behind the camera or each point has its own width.
+    let before = to_clip(select(idx0, idx0 - 1u, has_prev));
+    let after = to_clip(select(idx1, idx1 + 1u, has_next));
+    let comparable = u.has_vertex_width == 0u && min(c0.w, c1.w) > 1e-5;
+    let far_start = has_prev && idx0 > 1u && is_valid_pt(positions[max(idx0, 2u) - 2u].xyz);
+    let far_end = has_next && idx1 + 2u < n_pts && is_valid_pt(positions[min(idx1 + 2u, n_pts - 1u)].xyz);
+    out.neighbors = select(vec4<f32>(0.0), vec4<f32>(1.0), vec4<bool>(
+        comparable && has_prev && before.w > 1e-5,
+        comparable && has_next && after.w > 1e-5,
+        far_start,
+        far_end,
+    ));
+    out.before_start = vec4<f32>(to_screen(before).xy, to_screen(c0).xy);
+    out.end_after = vec4<f32>(to_screen(c1).xy, to_screen(after).xy);
 
     // Simple near-plane guard when w <= 0
     if (c0.w <= 1e-5 && c1.w <= 1e-5) {
@@ -163,6 +189,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let ext = halfwidth + aa_pad;
 
     let pos_px = mix(s0.xy, s1.xy, qx) + dir * ((qx * 2.0 - 1.0) * ext) + norm * (qy * ext);
+    out.pos_px = pos_px;
     let z_ndc_gl = mix(s0.z, s1.z, qx) + u.depth_shift;
     let z_wgpu = z_ndc_gl * 0.5 + 0.5;
     let ndc_xy = (pos_px / (u.px_per_unit * u.resolution)) * 2.0 - 1.0;
@@ -192,7 +219,49 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     return out;
 }
 
+// The distance from `p` to the segment between `joint`, where it joins another one, and `other`.
+fn distance_from_joint(p: vec2<f32>, joint: vec2<f32>, other: vec2<f32>, other_joined: bool, halfwidth: f32) -> f32 {
+    let seg_len = distance(joint, other);
+    let dir = select(vec2<f32>(1.0, 0.0), (other - joint) / seg_len, seg_len > 1e-4);
+    let x = dot(p - joint, dir);
+    let y = abs(dot(p - joint, vec2<f32>(-dir.y, dir.x)));
+    if (x < 0.0) {
+        return distance(p, joint);
+    } else if (x <= seg_len) {
+        return y;
+    } else if (other_joined || u.linecap == 2u) {
+        return distance(p, other);
+    } else if (u.linecap == 1u) {
+        return max(x - seg_len, y);
+    }
+    return max(x - seg_len + halfwidth, y);
+}
+
+// Whether the segment from `joint` to `after` is nearer to `p` than the one from `before` to `joint`.
+fn after_is_nearer(p: vec2<f32>, before: vec2<f32>, joint: vec2<f32>, after: vec2<f32>, joined: vec2<f32>, halfwidth: f32) -> bool {
+    return distance_from_joint(p, joint, after, joined.y > 0.5, halfwidth)
+        < distance_from_joint(p, joint, before, joined.x > 0.5, halfwidth);
+}
+
+// Only the nearer of two joined segments draws a pixel. If both did, their soft edges would add up,
+// and a line with more points would look thicker. Both segments compare the same numbers, so
+// exactly one of the two is left out, and at least one segment draws each pixel of the line.
+fn neighbor_draws(in: VsOut) -> bool {
+    // Interpolation gives the two segments slightly different positions for the same pixel.
+    let p = round(in.pos_px * 16.0) / 16.0;
+    let start = in.before_start.zw;
+    let end = in.end_after.xy;
+    let w = in.halfwidth;
+    return (in.neighbors.x > 0.5 &&
+            !after_is_nearer(p, in.before_start.xy, start, end, vec2<f32>(in.neighbors.z, in.join_caps.y), w))
+        || (in.neighbors.y > 0.5 &&
+            after_is_nearer(p, start, end, in.end_after.zw, vec2<f32>(in.join_caps.x, in.neighbors.w), w));
+}
+
 fn line_alpha(in: VsOut) -> f32 {
+    if (neighbor_draws(in)) {
+        return 0.0;
+    }
     let x = in.quad_sdf.x;
     let y = abs(in.quad_sdf.y);
     var dist: f32;
