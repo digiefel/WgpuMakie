@@ -1284,18 +1284,23 @@ function flush_updates!(
     update_layout::Bool = true,
     reconcile_tree::Bool = (include_axes || include_layout),
 )
-    (isnothing(screen.viewer) || !screen.open || isnothing(screen.scene)) && return nothing
-    msgs = _collect_flush_msgs!(
-        screen;
-        ack_seq,
-        include_layout,
-        include_axes,
-        include_drag_specs,
-        update_layout,
-        reconcile_tree,
-    )
-    if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
-        send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
+    ## Another task can flush only after this update is sent, so that the viewer gets the updates in
+    ## the order in which they were collected.
+    # TODO: `insert!` and `delete!` send their messages without this lock.
+    @lock screen.flush_lock begin
+        (isnothing(screen.viewer) || !screen.open || isnothing(screen.scene)) && return nothing
+        msgs = _collect_flush_msgs!(
+            screen;
+            ack_seq,
+            include_layout,
+            include_axes,
+            include_drag_specs,
+            update_layout,
+            reconcile_tree,
+        )
+        if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
+            send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
+        end
     end
     return nothing
 end
