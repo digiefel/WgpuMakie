@@ -22,6 +22,22 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     size = (800, 600),
 )
 
+"""
+    FIGURE_LOCK
+
+The lock for code that makes or changes a figure. Makie has data that every figure shares, such as
+the texture atlas of the characters and marker shapes, and it changes that data without a lock. Any
+number of figures can be open, but only one task at a time can make or change one.
+
+WgpuMakie takes the lock as it displays and updates a figure. A program that makes or changes
+figures on several threads takes it too:
+
+```julia
+figure = @lock WgpuMakie.FIGURE_LOCK scatter(1:10)
+```
+"""
+const FIGURE_LOCK = ReentrantLock()
+
 include("protocol.jl")
 include("transport.jl")
 include("primitives.jl")

@@ -276,14 +276,6 @@ function _pack_points(attr, sent_id::UInt64)
     return buffer
 end
 
-# Every figure takes its characters and marker shapes from one texture atlas of Makie, which Makie
-# changes without a lock. Reading the values of a plot can add to it, so `_build_plot_payload` is
-# called with this lock.
-# FIXME: Makie also adds marker shapes as it computes the limits of an axis, such as in
-# `update_state_before_display!` and while a figure is made. This lock does not cover that, so
-# drawing figures on several threads at once can still fail.
-const ATLAS_LOCK = ReentrantLock()
-
 # With `sent_points`, the id of the points that the viewer has for `plot`, the message leaves out
 # those points. Only an update of a plot that the viewer already shows can use it.
 function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plot_id::UInt64, scene_id::UInt64, z_order::Int32; inspectable_override::Union{Nothing, Bool} = nothing, sent_points::UInt64 = UInt64(0))

@@ -301,7 +301,7 @@ function _collect_scene_plots!(screen, scene::Scene, plots::Vector{Plot}, msgs::
             z_counter[] += Int32(1)
             z = z_counter[]
             screen.plot_zorder[pid] = z
-            msg, extras = @lock ATLAS_LOCK _build_plot_payload(screen, scene, plot, pid, sid, z; inspectable_override = eff_inspectable)
+            msg, extras = _build_plot_payload(screen, scene, plot, pid, sid, z; inspectable_override = eff_inspectable)
             append!(msgs, extras)
             !isnothing(msg) && push!(msgs, msg)
             _register_plot_observers!(screen, scene, plot)
@@ -366,7 +366,7 @@ end
 
 # Send `msgs`, which can draw or remove plots, and then note the points that the viewer has.
 function _send_batch!(screen, msgs)
-    @lock screen.flush_lock begin
+    @lock FIGURE_LOCK begin
         send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
         for msg in msgs
             if msg["op"] == "remove_plot"
@@ -458,7 +458,7 @@ function _walk_live_plots!(
             screen.plot_effective_inspectable[pid] = eff_inspectable
             screen.plot_zorder[pid] = z
             if is_new
-                msg, extras = @lock ATLAS_LOCK _build_plot_payload(screen, scene, plot, pid, sid, z; inspectable_override = eff_inspectable)
+                msg, extras = _build_plot_payload(screen, scene, plot, pid, sid, z; inspectable_override = eff_inspectable)
                 append!(msgs, extras)
                 !isnothing(msg) && push!(msgs, msg)
                 _register_plot_observers!(screen, scene, plot)
@@ -556,7 +556,7 @@ function _collect_flush_msgs!(
     reconcile_tree::Bool = (include_axes || include_layout),
 )::Vector{Dict{String, Any}}
     isnothing(screen.scene) && return Dict{String, Any}[]
-    @lock screen.flush_lock begin
+    @lock FIGURE_LOCK begin
         prev_defer = screen.defer_flush[]
         screen.defer_flush[] = true
         try
@@ -646,7 +646,7 @@ function _collect_flush_msgs!(
                     haskey(screen.id_to_plot, pid) || continue
                     z = get(screen.plot_zorder, pid, Int32(0))
                     insp_ov = get(screen.plot_effective_inspectable, pid, nothing)
-                    msg, extras = @lock ATLAS_LOCK _build_plot_payload(screen, sc, plot, pid, UInt64(objectid(sc)), z;
+                    msg, extras = _build_plot_payload(screen, sc, plot, pid, UInt64(objectid(sc)), z;
                         inspectable_override = insp_ov, sent_points = get(screen.sent_points, pid, UInt64(0)))
                     append!(msgs, extras)
                     !isnothing(msg) && push!(msgs, msg)
@@ -677,8 +677,7 @@ function flush_updates!(
 )
     ## Another task can flush only after this update is sent, so that the viewer gets the updates in
     ## the order in which they were collected.
-    # TODO: `insert!` and `delete!` send their messages without this lock.
-    @lock screen.flush_lock begin
+    @lock FIGURE_LOCK begin
         (EXITING[] || isnothing(screen.viewer) || !screen.open || isnothing(screen.scene)) && return nothing
         ## `update_layout` only matters when the update has a layout.
         options = (; ack_seq, include_layout, include_axes, reconcile_tree, update_layout = include_layout && update_layout)

@@ -125,17 +125,19 @@ function _ensure_event_worker!(screen)
                 end
                 screen.open || break
                 try
-                    if !isnothing(rsz)
-                        _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
-                    end
-                    if !isempty(ax_lims)
-                        _apply_axis_limits!(screen, ax_lims)
-                    end
-                    if !isempty(cam3d)
-                        _apply_camera3d!(screen, cam3d)
-                    end
-                    for ev in ev_list
-                        _handle_viewer_event!(screen, ev)
+                    @lock FIGURE_LOCK begin
+                        if !isnothing(rsz)
+                            _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
+                        end
+                        if !isempty(ax_lims)
+                            _apply_axis_limits!(screen, ax_lims)
+                        end
+                        if !isempty(cam3d)
+                            _apply_camera3d!(screen, cam3d)
+                        end
+                        for ev in ev_list
+                            _handle_viewer_event!(screen, ev)
+                        end
                     end
                 catch err
                     @warn "Error processing viewer event" exception = (err, catch_backtrace())
@@ -143,7 +145,7 @@ function _ensure_event_worker!(screen)
             end
             ## A confirmation also wakes this task. After the events, so that one update has both.
             try
-                @lock screen.flush_lock isnothing(screen.held_update) || flush_updates!(screen)
+                @lock FIGURE_LOCK isnothing(screen.held_update) || flush_updates!(screen)
             catch err
                 @warn "Failed to send the held update" exception = (err, catch_backtrace())
             end

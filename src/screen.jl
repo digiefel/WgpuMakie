@@ -60,7 +60,6 @@ mutable struct Screen <: Makie.MakieScreen
     defer_flush::Ref{Bool}
     tree_dirty::Ref{Bool}
     flush_scheduled::Threads.Atomic{Bool}
-    flush_lock::ReentrantLock
     # The options of the updates that wait for the client to apply the earlier messages.
     held_update::Union{Nothing, NamedTuple}
     sync_lock::ReentrantLock
@@ -118,7 +117,6 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Ref(false),
         Ref(false),
         Threads.Atomic{Bool}(false),
-        ReentrantLock(),
         nothing,
         ReentrantLock(),
         ReentrantLock(),
@@ -187,7 +185,7 @@ end
 # Make `vp` the viewer of `screen`, and send it the messages that come before the figure.
 function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     screen.viewer = vp
-    @lock screen.flush_lock begin
+    @lock FIGURE_LOCK begin
         empty!(screen.sent_points)
         screen.held_update = nothing
     end
@@ -236,113 +234,121 @@ end
 set_editor!(fig::Makie.Figure, visible::Bool) = set_editor!(fig.scene, visible)
 
 function Base.display(screen::Screen, scene::Scene; figure = nothing, motion = nothing, unused...)
-    screen.scene = scene
-    if figure isa Makie.Figure
-        screen.figure = figure
-    elseif isnothing(screen.figure)
-        fig = Makie.get_figure(scene)
-        fig isa Makie.Figure && (screen.figure = fig)
-    end
-    Makie.push_screen!(scene, screen)
-    if !isnothing(screen.figure)
-        Makie.update_state_before_display!(screen.figure)
-    end
-    # A new viewer has no glyphs yet.
-    (isnothing(screen.viewer) || !screen.viewer.open[]) && empty!(screen.atlas_tracker)
-    init_msgs = Dict{String, Any}[]
-    screen.defer_flush[] = true
-    try
-        _collect_figure_axes_msgs!(screen, screen.figure, init_msgs)
-        _collect_layout_meta_msg!(screen, screen.figure, init_msgs)
-        _collect_subtree_msgs!(screen, scene, nothing, init_msgs)
-        _ensure_viewer!(screen, scene)
-        Makie.events(scene).window_open[] = true
-        if !isempty(init_msgs) && !isnothing(screen.viewer) && screen.open
-            _send_batch!(screen, init_msgs)
+    @lock FIGURE_LOCK begin
+        screen.scene = scene
+        if figure isa Makie.Figure
+            screen.figure = figure
+        elseif isnothing(screen.figure)
+            fig = Makie.get_figure(scene)
+            fig isa Makie.Figure && (screen.figure = fig)
         end
-    finally
-        screen.defer_flush[] = false
+        Makie.push_screen!(scene, screen)
+        if !isnothing(screen.figure)
+            Makie.update_state_before_display!(screen.figure)
+        end
+        # A new viewer has no glyphs yet.
+        (isnothing(screen.viewer) || !screen.viewer.open[]) && empty!(screen.atlas_tracker)
+        init_msgs = Dict{String, Any}[]
+        screen.defer_flush[] = true
+        try
+            _collect_figure_axes_msgs!(screen, screen.figure, init_msgs)
+            _collect_layout_meta_msg!(screen, screen.figure, init_msgs)
+            _collect_subtree_msgs!(screen, scene, nothing, init_msgs)
+            _ensure_viewer!(screen, scene)
+            Makie.events(scene).window_open[] = true
+            if !isempty(init_msgs) && !isnothing(screen.viewer) && screen.open
+                _send_batch!(screen, init_msgs)
+            end
+        finally
+            screen.defer_flush[] = false
+        end
+        _attach_editor_observers!(screen)
+        sync_editor_state!(screen)
+        !isnothing(motion) && attach_timeline!(screen, motion)
+        sync_timeline_state!(screen)
+        return screen
     end
-    _attach_editor_observers!(screen)
-    sync_editor_state!(screen)
-    !isnothing(motion) && attach_timeline!(screen, motion)
-    sync_timeline_state!(screen)
-    return screen
 end
 
 function Base.insert!(screen::Screen, scene::Scene, @nospecialize(plot::AbstractPlot))
-    if isnothing(screen.scene)
-        screen.scene = Makie.root(scene)
-    end
-    if screen.defer_flush[]
-        screen.tree_dirty[] = true
+    @lock FIGURE_LOCK begin
+        if isnothing(screen.scene)
+            screen.scene = Makie.root(scene)
+        end
+        if screen.defer_flush[]
+            screen.tree_dirty[] = true
+            return nothing
+        end
+        _ensure_viewer!(screen, Makie.root(scene))
+        if !haskey(screen.id_to_scene, UInt64(objectid(scene)))
+            parent_id = isnothing(scene.parent) ? nothing : UInt64(objectid(scene.parent))
+            _sync_subtree!(screen, scene, parent_id)
+        else
+            z = Ref(Int32(length(screen.id_to_plot)))
+            msgs = Dict{String, Any}[]
+            _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
+            !isempty(msgs) && _send_batch!(screen, msgs)
+        end
         return nothing
     end
-    _ensure_viewer!(screen, Makie.root(scene))
-    if !haskey(screen.id_to_scene, UInt64(objectid(scene)))
-        parent_id = isnothing(scene.parent) ? nothing : UInt64(objectid(scene.parent))
-        _sync_subtree!(screen, scene, parent_id)
-    else
-        z = Ref(Int32(length(screen.id_to_plot)))
-        msgs = Dict{String, Any}[]
-        _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
-        !isempty(msgs) && _send_batch!(screen, msgs)
-    end
-    return nothing
 end
 
 function Base.delete!(screen::Screen, scene::Scene, @nospecialize(plot::AbstractPlot))
-    if screen.defer_flush[]
-        screen.tree_dirty[] = true
-        return nothing
-    end
-    for cplot in Makie.collect_atomic_plots(plot)
-        cplot === plot && continue
-        Base.delete!(screen, scene, cplot)
-    end
-    pid = UInt64(objectid(plot))
-    pop!(screen.id_to_plot, pid, nothing)
-    pop!(screen.plot_zorder, pid, nothing)
-    pop!(screen.plot_effective_inspectable, pid, nothing)
-    obs_pair = pop!(screen.plot_observers, pid, nothing)
-    if !isnothing(obs_pair)
-        try
-            Observables.off(obs_pair[2])
-        catch
+    @lock FIGURE_LOCK begin
+        if screen.defer_flush[]
+            screen.tree_dirty[] = true
+            return nothing
         end
-    end
-    if !isnothing(screen.viewer) && screen.viewer.open[]
-        _send_batch!(screen, [Dict{String, Any}("op" => "remove_plot", "id" => pid)])
-    end
-    return nothing
-end
-
-function Base.delete!(screen::Screen, scene::Scene)
-    if screen.defer_flush[]
-        screen.tree_dirty[] = true
-        return nothing
-    end
-    sid = UInt64(objectid(scene))
-    pop!(screen.id_to_scene, sid, nothing)
-    obs_list = pop!(screen.scene_observers, sid, nothing)
-    if !isnothing(obs_list)
-        for o in obs_list
+        for cplot in Makie.collect_atomic_plots(plot)
+            cplot === plot && continue
+            Base.delete!(screen, scene, cplot)
+        end
+        pid = UInt64(objectid(plot))
+        pop!(screen.id_to_plot, pid, nothing)
+        pop!(screen.plot_zorder, pid, nothing)
+        pop!(screen.plot_effective_inspectable, pid, nothing)
+        obs_pair = pop!(screen.plot_observers, pid, nothing)
+        if !isnothing(obs_pair)
             try
-                Observables.off(o)
+                Observables.off(obs_pair[2])
             catch
             end
         end
+        if !isnothing(screen.viewer) && screen.viewer.open[]
+            _send_batch!(screen, [Dict{String, Any}("op" => "remove_plot", "id" => pid)])
+        end
+        return nothing
     end
-    for p in scene.plots
-        Base.delete!(screen, scene, p)
+end
+
+function Base.delete!(screen::Screen, scene::Scene)
+    @lock FIGURE_LOCK begin
+        if screen.defer_flush[]
+            screen.tree_dirty[] = true
+            return nothing
+        end
+        sid = UInt64(objectid(scene))
+        pop!(screen.id_to_scene, sid, nothing)
+        obs_list = pop!(screen.scene_observers, sid, nothing)
+        if !isnothing(obs_list)
+            for o in obs_list
+                try
+                    Observables.off(o)
+                catch
+                end
+            end
+        end
+        for p in scene.plots
+            Base.delete!(screen, scene, p)
+        end
+        for child in scene.children
+            Base.delete!(screen, child)
+        end
+        if !isnothing(screen.viewer) && screen.viewer.open[]
+            send_msg!(screen.viewer, Dict{String, Any}("op" => "remove_scene", "id" => sid))
+        end
+        return nothing
     end
-    for child in scene.children
-        Base.delete!(screen, child)
-    end
-    if !isnothing(screen.viewer) && screen.viewer.open[]
-        send_msg!(screen.viewer, Dict{String, Any}("op" => "remove_scene", "id" => sid))
-    end
-    return nothing
 end
 
 function _clear_observers!(screen::Screen)
@@ -421,10 +427,12 @@ applied all of them go to it together, in one update.
 Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
 """
 function display_in_client(send, fig::Makie.Figure; size = (800, 600), px_per_unit = 1)
-    Makie.resize!(fig.scene, size...)
-    screen = Screen(fig.scene, ScreenConfig("", true, px_per_unit, Tuple(size)))
-    _connect!(screen, fig.scene, ClientViewer(send))
-    return display(screen, fig.scene; figure = fig)
+    @lock FIGURE_LOCK begin
+        Makie.resize!(fig.scene, size...)
+        screen = Screen(fig.scene, ScreenConfig("", true, px_per_unit, Tuple(size)))
+        _connect!(screen, fig.scene, ClientViewer(send))
+        return display(screen, fig.scene; figure = fig)
+    end
 end
 
 """
