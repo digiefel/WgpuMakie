@@ -9,6 +9,7 @@
 // TODO: tooltips: the WebAssembly viewer does not look for the point under the mouse.
 
 import init, { WebViewer } from '../crates/target/web-module/wgpu_makie_web.js'
+import { onPixels } from './pixels.js'
 
 let loading
 
@@ -18,14 +19,14 @@ let loading
  * `first` holds the first messages of the figure, as `display_in_client` gives them. `send` is
  * called with each message for `receive!`.
  *
- * `receive` applies later messages, and the viewer draws them at the next frame. The viewer does
- * not follow the size of `element`, nor tell the host of it: call `resize` after a change, and give
- * the figure in Julia the same size.
+ * `receive` applies later messages, and the viewer draws them at the next frame. The viewer
+ * follows the size of `element` and the pixels of the screen, but it does not tell the host of the
+ * size: give the figure in Julia the size of `element` after a change.
  *
  * @param {HTMLElement} element
  * @param {Uint8Array[]} first
  * @param {(message: Uint8Array) => void} send
- * @returns {Promise<{ receive(messages: Uint8Array[]): void, resize(): void, close(): void }>}
+ * @returns {Promise<{ receive(messages: Uint8Array[]): void, close(): void }>}
  */
 export async function openViewer(element, first, send) {
   await (loading ??= init())
@@ -42,24 +43,31 @@ export async function openViewer(element, first, send) {
   figure.style.cssText = 'position: relative; width: 100%; height: 100%; overflow: hidden'
   figure.append(canvas, rectangle)
 
+  // Give the canvas one pixel for each pixel of the screen that it covers. Each frame starts with
+  // this, so no frame has the resolution of another screen. A new size clears the canvas.
+  let fitted = '' // the size and the ratio of the last frame
+  const fit = () => {
+    const { clientWidth: width, clientHeight: height } = element
+    if (!width || !height) return
+    const size = `${width} ${height} ${devicePixelRatio}`
+    if (size === fitted) return
+    fitted = size
+    canvas.width = Math.round(width * devicePixelRatio)
+    canvas.height = Math.round(height * devicePixelRatio)
+    viewer.resize(width, height, devicePixelRatio)
+  }
+
   // Draw at the next frame, and at the two after it, which show what reaches the graphics card late.
   let frames = 0
   const frame = () => {
     if (!frames) return
+    fit()
     viewer.render_frame()
     if (--frames) requestAnimationFrame(frame)
   }
   const draw = () => {
     if (!frames) requestAnimationFrame(frame)
     frames = 3
-  }
-  const resize = () => {
-    const { clientWidth: width, clientHeight: height } = element
-    if (!width || !height) return
-    canvas.width = Math.round(width * devicePixelRatio)
-    canvas.height = Math.round(height * devicePixelRatio)
-    viewer.resize(width, height, devicePixelRatio)
-    draw()
   }
   const receive = messages => {
     for (const message of messages) viewer.apply_message_bytes(message)
@@ -97,14 +105,16 @@ export async function openViewer(element, first, send) {
 
   // The first message has the size at which Julia made the figure, so the size of the page comes after it.
   for (const message of first) viewer.apply_message_bytes(message)
-  resize()
+  fit()
   viewer.render_frame()
   element.replaceChildren(figure)
+  draw()
+  const stop = onPixels(element, draw)
 
   return {
     receive,
-    resize,
     close() {
+      stop()
       frames = 0
       figure.remove()
       viewer.free()

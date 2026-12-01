@@ -414,10 +414,11 @@ function Base.empty!(screen::Screen)
 end
 
 """
-    display_in_client(send, fig; size = (800, 600), px_per_unit = 1) -> Screen
+    display_in_client(send, fig; size = (800, 600)) -> Screen
 
 Show `fig` in a viewer that runs in a client, such as the WebAssembly viewer in a web page, laid out
-at `size` in logical pixels. `send` is called with the bytes of each message for the viewer: first
+at `size` in logical pixels. The viewer chooses how many pixels of its screen it draws for each one.
+`send` is called with the bytes of each message for the viewer: first
 the messages that draw the whole figure, and then a message for each change. Each one builds on
 those before it, so the viewer needs all of them, in order. The calls of `send` do not overlap.
 
@@ -426,10 +427,10 @@ applied all of them go to it together, in one update.
 
 Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
 """
-function display_in_client(send, fig::Makie.Figure; size = (800, 600), px_per_unit = 1)
+function display_in_client(send, fig::Makie.Figure; size = (800, 600))
     @lock FIGURE_LOCK begin
         Makie.resize!(fig.scene, size...)
-        screen = Screen(fig.scene, ScreenConfig("", true, px_per_unit, Tuple(size)))
+        screen = Screen(fig.scene, ScreenConfig("", true, 1, Tuple(size)))
         _connect!(screen, fig.scene, ClientViewer(send))
         return display(screen, fig.scene; figure = fig)
     end
