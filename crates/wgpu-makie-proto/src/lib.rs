@@ -1141,9 +1141,15 @@ pub enum ServerMessage {
         height: u32,
         px_per_unit: f32,
     },
-    /// Ask for the figure as an SVG document.
+    /// Save the figure as it is now, as the frame of the next SVG that starts at `time` seconds.
+    AddSvgFrame {
+        time: f64,
+    },
+    /// Ask for the saved frames as an SVG animation of `duration` seconds, or for the figure as it
+    /// is now when no frame is saved.
     RequestSvg {
         request_id: u64,
+        duration: f64,
     },
     RequestPick {
         request_id: u64,

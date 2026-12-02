@@ -1,7 +1,7 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -15,6 +15,18 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   fingers on a touchpad. `:zoom` zooms around the pointer, and `:pan` moves the axis in the
   direction of the scroll. A scroll with Cmd or Ctrl held and a pinch on a touchpad always zoom.
   Holding x or y limits a zoom or a pan to that direction.
+- `duration::Float64 = 0`: The seconds of animation in a saved SVG. With 0, the SVG is still.
+  Otherwise `save` sets the time of the figure, `events(fig).tick`, at each frame, and the SVG
+  shows the frames in turn, again and again:
+
+  ```julia
+  fig, ax, p = lines(x, sin.(x))
+  on(events(fig).tick) do tick
+      p[2] = sin.(x .+ tick.time)
+  end
+  save("wave.svg", fig; duration = 2, framerate = 30)
+  ```
+- `framerate::Float64 = 30`: The frames for each second of animation in a saved SVG.
 """
 mutable struct ScreenConfig
     title::String
@@ -22,6 +34,8 @@ mutable struct ScreenConfig
     px_per_unit::Union{Makie.Automatic, Float32}
     size::Tuple{Int, Int}
     scroll::Symbol
+    duration::Float64
+    framerate::Float64
 
     function ScreenConfig(
         title::AbstractString,
@@ -29,14 +43,19 @@ mutable struct ScreenConfig
         px_per_unit::Union{Makie.Automatic, Real},
         size::Tuple{Integer, Integer},
         scroll::Symbol,
+        duration::Real = 0,
+        framerate::Real = 30,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
+        framerate > 0 || throw(ArgumentError("framerate must be positive, not $framerate"))
         return new(
             String(title),
             visible,
             px_per_unit isa Real ? Float32(px_per_unit) : px_per_unit,
             (Int(size[1]), Int(size[2])),
             scroll,
+            Float64(duration),
+            Float64(framerate),
         )
     end
 end
@@ -584,14 +603,23 @@ Makie.backend_showable(::Type{Screen}, ::MIME"image/png") = true
 Makie.backend_showable(::Type{Screen}, ::MIME"image/jpeg") = true
 Makie.backend_showable(::Type{Screen}, ::MIME"image/svg+xml") = true
 
-# The viewer draws the figure as an SVG, one SVG unit for each unit of the figure's size.
+# The viewer draws the figure as an SVG, one SVG unit for each unit of the figure's size. For an
+# animation, the viewer saves a frame after each tick.
 function Makie.backend_show(screen::Screen, io::IO, ::MIME"image/svg+xml", scene::Scene, figure = nothing)
     figure isa Makie.Figure && (screen.figure = figure)
     if isnothing(screen.viewer) || !screen.viewer.open[]
         display(screen, scene; figure = screen.figure)
     end
+    (; duration, framerate) = screen.config
+    frames = duration > 0 ? round(Int, duration * framerate) : 0
+    for i in 0:frames-1
+        t = i / framerate
+        Makie.events(scene).tick[] = Makie.Tick(Makie.OneTimeRenderTick, i, t, i == 0 ? 0.0 : 1 / framerate)
+        flush_updates!(screen; include_axes = true, reconcile_tree = false)
+        send_msg!(screen.viewer, Dict{String, Any}("op" => "add_svg_frame", "time" => t))
+    end
     flush_updates!(screen; include_axes = true, reconcile_tree = false)
-    print(io, request_svg(screen.viewer))
+    print(io, request_svg(screen.viewer, duration))
     return
 end
 

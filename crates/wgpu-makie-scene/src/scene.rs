@@ -230,6 +230,7 @@ impl SceneGraph {
             }
             ServerMessage::RequestColorBuffer { .. }
             | ServerMessage::RequestSvg { .. }
+            | ServerMessage::AddSvgFrame { .. }
             | ServerMessage::RequestPick { .. }
             | ServerMessage::SyncEditorState { .. }
             | ServerMessage::LayerClicked { .. }

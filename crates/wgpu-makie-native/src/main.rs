@@ -94,6 +94,7 @@ fn run_headless(socket_path: &str) {
     .expect("send Ready");
 
     let mut graph = SceneGraph::default();
+    let mut svg_recording = wgpu_makie_svg::Recording::default();
     loop {
         match read_frame::<_, ServerMessage>(&mut stream) {
             Ok(Some(ServerMessage::Close)) | Ok(None) => break,
@@ -120,8 +121,9 @@ fn run_headless(socket_path: &str) {
                 )
                 .expect("send ColorBufferReply");
             }
-            Ok(Some(ServerMessage::RequestSvg { request_id })) => {
-                let svg = wgpu_makie_svg::write_svg(&graph);
+            Ok(Some(ServerMessage::AddSvgFrame { time })) => svg_recording.add(&graph, time),
+            Ok(Some(ServerMessage::RequestSvg { request_id, duration })) => {
+                let svg = svg_recording.finish(&graph, duration);
                 write_frame(&mut stream, &ClientMessage::SvgReply { request_id, svg })
                     .expect("send SvgReply");
             }
@@ -216,6 +218,7 @@ struct ViewerApp {
     tx: Option<Sender<ClientMessage>>,
     win: Option<WindowState>,
     graph: SceneGraph,
+    svg_recording: wgpu_makie_svg::Recording,
     camera_ctrl: CameraController,
     manip: DirectManipController,
     editor: EditorModel,
@@ -249,6 +252,7 @@ impl ViewerApp {
                 editor_visible: false,
                 ..Default::default()
             },
+            svg_recording: Default::default(),
             camera_ctrl: CameraController::default(),
             manip: DirectManipController::default(),
             editor: EditorModel::new(),
@@ -809,8 +813,11 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                     self.graph.px_per_unit = prev_ppu;
                 }
             }
-            AppEvent::Server(ServerMessage::RequestSvg { request_id }) => {
-                let svg = wgpu_makie_svg::write_svg(&self.graph);
+            AppEvent::Server(ServerMessage::AddSvgFrame { time }) => {
+                self.svg_recording.add(&self.graph, time);
+            }
+            AppEvent::Server(ServerMessage::RequestSvg { request_id, duration }) => {
+                let svg = self.svg_recording.finish(&self.graph, duration);
                 self.send(ClientMessage::SvgReply { request_id, svg });
             }
             AppEvent::Server(ServerMessage::RequestPick {

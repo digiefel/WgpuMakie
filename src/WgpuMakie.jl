@@ -21,6 +21,8 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     px_per_unit = Makie.automatic,
     size = (800, 600),
     scroll = :zoom,
+    duration = 0.0,
+    framerate = 30.0,
 )
 
 """
