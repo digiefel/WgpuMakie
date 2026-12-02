@@ -1,0 +1,10 @@
+[package]
+name = "wgpu-makie-svg"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+wgpu-makie-proto = { path = "../wgpu-makie-proto" }
+wgpu-makie-scene = { path = "../wgpu-makie-scene" }
+glam.workspace = true
+png.workspace = true

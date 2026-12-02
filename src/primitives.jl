@@ -211,6 +211,16 @@ function _collect_atlas_patches!(tracker::Set{UInt32}, atlas::Makie.TextureAtlas
     _, new_glyphs = Makie.get_glyph_data(atlas, tracker, glyphs, fonts)
     isempty(new_glyphs) && return nothing
 
+    # The outline of each new glyph, which the viewer draws in SVGs.
+    outlines = Dict{UInt32, Vector{Any}}()
+    for (i, marker) in enumerate(glyphs isa AbstractVector ? glyphs : (glyphs,))
+        length(outlines) == length(new_glyphs) && break
+        marker isa Union{Makie.BezierPath, UInt64, Char} || continue
+        hash, tex_marker, font = Makie.get_marker_hash(atlas, marker, Makie.sv_getindex(fonts, i))
+        (haskey(new_glyphs, hash) && !haskey(outlines, hash)) || continue
+        outlines[hash] = _atlas_outline(atlas, tex_marker, font)
+    end
+
     patches = Any[]
     metrics = Any[]
     for (hash, entry) in new_glyphs
@@ -234,6 +244,7 @@ function _collect_atlas_patches!(tracker::Set{UInt32}, atlas::Makie.TextureAtlas
             "bearing" => pack_vec2(min_bb),
             "scale" => pack_vec2(w_bb),
             "advance" => Float32(w_bb[1]),
+            "outline" => get(outlines, hash, Any[]),
         ))
     end
     aw, ah = size(atlas.data)
@@ -243,6 +254,96 @@ function _collect_atlas_patches!(tracker::Set{UInt32}, atlas::Makie.TextureAtlas
         "patches" => patches,
         "metrics" => metrics,
     )
+end
+
+# The outline of a glyph or marker in the atlas, as path segments in the texture coordinates of the
+# quad that draws it: (0, 0) at its top left and (1, 1) at its bottom right. Each method places the
+# outline in the quad as Makie sizes that quad.
+function _atlas_outline(atlas::Makie.TextureAtlas, path::Makie.BezierPath, ::Makie.NativeFont)
+    # Makie centers a path marker in its quad, as `offset_bezierpath` does.
+    bb = Makie.bbox(path)
+    size = Makie.bezierpath_pad_scale_factor(atlas, path) * maximum(Makie.widths(bb))
+    lo = Makie.origin(bb) .+ 0.5 .* Makie.widths(bb) .- 0.5 .* size
+    uv(p) = Float32[(p[1] - lo[1]) / size[1], 1 - (p[2] - lo[2]) / size[2]]
+    segments = Any[]
+    for c in Makie.replace_nonfreetype_commands(path).commands
+        if c isa Makie.MoveTo
+            push!(segments, Dict{String, Any}("kind" => "move", "to" => uv(c.p)))
+        elseif c isa Makie.LineTo
+            push!(segments, Dict{String, Any}("kind" => "line", "to" => uv(c.p)))
+        elseif c isa Makie.CurveTo
+            push!(segments, Dict{String, Any}("kind" => "cubic", "control1" => uv(c.c1), "control2" => uv(c.c2), "to" => uv(c.p)))
+        end
+    end
+    return segments
+end
+
+function _atlas_outline(atlas::Makie.TextureAtlas, glyph::UInt64, font::Makie.NativeFont)
+    # Makie pads the ink box of the glyph by `glyph_padding` pixels of the atlas, as in `text.jl`.
+    size, lo = Makie.glyph_boundingbox(glyph, font)
+    pad = atlas.glyph_padding / atlas.pix_per_glyph
+    lo = lo .- pad
+    size = size .+ 2pad
+    uv(p) = Float32[(p[1] - lo[1]) / size[1], 1 - (p[2] - lo[2]) / size[2]]
+    segments = Any[]
+    for (kind, points) in _glyph_outline(font, glyph)
+        names = kind === :cubic ? ("control1", "control2", "to") : kind === :quad ? ("control", "to") : ("to",)
+        seg = Dict{String, Any}("kind" => string(kind))
+        for (name, p) in zip(names, points)
+            seg[name] = uv(p)
+        end
+        push!(segments, seg)
+    end
+    return segments
+end
+
+# The outline of a glyph as FreeType stores it, in ems with y up: a list of segments, each a kind
+# (`:move`, `:line`, `:quad`, `:cubic` or `:close`) and its points.
+function _glyph_outline(font::Makie.NativeFont, glyph::UInt64)
+    FT = Makie.FreeTypeAbstraction.FreeType
+    segments = Tuple{Symbol, Vector{Point2f}}[]
+    @lock font.lock begin
+        FT.FT_Load_Glyph(font, glyph, FT.FT_LOAD_NO_SCALE) == 0 || return segments
+        outline = unsafe_load(font.glyph).outline
+        em = Float32(font.units_per_EM)
+        points = [Point2f(p.x, p.y) / em for p in unsafe_wrap(Array, outline.points, outline.n_points)]
+        tags = unsafe_wrap(Array, outline.tags, outline.n_points)
+        ends = unsafe_wrap(Array, outline.contours, outline.n_contours)
+        first = 1
+        for last in Int.(ends) .+ 1
+            # A point is on the curve, or controls a quadratic curve, or one of the two controls of
+            # a cubic curve. Two quadratic controls in a row have an implied point halfway.
+            on(k) = isodd(tags[k])
+            # Start at a point on the curve.
+            if on(first)
+                start, order = points[first], first+1:last
+            elseif on(last)
+                start, order = points[last], first:last-1
+            else
+                start, order = (points[first] + points[last]) / 2, first:last
+            end
+            push!(segments, (:move, [start]))
+            controls = Point2f[]
+            for k in Iterators.flatten((order, (0,)))
+                # Index 0 closes the contour at its start.
+                p, is_on, is_cubic = k == 0 ? (start, true, false) : (points[k], on(k), (tags[k] & 0x02) != 0)
+                if is_on
+                    kind = isempty(controls) ? :line : length(controls) == 1 ? :quad : :cubic
+                    push!(segments, (kind, [controls..., p]))
+                    empty!(controls)
+                elseif !is_cubic && length(controls) == 1
+                    mid = (controls[1] + p) / 2
+                    push!(segments, (:quad, [controls[1], mid]))
+                    controls = [p]
+                else
+                    push!(controls, p)
+                end
+            end
+            push!(segments, (:close, Point2f[]))
+            first = last + 1
+        end
+    end
+    return segments
 end
 
 function _ensure_clip_planes!(attr, clip_sym = nothing)

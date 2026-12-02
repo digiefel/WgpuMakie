@@ -120,6 +120,11 @@ fn run_headless(socket_path: &str) {
                 )
                 .expect("send ColorBufferReply");
             }
+            Ok(Some(ServerMessage::RequestSvg { request_id })) => {
+                let svg = wgpu_makie_svg::write_svg(&graph);
+                write_frame(&mut stream, &ClientMessage::SvgReply { request_id, svg })
+                    .expect("send SvgReply");
+            }
             Ok(Some(ServerMessage::RequestPick {
                 request_id,
                 x,
@@ -803,6 +808,10 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                     }
                     self.graph.px_per_unit = prev_ppu;
                 }
+            }
+            AppEvent::Server(ServerMessage::RequestSvg { request_id }) => {
+                let svg = wgpu_makie_svg::write_svg(&self.graph);
+                self.send(ClientMessage::SvgReply { request_id, svg });
             }
             AppEvent::Server(ServerMessage::RequestPick {
                 request_id,

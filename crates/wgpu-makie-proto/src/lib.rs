@@ -688,6 +688,23 @@ pub struct GlyphMetric {
     pub bearing: [f32; 2],
     pub scale: [f32; 2],
     pub advance: f32,
+    /// The outline of the glyph or marker, in the texture coordinates of the quad that draws it:
+    /// (0, 0) at its top left and (1, 1) at its bottom right.
+    #[serde(default)]
+    pub outline: Vec<PathSegment>,
+}
+
+/// A piece of an outline, as in an SVG path. Each starts where the one before ends.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PathSegment {
+    Move { to: [f32; 2] },
+    Line { to: [f32; 2] },
+    /// A quadratic Bézier curve.
+    Quad { control: [f32; 2], to: [f32; 2] },
+    /// A cubic Bézier curve.
+    Cubic { control1: [f32; 2], control2: [f32; 2], to: [f32; 2] },
+    Close,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1124,6 +1141,10 @@ pub enum ServerMessage {
         height: u32,
         px_per_unit: f32,
     },
+    /// Ask for the figure as an SVG document.
+    RequestSvg {
+        request_id: u64,
+    },
     RequestPick {
         request_id: u64,
         x: i32,
@@ -1192,6 +1213,10 @@ pub enum ClientMessage {
         width: u32,
         height: u32,
         rgba: ByteBuf,
+    },
+    SvgReply {
+        request_id: u64,
+        svg: String,
     },
     PickReply {
         request_id: u64,

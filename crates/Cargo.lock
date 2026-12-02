@@ -3121,6 +3121,7 @@ dependencies = [
  "wgpu-makie-proto",
  "wgpu-makie-render",
  "wgpu-makie-scene",
+ "wgpu-makie-svg",
  "winit",
 ]
 
@@ -3156,6 +3157,16 @@ dependencies = [
  "glam",
  "serde",
  "wgpu-makie-proto",
+]
+
+[[package]]
+name = "wgpu-makie-svg"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "png 0.17.16",
+ "wgpu-makie-proto",
+ "wgpu-makie-scene",
 ]
 
 [[package]]

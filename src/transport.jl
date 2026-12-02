@@ -26,8 +26,8 @@ mutable struct ViewerProcess <: Viewer
     proc::Base.Process
     write_lock::ReentrantLock
     req_lock::ReentrantLock
-    pending_colorbuffer::Dict{UInt64, Channel{Any}}
-    pending_pick::Dict{UInt64, Channel{Any}}
+    # The channel that waits for the reply to each request, by its id.
+    pending_replies::Dict{UInt64, Channel{Any}}
     next_req_id::Threads.Atomic{UInt64}
     ready::Channel{Any}
     reader_task::Union{Nothing, Task}
@@ -87,7 +87,6 @@ function start_viewer!(on_event::Function; headless::Bool = false)
         ReentrantLock(),
         ReentrantLock(),
         Dict{UInt64, Channel{Any}}(),
-        Dict{UInt64, Channel{Any}}(),
         Threads.Atomic{UInt64}(1),
         Channel{Any}(1),
         nothing,
@@ -121,13 +120,9 @@ function _viewer_reader_loop!(vp::ViewerProcess)
             op = get(msg, "op", "")
             if op == "ready"
                 isready(vp.ready) || put!(vp.ready, msg)
-            elseif op == "color_buffer_reply"
+            elseif haskey(msg, "request_id")
                 rid = UInt64(msg["request_id"])
-                ch = @lock vp.req_lock pop!(vp.pending_colorbuffer, rid, nothing)
-                !isnothing(ch) && put!(ch, msg)
-            elseif op == "pick_reply"
-                rid = UInt64(msg["request_id"])
-                ch = @lock vp.req_lock pop!(vp.pending_pick, rid, nothing)
+                ch = @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
                 !isnothing(ch) && put!(ch, msg)
             else
                 try
@@ -144,14 +139,10 @@ function _viewer_reader_loop!(vp::ViewerProcess)
     finally
         vp.open[] = false
         @lock vp.req_lock begin
-            for ch in values(vp.pending_colorbuffer)
+            for ch in values(vp.pending_replies)
                 isready(ch) || put!(ch, ErrorException("Viewer disconnected"))
             end
-            empty!(vp.pending_colorbuffer)
-            for ch in values(vp.pending_pick)
-                isready(ch) || put!(ch, ErrorException("Viewer disconnected"))
-            end
-            empty!(vp.pending_pick)
+            empty!(vp.pending_replies)
         end
         try
             vp.on_event(Dict{String, Any}("op" => "window_closed"))
@@ -199,72 +190,58 @@ end
 
 close_viewer!(viewer::ClientViewer) = (viewer.open[] = false; nothing)
 
-# TODO: ask the client for an image of the figure, and for the plots at a point.
+# TODO: ask the client for an image or an SVG of the figure, and for the plots at a point.
 request_colorbuffer(::ClientViewer, width::Integer, height::Integer, px_per_unit::Real) =
     error("A figure shown in a client gives no image yet")
 request_pick(::ClientViewer, x::Integer, y::Integer, range::Integer, sorted::Bool) = Tuple{UInt64, UInt32}[]
+request_svg(::ClientViewer) = error("A figure shown in a client gives no SVG yet")
 
-function request_colorbuffer(vp::ViewerProcess, width::Integer, height::Integer, px_per_unit::Real)
+"""
+    request(vp::ViewerProcess, msg; timeout = 30.0)
+
+Send `msg` to the viewer with a new request id, and wait for the reply with that id.
+"""
+function request(vp::ViewerProcess, msg::Dict{String, Any}; timeout::Real = 30.0)
     vp.open[] || error("Viewer is closed")
     rid = Threads.atomic_add!(vp.next_req_id, UInt64(1))
     ch = Channel{Any}(1)
-    @lock vp.req_lock begin
-        vp.pending_colorbuffer[rid] = ch
-    end
-    send_msg!(vp, Dict{String, Any}(
-        "op" => "request_color_buffer",
-        "request_id" => rid,
-        "width" => UInt32(max(1, Int(width))),
-        "height" => UInt32(max(1, Int(height))),
-        "px_per_unit" => Float32(px_per_unit),
-    ))
+    @lock vp.req_lock vp.pending_replies[rid] = ch
+    msg["request_id"] = rid
+    send_msg!(vp, msg)
     t0 = time()
-    while !isready(ch) && (time() - t0) < 30.0
-        vp.open[] || error("Viewer closed while waiting for colorbuffer")
+    while !isready(ch) && (time() - t0) < timeout
+        vp.open[] || error("Viewer closed while waiting for $(msg["op"])")
         sleep(0.002)
     end
     if !isready(ch)
-        @lock vp.req_lock pop!(vp.pending_colorbuffer, rid, nothing)
-        error("Timed out waiting for colorbuffer reply from viewer")
+        @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
+        error("Timed out waiting for the viewer to reply to $(msg["op"])")
     end
     res = take!(ch)
     res isa Exception && throw(res)
     return res
 end
 
+request_colorbuffer(vp::ViewerProcess, width::Integer, height::Integer, px_per_unit::Real) =
+    request(vp, Dict{String, Any}(
+        "op" => "request_color_buffer",
+        "width" => UInt32(max(1, Int(width))),
+        "height" => UInt32(max(1, Int(height))),
+        "px_per_unit" => Float32(px_per_unit),
+    ))
+
+request_svg(vp::ViewerProcess) = request(vp, Dict{String, Any}("op" => "request_svg"))["svg"]
+
 function request_pick(vp::ViewerProcess, x::Integer, y::Integer, range::Integer, sorted::Bool)
     vp.open[] || return Tuple{UInt64, UInt32}[]
-    rid = Threads.atomic_add!(vp.next_req_id, UInt64(1))
-    ch = Channel{Any}(1)
-    @lock vp.req_lock begin
-        vp.pending_pick[rid] = ch
-    end
-    send_msg!(vp, Dict{String, Any}(
+    res = request(vp, Dict{String, Any}(
         "op" => "request_pick",
-        "request_id" => rid,
         "x" => Int32(x),
         "y" => Int32(y),
         "range" => Int32(max(0, Int(range))),
         "sorted" => sorted,
-    ))
-    t0 = time()
-    while !isready(ch) && (time() - t0) < 10.0
-        vp.open[] || return Tuple{UInt64, UInt32}[]
-        sleep(0.002)
-    end
-    if !isready(ch)
-        @lock vp.req_lock pop!(vp.pending_pick, rid, nothing)
-        error("Timed out waiting for pick reply from viewer")
-    end
-    res = take!(ch)
-    res isa Exception && throw(res)
-    raw_hits = get(res, "hits", Any[])
-    hits = Tuple{UInt64, UInt32}[]
-    sizehint!(hits, length(raw_hits))
-    for h in raw_hits
-        push!(hits, (UInt64(h[1]), UInt32(h[2])))
-    end
-    return hits
+    ); timeout = 10.0)
+    return Tuple{UInt64, UInt32}[(UInt64(h[1]), UInt32(h[2])) for h in get(res, "hits", Any[])]
 end
 
 function close_viewer!(vp::ViewerProcess)

@@ -229,6 +229,7 @@ impl SceneGraph {
                 self.acked_interaction_seq = self.acked_interaction_seq.max(seq);
             }
             ServerMessage::RequestColorBuffer { .. }
+            | ServerMessage::RequestSvg { .. }
             | ServerMessage::RequestPick { .. }
             | ServerMessage::SyncEditorState { .. }
             | ServerMessage::LayerClicked { .. }

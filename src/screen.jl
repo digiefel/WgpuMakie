@@ -582,6 +582,18 @@ end
 
 Makie.backend_showable(::Type{Screen}, ::MIME"image/png") = true
 Makie.backend_showable(::Type{Screen}, ::MIME"image/jpeg") = true
+Makie.backend_showable(::Type{Screen}, ::MIME"image/svg+xml") = true
+
+# The viewer draws the figure as an SVG, one SVG unit for each unit of the figure's size.
+function Makie.backend_show(screen::Screen, io::IO, ::MIME"image/svg+xml", scene::Scene, figure = nothing)
+    figure isa Makie.Figure && (screen.figure = figure)
+    if isnothing(screen.viewer) || !screen.viewer.open[]
+        display(screen, scene; figure = screen.figure)
+    end
+    flush_updates!(screen; include_axes = true, reconcile_tree = false)
+    print(io, request_svg(screen.viewer))
+    return
+end
 
 function Makie.pick(screen::Screen, scene::Scene, xy::Makie.VecTypes{2})
     return Makie.pick_closest(scene, screen, xy, 1)
