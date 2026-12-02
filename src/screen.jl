@@ -205,6 +205,8 @@ function Screen(; config...)
 end
 
 Makie.isvisible(screen::Screen) = screen.config.visible
+# The fields refer back to the screen, so Julia's default printing never ends.
+Base.show(io::IO, screen::Screen) = print(io, "WgpuMakie.Screen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::Screen) = screen.open && !isnothing(screen.viewer) && screen.viewer.open[]
 Makie.px_per_unit(screen::Screen)::Float64 = Float64(screen.config.px_per_unit)
 Base.size(screen::Screen) = isnothing(screen.scene) ? screen.config.size : Base.size(screen.scene)
@@ -253,6 +255,12 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
 end
 
 function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
+    ## A native viewer opens a window or runs offscreen from its start, so a change of `visible`
+    ## needs a new screen and viewer. This happens on `display` after `save`, for example.
+    if config.visible != screen.config.visible && screen.viewer isa ViewerProcess && screen.viewer.open[]
+        close(screen)
+        return Screen(scene, config)
+    end
     changed = config.scroll != screen.config.scroll
     screen.config = config
     ## A viewer that is already open takes the new setting at once.
