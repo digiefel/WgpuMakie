@@ -5,7 +5,7 @@
 //     receive!          ◀─ messages ─── page ◀── send ───── viewer ◀── mouse
 //
 // `build.sh` builds the WebAssembly module that this file loads.
-// TODO: touch, and the keys.
+// TODO: touch.
 // TODO: tooltips: the WebAssembly viewer does not look for the point under the mouse.
 
 import init, { WebViewer } from '../crates/target/web-module/wgpu_makie_web.js'
@@ -77,7 +77,17 @@ export async function openViewer(element, first, send) {
   // The viewer counts the mouse in logical pixels from the bottom left corner, and numbers the
   // buttons left, right, middle.
   const button = event => [0, 2, 1][event.button] ?? 0
-  const modifiers = event => (event.shiftKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.altKey ? 4 : 0)
+  // Holding x or y limits a zoom or a pan to that direction, as in Makie. The keys reach the page
+  // and not the canvas, which takes no focus.
+  const directions = { x: 8, y: 16 }
+  let held = 0
+  const listening = new AbortController()
+  addEventListener('keydown', event => (held |= directions[event.key?.toLowerCase()] ?? 0), { signal: listening.signal })
+  addEventListener('keyup', event => (held &= ~(directions[event.key?.toLowerCase()] ?? 0)), { signal: listening.signal })
+  // The page gets no key release while another window has the focus.
+  addEventListener('blur', () => (held = 0), { signal: listening.signal })
+  const modifiers = event =>
+    held | (event.shiftKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.altKey ? 4 : 0)
   const on = (name, f) =>
     canvas.addEventListener(name, event => {
       const box = canvas.getBoundingClientRect()
@@ -115,6 +125,7 @@ export async function openViewer(element, first, send) {
     receive,
     close() {
       stop()
+      listening.abort()
       frames = 0
       figure.remove()
       viewer.free()
