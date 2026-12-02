@@ -21,7 +21,7 @@ struct Uniforms {
     object_id: u32,
     pattern_len: f32,
     linecap: u32,
-    _pad0: u32,
+    has_pattern: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -32,6 +32,11 @@ struct Uniforms {
 @group(0) @binding(5) var<storage, read> orig_indices: array<u32>;
 @group(0) @binding(6) var cmap_tex: texture_2d<f32>;
 @group(0) @binding(7) var cmap_samp: sampler;
+// Makie's dash pattern: a signed distance, in line widths, sampled evenly over one period of
+// `pattern_len` line widths. The line is drawn where it is below 0.
+@group(0) @binding(8) var<storage, read> pattern: array<f32>;
+// The distance along the line to each point, in pixels.
+@group(0) @binding(9) var<storage, read> lengths: array<f32>;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -50,6 +55,8 @@ struct VsOut {
     // join another segment at their far ends.
     @location(10) @interpolate(flat) neighbors: vec4<f32>,
     @location(11) pos_px: vec2<f32>,
+    // The distance along the line to the first point of the segment, in pixels.
+    @location(12) @interpolate(flat) start_length: f32,
 };
 
 fn is_valid_pt(p: vec3<f32>) -> bool {
@@ -114,6 +121,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
         out.clip_d0 = vec4<f32>(1.0);
         out.clip_d1 = vec4<f32>(1.0);
         out.join_caps = vec2<f32>(0.0);
+        out.start_length = 0.0;
         return out;
     }
 
@@ -201,6 +209,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     out.quad_sdf = vec2<f32>(mix(-ext, seg_len + ext, qx), qy * ext);
     out.halfwidth = halfwidth;
     out.seg_len = seg_len;
+    out.start_length = select(0.0, lengths[idx0], u.has_pattern != 0u && u.is_segments == 0u);
     let col0 = fetch_color(point0);
     let col1 = fetch_color(point1);
     out.color = mix(col0, col1, qx);
@@ -261,6 +270,18 @@ fn neighbor_draws(in: VsOut) -> bool {
             after_is_nearer(p, start, end, in.end_after.zw, vec2<f32>(in.join_caps.x, in.neighbors.w), w));
 }
 
+// The signed distance to the nearest dash, in pixels, at `along` pixels along the line. Between two
+// samples, the value is interpolated, as a texture with linear filtering would do.
+// TODO: GLMakie also moves the dashes next to a joint so that the joint lies in a dash.
+fn pattern_distance(along: f32, linewidth: f32) -> f32 {
+    let n = i32(arrayLength(&pattern));
+    let t = fract(along / (linewidth * u.pattern_len)) * f32(n) - 0.5;
+    let i = i32(floor(t));
+    let a = pattern[u32((i + n) % n)];
+    let b = pattern[u32((i + 1 + n) % n)];
+    return linewidth * mix(a, b, t - floor(t));
+}
+
 fn line_alpha(in: VsOut) -> f32 {
     if (neighbor_draws(in)) {
         return 0.0;
@@ -291,8 +312,13 @@ fn line_alpha(in: VsOut) -> f32 {
     } else {
         dist = y;
     }
+    // The distance to the edge of the line, negative inside it.
+    var edge = dist - in.halfwidth;
+    if (u.has_pattern != 0u) {
+        edge = max(edge, pattern_distance(in.start_length + x, 2.0 * in.halfwidth));
+    }
     let aa = 0.70710678;
-    return 1.0 - smoothstep(in.halfwidth - aa, in.halfwidth + aa, dist);
+    return 1.0 - smoothstep(-aa, aa, edge);
 }
 
 fn check_clip(in: VsOut) {

@@ -2,8 +2,8 @@
 
 use crate::gpu_resources::{
     build_plot_gpu, create_atlas_texture, create_buffer_with_data, create_dummy_rgba_texture,
-    create_dummy_storage, decode_atlas_patch_f16_bytes, pad_vec3_to_vec4, CachedPlotGpu,
-    GpuPlotRecord, GpuResourceCache,
+    create_dummy_storage, decode_atlas_patch_f16_bytes, pad_vec3_to_vec4, screen_lengths,
+    CachedPlotGpu, GpuPlotRecord, GpuResourceCache,
 };
 use crate::uniforms::{
     LinesUniforms, MeshScatterUniforms, MeshScatterVertex, MeshUniforms, MeshVertex,
@@ -1325,6 +1325,9 @@ fn update_one_plot(
                 bind_group,
                 uploaded_idx_count,
                 chosen_for,
+                pattern_buf,
+                lengths_buf,
+                lengths_for,
             },
         ) => {
             // Choose the points to draw again when the plot or its view changes.
@@ -1347,7 +1350,29 @@ fn update_one_plot(
                 *orig_idx_buf = create_buffer_with_data(device, "lines_orig_idx", usage, bytemuck::cast_slice(&chosen));
                 *uploaded_idx_count = chosen.len();
                 *chosen_for = Some((entry.revision, view));
+                *pattern_buf = match &d.pattern {
+                    Some(samples) if !samples.is_empty() => {
+                        create_buffer_with_data(device, "lines_pattern", usage, bytemuck::cast_slice(samples))
+                    }
+                    _ => create_dummy_storage(device, "lines_pattern"),
+                };
                 *bind_group = None;
+            }
+            let has_pattern = d.pattern.as_ref().is_some_and(|samples| !samples.is_empty());
+
+            // The pattern of a dashed line follows the distance along the line on the screen, so
+            // it changes with each zoom or pan. Each segment of `linesegments` starts the pattern
+            // again, and needs no distances. A dashed line draws every point.
+            let lengths_view = (to_clip.to_cols_array(), res.map(|side| side * px_per_unit));
+            if has_pattern && !d.is_segments && *lengths_for != Some((entry.revision, lengths_view)) {
+                let points = d.positions.as_f32().unwrap_or_default();
+                let lengths = screen_lengths(&points, &to_clip, lengths_view.1);
+                if !lengths.is_empty() {
+                    let usage = wgpu::BufferUsages::STORAGE;
+                    *lengths_buf = create_buffer_with_data(device, "lines_lengths", usage, bytemuck::cast_slice(&lengths));
+                    *bind_group = None;
+                }
+                *lengths_for = Some((entry.revision, lengths_view));
             }
 
             let (color_mode, uniform_color) = color_mode_and_rgba(&d.colors);
@@ -1378,7 +1403,7 @@ fn update_one_plot(
                 object_id: obj_id,
                 pattern_len: d.pattern_length,
                 linecap: d.linecap as u32,
-                _pad0: 0,
+                has_pattern: u32::from(has_pattern),
             };
             queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
             if bind_group.is_none() {
@@ -1426,6 +1451,14 @@ fn update_one_plot(
                         wgpu::BindGroupEntry {
                             binding: 7,
                             resource: wgpu::BindingResource::Sampler(cm_samp),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: pattern_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: lengths_buf.as_entire_binding(),
                         },
                     ],
                 }));
@@ -2384,6 +2417,12 @@ fn create_lines_pipelines(device: &wgpu::Device, color_format: wgpu::TextureForm
             bgl_storage(5),
             bgl_tex2d(6, true),
             bgl_sampler(7, true),
+            // The fragment shader reads the pattern.
+            wgpu::BindGroupLayoutEntry {
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ..bgl_storage(8)
+            },
+            bgl_storage(9),
         ],
     });
     build_pair(

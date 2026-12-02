@@ -25,7 +25,7 @@ pub struct LinesUniforms {
     pub object_id: u32,
     pub pattern_len: f32,
     pub linecap: u32,
-    pub _pad0: u32,
+    pub has_pattern: u32,
 }
 
 #[repr(C)]

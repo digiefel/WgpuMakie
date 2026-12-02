@@ -274,6 +274,12 @@ pub enum CachedPlotGpu {
         uploaded_idx_count: usize,
         /// The revision of the plot, and the view, that the points in `pos_buf` were chosen for.
         chosen_for: Option<(u64, Option<LineView>)>,
+        /// The samples of the dash pattern, as Makie gives them.
+        pattern_buf: wgpu::Buffer,
+        /// The distance along the line to each point, in pixels on the screen.
+        lengths_buf: wgpu::Buffer,
+        /// The revision of the plot and the view that `lengths_buf` was computed for.
+        lengths_for: Option<(u64, LengthsView)>,
     },
     Sprites {
         uniform_buf: wgpu::Buffer,
@@ -394,7 +400,39 @@ pub fn build_lines_gpu(
         bind_group: None,
         uploaded_idx_count: 0,
         chosen_for: None,
+        pattern_buf: create_dummy_storage(device, "lines_pattern"),
+        lengths_buf: create_dummy_storage(device, "lines_lengths"),
+        lengths_for: None,
     }
+}
+
+/// What the distances along a line on the screen depend on: the matrix from data to clip space,
+/// and the size of the viewport in pixels.
+pub type LengthsView = ([f32; 16], [f32; 2]);
+
+/// The distance along the line to each point, in pixels on the screen, for the pattern of a dashed
+/// line. A point that is not finite ends a piece of the line, and the next piece starts at 0.
+// TODO: this loops over every point after each zoom or pan. Compute it on the GPU for long lines.
+pub fn screen_lengths(points: &[f32], to_clip: &glam::Mat4, res_px: [f32; 2]) -> Vec<f32> {
+    let mut lengths = Vec::with_capacity(points.len() / 3);
+    let mut total = 0.0f32;
+    let mut prev: Option<glam::Vec2> = None;
+    for p in points.chunks_exact(3) {
+        let clip = *to_clip * glam::Vec4::new(p[0], p[1], p[2], 1.0);
+        let screen = if clip.is_finite() && clip.w > 1e-5 {
+            let ndc = clip.truncate().truncate() / clip.w;
+            Some((ndc * 0.5 + 0.5) * glam::Vec2::from(res_px))
+        } else {
+            None
+        };
+        match (prev, screen) {
+            (Some(a), Some(b)) => total += a.distance(b),
+            _ => total = 0.0,
+        }
+        lengths.push(total);
+        prev = screen;
+    }
+    lengths
 }
 
 fn scalar_or_buf_vec4(device: &wgpu::Device, sob: &ScalarOrBuffer, label: &str) -> wgpu::Buffer {
