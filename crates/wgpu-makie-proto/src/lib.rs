@@ -1225,11 +1225,14 @@ pub enum ClientMessage {
         height: u32,
         px_per_unit: f32,
     },
+    /// New limits of an axis, from a zoom or a pan, or from a reset to its automatic limits.
     AxisLimitsChanged {
         axis_id: u64,
         limits: [f64; 4],
         #[serde(default)]
         seq: u64,
+        #[serde(default)]
+        reset: bool,
     },
     Camera3DChanged {
         scene_id: u64,

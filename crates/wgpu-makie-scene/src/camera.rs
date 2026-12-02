@@ -48,6 +48,8 @@ pub struct Active3DGesture {
 pub enum InteractionUpdate {
     None,
     AxisLimits(Vec<(u64, [f64; 4])>),
+    /// The limits of axes that went back to their automatic limits.
+    AxisReset(Vec<(u64, [f64; 4])>),
     Camera3D(u64, [f32; 3], [f32; 3], [f32; 3], f32),
 }
 
@@ -255,7 +257,7 @@ impl CameraController {
             return if updates.is_empty() {
                 InteractionUpdate::None
             } else {
-                InteractionUpdate::AxisLimits(updates)
+                InteractionUpdate::AxisReset(updates)
             };
         }
 

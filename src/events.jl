@@ -26,20 +26,22 @@ function _apply_resize!(screen, w::Int, h::Int, ppu::Float64)
     return nothing
 end
 
-function _apply_axis_limits!(screen, updates::Dict{UInt64, Tuple{Vector{Float64}, UInt64}})
+# Apply the limits that the viewer gives to each axis, by its id, after a zoom, a pan or a reset.
+function _apply_axis_limits!(screen, updates::Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}})
     isempty(updates) && return nothing
     max_seq = UInt64(0)
     prev_defer = screen.defer_flush[]
     screen.defer_flush[] = true
     screen.syncing_from_viewer[] = true
     try
-        for (aid, (lims, seq)) in updates
+        for (aid, (lims, seq, reset)) in updates
             seq > max_seq && (max_seq = seq)
             ax = get(screen.id_to_axis, aid, nothing)
             isnothing(ax) && continue
             xmin, ymin, xmax, ymax = lims[1], lims[2], lims[3], lims[4]
             if xmax > xmin && ymax > ymin
                 ax.targetlimits[] = GeometryBasics.Rect2d(xmin, ymin, xmax - xmin, ymax - ymin)
+                screen.axislimits[] = AxisLimitsEvent(ax, reset ? nothing : copy(lims))
                 @lock screen.sync_lock begin
                     push!(screen.dirty_axes, ax)
                     for lx in ax.xaxislinks
@@ -199,7 +201,7 @@ function _enqueue_viewer_event!(screen, msg::AbstractDict)
             lims = msg["limits"]
             vec = Float64[Float64(lims[1]), Float64(lims[2]), Float64(lims[3]), Float64(lims[4])]
             seq = UInt64(get(msg, "seq", 0))
-            screen.pending_axis_limits[UInt64(msg["axis_id"])] = (vec, seq)
+            screen.pending_axis_limits[UInt64(msg["axis_id"])] = (vec, seq, Bool(get(msg, "reset", false)))
         elseif op == "camera3d_changed"
             sid = UInt64(msg["scene_id"])
             seq = UInt64(get(msg, "seq", 0))
@@ -279,7 +281,7 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
         lims = msg["limits"]
         vec = Float64[Float64(lims[1]), Float64(lims[2]), Float64(lims[3]), Float64(lims[4])]
         seq = UInt64(get(msg, "seq", 0))
-        _apply_axis_limits!(screen, Dict{UInt64, Tuple{Vector{Float64}, UInt64}}(aid => (vec, seq)))
+        _apply_axis_limits!(screen, Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}(aid => (vec, seq, Bool(get(msg, "reset", false)))))
     elseif op == "camera3d_changed"
         sid = UInt64(msg["scene_id"])
         seq = UInt64(get(msg, "seq", 0))

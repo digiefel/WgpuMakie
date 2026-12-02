@@ -672,8 +672,8 @@ end
         vp1_before = Makie.viewport(ax1.scene)[]
         aid1 = UInt64(objectid(ax1))
         # Zoom in so y-tick labels widen ("-1,0,1" -> "-0.25,0.00,0.25,0.50,0.75") and shift viewports right
-        updates = Dict{UInt64, Tuple{Vector{Float64}, UInt64}}(
-            aid1 => ([-0.52, -0.24, 0.14, 0.78], UInt64(1)),
+        updates = Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}(
+            aid1 => ([-0.52, -0.24, 0.14, 0.78], UInt64(1), false),
         )
         WgpuMakie._apply_axis_limits!(scr_z, updates)
         vp1_after = Makie.viewport(ax1.scene)[]

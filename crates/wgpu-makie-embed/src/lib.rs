@@ -202,8 +202,9 @@ impl EmbeddedViewer {
     fn push_interaction_update(&mut self, upd: InteractionUpdate) {
         match upd {
             InteractionUpdate::None => {}
-            InteractionUpdate::AxisLimits(list) => {
-                for (axis_id, limits) in list {
+            InteractionUpdate::AxisLimits(ref list) | InteractionUpdate::AxisReset(ref list) => {
+                let reset = matches!(upd, InteractionUpdate::AxisReset(_));
+                for &(axis_id, limits) in list {
                     self.interaction_seq += 1;
                     let seq = self.interaction_seq;
                     self.graph.local_axis_seq.insert(axis_id, seq);
@@ -211,6 +212,7 @@ impl EmbeddedViewer {
                         axis_id,
                         limits,
                         seq,
+                        reset,
                     });
                 }
             }

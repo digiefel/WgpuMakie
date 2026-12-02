@@ -92,7 +92,7 @@ for name in names(Makie; all = true)
     end
 end
 
-export Screen, ScreenConfig
+export Screen, ScreenConfig, AxisLimitsEvent
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]
