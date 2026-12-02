@@ -31,6 +31,20 @@ mutable struct ScreenConfig
     end
 end
 
+# Makie keeps the screen settings of each backend in the current theme, and `set_theme!` rebuilds
+# that theme from Makie's own defaults, which hold only the backends of Makie's repository. Here a
+# setting that the theme lacks takes WgpuMakie's default, so `set_theme!` keeps every setting
+# working, and `set_theme!(WgpuMakie = (; title = "Plots"))` changes only `title`.
+# TODO: register the defaults through a public function of Makie, once it has one.
+function Makie.merge_screen_config(::Type{ScreenConfig}, config::Dict)
+    theme = haskey(Makie.CURRENT_DEFAULT_THEME, :WgpuMakie) ? Makie.CURRENT_DEFAULT_THEME[:WgpuMakie] : Makie.Attributes()
+    arguments = map(fieldnames(ScreenConfig)) do name
+        haskey(config, name) && return config[name]
+        return Makie.to_value(haskey(theme, name) ? theme[name] : _DEFAULT_CONFIG[name])
+    end
+    return ScreenConfig(arguments...)
+end
+
 """
     WgpuMakie.Screen
 
@@ -414,10 +428,12 @@ function Base.empty!(screen::Screen)
 end
 
 """
-    display_in_client(send, fig; size = (800, 600)) -> Screen
+    display_in_client(send, fig; size = (800, 600), screen_config...) -> Screen
 
 Show `fig` in a viewer that runs in a client, such as the WebAssembly viewer in a web page, laid out
 at `size` in logical pixels. The viewer chooses how many pixels of its screen it draws for each one.
+`screen_config` takes the keywords of [`ScreenConfig`](@ref); the others have the values set by
+`WgpuMakie.activate!` or the theme.
 `send` is called with the bytes of each message for the viewer: first
 the messages that draw the whole figure, and then a message for each change. Each one builds on
 those before it, so the viewer needs all of them, in order. The calls of `send` do not overlap.
@@ -427,10 +443,11 @@ applied all of them go to it together, in one update.
 
 Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
 """
-function display_in_client(send, fig::Makie.Figure; size = (800, 600))
+function display_in_client(send, fig::Makie.Figure; size = (800, 600), screen_config...)
+    config = Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(:size => Tuple(size), screen_config...))
     @lock FIGURE_LOCK begin
         Makie.resize!(fig.scene, size...)
-        screen = Screen(fig.scene, ScreenConfig("", true, 1, Tuple(size)))
+        screen = Screen(fig.scene, config)
         _connect!(screen, fig.scene, ClientViewer(send))
         return display(screen, fig.scene; figure = fig)
     end
