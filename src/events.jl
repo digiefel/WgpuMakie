@@ -178,8 +178,6 @@ function _editor_command_coalesce_key(cmd::AbstractDict)
         return ("set_mark", get(cmd, "id", nothing))
     elseif kind == "move_mark"
         return ("move_mark", get(cmd, "id", nothing), get(cmd, "handle", nothing))
-    elseif kind == "timeline_seek"
-        return ("timeline_seek",)
     elseif kind == "set_inspector"
         return ("set_inspector",)
     end

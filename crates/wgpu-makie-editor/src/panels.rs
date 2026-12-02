@@ -3014,11 +3014,12 @@ fn draw_timeline_tab(
     if model.timeline.as_ref().is_some_and(|t| t.has_timeline) {
         draw_timeline_controls_row(ui, model, actions);
     } else {
-        ui.label("Attach a time Observable with WgpuMakie.attach_timeline!(screen, time, duration) to scrub an animation.");
+        ui.label("No animation");
     }
 }
 
 /// Draw the collapsible bottom animation timeline bar when a timeline is attached.
+// TODO: Julia sends no timeline yet, so the bar stays hidden. See `TimelineState` for the planned senders.
 pub fn show_timeline_bar(ui: &mut egui::Ui, model: &mut EditorModel) -> Vec<EditorAction> {
     let mut actions = Vec::new();
     let Some(has_tl) = model.timeline.as_ref().map(|t| t.has_timeline) else {

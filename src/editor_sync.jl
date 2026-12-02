@@ -285,67 +285,6 @@ function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = 
 end
 
 """
-    sync_timeline_state!(screen)
-
-Send the duration of the attached timeline, its time and its playback settings to the viewer.
-"""
-function sync_timeline_state!(screen::Screen)
-    (isnothing(screen.viewer) || !screen.open) && return nothing
-    time = screen.timeline_time
-    send_msg!(screen.viewer, Dict{String, Any}(
-        "op" => "sync_timeline_state",
-        "timeline" => Dict{String, Any}(
-            "has_timeline" => !isnothing(time),
-            "duration" => isnothing(time) ? 0.0 : screen.timeline_duration,
-            "current_time" => isnothing(time) ? 0.0 : Float64(time[]),
-            "playing" => screen.timeline_playing,
-            "looping" => screen.timeline_loop,
-            "speed" => screen.timeline_speed,
-        ),
-    ))
-    return nothing
-end
-
-"""
-    attach_timeline!(screen::Screen, time::Observable, duration; playing = false, looping = true, speed = 1)
-
-Show a timeline under the figure of `screen`, with a slider and buttons to play, loop and change the
-speed. The slider goes from 0 to `duration` seconds. Moving the slider, or playing, sets `time`, so
-the figure changes when code reacts to `time`, as with `lift(time) do t ... end`. When code sets
-`time`, the slider follows.
-"""
-function attach_timeline!(
-    screen::Screen,
-    time::Observable{<:Real},
-    duration::Real;
-    playing::Bool = false,
-    looping::Bool = true,
-    speed::Real = 1.0f0,
-)
-    if !isnothing(screen.timeline_observer)
-        try
-            Observables.off(screen.timeline_observer)
-        catch
-        end
-    end
-    screen.timeline_time = time
-    screen.timeline_duration = Float64(duration)
-    screen.timeline_playing = playing
-    screen.timeline_loop = looping
-    screen.timeline_speed = Float32(max(0.05, speed))
-    weak_scr = WeakRef(screen)
-    screen.timeline_observer = on(time) do _
-        scr = weak_scr.value
-        scr === nothing && return
-        scr.syncing_editor[] && return
-        flush_updates!(scr)
-        sync_timeline_state!(scr)
-    end
-    sync_timeline_state!(screen)
-    return screen
-end
-
-"""
     sync_editor_state!(screen; error = screen.last_editor_error)
 
 Send the parts of the Grafico plot drawn by the screen, and its code, to the editor panel of the Rust viewer.
@@ -371,7 +310,7 @@ function _attach_editor_observers!(screen::Screen)
         scr.syncing_editor[] && return
         !scr.open && return
         flush_updates!(scr; include_axes = true, include_layout = true, reconcile_tree = false)
-        # TODO: hold back the editor and timeline states too while the client applies messages.
+        # TODO: hold back the editor state too while the client applies messages.
         sync_editor_state!(scr)
     end
     push!(screen.editor_observers, o)
@@ -500,19 +439,6 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
         screen.saved_layouts[UInt64(cmd["undo_id"])] = before
         apply_layout!(saved)
         return :flush_layout
-    elseif kind == "timeline_seek"
-        time = screen.timeline_time
-        isnothing(time) && return :noop
-        time[] = clamp(Float64(cmd["time"]), 0.0, screen.timeline_duration)
-        return :flush_timeline
-    elseif kind == "timeline_set_playing"
-        screen.timeline_playing = Bool(cmd["playing"])
-        sync_timeline_state!(screen)
-        return :noop
-    elseif kind == "timeline_set_loop"
-        screen.timeline_loop = Bool(cmd["looping"])
-        sync_timeline_state!(screen)
-        return :noop
     end
     return :unhandled
 end
@@ -657,11 +583,6 @@ function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
         screen.last_editor_error = nothing
         status = _handle_common_editor_cmd!(screen, kind, cmd)
         if status === :noop
-            return nothing
-        elseif status === :flush_timeline
-            screen.defer_flush[] = prev_defer
-            flush_updates!(screen; include_axes = true)
-            sync_timeline_state!(screen)
             return nothing
         elseif status === :flush_axes || status === :flush_plots || status === :flush_layout
             screen.defer_flush[] = prev_defer

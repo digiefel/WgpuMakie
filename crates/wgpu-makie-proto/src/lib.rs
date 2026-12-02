@@ -898,6 +898,9 @@ pub struct EditorDocumentSnapshot {
     pub error: Option<String>,
 }
 
+/// The time, duration and playback settings that the timeline bar under the figure shows.
+// TODO: nothing sends this yet. Two senders are planned: playback of the frames that `record`
+// saves, and the Grafico extension, which adds a timeline that can seek to any time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimelineState {
     pub has_timeline: bool,
