@@ -1195,6 +1195,9 @@ pub enum ClientMessage {
     Ready {
         backend_name: String,
         adapter_info: String,
+        /// The pixels per point of the screen: of the window when the viewer shows one, else of
+        /// the main monitor.
+        px_per_unit: f32,
     },
     ColorBufferReply {
         request_id: u64,

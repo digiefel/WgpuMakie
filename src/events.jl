@@ -1,6 +1,8 @@
 # Incoming events from the Rust viewer back into Makie `Events`, `Axis`, `Camera3D`, and `Screen.selection`.
 
 function _apply_resize!(screen, w::Int, h::Int, ppu::Float64)
+    ## The window may have moved to a monitor with another scale.
+    screen.viewer isa ViewerProcess && (screen.viewer.px_per_unit = ppu)
     scene = screen.scene
     isnothing(scene) && return nothing
     evs = Makie.events(scene)

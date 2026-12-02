@@ -33,6 +33,8 @@ mutable struct ViewerProcess <: Viewer
     reader_task::Union{Nothing, Task}
     open::Threads.Atomic{Bool}
     on_event::Function
+    # The pixels per point of the screen of the viewer: of its window, or of the main monitor.
+    px_per_unit::Float32
 end
 
 const _SOCKET_COUNTER = Threads.Atomic{UInt64}(0)
@@ -91,6 +93,7 @@ function start_viewer!(on_event::Function; headless::Bool = false)
         nothing,
         Threads.Atomic{Bool}(true),
         on_event,
+        1.0f0,
     )
 
     vp.reader_task = @async _viewer_reader_loop!(vp)
@@ -106,7 +109,7 @@ function start_viewer!(on_event::Function; headless::Bool = false)
         close_viewer!(vp)
         error("Timed out waiting for Ready message from wgpu-makie-viewer")
     end
-    take!(vp.ready)
+    vp.px_per_unit = Float32(take!(vp.ready)["px_per_unit"])
     return vp
 end
 

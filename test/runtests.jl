@@ -18,7 +18,8 @@ end
 
 @testset "WgpuMakie Phase 1A" begin
     @test Makie.current_backend() === WgpuMakie
-    WgpuMakie.activate!(; visible = false)
+    # The sizes below are in pixels, so one pixel for each unit of the figure.
+    WgpuMakie.activate!(; visible = false, px_per_unit = 1)
 
     @testset "2D Axis + Lines + LineSegments + Scatter + Text + PNG save" begin
         fig = Figure(size = (400, 300))

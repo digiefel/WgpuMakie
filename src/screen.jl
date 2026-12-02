@@ -7,7 +7,9 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
 - `title::String = "WgpuMakie"`: Window title for interactive displays.
 - `visible::Bool = true`: Show the native viewer window when true; run offscreen when false.
-- `px_per_unit::Float32 = 1.0f0`: Pixel scaling factor for `colorbuffer` and rendering.
+- `px_per_unit = automatic`: The pixels for each unit of the figure in `colorbuffer` and in saved
+  images. `automatic` takes the scale of the screen: of the window when the figure has one, else of
+  the main monitor, such as 2 on a Retina display. A window always draws at the scale of its screen.
 - `size::Tuple{Int, Int} = (800, 600)`: Fallback window size when a scene reports no area.
 - `scroll::Symbol = :zoom`: What a scroll over an axis does, with a mouse wheel or with two
   fingers on a touchpad. `:zoom` zooms around the pointer, and `:pan` moves the axis in the
@@ -17,14 +19,14 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 mutable struct ScreenConfig
     title::String
     visible::Bool
-    px_per_unit::Float32
+    px_per_unit::Union{Makie.Automatic, Float32}
     size::Tuple{Int, Int}
     scroll::Symbol
 
     function ScreenConfig(
         title::AbstractString,
         visible::Bool,
-        px_per_unit::Real,
+        px_per_unit::Union{Makie.Automatic, Real},
         size::Tuple{Integer, Integer},
         scroll::Symbol,
     )
@@ -32,7 +34,7 @@ mutable struct ScreenConfig
         return new(
             String(title),
             visible,
-            Float32(px_per_unit),
+            px_per_unit isa Real ? Float32(px_per_unit) : px_per_unit,
             (Int(size[1]), Int(size[2])),
             scroll,
         )
@@ -208,7 +210,12 @@ Makie.isvisible(screen::Screen) = screen.config.visible
 # The fields refer back to the screen, so Julia's default printing never ends.
 Base.show(io::IO, screen::Screen) = print(io, "WgpuMakie.Screen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::Screen) = screen.open && !isnothing(screen.viewer) && screen.viewer.open[]
-Makie.px_per_unit(screen::Screen)::Float64 = Float64(screen.config.px_per_unit)
+function Makie.px_per_unit(screen::Screen)::Float64
+    ppu = screen.config.px_per_unit
+    ppu isa Makie.Automatic || return ppu
+    ## TODO: a viewer in a client could report the scale of its screen too.
+    return screen.viewer isa ViewerProcess ? screen.viewer.px_per_unit : 1.0
+end
 Base.size(screen::Screen) = isnothing(screen.scene) ? screen.config.size : Base.size(screen.scene)
 # Makie calls this after it resizes the figure.
 # TODO: resize the window of the native viewer too.
@@ -242,7 +249,7 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
         "protocol_version" => PROTOCOL_VERSION,
         "title" => screen.config.title,
         "size" => UInt32[UInt32(max(1, sz[1])), UInt32(max(1, sz[2]))],
-        "px_per_unit" => screen.config.px_per_unit,
+        "px_per_unit" => Float32(Makie.px_per_unit(screen)),
     ))
     send_msg!(vp, Dict{String, Any}("op" => "set_scroll", "scroll" => String(screen.config.scroll)))
     if screen.editor_visible[]
@@ -554,7 +561,7 @@ end
 function Makie.colorbuffer(
     screen::Screen;
     update::Bool = true,
-    px_per_unit::Real = screen.config.px_per_unit,
+    px_per_unit::Union{Nothing, Real} = nothing,
     figure = nothing,
 )
     scene = screen.scene
@@ -569,7 +576,9 @@ function Makie.colorbuffer(
         flush_updates!(screen; include_axes = true, reconcile_tree = false)
     end
     w, h = Base.size(scene)
-    reply = request_colorbuffer(screen.viewer, w, h, Float32(px_per_unit))
+    ## The scale of the screen is known once the viewer runs.
+    ppu = something(px_per_unit, Makie.px_per_unit(screen))
+    reply = request_colorbuffer(screen.viewer, w, h, Float32(ppu))
     rw = Int(reply["width"])
     rh = Int(reply["height"])
     bytes = Vector{UInt8}(reply["rgba"])

@@ -21,5 +21,10 @@ pollster.workspace = true
 glam.workspace = true
 serde_bytes.workspace = true
 
+# The headless viewer reads the scale of the main monitor from AppKit.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSScreen", "objc2-core-foundation"] }
+
 [dev-dependencies]
 png.workspace = true

@@ -18,7 +18,7 @@ using Sockets
 const _DEFAULT_CONFIG = Makie.Attributes(
     title = "WgpuMakie",
     visible = true,
-    px_per_unit = 1.0f0,
+    px_per_unit = Makie.automatic,
     size = (800, 600),
     scroll = :zoom,
 )

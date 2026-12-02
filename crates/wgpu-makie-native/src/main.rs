@@ -64,6 +64,22 @@ fn main() {
     }
 }
 
+/// The pixels per point of the main monitor, or 1 when there is none. Winit gives the monitors
+/// only to a running event loop, which the headless viewer does not have.
+#[cfg(target_os = "macos")]
+fn main_monitor_scale() -> f32 {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return 1.0;
+    };
+    objc2_app_kit::NSScreen::mainScreen(mtm).map_or(1.0, |screen| screen.backingScaleFactor() as f32)
+}
+
+// TODO: read the scale of the main monitor on Linux and Windows.
+#[cfg(not(target_os = "macos"))]
+fn main_monitor_scale() -> f32 {
+    1.0
+}
+
 fn run_headless(socket_path: &str) {
     let mut stream = UnixStream::connect(socket_path).expect("connect to WgpuMakie socket");
     let mut hr = HeadlessRenderer::new().expect("initialize headless wgpu renderer");
@@ -72,6 +88,7 @@ fn run_headless(socket_path: &str) {
         &ClientMessage::Ready {
             backend_name: "wgpu-makie-headless".into(),
             adapter_info: "wgpu-headless".into(),
+            px_per_unit: main_monitor_scale(),
         },
     )
     .expect("send Ready");
@@ -750,6 +767,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
         self.send(ClientMessage::Ready {
             backend_name: "wgpu-makie-native".into(),
             adapter_info: format!("{} ({:?})", info.name, info.backend),
+            px_per_unit: scale_factor,
         });
     }
 

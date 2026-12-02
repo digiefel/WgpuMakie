@@ -40,4 +40,4 @@ end
 The first message a viewer needs: the protocol version, and the size and pixel density of the figure.
 """
 hello_message(screen::Screen) = Dict{String,Any}("op" => "hello", "protocol_version" => PROTOCOL_VERSION,
-    "title" => screen.config.title, "size" => UInt32[screen.config.size...], "px_per_unit" => screen.config.px_per_unit)
+    "title" => screen.config.title, "size" => UInt32[screen.config.size...], "px_per_unit" => Float32(Makie.px_per_unit(screen)))
