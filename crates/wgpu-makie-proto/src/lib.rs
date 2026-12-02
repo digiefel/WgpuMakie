@@ -1076,10 +1076,6 @@ pub enum EditorCommand {
     TimelineSetLoop {
         looping: bool,
     },
-    TimelineExportHtml {
-        path: String,
-        framerate: u32,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

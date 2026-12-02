@@ -3060,29 +3060,6 @@ fn draw_timeline_tab(
     } else {
         ui.label("Attach a Grafico MotionPlan via WgpuMakie.attach_timeline!(screen, plan) to scrub animation frames.");
     }
-
-    ui.add_space(8.0);
-    ui.separator();
-    ui.heading("Offline HTML Export");
-    ui.horizontal(|ui| {
-        ui.label("File:");
-        ui.add(egui::TextEdit::singleline(&mut model.html_export_path).desired_width(150.0));
-    });
-    let mut fps_i = model.html_export_fps as i32;
-    if ui
-        .add(egui::Slider::new(&mut fps_i, 10..=60).text("FPS"))
-        .changed()
-    {
-        model.html_export_fps = fps_i.max(1) as u32;
-    }
-    if ui.button("Export Offline HTML").clicked() && !model.html_export_path.trim().is_empty() {
-        actions.push(EditorAction::Send(ClientMessage::EditorCommand {
-            command: EditorCommand::TimelineExportHtml {
-                path: model.html_export_path.trim().to_string(),
-                framerate: model.html_export_fps.max(1),
-            },
-        }));
-    }
 }
 
 /// Draw the collapsible bottom animation timeline bar when a `MotionPlan` is attached.

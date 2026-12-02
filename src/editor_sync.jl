@@ -550,15 +550,6 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
         screen.timeline_loop = Bool(cmd["looping"])
         sync_timeline_state!(screen)
         return :noop
-    elseif kind == "timeline_export_html"
-        out_path = string(cmd["path"])
-        fps = max(1, Int(get(cmd, "framerate", 30)))
-        # Grafico writes the page; this screen's figure moves through the attached timeline in it.
-        # TODO: not yet tried from the editor's button.
-        if !isnothing(screen.figure) && !isnothing(screen.timeline)
-            Makie.record(screen.figure, out_path, screen.timeline; framerate = fps)
-        end
-        return :noop
     end
     return :unhandled
 end

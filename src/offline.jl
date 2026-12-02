@@ -41,17 +41,3 @@ The first message a viewer needs: the protocol version, and the size and pixel d
 """
 hello_message(screen::Screen) = Dict{String,Any}("op" => "hello", "protocol_version" => PROTOCOL_VERSION,
     "title" => screen.config.title, "size" => UInt32[screen.config.size...], "px_per_unit" => screen.config.px_per_unit)
-
-"""
-    find_web_viewer() -> (; script, wasm)
-
-The paths of the WebAssembly viewer, built for pages that load it with a plain `<script>`: the
-JavaScript that defines `wasm_bindgen`, and the module it loads. Build them with
-`lib/WgpuMakie/web/build.sh`.
-"""
-function find_web_viewer()
-    dir = joinpath(@__DIR__, "..", "crates", "target", "web")
-    script, wasm = joinpath(dir, "wgpu_makie_web.js"), joinpath(dir, "wgpu_makie_web_bg.wasm")
-    isfile(script) && isfile(wasm) && return (; script, wasm)
-    error("Could not find the WebAssembly viewer under $(abspath(dir)). Build it with `lib/WgpuMakie/web/build.sh`.")
-end

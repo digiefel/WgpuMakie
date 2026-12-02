@@ -103,8 +103,6 @@ pub struct EditorModel {
     pub brush: Option<BrushSummary>,
     pub new_ann_text: String,
     pub timeline: Option<TimelineState>,
-    pub html_export_path: String,
-    pub html_export_fps: u32,
     pub playback_accum_secs: f64,
     pub undo_stack: Vec<(ClientMessage, ClientMessage)>,
     pub redo_stack: Vec<(ClientMessage, ClientMessage)>,
@@ -124,8 +122,6 @@ impl EditorModel {
             add_scale_key: "colormap".into(),
             add_scale_expr: ":viridis".into(),
             new_ann_text: "Note".into(),
-            html_export_path: "figure.html".into(),
-            html_export_fps: 30,
             ..Default::default()
         }
     }
