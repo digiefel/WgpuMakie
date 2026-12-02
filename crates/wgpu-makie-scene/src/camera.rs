@@ -2,9 +2,12 @@
 
 use crate::scene::{SceneGraph, SceneNode};
 use glam::{Mat4, Vec3};
-use wgpu_makie_proto::{AxisInteractions, AxisMeta, AxisScale, LayoutBlockKind};
+use wgpu_makie_proto::{AxisInteractions, AxisMeta, AxisScale, LayoutBlockKind, Scroll};
 
-const ZOOM_PER_STEP: f64 = 0.1;
+/// The share of an axis that one step of a scroll zooms out of.
+pub const ZOOM_PER_STEP: f64 = 0.1;
+/// The pixels of a touchpad scroll that make one step of `CameraController::on_scroll`.
+pub const PIXELS_PER_STEP: f64 = 40.0;
 const MIN_RECT_PX: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -508,16 +511,23 @@ impl CameraController {
         InteractionUpdate::None
     }
 
+    /// Zoom or pan the axis under the pointer for a scroll of `delta` steps, as `graph.scroll`
+    /// says. A step is one notch of a mouse wheel, or `PIXELS_PER_STEP` pixels of a touchpad.
+    /// `delta[0] > 0` scrolls right and `delta[1] > 0` scrolls up, which zooms in. A scroll with
+    /// Ctrl or Cmd held always zooms: browsers send a pinch on a touchpad this way. `modifiers` is
+    /// as in `on_pointer_down`. A 3D scene always zooms.
     pub fn on_scroll(
         &mut self,
         graph: &mut SceneGraph,
         pos_px: [f64; 2],
-        delta_y: f64,
+        delta: [f64; 2],
         modifiers: u8,
     ) -> InteractionUpdate {
-        if delta_y.abs() <= 1e-9 {
+        let zoom = graph.scroll == Scroll::Zoom || (modifiers & 0b0010) != 0;
+        if (zoom && delta[1].abs() <= 1e-9) || (delta[0].abs() <= 1e-9 && delta[1].abs() <= 1e-9) {
             return InteractionUpdate::None;
         }
+        let delta_y = delta[1];
         let hold_x = (modifiers & 0b01000) != 0;
         let hold_y = (modifiers & 0b10000) != 0;
         let free_dims = match (hold_x, hold_y) {
@@ -568,14 +578,24 @@ impl CameraController {
             }
         }
 
-        hit_axes.retain(|id| (0..2).any(|d| dims[d] && graph.axes[id].interactions.scroll_zoom[d]));
+        // The directions in which the scroll can change an axis.
+        let allowed = |ax: &AxisMeta| if zoom { ax.interactions.scroll_zoom } else { ax.interactions.pan };
+        hit_axes.retain(|id| (0..2).any(|d| dims[d] && allowed(&graph.axes[id])[d]));
         if !hit_axes.is_empty() {
             let share = (1.0 - ZOOM_PER_STEP).powf(delta_y);
             let updates = reframe_axes(graph, &hit_axes, |ax, vp| {
                 let mut w = [[0.0, 1.0]; 2];
                 for d in 0..2 {
-                    if dims[d] && ax.interactions.scroll_zoom[d] {
-                        w[d] = zoomed_window(axis_fraction(ax, vp, d, pos_px), share);
+                    if dims[d] && allowed(ax)[d] {
+                        w[d] = if zoom {
+                            zoomed_window(axis_fraction(ax, vp, d, pos_px), share)
+                        } else {
+                            // The share of the axis that the scroll moves past.
+                            let reversed = if d == 0 { ax.xreversed } else { ax.yreversed };
+                            let moved = PIXELS_PER_STEP * delta[d] / (vp[d + 2] as f64).max(1.0);
+                            let moved = if reversed { -moved } else { moved };
+                            [moved, 1.0 + moved]
+                        };
                     }
                 }
                 w
@@ -912,7 +932,7 @@ mod tests {
 
         let mut ctrl = CameraController::default();
         // Scroll inside axis 10 plot area -> zooms both X and Y on 10, and X on linked 20
-        let upd = ctrl.on_scroll(&mut graph, [250.0, 200.0], 1.0, 0);
+        let upd = ctrl.on_scroll(&mut graph, [250.0, 200.0], [0.0, 1.0], 0);
         match upd {
             InteractionUpdate::AxisLimits(list) => assert_eq!(list.len(), 2),
             _ => panic!("expected AxisLimits"),
@@ -923,7 +943,7 @@ mod tests {
 
         // Scroll on axis 10's bottom tick strip -> only X changes, Y unchanged
         let y_before = [graph.axes[&10].limits[1], graph.axes[&10].limits[3]];
-        ctrl.on_scroll(&mut graph, [250.0, 25.0], 1.0, 0);
+        ctrl.on_scroll(&mut graph, [250.0, 25.0], [0.0, 1.0], 0);
         assert_eq!([graph.axes[&10].limits[1], graph.axes[&10].limits[3]], y_before);
 
         // Ctrl+left click inside axis 10 resets limits

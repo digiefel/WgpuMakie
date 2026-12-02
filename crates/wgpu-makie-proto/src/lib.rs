@@ -372,6 +372,16 @@ impl Default for AxisInteractions {
     }
 }
 
+/// What a scroll over an axis does: the setting `scroll` of `ScreenConfig`. A scroll with Cmd or
+/// Ctrl held, and a pinch, always zoom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scroll {
+    #[default]
+    Zoom,
+    Pan,
+}
+
 /// How Makie rescales the points of an axis, in x and y, after the scale of the axis such as
 /// `log10`: `scale * value + offset`. Makie changes it when the limits are too close for `f32`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -1135,6 +1145,9 @@ pub enum ServerMessage {
     },
     SetEditorVisible {
         visible: bool,
+    },
+    SetScroll {
+        scroll: Scroll,
     },
     /// The answer to `PreviewLayout`: the box of each block after the change.
     LayoutPreview {

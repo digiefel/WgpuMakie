@@ -10,7 +10,7 @@ them to a viewer. [`drawn_messages`](@ref) gives the messages that draw it as it
 function offline_screen(fig::Makie.Figure; size = (600, 400))
     Makie.resize!(fig.scene, size...)
     Makie.update_state_before_display!(fig)
-    screen = Screen(nothing, ScreenConfig("offline", false, 1.0f0, Tuple(size)))
+    screen = Screen(nothing, ScreenConfig("offline", false, 1.0f0, Tuple(size), :zoom))
     screen.scene = fig.scene
     screen.figure = fig
     screen.open = true

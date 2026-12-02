@@ -20,6 +20,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     visible = true,
     px_per_unit = 1.0f0,
     size = (800, 600),
+    scroll = :zoom,
 )
 
 """
@@ -104,7 +105,7 @@ export Screen, ScreenConfig
         Makie.Legend(fig[1, 2], ax)
         Makie.update_state_before_display!(fig)
 
-        scr = Screen(nothing, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300)))
+        scr = Screen(nothing, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom))
         scr.scene = fig.scene
         scr.figure = fig
         scr.open = true

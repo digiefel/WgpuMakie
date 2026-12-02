@@ -347,7 +347,7 @@ end
         input = Observable{Any}(d1)
         fig = Grafico.figure(decl, input)
         source = Grafico.graphic(fig)
-        scr = WgpuMakie.Screen(fig.scene, WgpuMakie.ScreenConfig("M2", false, 1.0f0, (640, 420)))
+        scr = WgpuMakie.Screen(fig.scene, WgpuMakie.ScreenConfig("M2", false, 1.0f0, (640, 420), :zoom))
         display(scr, fig.scene; figure = fig)
         WgpuMakie.flush_updates!(scr)
 
@@ -399,7 +399,7 @@ end
         Legend(fig_m[1, 3], ax_l)
         Colorbar(fig_m[2, 1:2]; vertical = false, limits = (0, 1))
 
-        mscr = WgpuMakie.Screen(fig_m.scene, WgpuMakie.ScreenConfig("M2-Layout", false, 1.0f0, (800, 480)))
+        mscr = WgpuMakie.Screen(fig_m.scene, WgpuMakie.ScreenConfig("M2-Layout", false, 1.0f0, (800, 480), :zoom))
         display(mscr, fig_m.scene; figure = fig_m)
         WgpuMakie.flush_updates!(mscr)
 

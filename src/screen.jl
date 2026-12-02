@@ -1,7 +1,7 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -9,24 +9,32 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 - `visible::Bool = true`: Show the native viewer window when true; run offscreen when false.
 - `px_per_unit::Float32 = 1.0f0`: Pixel scaling factor for `colorbuffer` and rendering.
 - `size::Tuple{Int, Int} = (800, 600)`: Fallback window size when a scene reports no area.
+- `scroll::Symbol = :zoom`: What a scroll over an axis does, with a mouse wheel or with two
+  fingers on a touchpad. `:zoom` zooms around the pointer, and `:pan` moves the axis in the
+  direction of the scroll. A scroll with Cmd or Ctrl held and a pinch on a touchpad always zoom.
+  Holding x or y limits a zoom or a pan to that direction.
 """
 mutable struct ScreenConfig
     title::String
     visible::Bool
     px_per_unit::Float32
     size::Tuple{Int, Int}
+    scroll::Symbol
 
     function ScreenConfig(
         title::AbstractString,
         visible::Bool,
         px_per_unit::Real,
         size::Tuple{Integer, Integer},
+        scroll::Symbol,
     )
+        scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         return new(
             String(title),
             visible,
             Float32(px_per_unit),
             (Int(size[1]), Int(size[2])),
+            scroll,
         )
     end
 end
@@ -215,6 +223,7 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
         "size" => UInt32[UInt32(max(1, sz[1])), UInt32(max(1, sz[2]))],
         "px_per_unit" => screen.config.px_per_unit,
     ))
+    send_msg!(vp, Dict{String, Any}("op" => "set_scroll", "scroll" => String(screen.config.scroll)))
     if screen.editor_visible[]
         send_msg!(vp, Dict{String, Any}(
             "op" => "set_editor_visible",
@@ -225,7 +234,10 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
 end
 
 function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
+    changed = config.scroll != screen.config.scroll
     screen.config = config
+    ## A viewer that is already open takes the new setting at once.
+    changed && isopen(screen) && send_msg!(screen.viewer, Dict{String, Any}("op" => "set_scroll", "scroll" => String(config.scroll)))
     return screen
 end
 

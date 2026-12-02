@@ -417,13 +417,16 @@ impl EmbeddedViewer {
         }
     }
 
-    /// Handle scroll wheel zoom in bottom-left pointer coordinates.
+    /// Zoom or pan for a scroll of `dx` and `dy` steps, as `CameraController::on_scroll` says.
     pub fn on_scroll(&mut self, dx: f64, dy: f64, modifiers: u8) {
         self.mods_mask = modifiers;
         let clamped_dy = dy.clamp(-5.0, 5.0);
-        let upd = self
-            .camera
-            .on_scroll(&mut self.graph, self.pointer_unitless, clamped_dy, modifiers);
+        let upd = self.camera.on_scroll(
+            &mut self.graph,
+            self.pointer_unitless,
+            [dx.clamp(-5.0, 5.0), clamped_dy],
+            modifiers,
+        );
         let cam_consumed = !matches!(upd, InteractionUpdate::None);
         self.push_interaction_update(upd);
         if !cam_consumed && self.editor.tool_mode == ToolMode::Navigate {

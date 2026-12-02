@@ -5,7 +5,7 @@ use glam::{Mat3, Mat4, Vec3};
 use std::collections::HashMap;
 use wgpu_makie_proto::{
     AxisMeta, CameraState, CoordSpace, GlyphAtlasPatch, GlyphMetric, LayoutBlockKind, LayoutMeta,
-    PlotPayload, PrimitiveKind, SceneState, ServerMessage, TypedBuffer,
+    PlotPayload, PrimitiveKind, SceneState, Scroll, ServerMessage, TypedBuffer,
 };
 
 #[derive(Debug, Clone)]
@@ -30,6 +30,7 @@ pub struct SceneGraph {
     pub size: [u32; 2],
     pub px_per_unit: f32,
     pub editor_visible: bool,
+    pub scroll: Scroll,
     pub acked_interaction_seq: u64,
     pub local_axis_seq: HashMap<u64, u64>,
     pub local_cam3d_seq: HashMap<u64, u64>,
@@ -220,6 +221,9 @@ impl SceneGraph {
             }
             ServerMessage::SetEditorVisible { visible } => {
                 self.editor_visible = visible;
+            }
+            ServerMessage::SetScroll { scroll } => {
+                self.scroll = scroll;
             }
             ServerMessage::AckInteraction { seq } => {
                 self.acked_interaction_seq = self.acked_interaction_seq.max(seq);

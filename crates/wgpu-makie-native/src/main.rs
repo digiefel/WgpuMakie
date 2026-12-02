@@ -17,7 +17,8 @@ use wgpu_makie_proto::{
 use wgpu_makie_render::{HeadlessRenderer, WgpuRenderer};
 use wgpu_makie_scene::{
     element_data_pos, format_tooltip, point_inside_legend, resolve_picked_sample, text_mark_literal,
-    CameraController, DirectManipController, InteractionUpdate, SceneGraph, ToolMode,
+    CameraController, DirectManipController, InteractionUpdate, SceneGraph, ToolMode, PIXELS_PER_STEP,
+    ZOOM_PER_STEP,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -1379,13 +1380,14 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
             WindowEvent::MouseWheel { delta, .. } if !consumed => {
                 let (sx, mut sy) = match delta {
                     MouseScrollDelta::LineDelta(dx, dy) => (dx as f64, dy as f64),
-                    MouseScrollDelta::PixelDelta(p) => (p.x / 40.0, p.y / 40.0),
+                    MouseScrollDelta::PixelDelta(p) => (p.x / PIXELS_PER_STEP, p.y / PIXELS_PER_STEP),
                 };
                 sy = sy.clamp(-5.0, 5.0);
+                // A positive x of winit moves the content right, which scrolls left.
                 let upd = self.camera_ctrl.on_scroll(
                     &mut self.graph,
                     self.pointer_unitless,
-                    sy,
+                    [-sx.clamp(-5.0, 5.0), sy],
                     self.mods_mask,
                 );
                 let cam_consumed = !matches!(upd, InteractionUpdate::None);
@@ -1400,6 +1402,19 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                         scroll: [sx, sy],
                     });
                 }
+                request_redraw = true;
+            }
+            // A pinch on a touchpad zooms, as a scroll with Ctrl held, by the share that the
+            // fingers moved apart.
+            WindowEvent::PinchGesture { delta, .. } if !consumed => {
+                let steps = (1.0 + delta).max(1e-3).ln() / -(1.0 - ZOOM_PER_STEP).ln();
+                let upd = self.camera_ctrl.on_scroll(
+                    &mut self.graph,
+                    self.pointer_unitless,
+                    [0.0, steps],
+                    self.mods_mask | 0b0010,
+                );
+                self.handle_interaction_update(upd);
                 request_redraw = true;
             }
             WindowEvent::RedrawRequested => {

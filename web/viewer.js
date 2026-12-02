@@ -106,9 +106,14 @@ export async function openViewer(element, first, send) {
     viewer.on_pointer_down(button(event), modifiers(event))
   })
   on('pointerup', event => viewer.on_pointer_up(button(event)))
+  // One step of the viewer is a notch of a mouse wheel, or 40 pixels of a touchpad. Browsers send a
+  // pinch on a touchpad as a scroll with Ctrl held, in small amounts, so it zooms 5 times as fast,
+  // as in d3-zoom. On a Mac, a scroll with Cmd held has its usual speed.
+  // TODO: tune the speed of a pinch by feel; on Windows and Linux, it also applies to Ctrl + wheel.
   on('wheel', event => {
     event.preventDefault()
-    viewer.on_wheel(event.deltaX / 40, -event.deltaY / 40, modifiers(event))
+    const speed = event.ctrlKey && !event.metaKey ? 5 : 1
+    viewer.on_wheel(event.deltaX / 40, (-event.deltaY / 40) * speed, modifiers(event))
   })
   // The right button pans.
   canvas.addEventListener('contextmenu', event => event.preventDefault())
