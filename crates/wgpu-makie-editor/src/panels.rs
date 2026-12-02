@@ -3005,37 +3005,6 @@ fn draw_timeline_controls_row(
     });
 }
 
-fn draw_timeline_tracks(ui: &mut egui::Ui, tl: &wgpu_makie_proto::TimelineState) {
-    let dur = tl.duration.max(1e-6);
-    let ch_count = tl.channels.len().max(1);
-    let height = (ch_count as f32 * 14.0 + 6.0).min(84.0);
-    let (rect, _resp) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(120.0), height),
-        egui::Sense::hover(),
-    );
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, egui::Color32::from_gray(236));
-    let row_h = (rect.height() - 4.0) / ch_count as f32;
-    for (ci, ch) in tl.channels.iter().enumerate() {
-        let y0 = rect.top() + 2.0 + ci as f32 * row_h;
-        let y1 = (y0 + row_h - 2.0).max(y0 + 3.0);
-        for seg in &ch.segments {
-            let x0 = rect.left() + ((seg.start / dur) as f32).clamp(0.0, 1.0) * rect.width();
-            let x1 = rect.left() + ((seg.stop / dur) as f32).clamp(0.0, 1.0) * rect.width();
-            let srect = egui::Rect::from_min_max(
-                egui::pos2(x0, y0),
-                egui::pos2(x1.max(x0 + 3.0), y1),
-            );
-            painter.rect_filled(srect, 2.0, egui::Color32::from_rgb(75, 145, 225));
-        }
-    }
-    let px = rect.left() + ((tl.current_time / dur) as f32).clamp(0.0, 1.0) * rect.width();
-    painter.line_segment(
-        [egui::pos2(px, rect.top()), egui::pos2(px, rect.bottom())],
-        egui::Stroke::new(2.0, egui::Color32::from_rgb(220, 50, 50)),
-    );
-}
-
 fn draw_timeline_tab(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
@@ -3044,25 +3013,12 @@ fn draw_timeline_tab(
     ui.heading("Animation Timeline");
     if model.timeline.as_ref().is_some_and(|t| t.has_timeline) {
         draw_timeline_controls_row(ui, model, actions);
-        if let Some(tl) = &model.timeline {
-            ui.add_space(4.0);
-            draw_timeline_tracks(ui, tl);
-            ui.add_space(4.0);
-            for ch in &tl.channels {
-                ui.label(format!(
-                    "Channel #{} ({}, {} segment(s))",
-                    ch.id,
-                    ch.label,
-                    ch.segments.len()
-                ));
-            }
-        }
     } else {
-        ui.label("Attach a Grafico MotionPlan via WgpuMakie.attach_timeline!(screen, plan) to scrub animation frames.");
+        ui.label("Attach a time Observable with WgpuMakie.attach_timeline!(screen, time, duration) to scrub an animation.");
     }
 }
 
-/// Draw the collapsible bottom animation timeline bar when a `MotionPlan` is attached.
+/// Draw the collapsible bottom animation timeline bar when a timeline is attached.
 pub fn show_timeline_bar(ui: &mut egui::Ui, model: &mut EditorModel) -> Vec<EditorAction> {
     let mut actions = Vec::new();
     let Some(has_tl) = model.timeline.as_ref().map(|t| t.has_timeline) else {
@@ -3073,9 +3029,6 @@ pub fn show_timeline_bar(ui: &mut egui::Ui, model: &mut EditorModel) -> Vec<Edit
     }
     egui::Panel::bottom("wgpu_makie_timeline_bar").show(ui, |ui| {
         draw_timeline_controls_row(ui, model, &mut actions);
-        if let Some(tl) = &model.timeline {
-            draw_timeline_tracks(ui, tl);
-        }
     });
     actions
 }
@@ -3088,10 +3041,11 @@ pub fn draw_canvas_overlays(
     model: &EditorModel,
     plot_rect_pts: egui::Rect,
 ) {
+    // Above the plot, and below the menus and popups of the viewer, which egui puts in Foreground.
     let painter = ctx
         .layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::unique("wgpu_makie_manip_overlays"),
+            egui::Order::Middle,
+            egui::Id::new("wgpu_makie_manip_overlays"),
         ))
         .with_clip_rect(plot_rect_pts);
     let scale = graph.px_per_unit.max(0.5) / ctx.pixels_per_point().max(0.5);

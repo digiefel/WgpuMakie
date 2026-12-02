@@ -899,20 +899,6 @@ pub struct EditorDocumentSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TimelineSegmentMeta {
-    pub start: f64,
-    pub stop: f64,
-    pub label: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TimelineChannelMeta {
-    pub id: u32,
-    pub label: String,
-    pub segments: Vec<TimelineSegmentMeta>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimelineState {
     pub has_timeline: bool,
     pub duration: f64,
@@ -920,7 +906,6 @@ pub struct TimelineState {
     pub playing: bool,
     pub looping: bool,
     pub speed: f32,
-    pub channels: Vec<TimelineChannelMeta>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -125,7 +125,9 @@ mutable struct Screen <: Makie.MakieScreen
     editor_include_figure::Bool
     last_editor_error::Union{Nothing, String}
     editor_observers::Vector{Any}
-    timeline::Any
+    # The time that the timeline under the figure sets, and its duration in seconds.
+    timeline_time::Union{Nothing, Observable{<:Real}}
+    timeline_duration::Float64
     timeline_playing::Bool
     timeline_loop::Bool
     timeline_speed::Float32
@@ -181,6 +183,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         nothing,
         Any[],
         nothing,
+        0.0,
         false,
         true,
         1.0f0,
@@ -293,7 +296,7 @@ end
 
 set_editor!(fig::Makie.Figure, visible::Bool) = set_editor!(fig.scene, visible)
 
-function Base.display(screen::Screen, scene::Scene; figure = nothing, motion = nothing, unused...)
+function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
     @lock FIGURE_LOCK begin
         screen.scene = scene
         if figure isa Makie.Figure
@@ -324,7 +327,6 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, motion = n
         end
         _attach_editor_observers!(screen)
         sync_editor_state!(screen)
-        !isnothing(motion) && attach_timeline!(screen, motion)
         sync_timeline_state!(screen)
         return screen
     end

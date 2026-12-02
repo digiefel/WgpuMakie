@@ -331,15 +331,6 @@ mod tests {
                 playing: true,
                 looping: true,
                 speed: 2.0,
-                channels: vec![wgpu_makie_proto::TimelineChannelMeta {
-                    id: 1,
-                    label: "phase".into(),
-                    segments: vec![wgpu_makie_proto::TimelineSegmentMeta {
-                        start: 0.0,
-                        stop: 2.0,
-                        label: "0.0..2.0s".into(),
-                    }],
-                }],
             },
         });
         assert!(model.is_timeline_playing());

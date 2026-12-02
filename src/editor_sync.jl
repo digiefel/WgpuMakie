@@ -287,68 +287,37 @@ end
 """
     sync_timeline_state!(screen)
 
-Publish the attached animation `MotionPlan` metadata and playhead state to the Rust viewer.
+Send the duration of the attached timeline, its time and its playback settings to the viewer.
 """
 function sync_timeline_state!(screen::Screen)
     (isnothing(screen.viewer) || !screen.open) && return nothing
-    tl = screen.timeline
-    msg = if isnothing(tl)
-        Dict{String, Any}(
-            "op" => "sync_timeline_state",
-            "timeline" => Dict{String, Any}(
-                "has_timeline" => false,
-                "duration" => 0.0,
-                "current_time" => 0.0,
-                "playing" => false,
-                "looping" => true,
-                "speed" => 1.0f0,
-                "channels" => Any[],
-            ),
-        )
-    else
-        channels = Any[]
-        for (idx, ch) in enumerate(tl.channels)
-            segs = Any[]
-            for seg in ch.segments
-                push!(segs, Dict{String, Any}(
-                    "start" => Float64(seg.start),
-                    "stop" => Float64(seg.stop),
-                    "label" => "$(round(seg.start; digits=2))..$(round(seg.stop; digits=2))s",
-                ))
-            end
-            push!(channels, Dict{String, Any}(
-                "id" => UInt32(idx),
-                "label" => "obs_$idx",
-                "segments" => segs,
-            ))
-        end
-        Dict{String, Any}(
-            "op" => "sync_timeline_state",
-            "timeline" => Dict{String, Any}(
-                "has_timeline" => true,
-                "duration" => Float64(tl.seconds),
-                "current_time" => Float64(tl.time[]),
-                "playing" => screen.timeline_playing,
-                "looping" => screen.timeline_loop,
-                "speed" => screen.timeline_speed,
-                "channels" => channels,
-            ),
-        )
-    end
-    send_msg!(screen.viewer, msg)
+    time = screen.timeline_time
+    send_msg!(screen.viewer, Dict{String, Any}(
+        "op" => "sync_timeline_state",
+        "timeline" => Dict{String, Any}(
+            "has_timeline" => !isnothing(time),
+            "duration" => isnothing(time) ? 0.0 : screen.timeline_duration,
+            "current_time" => isnothing(time) ? 0.0 : Float64(time[]),
+            "playing" => screen.timeline_playing,
+            "looping" => screen.timeline_loop,
+            "speed" => screen.timeline_speed,
+        ),
+    ))
     return nothing
 end
 
 """
-    attach_timeline!(screen::Screen, plan; playing = false, looping = true, speed = 1.0f0)
+    attach_timeline!(screen::Screen, time::Observable, duration; playing = false, looping = true, speed = 1)
 
-Attach a `Grafico.MotionPlan` (or compatible timeline object with `.seconds`, `.time`,
-and `.channels`) to `screen` so the editor's bottom timeline scrubber and Play/Pause
-controls seek the live figure.
+Show a timeline under the figure of `screen`, with a slider and buttons to play, loop and change the
+speed. The slider goes from 0 to `duration` seconds. Moving the slider, or playing, sets `time`, so
+the figure changes when code reacts to `time`, as with `lift(time) do t ... end`. When code sets
+`time`, the slider follows.
 """
 function attach_timeline!(
     screen::Screen,
-    plan;
+    time::Observable{<:Real},
+    duration::Real;
     playing::Bool = false,
     looping::Bool = true,
     speed::Real = 1.0f0,
@@ -358,21 +327,19 @@ function attach_timeline!(
             Observables.off(screen.timeline_observer)
         catch
         end
-        screen.timeline_observer = nothing
     end
-    screen.timeline = plan
+    screen.timeline_time = time
+    screen.timeline_duration = Float64(duration)
     screen.timeline_playing = playing
     screen.timeline_loop = looping
     screen.timeline_speed = Float32(max(0.05, speed))
-    if !isnothing(plan) && hasproperty(plan, :time)
-        weak_scr = WeakRef(screen)
-        screen.timeline_observer = on(plan.time) do _
-            scr = weak_scr.value
-            scr === nothing && return
-            scr.syncing_editor[] && return
-            flush_updates!(scr)
-            sync_timeline_state!(scr)
-        end
+    weak_scr = WeakRef(screen)
+    screen.timeline_observer = on(time) do _
+        scr = weak_scr.value
+        scr === nothing && return
+        scr.syncing_editor[] && return
+        flush_updates!(scr)
+        sync_timeline_state!(scr)
     end
     sync_timeline_state!(screen)
     return screen
@@ -534,14 +501,10 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
         apply_layout!(saved)
         return :flush_layout
     elseif kind == "timeline_seek"
-        tl = screen.timeline
-        if !isnothing(tl)
-            t = clamp(Float64(cmd["time"]), 0.0, Float64(tl.seconds))
-            G_tl = parentmodule(typeof(tl))
-            G_tl.seek!(tl, t)
-            return :flush_timeline
-        end
-        return :noop
+        time = screen.timeline_time
+        isnothing(time) && return :noop
+        time[] = clamp(Float64(cmd["time"]), 0.0, screen.timeline_duration)
+        return :flush_timeline
     elseif kind == "timeline_set_playing"
         screen.timeline_playing = Bool(cmd["playing"])
         sync_timeline_state!(screen)
