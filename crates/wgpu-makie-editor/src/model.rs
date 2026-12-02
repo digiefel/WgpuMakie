@@ -101,7 +101,6 @@ pub struct EditorModel {
     pub selected_mark: Option<u32>,
     pub selected_inset: Option<u32>,
     pub brush: Option<BrushSummary>,
-    pub new_ann_text: String,
     pub timeline: Option<TimelineState>,
     pub playback_accum_secs: f64,
     pub undo_stack: Vec<(ClientMessage, ClientMessage)>,
@@ -121,7 +120,6 @@ impl EditorModel {
             add_scale_role: "color".into(),
             add_scale_key: "colormap".into(),
             add_scale_expr: ":viridis".into(),
-            new_ann_text: "Note".into(),
             ..Default::default()
         }
     }
@@ -413,14 +411,6 @@ impl EditorModel {
     /// Emit an `AddMark` command and bind its `RemoveLayer` inverse once the new line has an id.
     pub fn push_add_mark(&mut self, actions: &mut Vec<EditorAction>, fwd: EditorCommand) {
         self.record_pending_add_mark(fwd.clone());
-        actions.push(EditorAction::Send(ClientMessage::EditorCommand {
-            command: fwd,
-        }));
-    }
-
-    /// Emit an `AddInset` command and bind its `RemoveInset` inverse once the ID is assigned.
-    pub fn push_add_inset(&mut self, actions: &mut Vec<EditorAction>, fwd: EditorCommand) {
-        self.record_pending_add_inset(fwd.clone());
         actions.push(EditorAction::Send(ClientMessage::EditorCommand {
             command: fwd,
         }));

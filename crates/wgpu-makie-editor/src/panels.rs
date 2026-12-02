@@ -17,7 +17,7 @@ use wgpu_makie_proto::{
 };
 use wgpu_makie_scene::inspector::format_tooltip;
 use wgpu_makie_scene::manipulate::{
-    data_to_pixel, default_inset_bbox, grip_px, replace_text_mark_literal,
+    data_to_pixel, grip_px, replace_text_mark_literal,
     DirectManipController, NewMark, ToolMode,
 };
 use wgpu_makie_scene::place::is_plot;
@@ -140,8 +140,11 @@ const ANNOTATE_MENU_TOOLS: &[(ToolMode, &str)] = &[
     (ToolMode::AddVSpan, "Vertical Span"),
     (ToolMode::AddHSpan, "Horizontal Span"),
     (ToolMode::AddRect, "Rectangle"),
+    (ToolMode::AddHLine, "Horizontal Line"),
+    (ToolMode::AddVLine, "Vertical Line"),
     (ToolMode::AddInset, "Zoom Inset"),
 ];
+// TODO: add a fit label as a mark once a mark line can show the result of a fit.
 
 fn is_annotate_tool(mode: ToolMode) -> bool {
     matches!(
@@ -422,7 +425,7 @@ pub fn draw_editor_panel(
     egui::ScrollArea::vertical().show(ui, |ui| match model.active_tab {
         EditorTab::Layers => draw_layers_tab(ui, model, graph, &mut actions),
         EditorTab::AxesScales => draw_axes_scales_tab(ui, model, graph, &mut actions),
-        EditorTab::Annotations => draw_annotations_tab(ui, model, graph, &mut actions),
+        EditorTab::Annotations => draw_annotations_tab(ui, model, &mut actions),
         EditorTab::Style => draw_style_tab(ui, model, graph, &mut actions),
         EditorTab::Timeline => draw_timeline_tab(ui, model, &mut actions),
         EditorTab::Inspector => {
@@ -2758,64 +2761,8 @@ fn axis_scale_name(scale: wgpu_makie_proto::AxisScale) -> &'static str {
 fn draw_annotations_tab(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
-    graph: &SceneGraph,
     actions: &mut Vec<EditorAction>,
 ) {
-    let in_plot = model.has_grafico();
-    let first_axis = graph.axes.values().min_by_key(|a| a.axis_id).map(|a| (a.axis_id, a.limits));
-    if let Some((axis_id, [x0, y0, x1, y1])) = first_axis {
-        // A place in the panel of the axis, from fractions of its size.
-        let at = |fx: f64, fy: f64| [x0 + fx * (x1 - x0), y0 + fy * (y1 - y0)];
-
-        section_card(ui, "Add Mark or Inset", ACCENT_AMBER, "ann_add_card", true, |ui| {
-            prop_row(ui, "Text", LABEL_COL_WIDTH, |ui| {
-                let w = (ui.available_width() - 8.0).clamp(50.0, 180.0);
-                ui.add(egui::TextEdit::singleline(&mut model.new_ann_text).desired_width(w));
-            });
-            let mut add = None;
-            let text = model.new_ann_text.clone();
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("+ Text").clicked() {
-                    // In an `@plot`, the text keeps its place in the panel when the limits change.
-                    add = if in_plot {
-                        replace_text_mark_literal("T(0.5rel, 0.5rel) * TextMark(\"\")", &text)
-                    } else {
-                        Some(NewMark::Text(at(0.5, 0.5), &text).code(in_plot))
-                    };
-                }
-                let mut button = |ui: &mut egui::Ui, label: &str, mark: NewMark| {
-                    if ui.small_button(label).clicked() {
-                        add = Some(mark.code(in_plot));
-                    }
-                };
-                button(ui, "+ Arrow", NewMark::Arrow(at(0.35, 0.35), at(0.65, 0.65)));
-                button(ui, "+ Callout", NewMark::Callout(at(0.5, 0.5), at(0.64, 0.64), &text));
-                button(ui, "+ V-Span", NewMark::VSpan(at(0.38, 0.0)[0], at(0.62, 0.0)[0]));
-                button(ui, "+ H-Span", NewMark::HSpan(at(0.0, 0.38)[1], at(0.0, 0.62)[1]));
-                button(ui, "+ Rect", NewMark::Rect(at(0.38, 0.38), at(0.62, 0.62)));
-                button(ui, "+ H-Line", NewMark::HLine(at(0.0, 0.5)[1]));
-                button(ui, "+ V-Line", NewMark::VLine(at(0.5, 0.0)[0]));
-                if in_plot && ui.small_button("+ Zoom Inset").clicked() {
-                    let ([xmin, ymin], [xmax, ymax]) = (at(0.3, 0.3), at(0.7, 0.7));
-                    model.push_add_inset(
-                        actions,
-                        EditorCommand::AddInset {
-                            axis_id: Some(axis_id),
-                            bbox: default_inset_bbox(graph, Some(axis_id)),
-                            xlimits: Some([xmin, xmax]),
-                            ylimits: Some([ymin, ymax]),
-                        },
-                    );
-                }
-            });
-            if let Some(code) = add {
-                model.push_add_mark(actions, EditorCommand::AddMark { axis_id: Some(axis_id), code });
-            }
-
-            // TODO: add a fit label as a mark once a mark line can show the result of a fit.
-        });
-    }
-
     ui.add_space(5.0);
     let doc_opt = model.doc.clone();
     let marks: Vec<EditorMarkSpec> = doc_opt.as_ref().map(|d| d.marks.clone()).unwrap_or_default();
