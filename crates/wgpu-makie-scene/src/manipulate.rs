@@ -1,7 +1,7 @@
 //! Direct manipulation controller for mark handles, layout resizing, guide dragging, insets, and brushing.
 
 use crate::camera::{apply_scale, inverse_scale, point_to_value};
-use crate::place::{block_place, contains, is_plot, split_share};
+use crate::place::{block_place, contains, drop_zones, is_plot, split_share, DropZones};
 use crate::scene::SceneGraph;
 use wgpu_makie_proto::{
     AxisMeta, BlockPlace, ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorMarkSpec,
@@ -13,6 +13,8 @@ const SPLIT_HIT_PX: f64 = 7.0;
 /// Width and height of the tab that moves a plot.
 const GRIP_SIZE_PX: [f32; 2] = [30.0, 10.0];
 const MIN_DRAG_PX: f64 = 4.0;
+/// The size of the squares of the map of drop zones, in pixels of the figure.
+const DROP_ZONE_STEP_PX: f32 = 3.0;
 const LABEL_SNAP_PX: f64 = 24.0;
 
 /// Corners of the panel where a dragged label snaps, as fractions of the panel.
@@ -155,6 +157,18 @@ pub struct LayoutDrag {
     pub split_px: Option<(bool, f32, f32, f32)>,
     /// The boxes of the blocks after a change, as `(block_id, bbox_px)`: Julia's last answer.
     pub boxes: Vec<(u64, [f32; 4])>,
+    /// Where the dragged block can go, made once when a block starts to move.
+    pub zones: Option<DropZones>,
+    /// For each place of `zones`, whether a drop there leaves every block where it is. Empty until
+    /// Julia answers.
+    pub unchanged: Vec<bool>,
+    /// For each place of `zones`, the boxes of the blocks after a drop there. Julia lays them out
+    /// all at once when the drag starts, so that the preview follows the pointer without waiting.
+    /// `Inside` places depend on where the block is dropped, and Julia lays them out one at a time.
+    zone_boxes: Vec<Option<Vec<(u64, [f32; 4])>>>,
+    /// The question about all the places of `zones`, and the boxes of the blocks before the drag.
+    zones_seq: u64,
+    boxes_before: Vec<(u64, [f32; 4])>,
     /// The last change sent to Julia, and whether its answer has arrived. The next change waits for
     /// the answer, so that a fast drag does not fill the queue of Julia.
     asked: Option<LayoutChange>,
@@ -173,6 +187,26 @@ pub struct DirectManipController {
     /// Counts the previews asked from Julia, so that an answer to an earlier drag is left out.
     preview_seq: u64,
     undo_id: u64,
+}
+
+impl LayoutDrag {
+    /// Show the layout after a drop at the place of `change`, when Julia laid it out with the
+    /// zones; a place where a drop leaves every block where it is makes no change. Return `false`
+    /// for a place that Julia lays out on its own, inside a plot.
+    fn show_zone_preview(&mut self) -> bool {
+        let Some(LayoutChange::MoveBlock { place, .. }) = &self.change else { return true };
+        if matches!(place, BlockPlace::Inside { .. }) {
+            return false;
+        }
+        let index = self.zones.as_ref().and_then(|zones| zones.places.iter().position(|p| p == place));
+        if let Some(i) = index {
+            if self.unchanged.get(i) == Some(&true) {
+                self.change = None;
+            }
+            self.boxes = self.zone_boxes.get(i).cloned().flatten().unwrap_or_default();
+        }
+        true
+    }
 }
 
 impl DirectManipController {
@@ -208,18 +242,35 @@ impl DirectManipController {
         drag.answered = false;
         self.preview_seq += 1;
         Some(ClientMessage::EditorCommand {
-            command: EditorCommand::PreviewLayout { seq: self.preview_seq, change },
+            command: EditorCommand::PreviewLayout { seq: self.preview_seq, changes: vec![change] },
         })
     }
 
-    /// Show the layout that Julia sent, and return the question about the place that the
-    /// pointer has reached since.
-    pub fn on_layout_preview(&mut self, seq: u64, boxes: Vec<(u64, [f32; 4])>) -> Option<ClientMessage> {
+    /// Show the layouts that Julia sent, and return the question about the place that the pointer
+    /// has reached since.
+    pub fn on_layout_preview(&mut self, seq: u64, layouts: Vec<Vec<(u64, [f32; 4])>>) -> Option<ClientMessage> {
         let drag = self.layout_drag.as_mut()?;
+        if let Some(zones) = drag.zones.as_ref().filter(|_| seq == drag.zones_seq) {
+            let mut layouts = layouts.into_iter();
+            drag.zone_boxes = zones
+                .places
+                .iter()
+                .map(|place| if matches!(place, BlockPlace::Inside { .. }) { None } else { layouts.next() })
+                .collect();
+            let before = &drag.boxes_before;
+            let same = |boxes: &Vec<(u64, [f32; 4])>| {
+                before.iter().all(|(id, b)| {
+                    boxes.iter().any(|(i, a)| i == id && (0..4).all(|k| (a[k] - b[k]).abs() <= 1.0))
+                })
+            };
+            drag.unchanged = drag.zone_boxes.iter().map(|boxes| boxes.as_ref().is_some_and(same)).collect();
+            drag.show_zone_preview();
+            return None;
+        }
         if seq != self.preview_seq || drag.answered {
             return None;
         }
-        drag.boxes = boxes;
+        drag.boxes = layouts.into_iter().next().unwrap_or_default();
         drag.answered = true;
         self.ask_preview()
     }
@@ -456,10 +507,29 @@ impl DirectManipController {
                     .as_ref()
                     .and_then(|layout| block_place(layout, block, pos_px, floating));
                 let layout_drag = self.layout_drag.get_or_insert_default();
+                if let (None, Some(layout)) = (&layout_drag.zones, &graph.layout) {
+                    // Ask Julia once for the layout after a drop in each zone.
+                    let zones = drop_zones(layout, block, DROP_ZONE_STEP_PX);
+                    let changes = zones
+                        .places
+                        .iter()
+                        .filter(|place| !matches!(place, BlockPlace::Inside { .. }))
+                        .map(|place| LayoutChange::MoveBlock { block_id: block.block_id, place: place.clone() })
+                        .collect();
+                    self.preview_seq += 1;
+                    layout_drag.zones_seq = self.preview_seq;
+                    layout_drag.boxes_before = layout.blocks.iter().map(|b| (b.block_id, b.bbox_px)).collect();
+                    layout_drag.zones = Some(zones);
+                    out.messages.push(ClientMessage::EditorCommand {
+                        command: EditorCommand::PreviewLayout { seq: self.preview_seq, changes },
+                    });
+                }
                 layout_drag.change =
                     place.map(|place| LayoutChange::MoveBlock { block_id: block.block_id, place });
                 layout_drag.floating_px = Some(floating);
-                out.messages.extend(self.ask_preview());
+                if !layout_drag.show_zone_preview() {
+                    out.messages.extend(self.ask_preview());
+                }
             }
             DragTarget::LayoutSplit { split, .. } => {
                 let (share, at) = split_share(split, pos_px[if split.is_vertical { 0 } else { 1 }]);
@@ -1440,19 +1510,22 @@ mod tests {
         ));
         assert!(up.undo_pair.is_some());
 
-        // 2. A legend dragged into the plot: Julia gets one question about its place at a time, then
-        // the change, and undo restores the layout before it.
+        // 2. A legend dragged into the plot: Julia gets one question about all the places beside
+        // blocks, then one question about its place inside the plot at a time, then the change, and
+        // undo restores the layout before it.
         ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Edit, [820.0, 200.0], 0);
         assert_eq!(ctrl.clicked_block([821.0, 200.0]), Some(LayoutBlockKind::Legend));
         let asked = ctrl.on_pointer_move(&g, Some(&doc), [150.0, 280.0]);
-        let Some(ClientMessage::EditorCommand {
-            command: EditorCommand::PreviewLayout { seq, .. },
-        }) = asked.messages.first()
+        let [
+            ClientMessage::EditorCommand { command: EditorCommand::PreviewLayout { .. } },
+            ClientMessage::EditorCommand { command: EditorCommand::PreviewLayout { seq, changes } },
+        ] = &asked.messages[..]
         else {
-            panic!("expected a question about the layout, got {:?}", asked.messages);
+            panic!("expected two questions about the layout, got {:?}", asked.messages);
         };
+        assert!(matches!(changes[..], [LayoutChange::MoveBlock { place: BlockPlace::Inside { .. }, .. }]));
         assert!(ctrl.on_pointer_move(&g, Some(&doc), [160.0, 280.0]).messages.is_empty());
-        assert!(ctrl.on_layout_preview(*seq, vec![(99, [110.0, 240.0, 100.0, 80.0])]).is_some());
+        assert!(ctrl.on_layout_preview(*seq, vec![vec![(99, [110.0, 240.0, 100.0, 80.0])]]).is_some());
         assert_eq!(ctrl.layout_drag.as_ref().unwrap().boxes.len(), 1);
         let leg_up = ctrl.on_pointer_up(&g, Some(&doc), [160.0, 280.0]);
         assert!(ctrl.layout_drag.is_none());

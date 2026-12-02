@@ -73,6 +73,136 @@ pub fn block_place(
     pos: [f64; 2],
     floating: [f32; 4],
 ) -> Option<BlockPlace> {
+    place_and_owner(layout, block, pos, floating).0
+}
+
+/// A map of the places where `block` can be dropped, which a drag draws so that each place shows
+/// before the pointer reaches it. It samples the place of a drop at the center of each square of
+/// `step_px` pixels, and finds the exact borders between places.
+#[derive(Debug, Clone)]
+pub struct DropZones {
+    /// A number for this map, different for every map.
+    pub id: u64,
+    pub step_px: f32,
+    pub cols: usize,
+    pub rows: usize,
+    /// The places where the block can go, each once. `BlockPlace::Inside` has an empty box, so that
+    /// one plot is one zone.
+    pub places: Vec<BlockPlace>,
+    /// The zone at the center of each square, row by row from the bottom left of the figure.
+    pub cells: Vec<DropZone>,
+    /// The borders between zones, as segments in pixels of the figure.
+    pub borders: Vec<Border>,
+}
+
+/// A zone of `DropZones`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DropZone {
+    /// The place of a drop, as an index in `DropZones::places`, or `None` where a drop changes
+    /// nothing.
+    pub place: Option<usize>,
+    /// The block that the place is next to, inside, or in the place of.
+    pub owner: Option<u64>,
+}
+
+/// A segment of the border between two zones.
+#[derive(Debug, Clone, Copy)]
+pub struct Border {
+    pub ends: [[f32; 2]; 2],
+    pub zones: [DropZone; 2],
+}
+
+impl DropZones {
+    /// The zone under `pos`, in pixels of the figure.
+    pub fn at(&self, pos: [f64; 2]) -> Option<&DropZone> {
+        let (col, row) = ((pos[0] / self.step_px as f64).floor(), (pos[1] / self.step_px as f64).floor());
+        let inside = col >= 0.0 && row >= 0.0 && (col as usize) < self.cols && (row as usize) < self.rows;
+        inside.then(|| &self.cells[row as usize * self.cols + col as usize])
+    }
+}
+
+/// The drop zones of `block` in `layout`.
+pub fn drop_zones(layout: &LayoutMeta, block: &LayoutBlockMeta, step_px: f32) -> DropZones {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let [width, height] = layout.figure_size;
+    let (cols, rows) = ((width / step_px).ceil() as usize, (height / step_px).ceil() as usize);
+    // The place of a drop at `pos`, with an empty box for `Inside`.
+    let place_at = |pos: [f64; 2]| {
+        let floating = [pos[0] as f32, pos[1] as f32, block.bbox_px[2], block.bbox_px[3]];
+        let (mut place, owner) = place_and_owner(layout, block, pos, floating);
+        if let Some(BlockPlace::Inside { bbox_px, .. }) = &mut place {
+            *bbox_px = [0.0; 4];
+        }
+        (place, owner)
+    };
+    let center = |col: usize, row: usize| [(col as f64 + 0.5) * step_px as f64, (row as f64 + 0.5) * step_px as f64];
+
+    let mut places: Vec<BlockPlace> = Vec::new();
+    let mut cells = Vec::with_capacity(cols * rows);
+    for row in 0..rows {
+        for col in 0..cols {
+            let (place, owner) = place_at(center(col, row));
+            let place = place.map(|place| match places.iter().position(|p| *p == place) {
+                Some(i) => i,
+                None => {
+                    places.push(place);
+                    places.len() - 1
+                }
+            });
+            cells.push(DropZone { place, owner });
+        }
+    }
+
+    // Marching squares: in each square between four centers that are not all in one zone, find
+    // where each side of the square crosses a border, and join those points.
+    let mut borders = Vec::new();
+    for row in 0..rows.saturating_sub(1) {
+        for col in 0..cols.saturating_sub(1) {
+            let corners = [(col, row), (col + 1, row), (col + 1, row + 1), (col, row + 1)];
+            let zone = |(c, r): (usize, usize)| cells[r * cols + c];
+            if corners.iter().all(|&c| zone(c) == zone(corners[0])) {
+                continue;
+            }
+            let mut crossings: Vec<([f32; 2], [DropZone; 2])> = Vec::new();
+            for i in 0..4 {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                if zone(a) == zone(b) {
+                    continue;
+                }
+                // Halve the side until the crossing is known to a hundredth of a pixel.
+                let (mut lo, mut hi) = (center(a.0, a.1), center(b.0, b.1));
+                let first = place_at(lo);
+                for _ in 0..8 {
+                    let mid = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
+                    if place_at(mid) == first { lo = mid } else { hi = mid }
+                }
+                let point = [(0.5 * (lo[0] + hi[0])) as f32, (0.5 * (lo[1] + hi[1])) as f32];
+                crossings.push((point, [zone(a), zone(b)]));
+            }
+            if let [(p, zones), (q, _)] = crossings[..] {
+                borders.push(Border { ends: [p, q], zones });
+            } else {
+                // Three or four zones meet in the square: join each crossing to their middle.
+                let n = crossings.len() as f32;
+                let mid = [
+                    crossings.iter().map(|c| c.0[0]).sum::<f32>() / n,
+                    crossings.iter().map(|c| c.0[1]).sum::<f32>() / n,
+                ];
+                borders.extend(crossings.iter().map(|&(p, zones)| Border { ends: [p, mid], zones }));
+            }
+        }
+    }
+    let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    DropZones { id, step_px, cols, rows, places, cells, borders }
+}
+
+/// The place of a drop, as in `block_place`, and the block that the place belongs to.
+fn place_and_owner(
+    layout: &LayoutMeta,
+    block: &LayoutBlockMeta,
+    pos: [f64; 2],
+    floating: [f32; 4],
+) -> (Option<BlockPlace>, Option<u64>) {
     // A plot with the same box as the block shares its cell, such as a second y-axis, and moves along.
     let plots: Vec<&LayoutBlockMeta> = layout
         .blocks
@@ -86,13 +216,15 @@ pub fn block_place(
         blocks.iter().min_by(by_distance).map(|b| (**b).clone())
     };
 
-    let inside = |plot: LayoutBlockMeta| BlockPlace::Inside { target_id: plot.block_id, bbox_px: floating };
+    let inside = |plot: LayoutBlockMeta| {
+        (Some(BlockPlace::Inside { target_id: plot.block_id, bbox_px: floating }), Some(plot.block_id))
+    };
     if block.kind == LayoutBlockKind::Inset {
-        return nearest(&plots).map(inside);
+        return nearest(&plots).map_or((None, None), inside);
     }
     if block.kind == LayoutBlockKind::Legend || block.parent_id.is_some() {
         if let Some(plot) = nearest(&plots).filter(|p| contains(p.bbox_px, pos)) {
-            return Some(inside(plot));
+            return inside(plot);
         }
     }
 
@@ -103,12 +235,12 @@ pub fn block_place(
         (Side::Bottom, pos[1]),
         (Side::Top, height as f64 - pos[1]),
     ];
-    let (edge, edge_distance) = edges.into_iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let (edge, edge_distance) = edges.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
     if edge_distance < FIGURE_EDGE_PX {
-        return Some(BlockPlace::Edge { side: edge });
+        return (Some(BlockPlace::Edge { side: edge }), None);
     }
     if block.parent_id.is_none() && contains(block.bbox_px, pos) {
-        return None;
+        return (None, None);
     }
 
     // A plot goes beside plots. Any other block also goes beside blocks that stand outside the plots.
@@ -118,7 +250,8 @@ pub fn block_place(
             !is_plot(b) && b.movable && b.parent_id.is_none() && b.block_id != block.block_id
         }));
     }
-    let target = nearest(&targets)?;
+    let Some(target) = nearest(&targets) else { return (None, None) };
+    let owner = Some(target.block_id);
     let (mut side, depth) = nearest_side(target.bbox_px, pos);
     if !is_plot(&target) {
         // A block stands beside a vertical block, and above or below a horizontal one.
@@ -130,11 +263,11 @@ pub fn block_place(
             false => Side::Top,
         };
     } else if is_plot(block) && depth > SIDE_SHARE {
-        return Some(BlockPlace::Swap { target_id: target.block_id });
+        return (Some(BlockPlace::Swap { target_id: target.block_id }), owner);
     } else if along_all(&plots, target.bbox_px, side, pos) {
-        return Some(BlockPlace::BesideAll { side });
+        return (Some(BlockPlace::BesideAll { side }), owner);
     }
-    Some(BlockPlace::Beside { target_id: target.block_id, side })
+    (Some(BlockPlace::Beside { target_id: target.block_id, side }), owner)
 }
 
 /// The share of the first column or row when the divider is dropped at `pos`, and where the divider

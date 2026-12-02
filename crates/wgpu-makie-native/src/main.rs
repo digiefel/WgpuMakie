@@ -882,8 +882,8 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 }
                 let is_sync_editor = matches!(&msg, ServerMessage::SyncEditorState { .. });
                 let is_editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
-                if let ServerMessage::LayoutPreview { seq, boxes } = msg {
-                    if let Some(next) = self.manip.on_layout_preview(seq, boxes) {
+                if let ServerMessage::LayoutPreview { seq, layouts } = msg {
+                    if let Some(next) = self.manip.on_layout_preview(seq, layouts) {
                         self.send(next);
                     }
                 } else if !self.editor.apply_server_message(&msg) {

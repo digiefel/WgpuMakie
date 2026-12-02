@@ -62,8 +62,8 @@ impl EmbeddedViewer {
     /// Apply a decoded [`ServerMessage`] to either the editor model or the retained scene graph.
     pub fn apply_server_message(&mut self, msg: ServerMessage) {
         let editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
-        if let ServerMessage::LayoutPreview { seq, boxes } = msg {
-            self.outbound.extend(self.manip.on_layout_preview(seq, boxes));
+        if let ServerMessage::LayoutPreview { seq, layouts } = msg {
+            self.outbound.extend(self.manip.on_layout_preview(seq, layouts));
         } else if !self.editor.apply_server_message(&msg) {
             self.graph.apply(msg);
         }

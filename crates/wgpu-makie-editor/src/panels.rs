@@ -20,7 +20,7 @@ use wgpu_makie_scene::manipulate::{
     data_to_pixel, grip_bbox_px, replace_text_mark_literal,
     DirectManipController, NewMark, ToolMode,
 };
-use wgpu_makie_scene::place::{contains, is_plot};
+use wgpu_makie_scene::place::{contains, is_plot, DropZone};
 use wgpu_makie_scene::scene::SceneGraph;
 
 const PLOTTYPES: &[&str] = &[
@@ -2981,6 +2981,17 @@ pub fn show_timeline_bar(ui: &mut egui::Ui, model: &mut EditorModel) -> Vec<Edit
     actions
 }
 
+/// The color of a place where a dragged block can go, for its drop zone and its preview.
+fn place_rgb(place: &BlockPlace) -> [u8; 3] {
+    match place {
+        BlockPlace::Inside { .. } => [55, 165, 95],
+        BlockPlace::Swap { .. } => [70, 140, 225],
+        BlockPlace::BesideAll { .. } => [150, 110, 220],
+        BlockPlace::Beside { .. } => [255, 140, 40],
+        BlockPlace::Edge { .. } => [30, 160, 150],
+    }
+}
+
 /// Draw mark handles, subplot resize dividers, guide drag previews, and brush overlays.
 pub fn draw_canvas_overlays(
     ctx: &egui::Context,
@@ -2997,12 +3008,8 @@ pub fn draw_canvas_overlays(
         ))
         .with_clip_rect(plot_rect_pts);
     let scale = graph.px_per_unit.max(0.5) / ctx.pixels_per_point().max(0.5);
-    let root_h_pts = graph
-        .scenes
-        .values()
-        .find(|s| s.state.parent.is_none())
-        .map(|s| s.state.viewport[3] * scale)
-        .unwrap_or_else(|| plot_rect_pts.height());
+    let root = graph.scenes.values().find(|s| s.state.parent.is_none());
+    let root_h_pts = root.map(|s| s.state.viewport[3] * scale).unwrap_or_else(|| plot_rect_pts.height());
     let bottom_y = plot_rect_pts.min.y + root_h_pts;
     let to_egui_pt = |p: [f32; 2]| {
         egui::pos2(
@@ -3022,6 +3029,11 @@ pub fn draw_canvas_overlays(
             ),
         )
     };
+
+    // The pointer in figure pixels, to find the plot, the tab or the drop zone under it.
+    let hover_px = ctx.pointer_hover_pos().map(|p| {
+        [((p.x - plot_rect_pts.min.x) / scale) as f64, ((bottom_y - p.y) / scale) as f64]
+    });
 
     if graph.editor_visible {
         if let Some(layout) = &graph.layout {
@@ -3044,10 +3056,6 @@ pub fn draw_canvas_overlays(
                 let mid = egui::pos2(0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y));
                 painter.circle_filled(mid, 4.0, egui::Color32::from_rgb(70, 130, 220));
             }
-            // The pointer in figure pixels, to find the plot and the tab under it.
-            let hover_px = ctx.pointer_hover_pos().map(|p| {
-                [((p.x - plot_rect_pts.min.x) / scale) as f64, ((bottom_y - p.y) / scale) as f64]
-            });
             let hovered = |bbox: [f32; 4]| hover_px.is_some_and(|p| contains(bbox, p));
             for blk in layout.blocks.iter().filter(|b| b.movable) {
                 if is_plot(blk) {
@@ -3119,6 +3127,68 @@ pub fn draw_canvas_overlays(
         painter.circle_filled(pt, 3.0, col);
     }
     if let Some(drag) = &manip.layout_drag {
+        // The blocks that a drop moves, with their boxes now and after the drop.
+        let moving: Vec<(u64, [f32; 4], [f32; 4])> = drag
+            .boxes
+            .iter()
+            .filter(|_| drag.change.is_some())
+            .filter_map(|(id, after)| {
+                let now = graph.layout.as_ref()?.blocks.iter().find(|b| b.block_id == *id)?.bbox_px;
+                (0..4).any(|i| (now[i] - after[i]).abs() > 2.0).then_some((*id, now, *after))
+            })
+            .collect();
+        // A veil in the color of the figure mutes each block that moves, where it is now.
+        if let Some(root) = root {
+            let [r, g, b, _] = root.state.background.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+            for (_, now, _) in &moving {
+                painter.rect_filled(to_egui_rect(*now), 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, 185));
+            }
+        }
+        if let Some(zones) = &drag.zones {
+            // The zones of the block nearest the pointer, and the figure edge.
+            let pointer_zone = hover_px.and_then(|p| zones.at(p)).copied();
+            let pointer_owner = pointer_zone.and_then(|z| z.owner);
+            let shown = |zone: &DropZone| match zone.place.map(|i| &zones.places[i]) {
+                None | Some(BlockPlace::Edge { .. }) => true,
+                Some(_) => zone.owner.is_some() && zone.owner == pointer_owner,
+            };
+            // White where a drop changes nothing, and a light fill in the color of its place elsewhere.
+            // The zone under the pointer has no fill: the preview shows its place.
+            let color = |zone: &DropZone| match zone.place {
+                _ if !shown(zone) => egui::Color32::TRANSPARENT,
+                Some(i) if drag.unchanged.get(i) != Some(&true) => {
+                    let [r, g, b] = place_rgb(&zones.places[i]);
+                    let alpha = if Some(*zone) == pointer_zone { 0 } else { 40 };
+                    egui::Color32::from_rgba_unmultiplied(r, g, b, alpha)
+                }
+                _ => egui::Color32::from_rgba_unmultiplied(255, 255, 255, 190),
+            };
+            // An image with one pixel for each square of the map, smoothed when it is scaled up.
+            // It changes when Julia's answer arrives, and with the zone under the pointer.
+            let key = (zones.id, drag.unchanged.len(), pointer_zone);
+            let cache_id = egui::Id::unique("wgpu_makie_drop_zones");
+            let cached: Option<((u64, usize, Option<DropZone>), egui::TextureHandle)> = ctx.data(|d| d.get_temp(cache_id));
+            let texture = match cached {
+                Some((k, texture)) if k == key => texture,
+                _ => {
+                    let pixels = (0..zones.rows)
+                        .rev()
+                        .flat_map(|row| zones.cells[row * zones.cols..(row + 1) * zones.cols].iter().map(color))
+                        .collect();
+                    let image = egui::ColorImage::new([zones.cols, zones.rows], pixels);
+                    let texture = ctx.load_texture("wgpu_makie_drop_zones", image, egui::TextureOptions::LINEAR);
+                    ctx.data_mut(|d| d.insert_temp(cache_id, (key, texture.clone())));
+                    texture
+                }
+            };
+            let (w, h) = (zones.cols as f32 * zones.step_px, zones.rows as f32 * zones.step_px);
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            painter.image(texture.id(), to_egui_rect([0.0, 0.0, w, h]), uv, egui::Color32::WHITE);
+            let border = egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(60, 60, 60, 150));
+            for b in zones.borders.iter().filter(|b| shown(&b.zones[0]) || shown(&b.zones[1])) {
+                painter.line_segment(b.ends.map(to_egui_pt), border);
+            }
+        }
         let blue = |alpha| egui::Color32::from_rgba_unmultiplied(70, 140, 225, alpha);
         let outline = |rect: egui::Rect, fill, stroke: egui::Stroke| {
             painter.rect_filled(rect, 2.0, fill);
@@ -3128,13 +3198,9 @@ pub fn draw_canvas_overlays(
             Some(LayoutChange::MoveBlock { block_id, place }) => Some((*block_id, place)),
             _ => None,
         };
-        // Where the other blocks land.
-        for (id, bbox) in drag.boxes.iter().filter(|_| drag.change.is_some()) {
-            let shown = graph.layout.as_ref().and_then(|l| l.blocks.iter().find(|b| b.block_id == *id));
-            let changes = shown.is_some_and(|b| (0..4).any(|i| (b.bbox_px[i] - bbox[i]).abs() > 2.0));
-            if changes && moved.is_none_or(|(block_id, _)| block_id != *id) {
-                outline(to_egui_rect(*bbox), blue(22), egui::Stroke::new(1.5, blue(145)));
-            }
+        // Where the other blocks that move land.
+        for (_, _, after) in moving.iter().filter(|(id, ..)| moved.is_none_or(|(block_id, _)| block_id != *id)) {
+            outline(to_egui_rect(*after), blue(36), egui::Stroke::new(2.0, blue(220)));
         }
         if let Some((is_vertical, pos, span_min, span_max)) = drag.split_px {
             let ends = [span_min, span_max].map(|along| to_egui_pt(if is_vertical { [pos, along] } else { [along, pos] }));
@@ -3148,19 +3214,20 @@ pub fn draw_canvas_overlays(
         if let Some((block_id, place)) = moved {
             if let Some((_, bbox)) = drag.boxes.iter().find(|(id, _)| *id == block_id) {
                 let target = to_egui_rect(*bbox);
-                let (label, [r, g, b]) = match place {
-                    BlockPlace::Inside { .. } => ("Inside", [55, 165, 95]),
-                    BlockPlace::Swap { .. } => ("Swap", [70, 140, 225]),
-                    BlockPlace::Beside { side: Side::Left, .. } => ("Left", [255, 140, 40]),
-                    BlockPlace::Beside { side: Side::Right, .. } => ("Right", [255, 140, 40]),
-                    BlockPlace::Beside { side: Side::Top, .. } => ("Above", [255, 140, 40]),
-                    BlockPlace::Beside { side: Side::Bottom, .. } => ("Below", [255, 140, 40]),
-                    BlockPlace::BesideAll { .. } => ("All plots", [255, 140, 40]),
-                    BlockPlace::Edge { .. } => ("Figure edge", [255, 140, 40]),
+                let label = match place {
+                    BlockPlace::Inside { .. } => "Inside",
+                    BlockPlace::Swap { .. } => "Swap",
+                    BlockPlace::Beside { side: Side::Left, .. } => "Left",
+                    BlockPlace::Beside { side: Side::Right, .. } => "Right",
+                    BlockPlace::Beside { side: Side::Top, .. } => "Above",
+                    BlockPlace::Beside { side: Side::Bottom, .. } => "Below",
+                    BlockPlace::BesideAll { .. } => "All plots",
+                    BlockPlace::Edge { .. } => "Figure edge",
                 };
+                let [r, g, b] = place_rgb(place);
                 let color = egui::Color32::from_rgb(r, g, b);
-                let fill = egui::Color32::from_rgba_unmultiplied(r, g, b, 32);
-                outline(target, fill, egui::Stroke::new(2.0, color));
+                let fill = egui::Color32::from_rgba_unmultiplied(r, g, b, 60);
+                outline(target, fill, egui::Stroke::new(2.5, color));
                 let galley = painter.layout_no_wrap(
                     label.to_string(),
                     egui::FontId::proportional(11.0),

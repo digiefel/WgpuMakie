@@ -1060,10 +1060,10 @@ pub enum EditorCommand {
     RemoveInset {
         id: u32,
     },
-    /// Ask for the boxes of the blocks after a change, which arrive as `LayoutPreview`.
+    /// Ask for the boxes of the blocks after each of `changes`, which arrive as `LayoutPreview`.
     PreviewLayout {
         seq: u64,
-        change: LayoutChange,
+        changes: Vec<LayoutChange>,
     },
     /// Change the layout, and keep the layout before the change under `undo_id`.
     ChangeLayout {
@@ -1164,10 +1164,10 @@ pub enum ServerMessage {
     SetScroll {
         scroll: Scroll,
     },
-    /// The answer to `PreviewLayout`: the box of each block after the change.
+    /// The answer to `PreviewLayout`: for each change, the box of each block after it.
     LayoutPreview {
         seq: u64,
-        boxes: Vec<(u64, [f32; 4])>,
+        layouts: Vec<Vec<(u64, [f32; 4])>>,
     },
     /// The layer of the Grafico plot that drew the plot of the last `SelectionChanged`.
     LayerClicked {

@@ -354,7 +354,7 @@ function _handle_readonly_editor_cmd!(screen::Screen, kind::String, cmd::Dict{St
             send_msg!(screen.viewer, Dict{String, Any}(
                 "op" => "layout_preview",
                 "seq" => cmd["seq"],
-                "boxes" => _preview_boxes(screen, cmd["change"]),
+                "layouts" => [_preview_boxes(screen, change) for change in cmd["changes"]],
             ))
         end
         return true
