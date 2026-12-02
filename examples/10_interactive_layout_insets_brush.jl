@@ -1,6 +1,6 @@
 # Two plots with a zoom inset, a legend and a colorbar, and a callback for the selected points.
-# Open the editor to drag any of them, or the divider between the plots. Drag a plot by the handle above
-# its top left corner, or by any point with the Edit tool. With the Brush tool, drag a rectangle over
+# Open the editor to drag any of them, or the divider between the plots. Drag a plot by the tab on its top
+# edge, or by any point with the Edit tool. With the Brush tool, drag a rectangle over
 # points to select them.
 
 using WgpuMakie

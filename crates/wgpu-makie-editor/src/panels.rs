@@ -17,10 +17,10 @@ use wgpu_makie_proto::{
 };
 use wgpu_makie_scene::inspector::format_tooltip;
 use wgpu_makie_scene::manipulate::{
-    data_to_pixel, grip_px, replace_text_mark_literal,
+    data_to_pixel, grip_bbox_px, replace_text_mark_literal,
     DirectManipController, NewMark, ToolMode,
 };
-use wgpu_makie_scene::place::is_plot;
+use wgpu_makie_scene::place::{contains, is_plot};
 use wgpu_makie_scene::scene::SceneGraph;
 
 const PLOTTYPES: &[&str] = &[
@@ -2993,7 +2993,7 @@ pub fn draw_canvas_overlays(
     let painter = ctx
         .layer_painter(egui::LayerId::new(
             egui::Order::Middle,
-            egui::Id::new("wgpu_makie_manip_overlays"),
+            egui::Id::unique("wgpu_makie_manip_overlays"),
         ))
         .with_clip_rect(plot_rect_pts);
     let scale = graph.px_per_unit.max(0.5) / ctx.pixels_per_point().max(0.5);
@@ -3044,11 +3044,39 @@ pub fn draw_canvas_overlays(
                 let mid = egui::pos2(0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y));
                 painter.circle_filled(mid, 4.0, egui::Color32::from_rgb(70, 130, 220));
             }
+            // The pointer in figure pixels, to find the plot and the tab under it.
+            let hover_px = ctx.pointer_hover_pos().map(|p| {
+                [((p.x - plot_rect_pts.min.x) / scale) as f64, ((bottom_y - p.y) / scale) as f64]
+            });
+            let hovered = |bbox: [f32; 4]| hover_px.is_some_and(|p| contains(bbox, p));
             for blk in layout.blocks.iter().filter(|b| b.movable) {
                 if is_plot(blk) {
-                    let grip = egui::Rect::from_center_size(to_egui_pt(grip_px(layout, blk)), egui::Vec2::splat(16.0));
-                    painter.rect_filled(grip, 3.0, egui::Color32::from_rgba_unmultiplied(70, 130, 220, 40));
-                    draw_icon(&painter, grip, IconKind::Grip, egui::Color32::from_rgb(70, 130, 220));
+                    // A tab on the top edge moves the plot. While the pointer is over the plot, its
+                    // box is outlined, so that the tab sits on an edge even when the spines are hidden.
+                    let tab_px = grip_bbox_px(layout, blk);
+                    let on_tab = hovered(tab_px);
+                    if manip.layout_drag.is_none() && (on_tab || hovered(blk.bbox_px)) {
+                        painter.rect_stroke(
+                            to_egui_rect(blk.bbox_px),
+                            2.0,
+                            egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(120, 170, 230, 180)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    let tab = to_egui_rect(tab_px);
+                    let (fill, stroke, dots) = if on_tab {
+                        ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                        (egui::Color32::from_rgb(196, 202, 210), egui::Stroke::new(1.0, egui::Color32::from_rgb(70, 130, 220)), egui::Color32::from_rgb(50, 50, 50))
+                    } else {
+                        (egui::Color32::from_rgb(227, 229, 232), egui::Stroke::new(0.6, egui::Color32::from_rgb(154, 160, 168)), egui::Color32::from_rgb(85, 85, 85))
+                    };
+                    painter.rect(tab, 4.0, fill, stroke, egui::StrokeKind::Inside);
+                    // Three columns of two dots, the usual handle for dragging.
+                    for column in [-6.0, 0.0, 6.0] {
+                        for row in [-1.5, 1.5] {
+                            painter.circle_filled(tab.center() + egui::vec2(column, row), 1.0, dots);
+                        }
+                    }
                     continue;
                 }
                 let rect = to_egui_rect(blk.bbox_px);

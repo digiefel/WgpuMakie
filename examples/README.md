@@ -27,7 +27,7 @@ cd lib/WgpuMakie/crates && cargo build --release --bin wgpu-makie-viewer
 
 While the editor is open, drag any of these to change the layout of the figure:
 
-- **A plot**: drag it by the handle above its top left corner. With the `Edit` tool, you can also drag it by any point inside it. Drop it near a side of another plot to put it on that side, or in the middle to swap the two plots.
+- **A plot**: drag it by the tab on its top edge. While the pointer is over a plot, the editor outlines its box, so the tab shows where the plot is even when its spines are hidden. With the `Edit` tool, you can also drag it by any point inside it. Drop it near a side of another plot to put it on that side, or in the middle to swap the two plots.
 - **A legend, colorbar or label**: drop it beside a plot, or beside another legend, colorbar or label. To place it along several plots, drop it just outside them, near the gap between two plots. You can also drop a legend inside any plot.
 - **An inset**: drag it to move it, or drag one of its corners to resize it. You can drop it in any plot.
 - **The divider between two rows or columns of plots**: drag it to resize them.

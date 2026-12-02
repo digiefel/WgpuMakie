@@ -10,7 +10,8 @@ use wgpu_makie_proto::{
 
 const HANDLE_HIT_PX: f64 = 10.0;
 const SPLIT_HIT_PX: f64 = 7.0;
-const GRIP_HIT_PX: f64 = 9.0;
+/// Width and height of the tab that moves a plot.
+const GRIP_SIZE_PX: [f32; 2] = [30.0, 10.0];
 const MIN_DRAG_PX: f64 = 4.0;
 const LABEL_SNAP_PX: f64 = 24.0;
 
@@ -939,14 +940,18 @@ fn is_drag(start_px: [f64; 2], pos_px: [f64; 2]) -> bool {
     (pos_px[0] - start_px[0]).hypot(pos_px[1] - start_px[1]) >= MIN_DRAG_PX
 }
 
-/// The center of the handle that moves a plot, above its top left corner.
-pub fn grip_px(layout: &LayoutMeta, block: &LayoutBlockMeta) -> [f32; 2] {
-    let [x, y, _, h] = block.bbox_px;
-    [x + 8.0, (y + h + 9.0).min(layout.figure_size[1] - 9.0)]
+/// The box of the tab that moves a plot: centered on the top edge of the plot, and inside the
+/// figure. The box of a plot is its area inside the spines, so the tab keeps its place when the
+/// spines are hidden.
+pub fn grip_bbox_px(layout: &LayoutMeta, block: &LayoutBlockMeta) -> [f32; 4] {
+    let [x, y, w, h] = block.bbox_px;
+    let [tab_w, tab_h] = GRIP_SIZE_PX;
+    let bottom = (y + h - tab_h / 2.0).min(layout.figure_size[1] - tab_h);
+    [x + (w - tab_w) / 2.0, bottom, tab_w, tab_h]
 }
 
 /// What a press at `pos_px` drags: an inset by a corner or whole, another block, a divider, or
-/// a plot. A plot moves by its handle, and with the Edit tool by any point, because a drag in a plot
+/// a plot. A plot moves by its tab, and with the Edit tool by any point, because a drag in a plot
 /// otherwise zooms.
 fn hit_layout(layout: &LayoutMeta, tool: ToolMode, pos_px: [f64; 2]) -> Option<DragTarget> {
     let start_px = pos_px;
@@ -973,7 +978,7 @@ fn hit_layout(layout: &LayoutMeta, tool: ToolMode, pos_px: [f64; 2]) -> Option<D
     }
     let grabbed = |b: &&LayoutBlockMeta| contains(b.bbox_px, pos_px);
     let others = || movable().filter(|b| !is_plot(b) && b.kind != LayoutBlockKind::Inset);
-    let grip = || movable().find(|b| is_plot(b) && near(grip_px(layout, b), GRIP_HIT_PX));
+    let grip = || movable().find(|b| is_plot(b) && contains(grip_bbox_px(layout, b), pos_px));
     if let Some(block) = insets().find(grabbed).or_else(|| others().find(grabbed)).or_else(grip) {
         return Some(DragTarget::BlockMove { block: block.clone(), start_px });
     }
@@ -1495,10 +1500,10 @@ mod tests {
             })
         ));
 
-        // A drag inside a plot moves it only with the Edit tool; its handle moves it with both.
+        // A drag inside a plot moves it only with the Edit tool; its tab moves it with both.
         ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Navigate, [100.0, 100.0], 0);
         assert!(ctrl.active_drag.is_none());
-        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Navigate, [58.0, 359.0], 0);
+        ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Navigate, [250.0, 350.0], 0);
         assert!(matches!(ctrl.active_drag, Some(DragTarget::BlockMove { .. })));
         ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Edit, [100.0, 100.0], 0);
         assert!(matches!(ctrl.active_drag, Some(DragTarget::BlockMove { .. })));
