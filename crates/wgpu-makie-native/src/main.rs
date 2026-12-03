@@ -122,8 +122,8 @@ fn run_headless(socket_path: &str) {
                 .expect("send ColorBufferReply");
             }
             Ok(Some(ServerMessage::AddSvgFrame { time })) => svg_recording.add(&graph, time),
-            Ok(Some(ServerMessage::RequestSvg { request_id, duration })) => {
-                let svg = svg_recording.finish(&graph, duration);
+            Ok(Some(ServerMessage::RequestSvg { request_id, duration, interpolate })) => {
+                let svg = svg_recording.finish(&graph, duration, interpolate);
                 write_frame(&mut stream, &ClientMessage::SvgReply { request_id, svg })
                     .expect("send SvgReply");
             }
@@ -816,8 +816,8 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
             AppEvent::Server(ServerMessage::AddSvgFrame { time }) => {
                 self.svg_recording.add(&self.graph, time);
             }
-            AppEvent::Server(ServerMessage::RequestSvg { request_id, duration }) => {
-                let svg = self.svg_recording.finish(&self.graph, duration);
+            AppEvent::Server(ServerMessage::RequestSvg { request_id, duration, interpolate }) => {
+                let svg = self.svg_recording.finish(&self.graph, duration, interpolate);
                 self.send(ClientMessage::SvgReply { request_id, svg });
             }
             AppEvent::Server(ServerMessage::RequestPick {

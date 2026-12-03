@@ -23,6 +23,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     scroll = :zoom,
     duration = 0.0,
     framerate = 30.0,
+    interpolate = true,
 )
 
 """

@@ -1,7 +1,7 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -17,7 +17,7 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   Holding x or y limits a zoom or a pan to that direction.
 - `duration::Float64 = 0`: The seconds of animation in a saved SVG. With 0, the SVG is still.
   Otherwise `save` sets the time of the figure, `events(fig).tick`, at each frame, and the SVG
-  shows the frames in turn, again and again:
+  plays the frames in turn, again and again:
 
   ```julia
   fig, ax, p = lines(x, sin.(x))
@@ -27,6 +27,10 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   save("wave.svg", fig; duration = 2, framerate = 30)
   ```
 - `framerate::Float64 = 30`: The frames for each second of animation in a saved SVG.
+- `interpolate::Bool = true`: Blend each frame of a saved SVG into the next. Positions, sizes and
+  colors then change smoothly between frames, so fewer frames are enough. With `false`, the SVG
+  shows each frame unchanged until the next one, as for a counter. Text and changes in the shape of
+  a path always switch from frame to frame.
 """
 mutable struct ScreenConfig
     title::String
@@ -36,6 +40,7 @@ mutable struct ScreenConfig
     scroll::Symbol
     duration::Float64
     framerate::Float64
+    interpolate::Bool
 
     function ScreenConfig(
         title::AbstractString,
@@ -45,6 +50,7 @@ mutable struct ScreenConfig
         scroll::Symbol,
         duration::Real = 0,
         framerate::Real = 30,
+        interpolate::Bool = true,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         framerate > 0 || throw(ArgumentError("framerate must be positive, not $framerate"))
@@ -56,6 +62,7 @@ mutable struct ScreenConfig
             scroll,
             Float64(duration),
             Float64(framerate),
+            interpolate,
         )
     end
 end
@@ -610,16 +617,24 @@ function Makie.backend_show(screen::Screen, io::IO, ::MIME"image/svg+xml", scene
     if isnothing(screen.viewer) || !screen.viewer.open[]
         display(screen, scene; figure = screen.figure)
     end
-    (; duration, framerate) = screen.config
-    frames = duration > 0 ? round(Int, duration * framerate) : 0
-    for i in 0:frames-1
-        t = i / framerate
-        Makie.events(scene).tick[] = Makie.Tick(Makie.OneTimeRenderTick, i, t, i == 0 ? 0.0 : 1 / framerate)
-        flush_updates!(screen; include_axes = true, reconcile_tree = false)
-        send_msg!(screen.viewer, Dict{String, Any}("op" => "add_svg_frame", "time" => t))
+    (; duration, framerate, interpolate) = screen.config
+    # With blending, one more frame at `duration` gives the frame before it a value to blend into.
+    frames = duration > 0 ? round(Int, duration * framerate) + (interpolate ? 1 : 0) : 0
+    if frames > 0
+        # Step the ticks as `record` does. While saving, the controller blocks every other tick.
+        controller = Makie.TickController(scene, 1 / framerate)
+        try
+            for i in 0:frames-1
+                i > 0 && Makie.next_tick!(controller)
+                flush_updates!(screen; include_axes = true, reconcile_tree = false)
+                send_msg!(screen.viewer, Dict{String, Any}("op" => "add_svg_frame", "time" => i / framerate))
+            end
+        finally
+            Makie.stop!(controller)
+        end
     end
     flush_updates!(screen; include_axes = true, reconcile_tree = false)
-    print(io, request_svg(screen.viewer, duration))
+    print(io, request_svg(screen.viewer, duration, interpolate))
     return
 end
 

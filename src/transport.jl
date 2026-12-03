@@ -194,7 +194,7 @@ close_viewer!(viewer::ClientViewer) = (viewer.open[] = false; nothing)
 request_colorbuffer(::ClientViewer, width::Integer, height::Integer, px_per_unit::Real) =
     error("A figure shown in a client gives no image yet")
 request_pick(::ClientViewer, x::Integer, y::Integer, range::Integer, sorted::Bool) = Tuple{UInt64, UInt32}[]
-request_svg(::ClientViewer, duration::Real) = error("A figure shown in a client gives no SVG yet")
+request_svg(::ClientViewer, duration::Real, interpolate::Bool) = error("A figure shown in a client gives no SVG yet")
 
 """
     request(vp::ViewerProcess, msg; timeout = 30.0)
@@ -230,8 +230,8 @@ request_colorbuffer(vp::ViewerProcess, width::Integer, height::Integer, px_per_u
         "px_per_unit" => Float32(px_per_unit),
     ))
 
-request_svg(vp::ViewerProcess, duration::Real) =
-    request(vp, Dict{String, Any}("op" => "request_svg", "duration" => Float64(duration)))["svg"]
+request_svg(vp::ViewerProcess, duration::Real, interpolate::Bool) = request(vp, Dict{String, Any}(
+    "op" => "request_svg", "duration" => Float64(duration), "interpolate" => interpolate))["svg"]
 
 function request_pick(vp::ViewerProcess, x::Integer, y::Integer, range::Integer, sorted::Bool)
     vp.open[] || return Tuple{UInt64, UInt32}[]

@@ -31,8 +31,9 @@ impl Recording {
     }
 
     /// Write the saved frames as an animation of `duration` seconds that repeats, and forget them.
-    /// Without saved frames, write the figure as it is now, still.
-    pub fn finish(&mut self, graph: &SceneGraph, duration: f64) -> String {
+    /// With `interpolate`, each frame blends into the next where SVG can blend it. Without saved
+    /// frames, write the figure as it is now, still.
+    pub fn finish(&mut self, graph: &SceneGraph, duration: f64, interpolate: bool) -> String {
         if self.frames.is_empty() {
             self.add(graph, 0.0);
         }
@@ -45,7 +46,7 @@ impl Recording {
             w = num(first.width),
             h = num(first.height),
         );
-        let timing = Timing { times: frames.iter().map(|(t, _)| *t).collect(), duration };
+        let timing = Timing { times: frames.iter().map(|(t, _)| *t).collect(), duration, interpolate };
         let roots: Vec<Option<&[Node]>> = frames.iter().map(|(_, f)| Some(f.nodes.as_slice())).collect();
         write_nodes(&mut out, &roots, &timing);
         out.push_str("</svg>\n");
@@ -113,10 +114,11 @@ impl Frame {
     }
 }
 
-/// When each frame starts, in seconds, and the length of the animation.
+/// When each frame starts, in seconds, the length of the animation, and whether frames blend.
 struct Timing {
     times: Vec<f64>,
     duration: f64,
+    interpolate: bool,
 }
 
 impl Timing {
@@ -125,20 +127,39 @@ impl Timing {
         if self.duration <= 0.0 || values.iter().all(|v| *v == values[0]) {
             return;
         }
-        // Each value from the frame where it starts, as a fraction of the duration.
-        let (mut changes, mut starts) = (Vec::new(), Vec::new());
+        // Blend from frame to frame, unless SMIL cannot: `display` and `transform` only switch,
+        // and two paths blend only when they have the same commands.
+        let commands = |v: &str| v.chars().filter(char::is_ascii_alphabetic).collect::<String>();
+        let linear = self.interpolate && match name {
+            "display" | "transform" => false,
+            "d" => values.iter().all(|v| commands(v) == commands(values[0])),
+            _ => true,
+        };
+        // Each value at the frame where it starts, as a fraction of the duration. A value that
+        // stays the same for several frames is kept at its first frame, and for blending also at
+        // its last, so that it holds still until then.
+        let last = values.len() - 1;
+        let (mut kept, mut times) = (Vec::new(), Vec::new());
         for (i, v) in values.iter().enumerate() {
-            if changes.last() != Some(v) {
-                changes.push(*v);
-                starts.push(if i == 0 { "0".to_string() } else { format!("{:.4}", self.times[i] / self.duration) });
+            let starts = i == 0 || values[i - 1] != *v;
+            let ends = linear && (i == last || values[i + 1] != *v);
+            if starts || ends {
+                kept.push(*v);
+                times.push(match i {
+                    0 => "0".to_string(),
+                    // Blending needs the last value at the end of the animation.
+                    _ if linear && i == last => "1".to_string(),
+                    _ => format!("{:.4}", self.times[i] / self.duration),
+                });
             }
         }
         let _ = write!(
             out,
-            r#"<animate attributeName="{name}" values="{}" keyTimes="{}" dur="{}s" calcMode="discrete" repeatCount="indefinite"/>"#,
-            changes.join(";"),
-            starts.join(";"),
+            r#"<animate attributeName="{name}" values="{}" keyTimes="{}" dur="{}s" calcMode="{}" repeatCount="indefinite"/>"#,
+            kept.join(";"),
+            times.join(";"),
             self.duration,
+            if linear { "linear" } else { "discrete" },
         );
     }
 }

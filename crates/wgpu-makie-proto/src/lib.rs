@@ -1146,10 +1146,11 @@ pub enum ServerMessage {
         time: f64,
     },
     /// Ask for the saved frames as an SVG animation of `duration` seconds, or for the figure as it
-    /// is now when no frame is saved.
+    /// is now when no frame is saved. With `interpolate`, each frame blends into the next.
     RequestSvg {
         request_id: u64,
         duration: f64,
+        interpolate: bool,
     },
     RequestPick {
         request_id: u64,
