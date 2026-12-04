@@ -35,3 +35,10 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = "0.3"
+
+# The WebAssembly viewer, built by web/build.sh: link-time optimization removes the code that
+# nothing calls, which makes the download smaller. Native builds keep the faster release profile.
+[profile.web]
+inherits = "release"
+lto = true
+codegen-units = 1

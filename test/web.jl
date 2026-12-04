@@ -10,7 +10,7 @@
 using Test, WgpuMakie, Makie, Base64
 
 # The limits that the viewer should meet. TODO: the size and the cold start fail today.
-const MAX_WASM_BYTES = 1_200_000
+const MAX_WASM_BYTES = 500_000
 const MAX_WARM_MS = 300
 const MAX_COLD_MS = 500
 const STARTS = 3  # page loads of each kind; the test checks their median
