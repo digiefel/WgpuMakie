@@ -22,18 +22,14 @@ const BUILT = joinpath(pkgdir(WgpuMakie), "crates", "target", "web-module")
 const WASM = joinpath(BUILT, "wgpu_makie_web_bg.wasm")
 const WEB = joinpath(pkgdir(WgpuMakie), "web")
 
-# The newest Chrome for Testing that Playwright installed, in its folder on macOS or Linux, or in
-# the folder that PLAYWRIGHT_BROWSERS_PATH names.
+# The newest Chrome for Testing that Playwright installed, in its folder on macOS.
 function chrome_for_testing()
-    dir = get(ENV, "PLAYWRIGHT_BROWSERS_PATH",
-        Sys.isapple() ? joinpath(homedir(), "Library", "Caches", "ms-playwright") :
-        joinpath(homedir(), ".cache", "ms-playwright"))
+    dir = joinpath(homedir(), "Library", "Caches", "ms-playwright")
     builds = filter(b -> occursin(r"^chromium-\d+$", b), isdir(dir) ? readdir(dir) : String[])
     isempty(builds) && error("Chrome for Testing is missing. Install it with `npx playwright install chromium`.")
     newest = joinpath(dir, argmax(b -> parse(Int, split(b, '-')[2]), builds))
-    Sys.isapple() && return joinpath(newest, "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents",
-        "MacOS", "Google Chrome for Testing")
-    return joinpath(newest, only(filter(startswith("chrome-linux"), readdir(newest))), "chrome")
+    return joinpath(newest, "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS",
+        "Google Chrome for Testing")
 end
 
 # One HTML page that shows `fig` with the WebAssembly viewer, with no other file and no server.
@@ -101,12 +97,9 @@ function open_page(chrome, page; cold)
             "com.apple.metal")
         rm(cache; recursive = true, force = true)
     end
-    # Chrome refuses to start its sandbox as root, which is the user in a container.
-    sandbox = Sys.islinux() && ccall(:getuid, Cuint, ()) == 0 ? `--no-sandbox` : ``
     mktempdir() do dir
         log = joinpath(dir, "chrome.log")
         cmd = `$chrome --headless=new --user-data-dir=$(joinpath(dir, "profile")) --enable-unsafe-webgpu
-            --enable-unsafe-swiftshader $sandbox
             --no-first-run --enable-logging=stderr --v=0 file://$page`
         process = run(pipeline(cmd; stdout = devnull, stderr = log); wait = false)
         line = nothing
