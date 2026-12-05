@@ -1,3 +1,9 @@
+# `Pkg.test(test_args = ["web.jl"])` runs only the test files that it names.
+if !isempty(ARGS)
+    foreach(file -> include(joinpath(@__DIR__, file)), ARGS)
+    exit()
+end
+
 using Test
 using WgpuMakie
 using Colors
