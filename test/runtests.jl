@@ -1034,6 +1034,3 @@ end
         close(scr_m)
     end
 end
-
-# The WebAssembly viewer in a web page: its size and how fast a page shows a figure.
-include("web.jl")
