@@ -5,9 +5,9 @@
 # and it needs Chrome for Testing as Playwright installs it: `npx playwright install chromium`.
 # Only on macOS does the test know the cache of compiled GPU programs (Metal's), so only there can it
 # empty that cache and measure a cold start. On a machine without a GPU, Chrome runs WebGPU in
-# software, so only the size of the viewer means something there. Run it from lib/WgpuMakie:
+# software, so only the size of the viewer means something there. Run it alone from lib/WgpuMakie:
 #
-#     julia --project=. test/web.jl
+#     julia --project=. -e 'using Pkg; Pkg.test(test_args = ["web.jl"])'
 
 using Test, WgpuMakie, Makie, Base64
 
@@ -99,10 +99,12 @@ function open_page(chrome, page; cold)
             "com.apple.metal")
         rm(cache; recursive = true, force = true)
     end
+    # Chrome refuses to start its sandbox as root, which is the user in a container.
+    sandbox = Sys.islinux() && ccall(:getuid, Cuint, ()) == 0 ? `--no-sandbox` : ``
     mktempdir() do dir
         log = joinpath(dir, "chrome.log")
         cmd = `$chrome --headless=new --user-data-dir=$(joinpath(dir, "profile")) --enable-unsafe-webgpu
-            --enable-unsafe-swiftshader
+            --enable-unsafe-swiftshader $sandbox
             --no-first-run --enable-logging=stderr --v=0 file://$page`
         process = run(pipeline(cmd; stdout = devnull, stderr = log); wait = false)
         line = nothing
