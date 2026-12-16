@@ -63,9 +63,10 @@ function _editor_module(G::Module)
 end
 function _eval_editor(G::Module, text::AbstractString)
     m = _editor_module(G)
-    ## The name of a keyword, such as `color` in `visual(; color = :red)`, stays a name.
+    ## The name of a keyword, such as `color` in `visual(; color = :red)`, stays a name. The names
+    ## of `m` come from `using` in a later world than this code, so `isdefined` runs in the latest.
     function from_main(e)
-        e isa Symbol && return !isdefined(m, e) && isdefined(Main, e) ? GlobalRef(Main, e) : e
+        e isa Symbol && return !Base.invokelatest(isdefined, m, e) && Base.invokelatest(isdefined, Main, e) ? GlobalRef(Main, e) : e
         (e isa Expr && e.head !== :quote) || return e
         e.head in (:kw, :(=)) && return Expr(e.head, e.args[1], map(from_main, e.args[2:end])...)
         return Expr(e.head, map(from_main, e.args)...)
