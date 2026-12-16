@@ -2,8 +2,8 @@
 
 use std::io::Cursor;
 use wgpu_makie_editor::{
-    draw_canvas_overlays, draw_editor_panel, draw_inspector_dock, draw_toolbar, show_timeline_bar,
-    EditorAction, EditorModel,
+    draw_canvas_overlays, draw_editor_panel, draw_inline_text_editor, draw_inspector_dock,
+    draw_toolbar, show_timeline_bar, EditorAction, EditorModel,
 };
 use wgpu_makie_proto::{
     read_frame, ClientMessage, EditorCommand, LayoutBlockKind, PointerEventKind, ProtoError,
@@ -163,6 +163,56 @@ impl EmbeddedViewer {
         if let Some(act) = self.editor.step_playback(dt_secs) {
             let _ = self.apply_editor_actions(vec![act]);
         }
+    }
+
+    /// Lay out, with egui, the toolbar at the top, the editor panel at the right when it is open,
+    /// the timeline bar of an animation at the bottom, and over the plot the handles of the marks,
+    /// the inline text editor and the rectangle of a drag that zooms. Gives the rectangle that is
+    /// left for the plot, in points from the top left corner, and the text that the user copied,
+    /// such as the code of the plot.
+    ///
+    /// The host draws the plot in that rectangle: it gives the rectangle in pixels to
+    /// `WgpuRenderer::set_plot_offset_px` and `set_plot_clip_rect_px`, and the figure in Julia
+    /// gets its size.
+    pub fn show_ui(&mut self, ui: &mut egui::Ui) -> (egui::Rect, Option<String>) {
+        let mut actions = Vec::new();
+        egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
+            actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, 0.0, 0.0));
+        });
+        if self.graph.editor_visible {
+            egui::Panel::right("wgpu_makie_editor")
+                .resizable(true)
+                .default_size(268.0)
+                .min_size(225.0)
+                .max_size(420.0)
+                .show(ui, |ui| {
+                    actions.extend(draw_editor_panel(ui, &mut self.editor, &mut self.graph));
+                });
+        }
+        actions.extend(show_timeline_bar(ui, &mut self.editor));
+        let plot = ui.available_rect_before_wrap();
+        draw_canvas_overlays(ui.ctx(), &self.graph, &self.manip, &self.editor, plot);
+        actions.extend(draw_inline_text_editor(ui.ctx(), &self.graph, &mut self.editor, plot));
+        if let Some(r) = self.camera.overlay_rect_px {
+            // The rectangle counts logical pixels from the bottom left corner of the plot.
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(plot.min.x + r[0], plot.max.y - r[1] - r[3]),
+                egui::pos2(plot.min.x + r[0] + r[2], plot.max.y - r[1]),
+            );
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("wgpu_makie_zoom_rectangle"),
+            ));
+            painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(60, 140, 230, 50));
+            painter.rect_stroke(
+                rect,
+                0.0,
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(60, 140, 230)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let copied = self.apply_editor_actions(actions);
+        (plot, copied)
     }
 
     /// Render mark handles, layout split dividers, and brush overlays over the canvas.

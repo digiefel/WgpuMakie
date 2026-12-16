@@ -34,7 +34,31 @@ mod wasm_host {
         ONCE.call_once(|| std::panic::set_hook(Box::new(|info| error(&info.to_string()))));
     }
 
-    /// The viewer of one canvas, exported via `wasm-bindgen`.
+    // The keys held, as the page gives them to each method that takes `modifiers`: the bits 1 to
+    // 16 go to the plot, as the native viewer gives them, and the bits 32 and 64 tell egui which of
+    // Cmd and Ctrl is held.
+    const SHIFT: u8 = 1;
+    const COMMAND: u8 = 2;
+    const ALT: u8 = 4;
+    const PLOT_KEYS: u8 = 31;
+    const META: u8 = 32;
+    const CTRL: u8 = 64;
+
+    fn egui_modifiers(modifiers: u8) -> egui::Modifiers {
+        egui::Modifiers {
+            alt: modifiers & ALT != 0,
+            ctrl: modifiers & CTRL != 0,
+            shift: modifiers & SHIFT != 0,
+            mac_cmd: modifiers & META != 0,
+            command: modifiers & COMMAND != 0,
+        }
+    }
+
+    /// The viewer of one canvas, exported via `wasm-bindgen`. It draws the plot, and around it, with
+    /// egui, the toolbar and the editor panel of WgpuMakie.
+    ///
+    /// The page gives it the mouse and the keyboard of the canvas, in logical pixels from the top
+    /// left corner of the canvas. egui takes what falls on its panels, and the plot the rest.
     #[wasm_bindgen]
     pub struct WebViewer {
         surface: wgpu::Surface<'static>,
@@ -42,6 +66,20 @@ mod wasm_host {
         queue: wgpu::Queue,
         config: wgpu::SurfaceConfiguration,
         viewer: EmbeddedViewer,
+        egui: egui::Context,
+        egui_renderer: egui_wgpu::Renderer,
+        // The input for the next frame of egui.
+        events: Vec<egui::Event>,
+        modifiers: u8,
+        // The size of the canvas in logical pixels, and the physical pixels in each of them.
+        logical: [f32; 2],
+        pixels_per_point: f32,
+        // The rectangle of the plot in the last frame, in logical pixels from the top left corner.
+        plot: egui::Rect,
+        // Whether a press of a button began on the plot: until its release, the plot gets the mouse.
+        plot_drag: bool,
+        copied: Option<String>,
+        cursor: egui::CursorIcon,
     }
 
     #[wasm_bindgen]
@@ -100,12 +138,25 @@ mod wasm_host {
             surface.configure(&device, &config);
 
             let viewer = EmbeddedViewer::new(&device, &queue, color_format);
+            let egui_renderer =
+                egui_wgpu::Renderer::new(&device, color_format, egui_wgpu::RendererOptions::default());
+            let logical = [width as f32, height as f32];
             Ok(Self {
                 surface,
                 device,
                 queue,
                 config,
                 viewer,
+                egui: egui::Context::default(),
+                egui_renderer,
+                events: Vec::new(),
+                modifiers: 0,
+                logical,
+                pixels_per_point: 1.0,
+                plot: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(logical[0], logical[1])),
+                plot_drag: false,
+                copied: None,
+                cursor: egui::CursorIcon::Default,
             })
         }
 
@@ -141,20 +192,78 @@ mod wasm_host {
             self.config.width = px_w;
             self.config.height = px_h;
             self.surface.configure(&self.device, &self.config);
-            self.viewer.on_resize(width, height, ppu);
+            self.logical = [width.max(1) as f32, height.max(1) as f32];
+            self.pixels_per_point = ppu;
+            self.viewer.graph.px_per_unit = ppu;
         }
 
-        /// Render the current scene frame to the canvas surface.
-        pub fn render_frame(&mut self) -> Result<(), JsValue> {
+        /// Lay out the panels with egui, then draw the plot and the panels on the canvas. Gives the
+        /// milliseconds after which egui wants another frame, such as for the blinking cursor of a
+        /// text field, or `Infinity` when nothing changes until the next input.
+        pub fn render_frame(&mut self) -> Result<f64, JsValue> {
             let frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(tex)
                 | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
                 wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                     self.surface.configure(&self.device, &self.config);
-                    return Ok(());
+                    return Ok(0.0);
                 }
-                _ => return Ok(()),
+                _ => return Ok(f64::INFINITY),
             };
+
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(self.logical[0], self.logical[1]),
+                )),
+                time: Some(js_sys::Date::now() / 1000.0),
+                max_texture_side: Some(self.device.limits().max_texture_dimension_2d as usize),
+                events: std::mem::take(&mut self.events),
+                ..Default::default()
+            };
+            if let Some(root) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
+                root.native_pixels_per_point = Some(self.pixels_per_point);
+            }
+            let mut plot = self.plot;
+            let mut copied = None;
+            let viewer = &mut self.viewer;
+            let output = self.egui.run_ui(input, |ui| (plot, copied) = viewer.show_ui(ui));
+            self.plot = plot;
+            if copied.is_some() {
+                self.copied = copied;
+            }
+            for command in &output.platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    self.copied = Some(text.clone());
+                }
+            }
+            self.cursor = output.platform_output.cursor_icon;
+
+            // The plot in physical pixels: its offset from the bottom left corner, and its clip
+            // rectangle from the top left corner.
+            let ppp = self.pixels_per_point;
+            let left = (plot.min.x * ppp).round().max(0.0);
+            let top = (plot.min.y * ppp).round().max(0.0);
+            let bottom = ((self.logical[1] - plot.max.y) * ppp).round().max(0.0);
+            self.viewer.renderer.set_plot_offset_px([left, bottom]);
+            self.viewer.renderer.set_plot_clip_rect_px(Some([
+                left,
+                top,
+                (plot.width() * ppp).round().max(0.0),
+                (plot.height() * ppp).round().max(0.0),
+            ]));
+
+            let screen = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [self.config.width, self.config.height],
+                pixels_per_point: output.pixels_per_point,
+            };
+            let triangles = self.egui.tessellate(output.shapes, output.pixels_per_point);
+            for (id, deltas) in &output.textures_delta.set {
+                for delta in deltas {
+                    self.egui_renderer.update_texture(&self.device, &self.queue, *id, delta);
+                }
+            }
+
             let view = frame
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
@@ -167,31 +276,192 @@ mod wasm_host {
                 self.config.width,
                 self.config.height,
             );
-            self.queue.submit(Some(encoder.finish()));
+            let mut buffers = self.egui_renderer.update_buffers(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &triangles,
+                &screen,
+            );
+            {
+                let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    ..Default::default()
+                });
+                self.egui_renderer
+                    .render(&mut pass.forget_lifetime(), &triangles, &screen);
+            }
+            for id in &output.textures_delta.free {
+                self.egui_renderer.free_texture(id);
+            }
+            buffers.push(encoder.finish());
+            self.queue.submit(buffers);
             self.queue.present(frame);
-            Ok(())
+
+            let delay = output
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map(|v| v.repaint_delay.as_secs_f64() * 1000.0)
+                .unwrap_or(f64::INFINITY);
+            Ok(if delay.is_finite() { delay } else { f64::INFINITY })
         }
 
-        pub fn on_pointer_move(&mut self, x: f64, y: f64) {
-            self.viewer.on_pointer_move(x, y);
+        /// The size of the plot in the last frame, in logical pixels: the canvas without the
+        /// toolbar and the editor panel. The figure in Julia takes this size.
+        pub fn plot_size(&self) -> Vec<f32> {
+            vec![self.plot.width().round().max(1.0), self.plot.height().round().max(1.0)]
         }
 
-        pub fn on_pointer_down(&mut self, button: u8, modifiers: u8) {
-            self.viewer.on_pointer_down(button, modifiers);
+        // Whether the mouse at `x`, `y` goes to the plot: it is in the plot and on no panel or
+        // window of egui, or a press of a button began on the plot.
+        fn on_plot(&self, x: f32, y: f32) -> bool {
+            self.plot_drag
+                || (self.plot.contains(egui::pos2(x, y))
+                    && self.egui.layer_id_at(egui::pos2(x, y)).is_none_or(|layer| {
+                        layer.order == egui::Order::Background
+                    }))
         }
 
-        pub fn on_pointer_up(&mut self, button: u8) {
-            self.viewer.on_pointer_up(button);
+        fn to_plot(&mut self, x: f32, y: f32) {
+            self.viewer.on_pointer_move(
+                (x - self.plot.min.x) as f64,
+                (self.plot.max.y - y) as f64,
+            );
         }
 
-        pub fn on_wheel(&mut self, dx: f64, dy: f64, modifiers: u8) {
-            self.viewer.on_scroll(dx, dy, modifiers);
+        /// The mouse moved to `x`, `y`, in logical pixels from the top left corner of the canvas.
+        pub fn on_pointer_move(&mut self, x: f32, y: f32) {
+            self.events.push(egui::Event::PointerMoved(egui::pos2(x, y)));
+            if self.on_plot(x, y) {
+                self.to_plot(x, y);
+            }
         }
 
-        /// The rectangle of a drag that zooms, which the page draws: left, bottom, width and
-        /// height, in logical pixels from the bottom left corner.
-        pub fn zoom_rectangle(&self) -> Option<Vec<f32>> {
-            self.viewer.camera.overlay_rect_px.map(|rectangle| rectangle.to_vec())
+        /// The mouse left the canvas.
+        pub fn on_pointer_leave(&mut self) {
+            self.events.push(egui::Event::PointerGone);
+        }
+
+        /// A button went down at `x`, `y`: 0 is the left button, 1 the right and 2 the middle.
+        pub fn on_pointer_down(&mut self, x: f32, y: f32, button: u8, modifiers: u8) {
+            self.modifiers = modifiers;
+            self.events.push(egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui_button(button),
+                pressed: true,
+                modifiers: egui_modifiers(modifiers),
+            });
+            if self.on_plot(x, y) {
+                self.to_plot(x, y);
+                self.plot_drag = true;
+                self.viewer.on_pointer_down(button, modifiers & PLOT_KEYS);
+            }
+        }
+
+        /// A button went up at `x`, `y`.
+        pub fn on_pointer_up(&mut self, x: f32, y: f32, button: u8) {
+            self.events.push(egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui_button(button),
+                pressed: false,
+                modifiers: egui_modifiers(self.modifiers),
+            });
+            if self.plot_drag {
+                self.to_plot(x, y);
+                self.viewer.on_pointer_up(button);
+                self.plot_drag = false;
+            }
+        }
+
+        /// A scroll at `x`, `y`: in steps for the plot, as `on_scroll` of the embedded viewer
+        /// takes them, and in logical pixels for egui.
+        pub fn on_wheel(&mut self, x: f32, y: f32, steps_x: f64, steps_y: f64, pixels_x: f32, pixels_y: f32, modifiers: u8) {
+            self.modifiers = modifiers;
+            if self.on_plot(x, y) {
+                self.to_plot(x, y);
+                self.viewer.on_scroll(steps_x, steps_y, modifiers & PLOT_KEYS);
+            } else {
+                self.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(pixels_x, pixels_y),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui_modifiers(modifiers),
+                });
+            }
+        }
+
+        /// A key went down or up, by the name that the browser gives it, such as `ArrowLeft` or
+        /// `a`. Gives whether egui takes the keyboard, so that the page leaves the key alone.
+        pub fn on_key(&mut self, name: &str, pressed: bool, repeat: bool, modifiers: u8) -> bool {
+            self.modifiers = modifiers;
+            let held = egui_modifiers(modifiers);
+            if let Some(key) = egui::Key::from_name(name) {
+                if pressed && held.command && !held.alt {
+                    match key {
+                        egui::Key::C => self.events.push(egui::Event::Copy),
+                        egui::Key::X => self.events.push(egui::Event::Cut),
+                        _ => {}
+                    }
+                }
+                self.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat,
+                    modifiers: held,
+                });
+            }
+            self.events.push(egui::Event::ModifiersChanged(held));
+            self.egui.egui_wants_keyboard_input()
+        }
+
+        /// Text that the user typed or pasted.
+        pub fn on_text(&mut self, text: String) {
+            self.events.push(egui::Event::Text(text));
+        }
+
+        /// Text that the user pasted.
+        pub fn on_paste(&mut self, text: String) {
+            self.events.push(egui::Event::Paste(text));
+        }
+
+        /// Whether a text field of egui has the keyboard.
+        pub fn wants_keyboard(&self) -> bool {
+            self.egui.egui_wants_keyboard_input()
+        }
+
+        /// The text that the user copied since the last call, such as the code of the plot, for
+        /// the page to put on the clipboard.
+        pub fn take_copied_text(&mut self) -> Option<String> {
+            self.copied.take()
+        }
+
+        /// The CSS cursor that egui asks for, such as `text` over a text field.
+        pub fn cursor(&self) -> String {
+            match self.cursor {
+                egui::CursorIcon::Text => "text",
+                egui::CursorIcon::PointingHand => "pointer",
+                egui::CursorIcon::ResizeHorizontal | egui::CursorIcon::ResizeColumn => "col-resize",
+                egui::CursorIcon::ResizeVertical | egui::CursorIcon::ResizeRow => "row-resize",
+                egui::CursorIcon::Grab => "grab",
+                egui::CursorIcon::Grabbing => "grabbing",
+                egui::CursorIcon::Crosshair => "crosshair",
+                egui::CursorIcon::Move | egui::CursorIcon::AllScroll => "move",
+                egui::CursorIcon::NotAllowed | egui::CursorIcon::NoDrop => "not-allowed",
+                _ => "default",
+            }
+            .into()
         }
 
         pub fn hover_tooltip(&self) -> Option<String> {
@@ -200,6 +470,15 @@ mod wasm_host {
 
         pub fn exported_code(&self) -> String {
             self.viewer.editor.exported_code.clone()
+        }
+    }
+
+    // The buttons of egui, from 0 for the left button, 1 for the right and 2 for the middle.
+    fn egui_button(button: u8) -> egui::PointerButton {
+        match button {
+            1 => egui::PointerButton::Secondary,
+            2 => egui::PointerButton::Middle,
+            _ => egui::PointerButton::Primary,
         }
     }
 

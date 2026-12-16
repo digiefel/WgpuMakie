@@ -1,8 +1,9 @@
-// The viewer of WgpuMakie in a web page: it draws one figure on a canvas, and turns the mouse into
-// the messages that change the figure. The page brings the messages to it and from it:
+// The viewer of WgpuMakie in a web page: it draws one figure on a canvas, with the toolbar and the
+// editor panel of WgpuMakie around it, and turns the mouse and the keyboard into the messages that
+// change the figure. The page brings the messages to it and from it:
 //
 //     display_in_client ── messages ──▶ page ── receive ──▶ viewer ──▶ canvas
-//     receive!          ◀─ messages ─── page ◀── send ───── viewer ◀── mouse
+//     receive!          ◀─ messages ─── page ◀── send ───── viewer ◀── mouse, keyboard
 //
 // `build.sh` builds the WebAssembly module that this file loads.
 // TODO: touch.
@@ -17,31 +18,28 @@ let loading
  * Draw a figure in `element`, in place of what it holds, at the size of `element`.
  *
  * `first` holds the first messages of the figure, as `display_in_client` gives them. `send` is
- * called with each message for `receive!`.
+ * called with each message for `receive!`. The toolbar and the editor panel take part of
+ * `element`; `resized` is called with the size that is left for the figure, in logical pixels,
+ * each time it changes, for the page to give it to the figure in Julia.
  *
- * `receive` applies later messages, and the viewer draws them at the next frame. The viewer
- * follows the size of `element` and the pixels of the screen, but it does not tell the host of the
- * size: give the figure in Julia the size of `element` after a change.
+ * `receive` applies later messages, and the viewer draws them at the next frame.
  *
  * @param {HTMLElement} element
  * @param {Uint8Array[]} first
  * @param {(message: Uint8Array) => void} send
+ * @param {(size: { width: number, height: number }) => void} [resized]
  * @returns {Promise<{ receive(messages: Uint8Array[]): void, close(): void }>}
  */
-export async function openViewer(element, first, send) {
+export async function openViewer(element, first, send, resized = () => {}) {
   await (loading ??= init())
   const canvas = document.createElement('canvas')
-  canvas.style.cssText = 'display: block; width: 100%; height: 100%; touch-action: none'
+  canvas.style.cssText = 'display: block; width: 100%; height: 100%; touch-action: none; outline: none'
+  // The canvas takes the focus, so that the text fields of the editor get the keyboard.
+  canvas.tabIndex = 0
   const viewer = await WebViewer.create(canvas)
-
-  // The rectangle of a drag that zooms, above the canvas.
-  const rectangle = document.createElement('div')
-  rectangle.hidden = true
-  rectangle.style.cssText =
-    'position: absolute; box-sizing: border-box; pointer-events: none; border: 1.5px solid rgb(60 140 230); background: rgb(60 140 230 / 20%)'
   const figure = document.createElement('div')
   figure.style.cssText = 'position: relative; width: 100%; height: 100%; overflow: hidden'
-  figure.append(canvas, rectangle)
+  figure.append(canvas)
 
   // Give the canvas one pixel for each pixel of the screen that it covers. Each frame starts with
   // this, so no frame has the resolution of another screen. A new size clears the canvas.
@@ -57,71 +55,139 @@ export async function openViewer(element, first, send) {
     viewer.resize(width, height, devicePixelRatio)
   }
 
-  // Draw at the next frame, and at the two after it, which show what reaches the graphics card late.
+  // Draw at the next frame, and at the two after it, which show what reaches the graphics card
+  // late. egui can ask for more frames, such as for the blinking cursor of a text field.
   let frames = 0
+  let later
+  let plot = '' // the size of the figure in the last frame
   const frame = () => {
     if (!frames) return
     fit()
-    viewer.render_frame()
+    const delay = viewer.render_frame()
+    afterFrame()
     if (--frames) requestAnimationFrame(frame)
+    else if (Number.isFinite(delay)) {
+      clearTimeout(later)
+      later = setTimeout(draw, delay)
+    }
   }
   const draw = () => {
     if (!frames) requestAnimationFrame(frame)
     frames = 3
+  }
+  // What a frame changed: the messages of the editor, the text copied, the cursor and the size of
+  // the figure.
+  const afterFrame = () => {
+    for (const message of viewer.drain_outbound_bytes()) send(message)
+    const copied = viewer.take_copied_text()
+    if (copied !== undefined) navigator.clipboard?.writeText(copied).catch(() => {})
+    canvas.style.cursor = viewer.cursor()
+    const [width, height] = viewer.plot_size()
+    if (`${width} ${height}` !== plot) {
+      plot = `${width} ${height}`
+      resized({ width, height })
+    }
   }
   const receive = messages => {
     for (const message of messages) viewer.apply_message_bytes(message)
     draw()
   }
 
-  // The viewer counts the mouse in logical pixels from the bottom left corner, and numbers the
-  // buttons left, right, middle.
+  // The viewer numbers the buttons left, right, middle.
   const button = event => [0, 2, 1][event.button] ?? 0
   // Holding x or y limits a zoom or a pan to that direction, as in Makie. The keys reach the page
-  // and not the canvas, which takes no focus.
+  // when the canvas does not have the focus.
   const directions = { x: 8, y: 16 }
   let held = 0
   const listening = new AbortController()
-  addEventListener('keydown', event => (held |= directions[event.key?.toLowerCase()] ?? 0), { signal: listening.signal })
-  addEventListener('keyup', event => (held &= ~(directions[event.key?.toLowerCase()] ?? 0)), { signal: listening.signal })
+  const signal = listening.signal
+  addEventListener('keydown', event => (held |= directions[event.key?.toLowerCase()] ?? 0), { signal })
+  addEventListener('keyup', event => (held &= ~(directions[event.key?.toLowerCase()] ?? 0)), { signal })
   // The page gets no key release while another window has the focus.
-  addEventListener('blur', () => (held = 0), { signal: listening.signal })
+  addEventListener('blur', () => (held = 0), { signal })
+  // The bits of the keys held, as `WebViewer` takes them.
   const modifiers = event =>
-    held | (event.shiftKey ? 1 : 0) | (event.ctrlKey || event.metaKey ? 2 : 0) | (event.altKey ? 4 : 0)
-  const on = (name, f) =>
-    canvas.addEventListener(name, event => {
-      const box = canvas.getBoundingClientRect()
-      viewer.on_pointer_move(event.clientX - box.left, box.bottom - event.clientY)
-      f(event)
-      for (const message of viewer.drain_outbound_bytes()) send(message)
-      const zoom = viewer.zoom_rectangle()
-      rectangle.hidden = !zoom
-      if (zoom) ['left', 'bottom', 'width', 'height'].forEach((side, i) => (rectangle.style[side] = `${zoom[i]}px`))
-      draw()
-    })
-  on('pointermove', () => {})
-  on('pointerdown', event => {
+    held |
+    (event.shiftKey ? 1 : 0) |
+    (event.ctrlKey || event.metaKey ? 2 : 0) |
+    (event.altKey ? 4 : 0) |
+    (event.metaKey ? 32 : 0) |
+    (event.ctrlKey ? 64 : 0)
+  const on = (target, name, f, options = {}) =>
+    target.addEventListener(
+      name,
+      event => {
+        f(event)
+        draw()
+      },
+      { signal, ...options },
+    )
+  // The place of the mouse in logical pixels from the top left corner of the canvas.
+  const place = event => {
+    const box = canvas.getBoundingClientRect()
+    return [event.clientX - box.left, event.clientY - box.top]
+  }
+  on(canvas, 'pointermove', event => viewer.on_pointer_move(...place(event)))
+  on(canvas, 'pointerleave', () => viewer.on_pointer_leave())
+  on(canvas, 'pointerdown', event => {
     // A drag goes on outside the canvas.
     canvas.setPointerCapture(event.pointerId)
-    viewer.on_pointer_down(button(event), modifiers(event))
+    canvas.focus({ preventScroll: true })
+    viewer.on_pointer_move(...place(event))
+    viewer.on_pointer_down(...place(event), button(event), modifiers(event))
   })
-  on('pointerup', event => viewer.on_pointer_up(button(event)))
-  // One step of the viewer is a notch of a mouse wheel, or 40 pixels of a touchpad. Browsers send a
+  on(canvas, 'pointerup', event => viewer.on_pointer_up(...place(event), button(event)))
+  // One step of the plot is a notch of a mouse wheel, or 40 pixels of a touchpad. Browsers send a
   // pinch on a touchpad as a scroll with Ctrl held, in small amounts, so it zooms 5 times as fast,
-  // as in d3-zoom. On a Mac, a scroll with Cmd held has its usual speed.
+  // as in d3-zoom. On a Mac, a scroll with Cmd held has its usual speed. The panels of the editor
+  // scroll by the pixels of the wheel.
   // TODO: tune the speed of a pinch by feel; on Windows and Linux, it also applies to Ctrl + wheel.
-  on('wheel', event => {
-    event.preventDefault()
-    const speed = event.ctrlKey && !event.metaKey ? 5 : 1
-    viewer.on_wheel(event.deltaX / 40, (-event.deltaY / 40) * speed, modifiers(event))
-  })
+  on(
+    canvas,
+    'wheel',
+    event => {
+      event.preventDefault()
+      const speed = event.ctrlKey && !event.metaKey ? 5 : 1
+      const pixels = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? canvas.clientHeight : 1
+      viewer.on_pointer_move(...place(event))
+      viewer.on_wheel(
+        ...place(event),
+        event.deltaX / 40,
+        (-event.deltaY / 40) * speed,
+        -event.deltaX * pixels,
+        -event.deltaY * pixels,
+        modifiers(event),
+      )
+    },
+    { passive: false },
+  )
   // The right button pans.
-  canvas.addEventListener('contextmenu', event => event.preventDefault())
+  canvas.addEventListener('contextmenu', event => event.preventDefault(), { signal })
+  // While a text field of the editor has the keyboard, the keys go to it and not to the page.
+  const key = pressed => event => {
+    if (viewer.on_key(event.key, pressed, event.repeat, modifiers(event))) {
+      event.preventDefault()
+      event.stopPropagation()
+      const printable = event.key.length === 1 || event.key === 'Unidentified'
+      if (pressed && printable && !event.ctrlKey && !event.metaKey && event.key !== 'Unidentified') viewer.on_text(event.key)
+    }
+  }
+  on(canvas, 'keydown', key(true))
+  on(canvas, 'keyup', key(false))
+  on(canvas, 'paste', event => {
+    const text = event.clipboardData?.getData('text/plain')
+    if (text && viewer.wants_keyboard()) {
+      event.preventDefault()
+      viewer.on_paste(text)
+    }
+  })
+  on(canvas, 'blur', () => viewer.on_key('', false, false, 0))
 
   // The first message has the size at which Julia made the figure, so the size of the page comes after it.
   for (const message of first) viewer.apply_message_bytes(message)
   fit()
   viewer.render_frame()
+  afterFrame()
   element.replaceChildren(figure)
   draw()
   const stop = onPixels(element, draw)
@@ -131,6 +197,7 @@ export async function openViewer(element, first, send) {
     close() {
       stop()
       listening.abort()
+      clearTimeout(later)
       frames = 0
       figure.remove()
       viewer.free()

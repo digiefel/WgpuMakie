@@ -3173,6 +3173,8 @@ dependencies = [
 name = "wgpu-makie-web"
 version = "0.1.0"
 dependencies = [
+ "egui",
+ "egui-wgpu",
  "js-sys",
  "rmp-serde",
  "wasm-bindgen",
