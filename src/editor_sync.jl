@@ -51,28 +51,9 @@ function _layer_id(screen::Screen, plot)
     return findfirst(i -> something(lines[i].layers.result, Symbol("line ", i)) === G.DRAWN_LINES[plot], eachindex(lines))
 end
 
-# A module in which the editor evaluates the code typed in the GUI, with the names of Makie and
-# Grafico. A name defined in neither, such as the curve of a fit, comes from `Main`.
-const _EDITOR_MODULES = Dict{Module, Module}()
-function _editor_module(G::Module)
-    get!(_EDITOR_MODULES, G) do
-        m = Module(:WgpuMakieEditor)
-        Core.eval(m, :(const Makie = $Makie; const Grafico = $G; using .Makie, .Grafico))
-        m
-    end
-end
-function _eval_editor(G::Module, text::AbstractString)
-    m = _editor_module(G)
-    ## The name of a keyword, such as `color` in `visual(; color = :red)`, stays a name. The names
-    ## of `m` come from `using` in a later world than this code, so `isdefined` runs in the latest.
-    function from_main(e)
-        e isa Symbol && return !Base.invokelatest(isdefined, m, e) && Base.invokelatest(isdefined, Main, e) ? GlobalRef(Main, e) : e
-        (e isa Expr && e.head !== :quote) || return e
-        e.head in (:kw, :(=)) && return Expr(e.head, e.args[1], map(from_main, e.args[2:end])...)
-        return Expr(e.head, map(from_main, e.args)...)
-    end
-    return Base.invokelatest(Core.eval, m, from_main(Meta.parse(text)))
-end
+# The value of the code typed in the GUI, with the names of Makie and Grafico. A name defined in
+# neither, such as the curve of a fit, comes from `Main`.
+_eval_editor(G::Module, text::AbstractString) = G.evaluate_code(text)
 
 # The value of a line typed in the GUI, such as `linear() * visual(Lines)` or `fit(curve, (a = 1,))`:
 # what the line adds to the header of a `@plot` block, with its paths, such as `:data.V`, as values.
