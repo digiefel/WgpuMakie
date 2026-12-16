@@ -200,6 +200,9 @@ export async function openViewer(element, first, send, resized = () => {}) {
       clearTimeout(later)
       frames = 0
       figure.remove()
+      // WebKit keeps the drawing buffers of a canvas until its garbage collector collects the
+      // canvas, which can take hundreds of figures; a canvas without pixels has no buffers.
+      canvas.width = canvas.height = 0
       viewer.free()
     },
   }
