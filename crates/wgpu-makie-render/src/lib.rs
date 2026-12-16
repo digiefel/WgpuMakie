@@ -2,7 +2,7 @@ pub mod gpu_resources;
 pub mod renderer;
 pub mod uniforms;
 
-pub use renderer::{HeadlessRenderer, RenderError, WgpuRenderer};
+pub use renderer::{HeadlessRenderer, RenderError, RenderPipelines, WgpuRenderer};
 
 #[cfg(test)]
 mod tests {

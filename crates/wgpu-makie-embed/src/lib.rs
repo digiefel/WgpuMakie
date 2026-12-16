@@ -9,7 +9,7 @@ use wgpu_makie_proto::{
     read_frame, ClientMessage, EditorCommand, LayoutBlockKind, PointerEventKind, ProtoError,
     ServerMessage,
 };
-use wgpu_makie_render::WgpuRenderer;
+use wgpu_makie_render::{RenderPipelines, WgpuRenderer};
 #[cfg(not(target_arch = "wasm32"))]
 use wgpu_makie_scene::{element_data_pos, format_tooltip, resolve_picked_sample};
 use wgpu_makie_scene::{
@@ -39,6 +39,15 @@ impl EmbeddedViewer {
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
     ) -> Self {
+        Self::with_pipelines(device, queue, RenderPipelines::new(device, color_format))
+    }
+
+    /// Construct a new embedded viewer that draws with `pipelines`, made on the same `device`.
+    pub fn with_pipelines(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: RenderPipelines,
+    ) -> Self {
         Self {
             graph: SceneGraph {
                 px_per_unit: 1.0,
@@ -49,7 +58,7 @@ impl EmbeddedViewer {
             camera: CameraController::default(),
             manip: DirectManipController::default(),
             editor: EditorModel::new(),
-            renderer: WgpuRenderer::new(device, queue, color_format),
+            renderer: WgpuRenderer::with_pipelines(device, queue, pipelines),
             hover_tooltip: None,
             pointer_unitless: [0.0, 0.0],
             buttons_mask: 0,

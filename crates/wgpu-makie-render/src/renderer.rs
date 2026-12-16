@@ -27,6 +27,7 @@ pub enum RenderError {
 
 const MSAA_SAMPLES: u32 = 4;
 
+#[derive(Clone)]
 struct PipelinePair {
     color: wgpu::RenderPipeline,
     oit: wgpu::RenderPipeline,
@@ -34,7 +35,14 @@ struct PipelinePair {
     bgl: wgpu::BindGroupLayout,
 }
 
-pub struct WgpuRenderer {
+/// The shader modules and render pipelines of a [`WgpuRenderer`], for one device and one color
+/// format. Renderers on the same device can share them: a clone refers to the same GPU objects.
+///
+/// In a browser, WebKit keeps part of the memory of each shader module and pipeline until the page
+/// closes, even after the device is destroyed, so a page makes these once and gives them to every
+/// renderer.
+#[derive(Clone)]
+pub struct RenderPipelines {
     color_format: wgpu::TextureFormat,
     lines: PipelinePair,
     sprites: PipelinePair,
@@ -43,6 +51,33 @@ pub struct WgpuRenderer {
     volume: PipelinePair,
     oit_composite_pipeline: wgpu::RenderPipeline,
     oit_composite_bgl: wgpu::BindGroupLayout,
+}
+
+impl RenderPipelines {
+    /// Compile the shaders and make the pipelines that draw into textures of `color_format`.
+    pub fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat) -> Self {
+        let (oit_composite_pipeline, oit_composite_bgl) =
+            create_oit_composite_pipeline(device, color_format);
+        Self {
+            color_format,
+            lines: create_lines_pipelines(device, color_format),
+            sprites: create_sprites_pipelines(device, color_format),
+            mesh: create_mesh_pipelines(device, color_format),
+            meshscatter: create_meshscatter_pipelines(device, color_format),
+            volume: create_volume_pipelines(device, color_format),
+            oit_composite_pipeline,
+            oit_composite_bgl,
+        }
+    }
+
+    /// The color format of the textures that the pipelines draw into.
+    pub fn color_format(&self) -> wgpu::TextureFormat {
+        self.color_format
+    }
+}
+
+pub struct WgpuRenderer {
+    pipelines: RenderPipelines,
     oit_accum_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
     oit_reveal_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
     oit_composite_bg: Option<wgpu::BindGroup>,
@@ -65,10 +100,20 @@ pub struct WgpuRenderer {
 }
 
 impl WgpuRenderer {
+    /// A renderer with pipelines of its own, which draws into textures of `color_format`.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
+    ) -> Self {
+        Self::with_pipelines(device, queue, RenderPipelines::new(device, color_format))
+    }
+
+    /// A renderer that draws with `pipelines`, made on the same `device`.
+    pub fn with_pipelines(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: RenderPipelines,
     ) -> Self {
         let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear_sampler"),
@@ -91,23 +136,9 @@ impl WgpuRenderer {
         let atlas_size = 2048u32;
         let atlas_tex = create_atlas_texture(device, queue, atlas_size);
 
-        let lines = create_lines_pipelines(device, color_format);
-        let sprites = create_sprites_pipelines(device, color_format);
-        let mesh = create_mesh_pipelines(device, color_format);
-        let meshscatter = create_meshscatter_pipelines(device, color_format);
-        let volume = create_volume_pipelines(device, color_format);
-        let (oit_composite_pipeline, oit_composite_bgl) =
-            create_oit_composite_pipeline(device, color_format);
 
         Self {
-            color_format,
-            lines,
-            sprites,
-            mesh,
-            meshscatter,
-            volume,
-            oit_composite_pipeline,
-            oit_composite_bgl,
+            pipelines,
             oit_accum_tex: None,
             oit_reveal_tex: None,
             oit_composite_bg: None,
@@ -130,7 +161,7 @@ impl WgpuRenderer {
     }
 
     pub fn color_format(&self) -> wgpu::TextureFormat {
-        self.color_format
+        self.pipelines.color_format
     }
 
     /// Set the physical bottom-left pixel offset `[x, y_bottom]` of the plot region inside the surface.
@@ -311,7 +342,7 @@ impl WgpuRenderer {
                 mip_level_count: 1,
                 sample_count: MSAA_SAMPLES,
                 dimension: wgpu::TextureDimension::D2,
-                format: self.color_format,
+                format: self.pipelines.color_format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
             });
@@ -378,7 +409,7 @@ impl WgpuRenderer {
             let reveal_view = reveal_tex.create_view(&Default::default());
             let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("wboit_composite_bg"),
-                layout: &self.oit_composite_bgl,
+                layout: &self.pipelines.oit_composite_bgl,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -427,11 +458,11 @@ impl WgpuRenderer {
                 obj_id,
                 graph.px_per_unit,
                 self.atlas_size,
-                &self.lines.bgl,
-                &self.sprites.bgl,
-                &self.mesh.bgl,
-                &self.meshscatter.bgl,
-                &self.volume.bgl,
+                &self.pipelines.lines.bgl,
+                &self.pipelines.sprites.bgl,
+                &self.pipelines.mesh.bgl,
+                &self.pipelines.meshscatter.bgl,
+                &self.pipelines.volume.bgl,
                 &self.linear_sampler,
                 &self.nearest_sampler,
                 &self.dummy_rgba_tex.1,
@@ -685,7 +716,7 @@ impl WgpuRenderer {
                 });
                 rpass.set_viewport(0.0, 0.0, fb_width.max(1) as f32, fb_height.max(1) as f32, 0.0, 1.0);
                 rpass.set_scissor_rect(0, 0, fb_width.max(1), fb_height.max(1));
-                rpass.set_pipeline(&self.oit_composite_pipeline);
+                rpass.set_pipeline(&self.pipelines.oit_composite_pipeline);
                 rpass.set_bind_group(0, comp_bg, &[]);
                 rpass.draw(0..3, 0..1);
             }
@@ -746,7 +777,7 @@ impl WgpuRenderer {
                             uploaded_idx_count.saturating_sub(1)
                         };
                         if instances > 0 {
-                            rpass.set_pipeline(mode.select(&self.lines));
+                            rpass.set_pipeline(mode.select(&self.pipelines.lines));
                             rpass.set_bind_group(0, bg, &[]);
                             rpass.draw(0..6, 0..instances as u32);
                         }
@@ -756,7 +787,7 @@ impl WgpuRenderer {
                         instance_count,
                         ..
                     } if *instance_count > 0 => {
-                        rpass.set_pipeline(mode.select(&self.sprites));
+                        rpass.set_pipeline(mode.select(&self.pipelines.sprites));
                         rpass.set_bind_group(0, bg, &[]);
                         rpass.draw(0..6, 0..*instance_count);
                     }
@@ -767,7 +798,7 @@ impl WgpuRenderer {
                         bind_group: Some(bg),
                         ..
                     } if *index_count > 0 => {
-                        rpass.set_pipeline(mode.select(&self.mesh));
+                        rpass.set_pipeline(mode.select(&self.pipelines.mesh));
                         rpass.set_bind_group(0, bg, &[]);
                         rpass.set_vertex_buffer(0, vertex_buf.slice(..));
                         rpass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
@@ -781,7 +812,7 @@ impl WgpuRenderer {
                         instance_count,
                         ..
                     } if *index_count > 0 && *instance_count > 0 => {
-                        rpass.set_pipeline(mode.select(&self.meshscatter));
+                        rpass.set_pipeline(mode.select(&self.pipelines.meshscatter));
                         rpass.set_bind_group(0, bg, &[]);
                         rpass.set_vertex_buffer(0, vertex_buf.slice(..));
                         rpass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
@@ -791,7 +822,7 @@ impl WgpuRenderer {
                         bind_group: Some(bg),
                         ..
                     } => {
-                        rpass.set_pipeline(mode.select(&self.volume));
+                        rpass.set_pipeline(mode.select(&self.pipelines.volume));
                         rpass.set_bind_group(0, bg, &[]);
                         rpass.draw(0..36, 0..1);
                     }
@@ -824,7 +855,7 @@ impl WgpuRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: self.color_format,
+            format: self.pipelines.color_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -884,7 +915,7 @@ impl WgpuRenderer {
             .map_err(|_| RenderError::BufferMap)?;
         let mut rgba = Vec::with_capacity((unpadded_bpr * h) as usize);
         let is_bgra = matches!(
-            self.color_format,
+            self.pipelines.color_format,
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
         );
         for row in 0..h {

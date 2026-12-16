@@ -13,6 +13,9 @@ import init, { WebViewer } from '../crates/target/web-module/wgpu_makie_web.js'
 import { onPixels } from './pixels.js'
 
 let loading
+// The last call of `WebViewer.create`. The first call makes the device that the viewers of the page
+// share, so each call waits for the one before it.
+let creating = Promise.resolve()
 
 /**
  * Draw a figure in `element`, in place of what it holds, at the size of `element`.
@@ -22,13 +25,14 @@ let loading
  * `element`; `resized` is called with the size that is left for the figure, in logical pixels,
  * each time it changes, for the page to give it to the figure in Julia.
  *
- * `receive` applies later messages, and the viewer draws them at the next frame.
+ * `receive` applies later messages, and the viewer draws them at the next frame. `restart` starts a
+ * new figure with its first messages, in the same canvas and with the same panels.
  *
  * @param {HTMLElement} element
  * @param {Uint8Array[]} first
  * @param {(message: Uint8Array) => void} send
  * @param {(size: { width: number, height: number }) => void} [resized]
- * @returns {Promise<{ receive(messages: Uint8Array[]): void, close(): void }>}
+ * @returns {Promise<{ receive(messages: Uint8Array[]): void, restart(first: Uint8Array[]): void, close(): void }>}
  */
 export async function openViewer(element, first, send, resized = () => {}) {
   await (loading ??= init())
@@ -36,7 +40,7 @@ export async function openViewer(element, first, send, resized = () => {}) {
   canvas.style.cssText = 'display: block; width: 100%; height: 100%; touch-action: none; outline: none'
   // The canvas takes the focus, so that the text fields of the editor get the keyboard.
   canvas.tabIndex = 0
-  const viewer = await WebViewer.create(canvas)
+  const viewer = await (creating = creating.catch(() => {}).then(() => WebViewer.create(canvas)))
   const figure = document.createElement('div')
   figure.style.cssText = 'position: relative; width: 100%; height: 100%; overflow: hidden'
   figure.append(canvas)
@@ -194,6 +198,10 @@ export async function openViewer(element, first, send, resized = () => {}) {
 
   return {
     receive,
+    restart(first) {
+      viewer.restart()
+      receive(first)
+    },
     close() {
       stop()
       listening.abort()
