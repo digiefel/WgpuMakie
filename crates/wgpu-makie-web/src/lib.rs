@@ -313,7 +313,9 @@ mod wasm_host {
                 .get(&egui::ViewportId::ROOT)
                 .map(|v| v.repaint_delay.as_secs_f64() * 1000.0)
                 .unwrap_or(f64::INFINITY);
-            Ok(if delay.is_finite() { delay } else { f64::INFINITY })
+            // egui asks for no frame with the longest duration; a timer of the page counts at most
+            // 2^31 - 1 milliseconds and fires at once for more.
+            Ok(if delay < 60_000.0 { delay } else { f64::INFINITY })
         }
 
         /// The size of the plot in the last frame, in logical pixels: the canvas without the
