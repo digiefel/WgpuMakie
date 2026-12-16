@@ -202,6 +202,17 @@ mod wasm_host {
             self.viewer.editor.exported_code.clone()
         }
     }
+
+    // In a browser, wgpu frees nothing when a buffer, a texture or a device is dropped: the browser
+    // frees the graphics memory of a WebGPU object only when its garbage collector collects the
+    // JavaScript object, which can take many figures. Destroying the device frees at once the
+    // memory of every buffer and texture made with it, the textures of the canvas included.
+    // `free()` in JavaScript drops the viewer.
+    impl Drop for WebViewer {
+        fn drop(&mut self) {
+            self.device.destroy();
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
