@@ -123,6 +123,28 @@ function open_page(chrome, page; cold, marker = "WGPUMAKIE_TIMES")
     end
 end
 
+# A plot window makes a new viewer for each new figure, so a viewer that keeps its graphics memory
+# after `close` until the garbage collector runs fills the memory of the graphics card.
+@testset "Closing a viewer frees its graphics memory" begin
+    Sys.isapple() || error("The test of the web viewer runs only on macOS.")
+    fig = Figure(size = (300, 200))
+    lines!(Axis(fig[1, 1]), 1:10, rand(10))
+    page = joinpath(mktempdir(), "close.html")
+    # The graphics memory of a viewer is in two places: the buffers and textures of its device, and
+    # the drawing buffers of its canvas. A destroyed device is lost with the reason 'destroyed',
+    # which Chrome reports about 1.5 s later; a canvas of 0 by 0 pixels has no drawing buffers.
+    write(page, web_page(fig; size = (300, 200), then = """
+        const canvas = document.querySelector('#figure canvas')
+        viewer.close()
+        const lost = await Promise.race([devices[0].lost, new Promise(r => setTimeout(() => r(null), 10000))])
+        console.log('WGPUMAKIE_CLOSED ' + JSON.stringify({ devices: devices.length, destroyed: lost?.reason === 'destroyed' ? 1 : 0, pixels: canvas.width * canvas.height }))
+        """))
+    closed = open_page(chrome_for_testing(), page; cold = false, marker = "WGPUMAKIE_CLOSED")
+    @test closed["devices"] == 1
+    @test closed["destroyed"] == 1
+    @test closed["pixels"] == 0
+end
+
 @testset "WebAssembly viewer in a web page" begin
     # The test empties Metal's cache, which exists only on macOS.
     Sys.isapple() || error("The test of the web viewer runs only on macOS.")
@@ -154,22 +176,4 @@ end
     @test filesize(wasm) <= MAX_WASM_BYTES
     @test warm_ms <= MAX_WARM_MS
     @test cold_ms <= MAX_COLD_MS
-end
-
-# A plot window makes a new viewer for each new figure, so a viewer that keeps its graphics memory
-# after `close` until the garbage collector runs fills the memory of the graphics card.
-@testset "Closing a viewer frees its graphics memory" begin
-    Sys.isapple() || error("The test of the web viewer runs only on macOS.")
-    fig = Figure(size = (300, 200))
-    lines!(Axis(fig[1, 1]), 1:10, rand(10))
-    page = joinpath(mktempdir(), "close.html")
-    # A destroyed device is lost at once, with the reason 'destroyed'.
-    write(page, web_page(fig; size = (300, 200), then = """
-        viewer.close()
-        const lost = await Promise.race([devices[0].lost, new Promise(r => setTimeout(() => r(null), 2000))])
-        console.log('WGPUMAKIE_CLOSED ' + JSON.stringify({ devices: devices.length, destroyed: lost?.reason === 'destroyed' ? 1 : 0 }))
-        """))
-    closed = open_page(chrome_for_testing(), page; cold = false, marker = "WGPUMAKIE_CLOSED")
-    @test closed["devices"] == 1
-    @test closed["destroyed"] == 1
 end
