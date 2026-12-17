@@ -15,7 +15,7 @@ wgpu-makie-editor = { path = "../wgpu-makie-editor" }
 wgpu-makie-svg = { path = "../wgpu-makie-svg" }
 wgpu.workspace = true
 egui.workspace = true
-egui-wgpu.workspace = true
+egui-wgpu = { workspace = true, features = ["macos-window-resize-jitter-fix"] }
 egui-winit.workspace = true
 winit.workspace = true
 pollster.workspace = true

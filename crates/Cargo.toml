@@ -19,7 +19,10 @@ license = "MIT"
 [workspace.dependencies]
 wgpu = "30"
 egui = { version = "0.37", features = ["default_fonts"] }
-egui-wgpu = "0.37"
+# The defaults of egui-wgpu turn on wgpu's WebGL backend, which compiles wgpu's own implementation
+# and its shader compiler into the web viewer (2.6 MB of its 7.7 MB); the web viewer draws only
+# with the browser's WebGPU.
+egui-wgpu = { version = "0.37", default-features = false, features = ["fragile-send-sync-non-atomic-wasm"] }
 egui-winit = "0.37"
 winit = "0.30"
 serde = { version = "1", features = ["derive"] }
