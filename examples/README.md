@@ -7,7 +7,7 @@ Each script opens an interactive viewer window showing one `WgpuMakie` or `Grafi
 Build the Rust viewer binary once:
 
 ```bash
-cd lib/WgpuMakie/crates && cargo build --release --bin wgpu-makie-viewer
+cd crates && cargo build --release --bin wgpu-makie-viewer
 ```
 
 ## Examples
@@ -42,18 +42,18 @@ Select `Brush` to select the points in a rectangle.
 
 ## Running
 
-Run any example from the repository root with `--project=.`, which provides both `WgpuMakie` and `Grafico`. Scripts wait for the viewer window to close when launched with `julia`, and return to the REPL when launched with `julia -i`:
+Run any example from the repository root with `--project=examples`, the environment that provides both `WgpuMakie` and `Grafico`. Scripts wait for the viewer window to close when launched with `julia`, and return to the REPL when launched with `julia -i`:
 
 ```bash
-julia --project=. lib/WgpuMakie/examples/01_lines_scatter_2d.jl
-julia -i --project=. lib/WgpuMakie/examples/01_lines_scatter_2d.jl
+julia --project=examples examples/01_lines_scatter_2d.jl
+julia -i --project=examples examples/01_lines_scatter_2d.jl
 ```
 
 ## WebAssembly Viewer
 
 Build the viewer for web pages. A page draws a figure with `openViewer` of
-`lib/WgpuMakie/web/viewer.js`, from the messages of `WgpuMakie.display_in_client`:
+`web/viewer.js`, from the messages of `WgpuMakie.display_in_client`:
 
 ```bash
-sh lib/WgpuMakie/web/build.sh
+sh web/build.sh
 ```

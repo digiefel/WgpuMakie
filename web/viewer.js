@@ -5,11 +5,11 @@
 //     display_in_client ── messages ──▶ page ── receive ──▶ viewer ──▶ canvas
 //     receive!          ◀─ messages ─── page ◀── send ───── viewer ◀── mouse, keyboard
 //
-// `build.sh` builds the WebAssembly module that this file loads.
+// `build.sh` builds the WebAssembly module that this file loads, in `module/` beside it.
 // TODO: touch.
 // TODO: tooltips: the WebAssembly viewer does not look for the point under the mouse.
 
-import init, { WebViewer } from '../crates/target/web-module/wgpu_makie_web.js'
+import init, { WebViewer } from './module/wgpu_makie_web.js'
 import { onPixels } from './pixels.js'
 
 let loading

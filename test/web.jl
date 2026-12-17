@@ -3,7 +3,7 @@
 #
 # Needs the viewer built by `web/build.sh`, and Chrome for Testing as Playwright installs it:
 # `npx playwright install chromium`. Runs on macOS only, where the cache of compiled GPU programs
-# (Metal's) is known, so the test can empty it for a cold start. Run it from lib/WgpuMakie:
+# (Metal's) is known, so the test can empty it for a cold start. Run it from the folder of the package:
 #
 #     julia --project=. test/web.jl
 
@@ -15,7 +15,7 @@ const MAX_WARM_MS = 300
 const MAX_COLD_MS = 500
 const STARTS = 3  # page loads of each kind; the test checks their median
 
-const BUILT = joinpath(pkgdir(WgpuMakie), "crates", "target", "web-module")
+const BUILT = joinpath(pkgdir(WgpuMakie), "web", "module")
 const WEB = joinpath(pkgdir(WgpuMakie), "web")
 
 # The newest Chrome for Testing that Playwright installed.
@@ -164,7 +164,7 @@ end
     # The test empties Metal's cache, which exists only on macOS.
     Sys.isapple() || error("The test of the web viewer runs only on macOS.")
     wasm = joinpath(BUILT, "wgpu_makie_web_bg.wasm")
-    isfile(wasm) || error("The WebAssembly viewer is missing. Build it with `lib/WgpuMakie/web/build.sh`.")
+    isfile(wasm) || error("The WebAssembly viewer is missing. Build it with `sh web/build.sh`.")
     chrome = chrome_for_testing()
 
     x = range(0, 4π, 200)

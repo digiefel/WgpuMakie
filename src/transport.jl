@@ -15,7 +15,7 @@ function find_viewer_binary()
     end
     error(
         "Could not find `wgpu-makie-viewer` binary under $crate_root. " *
-        "Build it with `cargo build --release --bin wgpu-makie-viewer` in `lib/WgpuMakie/crates`."
+        "Build it with `cargo build --release --bin wgpu-makie-viewer` in the folder `crates` of WgpuMakie."
     )
 end
 

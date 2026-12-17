@@ -1,7 +1,7 @@
 # Record the cells of the offline notebook: for each plot, the messages that WgpuMakie sends its
 # viewer, so that the page draws them in the WebAssembly viewer without Julia.
 #
-#     julia --project=. lib/WgpuMakie/web/notebook/build.jl OUTDIR
+#     julia --project=examples web/notebook/build.jl OUTDIR
 #
 # For each cell, OUTDIR gets `<name>.txt`: in base64, because artifacts serve no binary files, the
 # parts that the page gives the viewer, one after the other. Each part is length-prefixed MessagePack

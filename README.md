@@ -17,7 +17,7 @@ save("points.svg", fig)   # vector shapes, one group for each plot
 Before the first use, build the viewer, the Rust program that draws the figure:
 
 ```bash
-cd lib/WgpuMakie/crates && cargo build --release --bin wgpu-makie-viewer
+cd crates && cargo build --release --bin wgpu-makie-viewer
 ```
 
 [`examples/`](examples/README.md) shows one feature in each script, from 2D lines to 10 million
@@ -57,11 +57,14 @@ The viewer is a set of crates in [`crates/`](crates/):
 | `wgpu-makie-web` | the viewer compiled to WebAssembly, which draws with WebGPU in a page |
 
 Build the web viewer with [`web/build.sh`](web/build.sh). It needs the `wasm32-unknown-unknown` Rust
-target and `wasm-bindgen-cli` at the version in `crates/Cargo.lock`.
+target and `wasm-bindgen-cli` at the version in `crates/Cargo.lock`. A web page imports `openViewer`
+from `web/viewer.js`; an application that ships the viewer passes `build.sh` a folder of its own,
+which receives `viewer.js`, `pixels.js` and the WebAssembly module.
 
 ## Tests
 
 `julia --project=. -e 'using Pkg; Pkg.test()'` runs the tests from this folder. They include
-`test/web.jl`, which builds the web viewer, opens a figure in Chrome for Testing, and checks the
-size of the viewer and how fast the page shows the figure against target limits. You can also run
-it alone with `julia --project=. test/web.jl`.
+`test/web.jl`, which runs on macOS only: it opens a figure of the web viewer in Chrome for Testing,
+and checks the size of the viewer and how fast the page shows the figure against target limits.
+Build the web viewer with `sh web/build.sh` first. You can also run it alone with
+`julia --project=. test/web.jl`.

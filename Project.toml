@@ -18,14 +18,18 @@ PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 ShaderAbstractions = "65257c39-d410-5151-9873-9b3e5be5013e"
 Sockets = "6462fe0b-24de-5631-8697-dd941f90decc"
 
+[sources]
+Grafico = {url = "https://github.com/digiefel/Grafico", rev = "main"}
+
 [compat]
 Makie = "0.24"
 PrecompileTools = "1"
-julia = "1.10"
+julia = "1.11"
 
 [extras]
 Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
+Grafico = "8a9b0c1d-2e3f-4a5b-8c9d-0e1f2a3b4c5d"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Base64", "Test"]
+test = ["Base64", "Grafico", "Test"]

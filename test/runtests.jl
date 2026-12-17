@@ -3,10 +3,6 @@ using WgpuMakie
 using Colors
 using GeometryBasics
 
-let
-    grafico_dir = normpath(joinpath(@__DIR__, "..", "..", "Grafico"))
-    grafico_dir in LOAD_PATH || push!(LOAD_PATH, grafico_dir)
-end
 using Grafico
 
 # A plot evaluates its code again in `Main` when the editor changes it, so its functions live here.
