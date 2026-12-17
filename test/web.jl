@@ -93,6 +93,19 @@ function web_page(fig; size, then = "")
       modules++
       return createShaderModule.apply(this, args)
     }
+    // The textures that the viewers made and have not destroyed.
+    const live = new Set()
+    const createTexture = GPUDevice.prototype.createTexture
+    GPUDevice.prototype.createTexture = function (...args) {
+      const texture = createTexture.apply(this, args)
+      live.add(texture)
+      return texture
+    }
+    const destroyTexture = GPUTexture.prototype.destroy
+    GPUTexture.prototype.destroy = function () {
+      live.delete(this)
+      return destroyTexture.apply(this)
+    }
     const viewer = await openViewer(document.getElementById('figure'), first, () => {})
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
     times.shown = performance.now()
@@ -130,8 +143,8 @@ function open_page(chrome, page; cold, marker = "WGPUMAKIE_TIMES")
     end
 end
 
-# A plot window makes a new viewer for each new figure, so a viewer that keeps its graphics memory
-# after `close` until the garbage collector runs fills the memory of the graphics card.
+# A plot window draws each new figure in its viewer, so a viewer that keeps the graphics memory of
+# the old figure until the garbage collector runs fills the memory of the graphics card.
 @testset "New figures and viewers make no new graphics objects" begin
     Sys.isapple() || error("The test of the web viewer runs only on macOS.")
     fig = Figure(size = (300, 200))
@@ -143,19 +156,26 @@ end
     # viewer leaves its canvas with 0 by 0 pixels.
     write(page, web_page(fig; size = (300, 200), then = """
         const once = modules
-        for (let i = 0; i < 3; i++) viewer.restart(first)
+        const textures = live.size
+        for (let i = 0; i < 3; i++) {
+          viewer.restart(first)
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+        }
         const restarted = modules
+        const restartedTextures = live.size
         const canvas = document.querySelector('#figure canvas')
         viewer.close()
         const second = await openViewer(document.getElementById('figure'), first, () => {})
         second.close()
-        console.log('WGPUMAKIE_CLOSED ' + JSON.stringify({ devices: devices.length, once, restarted, after: modules, pixels: canvas.width * canvas.height }))
+        console.log('WGPUMAKIE_CLOSED ' + JSON.stringify({ devices: devices.length, once, restarted, after: modules, pixels: canvas.width * canvas.height, textures, restartedTextures }))
         """))
     closed = open_page(chrome_for_testing(), page; cold = false, marker = "WGPUMAKIE_CLOSED")
     @test closed["devices"] == 1
     @test closed["once"] > 0
     @test closed["restarted"] == closed["once"]
     @test closed["pixels"] == 0
+    # A new figure frees the textures of the old one at once, such as its atlas of glyphs.
+    @test closed["restartedTextures"] <= closed["textures"]
     # A new viewer makes only the shader module of its panels.
     @test closed["after"] == closed["restarted"] + 1
 end
