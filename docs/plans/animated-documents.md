@@ -1,0 +1,149 @@
+# Animated documents
+
+This plan keeps three kinds of statement apart:
+
+- **Intent**: what the author of these programs wants. Only the author changes it.
+- **Today**: what the code and the prototypes do now, with the file that shows it.
+- **Proposal**: how the pieces could fit, as inferred while writing this plan. Nothing here is
+  decided.
+
+## Intent
+
+**What it is for.** Explanations in the browser: articles like Bartosz Ciechanowski's, a fully
+animated talk on a scientific paper, and explanations like a full 3Blue1Brown video, without learning
+Manim and without recording a video. The browser is the one place that can host an article, a talk
+and a web page, and anything between them; whether a document has pages matters least. Typst gives
+the typography, layout, and styling. The documents are interactive, but above all they play over time.
+
+**The gap it fills.** JavaScript slide frameworks such as Reveal, static document generators, and
+animated data each cover a part; Tanim joins them.
+
+**Figures in a talk.** Once the machinery exists, a talk names figure 1, then figure 2, with a light
+description of what changes between them, mostly about styling, and the change animates by itself,
+like Morph in PowerPoint.
+
+**No hand-made glue.** Figures are not only made in Tanim: figures of data come from Julia. The author
+does not connect Tanim to Grafico or WgpuMakie by hand.
+
+**3D belongs in documents too.** A Tanim document without 3D animation would not be ideal.
+
+**Clean programs.** Each program can be described in one sentence that mentions no other:
+
+- **Tanim**, a Typst package for writing documents that move. Being Typst, it is also a language for
+  authoring and drawing figures and content, not only for placing them.
+- **Grafico**: turns data into figures.
+- **WgpuMakie**: draws Makie figures, on screen or into files.
+
+The setup stays clean as long as:
+
+1. each thing has one owner;
+2. no program knows another, and they meet only through a public format that any other program
+   could also write or read;
+3. each works alone: a saved figure plays in any browser, and Tanim takes figures from any program;
+4. the format where they meet holds few ideas, and they rarely change.
+
+**Saved figures** work without Julia, and Grafico and WgpuMakie keep their own tests, each in its
+own repository.
+
+## Today
+
+**The Tanim prototype's model** is in `tanim-claude/docs/model.md`. It records the choices of that
+prototype, not the intent above. A document is a set of *cels*, named things
+with geometry, such as a heading, a term inside an equation or a circle in a drawing. *Named
+values*, numbers such as the `playhead` that moves from slide to slide, a slider, or `time`, decide
+which cels exist and where. When a value changes, Tanim compares the cels before and after and
+animates the difference: a cel with the same name on both sides moves or changes its paint, a new
+cel enters, and a missing one exits. Geometry is carried from place to place, never averaged. A
+`canvas`, such as a WebGL scene, is one opaque cel that crossfades.
+
+**A talk with figures that grow from one another already runs** with the prototypes, in
+`tanim-claude/examples/figure-states.typ`. The Julia script describes each state as a plot and saves
+them together; CairoMakie draws them:
+
+```julia
+using Grafico, CairoMakie
+
+rows = [(x = Float64(i), y = 0.8i + 0.6sin(i), parity = isodd(i) ? "odd" : "even") for i in 1:16]
+line(x; a = 1.0, b = 0.0) = a .* x .+ b
+
+points = @plot data(rows) * mapping(:x => "Time (s)", :y => "Reading (V)") begin
+    visual(Scatter)
+end
+fitted = @plot data(rows) * mapping(:x => "Time (s)", :y => "Reading (V)") begin
+    visual(Scatter)
+    f = fit(line, (a = 1.0, b = 0.0))
+    f * visual(Lines)
+end
+colored = Grafico.set_mapping(fitted, 1, :color, :parity)
+
+save("readings.svg", :points => points, :fitted => fitted, :colored => colored)
+```
+
+Each part of the figure is a group with a name: a line takes the name of its line in the plot, such
+as `f`, and the parts of an axis take Makie's names, such as `x axis/ticklabels`. The talk names a
+state on each slide:
+
+```typst
+#let readings = states(read("readings.svg"), name: "readings")
+
+#slide[
+  = Sixteen readings
+  #readings("points")
+]
+#slide[
+  = A straight line through them
+  $ F(t) = a t + b $
+  #readings("fitted")
+]
+#slide[
+  = Odd and even readings
+  #readings("colored")
+]
+```
+
+From the first slide to the second, the dots stay, the line `f` enters, and the equation enters with
+the new heading. From the second to the third, the dots keep their places and change color.
+
+**WgpuMakie** saves a figure as an SVG, still or animated: `save("wave.svg", fig; duration,
+framerate)` sets the figure's time, `events(fig).tick`, at each frame, and writes the frames as SMIL
+animation that blends from frame to frame. Its WebGPU viewer shows a figure in a web page.
+
+## Proposal
+
+Inferred while writing this plan from the intent; none of it is decided. The prototypes are a
+reference, not a constraint.
+
+- **The meeting point is a figure file with named parts.** Each part of a figure has a name, and a
+  part with the same name in two states is the same object. The file holds the figure for each state
+  the author names, and for sampled values of a slider or of `time`. A document moves between them;
+  the Tanim prototype's `states` already does this for named states.
+- **Only Julia knows which mark shows which data.** Where a transition needs that, such as dots that
+  fly from a scatter plot into the bars of a histogram, Grafico writes it into the names, so a
+  document matches the marks by name.
+- **WgpuMakie draws the states**, instead of CairoMakie, so one renderer draws every figure.
+- **A slider joins Typst and Julia by its name**: a value `k` in Julia and a slider `k` in Typst
+  are the same value, the way two parts with the same name are the same object.
+- **A figure plays through a small JavaScript player, with CSS where CSS fits.** The file holds data:
+  the named parts, and the value of each attribute at the sampled values of `time`, of sliders and
+  of states. On each frame, the player sets those attributes, including the shape of a path, which
+  only a script can change in every browser. Moves, turns and fading go through CSS, which the
+  browser runs on the graphics card. The player is the one way to drive the figure, for Tanim and
+  for any other page.
+- **No SMIL.** Documents put figures inline, where the player runs. A page that shows the file with
+  `<img>`, as Markdown does, runs no script, so it shows the figure still.
+- **A 2D figure is an SVG, and a 3D figure is the WebGPU viewer; a document asks both the same
+  things**: show the figure at given values, name its parts, and give the outline of a part as the
+  reader sees it. The SVG's player answers from the figure's data; the viewer answers by drawing
+  the frame and projecting the part onto the screen. So Typst text can morph into a part of a 3D scene: it lands
+  on the part as the camera sees it at that moment, and the live 3D view takes over.
+- TODO: the light description of a transition (how a new part enters, how long it takes) belongs
+  to Tanim, written in Typst next to the slide.
+
+## Examples to write out
+
+WIP. Each one as the code its author writes, in Typst and in Julia.
+
+- **An article like Ciechanowski's**: the reader scrolls, figures change with the text and with
+  sliders, and several figures are in 3D and turn under the mouse.
+- **An explanation like a 3Blue1Brown video**: one long sequence over time; equations rearrange,
+  terms fly into a plot, the plot grows a new curve, the camera moves.
