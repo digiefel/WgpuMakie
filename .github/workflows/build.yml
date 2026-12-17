@@ -112,4 +112,11 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" files/*.tar.gz --verify-tag --title "WgpuMakie $TAG" --notes "The viewers of WgpuMakie $TAG."
+        # A draft release of the version, made by hand on GitHub, gets the files and is published.
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" files/*.tar.gz --clobber
+            gh release edit "$TAG" --draft=false --tag "$TAG"
+          else
+            gh release create "$TAG" files/*.tar.gz --verify-tag --title "WgpuMakie $TAG" --notes "The viewers of WgpuMakie $TAG."
+          fi
