@@ -1,6 +1,7 @@
 name = "WgpuMakie"
 uuid = "7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d"
 version = "0.1.0"
+authors = ["Davide Lombardo <dlombardo32@gmail.com>"]
 
 [deps]
 Artifacts = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
