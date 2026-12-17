@@ -1,20 +1,47 @@
-# Build the viewers of WgpuMakie and publish them as the artifacts that Artifacts.toml names: the
-# program `wgpu-makie-viewer` for each platform, and the web viewer, the same for every platform.
-# Each run makes a release `build-<commit>` with the files, then commits the new Artifacts.toml to
-# main. Pkg downloads the files of that Artifacts.toml when it installs WgpuMakie.
+# Build the viewers of WgpuMakie, the program `wgpu-makie-viewer` for each platform and the web
+# viewer, and publish them as a release when the version in Project.toml has no tag yet. A push that
+# raises the version starts the run:
+#
+#     version 0.1.1 in Project.toml ──▶ build for each platform ──▶ commit Artifacts.toml
+#                                                                 ──▶ tag v0.1.1 on that commit
+#                                                                 ──▶ release v0.1.1 with the files
+#
+# Pkg downloads the files that Artifacts.toml names when it installs the package. Run the
+# workflow by hand to try again after a failed run.
 name: build
 
 on:
   push:
     branches: [main]
-    paths: ["crates/**", "web/**", ".github/workflows/build.yml", ".github/artifacts.jl"]
+    paths: ["Project.toml"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"$/\1/p' Project.toml)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
   native:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     strategy:
       matrix:
         include:
@@ -37,6 +64,8 @@ jobs:
           path: wgpu-makie-viewer-${{ matrix.platform }}.tar.gz
 
   web:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -56,8 +85,10 @@ jobs:
           path: wgpu-makie-web.tar.gz
 
   release:
-    needs: [native, web]
+    needs: [version, native, web]
     runs-on: ubuntu-22.04
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -67,20 +98,18 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1"
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="build-$(git rev-parse --short=12 HEAD)"
-          gh release create "$tag" files/*.tar.gz --target "$GITHUB_SHA" --title "$tag" \
-            --notes "The viewers of WgpuMakie built from $GITHUB_SHA."
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-      - name: Commit Artifacts.toml
+      - name: Commit Artifacts.toml and tag the commit
         run: |
           julia --startup-file=no .github/artifacts.jl files "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Artifacts.toml
           git commit -m "Use the viewers of release $TAG"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          git tag "$TAG"
+          git push origin "$TAG"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" files/*.tar.gz --verify-tag --title "WgpuMakie $TAG" --notes "The viewers of WgpuMakie $TAG."

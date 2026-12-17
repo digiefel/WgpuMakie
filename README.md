@@ -23,8 +23,9 @@ cd crates && cargo build --release --bin wgpu-makie-viewer
 julia --project=. -e 'using WgpuMakie; WgpuMakie.use_local_build!()'
 ```
 
-The workflow `.github/workflows/build.yml` builds the viewers from each commit that changes
-`crates` or `web`, publishes them as a release, and commits the `Artifacts.toml` that names them.
+To publish new viewers, raise the version in `Project.toml` and push it to `main`. The workflow
+`.github/workflows/build.yml` then builds the viewers, commits the `Artifacts.toml` that names them,
+tags that commit with the version and publishes the release.
 
 [`examples/`](examples/README.md) shows one feature in each script, from 2D lines to 10 million
 points, live streaming at 60 Hz, annotations and the editor.

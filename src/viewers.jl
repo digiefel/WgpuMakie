@@ -1,9 +1,8 @@
 # The viewers of WgpuMakie, written in Rust: the program `wgpu-makie-viewer`, which draws a figure in
 # a window of its own or into an image file, and the web viewer, which draws it in a web page. Pkg
-# installs both as artifacts, built by the workflow `build` of the repository from the same commit
-# as this code:
+# installs both as artifacts, which the workflow `build` of the repository builds for each version:
 #
-#     crates/ ── GitHub Actions ──▶ release build-<commit> ──▶ Artifacts.toml ──▶ Pkg
+#     version in Project.toml ── GitHub Actions ──▶ release v<version> ──▶ Artifacts.toml ──▶ Pkg
 #
 # With the setting `local_build`, WgpuMakie uses the viewers built in its own folder instead, for
 # work on the Rust code: `cargo build --release` in `crates`, and `sh web/build.sh`.
