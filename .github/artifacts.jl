@@ -1,4 +1,4 @@
-# Write Artifacts.toml for the files of a release of the programs:
+# Write Artifacts.toml for the files of a release of the viewers:
 #
 #     julia .github/artifacts.jl FOLDER URL
 #

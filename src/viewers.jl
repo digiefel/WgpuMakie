@@ -1,11 +1,11 @@
-# The programs of WgpuMakie, written in Rust: the native viewer `wgpu-makie-viewer`, which draws a
-# figure in a window of its own or into an image file, and the web viewer, which draws it in a web
-# page. Pkg installs both as artifacts, built by the workflow `programs` of the repository from the
-# same commit as this code:
+# The viewers of WgpuMakie, written in Rust: the program `wgpu-makie-viewer`, which draws a figure in
+# a window of its own or into an image file, and the web viewer, which draws it in a web page. Pkg
+# installs both as artifacts, built by the workflow `build` of the repository from the same commit
+# as this code:
 #
-#     crates/ ── GitHub Actions ──▶ release programs-<commit> ──▶ Artifacts.toml ──▶ Pkg
+#     crates/ ── GitHub Actions ──▶ release build-<commit> ──▶ Artifacts.toml ──▶ Pkg
 #
-# With the setting `local_build`, WgpuMakie uses the programs built in its own folder instead, for
+# With the setting `local_build`, WgpuMakie uses the viewers built in its own folder instead, for
 # work on the Rust code: `cargo build --release` in `crates`, and `sh web/build.sh`.
 
 const LOCAL_BUILD = @load_preference("local_build", false)
@@ -13,13 +13,13 @@ const LOCAL_BUILD = @load_preference("local_build", false)
 """
     use_local_build!(on::Bool = true)
 
-Make WgpuMakie use the programs built in its own folder, `crates/target/release/wgpu-makie-viewer`
+Make WgpuMakie use the viewers built in its own folder, `crates/target/release/wgpu-makie-viewer`
 and the web viewer in `web`, instead of the ones that Pkg installed. Takes effect when Julia starts
 again. The setting lives in the `LocalPreferences.toml` of the active environment.
 """
 function use_local_build!(on::Bool = true)
     @set_preferences!("local_build" => on)
-    @info "WgpuMakie uses the $(on ? "programs built in $(pkgdir(@__MODULE__))" : "programs installed by Pkg") after Julia starts again."
+    @info "WgpuMakie uses the $(on ? "viewers built in $(pkgdir(@__MODULE__))" : "viewers installed by Pkg") after Julia starts again."
 end
 
 """

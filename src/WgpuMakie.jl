@@ -44,7 +44,7 @@ figure = @lock WgpuMakie.FIGURE_LOCK scatter(1:10)
 """
 const FIGURE_LOCK = ReentrantLock()
 
-include("programs.jl")
+include("viewers.jl")
 include("protocol.jl")
 include("transport.jl")
 include("primitives.jl")

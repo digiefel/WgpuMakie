@@ -1,13 +1,13 @@
-# Build the programs of WgpuMakie and publish them as the artifacts that Artifacts.toml names: the
-# native viewer `wgpu-makie-viewer` for each platform, and the web viewer, the same for every
-# platform. Each run makes a release `programs-<commit>` with the files, then commits the new
-# Artifacts.toml to main. Pkg downloads the files of that Artifacts.toml when it installs WgpuMakie.
-name: programs
+# Build the viewers of WgpuMakie and publish them as the artifacts that Artifacts.toml names: the
+# program `wgpu-makie-viewer` for each platform, and the web viewer, the same for every platform.
+# Each run makes a release `build-<commit>` with the files, then commits the new Artifacts.toml to
+# main. Pkg downloads the files of that Artifacts.toml when it installs WgpuMakie.
+name: build
 
 on:
   push:
     branches: [main]
-    paths: ["crates/**", "web/**", ".github/workflows/programs.yml", ".github/artifacts.jl"]
+    paths: ["crates/**", "web/**", ".github/workflows/build.yml", ".github/artifacts.jl"]
   workflow_dispatch:
 
 permissions:
@@ -71,9 +71,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="programs-$(git rev-parse --short=12 HEAD)"
+          tag="build-$(git rev-parse --short=12 HEAD)"
           gh release create "$tag" files/*.tar.gz --target "$GITHUB_SHA" --title "$tag" \
-            --notes "The programs of WgpuMakie built from $GITHUB_SHA."
+            --notes "The viewers of WgpuMakie built from $GITHUB_SHA."
           echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Commit Artifacts.toml
         run: |
@@ -81,6 +81,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Artifacts.toml
-          git commit -m "Use the programs of release $TAG"
+          git commit -m "Use the viewers of release $TAG"
           git pull --rebase origin main
           git push origin HEAD:main
