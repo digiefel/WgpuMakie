@@ -1,0 +1,86 @@
+# Build the programs of WgpuMakie and publish them as the artifacts that Artifacts.toml names: the
+# native viewer `wgpu-makie-viewer` for each platform, and the web viewer, the same for every
+# platform. Each run makes a release `programs-<commit>` with the files, then commits the new
+# Artifacts.toml to main. Pkg downloads the files of that Artifacts.toml when it installs WgpuMakie.
+name: programs
+
+on:
+  push:
+    branches: [main]
+    paths: ["crates/**", "web/**", ".github/workflows/programs.yml", ".github/artifacts.jl"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  native:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-14
+            platform: aarch64-apple-darwin
+          - runner: ubuntu-22.04
+            platform: x86_64-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: cargo build --release --locked -p wgpu-makie-native
+        working-directory: crates
+      - run: tar -czf wgpu-makie-viewer-${{ matrix.platform }}.tar.gz -C crates/target/release wgpu-makie-viewer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: viewer-${{ matrix.platform }}
+          path: wgpu-makie-viewer-${{ matrix.platform }}.tar.gz
+
+  web:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli at the version in Cargo.lock
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' crates/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - run: sh web/build.sh web-viewer
+      - run: tar -czf wgpu-makie-web.tar.gz -C web-viewer .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: wgpu-makie-web.tar.gz
+
+  release:
+    needs: [native, web]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="programs-$(git rev-parse --short=12 HEAD)"
+          gh release create "$tag" files/*.tar.gz --target "$GITHUB_SHA" --title "$tag" \
+            --notes "The programs of WgpuMakie built from $GITHUB_SHA."
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Commit Artifacts.toml
+        run: |
+          julia --startup-file=no .github/artifacts.jl files "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Artifacts.toml
+          git commit -m "Use the programs of release $TAG"
+          git pull --rebase origin main
+          git push origin HEAD:main
