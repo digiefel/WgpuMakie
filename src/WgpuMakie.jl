@@ -14,6 +14,8 @@ using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
 using ShaderAbstractions
 using Sockets
+using Artifacts: @artifact_str
+using Preferences: @load_preference, @set_preferences!
 
 const _DEFAULT_CONFIG = Makie.Attributes(
     title = "WgpuMakie",
@@ -42,6 +44,7 @@ figure = @lock WgpuMakie.FIGURE_LOCK scatter(1:10)
 """
 const FIGURE_LOCK = ReentrantLock()
 
+include("programs.jl")
 include("protocol.jl")
 include("transport.jl")
 include("primitives.jl")

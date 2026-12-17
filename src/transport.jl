@@ -3,22 +3,6 @@
 
 abstract type Viewer end
 
-function find_viewer_binary()
-    env_bin = get(ENV, "WGPU_MAKIE_VIEWER", "")
-    if !isempty(env_bin) && isfile(env_bin)
-        return env_bin
-    end
-    crate_root = joinpath(@__DIR__, "..", "crates", "target")
-    for profile in ("release", "debug")
-        cand = joinpath(crate_root, profile, "wgpu-makie-viewer")
-        isfile(cand) && return cand
-    end
-    error(
-        "Could not find `wgpu-makie-viewer` binary under $crate_root. " *
-        "Build it with `cargo build --release --bin wgpu-makie-viewer` in the folder `crates` of WgpuMakie."
-    )
-end
-
 mutable struct ViewerProcess <: Viewer
     socket_path::String
     server::Sockets.PipeServer
@@ -40,7 +24,7 @@ end
 const _SOCKET_COUNTER = Threads.Atomic{UInt64}(0)
 
 function start_viewer!(on_event::Function; headless::Bool = false)
-    bin = find_viewer_binary()
+    bin = viewer_program()
     seq = Threads.atomic_add!(_SOCKET_COUNTER, UInt64(1))
     socket_path = joinpath(
         "/tmp",

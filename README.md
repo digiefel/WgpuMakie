@@ -14,11 +14,17 @@ save("points.png", fig)
 save("points.svg", fig)   # vector shapes, one group for each plot
 ```
 
-Before the first use, build the viewer, the Rust program that draws the figure:
+The viewer, the Rust program that draws the figure, comes prebuilt: Pkg installs it with
+WgpuMakie, for macOS on Apple silicon and for Linux on x86-64. To work on the Rust code, build the
+viewer and tell WgpuMakie to use your build, which takes effect when Julia starts again:
 
 ```bash
 cd crates && cargo build --release --bin wgpu-makie-viewer
+julia --project=. -e 'using WgpuMakie; WgpuMakie.use_local_build!()'
 ```
+
+The workflow `.github/workflows/programs.yml` builds the programs from each commit that changes
+`crates` or `web`, publishes them as a release, and commits the `Artifacts.toml` that names them.
 
 [`examples/`](examples/README.md) shows one feature in each script, from 2D lines to 10 million
 points, live streaming at 60 Hz, annotations and the editor.
@@ -56,15 +62,16 @@ The viewer is a set of crates in [`crates/`](crates/):
 | `wgpu-makie-embed` | the viewer without a window of its own, for an application that gives it one |
 | `wgpu-makie-web` | the viewer compiled to WebAssembly, which draws with WebGPU in a page |
 
-Build the web viewer with [`web/build.sh`](web/build.sh). It needs the `wasm32-unknown-unknown` Rust
-target and `wasm-bindgen-cli` at the version in `crates/Cargo.lock`. A web page imports `openViewer`
-from `web/viewer.js`; an application that ships the viewer passes `build.sh` a folder of its own,
-which receives `viewer.js`, `pixels.js` and the WebAssembly module.
+Pkg installs the web viewer too. `WgpuMakie.web_viewer_folder()` gives its folder, which holds
+`viewer.js`, `pixels.js` and the WebAssembly module; a web page imports `openViewer` from
+`viewer.js`. To build it yourself, for `use_local_build!`, run [`web/build.sh`](web/build.sh). It
+needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the version in
+`crates/Cargo.lock`.
 
 ## Tests
 
 `julia --project=. -e 'using Pkg; Pkg.test()'` runs the tests from this folder. They include
 `test/web.jl`, which runs on macOS only: it opens a figure of the web viewer in Chrome for Testing,
 and checks the size of the viewer and how fast the page shows the figure against target limits.
-Build the web viewer with `sh web/build.sh` first. You can also run it alone with
+You can also run it alone with
 `julia --project=. test/web.jl`.

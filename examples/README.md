@@ -2,14 +2,6 @@
 
 Each script opens an interactive viewer window showing one `WgpuMakie` or `Grafico` feature.
 
-## Setup
-
-Build the Rust viewer binary once:
-
-```bash
-cd crates && cargo build --release --bin wgpu-makie-viewer
-```
-
 ## Examples
 
 - `01_lines_scatter_2d.jl`: 2D lines, segments, colored scatter points, and axis labels.
