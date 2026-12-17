@@ -44,12 +44,12 @@ async function mount(slot, first) {
   return { viewer, canvas, touch };
 }
 
-// Mouse and touch input in the viewer's coordinates: logical pixels from the bottom-left corner.
+// Mouse and touch input in the viewer's coordinates: logical pixels from the top left corner.
 // The viewer numbers buttons 0 = left (zoom to a rectangle), 1 = right (pan), 2 = middle.
 function attachPointer(canvas, viewer, touch, oneFinger) {
   const at = (ev) => {
     const r = canvas.getBoundingClientRect();
-    return [(ev.clientX - r.left) * WIDTH / r.width, HEIGHT - (ev.clientY - r.top) * HEIGHT / r.height];
+    return [(ev.clientX - r.left) * WIDTH / r.width, (ev.clientY - r.top) * HEIGHT / r.height];
   };
   const mods = (ev) => (ev.shiftKey ? 1 : 0) | (ev.ctrlKey || ev.metaKey ? 2 : 0) | (ev.altKey ? 4 : 0);
   const fingers = new Map();
@@ -59,17 +59,17 @@ function attachPointer(canvas, viewer, touch, oneFinger) {
     canvas.setPointerCapture(ev.pointerId);
     if (ev.pointerType === "mouse") {
       viewer.on_pointer_move(...at(ev));
-      viewer.on_pointer_down([0, 2, 1][ev.button] ?? 0, mods(ev));
+      viewer.on_pointer_down(...at(ev), [0, 2, 1][ev.button] ?? 0, mods(ev));
       return touch();
     }
     fingers.set(ev.pointerId, at(ev));
     tap = fingers.size === 1 ? at(ev) : null;
     if (fingers.size === 1) {
       viewer.on_pointer_move(...at(ev));
-      viewer.on_pointer_down(oneFinger, 0);
+      viewer.on_pointer_down(...at(ev), oneFinger, 0);
     } else if (fingers.size === 2) {
       // A second finger ends the drag and starts a pinch.
-      viewer.on_pointer_up(oneFinger);
+      viewer.on_pointer_up(...at(ev), oneFinger);
       pinch = spread();
     }
     touch();
@@ -88,7 +88,7 @@ function attachPointer(canvas, viewer, touch, oneFinger) {
       // Zoom about the middle of the two fingers by the change of their distance.
       const now = spread();
       viewer.on_pointer_move(...now.middle);
-      viewer.on_wheel(0, Math.log(now.distance / pinch.distance) / -Math.log(1 - ZOOM_PER_STEP), 0);
+      viewer.on_wheel(...now.middle, 0, Math.log(now.distance / pinch.distance) / -Math.log(1 - ZOOM_PER_STEP), 0, 0, 0);
       pinch = now;
     }
     touch();
@@ -96,17 +96,17 @@ function attachPointer(canvas, viewer, touch, oneFinger) {
 
   const lift = (ev) => {
     if (ev.pointerType === "mouse") {
-      viewer.on_pointer_up([0, 2, 1][ev.button] ?? 0);
+      viewer.on_pointer_up(...at(ev), [0, 2, 1][ev.button] ?? 0);
       return touch();
     }
     if (!fingers.delete(ev.pointerId)) return;
-    if (fingers.size === 0 && !pinch) viewer.on_pointer_up(oneFinger);
+    if (fingers.size === 0 && !pinch) viewer.on_pointer_up(...at(ev), oneFinger);
     // A double tap resets the limits, as a ctrl-click does with the mouse.
     const p = at(ev);
     if (tap && Math.hypot(p[0] - tap[0], p[1] - tap[1]) < 8) {
       if (ev.timeStamp - lastTap < 350) {
-        viewer.on_pointer_down(0, 2);
-        viewer.on_pointer_up(0);
+        viewer.on_pointer_down(...p, 0, 2);
+        viewer.on_pointer_up(...p, 0);
         lastTap = 0;
       } else lastTap = ev.timeStamp;
     }
@@ -120,7 +120,7 @@ function attachPointer(canvas, viewer, touch, oneFinger) {
   canvas.addEventListener("wheel", (ev) => {
     ev.preventDefault();
     viewer.on_pointer_move(...at(ev));
-    viewer.on_wheel(ev.deltaX / 40, -ev.deltaY / 40, mods(ev));
+    viewer.on_wheel(...at(ev), ev.deltaX / 40, -ev.deltaY / 40, -ev.deltaX, -ev.deltaY, mods(ev));
     touch();
   }, { passive: false });
 

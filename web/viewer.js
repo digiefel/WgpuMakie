@@ -170,7 +170,9 @@ export async function openViewer(element, first, send, resized = () => {}) {
   // While a text field of the editor has the keyboard, the keys go to it and not to the page.
   const key = pressed => event => {
     if (viewer.on_key(event.key, pressed, event.repeat, modifiers(event))) {
-      event.preventDefault()
+      // Cmd or Ctrl + V keeps its default, so that the browser sends the paste event below.
+      const paste = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v'
+      if (!paste) event.preventDefault()
       event.stopPropagation()
       const printable = event.key.length === 1 || event.key === 'Unidentified'
       if (pressed && printable && !event.ctrlKey && !event.metaKey && event.key !== 'Unidentified') viewer.on_text(event.key)
