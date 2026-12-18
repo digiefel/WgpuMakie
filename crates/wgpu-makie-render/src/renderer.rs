@@ -109,6 +109,32 @@ impl WgpuRenderer {
         Self::with_pipelines(device, queue, RenderPipelines::new(device, color_format))
     }
 
+    /// Free the graphics memory of the textures and buffers of the renderer and of its plots at once,
+    /// leaving the pipelines, which other renderers may share. A browser frees them only when its
+    /// garbage collector collects them. The renderer draws nothing afterwards.
+    pub fn destroy(&mut self) {
+        for (_, record) in self.cache.plots.drain() {
+            record.gpu.destroy();
+        }
+        for texture in [
+            self.oit_accum_tex.take(),
+            self.oit_reveal_tex.take(),
+            self.msaa_color_tex.take(),
+            self.depth_tex.take(),
+            self.pick_color_tex.take(),
+            self.pick_depth_tex.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            texture.2.destroy();
+        }
+        self.oit_composite_bg = None;
+        self.atlas_tex.0.destroy();
+        self.dummy_rgba_tex.0.destroy();
+        self.dummy_storage.destroy();
+    }
+
     /// A renderer that draws with `pipelines`, made on the same `device`.
     pub fn with_pipelines(
         device: &wgpu::Device,

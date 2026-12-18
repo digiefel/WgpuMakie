@@ -821,14 +821,19 @@ fn draw_mapping_rows(
         .copied()
         .filter(|r| !entries.iter().any(|e| e.role == *r))
         .collect();
+    // The row starts without a role: what a position means depends on the plot type, such as the
+    // first position of `Lines`, which is y when it is the only one, so the user picks the role.
     if !unmapped.contains(&model.add_mapping_role.as_str()) {
-        if let Some(first) = unmapped.first() {
-            model.add_mapping_role = first.to_string();
-        }
+        model.add_mapping_role.clear();
     }
     ui.horizontal(|ui| {
+        let role = if model.add_mapping_role.is_empty() {
+            egui::RichText::new("role").weak()
+        } else {
+            egui::RichText::new(&model.add_mapping_role)
+        };
         egui::ComboBox::from_id_salt(format!("add_map_role_{layer_id:?}"))
-            .selected_text(&model.add_mapping_role)
+            .selected_text(role)
             .width(LABEL_COL_WIDTH)
             .show_ui(ui, |ui| {
                 for &r in &unmapped {
@@ -852,7 +857,7 @@ fn draw_mapping_rows(
             );
         }
         if add_slot_button(ui, "Add mapping").clicked()
-            && !unmapped.is_empty()
+            && !model.add_mapping_role.is_empty()
             && !model.add_mapping_col.trim().is_empty()
         {
             model.push_command(

@@ -15,7 +15,6 @@ using PrecompileTools: @compile_workload, @setup_workload
 using ShaderAbstractions
 using Libdl
 using Artifacts: Artifacts, @artifact_str
-using Preferences: @load_preference, @set_preferences!
 
 const _DEFAULT_CONFIG = Makie.Attributes(
     title = "WgpuMakie",
