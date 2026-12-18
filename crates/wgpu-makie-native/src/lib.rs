@@ -578,8 +578,7 @@ impl ViewerApp {
 }
 
 impl ViewerApp {
-    fn open_window(&mut self, event_loop: &ActiveEventLoop) {
-
+    fn open_window(&mut self, event_loop: &ActiveEventLoop, gpu: &mut Option<Gpu>) {
         let attrs = Window::default_attributes()
             .with_title(&self.graph.title)
             .with_visible(false)
@@ -589,28 +588,22 @@ impl ViewerApp {
             ));
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
-            Box::new(window.clone()),
-        ));
-        let surface = instance
+        if gpu.is_none() {
+            *gpu = Gpu::new(event_loop);
+        }
+        let shared = gpu.as_mut().expect("request a wgpu adapter and device");
+        let surface = shared
+            .instance
             .create_surface(window.clone())
             .expect("create surface");
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            ..Default::default()
-        }))
-        .expect("request wgpu adapter");
-
+        // The adapter of the shared device may not reach this window, on a computer with two GPUs.
+        if !shared.adapter.is_surface_supported(&surface) {
+            panic!("the GPU device of WgpuMakie cannot draw into this window");
+        }
+        let (adapter, device, queue) = (&shared.adapter, shared.device.clone(), shared.queue.clone());
         let info = adapter.get_info();
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("wgpu_makie_window_device"),
-            ..Default::default()
-        }))
-        .expect("request wgpu device");
 
-        let caps = surface.get_capabilities(&adapter);
+        let caps = surface.get_capabilities(adapter);
         let color_format = caps
             .formats
             .iter()
@@ -633,7 +626,7 @@ impl ViewerApp {
 
         let scale_factor = window.scale_factor() as f32;
         self.graph.px_per_unit = scale_factor;
-        let renderer = WgpuRenderer::new(&device, &queue, color_format);
+        let renderer = WgpuRenderer::with_pipelines(&device, &queue, shared.pipelines(color_format));
         let egui_ctx = egui::Context::default();
         let egui_state = egui_winit::State::new(
             egui_ctx.clone(),
@@ -1349,10 +1342,53 @@ impl ViewerApp {
     }
 }
 
+/// The GPU device that every window of the process draws with, and its pipelines for each color
+/// format of a window. Making the device and compiling the pipelines takes most of the time of
+/// opening a window: 166 of 200 ms with Mesa's software driver lavapipe.
+pub struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipelines: Vec<wgpu_makie_render::RenderPipelines>,
+}
+
+impl Gpu {
+    fn new(event_loop: &ActiveEventLoop) -> Option<Gpu> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
+            Box::new(event_loop.owned_display_handle()),
+        ));
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .ok()?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("wgpu_makie_window_device"),
+            ..Default::default()
+        }))
+        .ok()?;
+        Some(Gpu { instance, adapter, device, queue, pipelines: Vec::new() })
+    }
+
+    // The pipelines that draw into textures of `format`, compiled at the first request.
+    fn pipelines(&mut self, format: wgpu::TextureFormat) -> wgpu_makie_render::RenderPipelines {
+        if let Some(found) = self.pipelines.iter().find(|p| p.color_format() == format) {
+            return found.clone();
+        }
+        let new = wgpu_makie_render::RenderPipelines::new(&self.device, format);
+        self.pipelines.push(new.clone());
+        new
+    }
+}
+
 /// The handler of the event loop: it keeps the figure of each connection and passes each event to
 /// the figure that it concerns.
 pub struct Hub {
     apps: HashMap<u64, ViewerApp>,
+    gpu: Option<Gpu>,
     windows: HashMap<WindowId, u64>,
     // Whether the event loop ends once no figure is left, as the program `wgpu-makie-viewer` does.
     exit_when_empty: bool,
@@ -1360,7 +1396,7 @@ pub struct Hub {
 
 impl Hub {
     pub fn new(exit_when_empty: bool) -> Self {
-        Hub { apps: HashMap::new(), windows: HashMap::new(), exit_when_empty }
+        Hub { apps: HashMap::new(), gpu: None, windows: HashMap::new(), exit_when_empty }
     }
 
     // Drop the figure of `id` if it is closed, and end the event loop if it was the last one and
@@ -1384,13 +1420,22 @@ impl Hub {
 }
 
 impl ApplicationHandler<HubEvent> for Hub {
-    fn resumed(&mut self, _event_loop: &ActiveEventLoop) {}
+    // Make the GPU device and compile the pipelines for the usual color format of a window as the
+    // event loop starts, so that the first window opens as fast as the next ones.
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gpu.is_none() {
+            self.gpu = Gpu::new(event_loop);
+            if let Some(gpu) = &mut self.gpu {
+                gpu.pipelines(wgpu::TextureFormat::Bgra8Unorm);
+            }
+        }
+    }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HubEvent) {
         match event {
             HubEvent::Open { id, out } => {
                 let mut app = ViewerApp::new(out);
-                app.open_window(event_loop);
+                app.open_window(event_loop, &mut self.gpu);
                 if let Some(ws) = &app.win {
                     self.windows.insert(ws.window.id(), id);
                 }
