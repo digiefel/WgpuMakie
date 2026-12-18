@@ -1100,8 +1100,8 @@ end
         close(scr_m)
     end
 
-    # A window needs a screen: macOS, or a display server on Linux.
-    if Sys.isapple() || haskey(ENV, "DISPLAY") || haskey(ENV, "WAYLAND_DISPLAY")
+    # A window needs a screen: macOS, Windows, or a display server on Linux.
+    if Sys.isapple() || Sys.iswindows() || haskey(ENV, "DISPLAY") || haskey(ENV, "WAYLAND_DISPLAY")
         @testset "display(fig) shows each new figure in the open window" begin
             first_fig = Figure()
             scatter(first_fig[1, 1], 1:10; color = :red, markersize = 30)
@@ -1144,5 +1144,6 @@ end
     end
 end
 
-# The WebAssembly viewer in a web page: its size and how fast a page shows a figure.
-include("web.jl")
+# The WebAssembly viewer in a web page: its size and how fast a page shows a figure. The test
+# argument "native" leaves it out, for a computer without the web viewer's build, such as CI.
+"native" in ARGS || include("web.jl")

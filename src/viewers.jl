@@ -12,7 +12,7 @@ const LOCAL_BUILD = @load_preference("local_build", false)
 """
     use_local_build!(on::Bool = true)
 
-Make WgpuMakie use the viewers built in its own folder, `crates/target/release/wgpu-makie-viewer`
+Make WgpuMakie use the viewers built in its own folder, the library in `crates/target/release`
 and the web viewer in `web`, instead of the ones that Pkg installed. Takes effect when Julia starts
 again. The setting lives in the `LocalPreferences.toml` of the active environment.
 """

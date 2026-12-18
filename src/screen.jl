@@ -84,8 +84,8 @@ end
 """
     WgpuMakie.Screen
 
-Makie screen backed by an out-of-process Rust `wgpu` viewer communicating over a
-Unix domain socket. Supports both native GPU windows and headless offscreen rendering.
+Makie screen that draws with the Rust viewer, a library loaded into Julia's process, in a native
+window or offscreen.
 
 As in GLMakie, `display(fig)` shows each new figure in the window that is already open, and the
 figure shown there before loses its screen. A screen made with `WgpuMakie.Screen()` opens a window
