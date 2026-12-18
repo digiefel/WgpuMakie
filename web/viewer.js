@@ -26,13 +26,15 @@ let creating = Promise.resolve()
  * each time it changes, for the page to give it to the figure in Julia.
  *
  * `receive` applies later messages, and the viewer draws them at the next frame. `restart` starts a
- * new figure with its first messages, in the same canvas and with the same panels.
+ * new figure with its first messages, in the same canvas and with the same panels, and frees the
+ * graphics memory of the old figure; it returns `false`, and draws nothing, when the graphics device
+ * of the page was lost, as after a reset of the graphics card, so that the page opens a new viewer.
  *
  * @param {HTMLElement} element
  * @param {Uint8Array[]} first
  * @param {(message: Uint8Array) => void} send
  * @param {(size: { width: number, height: number }) => void} [resized]
- * @returns {Promise<{ receive(messages: Uint8Array[]): void, restart(first: Uint8Array[]): void, close(): void }>}
+ * @returns {Promise<{ receive(messages: Uint8Array[]): void, restart(first: Uint8Array[]): boolean, close(): void }>}
  */
 export async function openViewer(element, first, send, resized = () => {}) {
   await (loading ??= init())
@@ -201,8 +203,9 @@ export async function openViewer(element, first, send, resized = () => {}) {
   return {
     receive,
     restart(first) {
-      viewer.restart()
+      if (!viewer.restart()) return false
       receive(first)
+      return true
     },
     close() {
       stop()

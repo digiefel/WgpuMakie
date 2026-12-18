@@ -16,11 +16,17 @@ save("points.svg", fig)   # vector shapes, one group for each plot
 
 The viewer, the Rust program that draws the figure, comes prebuilt: Pkg installs it with
 WgpuMakie, for macOS on Apple silicon and for Linux on x86-64. To work on the Rust code, build the
-viewer and tell WgpuMakie to use your build, which takes effect when Julia starts again:
+viewer, and point its artifact at your build in `~/.julia/artifacts/Overrides.toml`, as for any
+artifact of any package:
 
 ```bash
 cd crates && cargo build --release --bin wgpu-makie-viewer
-julia --project=. -e 'using WgpuMakie; WgpuMakie.use_local_build!()'
+```
+
+```toml
+[7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d]
+wgpu_makie_viewer = "/path/to/WgpuMakie/crates/target/release"
+wgpu_makie_web = "/path/to/WgpuMakie/web"
 ```
 
 To publish new viewers, raise the version in `Project.toml` and push it to `main`. The workflow
@@ -65,7 +71,7 @@ The viewer is a set of crates in [`crates/`](crates/):
 
 Pkg installs the web viewer too. `WgpuMakie.web_viewer_folder()` gives its folder, which holds
 `viewer.js`, `pixels.js` and the WebAssembly module; a web page imports `openViewer` from
-`viewer.js`. To build it yourself, for `use_local_build!`, run [`web/build.sh`](web/build.sh). It
+`viewer.js`. To build it yourself, for the override above, run [`web/build.sh`](web/build.sh). It
 needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the version in
 `crates/Cargo.lock`.
 
