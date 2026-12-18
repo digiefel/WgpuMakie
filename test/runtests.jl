@@ -651,6 +651,20 @@ end
         close(scr3)
     end
 
+    @testset "The viewer zooms an axis made after display, as in the REPL" begin
+        fig = Figure(size = (400, 300))
+        scr = display(fig)
+        ax = lines(fig[1, 1], 1:10, 1:10).axis
+        # The update that the new plots start tells the viewer about the axis.
+        t0 = time()
+        while !haskey(scr.id_to_axis, UInt64(objectid(ax))) && time() - t0 < 5
+            sleep(0.05)
+        end
+        @test haskey(scr.id_to_axis, UInt64(objectid(ax)))
+        @test WgpuMakie._extract_axis_interactions(ax)["scroll_zoom"] == [true, true]
+        close(scr)
+    end
+
     @testset "Zooming updates shifted scene viewports on multi-subplot layouts" begin
         fig_z = Makie.Figure(size = (960, 480))
         ax1 = Makie.Axis(fig_z[1, 1]; title = "Heatmap", xlabel = "x", ylabel = "y")

@@ -383,6 +383,7 @@ function Base.insert!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
             _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
             !isempty(msgs) && _send_batch!(screen, msgs)
         end
+        _sync_new_axes!(screen)
         return nothing
     end
 end

@@ -379,6 +379,34 @@ function _send_batch!(screen, msgs)
     return nothing
 end
 
+# Make `screen` follow `ax`: the viewer zooms and pans it in place of Makie, and a change of its
+# limits or of its zoom and pan settings goes to the viewer. An axis made after the figure is
+# displayed, as `hist(fig[1, 1], data)` in the REPL, comes here too.
+function _track_axis!(screen, ax::Makie.Axis)
+    aid = UInt64(objectid(ax))
+    screen.id_to_axis[aid] = ax
+    _replace_interactions!(ax)
+    if !haskey(screen.axis_observers, aid)
+        settings = (ax.xrectzoom, ax.yrectzoom, ax.xzoomlock, ax.yzoomlock, ax.xpanlock, ax.ypanlock, ax.panbutton)
+        screen.axis_observers[aid] = [on(_AxisDirtyHook(screen, ax), o) for o in (ax.finallimits, settings...)]
+    end
+    return nothing
+end
+
+# Send the axes of the figure that the viewer does not have yet, and the layout. An axis made after
+# the figure was displayed, as by `hist(fig[1, 1], data)` in the REPL, joins the figure only after
+# the plots of its decorations reach the screen, so the first plot drawn in it sends it.
+function _sync_new_axes!(screen)
+    figure = screen.figure
+    isnothing(figure) && return nothing
+    any(blk -> blk isa Makie.Axis && !haskey(screen.id_to_axis, UInt64(objectid(blk))), figure.content) || return nothing
+    msgs = Dict{String, Any}[]
+    _collect_figure_axes_msgs!(screen, figure, msgs)
+    _collect_layout_meta_msg!(screen, figure, msgs)
+    _send_batch!(screen, msgs)
+    return nothing
+end
+
 function _collect_figure_axes_msgs!(
     screen,
     figure::Union{Nothing, Makie.Figure},
@@ -391,17 +419,12 @@ function _collect_figure_axes_msgs!(
         if blk isa Makie.Axis
             aid = UInt64(objectid(blk))
             push!(live_axes, aid)
-            screen.id_to_axis[aid] = blk
-            _replace_interactions!(blk)
+            _track_axis!(screen, blk)
             push!(msgs, Dict{String, Any}(
                 "op" => "upsert_axis_meta",
                 "axis" => _extract_axis_meta(blk),
             ))
             !isnothing(emitted_axes) && push!(emitted_axes, aid)
-            if !haskey(screen.axis_observers, aid)
-                settings = (blk.xrectzoom, blk.yrectzoom, blk.xzoomlock, blk.yzoomlock, blk.xpanlock, blk.ypanlock, blk.panbutton)
-                screen.axis_observers[aid] = [on(_AxisDirtyHook(screen, blk), o) for o in (blk.finallimits, settings...)]
-            end
         elseif blk isa Makie.Axis3
             aid = UInt64(objectid(blk))
             screen.id_to_axis3[aid] = blk
@@ -621,7 +644,7 @@ function _collect_flush_msgs!(
                 aid = UInt64(objectid(ax))
                 aid in emitted_axes && continue
                 push!(emitted_axes, aid)
-                screen.id_to_axis[aid] = ax
+                _track_axis!(screen, ax)
                 push!(msgs, Dict{String, Any}(
                     "op" => "upsert_axis_meta",
                     "axis" => _extract_axis_meta(ax),
