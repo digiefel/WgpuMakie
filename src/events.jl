@@ -334,6 +334,8 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
         h = Int(msg["height"])
         ppu = Float64(msg["px_per_unit"])
         _apply_resize!(screen, w, h, ppu)
+    elseif op == "key_event"
+        _apply_key_event!(evs, msg)
     elseif op == "pointer_event"
         x = Float64(msg["x"])
         y = Float64(msg["y"])
@@ -354,6 +356,56 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
             sc = msg["scroll"]
             evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
         end
+    end
+    return nothing
+end
+
+# The Makie keys of the named keys that the viewer sends: winit's names, as `Named(ArrowLeft)`, with
+# Space, Enter and Escape plain. Shift, Ctrl and Alt come with the modifiers of each event.
+const _NAMED_KEYS = Dict{String, Makie.Keyboard.Button}(
+    "Space" => Makie.Keyboard.space,
+    "Enter" => Makie.Keyboard.enter,
+    "Escape" => Makie.Keyboard.escape,
+    "Named(Tab)" => Makie.Keyboard.tab,
+    "Named(Backspace)" => Makie.Keyboard.backspace,
+    "Named(Delete)" => Makie.Keyboard.delete,
+    "Named(Insert)" => Makie.Keyboard.insert,
+    "Named(ArrowLeft)" => Makie.Keyboard.left,
+    "Named(ArrowRight)" => Makie.Keyboard.right,
+    "Named(ArrowUp)" => Makie.Keyboard.up,
+    "Named(ArrowDown)" => Makie.Keyboard.down,
+    "Named(PageUp)" => Makie.Keyboard.page_up,
+    "Named(PageDown)" => Makie.Keyboard.page_down,
+    "Named(Home)" => Makie.Keyboard.home,
+    "Named(End)" => Makie.Keyboard._end,
+)
+
+const _CHARACTER_KEYS = Set(Int(k) for k in instances(Makie.Keyboard.Button) if 32 <= Int(k) < 256)
+
+# The Makie key of a key that the viewer names, as winit gives it: the character for a key that
+# types one, such as "x". Makie numbers such keys by their character, upper case for a letter.
+function _makie_key(name::AbstractString)
+    haskey(_NAMED_KEYS, name) && return _NAMED_KEYS[name]
+    length(name) == 1 || return Makie.Keyboard.unknown
+    code = Int(uppercase(name[1]))
+    return code in _CHARACTER_KEYS ? Makie.Keyboard.Button(code) : Makie.Keyboard.unknown
+end
+
+# Give Makie a key press or release in the viewer, as GLMakie gives the keys of its window, so that
+# `ispressed`, `events(fig).keyboardbutton` and Makie's own interactions, such as a zoom limited to
+# x while x is held, see every key.
+function _apply_key_event!(evs::Makie.Events, msg::AbstractDict)
+    _sync_modifiers!(evs, UInt8(get(msg, "modifiers", 0)))
+    key = _makie_key(String(msg["key"]))
+    pressed = Bool(msg["pressed"])
+    if key != Makie.Keyboard.unknown
+        action = !pressed ? Makie.Keyboard.release :
+            key in evs.keyboardstate ? Makie.Keyboard.repeat : Makie.Keyboard.press
+        evs.keyboardbutton[] = Makie.KeyEvent(key, action)
+    end
+    text = get(msg, "text", nothing)
+    if pressed && text isa AbstractString
+        foreach(c -> isprint(c) && (evs.unicode_input[] = c), text)
     end
     return nothing
 end

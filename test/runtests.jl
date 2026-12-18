@@ -665,6 +665,26 @@ end
         close(scr)
     end
 
+    @testset "Makie sees the keys pressed in the viewer" begin
+        fig = Figure(size = (400, 300))
+        scr = display(fig)
+        typed = Char[]
+        on(c -> push!(typed, c), events(fig).unicode_input)
+        key(name, pressed; text = nothing) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+            "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => 0x00, "text" => text))
+        key("x", true; text = "x")
+        @test ispressed(fig.scene, Keyboard.x)
+        @test events(fig).keyboardbutton[] == Makie.KeyEvent(Keyboard.x, Keyboard.press)
+        key("x", true; text = "x")
+        @test events(fig).keyboardbutton[].action == Keyboard.repeat
+        key("x", false)
+        @test !ispressed(fig.scene, Keyboard.x)
+        key("Named(ArrowLeft)", true)
+        @test ispressed(fig.scene, Keyboard.left)
+        @test typed == ['x', 'x']
+        close(scr)
+    end
+
     @testset "Zooming updates shifted scene viewports on multi-subplot layouts" begin
         fig_z = Makie.Figure(size = (960, 480))
         ax1 = Makie.Axis(fig_z[1, 1]; title = "Heatmap", xlabel = "x", ylabel = "y")
