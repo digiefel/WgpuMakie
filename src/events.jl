@@ -28,50 +28,6 @@ function _apply_resize!(screen, w::Int, h::Int, ppu::Float64)
     return nothing
 end
 
-# Apply the limits that the viewer gives to each axis, by its id, after a zoom, a pan or a reset.
-function _apply_axis_limits!(screen, updates::Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}})
-    isempty(updates) && return nothing
-    max_seq = UInt64(0)
-    prev_defer = screen.defer_flush[]
-    screen.defer_flush[] = true
-    screen.syncing_from_viewer[] = true
-    try
-        for (aid, (lims, seq, reset)) in updates
-            seq > max_seq && (max_seq = seq)
-            ax = get(screen.id_to_axis, aid, nothing)
-            isnothing(ax) && continue
-            xmin, ymin, xmax, ymax = lims[1], lims[2], lims[3], lims[4]
-            if xmax > xmin && ymax > ymin
-                ax.targetlimits[] = GeometryBasics.Rect2d(xmin, ymin, xmax - xmin, ymax - ymin)
-                screen.axislimits[] = AxisLimitsEvent(ax, reset ? nothing : copy(lims))
-                @lock screen.sync_lock begin
-                    push!(screen.dirty_axes, ax)
-                    for lx in ax.xaxislinks
-                        push!(screen.dirty_axes, lx)
-                    end
-                    for ly in ax.yaxislinks
-                        push!(screen.dirty_axes, ly)
-                    end
-                end
-            end
-        end
-    finally
-        screen.syncing_from_viewer[] = false
-        screen.defer_flush[] = prev_defer
-    end
-    viewport_changed = @lock screen.sync_lock begin
-        changed = !isempty(screen.dirty_scenes)
-        if changed
-            for ax in values(screen.id_to_axis)
-                push!(screen.dirty_axes, ax)
-            end
-        end
-        changed
-    end
-    flush_updates!(screen; ack_seq = max_seq, include_layout = viewport_changed)
-    return nothing
-end
-
 function _apply_camera3d!(screen, updates::Dict{UInt64, Tuple{Dict{String, Any}, UInt64}})
     isempty(updates) && return nothing
     max_seq = UInt64(0)
@@ -113,18 +69,16 @@ function _ensure_event_worker!(screen)
                 break
             end
             while screen.open
-                rsz, ax_lims, cam3d, ev_list = @lock screen.event_lock begin
+                rsz, cam3d, ev_list = @lock screen.event_lock begin
                     r = screen.pending_resize[]
                     screen.pending_resize[] = nothing
-                    a = copy(screen.pending_axis_limits)
-                    empty!(screen.pending_axis_limits)
                     c = copy(screen.pending_camera3d)
                     empty!(screen.pending_camera3d)
                     e = copy(screen.pending_events)
                     empty!(screen.pending_events)
-                    (r, a, c, e)
+                    (r, c, e)
                 end
-                if isnothing(rsz) && isempty(ax_lims) && isempty(cam3d) && isempty(ev_list)
+                if isnothing(rsz) && isempty(cam3d) && isempty(ev_list)
                     break
                 end
                 screen.open || break
@@ -132,9 +86,6 @@ function _ensure_event_worker!(screen)
                     @lock FIGURE_LOCK begin
                         if !isnothing(rsz)
                             _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
-                        end
-                        if !isempty(ax_lims)
-                            _apply_axis_limits!(screen, ax_lims)
                         end
                         if !isempty(cam3d)
                             _apply_camera3d!(screen, cam3d)
@@ -197,11 +148,6 @@ function _enqueue_viewer_event!(screen, msg::AbstractDict)
                 Int(msg["height"]),
                 Float64(msg["px_per_unit"]),
             )
-        elseif op == "axis_limits_changed"
-            lims = msg["limits"]
-            vec = Float64[Float64(lims[1]), Float64(lims[2]), Float64(lims[3]), Float64(lims[4])]
-            seq = UInt64(get(msg, "seq", 0))
-            screen.pending_axis_limits[UInt64(msg["axis_id"])] = (vec, seq, Bool(get(msg, "reset", false)))
         elseif op == "camera3d_changed"
             sid = UInt64(msg["scene_id"])
             seq = UInt64(get(msg, "seq", 0))
@@ -276,13 +222,7 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
     isnothing(scene) && return nothing
     evs = Makie.events(scene)
 
-    if op == "axis_limits_changed"
-        aid = UInt64(msg["axis_id"])
-        lims = msg["limits"]
-        vec = Float64[Float64(lims[1]), Float64(lims[2]), Float64(lims[3]), Float64(lims[4])]
-        seq = UInt64(get(msg, "seq", 0))
-        _apply_axis_limits!(screen, Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}(aid => (vec, seq, Bool(get(msg, "reset", false)))))
-    elseif op == "camera3d_changed"
+    if op == "camera3d_changed"
         sid = UInt64(msg["scene_id"])
         seq = UInt64(get(msg, "seq", 0))
         d = Dict{String, Any}(string(k) => v for (k, v) in pairs(msg))

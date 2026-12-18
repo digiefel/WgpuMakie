@@ -1,41 +1,15 @@
-//! 2D AxisGestures-compatible camera/zoom/pan and 3D orbit/pan/zoom controller.
+//! The camera of 3D scenes, which the viewer turns, pans and zooms itself. Makie zooms and pans
+//! 2D axes in Julia, from the pointer and key events that the viewer sends.
 
 use crate::scene::{SceneGraph, SceneNode};
 use glam::{Mat4, Vec3};
-use wgpu_makie_proto::{AxisInteractions, AxisMeta, AxisScale, LayoutBlockKind, Scroll};
+use wgpu_makie_proto::{AxisMeta, AxisScale, LayoutBlockKind};
 
-/// The share of an axis that one step of a scroll zooms out of.
-pub const ZOOM_PER_STEP: f64 = 0.1;
-/// The pixels of a touchpad scroll that make one step of `CameraController::on_scroll`.
+/// The pixels of a touchpad scroll that make one step of a scroll, as one notch of a mouse wheel.
 pub const PIXELS_PER_STEP: f64 = 40.0;
-const MIN_RECT_PX: f64 = 5.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GestureKind {
-    Pan,
-    RectangleZoom,
-}
-
-impl GestureKind {
-    /// Whether the gesture can change x and y.
-    fn directions(self, interactions: &AxisInteractions) -> [bool; 2] {
-        match self {
-            GestureKind::Pan => interactions.pan,
-            GestureKind::RectangleZoom => interactions.rectangle_zoom,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ActiveGesture {
-    pub kind: GestureKind,
-    pub button: u8,
-    pub axis_ids: Vec<u64>,
-    pub dims: [bool; 2],
-    pub start_px: [f64; 2],
-    pub last_px: [f64; 2],
-    pub scene_viewport: [f32; 4],
-}
+/// The share of an axis that one step of a scroll zooms out of: Makie's default `zoomspeed`. A
+/// pinch on a touchpad becomes the scroll that zooms as much.
+pub const ZOOM_PER_STEP: f64 = 0.1;
 
 #[derive(Debug, Clone)]
 pub struct Active3DGesture {
@@ -47,17 +21,12 @@ pub struct Active3DGesture {
 #[derive(Debug, Clone)]
 pub enum InteractionUpdate {
     None,
-    AxisLimits(Vec<(u64, [f64; 4])>),
-    /// The limits of axes that went back to their automatic limits.
-    AxisReset(Vec<(u64, [f64; 4])>),
     Camera3D(u64, [f32; 3], [f32; 3], [f32; 3], f32),
 }
 
 #[derive(Debug, Default)]
 pub struct CameraController {
-    pub gesture_2d: Option<ActiveGesture>,
     pub gesture_3d: Option<Active3DGesture>,
-    pub overlay_rect_px: Option<[f32; 4]>,
 }
 
 pub fn apply_scale(v: f64, scale: AxisScale) -> f64 {
@@ -138,53 +107,22 @@ fn inside_rect(px: [f64; 2], rect: [f32; 4]) -> bool {
     px[0] >= x0 && px[0] <= x0 + w && px[1] >= y0 && px[1] <= y0 + h
 }
 
-fn axis_strip_rect(axis: &AxisMeta, viewport: [f32; 4], dim: usize) -> [f32; 4] {
-    let [x, y, w, h] = viewport;
-    let [left, right, bottom, top] = axis.protrusions;
-    if dim == 0 {
-        if axis.xaxis_top {
-            [x, y + h, w, top]
-        } else {
-            [x, y - bottom, w, bottom]
+/// The topmost visible 3D scene under `pos_px`.
+fn scene_3d_at(graph: &SceneGraph, pos_px: [f64; 2]) -> Option<u64> {
+    let mut hit = None;
+    for &sid in &graph.scene_order {
+        if let Some(s) = graph.scenes.get(&sid) {
+            if s.state.visible && s.state.camera.is_3d && inside_rect(pos_px, s.state.viewport) {
+                hit = Some(sid);
+            }
         }
-    } else if axis.yaxis_right {
-        [x + w, y, right, h]
-    } else {
-        [x - left, y, left, h]
     }
+    hit
 }
 
-fn axis_fraction(axis: &AxisMeta, viewport: [f32; 4], dim: usize, pos_px: [f64; 2]) -> f64 {
-    let origin = viewport[dim] as f64;
-    let width = (viewport[dim + 2] as f64).max(1.0);
-    let val = (pos_px[dim] - origin) / width;
-    let reversed = if dim == 0 { axis.xreversed } else { axis.yreversed };
-    if reversed { 1.0 - val } else { val }
-}
-
-fn apply_axis_window(axis: &AxisMeta, windows: [[f64; 2]; 2]) -> Option<[f64; 4]> {
-    let scales = [axis.xscale, axis.yscale];
-    let mut out = [0.0f64; 4];
-    for dim in 0..2 {
-        let lo = apply_scale(axis.limits[dim], scales[dim]);
-        let hi = apply_scale(axis.limits[dim + 2], scales[dim]);
-        if !lo.is_finite() || !hi.is_finite() {
-            return None;
-        }
-        let span = hi - lo;
-        let new_lo = inverse_scale(lo + windows[dim][0] * span, scales[dim]);
-        let new_hi = inverse_scale(lo + windows[dim][1] * span, scales[dim]);
-        if !new_lo.is_finite() || !new_hi.is_finite() || (new_hi - new_lo).abs() <= 1e-15 {
-            return None;
-        }
-        out[dim] = new_lo;
-        out[dim + 2] = new_hi;
-    }
-    Some(out)
-}
-
-fn zoomed_window(center: f64, share: f64) -> [f64; 2] {
-    [center * (1.0 - share), center + (1.0 - center) * share]
+fn camera_update(scene_id: u64, node: &SceneNode) -> InteractionUpdate {
+    let c = &node.state.camera;
+    InteractionUpdate::Camera3D(scene_id, c.eyeposition, c.lookat, c.upvector, c.fov)
 }
 
 pub fn point_inside_legend(graph: &SceneGraph, pos_px: [f64; 2]) -> bool {
@@ -202,92 +140,28 @@ pub fn point_inside_legend(graph: &SceneGraph, pos_px: [f64; 2]) -> bool {
 }
 
 impl CameraController {
-    /// Clear any active 2D/3D camera gesture and zoom marquee overlay.
+    /// End the gesture in progress.
     pub fn cancel(&mut self) {
-        self.gesture_2d = None;
         self.gesture_3d = None;
-        self.overlay_rect_px = None;
     }
 
-    /// Reset the 2D axis (or 3D scene) containing `pos_px` back to its initial bounds/camera.
+    /// Put the camera of the 3D scene under `pos_px` back where it started.
     pub fn reset_at(&mut self, graph: &mut SceneGraph, pos_px: [f64; 2]) -> InteractionUpdate {
-        let mut hit_with_area: Vec<(f32, u64)> = graph
-            .axes
-            .values()
-            .filter_map(|ax| {
-                let s = graph.scenes.get(&ax.data_scene_id)?;
-                if s.state.visible && inside_rect(pos_px, s.state.viewport) {
-                    Some((s.state.viewport[2] * s.state.viewport[3], ax.axis_id))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let min_area = hit_with_area
-            .iter()
-            .map(|(a, _)| *a)
-            .fold(f32::INFINITY, f32::min);
-        let mut hit_axes: Vec<u64> = hit_with_area
-            .drain(..)
-            .filter(|(a, _)| *a <= min_area * 1.05 + 1.0)
-            .map(|(_, id)| id)
-            .collect();
-        hit_axes.sort_unstable();
-
-        if hit_axes.is_empty() {
-            'outer: for ax in graph.axes.values() {
-                let Some(scene) = graph.scenes.get(&ax.data_scene_id) else {
-                    continue;
-                };
-                if !scene.state.visible {
-                    continue;
-                }
-                for d in 0..2 {
-                    if inside_rect(pos_px, axis_strip_rect(ax, scene.state.viewport, d)) {
-                        hit_axes.push(ax.axis_id);
-                        break 'outer;
-                    }
-                }
-            }
-        }
-
-        hit_axes.retain(|id| graph.axes[id].interactions.reset);
-        if !hit_axes.is_empty() {
-            let updates = reset_axes(graph, &hit_axes);
-            return if updates.is_empty() {
-                InteractionUpdate::None
-            } else {
-                InteractionUpdate::AxisReset(updates)
-            };
-        }
-
-        let mut hit_3d: Option<u64> = None;
-        for &sid in &graph.scene_order {
-            if let Some(s) = graph.scenes.get(&sid) {
-                if s.state.visible && s.state.camera.is_3d && inside_rect(pos_px, s.state.viewport) {
-                    hit_3d = Some(sid);
-                }
-            }
-        }
-        if let Some(scene_id) = hit_3d {
-            if let Some(node) = graph.scenes.get_mut(&scene_id) {
-                node.state.camera = node.initial_camera.clone();
-                let c = node.state.camera.clone();
-                graph.revision += 1;
-                return InteractionUpdate::Camera3D(
-                    scene_id,
-                    c.eyeposition,
-                    c.lookat,
-                    c.upvector,
-                    c.fov,
-                );
-            }
-        }
-        InteractionUpdate::None
+        let Some(scene_id) = scene_3d_at(graph, pos_px) else {
+            return InteractionUpdate::None;
+        };
+        let Some(node) = graph.scenes.get_mut(&scene_id) else {
+            return InteractionUpdate::None;
+        };
+        node.state.camera = node.initial_camera.clone();
+        let update = camera_update(scene_id, node);
+        graph.revision += 1;
+        update
     }
 
-    /// Handle pointer press (`button`: 0=left, 1=right, 2=middle), `pos_px` in Makie bottom-left pixels.
-    /// `modifiers`: bit 0 = Shift, bit 1 = Ctrl/Cmd, bit 2 = Alt, bit 3 = X key, bit 4 = Y key.
+    /// Start turning (`button` 0, left) or panning (1, right) the 3D scene under `pos_px`, in
+    /// Makie's pixels from the bottom left. Ctrl or Cmd with the left button resets the camera.
+    /// `modifiers`: bit 0 = Shift, bit 1 = Ctrl/Cmd, bit 2 = Alt.
     pub fn on_pointer_down(
         &mut self,
         graph: &mut SceneGraph,
@@ -295,456 +169,48 @@ impl CameraController {
         button: u8,
         modifiers: u8,
     ) -> InteractionUpdate {
-        let ctrl = (modifiers & 0b0010) != 0;
-        if ctrl && button == 0 {
-            let update = self.reset_at(graph, pos_px);
-            if !matches!(update, InteractionUpdate::None) {
-                return update;
-            }
+        if (modifiers & 0b0010) != 0 && button == 0 {
+            return self.reset_at(graph, pos_px);
         }
-        let hold_x = (modifiers & 0b01000) != 0;
-        let hold_y = (modifiers & 0b10000) != 0;
-        let free_dims = match (hold_x, hold_y) {
-            (true, false) => [true, false],
-            (false, true) => [false, true],
-            _ => [true, true],
-        };
-
-        // Check 2D axes first; prefer smallest-area containing axis (insets on top), keeping coincident overlaid axes together.
-        let mut hit_with_area: Vec<(f32, u64)> = graph
-            .axes
-            .values()
-            .filter_map(|ax| {
-                let s = graph.scenes.get(&ax.data_scene_id)?;
-                if s.state.visible && inside_rect(pos_px, s.state.viewport) {
-                    Some((s.state.viewport[2] * s.state.viewport[3], ax.axis_id))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let min_area = hit_with_area
-            .iter()
-            .map(|(a, _)| *a)
-            .fold(f32::INFINITY, f32::min);
-        let mut hit_axes: Vec<u64> = hit_with_area
-            .drain(..)
-            .filter(|(a, _)| *a <= min_area * 1.05 + 1.0)
-            .map(|(_, id)| id)
-            .collect();
-        hit_axes.sort_unstable();
-
-        let mut dims = free_dims;
-        let mut on_strip = false;
-        if hit_axes.is_empty() {
-            'outer: for ax in graph.axes.values() {
-                let Some(scene) = graph.scenes.get(&ax.data_scene_id) else {
-                    continue;
-                };
-                if !scene.state.visible {
-                    continue;
-                }
-                for d in 0..2 {
-                    if inside_rect(pos_px, axis_strip_rect(ax, scene.state.viewport, d)) {
-                        hit_axes.push(ax.axis_id);
-                        dims = [d == 0, d == 1];
-                        on_strip = true;
-                        break 'outer;
-                    }
-                }
-            }
-        }
-
-        if !hit_axes.is_empty() {
-            let interactions = graph.axes[&hit_axes[0]].interactions;
-            let kind = if button == 0 && !on_strip && interactions.rectangle_zoom != [false; 2] {
-                GestureKind::RectangleZoom
-            } else if button == interactions.pan_button || (button == 0 && on_strip) {
-                GestureKind::Pan
-            } else {
-                return InteractionUpdate::None;
-            };
-            // The gesture moves the axes that it can change, each in the directions that it allows.
-            let can_change = |id: &u64, d: usize| dims[d] && kind.directions(&graph.axes[id].interactions)[d];
-            hit_axes.retain(|id| can_change(id, 0) || can_change(id, 1));
-            if hit_axes.is_empty() {
-                return InteractionUpdate::None;
-            }
-            let dims = [0, 1].map(|d| hit_axes.iter().any(|id| can_change(id, d)));
-            let vp = graph
-                .axes
-                .get(&hit_axes[0])
-                .and_then(|ax| graph.scenes.get(&ax.data_scene_id))
-                .map(|s| s.state.viewport)
-                .unwrap_or([0.0; 4]);
-            self.gesture_2d = Some(ActiveGesture {
-                kind,
-                button,
-                axis_ids: hit_axes,
-                dims,
-                start_px: pos_px,
-                last_px: pos_px,
-                scene_viewport: vp,
-            });
-            return InteractionUpdate::None;
-        }
-
-        // Check 3D scenes (topmost visible 3D scene containing pointer).
-        let mut hit_3d: Option<u64> = None;
-        for &sid in &graph.scene_order {
-            if let Some(s) = graph.scenes.get(&sid) {
-                if s.state.visible && s.state.camera.is_3d && inside_rect(pos_px, s.state.viewport) {
-                    hit_3d = Some(sid);
-                }
-            }
-        }
-        if let Some(scene_id) = hit_3d {
-            self.gesture_3d = Some(Active3DGesture {
-                button,
-                scene_id,
-                last_px: pos_px,
-            });
+        if let Some(scene_id) = scene_3d_at(graph, pos_px) {
+            self.gesture_3d = Some(Active3DGesture { button, scene_id, last_px: pos_px });
         }
         InteractionUpdate::None
     }
 
     pub fn on_pointer_move(&mut self, graph: &mut SceneGraph, pos_px: [f64; 2]) -> InteractionUpdate {
-        if let Some(mut g) = self.gesture_2d.take() {
-            let result = match g.kind {
-                GestureKind::Pan => {
-                    let updates = reframe_axes(graph, &g.axis_ids, |ax, vp| {
-                        let mut w = [[0.0, 1.0]; 2];
-                        for d in 0..2 {
-                            if g.dims[d] && ax.interactions.pan[d] {
-                                let moved = axis_fraction(ax, vp, d, pos_px)
-                                    - axis_fraction(ax, vp, d, g.last_px);
-                                w[d] = [-moved, 1.0 - moved];
-                            }
-                        }
-                        w
-                    });
-                    if updates.is_empty() {
-                        InteractionUpdate::None
-                    } else {
-                        InteractionUpdate::AxisLimits(updates)
-                    }
-                }
-                GestureKind::RectangleZoom => {
-                    let vp = g.scene_viewport;
-                    let x0 = if g.dims[0] {
-                        g.start_px[0].clamp(vp[0] as f64, (vp[0] + vp[2]) as f64)
-                    } else {
-                        vp[0] as f64
-                    };
-                    let x1 = if g.dims[0] {
-                        pos_px[0].clamp(vp[0] as f64, (vp[0] + vp[2]) as f64)
-                    } else {
-                        (vp[0] + vp[2]) as f64
-                    };
-                    let y0 = if g.dims[1] {
-                        g.start_px[1].clamp(vp[1] as f64, (vp[1] + vp[3]) as f64)
-                    } else {
-                        vp[1] as f64
-                    };
-                    let y1 = if g.dims[1] {
-                        pos_px[1].clamp(vp[1] as f64, (vp[1] + vp[3]) as f64)
-                    } else {
-                        (vp[1] + vp[3]) as f64
-                    };
-                    self.overlay_rect_px = Some([
-                        x0.min(x1) as f32,
-                        y0.min(y1) as f32,
-                        (x1 - x0).abs() as f32,
-                        (y1 - y0).abs() as f32,
-                    ]);
-                    InteractionUpdate::None
-                }
-            };
-            g.last_px = pos_px;
-            self.gesture_2d = Some(g);
-            return result;
-        }
-
-        if let Some(mut g) = self.gesture_3d.take() {
-            let dx = (pos_px[0] - g.last_px[0]) as f32;
-            let dy = (pos_px[1] - g.last_px[1]) as f32;
-            g.last_px = pos_px;
-            let out = if let Some(scene) = graph.scenes.get_mut(&g.scene_id) {
-                orbit_or_pan_3d(scene, g.button, dx, dy);
-                let c = &scene.state.camera;
-                InteractionUpdate::Camera3D(g.scene_id, c.eyeposition, c.lookat, c.upvector, c.fov)
-            } else {
-                InteractionUpdate::None
-            };
-            self.gesture_3d = Some(g);
-            return out;
-        }
-
-        InteractionUpdate::None
+        let Some(g) = self.gesture_3d.as_mut() else {
+            return InteractionUpdate::None;
+        };
+        let dx = (pos_px[0] - g.last_px[0]) as f32;
+        let dy = (pos_px[1] - g.last_px[1]) as f32;
+        g.last_px = pos_px;
+        let Some(scene) = graph.scenes.get_mut(&g.scene_id) else {
+            return InteractionUpdate::None;
+        };
+        orbit_or_pan_3d(scene, g.button, dx, dy);
+        camera_update(g.scene_id, scene)
     }
 
-    pub fn on_pointer_up(&mut self, graph: &mut SceneGraph, pos_px: [f64; 2]) -> InteractionUpdate {
+    pub fn on_pointer_up(&mut self, _graph: &mut SceneGraph, _pos_px: [f64; 2]) -> InteractionUpdate {
         self.gesture_3d = None;
-        self.overlay_rect_px = None;
-        let Some(g) = self.gesture_2d.take() else {
-            return InteractionUpdate::None;
-        };
-        if g.kind == GestureKind::RectangleZoom {
-            let valid = (0..2).all(|d| {
-                !g.dims[d] || (pos_px[d] - g.start_px[d]).abs() >= MIN_RECT_PX
-            });
-            if valid {
-                let updates = reframe_axes(graph, &g.axis_ids, |ax, vp| {
-                    let mut w = [[0.0, 1.0]; 2];
-                    for d in 0..2 {
-                        if g.dims[d] && ax.interactions.rectangle_zoom[d] {
-                            let f0 = axis_fraction(ax, vp, d, g.start_px).clamp(0.0, 1.0);
-                            let f1 = axis_fraction(ax, vp, d, pos_px).clamp(0.0, 1.0);
-                            w[d] = [f0.min(f1), f0.max(f1)];
-                        }
-                    }
-                    w
-                });
-                if !updates.is_empty() {
-                    return InteractionUpdate::AxisLimits(updates);
-                }
-            }
-        }
         InteractionUpdate::None
     }
 
-    /// Zoom or pan the axis under the pointer for a scroll of `delta` steps, as `graph.scroll`
-    /// says. A step is one notch of a mouse wheel, or `PIXELS_PER_STEP` pixels of a touchpad.
-    /// `delta[0] > 0` scrolls right and `delta[1] > 0` scrolls up, which zooms in. A scroll with
-    /// Ctrl or Cmd held always zooms: browsers send a pinch on a touchpad this way. `modifiers` is
-    /// as in `on_pointer_down`. A 3D scene always zooms.
-    pub fn on_scroll(
-        &mut self,
-        graph: &mut SceneGraph,
-        pos_px: [f64; 2],
-        delta: [f64; 2],
-        modifiers: u8,
-    ) -> InteractionUpdate {
-        let zoom = graph.scroll == Scroll::Zoom || (modifiers & 0b0010) != 0;
-        if (zoom && delta[1].abs() <= 1e-9) || (delta[0].abs() <= 1e-9 && delta[1].abs() <= 1e-9) {
+    /// Zoom the 3D scene under the pointer for a scroll of `delta` steps; `delta[1] > 0` zooms in.
+    pub fn on_scroll(&mut self, graph: &mut SceneGraph, pos_px: [f64; 2], delta: [f64; 2]) -> InteractionUpdate {
+        if delta[1].abs() <= 1e-9 {
             return InteractionUpdate::None;
         }
-        let delta_y = delta[1];
-        let hold_x = (modifiers & 0b01000) != 0;
-        let hold_y = (modifiers & 0b10000) != 0;
-        let free_dims = match (hold_x, hold_y) {
-            (true, false) => [true, false],
-            (false, true) => [false, true],
-            _ => [true, true],
+        let Some(scene_id) = scene_3d_at(graph, pos_px) else {
+            return InteractionUpdate::None;
         };
-
-        let mut hit_with_area: Vec<(f32, u64)> = graph
-            .axes
-            .values()
-            .filter_map(|ax| {
-                let s = graph.scenes.get(&ax.data_scene_id)?;
-                if s.state.visible && inside_rect(pos_px, s.state.viewport) {
-                    Some((s.state.viewport[2] * s.state.viewport[3], ax.axis_id))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let min_area = hit_with_area
-            .iter()
-            .map(|(a, _)| *a)
-            .fold(f32::INFINITY, f32::min);
-        let mut hit_axes: Vec<u64> = hit_with_area
-            .drain(..)
-            .filter(|(a, _)| *a <= min_area * 1.05 + 1.0)
-            .map(|(_, id)| id)
-            .collect();
-        hit_axes.sort_unstable();
-
-        let mut dims = free_dims;
-        if hit_axes.is_empty() {
-            'outer: for ax in graph.axes.values() {
-                let Some(scene) = graph.scenes.get(&ax.data_scene_id) else {
-                    continue;
-                };
-                if !scene.state.visible {
-                    continue;
-                }
-                for d in 0..2 {
-                    if inside_rect(pos_px, axis_strip_rect(ax, scene.state.viewport, d)) {
-                        hit_axes.push(ax.axis_id);
-                        dims = [d == 0, d == 1];
-                        break 'outer;
-                    }
-                }
-            }
-        }
-
-        // The directions in which the scroll can change an axis.
-        let allowed = |ax: &AxisMeta| if zoom { ax.interactions.scroll_zoom } else { ax.interactions.pan };
-        hit_axes.retain(|id| (0..2).any(|d| dims[d] && allowed(&graph.axes[id])[d]));
-        if !hit_axes.is_empty() {
-            let share = (1.0 - ZOOM_PER_STEP).powf(delta_y);
-            let updates = reframe_axes(graph, &hit_axes, |ax, vp| {
-                let mut w = [[0.0, 1.0]; 2];
-                for d in 0..2 {
-                    if dims[d] && allowed(ax)[d] {
-                        w[d] = if zoom {
-                            zoomed_window(axis_fraction(ax, vp, d, pos_px), share)
-                        } else {
-                            // The share of the axis that the scroll moves past.
-                            let reversed = if d == 0 { ax.xreversed } else { ax.yreversed };
-                            let moved = PIXELS_PER_STEP * delta[d] / (vp[d + 2] as f64).max(1.0);
-                            let moved = if reversed { -moved } else { moved };
-                            [moved, 1.0 + moved]
-                        };
-                    }
-                }
-                w
-            });
-            return if updates.is_empty() {
-                InteractionUpdate::None
-            } else {
-                InteractionUpdate::AxisLimits(updates)
-            };
-        }
-
-        // 3D scroll zoom
-        let mut hit_3d: Option<u64> = None;
-        for &sid in &graph.scene_order {
-            if let Some(s) = graph.scenes.get(&sid) {
-                if s.state.visible && s.state.camera.is_3d && inside_rect(pos_px, s.state.viewport) {
-                    hit_3d = Some(sid);
-                }
-            }
-        }
-        if let Some(scene_id) = hit_3d {
-            if let Some(scene) = graph.scenes.get_mut(&scene_id) {
-                zoom_3d(scene, delta_y as f32);
-                let c = &scene.state.camera;
-                return InteractionUpdate::Camera3D(
-                    scene_id,
-                    c.eyeposition,
-                    c.lookat,
-                    c.upvector,
-                    c.fov,
-                );
-            }
-        }
-        InteractionUpdate::None
-    }
-}
-
-fn reframe_axes<F>(graph: &mut SceneGraph, target_ids: &[u64], f: F) -> Vec<(u64, [f64; 4])>
-where
-    F: Fn(&AxisMeta, [f32; 4]) -> [[f64; 2]; 2],
-{
-    let mut computed: Vec<(u64, [f64; 4])> = Vec::new();
-    for &id in target_ids {
-        let Some(ax) = graph.axes.get(&id) else {
-            continue;
+        let Some(scene) = graph.scenes.get_mut(&scene_id) else {
+            return InteractionUpdate::None;
         };
-        let Some(scene) = graph.scenes.get(&ax.data_scene_id) else {
-            continue;
-        };
-        let windows = f(ax, scene.state.viewport);
-        if let Some(lims) = apply_axis_window(ax, windows) {
-            computed.push((id, lims));
-        }
+        zoom_3d(scene, delta[1] as f32);
+        camera_update(scene_id, scene)
     }
-
-    let mut all_updates = Vec::new();
-    for (id, lims) in computed {
-        let (linked_x, linked_y, data_scene_id) = {
-            let ax = graph.axes.get_mut(&id).unwrap();
-            ax.limits = lims;
-            (ax.linked_x.clone(), ax.linked_y.clone(), ax.data_scene_id)
-        };
-        if let Some(scene) = graph.scenes.get_mut(&data_scene_id) {
-            let ax = &graph.axes[&id];
-            recompute_2d_axis_camera(ax, scene);
-        }
-        all_updates.push((id, lims));
-        for lx in linked_x {
-            if let Some(lax) = graph.axes.get_mut(&lx) {
-                lax.limits[0] = lims[0];
-                lax.limits[2] = lims[2];
-                let dsid = lax.data_scene_id;
-                let updated = lax.limits;
-                if let Some(scene) = graph.scenes.get_mut(&dsid) {
-                    recompute_2d_axis_camera(&graph.axes[&lx], scene);
-                }
-                all_updates.push((lx, updated));
-            }
-        }
-        for ly in linked_y {
-            if let Some(lax) = graph.axes.get_mut(&ly) {
-                lax.limits[1] = lims[1];
-                lax.limits[3] = lims[3];
-                let dsid = lax.data_scene_id;
-                let updated = lax.limits;
-                if let Some(scene) = graph.scenes.get_mut(&dsid) {
-                    recompute_2d_axis_camera(&graph.axes[&ly], scene);
-                }
-                all_updates.push((ly, updated));
-            }
-        }
-    }
-    graph.revision += 1;
-    all_updates
-}
-
-pub fn reset_axes(graph: &mut SceneGraph, target_ids: &[u64]) -> Vec<(u64, [f64; 4])> {
-    let mut updates = Vec::new();
-    let mut reset_roots = Vec::new();
-    for &id in target_ids {
-        if let Some(ax) = graph.axes.get_mut(&id) {
-            ax.limits = ax.reset_limits;
-            let dsid = ax.data_scene_id;
-            let lims = ax.limits;
-            let lx = ax.linked_x.clone();
-            let ly = ax.linked_y.clone();
-            if let Some(scene) = graph.scenes.get_mut(&dsid) {
-                recompute_2d_axis_camera(ax, scene);
-            }
-            updates.push((id, lims));
-            reset_roots.push((lims, lx, ly));
-        }
-    }
-    for (lims, linked_x, linked_y) in reset_roots {
-        for lx in linked_x {
-            if !target_ids.contains(&lx) {
-                if let Some(lax) = graph.axes.get_mut(&lx) {
-                    lax.limits[0] = lims[0];
-                    lax.limits[2] = lims[2];
-                    let dsid = lax.data_scene_id;
-                    let updated = lax.limits;
-                    if let Some(scene) = graph.scenes.get_mut(&dsid) {
-                        recompute_2d_axis_camera(&graph.axes[&lx], scene);
-                    }
-                    updates.push((lx, updated));
-                }
-            }
-        }
-        for ly in linked_y {
-            if !target_ids.contains(&ly) {
-                if let Some(lax) = graph.axes.get_mut(&ly) {
-                    lax.limits[1] = lims[1];
-                    lax.limits[3] = lims[3];
-                    let dsid = lax.data_scene_id;
-                    let updated = lax.limits;
-                    if let Some(scene) = graph.scenes.get_mut(&dsid) {
-                        recompute_2d_axis_camera(&graph.axes[&ly], scene);
-                    }
-                    updates.push((ly, updated));
-                }
-            }
-        }
-    }
-    if !updates.is_empty() {
-        graph.revision += 1;
-    }
-    updates
 }
 
 pub fn reset_3d_scenes(
@@ -869,98 +335,34 @@ mod tests {
     }
 
     #[test]
-    fn axis_gestures_overlap_strip_and_linked() {
+    fn a_3d_scene_orbits_zooms_and_resets_in_the_viewer() {
         let mut graph = SceneGraph::default();
         graph.apply(wgpu_makie_proto::ServerMessage::UpsertScene {
-            scene: make_scene(1, [50.0, 50.0, 400.0, 300.0], false),
+            scene: make_scene(1, [0.0, 0.0, 400.0, 300.0], true),
         });
-        graph.apply(wgpu_makie_proto::ServerMessage::UpsertScene {
-            scene: make_scene(2, [50.0, 400.0, 400.0, 300.0], false),
-        });
-        graph.apply(wgpu_makie_proto::ServerMessage::UpsertAxisMeta {
-            axis: AxisMeta {
-                axis_id: 10,
-                data_scene_id: 1,
-                block_scene_id: 1,
-                limits: [0.0, 0.0, 10.0, 10.0],
-                reset_limits: [0.0, 0.0, 10.0, 10.0],
-                xscale: AxisScale::Linear,
-                yscale: AxisScale::Linear,
-                xreversed: false,
-                yreversed: false,
-                rescaling: Default::default(),
-                protrusions: [40.0, 10.0, 40.0, 10.0],
-                xaxis_top: false,
-                yaxis_right: false,
-                linked_x: vec![20],
-                linked_y: vec![],
-                makie_tick_plot_ids: vec![],
-                custom_xticks: false,
-                custom_yticks: false,
-                xlabel: "x".into(),
-                ylabel: "y".into(),
-                title: "".into(),
-                decorations: Default::default(),
-                interactions: Default::default(),
-            },
-        });
-        graph.apply(wgpu_makie_proto::ServerMessage::UpsertAxisMeta {
-            axis: AxisMeta {
-                axis_id: 20,
-                data_scene_id: 2,
-                block_scene_id: 2,
-                limits: [0.0, 0.0, 10.0, 100.0],
-                reset_limits: [0.0, 0.0, 10.0, 100.0],
-                xscale: AxisScale::Linear,
-                yscale: AxisScale::Log10,
-                xreversed: false,
-                yreversed: false,
-                rescaling: Default::default(),
-                protrusions: [40.0, 10.0, 40.0, 10.0],
-                xaxis_top: false,
-                yaxis_right: false,
-                linked_x: vec![10],
-                linked_y: vec![],
-                makie_tick_plot_ids: vec![],
-                custom_xticks: false,
-                custom_yticks: false,
-                xlabel: "x".into(),
-                ylabel: "y2".into(),
-                title: "".into(),
-                decorations: Default::default(),
-                interactions: Default::default(),
-            },
-        });
-
+        let start = graph.scenes[&1].state.camera.eyeposition;
         let mut ctrl = CameraController::default();
-        // Scroll inside axis 10 plot area -> zooms both X and Y on 10, and X on linked 20
-        let upd = ctrl.on_scroll(&mut graph, [250.0, 200.0], [0.0, 1.0], 0);
-        match upd {
-            InteractionUpdate::AxisLimits(list) => assert_eq!(list.len(), 2),
-            _ => panic!("expected AxisLimits"),
-        }
-        assert!(graph.axes[&10].limits[0] > 0.0);
-        assert_eq!(graph.axes[&20].limits[0], graph.axes[&10].limits[0]);
-        assert_eq!(graph.axes[&20].limits[2], graph.axes[&10].limits[2]);
 
-        // Scroll on axis 10's bottom tick strip -> only X changes, Y unchanged
-        let y_before = [graph.axes[&10].limits[1], graph.axes[&10].limits[3]];
-        ctrl.on_scroll(&mut graph, [250.0, 25.0], [0.0, 1.0], 0);
-        assert_eq!([graph.axes[&10].limits[1], graph.axes[&10].limits[3]], y_before);
+        ctrl.on_pointer_down(&mut graph, [200.0, 150.0], 0, 0);
+        let upd = ctrl.on_pointer_move(&mut graph, [240.0, 150.0]);
+        assert!(matches!(upd, InteractionUpdate::Camera3D(1, ..)));
+        ctrl.on_pointer_up(&mut graph, [240.0, 150.0]);
+        assert_ne!(graph.scenes[&1].state.camera.eyeposition, start);
 
-        // Ctrl+left click inside axis 10 resets limits
-        ctrl.on_pointer_down(&mut graph, [250.0, 200.0], 0, 0b0010);
-        assert_eq!(graph.axes[&10].limits, [0.0, 0.0, 10.0, 10.0]);
+        let before = graph.scenes[&1].state.camera.eyeposition;
+        assert!(matches!(ctrl.on_scroll(&mut graph, [200.0, 150.0], [0.0, 1.0]), InteractionUpdate::Camera3D(1, ..)));
+        assert_ne!(graph.scenes[&1].state.camera.eyeposition, before);
 
-        // Cancel clears active marquee zoom cleanly
-        ctrl.on_pointer_down(&mut graph, [100.0, 100.0], 0, 0);
-        ctrl.on_pointer_move(&mut graph, [220.0, 180.0]);
-        assert!(ctrl.overlay_rect_px.is_some());
-        ctrl.cancel();
-        assert!(ctrl.gesture_2d.is_none());
-        assert!(ctrl.overlay_rect_px.is_none());
+        ctrl.on_pointer_down(&mut graph, [200.0, 150.0], 0, 0b0010);
+        assert_eq!(graph.scenes[&1].state.camera.eyeposition, start);
 
-        // Topmost inset overlapping a legend blocks legend hit
+        // Outside any 3D scene, the viewer leaves the pointer to Julia.
+        assert!(matches!(ctrl.on_scroll(&mut graph, [500.0, 500.0], [0.0, 1.0]), InteractionUpdate::None));
+    }
+
+    #[test]
+    fn an_inset_on_top_of_a_legend_hides_it() {
+        let mut graph = SceneGraph::default();
         graph.apply(wgpu_makie_proto::ServerMessage::UpsertLayoutMeta {
             layout: wgpu_makie_proto::LayoutMeta {
                 figure_size: [500.0, 500.0],

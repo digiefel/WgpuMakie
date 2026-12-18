@@ -52,6 +52,7 @@ include("scene_sync.jl")
 include("layout.jl")
 include("annotations.jl")
 include("events.jl")
+include("scroll.jl")
 include("screen.jl")
 include("offline.jl")
 include("editor_sync.jl")
@@ -98,7 +99,7 @@ for name in names(Makie; all = true)
     end
 end
 
-export Screen, ScreenConfig, AxisLimitsEvent
+export Screen, ScreenConfig
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]

@@ -140,37 +140,6 @@ function _axis_dim_reset_limits(ax::Makie.Axis, dim::Int, fb_lo::Float64, fb_hi:
     )
 end
 
-# Stands in for a zoom, pan or reset interaction of Makie, which the viewer does instead. Makie has
-# no method for it, so it does nothing. With both, a legend that takes the release of the mouse
-# leaves Makie in a drag, which draws a second zoom rectangle. The axis keeps whether the
-# interaction is active, which the viewer follows.
-struct ViewerInteraction end
-
-function _replace_interactions!(ax::Makie.Axis)
-    for (name, (active, interaction)) in ax.interactions
-        if interaction isa Union{Makie.RectangleZoom, Makie.ScrollZoom, Makie.DragPan, Makie.LimitReset}
-            ax.interactions[name] = (active, ViewerInteraction())
-        end
-    end
-    return nothing
-end
-
-# What the mouse can change on the axis, in x and y.
-# TODO: `zoombutton`, and the keys that limit a zoom or a pan to one direction or reset the limits.
-function _extract_axis_interactions(ax::Makie.Axis)
-    function active(name)
-        on, interaction = get(ax.interactions, name, (false, nothing))
-        return on && interaction isa ViewerInteraction
-    end
-    return Dict{String, Any}(
-        "rectangle_zoom" => Bool[active(:rectanglezoom) && ax.xrectzoom[], active(:rectanglezoom) && ax.yrectzoom[]],
-        "scroll_zoom" => Bool[active(:scrollzoom) && !ax.xzoomlock[], active(:scrollzoom) && !ax.yzoomlock[]],
-        "pan" => Bool[active(:dragpan) && !ax.xpanlock[], active(:dragpan) && !ax.ypanlock[]],
-        "pan_button" => Int(ax.panbutton[]),
-        "reset" => active(:limitreset),
-    )
-end
-
 function _extract_axis_meta(ax::Makie.Axis)
     aid = UInt64(objectid(ax))
     rescaling = ax.scene.float32convert.scaling[]
@@ -222,7 +191,6 @@ function _extract_axis_meta(ax::Makie.Axis)
             "bottomspinevisible" => Bool(ax.bottomspinevisible[]),
             "leftspinevisible" => Bool(ax.leftspinevisible[]),
         ),
-        "interactions" => _extract_axis_interactions(ax),
     )
 end
 
@@ -379,16 +347,15 @@ function _send_batch!(screen, msgs)
     return nothing
 end
 
-# Make `screen` follow `ax`: the viewer zooms and pans it in place of Makie, and a change of its
-# limits or of its zoom and pan settings goes to the viewer. An axis made after the figure is
-# displayed, as `hist(fig[1, 1], data)` in the REPL, comes here too.
+# Make `screen` follow `ax`: a change of its limits goes to the viewer, and a scroll over it zooms
+# or pans as `screen.config.scroll` says. An axis made after the figure is displayed, as
+# `hist(fig[1, 1], data)` in the REPL, comes here too.
 function _track_axis!(screen, ax::Makie.Axis)
     aid = UInt64(objectid(ax))
     screen.id_to_axis[aid] = ax
-    _replace_interactions!(ax)
+    _set_scroll!(ax, Val(screen.config.scroll))
     if !haskey(screen.axis_observers, aid)
-        settings = (ax.xrectzoom, ax.yrectzoom, ax.xzoomlock, ax.yzoomlock, ax.xpanlock, ax.ypanlock, ax.panbutton)
-        screen.axis_observers[aid] = [on(_AxisDirtyHook(screen, ax), o) for o in (ax.finallimits, settings...)]
+        screen.axis_observers[aid] = [on(_AxisDirtyHook(screen, ax), ax.finallimits)]
     end
     return nothing
 end

@@ -515,11 +515,6 @@ end
         scr_i = WgpuMakie.Screen(; visible = false)
         display(scr_i, fig_i.scene; figure = fig_i)
 
-        # The viewer zooms in place of Makie, which would draw a second rectangle behind a legend
-        for iname in (:rectanglezoom, :dragpan, :scrollzoom, :limitreset)
-            @test ax_i.interactions[iname] == (true, WgpuMakie.ViewerInteraction())
-        end
-
         # Decorations metadata reports Axis defaults and updates via set_axis_attr
         ameta = WgpuMakie._extract_axis_meta(ax_i)
         @test ameta["decorations"]["xgridvisible"] == true
@@ -651,7 +646,18 @@ end
         close(scr3)
     end
 
-    @testset "The viewer zooms an axis made after display, as in the REPL" begin
+    # Send `scr` a scroll of `steps` over the middle of `ax`, as the viewer does, with `modifiers`.
+    function scroll_over!(scr, ax, steps; modifiers = 0x00)
+        x, y = Makie.center(Makie.viewport(ax.scene)[])
+        WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+            "op" => "pointer_event", "kind" => "scroll", "x" => x, "y" => y, "buttons" => 0x00,
+            "modifiers" => modifiers, "scroll" => collect(Float64, steps)))
+        return ax.targetlimits[]
+    end
+    key!(scr, name, pressed) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+        "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => 0x00, "text" => nothing))
+
+    @testset "A scroll with x held zooms x alone on an axis made after display, as in the REPL" begin
         fig = Figure(size = (400, 300))
         scr = display(fig)
         ax = lines(fig[1, 1], 1:10, 1:10).axis
@@ -661,7 +667,41 @@ end
             sleep(0.05)
         end
         @test haskey(scr.id_to_axis, UInt64(objectid(ax)))
-        @test WgpuMakie._extract_axis_interactions(ax)["scroll_zoom"] == [true, true]
+        before = ax.targetlimits[]
+        key!(scr, "x", true)
+        after = scroll_over!(scr, ax, (0, 1))
+        key!(scr, "x", false)
+        @test widths(after)[1] < widths(before)[1]
+        @test widths(after)[2] ≈ widths(before)[2]
+        close(scr)
+    end
+
+    @testset "With scroll = :pan, a scroll moves the axis and Ctrl + scroll zooms" begin
+        fig = Figure(size = (400, 300))
+        ax = Axis(fig[1, 1])
+        lines!(ax, 1:10, 1:10)
+        scr = WgpuMakie.Screen(; visible = false, scroll = :pan)
+        display(scr, fig.scene; figure = fig)
+        @test ax.interactions[:scrollzoom][2] isa WgpuMakie.ScrollPan
+        before = ax.targetlimits[]
+        # A turn of the wheel away from the user moves the content down, so the limits go up.
+        moved = scroll_over!(scr, ax, (0, 1))
+        @test widths(moved) ≈ widths(before)
+        @test minimum(moved)[2] > minimum(before)[2]
+        @test minimum(moved)[1] ≈ minimum(before)[1]
+        # A swipe to the right moves the content right, so the limits go left.
+        key!(scr, "y", true)
+        moved_again = scroll_over!(scr, ax, (1, 1))
+        key!(scr, "y", false)
+        @test minimum(moved_again)[2] > minimum(moved)[2]
+        @test minimum(moved_again)[1] ≈ minimum(moved)[1]
+        moved_left = scroll_over!(scr, ax, (1, 0))
+        @test minimum(moved_left)[1] < minimum(moved_again)[1]
+        zoomed = scroll_over!(scr, ax, (0, 1); modifiers = 0x02)
+        @test widths(zoomed)[1] < widths(moved_left)[1]
+        # Back to `:zoom`, the axis gets Makie's own zoom again.
+        Makie.apply_screen_config!(scr, WgpuMakie.ScreenConfig(scr.config.title, false, scr.config.px_per_unit, scr.config.size, :zoom), fig.scene)
+        @test ax.interactions[:scrollzoom][2] isa Makie.ScrollZoom
         close(scr)
     end
 
@@ -701,12 +741,8 @@ end
         display(scr_z, fig_z.scene; figure = fig_z)
 
         vp1_before = Makie.viewport(ax1.scene)[]
-        aid1 = UInt64(objectid(ax1))
         # Zoom in so y-tick labels widen ("-1,0,1" -> "-0.25,0.00,0.25,0.50,0.75") and shift viewports right
-        updates = Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}(
-            aid1 => ([-0.52, -0.24, 0.14, 0.78], UInt64(1), false),
-        )
-        WgpuMakie._apply_axis_limits!(scr_z, updates)
+        ax1.targetlimits[] = Makie.Rect2d(-0.52, -0.24, 0.66, 1.02)
         vp1_after = Makie.viewport(ax1.scene)[]
         @test minimum(vp1_after)[1] > minimum(vp1_before)[1] + 2.0f0
 

@@ -82,18 +82,6 @@ function Makie.merge_screen_config(::Type{ScreenConfig}, config::Dict)
 end
 
 """
-    AxisLimitsEvent(axis, limits)
-
-A change of the limits of `axis` by a zoom, a pan or a reset in the viewer, as
-`screen.axislimits` holds it. `limits` is `[xmin, ymin, xmax, ymax]`, or `nothing` after a reset
-to the automatic limits.
-"""
-struct AxisLimitsEvent
-    axis::Makie.Axis
-    limits::Union{Nothing, Vector{Float64}}
-end
-
-"""
     WgpuMakie.Screen
 
 Makie screen backed by an out-of-process Rust `wgpu` viewer communicating over a
@@ -102,11 +90,6 @@ Unix domain socket. Supports both native GPU windows and headless offscreen rend
 As in GLMakie, `display(fig)` shows each new figure in the window that is already open, and the
 figure shown there before loses its screen. A screen made with `WgpuMakie.Screen()` opens a window
 of its own: `display(WgpuMakie.Screen(), fig)`.
-
-`screen.axislimits` is an `Observable` of the last [`AxisLimitsEvent`](@ref): it changes each time
-a zoom, a pan or a reset in the viewer changes the limits of an axis, and never when Julia code sets
-them. One zoom of an axis that is linked to others gives one event for each of them. It holds
-`nothing` before the first event.
 """
 mutable struct Screen <: Makie.MakieScreen
     config::ScreenConfig
@@ -136,7 +119,6 @@ mutable struct Screen <: Makie.MakieScreen
     sync_lock::ReentrantLock
     event_lock::ReentrantLock
     pending_resize::Ref{Union{Nothing, Tuple{Int, Int, Float64}}}
-    pending_axis_limits::Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}
     pending_camera3d::Dict{UInt64, Tuple{Dict{String, Any}, UInt64}}
     pending_events::Vector{Dict{String, Any}}
     event_wake::Channel{Nothing}
@@ -145,7 +127,6 @@ mutable struct Screen <: Makie.MakieScreen
     syncing_editor::Ref{Bool}
     selection::Observable{Any}
     brush_selection::Observable{Any}
-    axislimits::Observable{Union{Nothing, AxisLimitsEvent}}
     id_to_block::Dict{UInt64, Any}
     # What undo and redo exchange with the current layout, by the undo id of each change of the
     # layout: an `Arrangement`, or the plot of a figure made by `@plot`.
@@ -190,7 +171,6 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         ReentrantLock(),
         ReentrantLock(),
         Ref{Union{Nothing, Tuple{Int, Int, Float64}}}(nothing),
-        Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}(),
         Dict{UInt64, Tuple{Dict{String, Any}, UInt64}}(),
         Dict{String, Any}[],
         Channel{Nothing}(1),
@@ -199,7 +179,6 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Ref(false),
         Observable{Any}(nothing),
         Observable{Any}(nothing),
-        Observable{Union{Nothing, AxisLimitsEvent}}(nothing),
         Dict{UInt64, Any}(),
         Dict{UInt64, Any}(),
         AnnotationLine[],
@@ -291,7 +270,6 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
         "size" => UInt32[UInt32(max(1, sz[1])), UInt32(max(1, sz[2]))],
         "px_per_unit" => Float32(Makie.px_per_unit(screen)),
     ))
-    send_msg!(vp, Dict{String, Any}("op" => "set_scroll", "scroll" => String(screen.config.scroll)))
     ## A window that showed another figure can have its editor open.
     send_msg!(vp, Dict{String, Any}("op" => "set_editor_visible", "visible" => screen.editor_visible[]))
     return vp
@@ -304,10 +282,10 @@ function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene:
         close(screen)
         return Screen(scene, config)
     end
-    changed = config.scroll != screen.config.scroll
     screen.config = config
-    ## A viewer that is already open takes the new setting at once.
-    changed && isopen(screen) && send_msg!(screen.viewer, Dict{String, Any}("op" => "set_scroll", "scroll" => String(config.scroll)))
+    for ax in values(screen.id_to_axis)
+        _set_scroll!(ax, Val(config.scroll))
+    end
     return screen
 end
 
@@ -487,7 +465,6 @@ function _clear_observers!(screen::Screen)
     screen.tree_dirty[] = false
     @lock screen.event_lock begin
         screen.pending_resize[] = nothing
-        empty!(screen.pending_axis_limits)
         empty!(screen.pending_camera3d)
         empty!(screen.pending_events)
     end

@@ -348,40 +348,6 @@ impl Default for AxisDecorations {
     }
 }
 
-/// What the mouse can change on an axis. A pair of values is for x and y.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AxisInteractions {
-    pub rectangle_zoom: [bool; 2],
-    pub scroll_zoom: [bool; 2],
-    pub pan: [bool; 2],
-    /// The button whose drag pans: 0 = left, 1 = right, 2 = middle.
-    pub pan_button: u8,
-    pub reset: bool,
-}
-
-impl Default for AxisInteractions {
-    fn default() -> Self {
-        Self {
-            rectangle_zoom: [true; 2],
-            scroll_zoom: [true; 2],
-            pan: [true; 2],
-            pan_button: 1,
-            reset: true,
-        }
-    }
-}
-
-/// What a scroll over an axis does: the setting `scroll` of `ScreenConfig`. A scroll with Cmd or
-/// Ctrl held, and a pinch, always zoom.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Scroll {
-    #[default]
-    Zoom,
-    Pan,
-}
-
 /// How Makie rescales the points of an axis, in x and y, after the scale of the axis such as
 /// `log10`: `scale * value + offset`. Makie changes it when the limits are too close for `f32`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -425,8 +391,6 @@ pub struct AxisMeta {
     pub title: String,
     #[serde(default)]
     pub decorations: AxisDecorations,
-    #[serde(default)]
-    pub interactions: AxisInteractions,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1164,9 +1128,6 @@ pub enum ServerMessage {
     SetEditorVisible {
         visible: bool,
     },
-    SetScroll {
-        scroll: Scroll,
-    },
     /// The answer to `PreviewLayout`: for each change, the box of each block after it.
     LayoutPreview {
         seq: u64,
@@ -1249,15 +1210,6 @@ pub enum ClientMessage {
         width: u32,
         height: u32,
         px_per_unit: f32,
-    },
-    /// New limits of an axis, from a zoom or a pan, or from a reset to its automatic limits.
-    AxisLimitsChanged {
-        axis_id: u64,
-        limits: [f64; 4],
-        #[serde(default)]
-        seq: u64,
-        #[serde(default)]
-        reset: bool,
     },
     Camera3DChanged {
         scene_id: u64,

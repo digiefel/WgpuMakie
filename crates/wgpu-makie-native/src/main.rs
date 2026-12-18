@@ -309,20 +309,6 @@ impl ViewerApp {
     fn handle_interaction_update(&mut self, upd: InteractionUpdate) {
         match upd {
             InteractionUpdate::None => {}
-            InteractionUpdate::AxisLimits(ref list) | InteractionUpdate::AxisReset(ref list) => {
-                let reset = matches!(upd, InteractionUpdate::AxisReset(_));
-                for &(axis_id, limits) in list {
-                    self.interaction_seq += 1;
-                    let seq = self.interaction_seq;
-                    self.graph.local_axis_seq.insert(axis_id, seq);
-                    self.send(ClientMessage::AxisLimitsChanged {
-                        axis_id,
-                        limits,
-                        seq,
-                        reset,
-                    });
-                }
-            }
             InteractionUpdate::Camera3D(scene_id, eyeposition, lookat, upvector, fov) => {
                 self.interaction_seq += 1;
                 let seq = self.interaction_seq;
@@ -487,33 +473,8 @@ impl ViewerApp {
                 central_rect,
             ));
 
-            // Box-zoom overlay & hover tooltip anchored to central plot pane
-            let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::unique("wgpu_makie_overlay"),
-            ));
+            // Hover tooltip anchored to central plot pane
             let scale_to_pts = self.graph.px_per_unit / pixels_per_point;
-            if let Some(r) = self.camera_ctrl.overlay_rect_px {
-                let min_x = central_rect.min.x + r[0] * scale_to_pts;
-                let max_x = central_rect.min.x + (r[0] + r[2]) * scale_to_pts;
-                let max_y = central_rect.max.y - r[1] * scale_to_pts;
-                let min_y = central_rect.max.y - (r[1] + r[3]) * scale_to_pts;
-                let rect = egui::Rect::from_min_max(
-                    egui::pos2(min_x, min_y),
-                    egui::pos2(max_x, max_y),
-                );
-                painter.rect_filled(
-                    rect,
-                    0.0,
-                    egui::Color32::from_rgba_unmultiplied(60, 140, 230, 50),
-                );
-                painter.rect_stroke(
-                    rect,
-                    0.0,
-                    egui::Stroke::new(1.5, egui::Color32::from_rgb(60, 140, 230)),
-                    egui::StrokeKind::Inside,
-                );
-            }
             if self.editor.show_inspector_dock {
                 if let Some(tip) = &self.hover_tooltip {
                     let anchor = self.hover_anchor_px.unwrap_or([
@@ -997,29 +958,12 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
             }
             WindowEvent::ModifiersChanged(mods) => {
                 let s = mods.state();
-                self.mods_mask = (self.mods_mask & !0b0111)
-                    | (u8::from(s.shift_key()))
+                self.mods_mask = (u8::from(s.shift_key()))
                     | (u8::from(s.control_key() || s.super_key()) << 1)
                     | (u8::from(s.alt_key()) << 2);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;
-                if let Key::Character(c) = &event.logical_key {
-                    let lower = c.to_lowercase();
-                    if lower == "x" {
-                        if pressed {
-                            self.mods_mask |= 0b01000;
-                        } else {
-                            self.mods_mask &= !0b01000;
-                        }
-                    } else if lower == "y" {
-                        if pressed {
-                            self.mods_mask |= 0b10000;
-                        } else {
-                            self.mods_mask &= !0b10000;
-                        }
-                    }
-                }
                 if pressed && !consumed {
                     match &event.logical_key {
                         Key::Named(NamedKey::Escape) => {
@@ -1115,8 +1059,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                             .camera_ctrl
                             .on_pointer_move(&mut self.graph, self.pointer_unitless);
                         self.handle_interaction_update(upd);
-                        let dragging = self.camera_ctrl.gesture_2d.is_some()
-                            || self.camera_ctrl.gesture_3d.is_some();
+                        let dragging = self.camera_ctrl.gesture_3d.is_some();
                         if dragging {
                             self.clear_hover();
                         } else {
@@ -1240,8 +1183,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                                     btn,
                                     self.mods_mask,
                                 );
-                                let cam_consumed = self.camera_ctrl.gesture_2d.is_some()
-                                    || self.camera_ctrl.gesture_3d.is_some()
+                                let cam_consumed = self.camera_ctrl.gesture_3d.is_some()
                                     || !matches!(upd, InteractionUpdate::None);
                                 self.handle_interaction_update(upd);
                                 if btn == 0 {
@@ -1350,9 +1292,9 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                                 }
                             }
                         } else {
-                            let had_gesture = clicked_plot
-                                || self.camera_ctrl.gesture_2d.is_some()
-                                || self.camera_ctrl.gesture_3d.is_some();
+                            // Makie gets every release that the 3D camera does not take, so that
+                            // a zoom or a pan that it started in Julia ends.
+                            let had_gesture = self.camera_ctrl.gesture_3d.is_some();
                             let upd = self
                                 .camera_ctrl
                                 .on_pointer_up(&mut self.graph, self.pointer_unitless);
@@ -1438,13 +1380,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                     MouseScrollDelta::PixelDelta(p) => (p.x / PIXELS_PER_STEP, p.y / PIXELS_PER_STEP),
                 };
                 sy = sy.clamp(-5.0, 5.0);
-                // A positive x of winit moves the content right, which scrolls left.
-                let upd = self.camera_ctrl.on_scroll(
-                    &mut self.graph,
-                    self.pointer_unitless,
-                    [-sx.clamp(-5.0, 5.0), sy],
-                    self.mods_mask,
-                );
+                let upd = self.camera_ctrl.on_scroll(&mut self.graph, self.pointer_unitless, [0.0, sy]);
                 let cam_consumed = !matches!(upd, InteractionUpdate::None);
                 self.handle_interaction_update(upd);
                 if !cam_consumed && self.editor.tool_mode == ToolMode::Navigate {
@@ -1454,7 +1390,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                         buttons: self.buttons_mask,
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Scroll,
-                        scroll: [sx, sy],
+                        scroll: [sx.clamp(-5.0, 5.0), sy],
                     });
                 }
                 request_redraw = true;
@@ -1463,13 +1399,19 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
             // fingers moved apart.
             WindowEvent::PinchGesture { delta, .. } if !consumed => {
                 let steps = (1.0 + delta).max(1e-3).ln() / -(1.0 - ZOOM_PER_STEP).ln();
-                let upd = self.camera_ctrl.on_scroll(
-                    &mut self.graph,
-                    self.pointer_unitless,
-                    [0.0, steps],
-                    self.mods_mask | 0b0010,
-                );
+                let upd = self.camera_ctrl.on_scroll(&mut self.graph, self.pointer_unitless, [0.0, steps]);
+                let cam_consumed = !matches!(upd, InteractionUpdate::None);
                 self.handle_interaction_update(upd);
+                if !cam_consumed && self.editor.tool_mode == ToolMode::Navigate {
+                    self.send(ClientMessage::PointerEvent {
+                        x: self.pointer_unitless[0],
+                        y: self.pointer_unitless[1],
+                        buttons: self.buttons_mask,
+                        modifiers: self.mods_mask | 0b0010,
+                        kind: PointerEventKind::Scroll,
+                        scroll: [0.0, steps],
+                    });
+                }
                 request_redraw = true;
             }
             WindowEvent::RedrawRequested => {
@@ -1658,7 +1600,6 @@ mod tests {
                 ylabel: "y".into(),
                 title: "UI Check".into(),
                 decorations: Default::default(),
-                interactions: Default::default(),
             },
         });
         graph.apply(ServerMessage::UpsertPlot {
