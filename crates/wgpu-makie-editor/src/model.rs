@@ -116,11 +116,35 @@ impl EditorModel {
             show_inspector_dock: false,
             add_attr_key: String::new(),
             add_attr_expr: String::new(),
-            add_mapping_role: "color".into(),
+            // Empty, so that the row that adds a mapping offers the first role without one: x, then y.
+            add_mapping_role: String::new(),
             add_scale_role: "color".into(),
             add_scale_key: "colormap".into(),
             add_scale_expr: ":viridis".into(),
             ..Default::default()
+        }
+    }
+
+    /// The editor of the next figure in the same window, such as the figure of other items. The
+    /// choices of the user stay: the open tab, the docks, the options of the code, and the rows that
+    /// add a mapping, an attribute or a scale. What belongs to the figure goes: its plots, the
+    /// selection, the history of undo and redo, and the edits in progress.
+    pub fn for_next_figure(&self) -> Self {
+        Self {
+            active_tab: self.active_tab,
+            include_imports: self.include_imports,
+            include_figure: self.include_figure,
+            show_inspector_dock: self.show_inspector_dock,
+            show_fps: self.show_fps,
+            add_attr_key: self.add_attr_key.clone(),
+            add_attr_expr: self.add_attr_expr.clone(),
+            add_mapping_role: self.add_mapping_role.clone(),
+            add_mapping_col: self.add_mapping_col.clone(),
+            add_scale_role: self.add_scale_role.clone(),
+            add_scale_key: self.add_scale_key.clone(),
+            add_scale_expr: self.add_scale_expr.clone(),
+            add_inspector_field: self.add_inspector_field.clone(),
+            ..Self::new()
         }
     }
 
@@ -524,6 +548,23 @@ fn undo_coalesce_key(msg: &ClientMessage) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The figure of other items keeps the choices of the user, and drops the plots of the figure before.
+    #[test]
+    fn next_figure_keeps_the_choices_of_the_user() {
+        let mut model = EditorModel::new();
+        assert!(model.add_mapping_role.is_empty());
+        model.apply_server_message(&ServerMessage::SyncEditorState { state: sample_doc() });
+        model.active_tab = EditorTab::Style;
+        model.add_mapping_role = "y".into();
+        model.add_mapping_col = ":data.V".into();
+        let next = model.for_next_figure();
+        assert_eq!(next.active_tab, EditorTab::Style);
+        assert_eq!(next.add_mapping_role, "y");
+        assert_eq!(next.add_mapping_col, ":data.V");
+        assert!(next.doc.is_none());
+        assert!(next.selected_layer.is_none());
+    }
 
     fn sample_doc() -> EditorDocumentSnapshot {
         EditorDocumentSnapshot {
