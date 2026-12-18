@@ -116,7 +116,7 @@ impl EditorModel {
             show_inspector_dock: false,
             add_attr_key: String::new(),
             add_attr_expr: String::new(),
-            // Empty, so that the row that adds a mapping offers the first role without one: x, then y.
+            // Empty until the user picks the role of the next mapping.
             add_mapping_role: String::new(),
             add_scale_role: "color".into(),
             add_scale_key: "colormap".into(),
