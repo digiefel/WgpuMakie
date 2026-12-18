@@ -34,7 +34,10 @@ function viewer_library_path()
         isfile(path) || error("The local build of the viewer is missing. Build it with `cargo build --release` in $(dirname(dirname(dirname(path)))).")
         return path
     end
-    return joinpath(artifact"wgpu_makie_viewer", name)
+    ## Looked up when called, so that WgpuMakie also loads on a platform without a prebuilt viewer.
+    hash = Artifacts.artifact_hash("wgpu_makie_viewer", joinpath(pkgdir(@__MODULE__), "Artifacts.toml"))
+    isnothing(hash) && error("WgpuMakie has no prebuilt viewer for this platform. Build it with `cargo build --release -p wgpu-makie-library` in $(joinpath(pkgdir(@__MODULE__), "crates")), and call `WgpuMakie.use_local_build!()`.")
+    return joinpath(Artifacts.artifact_path(hash), name)
 end
 
 """

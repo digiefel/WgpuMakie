@@ -14,7 +14,7 @@ using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
 using ShaderAbstractions
 using Libdl
-using Artifacts: @artifact_str
+using Artifacts: Artifacts, @artifact_str
 using Preferences: @load_preference, @set_preferences!
 
 const _DEFAULT_CONFIG = Makie.Attributes(
