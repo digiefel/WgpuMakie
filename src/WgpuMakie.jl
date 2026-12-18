@@ -13,7 +13,7 @@ using Observables
 using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
 using ShaderAbstractions
-using Sockets
+using Libdl
 using Artifacts: @artifact_str
 using Preferences: @load_preference, @set_preferences!
 

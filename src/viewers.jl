@@ -1,5 +1,5 @@
-# The viewers of WgpuMakie, written in Rust: the program `wgpu-makie-viewer`, which draws a figure in
-# a window of its own or into an image file, and the web viewer, which draws it in a web page. Pkg
+# The viewers of WgpuMakie, written in Rust: the library `wgpu_makie_viewer`, which Julia loads to
+# draw a figure in a window or into an image file, and the web viewer, which draws it in a web page. Pkg
 # installs both as artifacts, which the workflow `build` of the repository builds for each version:
 #
 #     version in Project.toml ── GitHub Actions ──▶ release v<version> ──▶ Artifacts.toml ──▶ Pkg
@@ -22,17 +22,19 @@ function use_local_build!(on::Bool = true)
 end
 
 """
-    viewer_program() -> String
+    viewer_library_path() -> String
 
-The path of the native viewer `wgpu-makie-viewer`.
+The path of the native viewer, the library `wgpu_makie_viewer` that Julia loads to draw figures in
+windows of its own process and offscreen.
 """
-function viewer_program()
+function viewer_library_path()
+    name = "$(Sys.iswindows() ? "" : "lib")wgpu_makie_viewer.$(Libdl.dlext)"
     if LOCAL_BUILD
-        path = joinpath(pkgdir(@__MODULE__), "crates", "target", "release", "wgpu-makie-viewer")
+        path = joinpath(pkgdir(@__MODULE__), "crates", "target", "release", name)
         isfile(path) || error("The local build of the viewer is missing. Build it with `cargo build --release` in $(dirname(dirname(dirname(path)))).")
         return path
     end
-    return joinpath(artifact"wgpu_makie_viewer", "wgpu-makie-viewer")
+    return joinpath(artifact"wgpu_makie_viewer", name)
 end
 
 """

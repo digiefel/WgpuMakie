@@ -216,7 +216,7 @@ function Makie.px_per_unit(screen::Screen)::Float64
     ppu = screen.config.px_per_unit
     ppu isa Makie.Automatic || return ppu
     ## TODO: a viewer in a client could report the scale of its screen too.
-    return screen.viewer isa ViewerProcess ? screen.viewer.px_per_unit : 1.0
+    return screen.viewer isa NativeViewer ? screen.viewer.px_per_unit : 1.0
 end
 Base.size(screen::Screen) = isnothing(screen.scene) ? screen.config.size : Base.size(screen.scene)
 # Makie calls this after it resizes the figure.
@@ -240,7 +240,7 @@ function _ensure_viewer!(screen::Screen, scene::Scene)
     screen.shares_window || return _connect!(screen, scene, start_viewer!(on_event))
     owner = SHARED_WINDOW[]
     viewer = isnothing(owner) ? nothing : owner.viewer
-    if viewer isa ViewerProcess && viewer.open[]
+    if viewer isa NativeViewer && viewer.open[]
         _release!(owner)
         viewer.on_event = on_event
     else
@@ -278,7 +278,7 @@ end
 function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
     ## A native viewer opens a window or runs offscreen from its start, so a change of `visible`
     ## needs a new screen and viewer. This happens on `display` after `save`, for example.
-    if config.visible != screen.config.visible && screen.viewer isa ViewerProcess && screen.viewer.open[]
+    if config.visible != screen.config.visible && screen.viewer isa NativeViewer && screen.viewer.open[]
         close(screen)
         return Screen(scene, config)
     end
