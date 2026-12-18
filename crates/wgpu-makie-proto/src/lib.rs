@@ -1096,6 +1096,8 @@ pub enum EditorCommand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ServerMessage {
+    /// Start a figure. A viewer that already shows one forgets it, and draws only the messages
+    /// that follow, so one window can show one figure after another.
     Hello {
         protocol_version: u32,
         title: String,

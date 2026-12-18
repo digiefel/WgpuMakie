@@ -14,6 +14,9 @@ save("points.png", fig)
 save("points.svg", fig)   # vector shapes, one group for each plot
 ```
 
+As in GLMakie, `display` shows each new figure in the window that is already open, which draws it
+at once. `display(WgpuMakie.Screen(), fig)` opens a window of its own for `fig`.
+
 The viewer, the Rust program that draws the figure, comes prebuilt: Pkg installs it with
 WgpuMakie, for macOS on Apple silicon and for Linux on x86-64. To work on the Rust code, build the
 viewer and tell WgpuMakie to use your build, which takes effect when Julia starts again:

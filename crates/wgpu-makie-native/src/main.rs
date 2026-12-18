@@ -283,6 +283,19 @@ impl ViewerApp {
         }
     }
 
+    /// Forget the figure shown, its gestures and its editor, as a new figure starts. The window,
+    /// the GPU device and the pipelines stay, so the next figure shows at once.
+    fn forget_figure(&mut self) {
+        self.camera_ctrl = CameraController::default();
+        self.manip = DirectManipController::default();
+        self.editor = EditorModel::new();
+        self.svg_recording = Default::default();
+        self.clear_hover();
+        self.left_down_pos = None;
+        self.last_edit_click = None;
+        self.interaction_seq = 0;
+    }
+
     fn close_editor_interactions(&mut self) {
         self.manip.cancel_drag();
         self.editor.inline_edit_mark = None;
@@ -849,7 +862,13 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
             }
             AppEvent::Server(msg) => {
                 if let ServerMessage::Hello { title, size, .. } = &msg {
+                    self.forget_figure();
                     if let Some(ws) = &self.win {
+                        // A new figure in a window that is open already comes to the front, as
+                        // the window of a new viewer does.
+                        if self.window_shown {
+                            ws.window.focus_window();
+                        }
                         ws.window.set_title(title);
                         let extra_h = 30;
                         let _ = ws.window.request_inner_size(LogicalSize::new(

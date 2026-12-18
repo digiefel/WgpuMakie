@@ -72,10 +72,19 @@ impl SceneGraph {
                 px_per_unit,
                 ..
             } => {
-                self.title = title;
-                self.size = size;
-                self.px_per_unit = px_per_unit.max(0.5);
-                self.revision += 1;
+                // A new figure starts. The glyph atlas stays: Makie keeps one for all figures.
+                *self = SceneGraph {
+                    title,
+                    size,
+                    px_per_unit: px_per_unit.max(0.5),
+                    editor_visible: self.editor_visible,
+                    scroll: self.scroll,
+                    atlas_size: self.atlas_size,
+                    pending_atlas_patches: std::mem::take(&mut self.pending_atlas_patches),
+                    glyph_metrics: std::mem::take(&mut self.glyph_metrics),
+                    revision: self.revision + 1,
+                    ..Default::default()
+                };
             }
             ServerMessage::Batch { messages } => {
                 for m in messages {
@@ -499,7 +508,38 @@ pub fn resolve_scene_lights(scene: &SceneState) -> ResolvedLights {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wgpu_makie_proto::{AxisScale, CameraState, LightState};
+    use wgpu_makie_proto::{AxisScale, CameraState, GlyphMetric, LightState};
+
+    fn hello(title: &str) -> ServerMessage {
+        ServerMessage::Hello {
+            protocol_version: 1,
+            title: title.into(),
+            size: [400, 300],
+            px_per_unit: 2.0,
+        }
+    }
+
+    #[test]
+    fn hello_starts_a_new_figure_and_keeps_the_glyph_atlas() {
+        let mut graph = SceneGraph::default();
+        graph.apply(hello("first"));
+        graph.apply(ServerMessage::UpsertScene { scene: dummy_scene(7, 1.0) });
+        graph.glyph_metrics.insert(
+            65,
+            GlyphMetric { char_code: 65, uv_rect: [0.0; 4], bearing: [0.0; 2], scale: [1.0; 2], advance: 1.0, outline: Vec::new() },
+        );
+        graph.atlas_size = [1024, 1024];
+        graph.editor_visible = true;
+        let revision = graph.revision;
+
+        graph.apply(hello("second"));
+        assert!(graph.scenes.is_empty() && graph.scene_order.is_empty());
+        assert_eq!(graph.title, "second");
+        assert!(graph.glyph_metrics.contains_key(&65));
+        assert_eq!(graph.atlas_size, [1024, 1024]);
+        assert!(graph.editor_visible);
+        assert!(graph.revision > revision);
+    }
 
     fn dummy_scene(id: u64, proj_00: f32) -> SceneState {
         let mut proj = Mat4::IDENTITY.to_cols_array();

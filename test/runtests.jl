@@ -1029,6 +1029,49 @@ end
 
         close(scr_m)
     end
+
+    # A window needs a screen: macOS, or a display server on Linux.
+    if Sys.isapple() || haskey(ENV, "DISPLAY") || haskey(ENV, "WAYLAND_DISPLAY")
+        @testset "display(fig) shows each new figure in the open window" begin
+            first_fig = Figure()
+            scatter(first_fig[1, 1], 1:10; color = :red, markersize = 30)
+            display(first_fig; visible = true)
+            first_screen = Makie.getscreen(first_fig.scene)
+            viewer = first_screen.viewer
+            is_red(c) = red(c) > 0.7 && green(c) < 0.3 && blue(c) < 0.3
+            @test count(is_red, Makie.colorbuffer(first_screen)) > 0
+
+            second_fig = Figure()
+            lines(second_fig[1, 1], 1:10)
+            display(second_fig; visible = true)
+            second_screen = Makie.getscreen(second_fig.scene)
+            @test second_screen.viewer === viewer
+            @test isopen(second_screen)
+            @test !isopen(first_screen)
+            @test isnothing(Makie.getscreen(first_fig.scene))
+            # The window draws the second figure alone.
+            @test count(is_red, Makie.colorbuffer(second_screen)) == 0
+
+            # A screen of its own opens a window of its own.
+            own_screen = display(WgpuMakie.Screen(; visible = true), Figure())
+            @test own_screen.viewer !== viewer
+            @test isopen(second_screen)
+            close(own_screen)
+
+            # The first figure takes the window back.
+            display(first_fig; visible = true)
+            @test Makie.getscreen(first_fig.scene).viewer === viewer
+            @test !isopen(second_screen)
+
+            # Once the window is closed, the next figure opens a new one.
+            close(Makie.getscreen(first_fig.scene))
+            third_fig = Figure()
+            display(third_fig; visible = true)
+            third_screen = Makie.getscreen(third_fig.scene)
+            @test isopen(third_screen) && third_screen.viewer !== viewer
+            close(third_screen)
+        end
+    end
 end
 
 # The WebAssembly viewer in a web page: its size and how fast a page shows a figure.

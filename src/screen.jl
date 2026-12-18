@@ -99,6 +99,10 @@ end
 Makie screen backed by an out-of-process Rust `wgpu` viewer communicating over a
 Unix domain socket. Supports both native GPU windows and headless offscreen rendering.
 
+As in GLMakie, `display(fig)` shows each new figure in the window that is already open, and the
+figure shown there before loses its screen. A screen made with `WgpuMakie.Screen()` opens a window
+of its own: `display(WgpuMakie.Screen(), fig)`.
+
 `screen.axislimits` is an `Observable` of the last [`AxisLimitsEvent`](@ref): it changes each time
 a zoom, a pan or a reset in the viewer changes the limits of an axis, and never when Julia code sets
 them. One zoom of an axis that is linked to others gives one event for each of them. It holds
@@ -154,9 +158,11 @@ mutable struct Screen <: Makie.MakieScreen
     editor_visible::Observable{Bool}
     closed_event::Base.Event
     open::Bool
+    # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
+    shares_window::Bool
 end
 
-function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
+function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; shares_window::Bool = true)
     screen = Screen(
         config,
         scene,
@@ -204,6 +210,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Observable(false),
         Base.Event(),
         true,
+        shares_window,
     )
     Observables.on(screen.editor_visible) do vis
         if !screen.syncing_from_viewer[] && !isnothing(screen.viewer) && screen.viewer.open[]
@@ -219,7 +226,7 @@ end
 
 function Screen(; config...)
     cfg = Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(config))
-    return Screen(nothing, cfg)
+    return Screen(nothing, cfg; shares_window = false)
 end
 
 Makie.isvisible(screen::Screen) = screen.config.visible
@@ -240,12 +247,28 @@ function Base.resize!(screen::Screen, width, height)
     return nothing
 end
 
+# The screen whose window the next figure takes, under `FIGURE_LOCK`. As in GLMakie, `display(fig)`
+# shows each new figure in the same window, which is open and ready to draw: starting a viewer
+# costs a process, a GPU device and the compilation of its shaders.
+const SHARED_WINDOW = Ref{Union{Nothing, Screen}}(nothing)
+
 function _ensure_viewer!(screen::Screen, scene::Scene)
     if !isnothing(screen.viewer) && screen.viewer.open[]
         return screen.viewer
     end
-    headless = !screen.config.visible
-    return _connect!(screen, scene, start_viewer!(msg -> _enqueue_viewer_event!(screen, msg); headless = headless))
+    on_event = msg -> _enqueue_viewer_event!(screen, msg)
+    screen.config.visible || return _connect!(screen, scene, start_viewer!(on_event; headless = true))
+    screen.shares_window || return _connect!(screen, scene, start_viewer!(on_event))
+    owner = SHARED_WINDOW[]
+    viewer = isnothing(owner) ? nothing : owner.viewer
+    if viewer isa ViewerProcess && viewer.open[]
+        _release!(owner)
+        viewer.on_event = on_event
+    else
+        viewer = start_viewer!(on_event)
+    end
+    SHARED_WINDOW[] = screen
+    return _connect!(screen, scene, viewer)
 end
 
 # Make `vp` the viewer of `screen`, and send it the messages that come before the figure.
@@ -256,6 +279,7 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
         screen.held_update = nothing
     end
     screen.closed_event = Base.Event()
+    isopen(screen.event_wake) || (screen.event_wake = Channel{Nothing}(1))
     screen.open = true
     _ensure_event_worker!(screen)
 
@@ -268,12 +292,8 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
         "px_per_unit" => Float32(Makie.px_per_unit(screen)),
     ))
     send_msg!(vp, Dict{String, Any}("op" => "set_scroll", "scroll" => String(screen.config.scroll)))
-    if screen.editor_visible[]
-        send_msg!(vp, Dict{String, Any}(
-            "op" => "set_editor_visible",
-            "visible" => true,
-        ))
-    end
+    ## A window that showed another figure can have its editor open.
+    send_msg!(vp, Dict{String, Any}("op" => "set_editor_visible", "visible" => screen.editor_visible[]))
     return vp
 end
 
@@ -540,6 +560,17 @@ function Base.wait(screen::Screen)
 end
 
 function Base.close(screen::Screen; reuse = false)
+    viewer = @lock FIGURE_LOCK begin
+        SHARED_WINDOW[] === screen && (SHARED_WINDOW[] = nothing)
+        _release!(screen)
+    end
+    isnothing(viewer) || close_viewer!(viewer)
+    return nothing
+end
+
+# Detach `screen` from its figure and from its viewer, and give back the viewer, as when the screen
+# closes or when another figure takes its window.
+function _release!(screen::Screen)
     screen.open = false
     notify(screen.closed_event)
     try
@@ -556,13 +587,11 @@ function Base.close(screen::Screen; reuse = false)
         end
     end
     _clear_observers!(screen)
-    if !isnothing(screen.viewer)
-        close_viewer!(screen.viewer)
-        screen.viewer = nothing
-    end
+    viewer = screen.viewer
+    screen.viewer = nothing
     screen.scene = nothing
     screen.figure = nothing
-    return nothing
+    return viewer
 end
 
 function Makie.colorbuffer(
