@@ -5,7 +5,7 @@ use glam::{Mat3, Mat4, Vec3};
 use std::collections::HashMap;
 use wgpu_makie_proto::{
     AxisMeta, CameraState, CoordSpace, GlyphAtlasPatch, GlyphMetric, LayoutBlockKind, LayoutMeta,
-    PlotPayload, PrimitiveKind, SceneState, Scroll, ServerMessage, TypedBuffer,
+    PlotPayload, PrimitiveKind, SceneState, ServerMessage, TypedBuffer,
 };
 
 #[derive(Debug, Clone)]
@@ -30,9 +30,7 @@ pub struct SceneGraph {
     pub size: [u32; 2],
     pub px_per_unit: f32,
     pub editor_visible: bool,
-    pub scroll: Scroll,
     pub acked_interaction_seq: u64,
-    pub local_axis_seq: HashMap<u64, u64>,
     pub local_cam3d_seq: HashMap<u64, u64>,
     pub scenes: HashMap<u64, SceneNode>,
     pub scene_order: Vec<u64>,
@@ -72,10 +70,18 @@ impl SceneGraph {
                 px_per_unit,
                 ..
             } => {
-                self.title = title;
-                self.size = size;
-                self.px_per_unit = px_per_unit.max(0.5);
-                self.revision += 1;
+                // A new figure starts. The glyph atlas stays: Makie keeps one for all figures.
+                *self = SceneGraph {
+                    title,
+                    size,
+                    px_per_unit: px_per_unit.max(0.5),
+                    editor_visible: self.editor_visible,
+                    atlas_size: self.atlas_size,
+                    pending_atlas_patches: std::mem::take(&mut self.pending_atlas_patches),
+                    glyph_metrics: std::mem::take(&mut self.glyph_metrics),
+                    revision: self.revision + 1,
+                    ..Default::default()
+                };
             }
             ServerMessage::Batch { messages } => {
                 for m in messages {
@@ -84,17 +90,11 @@ impl SceneGraph {
             }
             ServerMessage::UpsertScene { mut scene } => {
                 let id = scene.id;
+                // A 3D camera that the viewer moved keeps its place until Julia has seen the move.
                 let cam_locked = self
                     .local_cam3d_seq
                     .get(&id)
-                    .is_some_and(|&s| s > self.acked_interaction_seq)
-                    || self.axes.values().any(|ax| {
-                        ax.data_scene_id == id
-                            && self
-                                .local_axis_seq
-                                .get(&ax.axis_id)
-                                .is_some_and(|&s| s > self.acked_interaction_seq)
-                    });
+                    .is_some_and(|&s| s > self.acked_interaction_seq);
                 let rev = self.revision + 1;
                 self.revision = rev;
                 if let Some(node) = self.scenes.get_mut(&id) {
@@ -107,11 +107,6 @@ impl SceneGraph {
                     }
                     node.state = scene;
                     node.revision = rev;
-                    if cam_locked && vp_changed {
-                        if let Some(ax) = self.axes.values().find(|a| a.data_scene_id == id) {
-                            crate::camera::recompute_2d_axis_camera(ax, node);
-                        }
-                    }
                 } else {
                     let initial_camera = scene.camera.clone();
                     let insert_order = self.next_scene_order;
@@ -134,22 +129,13 @@ impl SceneGraph {
                     self.revision += 1;
                 }
             }
-            ServerMessage::UpsertAxisMeta { mut axis } => {
-                let axis_pending = self
-                    .local_axis_seq
-                    .get(&axis.axis_id)
-                    .is_some_and(|&s| s > self.acked_interaction_seq);
-                if axis_pending {
-                    if let Some(existing) = self.axes.get(&axis.axis_id) {
-                        axis.limits = existing.limits;
-                    }
-                }
+            ServerMessage::UpsertAxisMeta { axis } => {
                 let dsid = axis.data_scene_id;
                 let aid = axis.axis_id;
-                // A zoom in the viewer can make Makie rescale the points. Julia then sends no camera.
+                // A zoom can make Makie rescale the points. Julia then sends no camera.
                 let rescaled = self.axes.get(&aid).is_some_and(|a| a.rescaling != axis.rescaling);
                 self.axes.insert(aid, axis);
-                if axis_pending || rescaled {
+                if rescaled {
                     if let (Some(ax), Some(sc)) = (self.axes.get(&aid), self.scenes.get_mut(&dsid))
                     {
                         crate::camera::recompute_2d_axis_camera(ax, sc);
@@ -221,9 +207,6 @@ impl SceneGraph {
             }
             ServerMessage::SetEditorVisible { visible } => {
                 self.editor_visible = visible;
-            }
-            ServerMessage::SetScroll { scroll } => {
-                self.scroll = scroll;
             }
             ServerMessage::AckInteraction { seq } => {
                 self.acked_interaction_seq = self.acked_interaction_seq.max(seq);
@@ -499,7 +482,38 @@ pub fn resolve_scene_lights(scene: &SceneState) -> ResolvedLights {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wgpu_makie_proto::{AxisScale, CameraState, LightState};
+    use wgpu_makie_proto::{AxisScale, CameraState, GlyphMetric, LightState};
+
+    fn hello(title: &str) -> ServerMessage {
+        ServerMessage::Hello {
+            protocol_version: 1,
+            title: title.into(),
+            size: [400, 300],
+            px_per_unit: 2.0,
+        }
+    }
+
+    #[test]
+    fn hello_starts_a_new_figure_and_keeps_the_glyph_atlas() {
+        let mut graph = SceneGraph::default();
+        graph.apply(hello("first"));
+        graph.apply(ServerMessage::UpsertScene { scene: dummy_scene(7, 1.0) });
+        graph.glyph_metrics.insert(
+            65,
+            GlyphMetric { char_code: 65, uv_rect: [0.0; 4], bearing: [0.0; 2], scale: [1.0; 2], advance: 1.0, outline: Vec::new() },
+        );
+        graph.atlas_size = [1024, 1024];
+        graph.editor_visible = true;
+        let revision = graph.revision;
+
+        graph.apply(hello("second"));
+        assert!(graph.scenes.is_empty() && graph.scene_order.is_empty());
+        assert_eq!(graph.title, "second");
+        assert!(graph.glyph_metrics.contains_key(&65));
+        assert_eq!(graph.atlas_size, [1024, 1024]);
+        assert!(graph.editor_visible);
+        assert!(graph.revision > revision);
+    }
 
     fn dummy_scene(id: u64, proj_00: f32) -> SceneState {
         let mut proj = Mat4::IDENTITY.to_cols_array();
@@ -559,48 +573,27 @@ mod tests {
             ylabel: String::new(),
             title: String::new(),
             decorations: Default::default(),
-            interactions: Default::default(),
         }
     }
 
     #[test]
-    fn ack_interaction_reconciles_stale_server_echoes() {
+    fn ack_interaction_keeps_a_moved_3d_camera_until_julia_has_seen_it() {
         let mut graph = SceneGraph::default();
-        graph.apply(ServerMessage::UpsertScene {
-            scene: dummy_scene(1, 0.2),
-        });
-        graph.apply(ServerMessage::UpsertAxisMeta {
-            axis: dummy_axis(10, 1, [0.0, 0.0, 10.0, 10.0]),
-        });
+        graph.apply(ServerMessage::UpsertScene { scene: dummy_scene(1, 0.2) });
 
-        // Simulate local zoom/pan to [2, 2, 4, 4] at seq = 5 with acked = 3
+        // The viewer moved the camera at seq 5; Julia has seen up to seq 3.
         graph.acked_interaction_seq = 3;
-        graph.local_axis_seq.insert(10, 5);
-        graph.axes.get_mut(&10).unwrap().limits = [2.0, 2.0, 4.0, 4.0];
-        crate::camera::recompute_2d_axis_camera(
-            &graph.axes[&10],
-            graph.scenes.get_mut(&1).unwrap(),
-        );
-        let local_pv = graph.scenes[&1].state.camera.projectionview;
+        graph.local_cam3d_seq.insert(1, 5);
+        graph.scenes.get_mut(&1).unwrap().state.camera.eyeposition = [9.0, 9.0, 9.0];
 
-        // Stale server echoes for older limits/camera should not overwrite local limits or camera
-        graph.apply(ServerMessage::UpsertAxisMeta {
-            axis: dummy_axis(10, 1, [0.0, 0.0, 10.0, 10.0]),
-        });
-        assert_eq!(graph.axes[&10].limits, [2.0, 2.0, 4.0, 4.0]);
-        assert_eq!(graph.scenes[&1].state.camera.projectionview, local_pv);
+        // An older camera from Julia does not undo the move.
+        graph.apply(ServerMessage::UpsertScene { scene: dummy_scene(1, 0.123) });
+        assert_eq!(graph.scenes[&1].state.camera.eyeposition, [9.0, 9.0, 9.0]);
 
-        graph.apply(ServerMessage::UpsertScene {
-            scene: dummy_scene(1, 0.123),
-        });
-        assert_eq!(graph.scenes[&1].state.camera.projectionview, local_pv);
-
-        // Once server acknowledges seq 5, subsequent UpsertAxisMeta applies normally
+        // Once Julia has seen seq 5, its camera applies.
         graph.apply(ServerMessage::AckInteraction { seq: 5 });
-        graph.apply(ServerMessage::UpsertAxisMeta {
-            axis: dummy_axis(10, 1, [1.0, 1.0, 8.0, 8.0]),
-        });
-        assert_eq!(graph.axes[&10].limits, [1.0, 1.0, 8.0, 8.0]);
+        graph.apply(ServerMessage::UpsertScene { scene: dummy_scene(1, 0.123) });
+        assert_eq!(graph.scenes[&1].state.camera.eyeposition, [0.0, 0.0, 1.0]);
     }
 
     #[test]

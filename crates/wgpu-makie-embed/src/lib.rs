@@ -202,24 +202,6 @@ impl EmbeddedViewer {
         let plot = ui.available_rect_before_wrap();
         draw_canvas_overlays(ui.ctx(), &self.graph, &self.manip, &self.editor, plot);
         actions.extend(draw_inline_text_editor(ui.ctx(), &self.graph, &mut self.editor, plot));
-        if let Some(r) = self.camera.overlay_rect_px {
-            // The rectangle counts logical pixels from the bottom left corner of the plot.
-            let rect = egui::Rect::from_min_max(
-                egui::pos2(plot.min.x + r[0], plot.max.y - r[1] - r[3]),
-                egui::pos2(plot.min.x + r[0] + r[2], plot.max.y - r[1]),
-            );
-            let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::unique("wgpu_makie_zoom_rectangle"),
-            ));
-            painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(60, 140, 230, 50));
-            painter.rect_stroke(
-                rect,
-                0.0,
-                egui::Stroke::new(1.5, egui::Color32::from_rgb(60, 140, 230)),
-                egui::StrokeKind::Inside,
-            );
-        }
         let copied = self.apply_editor_actions(actions);
         (plot, copied)
     }
@@ -261,20 +243,6 @@ impl EmbeddedViewer {
     fn push_interaction_update(&mut self, upd: InteractionUpdate) {
         match upd {
             InteractionUpdate::None => {}
-            InteractionUpdate::AxisLimits(ref list) | InteractionUpdate::AxisReset(ref list) => {
-                let reset = matches!(upd, InteractionUpdate::AxisReset(_));
-                for &(axis_id, limits) in list {
-                    self.interaction_seq += 1;
-                    let seq = self.interaction_seq;
-                    self.graph.local_axis_seq.insert(axis_id, seq);
-                    self.outbound.push(ClientMessage::AxisLimitsChanged {
-                        axis_id,
-                        limits,
-                        seq,
-                        reset,
-                    });
-                }
-            }
             InteractionUpdate::Camera3D(scene_id, eyeposition, lookat, upvector, fov) => {
                 self.interaction_seq += 1;
                 let seq = self.interaction_seq;
@@ -311,8 +279,7 @@ impl EmbeddedViewer {
         } else if self.editor.tool_mode == ToolMode::Navigate {
             let upd = self.camera.on_pointer_move(&mut self.graph, self.pointer_unitless);
             self.push_interaction_update(upd);
-            let dragging =
-                self.camera.gesture_2d.is_some() || self.camera.gesture_3d.is_some();
+            let dragging = self.camera.gesture_3d.is_some();
             if !dragging {
                 self.outbound.push(ClientMessage::PointerEvent {
                     x,
@@ -384,8 +351,7 @@ impl EmbeddedViewer {
                         button,
                         modifiers,
                     );
-                    let cam_consumed = self.camera.gesture_2d.is_some()
-                        || self.camera.gesture_3d.is_some()
+                    let cam_consumed = self.camera.gesture_3d.is_some()
                         || !matches!(upd, InteractionUpdate::None);
                     self.push_interaction_update(upd);
                     if !cam_consumed {
@@ -460,8 +426,9 @@ impl EmbeddedViewer {
                     }
                 }
             } else {
-                let had_gesture =
-                    self.camera.gesture_2d.is_some() || self.camera.gesture_3d.is_some();
+                // Makie gets every release that the 3D camera does not take, so that a zoom or a
+                // pan that it started in Julia ends.
+                let had_gesture = self.camera.gesture_3d.is_some();
                 let upd = self.camera.on_pointer_up(&mut self.graph, self.pointer_unitless);
                 self.push_interaction_update(upd);
                 if !had_gesture {
@@ -478,16 +445,13 @@ impl EmbeddedViewer {
         }
     }
 
-    /// Zoom or pan for a scroll of `dx` and `dy` steps, as `CameraController::on_scroll` says.
+    /// A scroll of `dx` and `dy` steps. Positive steps move the content right and down, as GLFW
+    /// gives them to GLMakie: `dy > 0` is a turn of a mouse wheel away from the user. A step is
+    /// one notch of a mouse wheel. The viewer zooms a 3D scene; Makie zooms or pans an axis.
     pub fn on_scroll(&mut self, dx: f64, dy: f64, modifiers: u8) {
         self.mods_mask = modifiers;
         let clamped_dy = dy.clamp(-5.0, 5.0);
-        let upd = self.camera.on_scroll(
-            &mut self.graph,
-            self.pointer_unitless,
-            [dx.clamp(-5.0, 5.0), clamped_dy],
-            modifiers,
-        );
+        let upd = self.camera.on_scroll(&mut self.graph, self.pointer_unitless, [0.0, clamped_dy]);
         let cam_consumed = !matches!(upd, InteractionUpdate::None);
         self.push_interaction_update(upd);
         if !cam_consumed && self.editor.tool_mode == ToolMode::Navigate {
@@ -500,6 +464,26 @@ impl EmbeddedViewer {
                 scroll: [dx, clamped_dy],
             });
         }
+    }
+
+    /// Give Makie a key that went down or up while the plot has the keyboard, so that holding x
+    /// limits a zoom to x, for example. `name` is the name that the browser gives the key, such as
+    /// `x`, ` ` or `ArrowLeft`; Julia reads the names of winit, which the native viewer sends.
+    pub fn on_key(&mut self, name: &str, pressed: bool, modifiers: u8) {
+        self.mods_mask = modifiers;
+        let key = match name {
+            " " => "Space".to_string(),
+            "Enter" | "Escape" => name.to_string(),
+            _ if name.chars().count() == 1 => name.to_string(),
+            _ => format!("Named({name})"),
+        };
+        let types_text = name.chars().count() == 1 && modifiers & 0b0110 == 0;
+        self.outbound.push(ClientMessage::KeyEvent {
+            key,
+            pressed,
+            modifiers,
+            text: (pressed && types_text).then(|| name.to_string()),
+        });
     }
 
     /// Update the hover tooltip using GPU picking on native targets (noop on WASM where sync readback is skipped).
@@ -723,7 +707,6 @@ mod tests {
                     ylabel: "y".into(),
                     title: "Embed".into(),
                     decorations: Default::default(),
-                    interactions: Default::default(),
                 },
             },
             ServerMessage::UpsertPlot {

@@ -8,6 +8,7 @@ members = [
     "wgpu-makie-editor",
     "wgpu-makie-embed",
     "wgpu-makie-native",
+    "wgpu-makie-library",
     "wgpu-makie-web",
 ]
 

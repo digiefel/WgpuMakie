@@ -26,6 +26,7 @@ end
 const PLATFORMS = Dict(
     "aarch64-apple-darwin" => Platform("aarch64", "macos"),
     "x86_64-linux-gnu" => Platform("x86_64", "linux"; libc = "glibc"),
+    "x86_64-w64-mingw32" => Platform("x86_64", "windows"),
 )
 
 artifacts = Dict{String,Any}(

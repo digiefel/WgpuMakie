@@ -82,27 +82,14 @@ function Makie.merge_screen_config(::Type{ScreenConfig}, config::Dict)
 end
 
 """
-    AxisLimitsEvent(axis, limits)
-
-A change of the limits of `axis` by a zoom, a pan or a reset in the viewer, as
-`screen.axislimits` holds it. `limits` is `[xmin, ymin, xmax, ymax]`, or `nothing` after a reset
-to the automatic limits.
-"""
-struct AxisLimitsEvent
-    axis::Makie.Axis
-    limits::Union{Nothing, Vector{Float64}}
-end
-
-"""
     WgpuMakie.Screen
 
-Makie screen backed by an out-of-process Rust `wgpu` viewer communicating over a
-Unix domain socket. Supports both native GPU windows and headless offscreen rendering.
+Makie screen that draws with the Rust viewer, a library loaded into Julia's process, in a native
+window or offscreen.
 
-`screen.axislimits` is an `Observable` of the last [`AxisLimitsEvent`](@ref): it changes each time
-a zoom, a pan or a reset in the viewer changes the limits of an axis, and never when Julia code sets
-them. One zoom of an axis that is linked to others gives one event for each of them. It holds
-`nothing` before the first event.
+As in GLMakie, `display(fig)` shows each new figure in the window that is already open, and the
+figure shown there before loses its screen. A screen made with `WgpuMakie.Screen()` opens a window
+of its own: `display(WgpuMakie.Screen(), fig)`.
 """
 mutable struct Screen <: Makie.MakieScreen
     config::ScreenConfig
@@ -132,7 +119,6 @@ mutable struct Screen <: Makie.MakieScreen
     sync_lock::ReentrantLock
     event_lock::ReentrantLock
     pending_resize::Ref{Union{Nothing, Tuple{Int, Int, Float64}}}
-    pending_axis_limits::Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}
     pending_camera3d::Dict{UInt64, Tuple{Dict{String, Any}, UInt64}}
     pending_events::Vector{Dict{String, Any}}
     event_wake::Channel{Nothing}
@@ -141,7 +127,6 @@ mutable struct Screen <: Makie.MakieScreen
     syncing_editor::Ref{Bool}
     selection::Observable{Any}
     brush_selection::Observable{Any}
-    axislimits::Observable{Union{Nothing, AxisLimitsEvent}}
     id_to_block::Dict{UInt64, Any}
     # What undo and redo exchange with the current layout, by the undo id of each change of the
     # layout: an `Arrangement`, or the plot of a figure made by `@plot`.
@@ -154,9 +139,11 @@ mutable struct Screen <: Makie.MakieScreen
     editor_visible::Observable{Bool}
     closed_event::Base.Event
     open::Bool
+    # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
+    shares_window::Bool
 end
 
-function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
+function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; shares_window::Bool = true)
     screen = Screen(
         config,
         scene,
@@ -184,7 +171,6 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         ReentrantLock(),
         ReentrantLock(),
         Ref{Union{Nothing, Tuple{Int, Int, Float64}}}(nothing),
-        Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}(),
         Dict{UInt64, Tuple{Dict{String, Any}, UInt64}}(),
         Dict{String, Any}[],
         Channel{Nothing}(1),
@@ -193,7 +179,6 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Ref(false),
         Observable{Any}(nothing),
         Observable{Any}(nothing),
-        Observable{Union{Nothing, AxisLimitsEvent}}(nothing),
         Dict{UInt64, Any}(),
         Dict{UInt64, Any}(),
         AnnotationLine[],
@@ -204,6 +189,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...)
         Observable(false),
         Base.Event(),
         true,
+        shares_window,
     )
     Observables.on(screen.editor_visible) do vis
         if !screen.syncing_from_viewer[] && !isnothing(screen.viewer) && screen.viewer.open[]
@@ -219,7 +205,7 @@ end
 
 function Screen(; config...)
     cfg = Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(config))
-    return Screen(nothing, cfg)
+    return Screen(nothing, cfg; shares_window = false)
 end
 
 Makie.isvisible(screen::Screen) = screen.config.visible
@@ -230,7 +216,7 @@ function Makie.px_per_unit(screen::Screen)::Float64
     ppu = screen.config.px_per_unit
     ppu isa Makie.Automatic || return ppu
     ## TODO: a viewer in a client could report the scale of its screen too.
-    return screen.viewer isa ViewerProcess ? screen.viewer.px_per_unit : 1.0
+    return screen.viewer isa NativeViewer ? screen.viewer.px_per_unit : 1.0
 end
 Base.size(screen::Screen) = isnothing(screen.scene) ? screen.config.size : Base.size(screen.scene)
 # Makie calls this after it resizes the figure.
@@ -240,12 +226,28 @@ function Base.resize!(screen::Screen, width, height)
     return nothing
 end
 
+# The screen whose window the next figure takes, under `FIGURE_LOCK`. As in GLMakie, `display(fig)`
+# shows each new figure in the same window, which is open and ready to draw: starting a viewer
+# costs a process, a GPU device and the compilation of its shaders.
+const SHARED_WINDOW = Ref{Union{Nothing, Screen}}(nothing)
+
 function _ensure_viewer!(screen::Screen, scene::Scene)
     if !isnothing(screen.viewer) && screen.viewer.open[]
         return screen.viewer
     end
-    headless = !screen.config.visible
-    return _connect!(screen, scene, start_viewer!(msg -> _enqueue_viewer_event!(screen, msg); headless = headless))
+    on_event = msg -> _enqueue_viewer_event!(screen, msg)
+    screen.config.visible || return _connect!(screen, scene, start_viewer!(on_event; headless = true))
+    screen.shares_window || return _connect!(screen, scene, start_viewer!(on_event))
+    owner = SHARED_WINDOW[]
+    viewer = isnothing(owner) ? nothing : owner.viewer
+    if viewer isa NativeViewer && viewer.open[]
+        _release!(owner)
+        viewer.on_event = on_event
+    else
+        viewer = start_viewer!(on_event)
+    end
+    SHARED_WINDOW[] = screen
+    return _connect!(screen, scene, viewer)
 end
 
 # Make `vp` the viewer of `screen`, and send it the messages that come before the figure.
@@ -256,6 +258,7 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
         screen.held_update = nothing
     end
     screen.closed_event = Base.Event()
+    isopen(screen.event_wake) || (screen.event_wake = Channel{Nothing}(1))
     screen.open = true
     _ensure_event_worker!(screen)
 
@@ -267,27 +270,22 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
         "size" => UInt32[UInt32(max(1, sz[1])), UInt32(max(1, sz[2]))],
         "px_per_unit" => Float32(Makie.px_per_unit(screen)),
     ))
-    send_msg!(vp, Dict{String, Any}("op" => "set_scroll", "scroll" => String(screen.config.scroll)))
-    if screen.editor_visible[]
-        send_msg!(vp, Dict{String, Any}(
-            "op" => "set_editor_visible",
-            "visible" => true,
-        ))
-    end
+    ## A window that showed another figure can have its editor open.
+    send_msg!(vp, Dict{String, Any}("op" => "set_editor_visible", "visible" => screen.editor_visible[]))
     return vp
 end
 
 function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
     ## A native viewer opens a window or runs offscreen from its start, so a change of `visible`
     ## needs a new screen and viewer. This happens on `display` after `save`, for example.
-    if config.visible != screen.config.visible && screen.viewer isa ViewerProcess && screen.viewer.open[]
+    if config.visible != screen.config.visible && screen.viewer isa NativeViewer && screen.viewer.open[]
         close(screen)
         return Screen(scene, config)
     end
-    changed = config.scroll != screen.config.scroll
     screen.config = config
-    ## A viewer that is already open takes the new setting at once.
-    changed && isopen(screen) && send_msg!(screen.viewer, Dict{String, Any}("op" => "set_scroll", "scroll" => String(config.scroll)))
+    for ax in values(screen.id_to_axis)
+        _set_scroll!(ax, Val(config.scroll))
+    end
     return screen
 end
 
@@ -363,6 +361,7 @@ function Base.insert!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
             _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
             !isempty(msgs) && _send_batch!(screen, msgs)
         end
+        _sync_new_axes!(screen)
         return nothing
     end
 end
@@ -466,7 +465,6 @@ function _clear_observers!(screen::Screen)
     screen.tree_dirty[] = false
     @lock screen.event_lock begin
         screen.pending_resize[] = nothing
-        empty!(screen.pending_axis_limits)
         empty!(screen.pending_camera3d)
         empty!(screen.pending_events)
     end
@@ -540,6 +538,17 @@ function Base.wait(screen::Screen)
 end
 
 function Base.close(screen::Screen; reuse = false)
+    viewer = @lock FIGURE_LOCK begin
+        SHARED_WINDOW[] === screen && (SHARED_WINDOW[] = nothing)
+        _release!(screen)
+    end
+    isnothing(viewer) || close_viewer!(viewer)
+    return nothing
+end
+
+# Detach `screen` from its figure and from its viewer, and give back the viewer, as when the screen
+# closes or when another figure takes its window.
+function _release!(screen::Screen)
     screen.open = false
     notify(screen.closed_event)
     try
@@ -556,13 +565,11 @@ function Base.close(screen::Screen; reuse = false)
         end
     end
     _clear_observers!(screen)
-    if !isnothing(screen.viewer)
-        close_viewer!(screen.viewer)
-        screen.viewer = nothing
-    end
+    viewer = screen.viewer
+    screen.viewer = nothing
     screen.scene = nothing
     screen.figure = nothing
-    return nothing
+    return viewer
 end
 
 function Makie.colorbuffer(

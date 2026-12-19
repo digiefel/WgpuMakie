@@ -7,12 +7,52 @@
 const PROTOCOL_VERSION = UInt32(1)
 
 # Bytes that MessagePack sends as one binary value. MsgPack.jl sends a plain `Vector{UInt8}` as an
-# array with one integer for each byte, which takes ~90 ms for a line of 1M points.
+# array with one integer for each byte, which takes ~90 ms for a line of 1M points. The bytes belong
+# to the message: no other code keeps or changes them.
 struct Binary
     bytes::Vector{UInt8}
 end
-MsgPack.msgpack_type(::Type{Binary}) = MsgPack.BinaryType()
-MsgPack.to_msgpack(::MsgPack.BinaryType, b::Binary) = b.bytes
+
+# The viewer library runs in Julia's process, so it can read a large array where Julia keeps it.
+# While `SHARES[]` is a vector, as when a message goes to that library, each `Binary` of at least
+# `MIN_SHARED_BYTES` goes as a MessagePack extension with the address, the length and a *share*,
+# the number by which `SHARED` keeps the bytes until the viewer releases them. The shares of the
+# message go into the vector, so that the sender can release them if the viewer refuses it.
+const SHARES = Base.ScopedValues.ScopedValue{Union{Nothing, Vector{UInt64}}}(nothing)
+const SHARED = Dict{UInt64, Vector{UInt8}}()
+const SHARED_LOCK = ReentrantLock()
+const NEXT_SHARE = Threads.Atomic{UInt64}(1)
+const SHARED_EXT_TYPE = Int8(42)
+const MIN_SHARED_BYTES = 4096
+
+struct BinaryOrShared <: MsgPack.AbstractMsgPackType end
+MsgPack.msgpack_type(::Type{Binary}) = BinaryOrShared()
+
+function MsgPack.pack_type(io, ::BinaryOrShared, b::Binary)
+    shares = SHARES[]
+    if isnothing(shares) || length(b.bytes) < MIN_SHARED_BYTES
+        return MsgPack.pack_type(io, MsgPack.BinaryType(), b.bytes)
+    end
+    share = Threads.atomic_add!(NEXT_SHARE, UInt64(1))
+    @lock SHARED_LOCK SHARED[share] = b.bytes
+    push!(shares, share)
+    data = reinterpret(UInt8, htol.(UInt64[UInt64(pointer(b.bytes)), length(b.bytes), share]))
+    return MsgPack.pack_type(io, MsgPack.ExtensionType(), MsgPack.Extension(SHARED_EXT_TYPE, collect(data)))
+end
+
+# Let the arrays of `shares` go, once the viewer no longer reads them.
+function release_shares!(shares)
+    @lock SHARED_LOCK foreach(share -> delete!(SHARED, share), shares)
+    return nothing
+end
+
+"""
+    shared_bytes() -> Int
+
+The number of bytes of the arrays that Julia keeps for the viewer library, which reads them in
+place instead of a copy of its own.
+"""
+shared_bytes() = @lock SHARED_LOCK sum(length, values(SHARED); init = 0)
 
 """
     write_frame(io::IO, msg)
@@ -32,7 +72,7 @@ function write_frame(io::IO, msg)
 end
 
 _binary_size(x) = 0
-_binary_size(b::Binary) = length(b.bytes)
+_binary_size(b::Binary) = isnothing(SHARES[]) || length(b.bytes) < MIN_SHARED_BYTES ? length(b.bytes) : 0
 _binary_size(d::AbstractDict) = sum(_binary_size, values(d); init = 0)
 _binary_size(v::AbstractVector) = eltype(v) <: Number ? 0 : sum(_binary_size, v; init = 0)
 

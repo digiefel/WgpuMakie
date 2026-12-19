@@ -1309,7 +1309,6 @@ mod tests {
             ylabel: "y".into(),
             title: "t".into(),
             decorations: Default::default(),
-            interactions: Default::default(),
         }
     }
 

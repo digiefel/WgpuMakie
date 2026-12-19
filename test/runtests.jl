@@ -327,6 +327,24 @@ end
         @test img_start != img_end
     end
 
+    @testset "The viewer reads large arrays where Julia keeps them, until it stops drawing them" begin
+        WgpuMakie.activate!(; visible = false)
+        before = WgpuMakie.shared_bytes()
+        n = 10_000
+        fig = Figure(size = (320, 200))
+        scatter(fig[1, 1], rand(Float32, n), rand(Float32, n); color = rand(Float32, n))
+        img = Makie.colorbuffer(fig; update = true)
+        @test size(img) == (200, 320)
+        # The positions alone take 12 bytes for each point.
+        @test WgpuMakie.shared_bytes() >= before + 12n
+        close(Makie.getscreen(fig.scene))
+        t0 = time()
+        while WgpuMakie.shared_bytes() > before && time() - t0 < 10
+            sleep(0.05)
+        end
+        @test WgpuMakie.shared_bytes() <= before
+    end
+
     @testset "Milestone 2: Annotations, Layout Manipulation & Brushing" begin
         WgpuMakie.activate!(; visible = false)
 
@@ -515,11 +533,6 @@ end
         scr_i = WgpuMakie.Screen(; visible = false)
         display(scr_i, fig_i.scene; figure = fig_i)
 
-        # The viewer zooms in place of Makie, which would draw a second rectangle behind a legend
-        for iname in (:rectanglezoom, :dragpan, :scrollzoom, :limitreset)
-            @test ax_i.interactions[iname] == (true, WgpuMakie.ViewerInteraction())
-        end
-
         # Decorations metadata reports Axis defaults and updates via set_axis_attr
         ameta = WgpuMakie._extract_axis_meta(ax_i)
         @test ameta["decorations"]["xgridvisible"] == true
@@ -651,6 +664,85 @@ end
         close(scr3)
     end
 
+    # Send `scr` a scroll of `steps` over the middle of `ax`, as the viewer does, with `modifiers`.
+    function scroll_over!(scr, ax, steps; modifiers = 0x00)
+        x, y = Makie.center(Makie.viewport(ax.scene)[])
+        WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+            "op" => "pointer_event", "kind" => "scroll", "x" => x, "y" => y, "buttons" => 0x00,
+            "modifiers" => modifiers, "scroll" => collect(Float64, steps)))
+        return ax.targetlimits[]
+    end
+    key!(scr, name, pressed) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+        "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => 0x00, "text" => nothing))
+
+    @testset "A scroll with x held zooms x alone on an axis made after display, as in the REPL" begin
+        fig = Figure(size = (400, 300))
+        scr = display(fig)
+        ax = lines(fig[1, 1], 1:10, 1:10).axis
+        # The update that the new plots start tells the viewer about the axis.
+        t0 = time()
+        while !haskey(scr.id_to_axis, UInt64(objectid(ax))) && time() - t0 < 5
+            sleep(0.05)
+        end
+        @test haskey(scr.id_to_axis, UInt64(objectid(ax)))
+        before = ax.targetlimits[]
+        key!(scr, "x", true)
+        after = scroll_over!(scr, ax, (0, 1))
+        key!(scr, "x", false)
+        @test widths(after)[1] < widths(before)[1]
+        @test widths(after)[2] ≈ widths(before)[2]
+        close(scr)
+    end
+
+    @testset "With scroll = :pan, a scroll moves the axis and Ctrl + scroll zooms" begin
+        fig = Figure(size = (400, 300))
+        ax = Axis(fig[1, 1])
+        lines!(ax, 1:10, 1:10)
+        scr = WgpuMakie.Screen(; visible = false, scroll = :pan)
+        display(scr, fig.scene; figure = fig)
+        @test ax.interactions[:scrollzoom][2] isa WgpuMakie.ScrollPan
+        before = ax.targetlimits[]
+        # A turn of the wheel away from the user moves the content down, so the limits go up.
+        moved = scroll_over!(scr, ax, (0, 1))
+        @test widths(moved) ≈ widths(before)
+        @test minimum(moved)[2] > minimum(before)[2]
+        @test minimum(moved)[1] ≈ minimum(before)[1]
+        # A swipe to the right moves the content right, so the limits go left.
+        key!(scr, "y", true)
+        moved_again = scroll_over!(scr, ax, (1, 1))
+        key!(scr, "y", false)
+        @test minimum(moved_again)[2] > minimum(moved)[2]
+        @test minimum(moved_again)[1] ≈ minimum(moved)[1]
+        moved_left = scroll_over!(scr, ax, (1, 0))
+        @test minimum(moved_left)[1] < minimum(moved_again)[1]
+        zoomed = scroll_over!(scr, ax, (0, 1); modifiers = 0x02)
+        @test widths(zoomed)[1] < widths(moved_left)[1]
+        # Back to `:zoom`, the axis gets Makie's own zoom again.
+        Makie.apply_screen_config!(scr, WgpuMakie.ScreenConfig(scr.config.title, false, scr.config.px_per_unit, scr.config.size, :zoom), fig.scene)
+        @test ax.interactions[:scrollzoom][2] isa Makie.ScrollZoom
+        close(scr)
+    end
+
+    @testset "Makie sees the keys pressed in the viewer" begin
+        fig = Figure(size = (400, 300))
+        scr = display(fig)
+        typed = Char[]
+        on(c -> push!(typed, c), events(fig).unicode_input)
+        key(name, pressed; text = nothing) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+            "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => 0x00, "text" => text))
+        key("x", true; text = "x")
+        @test ispressed(fig.scene, Keyboard.x)
+        @test events(fig).keyboardbutton[] == Makie.KeyEvent(Keyboard.x, Keyboard.press)
+        key("x", true; text = "x")
+        @test events(fig).keyboardbutton[].action == Keyboard.repeat
+        key("x", false)
+        @test !ispressed(fig.scene, Keyboard.x)
+        key("Named(ArrowLeft)", true)
+        @test ispressed(fig.scene, Keyboard.left)
+        @test typed == ['x', 'x']
+        close(scr)
+    end
+
     @testset "Zooming updates shifted scene viewports on multi-subplot layouts" begin
         fig_z = Makie.Figure(size = (960, 480))
         ax1 = Makie.Axis(fig_z[1, 1]; title = "Heatmap", xlabel = "x", ylabel = "y")
@@ -667,12 +759,8 @@ end
         display(scr_z, fig_z.scene; figure = fig_z)
 
         vp1_before = Makie.viewport(ax1.scene)[]
-        aid1 = UInt64(objectid(ax1))
         # Zoom in so y-tick labels widen ("-1,0,1" -> "-0.25,0.00,0.25,0.50,0.75") and shift viewports right
-        updates = Dict{UInt64, Tuple{Vector{Float64}, UInt64, Bool}}(
-            aid1 => ([-0.52, -0.24, 0.14, 0.78], UInt64(1), false),
-        )
-        WgpuMakie._apply_axis_limits!(scr_z, updates)
+        ax1.targetlimits[] = Makie.Rect2d(-0.52, -0.24, 0.66, 1.02)
         vp1_after = Makie.viewport(ax1.scene)[]
         @test minimum(vp1_after)[1] > minimum(vp1_before)[1] + 2.0f0
 
@@ -1029,7 +1117,51 @@ end
 
         close(scr_m)
     end
+
+    # A window needs a screen: macOS, Windows, or a display server on Linux.
+    if Sys.isapple() || Sys.iswindows() || haskey(ENV, "DISPLAY") || haskey(ENV, "WAYLAND_DISPLAY")
+        @testset "display(fig) shows each new figure in the open window" begin
+            first_fig = Figure()
+            scatter(first_fig[1, 1], 1:10; color = :red, markersize = 30)
+            display(first_fig; visible = true)
+            first_screen = Makie.getscreen(first_fig.scene)
+            viewer = first_screen.viewer
+            is_red(c) = red(c) > 0.7 && green(c) < 0.3 && blue(c) < 0.3
+            @test count(is_red, Makie.colorbuffer(first_screen)) > 0
+
+            second_fig = Figure()
+            lines(second_fig[1, 1], 1:10)
+            display(second_fig; visible = true)
+            second_screen = Makie.getscreen(second_fig.scene)
+            @test second_screen.viewer === viewer
+            @test isopen(second_screen)
+            @test !isopen(first_screen)
+            @test isnothing(Makie.getscreen(first_fig.scene))
+            # The window draws the second figure alone.
+            @test count(is_red, Makie.colorbuffer(second_screen)) == 0
+
+            # A screen of its own opens a window of its own.
+            own_screen = display(WgpuMakie.Screen(; visible = true), Figure())
+            @test own_screen.viewer !== viewer
+            @test isopen(second_screen)
+            close(own_screen)
+
+            # The first figure takes the window back.
+            display(first_fig; visible = true)
+            @test Makie.getscreen(first_fig.scene).viewer === viewer
+            @test !isopen(second_screen)
+
+            # Once the window is closed, the next figure opens a new one.
+            close(Makie.getscreen(first_fig.scene))
+            third_fig = Figure()
+            display(third_fig; visible = true)
+            third_screen = Makie.getscreen(third_fig.scene)
+            @test isopen(third_screen) && third_screen.viewer !== viewer
+            close(third_screen)
+        end
+    end
 end
 
-# The WebAssembly viewer in a web page: its size and how fast a page shows a figure.
-include("web.jl")
+# The WebAssembly viewer in a web page: its size and how fast a page shows a figure. The test
+# argument "native" leaves it out, for a computer without the web viewer's build, such as CI.
+"native" in ARGS || include("web.jl")
