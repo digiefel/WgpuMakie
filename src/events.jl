@@ -140,6 +140,8 @@ function _enqueue_viewer_event!(screen, msg::AbstractDict)
     if op == "window_closed" || op == "editor_visibility_changed"
         _handle_viewer_event!(screen, msg)
         return nothing
+    elseif op == "request_tiles"
+        return _request_tiles!(screen, msg)
     end
     @lock screen.event_lock begin
         if op == "resize_event"

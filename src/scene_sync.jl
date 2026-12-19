@@ -252,7 +252,7 @@ function _register_plot_observers!(screen, scene::Scene, plot::AbstractPlot)
             screen.plot_observers[pid] = (plot, obs_fn)
         end
     end
-    for child in plot.plots
+    for child in _drawn_children(plot)
         _register_plot_observers!(screen, scene, child)
     end
     return nothing
@@ -274,8 +274,9 @@ function _collect_scene_plots!(screen, scene::Scene, plots::Vector{Plot}, msgs::
             !isnothing(msg) && push!(msgs, msg)
             _register_plot_observers!(screen, scene, plot)
         end
-        if !isempty(plot.plots)
-            _collect_scene_plots!(screen, scene, plot.plots, msgs, z_counter, eff_inspectable)
+        children = _drawn_children(plot)
+        if !isempty(children)
+            _collect_scene_plots!(screen, scene, children, msgs, z_counter, eff_inspectable)
         end
     end
     return nothing
@@ -455,8 +456,9 @@ function _walk_live_plots!(
                 push!(emitted_plots, pid)
             end
         end
-        if !isempty(plot.plots)
-            _walk_live_plots!(screen, scene, plot.plots, live_plots, msgs, emitted_plots, z_counter, eff_inspectable)
+        children = _drawn_children(plot)
+        if !isempty(children)
+            _walk_live_plots!(screen, scene, children, live_plots, msgs, emitted_plots, z_counter, eff_inspectable)
         end
     end
     return nothing

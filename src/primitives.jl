@@ -553,6 +553,10 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
             "interpolate_in_fragment" => true,
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
+    elseif plot isa Makie.HeatmapShader
+        _ensure_clip_planes!(attr)
+        prim = _tiled_image_primitive(scene, plot)
+        nm = pack_mat3(Makie.Mat3f(Makie.I))
     elseif plot isa Union{Heatmap, Image}
         _ensure_clip_planes!(attr)
         haskey(attr, :model_f32c) || Makie.register_model_f32c!(attr)

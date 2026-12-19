@@ -60,6 +60,8 @@ end
         !isnothing(scr) && close(scr)
     end
 
+    include("tiles_test.jl")
+
     @testset "3D Axis3 + Surface + Mesh + MeshScatter" begin
         fig = Figure(size = (360, 320))
         ax = Axis3(fig[1, 1])

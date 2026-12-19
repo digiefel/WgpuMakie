@@ -123,6 +123,9 @@ mutable struct Screen <: Makie.MakieScreen
     pending_events::Vector{Dict{String, Any}}
     event_wake::Channel{Nothing}
     event_worker::Union{Nothing, Task}
+    # The viewer's requests for tiles of `Resampler` heatmaps, and the task that answers them.
+    tile_jobs::Channel{Tuple{UInt64, AbstractPlot, Vector{NTuple{3, Int}}}}
+    tile_worker::Union{Nothing, Task}
     syncing_from_viewer::Ref{Bool}
     syncing_editor::Ref{Bool}
     selection::Observable{Any}
@@ -174,6 +177,8 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Dict{UInt64, Tuple{Dict{String, Any}, UInt64}}(),
         Dict{String, Any}[],
         Channel{Nothing}(1),
+        nothing,
+        Channel{Tuple{UInt64, AbstractPlot, Vector{NTuple{3, Int}}}}(Inf),
         nothing,
         Ref(false),
         Ref(false),
@@ -556,6 +561,7 @@ function _release!(screen::Screen)
     catch
     end
     screen.event_worker = nothing
+    close(screen.tile_jobs)
     if !isnothing(screen.scene)
         scene = screen.scene
         filter!(x -> x !== screen, scene.current_screens)
