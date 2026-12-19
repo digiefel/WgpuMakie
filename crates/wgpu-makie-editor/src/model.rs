@@ -116,7 +116,7 @@ impl EditorModel {
             show_inspector_dock: false,
             add_attr_key: String::new(),
             add_attr_expr: String::new(),
-            // Empty until the user picks the role of the next mapping.
+            // Empty for the next position of the mapping, until the user picks a named role.
             add_mapping_role: String::new(),
             add_scale_role: "color".into(),
             add_scale_key: "colormap".into(),
@@ -125,10 +125,11 @@ impl EditorModel {
         }
     }
 
-    /// The editor of the next figure in the same window, such as the figure of other items. The
-    /// choices of the user stay: the open tab, the docks, the options of the code, and the rows that
-    /// add a mapping, an attribute or a scale. What belongs to the figure goes: its plots, the
-    /// selection, the history of undo and redo, and the edits in progress.
+    /// The editor of the next figure in the same window, such as a new plot. The choices of the
+    /// user stay: the open tab, the docks and the options of the code. What belongs to the figure
+    /// goes: its plots, the selection, the history of undo and redo, the edits in progress, and the
+    /// rows that add a mapping, an attribute or a scale, whose columns and roles were those of the
+    /// figure before.
     pub fn for_next_figure(&self) -> Self {
         Self {
             active_tab: self.active_tab,
@@ -136,14 +137,6 @@ impl EditorModel {
             include_figure: self.include_figure,
             show_inspector_dock: self.show_inspector_dock,
             show_fps: self.show_fps,
-            add_attr_key: self.add_attr_key.clone(),
-            add_attr_expr: self.add_attr_expr.clone(),
-            add_mapping_role: self.add_mapping_role.clone(),
-            add_mapping_col: self.add_mapping_col.clone(),
-            add_scale_role: self.add_scale_role.clone(),
-            add_scale_key: self.add_scale_key.clone(),
-            add_scale_expr: self.add_scale_expr.clone(),
-            add_inspector_field: self.add_inspector_field.clone(),
             ..Self::new()
         }
     }
@@ -549,7 +542,8 @@ fn undo_coalesce_key(msg: &ClientMessage) -> Option<String> {
 mod tests {
     use super::*;
 
-    // The figure of other items keeps the choices of the user, and drops the plots of the figure before.
+    // A new figure keeps the choices of the user, and drops the plots of the figure before and the
+    // row that adds a mapping to them.
     #[test]
     fn next_figure_keeps_the_choices_of_the_user() {
         let mut model = EditorModel::new();
@@ -560,8 +554,8 @@ mod tests {
         model.add_mapping_col = ":data.V".into();
         let next = model.for_next_figure();
         assert_eq!(next.active_tab, EditorTab::Style);
-        assert_eq!(next.add_mapping_role, "y");
-        assert_eq!(next.add_mapping_col, ":data.V");
+        assert!(next.add_mapping_role.is_empty());
+        assert!(next.add_mapping_col.is_empty());
         assert!(next.doc.is_none());
         assert!(next.selected_layer.is_none());
     }
