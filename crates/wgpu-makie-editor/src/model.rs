@@ -92,6 +92,7 @@ pub struct EditorModel {
     pub add_attr_expr: String,
     pub add_mapping_role: String,
     pub add_mapping_col: String,
+    pub add_argument_col: String,
     pub add_scale_role: String,
     pub add_scale_key: String,
     pub add_scale_expr: String,
@@ -116,7 +117,7 @@ impl EditorModel {
             show_inspector_dock: false,
             add_attr_key: String::new(),
             add_attr_expr: String::new(),
-            // Empty for the next position of the mapping, until the user picks a named role.
+            // Empty until the user picks the role of the next named mapping.
             add_mapping_role: String::new(),
             add_scale_role: "color".into(),
             add_scale_key: "colormap".into(),
@@ -172,9 +173,11 @@ impl EditorModel {
                 } else if !state.layers.iter().filter(drawn).any(|l| Some(l.id) == self.selected_layer) {
                     self.selected_layer = None;
                 }
-                if self.add_mapping_col.is_empty() {
-                    if let Some(first_col) = state.available_columns.first() {
-                        self.add_mapping_col = format!(":{first_col}");
+                if let Some(first_col) = state.available_columns.first() {
+                    for col in [&mut self.add_mapping_col, &mut self.add_argument_col] {
+                        if col.is_empty() {
+                            *col = format!(":{first_col}");
+                        }
                     }
                 }
                 // Drop drafts for properties whose server values settled so fresh snapshots display cleanly.
@@ -556,6 +559,7 @@ mod tests {
         assert_eq!(next.active_tab, EditorTab::Style);
         assert!(next.add_mapping_role.is_empty());
         assert!(next.add_mapping_col.is_empty());
+        assert!(next.add_argument_col.is_empty());
         assert!(next.doc.is_none());
         assert!(next.selected_layer.is_none());
     }
