@@ -47,6 +47,8 @@ const PLOTTYPES: &[&str] = &[
     "Makie.Text",
 ];
 
+/// The roles that the protocol gives the first three arguments of a mapping, in order.
+const POSITIONAL_ROLES: &[&str] = &["x", "y", "z"];
 const MAPPING_ROLES: &[&str] = &[
     "x",
     "y",
@@ -757,120 +759,154 @@ fn draw_mapping_rows(
         .collect();
     let columns: Vec<PickItem> =
         labels.iter().zip(&notes).map(|(label, note)| PickItem { label, note }).collect();
-    for entry in entries {
-        let row_key = format!("map_{layer_id:?}_{}", entry.role);
-        let mut next_val: Option<String> = None;
-        let cleared = with_clear_button(ui, true, |ui| {
-            if !columns.is_empty() && !model.expr_mode.contains(&row_key) {
-                next_val = column_or_expr_row(ui, model, &row_key, &entry.role, &entry.value_expr, &columns);
-            } else {
-                next_val = text_or_expr_row(
-                    ui,
-                    model,
-                    &row_key,
-                    &entry.role,
-                    &entry.value_expr,
-                );
-            }
-        });
-        if let Some(new_val) = next_val {
-            let prev_val = entry.value_expr.clone();
-            let next_label = if new_val == prev_val {
-                entry.label.clone()
-            } else {
-                None
-            };
-            model.push_command(
-                actions,
-                EditorCommand::SetMapping {
-                    layer_id,
-                    role: entry.role.clone(),
-                    value_expr: new_val,
-                    label: next_label,
-                    transform_expr: entry.transform_expr.clone(),
-                },
-                Some(EditorCommand::SetMapping {
-                    layer_id,
-                    role: entry.role.clone(),
-                    value_expr: prev_val,
-                    label: entry.label.clone(),
-                    transform_expr: entry.transform_expr.clone(),
-                }),
-            );
-        }
-        if cleared {
-            model.push_command(
-                actions,
-                EditorCommand::RemoveMapping {
-                    layer_id,
-                    role: entry.role.clone(),
-                },
-                Some(EditorCommand::SetMapping {
-                    layer_id,
-                    role: entry.role.clone(),
-                    value_expr: entry.value_expr.clone(),
-                    label: entry.label.clone(),
-                    transform_expr: entry.transform_expr.clone(),
-                }),
-            );
+
+    // The arguments of the mapping, numbered as in `mapping(a, b)`: what each one means depends on
+    // the plot type, such as the first of `Lines`, which is y when it is the only one. The protocol
+    // and Grafico call the first three `x`, `y` and `z`.
+    for (i, role) in POSITIONAL_ROLES.iter().enumerate() {
+        if let Some(entry) = entries.iter().find(|e| e.role == *role) {
+            draw_mapping_entry(ui, model, layer_id, entry, &(i + 1).to_string(), &columns, actions);
         }
     }
-    // Add a mapping for a role that has none yet; `+` sits in the column of the `×` buttons.
+    // `+` adds the column as the argument after the last one.
+    if let Some(role) = next_argument(entries) {
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_COL_WIDTH + ui.spacing().item_spacing.x);
+            let clicked = column_pick(ui, &mut model.add_argument_col, &format!("add_arg_col_{layer_id:?}"), &columns);
+            if clicked && !model.add_argument_col.trim().is_empty() {
+                add_mapping(model, actions, layer_id, role, model.add_argument_col.trim().to_string());
+            }
+        });
+    }
+
+    // The named roles, such as `color`, as in `mapping(a, b; color = c)`.
+    for entry in entries.iter().filter(|e| !POSITIONAL_ROLES.contains(&e.role.as_str())) {
+        draw_mapping_entry(ui, model, layer_id, entry, &entry.role, &columns, actions);
+    }
     let unmapped: Vec<&str> = MAPPING_ROLES
         .iter()
         .copied()
-        .filter(|r| !entries.iter().any(|e| e.role == *r))
+        .filter(|r| !POSITIONAL_ROLES.contains(r) && !entries.iter().any(|e| e.role == *r))
         .collect();
     if !unmapped.contains(&model.add_mapping_role.as_str()) {
-        if let Some(first) = unmapped.first() {
-            model.add_mapping_role = first.to_string();
-        }
+        model.add_mapping_role.clear();
     }
     ui.horizontal(|ui| {
+        let role = if model.add_mapping_role.is_empty() {
+            egui::RichText::new("role").weak()
+        } else {
+            egui::RichText::new(&model.add_mapping_role)
+        };
         egui::ComboBox::from_id_salt(format!("add_map_role_{layer_id:?}"))
-            .selected_text(&model.add_mapping_role)
+            .selected_text(role)
             .width(LABEL_COL_WIDTH)
             .show_ui(ui, |ui| {
                 for &r in &unmapped {
                     ui.selectable_value(&mut model.add_mapping_role, r.to_string(), r);
                 }
             });
-        let val_w = (ui.available_width() - CLEAR_SLOT_WIDTH).max(36.0);
-        if !columns.is_empty() {
-            if model.add_mapping_col.trim().is_empty() {
-                model.add_mapping_col = columns[0].label.to_string();
-            }
-            let current = model.add_mapping_col.trim().to_string();
-            if let (Some(i), _) = fuzzy_pick(ui, &format!("add_map_col_{layer_id:?}"), &current, &columns, val_w) {
-                model.add_mapping_col = columns[i].label.to_string();
-            }
-        } else {
-            ui.add(
-                egui::TextEdit::singleline(&mut model.add_mapping_col)
-                    .hint_text(":column")
-                    .desired_width(val_w),
-            );
-        }
-        if add_slot_button(ui, "Add mapping").clicked()
-            && !unmapped.is_empty()
-            && !model.add_mapping_col.trim().is_empty()
-        {
-            model.push_command(
-                actions,
-                EditorCommand::SetMapping {
-                    layer_id,
-                    role: model.add_mapping_role.clone(),
-                    value_expr: model.add_mapping_col.trim().to_string(),
-                    label: None,
-                    transform_expr: None,
-                },
-                Some(EditorCommand::RemoveMapping {
-                    layer_id,
-                    role: model.add_mapping_role.clone(),
-                }),
-            );
+        let clicked = column_pick(ui, &mut model.add_mapping_col, &format!("add_map_col_{layer_id:?}"), &columns);
+        if clicked && !model.add_mapping_role.is_empty() && !model.add_mapping_col.trim().is_empty() {
+            let role = model.add_mapping_role.clone();
+            add_mapping(model, actions, layer_id, &role, model.add_mapping_col.trim().to_string());
         }
     });
+}
+
+/// Draw the column picker of a row that adds a mapping, and its `+` in the column of the `×`
+/// buttons. Returns whether the user clicked `+`.
+fn column_pick(ui: &mut egui::Ui, column: &mut String, id: &str, columns: &[PickItem]) -> bool {
+    let val_w = (ui.available_width() - CLEAR_SLOT_WIDTH).max(36.0);
+    if !columns.is_empty() {
+        if column.trim().is_empty() {
+            *column = columns[0].label.to_string();
+        }
+        let current = column.trim().to_string();
+        if let (Some(i), _) = fuzzy_pick(ui, id, &current, columns, val_w) {
+            *column = columns[i].label.to_string();
+        }
+    } else {
+        ui.add(egui::TextEdit::singleline(column).hint_text(":column").desired_width(val_w));
+    }
+    add_slot_button(ui, "Add").clicked()
+}
+
+/// Add the mapping of `role` to `value_expr`, which undo removes.
+fn add_mapping(
+    model: &mut EditorModel,
+    actions: &mut Vec<EditorAction>,
+    layer_id: Option<u32>,
+    role: &str,
+    value_expr: String,
+) {
+    model.push_command(
+        actions,
+        EditorCommand::SetMapping { layer_id, role: role.to_string(), value_expr, label: None, transform_expr: None },
+        Some(EditorCommand::RemoveMapping { layer_id, role: role.to_string() }),
+    );
+}
+
+/// Draw the row of one mapping, with `label` before its value: its number for an argument, or its
+/// role, such as `color`.
+fn draw_mapping_entry(
+    ui: &mut egui::Ui,
+    model: &mut EditorModel,
+    layer_id: Option<u32>,
+    entry: &wgpu_makie_proto::EditorMappingEntry,
+    label: &str,
+    columns: &[PickItem],
+    actions: &mut Vec<EditorAction>,
+) {
+    let row_key = format!("map_{layer_id:?}_{}", entry.role);
+    let mut next_val: Option<String> = None;
+    let cleared = with_clear_button(ui, true, |ui| {
+        next_val = if !columns.is_empty() && !model.expr_mode.contains(&row_key) {
+            column_or_expr_row(ui, model, &row_key, label, &entry.value_expr, columns)
+        } else {
+            text_or_expr_row(ui, model, &row_key, label, &entry.value_expr)
+        };
+    });
+    if let Some(new_val) = next_val {
+        let prev_val = entry.value_expr.clone();
+        let next_label = if new_val == prev_val { entry.label.clone() } else { None };
+        model.push_command(
+            actions,
+            EditorCommand::SetMapping {
+                layer_id,
+                role: entry.role.clone(),
+                value_expr: new_val,
+                label: next_label,
+                transform_expr: entry.transform_expr.clone(),
+            },
+            Some(EditorCommand::SetMapping {
+                layer_id,
+                role: entry.role.clone(),
+                value_expr: prev_val,
+                label: entry.label.clone(),
+                transform_expr: entry.transform_expr.clone(),
+            }),
+        );
+    }
+    if cleared {
+        model.push_command(
+            actions,
+            EditorCommand::RemoveMapping { layer_id, role: entry.role.clone() },
+            Some(EditorCommand::SetMapping {
+                layer_id,
+                role: entry.role.clone(),
+                value_expr: entry.value_expr.clone(),
+                label: entry.label.clone(),
+                transform_expr: entry.transform_expr.clone(),
+            }),
+        );
+    }
+}
+
+/// The role, in the protocol, of the argument after the last one that has a value, such as `y`
+/// for a mapping of one argument; `None` once the mapping has three.
+fn next_argument(entries: &[wgpu_makie_proto::EditorMappingEntry]) -> Option<&'static str> {
+    let last = POSITIONAL_ROLES.iter().rposition(|r| entries.iter().any(|e| e.role == *r));
+    POSITIONAL_ROLES.get(last.map_or(0, |i| i + 1)).copied()
 }
 
 fn draw_visual_attr_row(
@@ -3483,4 +3519,29 @@ pub fn draw_inline_text_editor(
     }
 
     actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(role: &str) -> wgpu_makie_proto::EditorMappingEntry {
+        wgpu_makie_proto::EditorMappingEntry {
+            role: role.into(),
+            value_expr: ":data.V".into(),
+            label: None,
+            transform_expr: None,
+        }
+    }
+
+    // `+` under the arguments adds the one after the last that has a value, whatever named roles
+    // the mapping has, and nothing once the mapping has three.
+    #[test]
+    fn plus_adds_the_next_argument() {
+        assert_eq!(next_argument(&[]), Some("x"));
+        assert_eq!(next_argument(&[entry("color")]), Some("x"));
+        assert_eq!(next_argument(&[entry("x"), entry("color")]), Some("y"));
+        assert_eq!(next_argument(&[entry("y")]), Some("z"));
+        assert_eq!(next_argument(&[entry("x"), entry("y"), entry("z")]), None);
+    }
 }

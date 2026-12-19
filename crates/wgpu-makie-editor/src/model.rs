@@ -92,6 +92,7 @@ pub struct EditorModel {
     pub add_attr_expr: String,
     pub add_mapping_role: String,
     pub add_mapping_col: String,
+    pub add_argument_col: String,
     pub add_scale_role: String,
     pub add_scale_key: String,
     pub add_scale_expr: String,
@@ -116,11 +117,28 @@ impl EditorModel {
             show_inspector_dock: false,
             add_attr_key: String::new(),
             add_attr_expr: String::new(),
-            add_mapping_role: "color".into(),
+            // Empty until the user picks the role of the next named mapping.
+            add_mapping_role: String::new(),
             add_scale_role: "color".into(),
             add_scale_key: "colormap".into(),
             add_scale_expr: ":viridis".into(),
             ..Default::default()
+        }
+    }
+
+    /// The editor of the next figure in the same window, such as a new plot. The choices of the
+    /// user stay: the open tab, the docks and the options of the code. What belongs to the figure
+    /// goes: its plots, the selection, the history of undo and redo, the edits in progress, and the
+    /// rows that add a mapping, an attribute or a scale, whose columns and roles were those of the
+    /// figure before.
+    pub fn for_next_figure(&self) -> Self {
+        Self {
+            active_tab: self.active_tab,
+            include_imports: self.include_imports,
+            include_figure: self.include_figure,
+            show_inspector_dock: self.show_inspector_dock,
+            show_fps: self.show_fps,
+            ..Self::new()
         }
     }
 
@@ -155,9 +173,11 @@ impl EditorModel {
                 } else if !state.layers.iter().filter(drawn).any(|l| Some(l.id) == self.selected_layer) {
                     self.selected_layer = None;
                 }
-                if self.add_mapping_col.is_empty() {
-                    if let Some(first_col) = state.available_columns.first() {
-                        self.add_mapping_col = format!(":{first_col}");
+                if let Some(first_col) = state.available_columns.first() {
+                    for col in [&mut self.add_mapping_col, &mut self.add_argument_col] {
+                        if col.is_empty() {
+                            *col = format!(":{first_col}");
+                        }
                     }
                 }
                 // Drop drafts for properties whose server values settled so fresh snapshots display cleanly.
@@ -524,6 +544,25 @@ fn undo_coalesce_key(msg: &ClientMessage) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A new figure keeps the choices of the user, and drops the plots of the figure before and the
+    // row that adds a mapping to them.
+    #[test]
+    fn next_figure_keeps_the_choices_of_the_user() {
+        let mut model = EditorModel::new();
+        assert!(model.add_mapping_role.is_empty());
+        model.apply_server_message(&ServerMessage::SyncEditorState { state: sample_doc() });
+        model.active_tab = EditorTab::Style;
+        model.add_mapping_role = "y".into();
+        model.add_mapping_col = ":data.V".into();
+        let next = model.for_next_figure();
+        assert_eq!(next.active_tab, EditorTab::Style);
+        assert!(next.add_mapping_role.is_empty());
+        assert!(next.add_mapping_col.is_empty());
+        assert!(next.add_argument_col.is_empty());
+        assert!(next.doc.is_none());
+        assert!(next.selected_layer.is_none());
+    }
 
     fn sample_doc() -> EditorDocumentSnapshot {
         EditorDocumentSnapshot {
