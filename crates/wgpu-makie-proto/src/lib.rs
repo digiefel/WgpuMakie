@@ -6,6 +6,9 @@ use std::borrow::Cow;
 use std::io::{Read, Write};
 use thiserror::Error;
 
+pub mod shared;
+pub use shared::Bytes;
+
 pub const PROTOCOL_VERSION: u32 = 1;
 
 #[derive(Debug, Error)]
@@ -75,7 +78,7 @@ pub struct TypedBuffer {
     pub dtype: BufferDType,
     pub len: u32,
     /// Empty in a message when the viewer already has the array with this `id`.
-    pub bytes: ByteBuf,
+    pub bytes: Bytes,
     /// The id of these values, or 0 for an array that has none.
     #[serde(default)]
     pub id: u64,
@@ -90,7 +93,7 @@ impl TypedBuffer {
         Self {
             dtype: BufferDType::F32,
             len: values.len() as u32,
-            bytes: ByteBuf::from(bytes),
+            bytes: Bytes::from(bytes),
             id: 0,
         }
     }
@@ -103,7 +106,7 @@ impl TypedBuffer {
         Self {
             dtype: BufferDType::U32,
             len: values.len() as u32,
-            bytes: ByteBuf::from(bytes),
+            bytes: Bytes::from(bytes),
             id: 0,
         }
     }
@@ -113,7 +116,7 @@ impl TypedBuffer {
         Self {
             dtype: BufferDType::U8,
             len,
-            bytes: ByteBuf::from(values),
+            bytes: Bytes::from(values),
             id: 0,
         }
     }
@@ -193,7 +196,7 @@ impl TypedBuffer {
 
     pub fn set_raw_bytes(&mut self, len: u32, bytes: Vec<u8>) {
         self.len = len;
-        self.bytes = ByteBuf::from(bytes);
+        self.bytes = Bytes::from(bytes);
         self.id = 0;
     }
 }

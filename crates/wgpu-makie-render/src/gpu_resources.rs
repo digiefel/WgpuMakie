@@ -294,7 +294,8 @@ pub enum CachedPlotGpu {
         instance_count: u32,
         is_text: bool,
         raw_point_count: usize,
-        raw_positions: Vec<f32>,
+        // The positions of the points, as the scene holds them: a clone shares their bytes.
+        raw_positions: TypedBuffer,
         last_lod_key: (u64, u32),
     },
     Mesh {
@@ -599,8 +600,9 @@ pub fn build_scatter_gpu(
     data: &ScatterData,
     has_lod: bool,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.as_f32().unwrap_or_default().into_owned();
-    let count = raw_positions.len() / 3;
+    let raw_positions = data.positions.clone();
+    let positions = raw_positions.as_f32().unwrap_or_default();
+    let count = positions.len() / 3;
     let (pos_buf, orig_idx_buf, instance_count) = if has_lod {
         (
             create_dummy_storage(device, "scatter_lod_placeholder_pos"),
@@ -608,7 +610,7 @@ pub fn build_scatter_gpu(
             0u32,
         )
     } else {
-        let pos4 = pad_vec3_to_vec4(&raw_positions);
+        let pos4 = pad_vec3_to_vec4(&positions);
         let pbuf = create_buffer_with_data(
             device,
             "scatter_pos",
@@ -677,9 +679,10 @@ pub fn build_text_gpu(
     nearest_samp: &wgpu::Sampler,
     data: &TextData,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.as_f32().unwrap_or_default().into_owned();
-    let count = raw_positions.len() / 3;
-    let pos4 = pad_vec3_to_vec4(&raw_positions);
+    let raw_positions = data.positions.clone();
+    let positions = raw_positions.as_f32().unwrap_or_default();
+    let count = positions.len() / 3;
+    let pos4 = pad_vec3_to_vec4(&positions);
     let pos_buf = create_buffer_with_data(
         device,
         "text_pos",

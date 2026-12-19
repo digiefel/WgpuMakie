@@ -1324,7 +1324,8 @@ fn try_stream_update_in_place(
             }
             let pos4 = pad_vec3_to_vec4(&new_pos);
             queue.write_buffer(pos_buf, 0, bytemuck::cast_slice(&pos4));
-            *raw_positions = new_pos.into_owned();
+            drop(new_pos);
+            *raw_positions = d.positions.clone();
             rec.revision = entry.revision;
             true
         }
@@ -1552,6 +1553,7 @@ fn update_one_plot(
                 if let Some(indices) = slod.select_indices(zoom_frac) {
                     let key = (entry.revision, indices.len() as u32);
                     if *last_lod_key != key {
+                        let raw_positions = raw_positions.as_f32().unwrap_or_default();
                         let mut sub = Vec::with_capacity(indices.len() * 3);
                         for &orig in indices {
                             let i = orig as usize;
@@ -1579,7 +1581,7 @@ fn update_one_plot(
                 } else {
                     let key = (entry.revision, *raw_point_count as u32);
                     if *last_lod_key != key {
-                        let pos4 = pad_vec3_to_vec4(raw_positions);
+                        let pos4 = pad_vec3_to_vec4(&raw_positions.as_f32().unwrap_or_default());
                         *pos_buf = create_buffer_with_data(
                             device,
                             "scatter_raw_pos",

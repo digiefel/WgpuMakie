@@ -43,9 +43,15 @@ points, live streaming at 60 Hz, annotations and the editor.
 
 Julia keeps the figure, and the viewer draws it. The viewer is a Rust library, `wgpu_makie_viewer`,
 that Julia loads into its own process. Julia hands it messages by calling its C functions: each
-message starts with its length in 4 bytes, little-endian, and holds MessagePack with the arrays of
-the plots as raw binary. The viewer replies with messages of the same form, which wait in a queue
-until Julia takes them.
+message starts with its length in 4 bytes, little-endian, and holds MessagePack. The viewer replies
+with messages of the same form, which wait in a queue until Julia takes them.
+
+The viewer reads each array of 4 KiB or more, such as the positions of a scatter plot, where Julia
+keeps it: the message holds the array's address, its length and a *share*, a number that names
+the array. Julia keeps the array, unchanged, until the viewer stops drawing it and gives the share
+back; `WgpuMakie.shared_bytes()` tells how much Julia keeps this way. For a scatter plot of a
+million points, this takes the viewer's own copies from 28 MB to 2 MB and the first frame from
+85 ms to 55 ms. A viewer in a client or a web page gets the bytes of the arrays in the message.
 
 ```text
 ┌──────────────────────────┐   wm_send: MessagePack       ┌──────────────────────────────┐

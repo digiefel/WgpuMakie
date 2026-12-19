@@ -14,8 +14,11 @@ mutable struct ViewerLibrary
     next_length::Ptr{Cvoid}
     take::Ptr{Cvoid}
     close::Ptr{Cvoid}
+    take_released::Ptr{Cvoid}
     # On macOS, the task on the main thread that hands the window's events to the viewer.
     pump_task::Union{Nothing, Task}
+    # The task that lets go of the arrays that the viewer no longer reads, and its wake.
+    release_task::Union{Nothing, Task}
 end
 
 const VIEWER_LIBRARY = Ref{Union{Nothing, ViewerLibrary}}(nothing)
@@ -26,9 +29,10 @@ function viewer_library()
         isnothing(VIEWER_LIBRARY[]) || return VIEWER_LIBRARY[]
         handle = Libdl.dlopen(viewer_library_path())
         f(name) = Libdl.dlsym(handle, name)
-        lib = ViewerLibrary(f(:wm_start), f(:wm_pump), f(:wm_open), f(:wm_send), f(:wm_next_length), f(:wm_take), f(:wm_close), nothing)
+        lib = ViewerLibrary(f(:wm_start), f(:wm_pump), f(:wm_open), f(:wm_send), f(:wm_next_length), f(:wm_take), f(:wm_close), f(:wm_take_released), nothing, nothing)
         code = _start_viewer_library(lib)
         code == 0 || error("The viewer library failed to start (code $code)")
+        _start_releasing!(lib, f(:wm_set_release_wake))
         VIEWER_LIBRARY[] = lib
         return lib
     end
@@ -52,6 +56,21 @@ function _start_viewer_library(lib::ViewerLibrary)
     schedule(task)
     lib.pump_task = task
     return take!(started)
+end
+
+# The viewer calls `wake` each time it stops reading arrays that Julia shares; the task then takes
+# their shares and lets the arrays go.
+function _start_releasing!(lib::ViewerLibrary, set_wake::Ptr{Cvoid})
+    wake = Base.AsyncCondition()
+    @ccall $set_wake(cglobal(:uv_async_send)::Ptr{Cvoid}, wake.handle::Ptr{Cvoid})::Cint
+    lib.release_task = Threads.@spawn begin
+        shares = Vector{UInt64}(undef, 1024)
+        while true
+            taken = @ccall $(lib.take_released)(shares::Ptr{UInt64}, length(shares)::Csize_t)::Int64
+            taken > 0 ? release_shares!(view(shares, 1:taken)) : wait(wake)
+        end
+    end
+    return nothing
 end
 
 # A figure that the viewer library draws, in a window or offscreen: Julia sends it messages and
@@ -161,6 +180,7 @@ function _viewer_reader_loop!(vp::NativeViewer)
 end
 
 # The frame of `msg`: its length in 4 bytes, then the message in MessagePack, as the viewer reads it.
+# Inside `with(SHARES => shares)`, its large arrays go as shares.
 function _frame(msg)
     buffer = IOBuffer(sizehint = _binary_size(msg) + 4096)
     write(buffer, UInt32(0))
@@ -172,10 +192,13 @@ end
 
 function send_msg!(vp::NativeViewer, msg)
     vp.open[] || return nothing
-    frame = _frame(msg)
-    @lock vp.write_lock begin
+    shares = UInt64[]
+    frame = Base.ScopedValues.with(() -> _frame(msg), SHARES => shares)
+    code = @lock vp.write_lock begin
         @ccall $(vp.lib.send)(vp.id::UInt64, frame::Ptr{UInt8}, length(frame)::Csize_t)::Cint
     end
+    ## A message that the viewer refused shares nothing.
+    code < 0 && release_shares!(shares)
     return nothing
 end
 

@@ -88,8 +88,57 @@ pub extern "C" fn wm_start() -> c_int {
         if PROXY.get().is_some() {
             return 0;
         }
+        // Julia's arrays are in this process, so the viewer reads the arrays that Julia shares.
+        wgpu_makie_proto::shared::accept_shared();
+        wgpu_makie_proto::shared::set_release(release);
         start()
     })
+}
+
+// The shares of the arrays that the viewer no longer reads, until Julia takes them, and the wake
+// that tells Julia.
+static RELEASED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+static RELEASE_WAKE: Mutex<Option<Wake>> = Mutex::new(None);
+
+fn release(share: u64) {
+    RELEASED.lock().unwrap().push(share);
+    if let Some(wake) = RELEASE_WAKE.lock().unwrap().as_ref() {
+        wake.wake();
+    }
+}
+
+/// Set the function that tells Julia that arrays it shares are no longer read: the viewer calls
+/// `wake(arg)` after it adds their shares to the ones that `wm_take_released` gives.
+#[no_mangle]
+pub extern "C" fn wm_set_release_wake(wake: WakeFn, arg: *mut c_void) -> c_int {
+    guard(|| {
+        *RELEASE_WAKE.lock().unwrap() = Some(Wake { call: wake, arg: arg as usize });
+        0
+    })
+}
+
+/// Move up to `capacity` shares of arrays that the viewer no longer reads into `buffer`. Returns
+/// how many it moved; Julia may then free those arrays.
+#[no_mangle]
+pub extern "C" fn wm_take_released(buffer: *mut u64, capacity: usize) -> i64 {
+    let mut taken = 0;
+    let code = guard(|| {
+        if buffer.is_null() {
+            return FAILED;
+        }
+        let mut released = RELEASED.lock().unwrap();
+        let n = released.len().min(capacity);
+        // SAFETY: Julia passes a buffer of `capacity` shares that stays valid during the call.
+        unsafe { std::ptr::copy_nonoverlapping(released.as_ptr(), buffer, n) };
+        released.drain(..n);
+        taken = n as i64;
+        0
+    });
+    if code < 0 {
+        code as i64
+    } else {
+        taken
+    }
 }
 
 #[cfg(target_os = "macos")]

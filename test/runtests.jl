@@ -327,6 +327,24 @@ end
         @test img_start != img_end
     end
 
+    @testset "The viewer reads large arrays where Julia keeps them, until it stops drawing them" begin
+        WgpuMakie.activate!(; visible = false)
+        before = WgpuMakie.shared_bytes()
+        n = 10_000
+        fig = Figure(size = (320, 200))
+        scatter(fig[1, 1], rand(Float32, n), rand(Float32, n); color = rand(Float32, n))
+        img = Makie.colorbuffer(fig; update = true)
+        @test size(img) == (200, 320)
+        # The positions alone take 12 bytes for each point.
+        @test WgpuMakie.shared_bytes() >= before + 12n
+        close(Makie.getscreen(fig.scene))
+        t0 = time()
+        while WgpuMakie.shared_bytes() > before && time() - t0 < 10
+            sleep(0.05)
+        end
+        @test WgpuMakie.shared_bytes() <= before
+    end
+
     @testset "Milestone 2: Annotations, Layout Manipulation & Brushing" begin
         WgpuMakie.activate!(; visible = false)
 
