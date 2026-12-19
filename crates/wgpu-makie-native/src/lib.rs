@@ -1,7 +1,6 @@
 //! The native viewer of WgpuMakie: it draws the figures of a Julia session, each in a window of
 //! its own or offscreen. Julia sends each figure as `ServerMessage`s and gets `ClientMessage`s back,
-//! either through the socket of the program `wgpu-makie-viewer`, or by calling the library
-//! `wgpu-makie-library` in its own process.
+//! by calling the library `wgpu-makie-library` in its own process.
 //!
 //! One winit event loop serves every window of a process: a [`Hub`] keeps a [`ViewerApp`] for each
 //! figure that Julia opened, by the id that Julia's connection has.
@@ -32,7 +31,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
-/// Gives each `ClientMessage` of one figure to Julia, through a socket or a queue.
+/// Gives each `ClientMessage` of one figure to Julia, through the queue of its connection.
 pub type Outbound = Box<dyn Fn(ClientMessage) + Send>;
 
 /// What reaches the event loop: a figure that Julia opens, a message for one of the figures, or the
@@ -1390,31 +1389,31 @@ pub struct Hub {
     apps: HashMap<u64, ViewerApp>,
     gpu: Option<Gpu>,
     windows: HashMap<WindowId, u64>,
-    // Whether the event loop ends once no figure is left, as the program `wgpu-makie-viewer` does.
-    exit_when_empty: bool,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Hub {
-    pub fn new(exit_when_empty: bool) -> Self {
-        Hub { apps: HashMap::new(), gpu: None, windows: HashMap::new(), exit_when_empty }
+    pub fn new() -> Self {
+        Hub { apps: HashMap::new(), gpu: None, windows: HashMap::new() }
     }
 
-    // Drop the figure of `id` if it is closed, and end the event loop if it was the last one and
-    // the hub ends with its figures.
-    fn drop_if_closed(&mut self, id: u64, event_loop: &ActiveEventLoop) {
+    // Drop the figure of `id` if it is closed.
+    fn drop_if_closed(&mut self, id: u64) {
         if self.apps.get(&id).is_some_and(|app| app.closed) {
-            self.close(id, event_loop);
+            self.close(id);
         }
     }
 
-    fn close(&mut self, id: u64, event_loop: &ActiveEventLoop) {
+    fn close(&mut self, id: u64) {
         if let Some(app) = self.apps.remove(&id) {
             if let Some(ws) = &app.win {
                 self.windows.remove(&ws.window.id());
             }
-        }
-        if self.exit_when_empty && self.apps.is_empty() {
-            event_loop.exit();
         }
     }
 }
@@ -1445,20 +1444,20 @@ impl ApplicationHandler<HubEvent> for Hub {
                 if let Some(app) = self.apps.get_mut(&id) {
                     app.server_message(msg);
                 }
-                self.drop_if_closed(id, event_loop);
+                self.drop_if_closed(id);
             }
-            HubEvent::Disconnected { id } => self.close(id, event_loop),
+            HubEvent::Disconnected { id } => self.close(id),
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
         let Some(&id) = self.windows.get(&window_id) else {
             return;
         };
         if let Some(app) = self.apps.get_mut(&id) {
             app.window_event(event);
         }
-        self.drop_if_closed(id, event_loop);
+        self.drop_if_closed(id);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

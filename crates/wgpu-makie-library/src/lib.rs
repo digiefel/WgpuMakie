@@ -1,6 +1,6 @@
-//! The viewer of WgpuMakie as a library that Julia loads into its own process, in place of the
-//! program `wgpu-makie-viewer`. Julia and the viewer exchange the same frames as through the
-//! socket, by calling the C functions below.
+//! The viewer of WgpuMakie as a library that Julia loads into its own process. Julia and the
+//! viewer exchange frames, each a MessagePack message after its length, by calling the C functions
+//! below.
 //!
 //! Julia never touches a window or the GPU. Each function only puts a message into a queue or
 //! takes one out, and one thread, the thread of the event loop, draws and handles every window.
@@ -100,7 +100,7 @@ fn start() -> c_int {
         return FAILED;
     };
     let _ = PROXY.set(event_loop.create_proxy());
-    MAIN_LOOP.with(|cell| *cell.borrow_mut() = Some((event_loop, wgpu_makie_native::Hub::new(false))));
+    MAIN_LOOP.with(|cell| *cell.borrow_mut() = Some((event_loop, wgpu_makie_native::Hub::new())));
     0
 }
 
@@ -117,7 +117,7 @@ fn start() -> c_int {
                 Err(_) => return,
             };
             let _ = tx.send(event_loop.create_proxy());
-            let _ = event_loop.run_app(&mut wgpu_makie_native::Hub::new(false));
+            let _ = event_loop.run_app(&mut wgpu_makie_native::Hub::new());
         })
         .expect("start the thread of the viewer");
     match rx.recv() {
@@ -213,8 +213,7 @@ pub extern "C" fn wm_open(offscreen: u8, wake: WakeFn, arg: *mut c_void) -> u64 
     }
 }
 
-/// Give the figure `id` one frame, as Julia writes it to the socket: the length of the message in
-/// 4 bytes, then the message.
+/// Give the figure `id` one frame: the length of the message in 4 bytes, then the message.
 #[no_mangle]
 pub extern "C" fn wm_send(id: u64, bytes: *const u8, len: usize) -> c_int {
     guard(|| {
