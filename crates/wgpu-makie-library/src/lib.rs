@@ -3,10 +3,11 @@
 //! below.
 //!
 //! Julia never touches a window or the GPU. Each function only puts a message into a queue or
-//! takes one out, and one thread, the thread of the event loop, draws and handles every window.
-//! On Linux and Windows the event loop runs on a thread of its own. macOS allows windows only on
-//! the main thread, so there Julia's main thread calls `wm_pump` every few milliseconds, which
-//! handles the waiting events and returns.
+//! takes one out. Each figure draws on a thread of its own, and one thread, the thread of the
+//! event loop, owns every window and passes its events to the figure. On Linux and Windows the
+//! event loop runs on a thread of its own. macOS allows windows only on the main thread, so there
+//! Julia's main thread calls `wm_pump` every few milliseconds, which handles the waiting events and
+//! returns; the figures go on drawing while Julia's main thread is busy.
 //!
 //! The viewer tells Julia that a reply waits by calling the function that Julia gave to `wm_open`,
 //! libuv's `uv_async_send`, which is safe to call from any thread. Rust never runs Julia code.
@@ -20,7 +21,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
-use wgpu_makie_native::{run_headless, HubEvent, Outbound};
+use wgpu_makie_native::{run_headless, Figure as WindowFigure, HubEvent, Outbound};
 use wgpu_makie_proto::{read_frame, write_frame, ServerMessage};
 use winit::event_loop::{EventLoop, EventLoopProxy};
 
@@ -46,10 +47,10 @@ impl Wake {
     }
 }
 
-// Where the messages of a figure go: to the event loop, for a figure in a window, or to the thread
-// that draws a figure offscreen.
+// Where the messages of a figure go: to the drawing thread of a figure in a window, or to the
+// thread that draws a figure offscreen.
 enum Route {
-    Window,
+    Window(WindowFigure),
     Offscreen(Sender<ServerMessage>),
 }
 
@@ -197,10 +198,10 @@ pub extern "C" fn wm_open(offscreen: u8, wake: WakeFn, arg: *mut c_void) -> u64 
             let Some(proxy) = PROXY.get() else {
                 return NOT_STARTED;
             };
-            if proxy.send_event(HubEvent::Open { id: new_id, out }).is_err() {
+            let Some(figure) = WindowFigure::open(new_id, out, proxy.clone()) else {
                 return FAILED;
-            }
-            Route::Window
+            };
+            Route::Window(figure)
         };
         figures().lock().unwrap().insert(new_id, Figure { route, replies });
         id = new_id;
@@ -230,10 +231,10 @@ pub extern "C" fn wm_send(id: u64, bytes: *const u8, len: usize) -> c_int {
             return FAILED;
         };
         let sent = match &figure.route {
-            Route::Window => PROXY.get().map(|p| p.send_event(HubEvent::Server { id, msg }).is_ok()),
-            Route::Offscreen(tx) => Some(tx.send(msg).is_ok()),
+            Route::Window(figure) => figure.send(msg),
+            Route::Offscreen(tx) => tx.send(msg).is_ok(),
         };
-        if sent == Some(true) {
+        if sent {
             0
         } else {
             FAILED
@@ -294,14 +295,8 @@ pub extern "C" fn wm_take(id: u64, buffer: *mut u8, capacity: usize) -> i64 {
 #[no_mangle]
 pub extern "C" fn wm_close(id: u64) -> c_int {
     guard(|| {
-        let Some(figure) = figures().lock().unwrap().remove(&id) else {
-            return 0;
-        };
-        if let Route::Window = figure.route {
-            if let Some(proxy) = PROXY.get() {
-                let _ = proxy.send_event(HubEvent::Disconnected { id });
-            }
-        }
+        // Dropping the figure ends its drawing thread and closes its window.
+        drop(figures().lock().unwrap().remove(&id));
         0
     })
 }
