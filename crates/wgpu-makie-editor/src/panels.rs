@@ -47,6 +47,10 @@ const PLOTTYPES: &[&str] = &[
     "Makie.Text",
 ];
 
+/// The roles of the positions of a mapping, in order: `mapping(x, y, z)`.
+const POSITIONAL_ROLES: &[&str] = &["x", "y", "z"];
+/// The entry of the role list that adds the next position of a mapping.
+const POSITION_ROLE: &str = "position";
 const MAPPING_ROLES: &[&str] = &[
     "x",
     "y",
@@ -821,21 +825,22 @@ fn draw_mapping_rows(
         .copied()
         .filter(|r| !entries.iter().any(|e| e.role == *r))
         .collect();
-    // The row starts without a role: what a position means depends on the plot type, such as the
-    // first position of `Lines`, which is y when it is the only one, so the user picks the role.
-    if !unmapped.contains(&model.add_mapping_role.as_str()) {
+    // The row starts at "position", the next position of the mapping: what a position means
+    // depends on the plot type, such as the first position of `Lines`, which is y when it is the
+    // only one. The user can pick a named role, such as color, and come back to "position".
+    let next_position = next_position(entries);
+    if !model.add_mapping_role.is_empty() && !unmapped.contains(&model.add_mapping_role.as_str()) {
         model.add_mapping_role.clear();
     }
     ui.horizontal(|ui| {
-        let role = if model.add_mapping_role.is_empty() {
-            egui::RichText::new("role").weak()
-        } else {
-            egui::RichText::new(&model.add_mapping_role)
-        };
+        let role = if model.add_mapping_role.is_empty() { POSITION_ROLE } else { model.add_mapping_role.as_str() };
         egui::ComboBox::from_id_salt(format!("add_map_role_{layer_id:?}"))
             .selected_text(role)
             .width(LABEL_COL_WIDTH)
             .show_ui(ui, |ui| {
+                if next_position.is_some() {
+                    ui.selectable_value(&mut model.add_mapping_role, String::new(), POSITION_ROLE);
+                }
                 for &r in &unmapped {
                     ui.selectable_value(&mut model.add_mapping_role, r.to_string(), r);
                 }
@@ -856,26 +861,32 @@ fn draw_mapping_rows(
                     .desired_width(val_w),
             );
         }
-        if add_slot_button(ui, "Add mapping").clicked()
-            && !model.add_mapping_role.is_empty()
-            && !model.add_mapping_col.trim().is_empty()
-        {
+        let role = match model.add_mapping_role.as_str() {
+            "" => next_position.map(str::to_string),
+            named => Some(named.to_string()),
+        };
+        let clicked = add_slot_button(ui, "Add mapping").clicked();
+        if let Some(role) = role.filter(|_| clicked && !model.add_mapping_col.trim().is_empty()) {
             model.push_command(
                 actions,
                 EditorCommand::SetMapping {
                     layer_id,
-                    role: model.add_mapping_role.clone(),
+                    role: role.clone(),
                     value_expr: model.add_mapping_col.trim().to_string(),
                     label: None,
                     transform_expr: None,
                 },
-                Some(EditorCommand::RemoveMapping {
-                    layer_id,
-                    role: model.add_mapping_role.clone(),
-                }),
+                Some(EditorCommand::RemoveMapping { layer_id, role }),
             );
         }
     });
+}
+
+/// The role of the next position of a mapping, after the last position that has a value, such as
+/// `y` for a mapping of `x` alone; `None` once the mapping has all three positions.
+fn next_position(entries: &[wgpu_makie_proto::EditorMappingEntry]) -> Option<&'static str> {
+    let last = POSITIONAL_ROLES.iter().rposition(|r| entries.iter().any(|e| e.role == *r));
+    POSITIONAL_ROLES.get(last.map_or(0, |i| i + 1)).copied()
 }
 
 fn draw_visual_attr_row(
@@ -3488,4 +3499,29 @@ pub fn draw_inline_text_editor(
     }
 
     actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(role: &str) -> wgpu_makie_proto::EditorMappingEntry {
+        wgpu_makie_proto::EditorMappingEntry {
+            role: role.into(),
+            value_expr: ":data.V".into(),
+            label: None,
+            transform_expr: None,
+        }
+    }
+
+    // "position" adds the position after the last one that has a value, whatever named roles the
+    // mapping has, and nothing once x, y and z are all mapped.
+    #[test]
+    fn position_is_the_next_position_of_the_mapping() {
+        assert_eq!(next_position(&[]), Some("x"));
+        assert_eq!(next_position(&[entry("color")]), Some("x"));
+        assert_eq!(next_position(&[entry("x"), entry("color")]), Some("y"));
+        assert_eq!(next_position(&[entry("y")]), Some("z"));
+        assert_eq!(next_position(&[entry("x"), entry("y"), entry("z")]), None);
+    }
 }
