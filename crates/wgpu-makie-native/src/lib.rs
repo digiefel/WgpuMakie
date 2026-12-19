@@ -19,7 +19,7 @@
 use serde_bytes::ByteBuf;
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wgpu_makie_editor::{
     draw_canvas_overlays, draw_editor_panel, draw_inline_text_editor, draw_toolbar,
@@ -270,6 +270,9 @@ pub struct WindowState {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    // The lock of the shared device, held by every drawing thread while it submits work or
+    // configures its surface: see `Gpu::submitting`.
+    submitting: Arc<Mutex<()>>,
     surface_config: wgpu::SurfaceConfiguration,
     renderer: WgpuRenderer,
     egui_ctx: egui::Context,
@@ -492,6 +495,8 @@ impl ViewerApp {
         let Some(ws) = &mut self.win else {
             return;
         };
+        let submitting = ws.submitting.clone();
+        let _submitting = submitting.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let dt = now.duration_since(ws.last_frame).as_secs_f32().max(1e-4);
         ws.last_frame = now;
@@ -768,6 +773,7 @@ fn open_window(
         panic!("the GPU device of WgpuMakie cannot draw into this window");
     }
     let (adapter, device, queue) = (&shared.adapter, shared.device.clone(), shared.queue.clone());
+    let submitting = shared.submitting.clone();
     let info = adapter.get_info();
 
     let caps = surface.get_capabilities(adapter);
@@ -789,7 +795,10 @@ fn open_window(
         alpha_mode: caps.alpha_modes[0],
         view_formats: vec![],
     };
-    surface.configure(&device, &surface_config);
+    {
+        let _submitting = submitting.lock().unwrap_or_else(|e| e.into_inner());
+        surface.configure(&device, &surface_config);
+    }
 
     let scale = window.scale_factor() as f32;
     let renderer = WgpuRenderer::with_pipelines(&device, &queue, shared.pipelines(color_format));
@@ -812,6 +821,7 @@ fn open_window(
         surface,
         device,
         queue,
+        submitting,
         surface_config,
         renderer,
         egui_ctx,
@@ -1007,6 +1017,7 @@ impl ViewerApp {
                     let h = new_size.height.max(1);
                     ws.surface_config.width = w;
                     ws.surface_config.height = h;
+                    let _submitting = ws.submitting.lock().unwrap_or_else(|e| e.into_inner());
                     ws.surface.configure(&ws.device, &ws.surface_config);
                     self.graph.px_per_unit = scale;
                     self.redraw = true;
@@ -1373,6 +1384,9 @@ impl ViewerApp {
                                     < 4.0;
                                 if is_click {
                                     if let Some(ws) = &mut self.win {
+                                        let submitting = ws.submitting.clone();
+                                        let _submitting =
+                                            submitting.lock().unwrap_or_else(|e| e.into_inner());
                                         if let Ok(hits) = ws.renderer.pick_region(
                                             &ws.device,
                                             &ws.queue,
@@ -1516,6 +1530,10 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipelines: Vec<wgpu_makie_render::RenderPipelines>,
+    // Configuring a surface waits until the queue of the device is empty, and wgpu fails with
+    // "Failed to wait for GPU to come idle" if another thread submits work meanwhile. Each drawing
+    // thread holds this lock while it draws a frame, picks a plot, or configures its surface.
+    submitting: Arc<Mutex<()>>,
 }
 
 impl Gpu {
@@ -1535,7 +1553,7 @@ impl Gpu {
             ..Default::default()
         }))
         .ok()?;
-        Some(Gpu { instance, adapter, device, queue, pipelines: Vec::new() })
+        Some(Gpu { instance, adapter, device, queue, pipelines: Vec::new(), submitting: Arc::default() })
     }
 
     // The pipelines that draw into textures of `format`, compiled at the first request.
