@@ -46,13 +46,12 @@ use winit::window::{Window, WindowId};
 pub type Outbound = Box<dyn Fn(ClientMessage) + Send>;
 
 /// What reaches the event loop: a figure that Julia opens, with the inbox of its drawing thread, a
-/// request of a drawing thread for its window, the end of a figure that its drawing thread saw, or
-/// the end of a connection. `id` tells the figures apart.
+/// request of a drawing thread for its window, or the end of a drawing thread, after which the
+/// event loop closes the window. `id` tells the figures apart.
 pub enum HubEvent {
     Open { id: u64, draw: Sender<DrawInput> },
     Command { id: u64, command: WindowCommand },
     Closed { id: u64 },
-    Disconnected { id: u64 },
 }
 
 /// What a drawing thread asks of the window of its figure. Only the event loop may change a window.
@@ -87,9 +86,7 @@ pub struct WindowInput {
 
 /// The inbox of a figure's drawing thread, for Julia's messages.
 pub struct Figure {
-    id: u64,
     draw: Sender<DrawInput>,
-    proxy: EventLoopProxy<HubEvent>,
 }
 
 impl Figure {
@@ -99,11 +96,18 @@ impl Figure {
         let (draw, inbox) = mpsc::channel();
         proxy.send_event(HubEvent::Open { id, draw: draw.clone() }).ok()?;
         let shell = Shell { id, proxy: proxy.clone() };
+        let ended = proxy.clone();
         std::thread::Builder::new()
             .name(format!("wgpu-makie-figure-{id}"))
-            .spawn(move || run_figure(inbox, ViewerApp::new(out, shell)))
+            .spawn(move || {
+                // The thread drops the surface before the event loop closes the window, also after
+                // a panic, so that the window ends on the event loop's thread.
+                let app = ViewerApp::new(out, shell);
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_figure(inbox, app)));
+                let _ = ended.send_event(HubEvent::Closed { id });
+            })
             .ok()?;
-        Some(Figure { id, draw, proxy })
+        Some(Figure { draw })
     }
 
     /// Give a message of Julia to the drawing thread. Returns false if the figure has ended.
@@ -113,10 +117,9 @@ impl Figure {
 }
 
 impl Drop for Figure {
-    // End the drawing thread and close the window.
+    // End the drawing thread, which then has the event loop close the window.
     fn drop(&mut self) {
         let _ = self.draw.send(DrawInput::Disconnect);
-        let _ = self.proxy.send_event(HubEvent::Disconnected { id: self.id });
     }
 }
 
@@ -179,7 +182,6 @@ fn run_figure(inbox: Receiver<DrawInput>, mut app: ViewerApp) {
             app.render_frame();
         }
     }
-    app.shell.proxy.send_event(HubEvent::Closed { id: app.shell.id }).ok();
 }
 
 /// The pixels per point of the main monitor, or 1 when there is none. Winit gives the monitors
@@ -1618,7 +1620,7 @@ impl ApplicationHandler<HubEvent> for Hub {
                     }
                 }
             }
-            HubEvent::Closed { id } | HubEvent::Disconnected { id } => self.close(id),
+            HubEvent::Closed { id } => self.close(id),
         }
     }
 
