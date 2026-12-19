@@ -1,16 +1,26 @@
 //! The native viewer of WgpuMakie: it draws the figures of a Julia session, each in a window of
 //! its own or offscreen. Julia sends each figure as `ServerMessage`s and gets `ClientMessage`s back,
-//! either through the socket of the program `wgpu-makie-viewer`, or by calling the library
-//! `wgpu-makie-library` in its own process.
+//! by calling the library `wgpu-makie-library` in its own process.
 //!
-//! One winit event loop serves every window of a process: a [`Hub`] keeps a [`ViewerApp`] for each
-//! figure that Julia opened, by the id that Julia's connection has.
+//! Each figure draws on a thread of its own, its *drawing thread*, which keeps the figure, takes
+//! Julia's messages and draws every frame. One winit event loop, the [`Hub`], owns the windows of
+//! the process: it passes each window event to the drawing thread of its figure, and does what a
+//! drawing thread asks of its window, such as a new title. On macOS the event loop runs only on the
+//! main thread, which Julia shares, so a drawing thread never waits for it:
+//!
+//! ```text
+//!   Julia ── wm_send ──────────────────────────▶ drawing thread of figure 1 ──▶ frames of window 1
+//!                                                ▲            │
+//!   event loop (Hub) ── window events ───────────┘            │ title, size, cursor
+//!          ▲  owns window 1, window 2, ...                     ▼
+//!          └────────────────────────────────────────── HubEvent::Command
+//! ```
 
 use serde_bytes::ByteBuf;
 use std::collections::HashMap;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wgpu_makie_editor::{
     draw_canvas_overlays, draw_editor_panel, draw_inline_text_editor, draw_toolbar,
     show_timeline_bar, EditorAction, EditorModel, InlineTextEdit,
@@ -28,19 +38,150 @@ use wgpu_makie_scene::{
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
-/// Gives each `ClientMessage` of one figure to Julia, through a socket or a queue.
+/// Gives each `ClientMessage` of one figure to Julia, through the queue of its connection.
 pub type Outbound = Box<dyn Fn(ClientMessage) + Send>;
 
-/// What reaches the event loop: a figure that Julia opens, a message for one of the figures, or the
-/// end of a connection. `id` tells the connections apart.
+/// What reaches the event loop: a figure that Julia opens, with the inbox of its drawing thread, a
+/// request of a drawing thread for its window, or the end of a drawing thread, after which the
+/// event loop closes the window. `id` tells the figures apart.
 pub enum HubEvent {
-    Open { id: u64, out: Outbound },
-    Server { id: u64, msg: ServerMessage },
-    Disconnected { id: u64 },
+    Open { id: u64, draw: Sender<DrawInput> },
+    Command { id: u64, command: WindowCommand },
+    Closed { id: u64 },
+}
+
+/// What a drawing thread asks of the window of its figure. Only the event loop may change a window.
+pub enum WindowCommand {
+    Title(String),
+    Size(LogicalSize<u32>),
+    Focus,
+    Show,
+    /// The cursor, the text to copy and the other requests of egui after a frame.
+    Platform(egui::PlatformOutput),
+}
+
+/// What reaches the drawing thread of a figure: a message of Julia, the window that the event loop
+/// made for the figure, an event of that window, or the end of the figure.
+pub enum DrawInput {
+    Server(ServerMessage),
+    Attach(Box<WindowState>, String),
+    Window(WindowInput),
+    Disconnect,
+}
+
+/// An event of a window, with what egui made of it on the event loop: `input` holds the events for
+/// egui since the last one, `consumed` says whether egui used the event, and `scale` is the pixels
+/// per point of the window.
+pub struct WindowInput {
+    event: WindowEvent,
+    input: egui::RawInput,
+    consumed: bool,
+    repaint: bool,
+    scale: f32,
+}
+
+/// The inbox of a figure's drawing thread, for Julia's messages.
+pub struct Figure {
+    draw: Sender<DrawInput>,
+}
+
+impl Figure {
+    /// Start the drawing thread of figure `id`, which gives its replies to `out`, and ask the event
+    /// loop of `proxy` for its window. Returns `None` if the event loop has ended.
+    pub fn open(id: u64, out: Outbound, proxy: EventLoopProxy<HubEvent>) -> Option<Figure> {
+        let (draw, inbox) = mpsc::channel();
+        proxy.send_event(HubEvent::Open { id, draw: draw.clone() }).ok()?;
+        let shell = Shell { id, proxy: proxy.clone() };
+        let ended = proxy.clone();
+        std::thread::Builder::new()
+            .name(format!("wgpu-makie-figure-{id}"))
+            .spawn(move || {
+                // The thread drops the surface before the event loop closes the window, also after
+                // a panic, so that the window ends on the event loop's thread.
+                let app = ViewerApp::new(out, shell);
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_figure(inbox, app)));
+                let _ = ended.send_event(HubEvent::Closed { id });
+            })
+            .ok()?;
+        Some(Figure { draw })
+    }
+
+    /// Give a message of Julia to the drawing thread. Returns false if the figure has ended.
+    pub fn send(&self, msg: ServerMessage) -> bool {
+        self.draw.send(DrawInput::Server(msg)).is_ok()
+    }
+}
+
+impl Drop for Figure {
+    // End the drawing thread, which then has the event loop close the window.
+    fn drop(&mut self) {
+        let _ = self.draw.send(DrawInput::Disconnect);
+    }
+}
+
+// The event loop as a drawing thread reaches it: by the id of its figure.
+struct Shell {
+    id: u64,
+    proxy: EventLoopProxy<HubEvent>,
+}
+
+impl Shell {
+    fn command(&self, command: WindowCommand) {
+        let _ = self.proxy.send_event(HubEvent::Command { id: self.id, command });
+    }
+}
+
+// Take the inputs of one figure until it ends: apply all that wait, then draw a frame if one is due.
+// Julia's messages that come before the window wait for it, since some of them need its surface.
+fn run_figure(inbox: Receiver<DrawInput>, mut app: ViewerApp) {
+    let mut early = Vec::new();
+    loop {
+        let wait = if app.redraw && app.win.is_some() {
+            Some(Duration::ZERO)
+        } else {
+            app.deadline().map(|at| at.saturating_duration_since(Instant::now()))
+        };
+        let first = match wait {
+            None => inbox.recv().ok(),
+            Some(wait) => match inbox.recv_timeout(wait) {
+                Ok(input) => Some(input),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+        };
+        if wait.is_none() && first.is_none() {
+            break;
+        }
+        for input in first.into_iter().chain(inbox.try_iter()) {
+            match input {
+                DrawInput::Server(msg) if app.win.is_none() => early.push(msg),
+                DrawInput::Server(msg) => app.server_message(msg),
+                DrawInput::Attach(ws, adapter_info) => {
+                    app.attach(*ws, adapter_info);
+                    for msg in early.drain(..) {
+                        app.server_message(msg);
+                    }
+                }
+                DrawInput::Window(input) => app.window_event(input),
+                DrawInput::Disconnect => app.closed = true,
+            }
+            if app.closed {
+                break;
+            }
+        }
+        if app.closed {
+            break;
+        }
+        app.check_deadline();
+        if app.redraw && app.win.is_some() {
+            app.redraw = false;
+            app.render_frame();
+        }
+    }
 }
 
 /// The pixels per point of the main monitor, or 1 when there is none. Winit gives the monitors
@@ -123,23 +264,48 @@ pub fn run_headless(inbox: Receiver<ServerMessage>, out: Outbound) {
     }
 }
 
-struct WindowState {
-    window: Arc<Window>,
+/// What a drawing thread draws a window with: the surface of the window, the shared GPU device, and
+/// the state of egui, with the events for egui that wait for the next frame.
+pub struct WindowState {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface_config: wgpu::SurfaceConfiguration,
     renderer: WgpuRenderer,
     egui_ctx: egui::Context,
-    egui_state: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
+    // The last input of egui, whose screen size and other fields the next frame keeps, and its
+    // events that wait for the next frame.
+    egui_input: egui::RawInput,
+    egui_events: Vec<egui::Event>,
+    start: Instant,
+    scale: f32,
     last_frame: Instant,
     fps_ema: f32,
+}
+
+impl WindowState {
+    // Keep the input of an event for the next frame.
+    fn add_input(&mut self, mut input: egui::RawInput) {
+        self.egui_events.append(&mut input.events);
+        self.egui_input = input;
+    }
+
+    // The input of egui for a frame: the events since the last frame, at the current time.
+    fn take_input(&mut self) -> egui::RawInput {
+        let mut input = self.egui_input.clone();
+        input.events = std::mem::take(&mut self.egui_events);
+        input.time = Some(self.start.elapsed().as_secs_f64());
+        input
+    }
 }
 
 /// The window of one figure, with what it needs to draw the figure and to follow the mouse.
 pub struct ViewerApp {
     out: Outbound,
+    shell: Shell,
+    // Whether the next turn of the drawing thread draws a frame.
+    redraw: bool,
     // Set when Julia closes the figure or the user closes its window: the hub then drops it.
     closed: bool,
     win: Option<WindowState>,
@@ -166,9 +332,11 @@ pub struct ViewerApp {
 }
 
 impl ViewerApp {
-    fn new(out: Outbound) -> Self {
+    fn new(out: Outbound, shell: Shell) -> Self {
         Self {
             out,
+            shell,
+            redraw: false,
             closed: false,
             win: None,
             graph: SceneGraph {
@@ -352,10 +520,10 @@ impl ViewerApp {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let w = ws.surface_config.width.max(1);
         let h = ws.surface_config.height.max(1);
-        let scale = ws.window.scale_factor() as f32;
+        let scale = ws.scale;
         self.graph.px_per_unit = scale;
 
-        let raw_input = ws.egui_state.take_egui_input(&ws.window);
+        let raw_input = ws.take_input();
         let mut editor_actions: Vec<EditorAction> = Vec::new();
         let fps = ws.fps_ema;
         let frame_ms = dt * 1000.0;
@@ -475,8 +643,7 @@ impl ViewerApp {
         ws.renderer
             .prepare(&ws.device, &ws.queue, &mut self.graph, w, h);
 
-        ws.egui_state
-            .handle_platform_output(&ws.window, full_output.platform_output);
+        self.shell.command(WindowCommand::Platform(full_output.platform_output));
 
         let screen_desc = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [w, h],
@@ -570,96 +737,105 @@ impl ViewerApp {
             self.send(msg);
         }
         if needs_redraw {
-            if let Some(ws) = &self.win {
-                ws.window.request_redraw();
-            }
+            self.redraw = true;
         }
     }
 }
 
+// Make the window of a figure, hidden until its first scene, and what its drawing thread draws it
+// with. Returns the window, the state of egui that stays with it on the event loop, and the
+// adapter of the GPU.
+fn open_window(
+    event_loop: &ActiveEventLoop,
+    gpu: &mut Option<Gpu>,
+) -> (Arc<Window>, egui_winit::State, WindowState, String) {
+    let attrs = Window::default_attributes()
+        .with_title("")
+        .with_visible(false)
+        .with_inner_size(LogicalSize::new(900, 600));
+    let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+
+    if gpu.is_none() {
+        *gpu = Gpu::new(event_loop);
+    }
+    let shared = gpu.as_mut().expect("request a wgpu adapter and device");
+    let surface = shared
+        .instance
+        .create_surface(window.clone())
+        .expect("create surface");
+    // The adapter of the shared device may not reach this window, on a computer with two GPUs.
+    if !shared.adapter.is_surface_supported(&surface) {
+        panic!("the GPU device of WgpuMakie cannot draw into this window");
+    }
+    let (adapter, device, queue) = (&shared.adapter, shared.device.clone(), shared.queue.clone());
+    let info = adapter.get_info();
+
+    let caps = surface.get_capabilities(adapter);
+    let color_format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| !f.is_srgb())
+        .unwrap_or(caps.formats[0]);
+    let phys = window.inner_size();
+    let surface_config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format: color_format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        width: phys.width.max(1),
+        height: phys.height.max(1),
+        present_mode: wgpu::PresentMode::AutoVsync,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: caps.alpha_modes[0],
+        view_formats: vec![],
+    };
+    surface.configure(&device, &surface_config);
+
+    let scale = window.scale_factor() as f32;
+    let renderer = WgpuRenderer::with_pipelines(&device, &queue, shared.pipelines(color_format));
+    let egui_ctx = egui::Context::default();
+    let mut egui_state = egui_winit::State::new(
+        egui_ctx.clone(),
+        egui::ViewportId::ROOT,
+        window.as_ref(),
+        Some(scale),
+        None,
+        None,
+    );
+    let egui_renderer = egui_wgpu::Renderer::new(
+        &device,
+        color_format,
+        egui_wgpu::RendererOptions::default(),
+    );
+    let egui_input = egui_state.take_egui_input(&window);
+    let ws = WindowState {
+        surface,
+        device,
+        queue,
+        surface_config,
+        renderer,
+        egui_ctx,
+        egui_renderer,
+        egui_input,
+        egui_events: Vec::new(),
+        start: Instant::now(),
+        scale,
+        last_frame: Instant::now(),
+        fps_ema: 0.0,
+    };
+    (window, egui_state, ws, format!("{} ({:?})", info.name, info.backend))
+}
+
 impl ViewerApp {
-    fn open_window(&mut self, event_loop: &ActiveEventLoop, gpu: &mut Option<Gpu>) {
-        let attrs = Window::default_attributes()
-            .with_title(&self.graph.title)
-            .with_visible(false)
-            .with_inner_size(LogicalSize::new(
-                self.graph.size[0].max(320),
-                self.graph.size[1].max(240),
-            ));
-        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
-
-        if gpu.is_none() {
-            *gpu = Gpu::new(event_loop);
-        }
-        let shared = gpu.as_mut().expect("request a wgpu adapter and device");
-        let surface = shared
-            .instance
-            .create_surface(window.clone())
-            .expect("create surface");
-        // The adapter of the shared device may not reach this window, on a computer with two GPUs.
-        if !shared.adapter.is_surface_supported(&surface) {
-            panic!("the GPU device of WgpuMakie cannot draw into this window");
-        }
-        let (adapter, device, queue) = (&shared.adapter, shared.device.clone(), shared.queue.clone());
-        let info = adapter.get_info();
-
-        let caps = surface.get_capabilities(adapter);
-        let color_format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| !f.is_srgb())
-            .unwrap_or(caps.formats[0]);
-        let phys = window.inner_size();
-        let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: color_format,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width: phys.width.max(1),
-            height: phys.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-        };
-        surface.configure(&device, &surface_config);
-
-        let scale_factor = window.scale_factor() as f32;
-        self.graph.px_per_unit = scale_factor;
-        let renderer = WgpuRenderer::with_pipelines(&device, &queue, shared.pipelines(color_format));
-        let egui_ctx = egui::Context::default();
-        let egui_state = egui_winit::State::new(
-            egui_ctx.clone(),
-            egui::ViewportId::ROOT,
-            window.as_ref(),
-            Some(scale_factor),
-            None,
-            None,
-        );
-        let egui_renderer = egui_wgpu::Renderer::new(
-            &device,
-            color_format,
-            egui_wgpu::RendererOptions::default(),
-        );
-
-        self.win = Some(WindowState {
-            window,
-            surface,
-            device,
-            queue,
-            surface_config,
-            renderer,
-            egui_ctx,
-            egui_state,
-            egui_renderer,
-            last_frame: Instant::now(),
-            fps_ema: 0.0,
-        });
-
+    // Take the window that the event loop made, and tell Julia that the figure is ready.
+    fn attach(&mut self, ws: WindowState, adapter_info: String) {
+        self.graph.px_per_unit = ws.scale;
+        let px_per_unit = ws.scale;
+        self.win = Some(ws);
         self.send(ClientMessage::Ready {
             backend_name: "wgpu-makie-native".into(),
-            adapter_info: format!("{} ({:?})", info.name, info.backend),
-            px_per_unit: scale_factor,
+            adapter_info,
+            px_per_unit,
         });
     }
 
@@ -730,19 +906,17 @@ impl ViewerApp {
             msg => {
                 if let ServerMessage::Hello { title, size, .. } = &msg {
                     self.forget_figure();
-                    if let Some(ws) = &self.win {
-                        // A new figure in a window that is open already comes to the front, as
-                        // the window of a new viewer does.
-                        if self.window_shown {
-                            ws.window.focus_window();
-                        }
-                        ws.window.set_title(title);
-                        let extra_h = 30;
-                        let _ = ws.window.request_inner_size(LogicalSize::new(
-                            size[0].max(320),
-                            size[1].max(240) + extra_h,
-                        ));
+                    // A new figure in a window that is open already comes to the front, as the
+                    // window of a new viewer does.
+                    if self.window_shown {
+                        self.shell.command(WindowCommand::Focus);
                     }
+                    self.shell.command(WindowCommand::Title(title.clone()));
+                    let extra_h = 30;
+                    self.shell.command(WindowCommand::Size(LogicalSize::new(
+                        size[0].max(320),
+                        size[1].max(240) + extra_h,
+                    )));
                     self.last_sent_plot_size = [size[0].max(64), size[1].max(64)];
                 }
                 if matches!(&msg, ServerMessage::SetEditorVisible { .. }) {
@@ -803,28 +977,24 @@ impl ViewerApp {
                     }
                 }
                 if let Some(ws) = &self.win {
-                    self.graph.px_per_unit = ws.window.scale_factor() as f32;
+                    self.graph.px_per_unit = ws.scale;
                     if !self.window_shown && !self.graph.scenes.is_empty() {
                         self.window_shown = true;
-                        ws.window.set_visible(true);
+                        self.shell.command(WindowCommand::Show);
                     }
-                    ws.window.request_redraw();
+                    self.redraw = true;
                 }
             }
         }
     }
 
-    fn window_event(&mut self, event: WindowEvent) {
-        let mut request_redraw = false;
-        let consumed = if let Some(ws) = &mut self.win {
-            let resp = ws.egui_state.on_window_event(&ws.window, &event);
-            if resp.repaint {
-                request_redraw = true;
-            }
-            resp.consumed
-        } else {
-            false
-        };
+    fn window_event(&mut self, input: WindowInput) {
+        let WindowInput { event, input, consumed, repaint, scale } = input;
+        let mut request_redraw = repaint;
+        if let Some(ws) = &mut self.win {
+            ws.add_input(input);
+            ws.scale = scale;
+        }
 
         match event {
             WindowEvent::CloseRequested => {
@@ -838,16 +1008,13 @@ impl ViewerApp {
                     ws.surface_config.width = w;
                     ws.surface_config.height = h;
                     ws.surface.configure(&ws.device, &ws.surface_config);
-                    let scale = ws.window.scale_factor() as f32;
                     self.graph.px_per_unit = scale;
-                    ws.window.request_redraw();
+                    self.redraw = true;
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
-                if let Some(ws) = &self.win {
-                    self.graph.px_per_unit = ws.window.scale_factor() as f32;
-                    ws.window.request_redraw();
-                }
+                self.graph.px_per_unit = scale;
+                self.redraw = true;
             }
             WindowEvent::Focused(false) | WindowEvent::CursorLeft { .. } => {
                 self.buttons_mask = 0;
@@ -1316,29 +1483,27 @@ impl ViewerApp {
                 request_redraw = true;
             }
             WindowEvent::RedrawRequested => {
-                self.render_frame();
+                self.redraw = true;
             }
             _ => {}
         }
 
         if request_redraw {
-            if let Some(ws) = &self.win {
-                ws.window.request_redraw();
-            }
+            self.redraw = true;
         }
     }
 
-    // The time at which the window wants to wake next, if any.
-    fn about_to_wait(&mut self) -> Option<Instant> {
-        let deadline = self.pending_resize_deadline?;
-        if Instant::now() < deadline {
-            return Some(deadline);
+    // The time at which the figure wants to draw next, if any.
+    fn deadline(&self) -> Option<Instant> {
+        self.pending_resize_deadline
+    }
+
+    // Draw a frame once the time of the deadline has come.
+    fn check_deadline(&mut self) {
+        if self.pending_resize_deadline.is_some_and(|at| Instant::now() >= at) {
+            self.pending_resize_deadline = None;
+            self.redraw = true;
         }
-        self.pending_resize_deadline = None;
-        if let Some(ws) = &self.win {
-            ws.window.request_redraw();
-        }
-        None
     }
 }
 
@@ -1384,37 +1549,36 @@ impl Gpu {
     }
 }
 
-/// The handler of the event loop: it keeps the figure of each connection and passes each event to
-/// the figure that it concerns.
+// A window on the event loop: the window, the state of egui that turns its events into input for
+// egui, and the inbox of the drawing thread of its figure.
+struct Shown {
+    window: Arc<Window>,
+    egui_state: egui_winit::State,
+    draw: Sender<DrawInput>,
+}
+
+/// The handler of the event loop: it owns the window of each figure, passes each event of a window
+/// to the drawing thread of its figure, and does what the drawing threads ask of their windows.
 pub struct Hub {
-    apps: HashMap<u64, ViewerApp>,
+    shown: HashMap<u64, Shown>,
     gpu: Option<Gpu>,
     windows: HashMap<WindowId, u64>,
-    // Whether the event loop ends once no figure is left, as the program `wgpu-makie-viewer` does.
-    exit_when_empty: bool,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Hub {
-    pub fn new(exit_when_empty: bool) -> Self {
-        Hub { apps: HashMap::new(), gpu: None, windows: HashMap::new(), exit_when_empty }
+    pub fn new() -> Self {
+        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new() }
     }
 
-    // Drop the figure of `id` if it is closed, and end the event loop if it was the last one and
-    // the hub ends with its figures.
-    fn drop_if_closed(&mut self, id: u64, event_loop: &ActiveEventLoop) {
-        if self.apps.get(&id).is_some_and(|app| app.closed) {
-            self.close(id, event_loop);
-        }
-    }
-
-    fn close(&mut self, id: u64, event_loop: &ActiveEventLoop) {
-        if let Some(app) = self.apps.remove(&id) {
-            if let Some(ws) = &app.win {
-                self.windows.remove(&ws.window.id());
-            }
-        }
-        if self.exit_when_empty && self.apps.is_empty() {
-            event_loop.exit();
+    fn close(&mut self, id: u64) {
+        if let Some(shown) = self.shown.remove(&id) {
+            self.windows.remove(&shown.window.id());
         }
     }
 }
@@ -1433,37 +1597,46 @@ impl ApplicationHandler<HubEvent> for Hub {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HubEvent) {
         match event {
-            HubEvent::Open { id, out } => {
-                let mut app = ViewerApp::new(out);
-                app.open_window(event_loop, &mut self.gpu);
-                if let Some(ws) = &app.win {
-                    self.windows.insert(ws.window.id(), id);
+            HubEvent::Open { id, draw } => {
+                let (window, egui_state, ws, adapter_info) = open_window(event_loop, &mut self.gpu);
+                if draw.send(DrawInput::Attach(Box::new(ws), adapter_info)).is_ok() {
+                    self.windows.insert(window.id(), id);
+                    self.shown.insert(id, Shown { window, egui_state, draw });
                 }
-                self.apps.insert(id, app);
             }
-            HubEvent::Server { id, msg } => {
-                if let Some(app) = self.apps.get_mut(&id) {
-                    app.server_message(msg);
+            HubEvent::Command { id, command } => {
+                let Some(shown) = self.shown.get_mut(&id) else {
+                    return;
+                };
+                match command {
+                    WindowCommand::Title(title) => shown.window.set_title(&title),
+                    WindowCommand::Size(size) => {
+                        let _ = shown.window.request_inner_size(size);
+                    }
+                    WindowCommand::Focus => shown.window.focus_window(),
+                    WindowCommand::Show => shown.window.set_visible(true),
+                    WindowCommand::Platform(output) => {
+                        shown.egui_state.handle_platform_output(&shown.window, output)
+                    }
                 }
-                self.drop_if_closed(id, event_loop);
             }
-            HubEvent::Disconnected { id } => self.close(id, event_loop),
+            HubEvent::Closed { id } => self.close(id),
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
-        let Some(&id) = self.windows.get(&window_id) else {
+    fn window_event(&mut self, _event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+        let Some(shown) = self.windows.get(&window_id).and_then(|id| self.shown.get_mut(id)) else {
             return;
         };
-        if let Some(app) = self.apps.get_mut(&id) {
-            app.window_event(event);
-        }
-        self.drop_if_closed(id, event_loop);
-    }
-
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let next = self.apps.values_mut().filter_map(ViewerApp::about_to_wait).min();
-        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        let response = shown.egui_state.on_window_event(&shown.window, &event);
+        let input = WindowInput {
+            input: shown.egui_state.take_egui_input(&shown.window),
+            consumed: response.consumed,
+            repaint: response.repaint,
+            scale: shown.window.scale_factor() as f32,
+            event,
+        };
+        let _ = shown.draw.send(DrawInput::Window(input));
     }
 }
 

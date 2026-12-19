@@ -49,19 +49,27 @@ until Julia takes them.
 
 ```text
 ┌──────────────────────────┐   wm_send: MessagePack       ┌──────────────────────────────┐
-│ Julia                    │ ───────────────────────────► │ the viewer's thread          │
-│ the figure, Observables, │   plots, camera, changes     │ windows, GPU drawing,        │
-│ the REPL                 │ ◄─────────────────────────── │ picking, editor              │
-└──────────────────────────┘   wm_take: clicks, edits     └──────────────────────────────┘
+│ Julia                    │ ───────────────────────────► │ the figure's drawing thread  │
+│ the figure, Observables, │   plots, camera, changes     │ GPU drawing, picking, editor │
+│ the REPL                 │ ◄─────────────────────────── │                              │
+└──────────────────────────┘   wm_take: clicks, edits     └──────────────▲───────────────┘
+                                                                         │ mouse, keys, size
+                                                          ┌──────────────┴───────────────┐
+                                                          │ the event loop's thread      │
+                                                          │ owns every window            │
+                                                          └──────────────────────────────┘
 ```
 
 Julia never touches a window or the GPU: its calls only put a message into a queue or take one out,
-so any Julia thread may make them. One thread of the viewer handles every window and draws, and it
-wakes Julia through libuv when a reply waits. On Linux and Windows that thread runs the windows'
-event loop itself, so a long computation or a garbage collection in Julia never stops a window. On
-macOS a window's events must be handled on the main thread, which is the REPL's: a task there hands
-them to the viewer every 2 ms, as GLMakie does for its windows. While that thread is busy, a window
-on macOS waits. The same messages reach a viewer in a desktop client or a web page.
+so any Julia thread may make them. Each figure has a *drawing thread*, a thread of the viewer that
+keeps the figure and draws its frames, and it wakes Julia through libuv when a reply waits. One more
+thread runs the event loop, which owns the windows and passes their mouse, key and size events to
+the drawing threads. On Linux and Windows the event loop has a thread of its own, so a long
+computation or a garbage collection in Julia never stops a window. On macOS a window's events must
+be handled on the main thread, which is the REPL's: a task there hands them to the viewer every
+2 ms, as GLMakie does for its windows. While that thread is busy, a window on macOS gets no events,
+but its figure still draws every change that Julia sends from another thread. The same messages
+reach a viewer in a desktop client or a web page.
 
 ## The Rust crates
 
@@ -74,7 +82,7 @@ The viewer is a set of crates in [`crates/`](crates/):
 | `wgpu-makie-render` | drawing with `wgpu`: lines, markers, meshes, surfaces, volumes, and a picking pass that tells which plot is under the pointer |
 | `wgpu-makie-editor` | the editor's panels and tools, drawn with `egui` |
 | `wgpu-makie-svg` | the SVG writer that `save("x.svg", fig)` uses |
-| `wgpu-makie-native` | the windows of the viewer, one event loop for all of them, and drawing without a window for `save` |
+| `wgpu-makie-native` | the windows of the viewer, one event loop for all of them, a drawing thread for each figure, and drawing without a window for `save` |
 | `wgpu-makie-library` | the viewer as the C library `wgpu_makie_viewer`, which Julia loads |
 | `wgpu-makie-embed` | the viewer without a window of its own, for an application that gives it one |
 | `wgpu-makie-web` | the viewer compiled to WebAssembly, which draws with WebGPU in a page |

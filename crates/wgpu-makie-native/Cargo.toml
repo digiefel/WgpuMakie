@@ -6,10 +6,6 @@ edition.workspace = true
 [lib]
 path = "src/lib.rs"
 
-[[bin]]
-name = "wgpu-makie-viewer"
-path = "src/main.rs"
-
 [dependencies]
 wgpu-makie-proto = { path = "../wgpu-makie-proto" }
 wgpu-makie-scene = { path = "../wgpu-makie-scene" }
