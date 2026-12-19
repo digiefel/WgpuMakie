@@ -22,6 +22,9 @@ pub struct PlotEntry {
     pub line_lod: Option<LineLod>,
     pub scatter_lod: Option<ScatterLod>,
     pub revision: u64,
+    /// For a mesh plot that draws a tile of a `TiledImage`: the id of the image's plot, and the
+    /// place of the tile's level in the drawing order, 1 for the coarsest level.
+    pub tile_of: Option<(u64, u32)>,
 }
 
 #[derive(Debug, Default)]
@@ -43,6 +46,13 @@ pub struct SceneGraph {
     pub pending_atlas_patches: Vec<GlyphAtlasPatch>,
     pub glyph_metrics: HashMap<u32, GlyphMetric>,
     pub revision: u64,
+    /// The tiles of each `TiledImage` plot, by the plot's id.
+    pub tiles: HashMap<u64, crate::tiles::TileState>,
+    /// The tiles to ask for, which the host takes with `take_tile_requests`.
+    pub tile_requests: Vec<(u64, Vec<crate::tiles::TileKey>)>,
+    /// The frames that `update_tiles` has seen, which tell which tiles went unused the longest.
+    pub tile_frame: u64,
+    pub next_tile_plot: u64,
 }
 
 impl SceneGraph {
@@ -164,6 +174,7 @@ impl SceneGraph {
                         line_lod,
                         scatter_lod,
                         revision: rev,
+                        tile_of: None,
                     },
                 );
                 if is_new {
@@ -186,6 +197,9 @@ impl SceneGraph {
                         entry.revision = self.revision;
                     }
                 }
+            }
+            ServerMessage::Tile { plot_id, level, column, row, width, height, data } => {
+                self.add_tile(plot_id, crate::tiles::TileKey { level, column, row }, width, height, data);
             }
             ServerMessage::RemovePlot { id } => {
                 if self.plots.remove(&id).is_some() {
@@ -280,11 +294,14 @@ impl SceneGraph {
         groups
     }
 
-    fn rebuild_plot_order(&mut self) {
+    /// Order the plots as Makie draws them. The tiles of a `TiledImage` come right after its plot,
+    /// coarse levels first.
+    pub(crate) fn rebuild_plot_order(&mut self) {
         let mut ids: Vec<u64> = self.plots.keys().copied().collect();
         ids.sort_by_key(|id| {
-            let p = &self.plots[id].payload;
-            (p.z_order, *id)
+            let entry = &self.plots[id];
+            let (owner, rank) = entry.tile_of.unwrap_or((*id, 0));
+            (entry.payload.z_order, owner, rank, *id)
         });
         self.plot_order = ids;
     }

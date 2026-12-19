@@ -111,6 +111,10 @@ impl EmbeddedViewer {
 
     /// Drain queued outbound [`ClientMessage`] values produced by interactions and editor edits.
     pub fn drain_outbound(&mut self) -> Vec<ClientMessage> {
+        for (plot_id, tiles) in self.graph.take_tile_requests() {
+            let tiles = tiles.into_iter().map(|t| [t.level, t.column, t.row]).collect();
+            self.outbound.push(ClientMessage::RequestTiles { plot_id, tiles });
+        }
         std::mem::take(&mut self.outbound)
     }
 

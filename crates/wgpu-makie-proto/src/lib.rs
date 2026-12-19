@@ -603,6 +603,33 @@ pub enum PrimitiveKind {
     MeshScatter(MeshScatterData),
     Volume(VolumeData),
     Voxels(VoxelsData),
+    TiledImage(TiledImageData),
+}
+
+/// An image too large to send whole, such as a matrix of 100,000 × 100,000 pixels. The viewer
+/// splits it into a pyramid of square tiles, asks for the tiles that the visible part of the axis
+/// needs at the current zoom with `ClientMessage::RequestTiles`, and draws the tiles that arrive
+/// in `ServerMessage::Tile`.
+///
+/// Level 0 of the pyramid has the full `size`; each level above has half the pixels of the one
+/// below in x and in y, rounded up, until one tile holds the whole image. In each level, column 0
+/// is the left edge of the image and row 0 its top edge, as in an image file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TiledImageData {
+    /// The width and the height of the image at full resolution, in pixels.
+    pub size: [u32; 2],
+    /// The side of a tile, in pixels of its level.
+    pub tile_size: u32,
+    /// `[xmin, ymin, xmax, ymax]`: the rectangle that the image covers, in the coordinates of the
+    /// plot's points.
+    pub rect: [f32; 4],
+    /// The pixels of each tile: `Rgba8` colors, or `R32f` values that `colormap` colors.
+    pub format: TextureFormatKind,
+    pub colormap: Option<ColormapData>,
+    pub interpolate: bool,
+    /// The pixels' identity: a new value tells the viewer that its tiles are out of date, while a
+    /// change to the plot with the same value, such as a new colormap, keeps them.
+    pub content: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1156,6 +1183,18 @@ pub enum ServerMessage {
     AckInteraction {
         seq: u64,
     },
+    /// A tile of a `TiledImage`, which the viewer asked for with `ClientMessage::RequestTiles`:
+    /// `width × height` pixels of its level, row by row from the top, each four `u8` colors or one
+    /// `f32` value. A tile at the right or bottom edge of a level can be smaller than the tile size.
+    Tile {
+        plot_id: u64,
+        level: u32,
+        column: u32,
+        row: u32,
+        width: u32,
+        height: u32,
+        data: TypedBuffer,
+    },
     Close,
 }
 
@@ -1210,6 +1249,12 @@ pub enum ClientMessage {
         width: u32,
         height: u32,
         px_per_unit: f32,
+    },
+    /// The tiles of a `TiledImage` that the viewer needs and lacks, each as `[level, column, row]`,
+    /// the most needed first.
+    RequestTiles {
+        plot_id: u64,
+        tiles: Vec<[u32; 3]>,
     },
     Camera3DChanged {
         scene_id: u64,

@@ -298,7 +298,8 @@ impl Svg<'_> {
             PrimitiveKind::Text(d) => self.sprites(&mut out, projector, &matrices, model, &Sprites::from(d)),
             PrimitiveKind::Mesh(d) => self.mesh(&mut out, projector, matrices.space_pv * model, d, is_3d, payload.id),
             // TODO: meshscatter, volume and voxels.
-            PrimitiveKind::MeshScatter(_) | PrimitiveKind::Volume(_) | PrimitiveKind::Voxels(_) => {}
+            // A tiled image draws as the mesh plots of the tiles that the viewer holds.
+            PrimitiveKind::MeshScatter(_) | PrimitiveKind::Volume(_) | PrimitiveKind::Voxels(_) | PrimitiveKind::TiledImage(_) => {}
         }
         // Elements of a plot keep their place in it from frame to frame.
         for (i, n) in out.iter_mut().enumerate() {

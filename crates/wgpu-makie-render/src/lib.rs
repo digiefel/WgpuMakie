@@ -1186,4 +1186,87 @@ mod tests {
         assert!(blue_pixels > 50, "expected blue line pixels, got {blue_pixels}");
         assert_eq!(magenta_pixels, 0, "expected zero uninitialized magenta pixels");
     }
+
+    /// A scene whose camera shows `x0..x1` × `y0..y1` in 200 × 200 pixels.
+    fn scene_showing(x0: f32, x1: f32, y0: f32, y1: f32) -> SceneState {
+        let proj = makie_ortho(x0, x1, y0, y1, -10_000.0, 10_000.0);
+        let mut scene = make_2d_scene();
+        scene.camera.projection = proj;
+        scene.camera.projectionview = proj;
+        scene
+    }
+
+    /// A tile of one color, `width × height` pixels.
+    fn plain_tile(width: u32, height: u32, rgba: [u8; 4]) -> TypedBuffer {
+        TypedBuffer::from_u8(rgba.repeat((width * height) as usize))
+    }
+
+    #[test]
+    fn a_tiled_image_draws_the_coarse_tile_until_the_fine_one_arrives() {
+        let mut hr = HeadlessRenderer::new().expect("headless wgpu init");
+        let mut graph = SceneGraph::default();
+        graph.apply(ServerMessage::Hello { protocol_version: 1, title: "Tiles".into(), size: [200, 200], px_per_unit: 1.0 });
+        graph.apply(ServerMessage::UpsertScene { scene: scene_showing(0.0, 10.0, 0.0, 10.0) });
+        // An image of 4096 × 2048 pixels on the lower half of the scene: at 200 pixels for its
+        // width, the viewer needs level 4, 256 × 128 pixels, which one tile holds.
+        graph.apply(ServerMessage::UpsertPlot {
+            plot: PlotPayload {
+                id: 7,
+                scene_id: 1,
+                z_order: 1,
+                visible: true,
+                inspectable: true,
+                overdraw: false,
+                transparency: false,
+                depth_shift: 0.0,
+                space: CoordSpace::Data,
+                markerspace: CoordSpace::Data,
+                model: Mat4::IDENTITY.to_cols_array(),
+                world_normal_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                clip_planes: vec![],
+                primitive: PrimitiveKind::TiledImage(wgpu_makie_proto::TiledImageData {
+                    size: [4096, 2048],
+                    tile_size: 256,
+                    rect: [0.0, 0.0, 10.0, 5.0],
+                    format: wgpu_makie_proto::TextureFormatKind::Rgba8,
+                    colormap: None,
+                    interpolate: false,
+                    content: 1,
+                }),
+                inspector: None,
+            },
+        });
+        let white = |px: &[u8]| px[0] > 240 && px[1] > 240 && px[2] > 240;
+        let red = |px: &[u8]| px[0] > 200 && px[1] < 60 && px[2] < 60;
+        let blue = |px: &[u8]| px[2] > 200 && px[0] < 60 && px[1] < 60;
+        // The pixel at x, y from the bottom left of the 200 × 200 image.
+        let at = |rgba: &[u8], x: usize, y: usize| rgba[((199 - y) * 200 + x) * 4..][..4].to_vec();
+
+        let rgba = hr.render_rgba8(&mut graph, 200, 200).unwrap();
+        assert!(white(&at(&rgba, 50, 50)), "nothing draws before a tile arrives");
+        let asked = graph.take_tile_requests();
+        assert_eq!(asked, vec![(7, vec![wgpu_makie_scene::TileKey { level: 4, column: 0, row: 0 }])]);
+        graph.apply(ServerMessage::Tile { plot_id: 7, level: 4, column: 0, row: 0, width: 256, height: 128, data: plain_tile(256, 128, [255, 0, 0, 255]) });
+        let rgba = hr.render_rgba8(&mut graph, 200, 200).unwrap();
+        assert!(red(&at(&rgba, 50, 50)), "the coarse tile covers the lower half");
+        assert!(white(&at(&rgba, 50, 150)), "the upper half stays empty");
+        assert!(graph.take_tile_requests().is_empty(), "a tile that arrived is not asked for again");
+
+        // Zoomed into 0..1 × 0..1, the top left corner of the image's bottom left tile at level 1
+        // (2048 × 1024 pixels) fills the scene.
+        graph.apply(ServerMessage::UpsertScene { scene: scene_showing(0.0, 1.0, 0.0, 1.0) });
+        let rgba = hr.render_rgba8(&mut graph, 200, 200).unwrap();
+        assert!(red(&at(&rgba, 100, 100)), "the coarse tile stands in for the fine one");
+        let asked = graph.take_tile_requests();
+        assert_eq!(asked, vec![(7, vec![wgpu_makie_scene::TileKey { level: 1, column: 0, row: 3 }])]);
+        graph.apply(ServerMessage::Tile { plot_id: 7, level: 1, column: 0, row: 3, width: 256, height: 256, data: plain_tile(256, 256, [0, 0, 255, 255]) });
+        let rgba = hr.render_rgba8(&mut graph, 200, 200).unwrap();
+        assert!(blue(&at(&rgba, 100, 100)), "the fine tile draws over the coarse one");
+
+        // Zoomed back out, the fine tile no longer draws, and stays for a later zoom.
+        graph.apply(ServerMessage::UpsertScene { scene: scene_showing(0.0, 10.0, 0.0, 10.0) });
+        let rgba = hr.render_rgba8(&mut graph, 200, 200).unwrap();
+        assert!(red(&at(&rgba, 5, 5)));
+        assert_eq!(graph.tiles[&7].held_count(), 2);
+    }
 }

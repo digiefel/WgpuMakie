@@ -269,6 +269,8 @@ impl WgpuRenderer {
         fb_width: u32,
         fb_height: u32,
     ) {
+        // Choose the tiles of each tiled image for this frame's view.
+        graph.update_tiles();
         let req_atlas = graph.atlas_size[0].max(16);
         if graph.atlas_size[0] >= 16 && req_atlas != self.atlas_size {
             self.atlas_size = req_atlas;

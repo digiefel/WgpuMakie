@@ -1061,6 +1061,8 @@ pub fn build_plot_gpu(
             nearest_samp,
             d,
         ),
+        // The tiles of the image are mesh plots of their own.
+        PrimitiveKind::TiledImage(_) => CachedPlotGpu::Unsupported,
     }
 }
 

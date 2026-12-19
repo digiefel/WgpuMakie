@@ -1103,6 +1103,7 @@ fn primitive_display_name(prim: &wgpu_makie_proto::PrimitiveKind) -> &'static st
         wgpu_makie_proto::PrimitiveKind::MeshScatter(_) => "Mesh Scatter",
         wgpu_makie_proto::PrimitiveKind::Volume(_) => "Volume",
         wgpu_makie_proto::PrimitiveKind::Voxels(_) => "Voxels",
+        wgpu_makie_proto::PrimitiveKind::TiledImage(_) => "Image",
     }
 }
 
@@ -1115,6 +1116,7 @@ fn plot_colormap(prim: &wgpu_makie_proto::PrimitiveKind) -> Option<&wgpu_makie_p
         wgpu_makie_proto::PrimitiveKind::MeshScatter(ms) => ms.colormap.as_ref(),
         wgpu_makie_proto::PrimitiveKind::Volume(v) => Some(&v.colormap),
         wgpu_makie_proto::PrimitiveKind::Voxels(vx) => vx.colormap.as_ref(),
+        wgpu_makie_proto::PrimitiveKind::TiledImage(t) => t.colormap.as_ref(),
     }
 }
 
@@ -1287,9 +1289,11 @@ fn draw_plain_layers_fallback(
         .copied()
         .filter(|pid| {
             graph.plots.get(pid).is_some_and(|e| {
-                axis_titles.contains_key(&e.payload.scene_id)
-                    || (e.payload.inspectable
-                        && (data_scene_ids.is_empty() || data_scene_ids.contains(&e.payload.scene_id)))
+                // The layer of a tiled image is its own plot, not the plots of its tiles.
+                e.tile_of.is_none()
+                    && (axis_titles.contains_key(&e.payload.scene_id)
+                        || (e.payload.inspectable
+                            && (data_scene_ids.is_empty() || data_scene_ids.contains(&e.payload.scene_id))))
             })
         })
         .collect();

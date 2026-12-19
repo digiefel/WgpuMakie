@@ -642,6 +642,10 @@ impl ViewerApp {
         }
         ws.renderer
             .prepare(&ws.device, &ws.queue, &mut self.graph, w, h);
+        for (plot_id, tiles) in self.graph.take_tile_requests() {
+            let tiles = tiles.into_iter().map(|t| [t.level, t.column, t.row]).collect();
+            (self.out)(ClientMessage::RequestTiles { plot_id, tiles });
+        }
 
         self.shell.command(WindowCommand::Platform(full_output.platform_output));
 

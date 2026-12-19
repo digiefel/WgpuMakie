@@ -5,6 +5,7 @@ pub mod manipulate;
 pub mod place;
 pub mod scene;
 pub mod ticks;
+pub mod tiles;
 
 pub use camera::{
     point_inside_legend, recompute_2d_axis_camera, reset_3d_scenes, CameraController,
@@ -23,3 +24,4 @@ pub use scene::{
     SceneGraph, SceneNode, SpaceMatrices,
 };
 pub use ticks::{format_tick_number, generate_ticks, GeneratedTicks};
+pub use tiles::{Pyramid, TileKey, KEPT_TILES};
