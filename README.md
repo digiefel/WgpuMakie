@@ -14,13 +14,16 @@ save("points.png", fig)
 save("points.svg", fig)   # vector shapes, one group for each plot
 ```
 
-The viewer, the Rust program that draws the figure, comes prebuilt: Pkg installs it with
-WgpuMakie, for macOS on Apple silicon and for Linux on x86-64. To work on the Rust code, build the
-viewer, and point its artifact at your build in `~/.julia/artifacts/Overrides.toml`, as for any
-artifact of any package:
+As in GLMakie, `display` shows each new figure in the window that is already open, which draws it
+at once. `display(WgpuMakie.Screen(), fig)` opens a window of its own for `fig`.
+
+The viewer, the Rust library that draws the figure, comes prebuilt: Pkg installs it with
+WgpuMakie, for macOS on Apple silicon, Linux on x86-64 and Windows on x86-64. To work on the Rust
+code, build the viewer, and point its artifact at your build in `~/.julia/artifacts/Overrides.toml`,
+as for any artifact of any package:
 
 ```bash
-cd crates && cargo build --release --bin wgpu-makie-viewer
+cd crates && cargo build --release -p wgpu-makie-library
 ```
 
 ```toml
@@ -38,21 +41,41 @@ points, live streaming at 60 Hz, annotations and the editor.
 
 ## How it runs
 
-Julia keeps the figure, and the viewer draws it. The viewer runs as a process of its own,
-`wgpu-makie-viewer`, and Julia talks to it through a Unix socket. Each message starts with its
-length in 4 bytes, little-endian, and holds MessagePack with the arrays of the plots as raw binary.
+Julia keeps the figure, and the viewer draws it. The viewer is a Rust library, `wgpu_makie_viewer`,
+that Julia loads into its own process. Julia hands it messages by calling its C functions: each
+message starts with its length in 4 bytes, little-endian, and holds MessagePack. The viewer replies
+with messages of the same form, which wait in a queue until Julia takes them.
+
+The viewer reads each array of 4 KiB or more, such as the positions of a scatter plot, where Julia
+keeps it: the message holds the array's address, its length and a *share*, a number that names
+the array. Julia keeps the array, unchanged, until the viewer stops drawing it and gives the share
+back; `WgpuMakie.shared_bytes()` tells how much Julia keeps this way. For a scatter plot of a
+million points, this takes the viewer's own copies from 28 MB to 2 MB and the first frame from
+85 ms to 55 ms. A viewer in a client or a web page gets the bytes of the arrays in the message.
 
 ```text
-┌──────────────────────────┐   Unix socket: MessagePack   ┌──────────────────────────────┐
-│ Julia                    │ ───────────────────────────► │ wgpu-makie-viewer            │
-│ the figure, Observables, │   plots, camera, changes     │ window, GPU drawing, picking │
-│ the REPL                 │ ◄─────────────────────────── │ editor                       │
-└──────────────────────────┘   clicks, edits, images      └──────────────────────────────┘
+┌──────────────────────────┐   wm_send: MessagePack       ┌──────────────────────────────┐
+│ Julia                    │ ───────────────────────────► │ the figure's drawing thread  │
+│ the figure, Observables, │   plots, camera, changes     │ GPU drawing, picking, editor │
+│ the REPL                 │ ◄─────────────────────────── │                              │
+└──────────────────────────┘   wm_take: clicks, edits     └──────────────▲───────────────┘
+                                                                         │ mouse, keys, size
+                                                          ┌──────────────┴───────────────┐
+                                                          │ the event loop's thread      │
+                                                          │ owns every window            │
+                                                          └──────────────────────────────┘
 ```
 
-Running apart keeps the window responsive: on macOS the window's events need the main thread of
-their process, and a long Julia computation or a garbage collection pause in Julia never drops a
-frame. The REPL also stays free. The same messages reach a viewer in a desktop client or a web page.
+Julia never touches a window or the GPU: its calls only put a message into a queue or take one out,
+so any Julia thread may make them. Each figure has a *drawing thread*, a thread of the viewer that
+keeps the figure and draws its frames, and it wakes Julia through libuv when a reply waits. One more
+thread runs the event loop, which owns the windows and passes their mouse, key and size events to
+the drawing threads. On Linux and Windows the event loop has a thread of its own, so a long
+computation or a garbage collection in Julia never stops a window. On macOS a window's events must
+be handled on the main thread, which is the REPL's: a task there hands them to the viewer every
+2 ms, as GLMakie does for its windows. While that thread is busy, a window on macOS gets no events,
+but its figure still draws every change that Julia sends from another thread. The same messages
+reach a viewer in a desktop client or a web page.
 
 ## The Rust crates
 
@@ -65,7 +88,8 @@ The viewer is a set of crates in [`crates/`](crates/):
 | `wgpu-makie-render` | drawing with `wgpu`: lines, markers, meshes, surfaces, volumes, and a picking pass that tells which plot is under the pointer |
 | `wgpu-makie-editor` | the editor's panels and tools, drawn with `egui` |
 | `wgpu-makie-svg` | the SVG writer that `save("x.svg", fig)` uses |
-| `wgpu-makie-native` | the program `wgpu-makie-viewer`, with a window or, for `save`, without one |
+| `wgpu-makie-native` | the windows of the viewer, one event loop for all of them, a drawing thread for each figure, and drawing without a window for `save` |
+| `wgpu-makie-library` | the viewer as the C library `wgpu_makie_viewer`, which Julia loads |
 | `wgpu-makie-embed` | the viewer without a window of its own, for an application that gives it one |
 | `wgpu-makie-web` | the viewer compiled to WebAssembly, which draws with WebGPU in a page |
 

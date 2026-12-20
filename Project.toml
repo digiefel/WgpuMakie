@@ -1,6 +1,6 @@
 name = "WgpuMakie"
 uuid = "7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d"
-version = "0.1.1"
+version = "0.2.0"
 authors = ["Davide Lombardo <dlombardo32@gmail.com>"]
 
 [deps]
@@ -11,6 +11,7 @@ FileIO = "5789e2e9-d7fb-5bc7-8068-2c6fae9b9549"
 FixedPointNumbers = "53c48c17-4a7d-5ca2-90c5-79b7896eea93"
 FreeTypeAbstraction = "663a7486-cb36-511b-a19d-713bb74d65c9"
 GeometryBasics = "5c1252a2-5f33-56bf-86c9-59e7332b4326"
+Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 MsgPack = "99f44e22-a591-53d1-9472-aa23ef4bd671"
@@ -18,15 +19,16 @@ Observables = "510215fc-4207-5dde-b226-833fc4488ee2"
 PNGFiles = "f57f5aa1-a3ce-4bc8-8ab9-96f992907883"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 ShaderAbstractions = "65257c39-d410-5151-9873-9b3e5be5013e"
-Sockets = "6462fe0b-24de-5631-8697-dd941f90decc"
 
 [sources]
-Grafico = {url = "https://github.com/digiefel/Grafico", rev = "main"}
+# The tests use Grafico at a fixed commit, so that a change on its main branch cannot break them.
+# Move the commit forward together with the tests.
+Grafico = {url = "https://github.com/digiefel/Grafico", rev = "78a8a84229727eff553a51694943569c30731cef"}
 
 [compat]
 Makie = "0.24"
 PrecompileTools = "1"
-julia = "1.11"
+julia = "1.12"
 
 [extras]
 Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"

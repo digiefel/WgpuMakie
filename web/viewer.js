@@ -101,19 +101,10 @@ export async function openViewer(element, first, send, resized = () => {}) {
 
   // The viewer numbers the buttons left, right, middle.
   const button = event => [0, 2, 1][event.button] ?? 0
-  // Holding x or y limits a zoom or a pan to that direction, as in Makie. The keys reach the page
-  // when the canvas does not have the focus.
-  const directions = { x: 8, y: 16 }
-  let held = 0
   const listening = new AbortController()
   const signal = listening.signal
-  addEventListener('keydown', event => (held |= directions[event.key?.toLowerCase()] ?? 0), { signal })
-  addEventListener('keyup', event => (held &= ~(directions[event.key?.toLowerCase()] ?? 0)), { signal })
-  // The page gets no key release while another window has the focus.
-  addEventListener('blur', () => (held = 0), { signal })
   // The bits of the keys held, as `WebViewer` takes them.
   const modifiers = event =>
-    held |
     (event.shiftKey ? 1 : 0) |
     (event.ctrlKey || event.metaKey ? 2 : 0) |
     (event.altKey ? 4 : 0) |
@@ -158,7 +149,7 @@ export async function openViewer(element, first, send, resized = () => {}) {
       viewer.on_pointer_move(...place(event))
       viewer.on_wheel(
         ...place(event),
-        event.deltaX / 40,
+        -event.deltaX / 40,
         (-event.deltaY / 40) * speed,
         -event.deltaX * pixels,
         -event.deltaY * pixels,
@@ -169,6 +160,11 @@ export async function openViewer(element, first, send, resized = () => {}) {
   )
   // The right button pans.
   canvas.addEventListener('contextmenu', event => event.preventDefault(), { signal })
+  // Makie gets each key that the editor leaves, so that holding x or y limits a zoom to that
+  // direction. It also gets the keys pressed elsewhere on the page, outside text fields, while the
+  // canvas does not have the focus. `held` keeps the keys that Makie sees held down.
+  const held = new Set()
+  const remember = (event, pressed) => (pressed ? held.add(event.key) : held.delete(event.key))
   // While a text field of the editor has the keyboard, the keys go to it and not to the page.
   const key = pressed => event => {
     if (viewer.on_key(event.key, pressed, event.repeat, modifiers(event))) {
@@ -178,10 +174,29 @@ export async function openViewer(element, first, send, resized = () => {}) {
       event.stopPropagation()
       const printable = event.key.length === 1 || event.key === 'Unidentified'
       if (pressed && printable && !event.ctrlKey && !event.metaKey && event.key !== 'Unidentified') viewer.on_text(event.key)
+    } else {
+      remember(event, pressed)
     }
   }
   on(canvas, 'keydown', key(true))
   on(canvas, 'keyup', key(false))
+  const pageKey = pressed => event => {
+    if (event.target === canvas || event.target?.closest?.('input, textarea, [contenteditable]')) return
+    remember(event, pressed)
+    viewer.on_page_key(event.key, pressed, modifiers(event))
+  }
+  addEventListener('keydown', pageKey(true), { signal })
+  addEventListener('keyup', pageKey(false), { signal })
+  // The page gets no key release while another window has the focus, so Makie gets one for each
+  // key still held.
+  addEventListener(
+    'blur',
+    () => {
+      for (const name of held) viewer.on_page_key(name, false, 0)
+      held.clear()
+    },
+    { signal },
+  )
   on(canvas, 'paste', event => {
     const text = event.clipboardData?.getData('text/plain')
     if (text && viewer.wants_keyboard()) {

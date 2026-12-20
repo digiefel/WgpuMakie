@@ -38,12 +38,12 @@ mod wasm_host {
     }
 
     // The keys held, as the page gives them to each method that takes `modifiers`: the bits 1 to
-    // 16 go to the plot, as the native viewer gives them, and the bits 32 and 64 tell egui which of
+    // 4 go to the plot, as the native viewer gives them, and the bits 32 and 64 tell egui which of
     // Cmd and Ctrl is held.
     const SHIFT: u8 = 1;
     const COMMAND: u8 = 2;
     const ALT: u8 = 4;
-    const PLOT_KEYS: u8 = 31;
+    const PLOT_KEYS: u8 = 7;
     const META: u8 = 32;
     const CTRL: u8 = 64;
 
@@ -488,7 +488,8 @@ mod wasm_host {
         }
 
         /// A key went down or up, by the name that the browser gives it, such as `ArrowLeft` or
-        /// `a`. Gives whether egui takes the keyboard, so that the page leaves the key alone.
+        /// `a`. Gives whether egui takes the keyboard, so that the page leaves the key alone. A
+        /// key that egui leaves goes to Makie.
         pub fn on_key(&mut self, name: &str, pressed: bool, repeat: bool, modifiers: u8) -> bool {
             self.modifiers = modifiers;
             let held = egui_modifiers(modifiers);
@@ -509,7 +510,18 @@ mod wasm_host {
                 });
             }
             self.events.push(egui::Event::ModifiersChanged(held));
-            self.egui.egui_wants_keyboard_input()
+            let taken = self.egui.egui_wants_keyboard_input();
+            if !taken && !name.is_empty() {
+                self.viewer.on_key(name, pressed, modifiers & PLOT_KEYS);
+            }
+            taken
+        }
+
+        /// A key that went down or up elsewhere on the page, as `on_key` takes it. It goes to
+        /// Makie alone, so that holding x limits a zoom to x even when the canvas does not have
+        /// the keyboard.
+        pub fn on_page_key(&mut self, name: &str, pressed: bool, modifiers: u8) {
+            self.viewer.on_key(name, pressed, modifiers & PLOT_KEYS);
         }
 
         /// Text that the user typed or pasted.

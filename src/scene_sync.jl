@@ -140,37 +140,6 @@ function _axis_dim_reset_limits(ax::Makie.Axis, dim::Int, fb_lo::Float64, fb_hi:
     )
 end
 
-# Stands in for a zoom, pan or reset interaction of Makie, which the viewer does instead. Makie has
-# no method for it, so it does nothing. With both, a legend that takes the release of the mouse
-# leaves Makie in a drag, which draws a second zoom rectangle. The axis keeps whether the
-# interaction is active, which the viewer follows.
-struct ViewerInteraction end
-
-function _replace_interactions!(ax::Makie.Axis)
-    for (name, (active, interaction)) in ax.interactions
-        if interaction isa Union{Makie.RectangleZoom, Makie.ScrollZoom, Makie.DragPan, Makie.LimitReset}
-            ax.interactions[name] = (active, ViewerInteraction())
-        end
-    end
-    return nothing
-end
-
-# What the mouse can change on the axis, in x and y.
-# TODO: `zoombutton`, and the keys that limit a zoom or a pan to one direction or reset the limits.
-function _extract_axis_interactions(ax::Makie.Axis)
-    function active(name)
-        on, interaction = get(ax.interactions, name, (false, nothing))
-        return on && interaction isa ViewerInteraction
-    end
-    return Dict{String, Any}(
-        "rectangle_zoom" => Bool[active(:rectanglezoom) && ax.xrectzoom[], active(:rectanglezoom) && ax.yrectzoom[]],
-        "scroll_zoom" => Bool[active(:scrollzoom) && !ax.xzoomlock[], active(:scrollzoom) && !ax.yzoomlock[]],
-        "pan" => Bool[active(:dragpan) && !ax.xpanlock[], active(:dragpan) && !ax.ypanlock[]],
-        "pan_button" => Int(ax.panbutton[]),
-        "reset" => active(:limitreset),
-    )
-end
-
 function _extract_axis_meta(ax::Makie.Axis)
     aid = UInt64(objectid(ax))
     rescaling = ax.scene.float32convert.scaling[]
@@ -222,7 +191,6 @@ function _extract_axis_meta(ax::Makie.Axis)
             "bottomspinevisible" => Bool(ax.bottomspinevisible[]),
             "leftspinevisible" => Bool(ax.leftspinevisible[]),
         ),
-        "interactions" => _extract_axis_interactions(ax),
     )
 end
 
@@ -379,6 +347,33 @@ function _send_batch!(screen, msgs)
     return nothing
 end
 
+# Make `screen` follow `ax`: a change of its limits goes to the viewer, and a scroll over it zooms
+# or pans as `screen.config.scroll` says. An axis made after the figure is displayed, as
+# `hist(fig[1, 1], data)` in the REPL, comes here too.
+function _track_axis!(screen, ax::Makie.Axis)
+    aid = UInt64(objectid(ax))
+    screen.id_to_axis[aid] = ax
+    _set_scroll!(ax, Val(screen.config.scroll))
+    if !haskey(screen.axis_observers, aid)
+        screen.axis_observers[aid] = [on(_AxisDirtyHook(screen, ax), ax.finallimits)]
+    end
+    return nothing
+end
+
+# Send the axes of the figure that the viewer does not have yet, and the layout. An axis made after
+# the figure was displayed, as by `hist(fig[1, 1], data)` in the REPL, joins the figure only after
+# the plots of its decorations reach the screen, so the first plot drawn in it sends it.
+function _sync_new_axes!(screen)
+    figure = screen.figure
+    isnothing(figure) && return nothing
+    any(blk -> blk isa Makie.Axis && !haskey(screen.id_to_axis, UInt64(objectid(blk))), figure.content) || return nothing
+    msgs = Dict{String, Any}[]
+    _collect_figure_axes_msgs!(screen, figure, msgs)
+    _collect_layout_meta_msg!(screen, figure, msgs)
+    _send_batch!(screen, msgs)
+    return nothing
+end
+
 function _collect_figure_axes_msgs!(
     screen,
     figure::Union{Nothing, Makie.Figure},
@@ -391,17 +386,12 @@ function _collect_figure_axes_msgs!(
         if blk isa Makie.Axis
             aid = UInt64(objectid(blk))
             push!(live_axes, aid)
-            screen.id_to_axis[aid] = blk
-            _replace_interactions!(blk)
+            _track_axis!(screen, blk)
             push!(msgs, Dict{String, Any}(
                 "op" => "upsert_axis_meta",
                 "axis" => _extract_axis_meta(blk),
             ))
             !isnothing(emitted_axes) && push!(emitted_axes, aid)
-            if !haskey(screen.axis_observers, aid)
-                settings = (blk.xrectzoom, blk.yrectzoom, blk.xzoomlock, blk.yzoomlock, blk.xpanlock, blk.ypanlock, blk.panbutton)
-                screen.axis_observers[aid] = [on(_AxisDirtyHook(screen, blk), o) for o in (blk.finallimits, settings...)]
-            end
         elseif blk isa Makie.Axis3
             aid = UInt64(objectid(blk))
             screen.id_to_axis3[aid] = blk
@@ -621,7 +611,7 @@ function _collect_flush_msgs!(
                 aid = UInt64(objectid(ax))
                 aid in emitted_axes && continue
                 push!(emitted_axes, aid)
-                screen.id_to_axis[aid] = ax
+                _track_axis!(screen, ax)
                 push!(msgs, Dict{String, Any}(
                     "op" => "upsert_axis_meta",
                     "axis" => _extract_axis_meta(ax),

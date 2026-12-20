@@ -7,7 +7,7 @@ pub mod scene;
 pub mod ticks;
 
 pub use camera::{
-    point_inside_legend, recompute_2d_axis_camera, reset_3d_scenes, reset_axes, CameraController,
+    point_inside_legend, recompute_2d_axis_camera, reset_3d_scenes, CameraController,
     InteractionUpdate, PIXELS_PER_STEP, ZOOM_PER_STEP,
 };
 pub use decimate::{LineLod, LineView, ScatterLod};

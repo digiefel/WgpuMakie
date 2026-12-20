@@ -366,7 +366,6 @@ mod tests {
                 ylabel: "y".into(),
                 title: "".into(),
                 decorations: Default::default(),
-                interactions: Default::default(),
             },
         });
 

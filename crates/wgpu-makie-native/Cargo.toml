@@ -3,9 +3,8 @@ name = "wgpu-makie-native"
 version.workspace = true
 edition.workspace = true
 
-[[bin]]
-name = "wgpu-makie-viewer"
-path = "src/main.rs"
+[lib]
+path = "src/lib.rs"
 
 [dependencies]
 wgpu-makie-proto = { path = "../wgpu-makie-proto" }

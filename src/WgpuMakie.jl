@@ -13,8 +13,8 @@ using Observables
 using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
 using ShaderAbstractions
-using Sockets
-using Artifacts: @artifact_str
+using Libdl
+using Artifacts: Artifacts, @artifact_str
 
 const _DEFAULT_CONFIG = Makie.Attributes(
     title = "WgpuMakie",
@@ -51,6 +51,7 @@ include("scene_sync.jl")
 include("layout.jl")
 include("annotations.jl")
 include("events.jl")
+include("scroll.jl")
 include("screen.jl")
 include("offline.jl")
 include("editor_sync.jl")
@@ -97,7 +98,7 @@ for name in names(Makie; all = true)
     end
 end
 
-export Screen, ScreenConfig, AxisLimitsEvent
+export Screen, ScreenConfig
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]

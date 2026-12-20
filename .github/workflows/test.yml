@@ -1,0 +1,48 @@
+# Build the viewer library and run the Julia tests on Linux and Windows, with the GPU drivers that
+# the runners have: Mesa's lavapipe on Linux, which draws with the CPU through Vulkan, and WARP on
+# Windows, which draws with the CPU through DirectX 12. The web viewer's test needs its own build
+# and Chrome, so it runs on a developer's computer only.
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: cargo build --release --locked -p wgpu-makie-library
+        working-directory: crates
+      - run: cargo test --release --locked -p wgpu-makie-proto -p wgpu-makie-scene
+        working-directory: crates
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - name: Install a display server and lavapipe
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
+      - name: Use the viewer just built
+        run: |
+          folder="$(pwd)/crates/target/release"
+          if [ "$RUNNER_OS" = Windows ]; then folder="$(cygpath -m "$folder")"; fi
+          mkdir -p ~/.julia/artifacts
+          printf '[7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d]\nwgpu_makie_viewer = "%s"\n' "$folder" > ~/.julia/artifacts/Overrides.toml
+      - name: Julia tests
+        run: |
+          run=""
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
+          $run julia --project=. -e 'using Pkg; Pkg.test(test_args = ["native"])'

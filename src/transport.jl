@@ -1,73 +1,142 @@
-# How a screen exchanges messages with its viewer, the program that draws the figure. A viewer is
-# the process `wgpu-makie-viewer`, reached through a Unix socket, or runs in a client.
+# How a screen exchanges messages with its viewer, which draws the figure. A viewer is the Rust
+# library that Julia loads into its own process, or runs in a client.
 
 abstract type Viewer end
 
-mutable struct ViewerProcess <: Viewer
-    socket_path::String
-    server::Sockets.PipeServer
-    conn::Union{Nothing, Sockets.PipeEndpoint}
-    proc::Base.Process
+# The functions of the viewer library, `libwgpu_makie_viewer`, which the first figure loads. Each
+# one only puts a message into a queue or takes one out: the viewer's own thread draws and handles
+# the windows, so Julia may call them from any thread. See `crates/wgpu-makie-library`.
+mutable struct ViewerLibrary
+    start::Ptr{Cvoid}
+    pump::Ptr{Cvoid}
+    open::Ptr{Cvoid}
+    send::Ptr{Cvoid}
+    next_length::Ptr{Cvoid}
+    take::Ptr{Cvoid}
+    close::Ptr{Cvoid}
+    take_released::Ptr{Cvoid}
+    # On macOS, the task on the main thread that hands the window's events to the viewer.
+    pump_task::Union{Nothing, Task}
+    # The task that lets go of the arrays that the viewer no longer reads, and its wake.
+    release_task::Union{Nothing, Task}
+end
+
+const VIEWER_LIBRARY = Ref{Union{Nothing, ViewerLibrary}}(nothing)
+const VIEWER_LIBRARY_LOCK = ReentrantLock()
+
+function viewer_library()
+    @lock VIEWER_LIBRARY_LOCK begin
+        isnothing(VIEWER_LIBRARY[]) || return VIEWER_LIBRARY[]
+        handle = Libdl.dlopen(viewer_library_path())
+        f(name) = Libdl.dlsym(handle, name)
+        lib = ViewerLibrary(f(:wm_start), f(:wm_pump), f(:wm_open), f(:wm_send), f(:wm_next_length), f(:wm_take), f(:wm_close), f(:wm_take_released), nothing, nothing)
+        code = _start_viewer_library(lib)
+        code == 0 || error("The viewer library failed to start (code $code)")
+        _start_releasing!(lib, f(:wm_set_release_wake))
+        VIEWER_LIBRARY[] = lib
+        return lib
+    end
+end
+
+# The windows that the viewer library has open, and the time at which the last one closed. On macOS,
+# the task that hands the window events to the viewer runs only while a window is open, and for a
+# second after the last one closed, so that the viewer can close it; otherwise it waits on
+# `PUMP_WAKE`, and Julia's main thread stays idle.
+const OPEN_WINDOWS = Threads.Atomic{Int}(0)
+const LAST_WINDOW_CLOSED = Threads.Atomic{Float64}(0.0)
+const PUMP_WAKE = Threads.Condition()
+
+function _window_opens()
+    Threads.atomic_add!(OPEN_WINDOWS, 1)
+    @lock PUMP_WAKE notify(PUMP_WAKE)
+    return nothing
+end
+
+function _window_closed()
+    LAST_WINDOW_CLOSED[] = time()
+    Threads.atomic_sub!(OPEN_WINDOWS, 1)
+    return nothing
+end
+
+# Whether the viewer has no window to handle events for: none is open, and the last one closed more
+# than a second ago.
+_pump_idle() = OPEN_WINDOWS[] == 0 && time() - LAST_WINDOW_CLOSED[] > 1.0
+
+# macOS allows windows only on the main thread: there the event loop starts on it, and a task on it
+# hands the waiting events to the viewer every few milliseconds while a window is open, as GLMakie
+# does for GLFW. Elsewhere the event loop runs on a thread of the viewer.
+function _start_viewer_library(lib::ViewerLibrary)
+    Sys.isapple() || return @ccall $(lib.start)()::Cint
+    started = Channel{Cint}(1)
+    task = @task begin
+        put!(started, @ccall $(lib.start)()::Cint)
+        while true
+            @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
+            if _pump_idle()
+                @lock PUMP_WAKE (_pump_idle() && wait(PUMP_WAKE))
+            else
+                sleep(0.002)
+            end
+        end
+    end
+    task.sticky = true
+    ccall(:jl_set_task_tid, Cint, (Any, Cint), task, 0)
+    schedule(task)
+    lib.pump_task = task
+    return take!(started)
+end
+
+# The viewer calls `wake` each time it stops reading arrays that Julia shares; the task then takes
+# their shares and lets the arrays go.
+function _start_releasing!(lib::ViewerLibrary, set_wake::Ptr{Cvoid})
+    wake = Base.AsyncCondition()
+    @ccall $set_wake(cglobal(:uv_async_send)::Ptr{Cvoid}, wake.handle::Ptr{Cvoid})::Cint
+    lib.release_task = Threads.@spawn begin
+        shares = Vector{UInt64}(undef, 1024)
+        while true
+            taken = @ccall $(lib.take_released)(shares::Ptr{UInt64}, length(shares)::Csize_t)::Int64
+            taken > 0 ? release_shares!(view(shares, 1:taken)) : wait(wake)
+        end
+    end
+    return nothing
+end
+
+# A figure that the viewer library draws, in a window or offscreen: Julia sends it messages and
+# reads its replies, which wait in a queue of the viewer until `wake` signals Julia.
+mutable struct NativeViewer <: Viewer
+    lib::ViewerLibrary
+    id::UInt64
+    wake::Base.AsyncCondition
     write_lock::ReentrantLock
     req_lock::ReentrantLock
     # The channel that waits for the reply to each request, by its id.
     pending_replies::Dict{UInt64, Channel{Any}}
     next_req_id::Threads.Atomic{UInt64}
+    # The `ready` message of the viewer, or closed with an error when the viewer closes first.
     ready::Channel{Any}
     reader_task::Union{Nothing, Task}
     open::Threads.Atomic{Bool}
     on_event::Function
     # The pixels per point of the screen of the viewer: of its window, or of the main monitor.
     px_per_unit::Float32
+    # Whether the figure has a window, which `OPEN_WINDOWS` counts, or draws offscreen.
+    window::Bool
 end
 
-const _SOCKET_COUNTER = Threads.Atomic{UInt64}(0)
-
 function start_viewer!(on_event::Function; headless::Bool = false)
-    bin = viewer_program()
-    seq = Threads.atomic_add!(_SOCKET_COUNTER, UInt64(1))
-    socket_path = joinpath(
-        "/tmp",
-        "wm-$(getpid())-$(seq).sock",
-    )
-    ispath(socket_path) && rm(socket_path; force = true)
-    server = Sockets.listen(socket_path)
-
-    args = String["--socket", socket_path]
-    headless && push!(args, "--headless")
-    cmd = Cmd(`$bin $args`; detach = false)
-    proc = open(cmd, "r") # stderr goes to terminal; stdout unused
-
-    # Accept connection with bounded wait
-    accept_ch = Channel{Any}(1)
-    @async try
-        put!(accept_ch, Sockets.accept(server))
-    catch e
-        put!(accept_ch, e)
+    lib = viewer_library()
+    wake = Base.AsyncCondition()
+    headless || _window_opens()
+    id = @ccall $(lib.open)(UInt8(headless)::UInt8, cglobal(:uv_async_send)::Ptr{Cvoid}, wake.handle::Ptr{Cvoid})::UInt64
+    if id == 0
+        close(wake)
+        headless || _window_closed()
+        error("The viewer library failed to open a figure")
     end
-    t0 = time()
-    while !isready(accept_ch) && (time() - t0) < 15.0
-        if !process_running(proc)
-            close(server)
-            ispath(socket_path) && rm(socket_path; force = true)
-            error("wgpu-makie-viewer exited prematurely (exit code $(proc.exitcode))")
-        end
-        sleep(0.002)
-    end
-    if !isready(accept_ch)
-        close(server)
-        kill(proc)
-        ispath(socket_path) && rm(socket_path; force = true)
-        error("Timed out waiting for wgpu-makie-viewer to connect on $socket_path")
-    end
-    conn = take!(accept_ch)
-    conn isa Exception && throw(conn)
-
-    vp = ViewerProcess(
-        socket_path,
-        server,
-        conn,
-        proc,
+    vp = NativeViewer(
+        lib,
+        id,
+        wake,
         ReentrantLock(),
         ReentrantLock(),
         Dict{UInt64, Channel{Any}}(),
@@ -77,33 +146,43 @@ function start_viewer!(on_event::Function; headless::Bool = false)
         Threads.Atomic{Bool}(true),
         on_event,
         1.0f0,
+        !headless,
     )
-
     vp.reader_task = @async _viewer_reader_loop!(vp)
-
-    t1 = time()
-    while !isready(vp.ready) && (time() - t1) < 15.0
-        if !vp.open[]
-            error("wgpu-makie-viewer disconnected before sending Ready")
-        end
-        sleep(0.002)
-    end
-    if !isready(vp.ready)
+    timer = Timer(_ -> close(vp.ready, ErrorException("Timed out waiting for the viewer to be ready")), 15.0)
+    ready = try
+        take!(vp.ready)
+    catch
         close_viewer!(vp)
-        error("Timed out waiting for Ready message from wgpu-makie-viewer")
+        rethrow()
+    finally
+        close(timer)
     end
-    vp.px_per_unit = Float32(take!(vp.ready)["px_per_unit"])
+    vp.px_per_unit = Float32(ready["px_per_unit"])
     return vp
 end
 
-function _viewer_reader_loop!(vp::ViewerProcess)
+# Take the next frame that waits in the viewer's queue, or `nothing`.
+function _take_frame(vp::NativeViewer)
+    length = @ccall $(vp.lib.next_length)(vp.id::UInt64)::Int64
+    length < 0 && return nothing
+    frame = Vector{UInt8}(undef, length)
+    taken = @ccall $(vp.lib.take)(vp.id::UInt64, frame::Ptr{UInt8}, length::Csize_t)::Int64
+    taken == length || return nothing
+    return read_frame(IOBuffer(frame))
+end
+
+function _viewer_reader_loop!(vp::NativeViewer)
     try
-        while vp.open[] && !isnothing(vp.conn) && isopen(vp.conn)
-            msg = read_frame(vp.conn)
-            isnothing(msg) && break
+        while vp.open[]
+            msg = _take_frame(vp)
+            if isnothing(msg)
+                wait(vp.wake)
+                continue
+            end
             op = get(msg, "op", "")
             if op == "ready"
-                isready(vp.ready) || put!(vp.ready, msg)
+                isopen(vp.ready) && !isready(vp.ready) && put!(vp.ready, msg)
             elseif haskey(msg, "request_id")
                 rid = UInt64(msg["request_id"])
                 ch = @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
@@ -114,35 +193,48 @@ function _viewer_reader_loop!(vp::ViewerProcess)
                 catch e
                     @warn "Error handling viewer event $op" exception = (e, catch_backtrace())
                 end
+                ## The user closed the window: the viewer has forgotten the figure.
+                op == "window_closed" && break
             end
         end
     catch e
-        if vp.open[] && !(e isa EOFError)
-            @warn "Viewer socket reader stopped" exception = (e, catch_backtrace())
-        end
+        vp.open[] && !(e isa EOFError) && @warn "The viewer reader stopped" exception = (e, catch_backtrace())
     finally
-        vp.open[] = false
+        was_open = Threads.atomic_xchg!(vp.open, false)
         @lock vp.req_lock begin
             for ch in values(vp.pending_replies)
                 isready(ch) || put!(ch, ErrorException("Viewer disconnected"))
             end
             empty!(vp.pending_replies)
         end
-        try
-            vp.on_event(Dict{String, Any}("op" => "window_closed"))
-        catch
-        end
+        close(vp.ready, ErrorException("The viewer closed before it was ready"))
+        @ccall $(vp.lib.close)(vp.id::UInt64)::Cint
+        vp.window && _window_closed()
+        close(vp.wake)
     end
     return nothing
 end
 
-function send_msg!(vp::ViewerProcess, msg)
+# The frame of `msg`: its length in 4 bytes, then the message in MessagePack, as the viewer reads it.
+# Inside `with(SHARES => shares)`, its large arrays go as shares.
+function _frame(msg)
+    buffer = IOBuffer(sizehint = _binary_size(msg) + 4096)
+    write(buffer, UInt32(0))
+    MsgPack.pack(buffer, msg)
+    frame = take!(buffer)
+    frame[1:4] .= reinterpret(UInt8, [htol(UInt32(length(frame) - 4))])
+    return frame
+end
+
+function send_msg!(vp::NativeViewer, msg)
     vp.open[] || return nothing
-    conn = vp.conn
-    (isnothing(conn) || !isopen(conn)) && return nothing
-    @lock vp.write_lock begin
-        write_frame(conn, msg)
+    shares = UInt64[]
+    frame = Base.ScopedValues.with(() -> _frame(msg), SHARES => shares)
+    code = @lock vp.write_lock begin
+        @ccall $(vp.lib.send)(vp.id::UInt64, frame::Ptr{UInt8}, length(frame)::Csize_t)::Cint
     end
+    ## A message that the viewer refused shares nothing.
+    code < 0 && release_shares!(shares)
     return nothing
 end
 
@@ -181,32 +273,38 @@ request_pick(::ClientViewer, x::Integer, y::Integer, range::Integer, sorted::Boo
 request_svg(::ClientViewer, duration::Real, interpolate::Bool) = error("A figure shown in a client gives no SVG yet")
 
 """
-    request(vp::ViewerProcess, msg; timeout = 30.0)
+    request(vp::NativeViewer, msg; timeout = 30.0)
 
 Send `msg` to the viewer with a new request id, and wait for the reply with that id.
 """
-function request(vp::ViewerProcess, msg::Dict{String, Any}; timeout::Real = 30.0)
+function request(vp::NativeViewer, msg::Dict{String, Any}; timeout::Real = 30.0)
     vp.open[] || error("Viewer is closed")
     rid = Threads.atomic_add!(vp.next_req_id, UInt64(1))
     ch = Channel{Any}(1)
     @lock vp.req_lock vp.pending_replies[rid] = ch
+    ## The reader puts the reply, or an error once the viewer closes; it closed before this request
+    ## was registered when `open` is already false.
+    if !vp.open[]
+        @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
+        error("Viewer closed while waiting for $(msg["op"])")
+    end
     msg["request_id"] = rid
     send_msg!(vp, msg)
-    t0 = time()
-    while !isready(ch) && (time() - t0) < timeout
-        vp.open[] || error("Viewer closed while waiting for $(msg["op"])")
-        sleep(0.002)
+    ## A request that the reader has not taken out of `pending_replies` times out.
+    timer = Timer(timeout) do _
+        @lock vp.req_lock pop!(vp.pending_replies, rid, nothing) === nothing ||
+            close(ch, ErrorException("Timed out waiting for the viewer to reply to $(msg["op"])"))
     end
-    if !isready(ch)
-        @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
-        error("Timed out waiting for the viewer to reply to $(msg["op"])")
+    res = try
+        take!(ch)
+    finally
+        close(timer)
     end
-    res = take!(ch)
     res isa Exception && throw(res)
     return res
 end
 
-request_colorbuffer(vp::ViewerProcess, width::Integer, height::Integer, px_per_unit::Real) =
+request_colorbuffer(vp::NativeViewer, width::Integer, height::Integer, px_per_unit::Real) =
     request(vp, Dict{String, Any}(
         "op" => "request_color_buffer",
         "width" => UInt32(max(1, Int(width))),
@@ -214,10 +312,10 @@ request_colorbuffer(vp::ViewerProcess, width::Integer, height::Integer, px_per_u
         "px_per_unit" => Float32(px_per_unit),
     ))
 
-request_svg(vp::ViewerProcess, duration::Real, interpolate::Bool) = request(vp, Dict{String, Any}(
+request_svg(vp::NativeViewer, duration::Real, interpolate::Bool) = request(vp, Dict{String, Any}(
     "op" => "request_svg", "duration" => Float64(duration), "interpolate" => interpolate))["svg"]
 
-function request_pick(vp::ViewerProcess, x::Integer, y::Integer, range::Integer, sorted::Bool)
+function request_pick(vp::NativeViewer, x::Integer, y::Integer, range::Integer, sorted::Bool)
     vp.open[] || return Tuple{UInt64, UInt32}[]
     res = request(vp, Dict{String, Any}(
         "op" => "request_pick",
@@ -229,34 +327,11 @@ function request_pick(vp::ViewerProcess, x::Integer, y::Integer, range::Integer,
     return Tuple{UInt64, UInt32}[(UInt64(h[1]), UInt32(h[2])) for h in get(res, "hits", Any[])]
 end
 
-function close_viewer!(vp::ViewerProcess)
-    was_open = Threads.atomic_xchg!(vp.open, false)
-    if was_open && !isnothing(vp.conn) && isopen(vp.conn)
-        try
-            @lock vp.write_lock begin
-                write_frame(vp.conn, Dict{String, Any}("op" => "close"))
-            end
-        catch
-        end
-    end
-    try
-        !isnothing(vp.conn) && isopen(vp.conn) && close(vp.conn)
-    catch
-    end
-    try
-        isopen(vp.server) && close(vp.server)
-    catch
-    end
-    t0 = time()
-    while process_running(vp.proc) && (time() - t0) < 2.0
-        sleep(0.01)
-    end
-    if process_running(vp.proc)
-        try
-            kill(vp.proc)
-        catch
-        end
-    end
-    ispath(vp.socket_path) && rm(vp.socket_path; force = true)
+function close_viewer!(vp::NativeViewer)
+    vp.open[] || return nothing
+    send_msg!(vp, Dict{String, Any}("op" => "close"))
+    vp.open[] = false
+    ## The reader wakes, sees the viewer closed, and forgets the figure in the library.
+    isopen(vp.wake) && ccall(:uv_async_send, Cint, (Ptr{Cvoid},), vp.wake.handle)
     return nothing
 end

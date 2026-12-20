@@ -1,4 +1,4 @@
-# Build the viewers of WgpuMakie, the program `wgpu-makie-viewer` for each platform and the web
+# Build the viewers of WgpuMakie, the library `wgpu_makie_viewer` for each platform and the web
 # viewer, and publish them as a release when the version in Project.toml has no tag yet. A push that
 # raises the version starts the run:
 #
@@ -47,17 +47,25 @@ jobs:
         include:
           - runner: macos-latest
             platform: aarch64-apple-darwin
+            library: libwgpu_makie_viewer.dylib
           - runner: ubuntu-22.04
             platform: x86_64-linux-gnu
+            library: libwgpu_makie_viewer.so
+          - runner: windows-latest
+            platform: x86_64-w64-mingw32
+            library: wgpu_makie_viewer.dll
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates
-      - run: cargo build --release --locked -p wgpu-makie-native
+      - run: cargo build --release --locked -p wgpu-makie-library
         working-directory: crates
-      - run: tar -czf wgpu-makie-viewer-${{ matrix.platform }}.tar.gz -C crates/target/release wgpu-makie-viewer
+      - run: tar -czf wgpu-makie-viewer-${{ matrix.platform }}.tar.gz -C crates/target/release ${{ matrix.library }}
       - uses: actions/upload-artifact@v4
         with:
           name: viewer-${{ matrix.platform }}
