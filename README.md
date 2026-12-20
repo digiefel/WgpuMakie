@@ -19,18 +19,16 @@ at once. `display(WgpuMakie.Screen(), fig)` opens a window of its own for `fig`.
 
 The viewer, the Rust library that draws the figure, comes prebuilt: Pkg installs it with
 WgpuMakie, for macOS on Apple silicon, Linux on x86-64 and Windows on x86-64. To work on the Rust
-code, build the viewer, and point its artifact at your build in `~/.julia/artifacts/Overrides.toml`,
-as for any artifact of any package:
+code, develop WgpuMakie from a clone of this repository and build the viewers there. WgpuMakie then
+loads those builds in place of the prebuilt ones:
 
 ```bash
-cd crates && cargo build --release -p wgpu-makie-library
+cd crates && cargo build --release -p wgpu-makie-library   # the viewer in windows and image files
+sh web/build.sh                                             # the web viewer
 ```
 
-```toml
-[7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d]
-wgpu_makie_viewer = "/path/to/WgpuMakie/crates/target/release"
-wgpu_makie_web = "/path/to/WgpuMakie/web"
-```
+Rebuild after each change to the Rust code: WgpuMakie loads an old build without a warning, and
+with no build it loads the prebuilt viewer.
 
 To publish new viewers, raise the version in `Project.toml` and push it to `main`. The workflow
 `.github/workflows/build.yml` then builds the viewers, commits the `Artifacts.toml` that names them,
