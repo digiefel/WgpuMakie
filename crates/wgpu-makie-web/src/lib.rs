@@ -237,6 +237,8 @@ mod wasm_host {
         /// later messages draw it from the beginning. The textures and buffers of the old figure
         /// are freed at once. Returns `false`, and changes nothing, when the device of the page was
         /// lost, such as after a reset of the graphics card: the page then makes a new viewer.
+        /// The editor panel stays open or closed, and keeps the choices of the user, as
+        /// `EditorModel::for_next_figure` lists them.
         pub fn restart(&mut self) -> bool {
             let current = PAGE_GPU.with(|page| page.borrow().as_ref().is_some_and(|gpu| Rc::ptr_eq(gpu, &self.gpu)));
             if !current {
@@ -247,6 +249,8 @@ mod wasm_host {
             let mut old = std::mem::replace(&mut self.viewer, new);
             old.renderer.destroy();
             self.viewer.graph.px_per_unit = self.pixels_per_point;
+            self.viewer.graph.editor_visible = old.graph.editor_visible;
+            self.viewer.editor = old.editor.for_next_figure();
             true
         }
 
