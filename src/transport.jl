@@ -38,9 +38,33 @@ function viewer_library()
     end
 end
 
+# The windows that the viewer library has open, and the time at which the last one closed. On macOS,
+# the task that hands the window events to the viewer runs only while a window is open, and for a
+# second after the last one closed, so that the viewer can close it; otherwise it waits on
+# `PUMP_WAKE`, and Julia's main thread stays idle.
+const OPEN_WINDOWS = Threads.Atomic{Int}(0)
+const LAST_WINDOW_CLOSED = Threads.Atomic{Float64}(0.0)
+const PUMP_WAKE = Threads.Condition()
+
+function _window_opens()
+    Threads.atomic_add!(OPEN_WINDOWS, 1)
+    @lock PUMP_WAKE notify(PUMP_WAKE)
+    return nothing
+end
+
+function _window_closed()
+    LAST_WINDOW_CLOSED[] = time()
+    Threads.atomic_sub!(OPEN_WINDOWS, 1)
+    return nothing
+end
+
+# Whether the viewer has no window to handle events for: none is open, and the last one closed more
+# than a second ago.
+_pump_idle() = OPEN_WINDOWS[] == 0 && time() - LAST_WINDOW_CLOSED[] > 1.0
+
 # macOS allows windows only on the main thread: there the event loop starts on it, and a task on it
-# hands the waiting events to the viewer every few milliseconds, as GLMakie does for GLFW. Elsewhere
-# the event loop runs on a thread of the viewer.
+# hands the waiting events to the viewer every few milliseconds while a window is open, as GLMakie
+# does for GLFW. Elsewhere the event loop runs on a thread of the viewer.
 function _start_viewer_library(lib::ViewerLibrary)
     Sys.isapple() || return @ccall $(lib.start)()::Cint
     started = Channel{Cint}(1)
@@ -48,7 +72,11 @@ function _start_viewer_library(lib::ViewerLibrary)
         put!(started, @ccall $(lib.start)()::Cint)
         while true
             @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
-            sleep(0.002)
+            if _pump_idle()
+                @lock PUMP_WAKE (_pump_idle() && wait(PUMP_WAKE))
+            else
+                sleep(0.002)
+            end
         end
     end
     task.sticky = true
@@ -84,20 +112,25 @@ mutable struct NativeViewer <: Viewer
     # The channel that waits for the reply to each request, by its id.
     pending_replies::Dict{UInt64, Channel{Any}}
     next_req_id::Threads.Atomic{UInt64}
+    # The `ready` message of the viewer, or closed with an error when the viewer closes first.
     ready::Channel{Any}
     reader_task::Union{Nothing, Task}
     open::Threads.Atomic{Bool}
     on_event::Function
     # The pixels per point of the screen of the viewer: of its window, or of the main monitor.
     px_per_unit::Float32
+    # Whether the figure has a window, which `OPEN_WINDOWS` counts, or draws offscreen.
+    window::Bool
 end
 
 function start_viewer!(on_event::Function; headless::Bool = false)
     lib = viewer_library()
     wake = Base.AsyncCondition()
+    headless || _window_opens()
     id = @ccall $(lib.open)(UInt8(headless)::UInt8, cglobal(:uv_async_send)::Ptr{Cvoid}, wake.handle::Ptr{Cvoid})::UInt64
     if id == 0
         close(wake)
+        headless || _window_closed()
         error("The viewer library failed to open a figure")
     end
     vp = NativeViewer(
@@ -113,18 +146,19 @@ function start_viewer!(on_event::Function; headless::Bool = false)
         Threads.Atomic{Bool}(true),
         on_event,
         1.0f0,
+        !headless,
     )
     vp.reader_task = @async _viewer_reader_loop!(vp)
-    t0 = time()
-    while !isready(vp.ready) && (time() - t0) < 15.0
-        vp.open[] || error("The viewer closed before it was ready")
-        sleep(0.001)
-    end
-    if !isready(vp.ready)
+    timer = Timer(_ -> close(vp.ready, ErrorException("Timed out waiting for the viewer to be ready")), 15.0)
+    ready = try
+        take!(vp.ready)
+    catch
         close_viewer!(vp)
-        error("Timed out waiting for the viewer to be ready")
+        rethrow()
+    finally
+        close(timer)
     end
-    vp.px_per_unit = Float32(take!(vp.ready)["px_per_unit"])
+    vp.px_per_unit = Float32(ready["px_per_unit"])
     return vp
 end
 
@@ -148,7 +182,7 @@ function _viewer_reader_loop!(vp::NativeViewer)
             end
             op = get(msg, "op", "")
             if op == "ready"
-                isready(vp.ready) || put!(vp.ready, msg)
+                isopen(vp.ready) && !isready(vp.ready) && put!(vp.ready, msg)
             elseif haskey(msg, "request_id")
                 rid = UInt64(msg["request_id"])
                 ch = @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
@@ -173,7 +207,9 @@ function _viewer_reader_loop!(vp::NativeViewer)
             end
             empty!(vp.pending_replies)
         end
+        close(vp.ready, ErrorException("The viewer closed before it was ready"))
         @ccall $(vp.lib.close)(vp.id::UInt64)::Cint
+        vp.window && _window_closed()
         close(vp.wake)
     end
     return nothing
@@ -246,18 +282,24 @@ function request(vp::NativeViewer, msg::Dict{String, Any}; timeout::Real = 30.0)
     rid = Threads.atomic_add!(vp.next_req_id, UInt64(1))
     ch = Channel{Any}(1)
     @lock vp.req_lock vp.pending_replies[rid] = ch
+    ## The reader puts the reply, or an error once the viewer closes; it closed before this request
+    ## was registered when `open` is already false.
+    if !vp.open[]
+        @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
+        error("Viewer closed while waiting for $(msg["op"])")
+    end
     msg["request_id"] = rid
     send_msg!(vp, msg)
-    t0 = time()
-    while !isready(ch) && (time() - t0) < timeout
-        vp.open[] || error("Viewer closed while waiting for $(msg["op"])")
-        sleep(0.002)
+    ## A request that the reader has not taken out of `pending_replies` times out.
+    timer = Timer(timeout) do _
+        @lock vp.req_lock pop!(vp.pending_replies, rid, nothing) === nothing ||
+            close(ch, ErrorException("Timed out waiting for the viewer to reply to $(msg["op"])"))
     end
-    if !isready(ch)
-        @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
-        error("Timed out waiting for the viewer to reply to $(msg["op"])")
+    res = try
+        take!(ch)
+    finally
+        close(timer)
     end
-    res = take!(ch)
     res isa Exception && throw(res)
     return res
 end
