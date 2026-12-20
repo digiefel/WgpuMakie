@@ -93,7 +93,7 @@ The viewer is a set of crates in [`crates/`](crates/):
 
 Pkg installs the web viewer too. `WgpuMakie.web_viewer_folder()` gives its folder, which holds
 `viewer.js`, `pixels.js` and the WebAssembly module; a web page imports `openViewer` from
-`viewer.js`. To build it yourself, for the override above, run [`web/build.sh`](web/build.sh). It
+`viewer.js`. To build it in a clone, run [`web/build.sh`](web/build.sh), as shown above. It
 needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the version in
 `crates/Cargo.lock`.
 
