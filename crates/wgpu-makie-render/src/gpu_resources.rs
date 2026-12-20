@@ -334,6 +334,52 @@ pub enum CachedPlotGpu {
     Unsupported,
 }
 
+impl CachedPlotGpu {
+    /// Free the graphics memory of the buffers and textures of the plot at once. A browser frees
+    /// them only when its garbage collector collects them, which can take many figures. Call it only
+    /// when nothing draws with them anymore: some may be buffers of the renderer, such as its dummy.
+    pub fn destroy(&self) {
+        let destroy_texture = |t: &Option<(wgpu::Texture, wgpu::TextureView)>| {
+            if let Some((t, _)) = t {
+                t.destroy();
+            }
+        };
+        match self {
+            CachedPlotGpu::Lines { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, width_buf, orig_idx_buf, cmap_tex, pattern_buf, lengths_buf, .. } => {
+                for b in [uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, width_buf, orig_idx_buf, pattern_buf, lengths_buf] {
+                    b.destroy();
+                }
+                destroy_texture(cmap_tex);
+            }
+            CachedPlotGpu::Sprites { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, orig_idx_buf, cmap_tex, .. } => {
+                for b in [uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, orig_idx_buf] {
+                    b.destroy();
+                }
+                destroy_texture(cmap_tex);
+            }
+            CachedPlotGpu::Mesh { uniform_buf, vertex_buf, index_buf, color_tex, cmap_tex, .. } => {
+                for b in [uniform_buf, vertex_buf, index_buf] {
+                    b.destroy();
+                }
+                destroy_texture(color_tex);
+                destroy_texture(cmap_tex);
+            }
+            CachedPlotGpu::MeshScatter { uniform_buf, vertex_buf, index_buf, inst_pos_buf, inst_scale_buf, inst_rot_buf, col_rgba_buf, col_scalar_buf, cmap_tex, .. } => {
+                for b in [uniform_buf, vertex_buf, index_buf, inst_pos_buf, inst_scale_buf, inst_rot_buf, col_rgba_buf, col_scalar_buf] {
+                    b.destroy();
+                }
+                destroy_texture(cmap_tex);
+            }
+            CachedPlotGpu::Volume { uniform_buf, vol_tex, cmap_tex, .. } => {
+                uniform_buf.destroy();
+                vol_tex.0.destroy();
+                destroy_texture(cmap_tex);
+            }
+            CachedPlotGpu::Unsupported => {}
+        }
+    }
+}
+
 pub struct GpuPlotRecord {
     pub revision: u64,
     pub gpu: CachedPlotGpu,

@@ -147,6 +147,14 @@ mod wasm_host {
         cursor: egui::CursorIcon,
     }
 
+    // A closed viewer frees the graphics memory of its figure at once; the device and the pipelines
+    // stay for the other viewers of the page.
+    impl Drop for WebViewer {
+        fn drop(&mut self) {
+            self.viewer.renderer.destroy();
+        }
+    }
+
     #[wasm_bindgen]
     impl WebViewer {
         /// Create a `WebViewer` that draws into an HTML `<canvas>` with WebGPU. The viewers of a page
@@ -226,11 +234,20 @@ mod wasm_host {
         }
 
         /// Start a new figure on the same canvas, with the same device, pipelines and panels:
-        /// later messages draw it from the beginning.
-        pub fn restart(&mut self) {
+        /// later messages draw it from the beginning. The textures and buffers of the old figure
+        /// are freed at once. Returns `false`, and changes nothing, when the device of the page was
+        /// lost, such as after a reset of the graphics card: the page then makes a new viewer.
+        pub fn restart(&mut self) -> bool {
+            let current = PAGE_GPU.with(|page| page.borrow().as_ref().is_some_and(|gpu| Rc::ptr_eq(gpu, &self.gpu)));
+            if !current {
+                return false;
+            }
             let format = self.config.format;
-            self.viewer = EmbeddedViewer::with_pipelines(&self.device, &self.queue, self.gpu.pipelines(format));
+            let new = EmbeddedViewer::with_pipelines(&self.device, &self.queue, self.gpu.pipelines(format));
+            let mut old = std::mem::replace(&mut self.viewer, new);
+            old.renderer.destroy();
             self.viewer.graph.px_per_unit = self.pixels_per_point;
+            true
         }
 
         /// Drain queued client interaction and editor messages as JS `Uint8Array` payloads.
