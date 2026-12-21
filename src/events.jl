@@ -344,7 +344,11 @@ function _apply_key_event!(evs::Makie.Events, msg::AbstractDict)
         evs.keyboardbutton[] = Makie.KeyEvent(key, action)
     end
     text = get(msg, "text", nothing)
-    if pressed && text isa AbstractString
+    ## Ctrl + A and Cmd + A are commands, and Ctrl + Alt is the AltGr of Windows, which types letters.
+    held(a, b) = a in evs.keyboardstate || b in evs.keyboardstate
+    command = held(Keyboard.left_super, Keyboard.right_super) ||
+        held(Keyboard.left_control, Keyboard.right_control) && !held(Keyboard.left_alt, Keyboard.right_alt)
+    if pressed && !command && text isa AbstractString
         foreach(c -> isprint(c) && (evs.unicode_input[] = c), text)
     end
     return nothing

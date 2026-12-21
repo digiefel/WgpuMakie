@@ -34,6 +34,7 @@ pub struct SceneGraph {
     pub size: [u32; 2],
     pub px_per_unit: f32,
     pub editor_visible: bool,
+    pub toolbar_hidden: bool,
     pub acked_interaction_seq: u64,
     pub local_cam3d_seq: HashMap<u64, u64>,
     pub scenes: HashMap<u64, SceneNode>,
@@ -80,6 +81,7 @@ impl SceneGraph {
                     size,
                     px_per_unit: px_per_unit.max(0.5),
                     editor_visible: self.editor_visible,
+                    toolbar_hidden: self.toolbar_hidden,
                     atlas_size: self.atlas_size,
                     pending_atlas_patches: std::mem::take(&mut self.pending_atlas_patches),
                     glyph_metrics: std::mem::take(&mut self.glyph_metrics),
@@ -211,6 +213,9 @@ impl SceneGraph {
             }
             ServerMessage::SetEditorVisible { visible } => {
                 self.editor_visible = visible;
+            }
+            ServerMessage::SetToolbarVisible { visible } => {
+                self.toolbar_hidden = !visible;
             }
             ServerMessage::AckInteraction { seq } => {
                 self.acked_interaction_seq = self.acked_interaction_seq.max(seq);

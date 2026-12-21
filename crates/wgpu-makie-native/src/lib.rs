@@ -536,9 +536,11 @@ impl ViewerApp {
         let pixels_per_point = ws.egui_ctx.pixels_per_point().max(0.5);
 
         let full_output = ws.egui_ctx.run_ui(raw_input, |ui| {
-            egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
-                editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms));
-            });
+            if !self.graph.toolbar_hidden {
+                egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
+                    editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms));
+                });
+            }
             if !self.editor.show_inspector_dock {
                 self.hover_tooltip = None;
                 self.hover_anchor_px = None;

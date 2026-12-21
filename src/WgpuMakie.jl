@@ -25,6 +25,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     duration = 0.0,
     framerate = 30.0,
     interpolate = true,
+    toolbar = true,
 )
 
 """
@@ -55,6 +56,8 @@ include("scroll.jl")
 include("screen.jl")
 include("offline.jl")
 include("editor_sync.jl")
+include("editor_panel/EditorPanel.jl")
+using .EditorPanel: layers_panel
 
 const LAST_INLINE = Ref{Union{Makie.Automatic, Bool}}(false)
 
@@ -179,6 +182,20 @@ export Screen, ScreenConfig
             ))
         end
         _collect_flush_msgs!(scr; include_axes = true, include_layout = false)
+
+        ## The Layers panel, for a plot with a setting for each kind of control, and a click that changes one.
+        entry(expr) = Dict{String, Any}("expr" => expr, "is_literal" => true)
+        settings = ["markersize" => "9", "marker" => ":circle", "color" => ":red", "colormap" => ":viridis", "cycle" => "1"]
+        layer(id) = Dict{String, Any}("id" => UInt32(id), "name" => nothing, "visible" => true, "data_expr" => nothing,
+            "mapping" => Any[], "analysis_expr" => nothing, "plottype_expr" => "Scatter", "is_statement_only" => false,
+            "visual_kwargs" => Any[Any[key, entry(code)] for (key, code) in settings])
+        state = _build_editor_snapshot(scr)
+        merge!(state, Dict{String, Any}("layers" => Any[layer(1), layer(2)], "error" => "No such name",
+            "columns" => Any[Dict{String, Any}("name" => "V", "kind" => "number", "samples" => ["1", "2"])],
+            "header_mapping" => Any[Dict{String, Any}("role" => "x", "value_expr" => ":V", "label" => nothing, "transform_expr" => nothing)]))
+        panel = EditorPanel.LayersPanel(scr, state)
+        _collect_subtree_msgs!(scr, panel.figure.scene, nothing, msgs)
+        EditorPanel.click_through!(panel)
         _clear_observers!(scr)
         scr.open = false
     end

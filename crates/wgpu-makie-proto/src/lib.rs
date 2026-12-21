@@ -1135,6 +1135,10 @@ pub enum ServerMessage {
     SetEditorVisible {
         visible: bool,
     },
+    /// Show the bar with the tools above the figure, or hide it.
+    SetToolbarVisible {
+        visible: bool,
+    },
     /// The answer to `PreviewLayout`: for each change, the box of each block after it.
     LayoutPreview {
         seq: u64,

@@ -185,9 +185,11 @@ impl EmbeddedViewer {
     /// gets its size.
     pub fn show_ui(&mut self, ui: &mut egui::Ui) -> (egui::Rect, Option<String>) {
         let mut actions = Vec::new();
-        egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
-            actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, 0.0, 0.0));
-        });
+        if !self.graph.toolbar_hidden {
+            egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
+                actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, 0.0, 0.0));
+            });
+        }
         if self.graph.editor_visible {
             egui::Panel::right("wgpu_makie_editor")
                 .resizable(true)

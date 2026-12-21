@@ -301,6 +301,64 @@ end
         close(pscr)
     end
 
+    @testset "The Layers panel edits the plot and shows its changes" begin
+        rows = [(x = Float64(i), y = Float64(i)^2) for i in 1:5]
+        fig = Grafico.figure(@plot data(rows) * mapping(:x, :y) begin
+            visual(Scatter; marker = :circle, markersize = 9, rotation = 0.1)
+            visual(Lines)
+        end)
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        panel = WgpuMakie.layers_panel(fig)
+        code() = repr(Grafico.graphic(fig)[])
+        blocks() = WgpuMakie.EditorPanel.blocks(panel)
+        control(label) = first(b for b in blocks() if !(b isa Makie.Textbox) && hasproperty(b, :label) && b.label[] == label)
+        ev = Makie.events(panel.figure)
+        function click(block; below = nothing)
+            box = block.layoutobservables.computedbbox[]
+            y = below === nothing ? sum(extrema(box)[i][2] for i in 1:2) / 2 : minimum(box)[2] - below
+            ev.mouseposition[] = (minimum(box)[1] + 20, y)
+            for action in (Mouse.press, Mouse.release)
+                ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, action)
+            end
+        end
+        ## The panel sends each edit to the task of the figure's screen, which then sends the new state.
+        states = Channel{Any}(Inf)
+        on(state -> put!(states, state), screen.editor_state)
+
+        ## The second option of the open list is `:rect`.
+        click(control(":circle"))
+        click(control(":circle"); below = 40)
+        take!(states)
+        @test occursin("marker = :rect", code())
+
+        function type_rotation(shown, text)
+            field = only(b for b in blocks() if b isa Makie.Textbox && b.displayed_string[] == shown)
+            click(field)
+            field.displayed_string[] = text
+            ev.keyboardbutton[] = Makie.KeyEvent(Keyboard.enter, Keyboard.press)
+            return take!(states)
+        end
+        type_rotation("0.1", "1 / 4")
+        @test occursin("rotation = 0.25", code())
+
+        ## Code that fails leaves the plot as it is.
+        @test type_rotation("0.25", "no_such_name")["error"] !== nothing
+        @test occursin("rotation = 0.25", code())
+
+        ## A change from the code shows in the panel.
+        source = Grafico.graphic(fig)
+        source[] = Grafico.set_visual(source[], 1, :markersize, 21)
+        take!(states)
+        @test control("21") isa WgpuMakie.EditorPanel.Plate
+
+        click(control("+ Add Layer"))
+        take!(states)
+        @test length(source[].lines) == 3
+        @test count(card -> card.key isa Integer, panel.cards) == 3
+        close(screen)
+    end
+
     @testset "High-throughput streaming & large-N LOD rendering" begin
         WgpuMakie.activate!(; visible = false)
 
@@ -740,8 +798,8 @@ end
         scr = display(fig)
         typed = Char[]
         on(c -> push!(typed, c), events(fig).unicode_input)
-        key(name, pressed; text = nothing) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
-            "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => 0x00, "text" => text))
+        key(name, pressed; text = nothing, modifiers = 0x00) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+            "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => modifiers, "text" => text))
         key("x", true; text = "x")
         @test ispressed(fig.scene, Keyboard.x)
         @test events(fig).keyboardbutton[] == Makie.KeyEvent(Keyboard.x, Keyboard.press)
@@ -751,6 +809,9 @@ end
         @test !ispressed(fig.scene, Keyboard.x)
         key("Named(ArrowLeft)", true)
         @test ispressed(fig.scene, Keyboard.left)
+        ## Ctrl + A is a command and types no letter.
+        key("a", true; text = "a", modifiers = 0x02)
+        @test ispressed(fig.scene, Keyboard.a)
         @test typed == ['x', 'x']
         close(scr)
     end

@@ -290,7 +290,8 @@ end
 """
     sync_editor_state!(screen; error = screen.last_editor_error)
 
-Send the parts of the Grafico plot drawn by the screen, and its code, to the editor panel of the Rust viewer.
+Send the parts of the Grafico plot drawn by the screen, and its code, to the editor panel of the Rust
+viewer and to the panels that [`layers_panel`](@ref) made.
 """
 function sync_editor_state!(screen::Screen; error::Union{Nothing, String} = screen.last_editor_error)
     (isnothing(screen.viewer) || !screen.open) && return nothing
@@ -299,6 +300,7 @@ function sync_editor_state!(screen::Screen; error::Union{Nothing, String} = scre
         "op" => "sync_editor_state",
         "state" => state,
     ))
+    screen.editor_state[] = state
     return nothing
 end
 
