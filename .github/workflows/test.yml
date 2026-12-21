@@ -35,12 +35,6 @@ jobs:
       - name: Install a display server and lavapipe
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
-      - name: Use the viewer just built
-        run: |
-          folder="$(pwd)/crates/target/release"
-          if [ "$RUNNER_OS" = Windows ]; then folder="$(cygpath -m "$folder")"; fi
-          mkdir -p ~/.julia/artifacts
-          printf '[7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d]\nwgpu_makie_viewer = "%s"\n' "$folder" > ~/.julia/artifacts/Overrides.toml
       - name: Julia tests
         run: |
           run=""
