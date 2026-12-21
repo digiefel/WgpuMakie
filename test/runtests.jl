@@ -6,7 +6,7 @@ using GeometryBasics
 using Grafico
 
 # A plot evaluates its code again in `Main` when the editor changes it, so its functions live here.
-fit_fn(x; a = 1.0, b = 0.0) = a * x + b
+line_fit(x, y) = (a = hcat(x, one.(x)) \ y; (; x, y = a[1] .* x .+ a[2]))
 
 function count_non_white(img)
     return count(c -> (red(c) < 0.96 || green(c) < 0.96 || blue(c) < 0.96), img)
@@ -114,7 +114,7 @@ end
 
     @testset "Grafico quickstart integration" begin
         rows = [(x = Float64(i), y = Float64(i)^1.5, grp = iseven(i) ? "even" : "odd") for i in 1:10]
-        spec = @plot data(rows) * mapping(:x, :y; color = :grp) begin
+        spec = @plot data(rows) * mapping(:x, :y; color = binned(:grp)) begin
             visual(Scatter; markersize = 12)
             visual(Lines; linewidth = 2)
         end
@@ -129,9 +129,9 @@ end
     @testset "Grafico inspector metadata + plot and input updates" begin
         rows1 = (x = Float64.(1:6), y = Float64.(1:6) .^ 2, grp = [iseven(i) ? "even" : "odd" for i in 1:6])
         rows2 = (x = Float64.(1:6), y = 10.0 .- Float64.(1:6), grp = rows1.grp)
-        spec = @plot mapping(:x => "X val", :y => "Y val"; color = :grp) begin
+        spec = @plot mapping(:x => "X val", :y => "Y val"; color = binned(:grp)) begin
             visual(Scatter; markersize = 10)
-            inspector(:color; title = "Run 1")
+            Inspector(:color; title = "Run 1")
         end
         input = Observable{Any}(rows1)
         fig = Grafico.figure(spec, input)
@@ -177,10 +177,10 @@ end
 
     @testset "Editor protocol & live bi-directional editing" begin
         rows = [(x = Float64(i), y = Float64(i)^1.5, grp = iseven(i) ? "even" : "odd") for i in 1:8]
-        spec = @plot data(rows) * mapping(:x, :y; color = :grp) begin
+        spec = @plot data(rows) * mapping(:x, :y; color = binned(:grp)) begin
             visual(Scatter; markersize = 8, color = :steelblue)
-            coord(x = (; scale = identity))
-            inspector(:color; title = "Editable")
+            Axes(x = (; scale = identity))
+            Inspector(:color; title = "Editable")
         end
         fig = Grafico.figure(spec)
         img1 = Makie.colorbuffer(fig)
@@ -348,16 +348,15 @@ end
     @testset "Milestone 2: Annotations, Layout Manipulation & Brushing" begin
         WgpuMakie.activate!(; visible = false)
 
-        # 1. Mark lines of a Grafico plot and a fit label that follows the input
+        # 1. Mark lines of a Grafico plot, and a fit that follows the input
         xs = collect(range(0.0, 5.0; length = 20))
         d1 = (x = xs, y = 2.0 .* xs .+ 1.0)
         d2 = (x = xs, y = 4.0 .* xs .+ 2.0)
 
         decl = Grafico.@plot mapping(:x, :y) begin
-            f = fit(fit_fn, (a = 1.0, b = 0.0))
+            f = apply([:x, :y] => line_fit)
             visual(Scatter; color = :steelblue, markersize = 10)
             f * visual(Lines; color = :crimson)
-            annotate(:fit_label, f; x = 0.06, y = 0.92, space = :relative, digits = 3)
         end
         input = Observable{Any}(d1)
         fig = Grafico.figure(decl, input)
@@ -367,12 +366,11 @@ end
         WgpuMakie.flush_updates!(scr)
 
         img0 = copy(Makie.colorbuffer(scr; update = true))
-        @test length(source[].annotations) == 1
 
         # Add a rectangle mark, move it, hide it and remove it
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
-            "command" => Dict("cmd" => "add_mark", "code" => "T(2, 5) * RectMark(w = 2, h = 6, color = (:gray50, 0.2))"),
+            "command" => Dict("cmd" => "add_mark", "code" => "T(2, 5) * visual(RectMark; w = 2, h = 6, color = (:gray50, 0.2))"),
         ))
         rect_id = only(i for (i, l) in enumerate(source[].lines) if l.layers.layer isa Grafico.AbstractMark)
         img1 = copy(Makie.colorbuffer(scr; update = true))
@@ -382,11 +380,11 @@ end
             "op" => "editor_command",
             "command" => Dict("cmd" => "move_mark", "id" => rect_id, "handle" => "place", "x" => 2.5, "y" => nothing),
         ))
-        @test occursin("T(2.5, 5) * RectMark", repr(source[]))
+        @test occursin("T(2.5, 5) * visual(", repr(source[]))
         img2 = copy(Makie.colorbuffer(scr; update = true))
         @test img2 != img1
 
-        # Updating underlying data updates fit_label
+        # New data updates the points and the fit
         input[] = d2
         WgpuMakie.flush_updates!(scr)
         img_d2 = copy(Makie.colorbuffer(scr; update = true))
@@ -782,10 +780,10 @@ end
             for (label, offset) in (("alpha", 0.0), ("beta", 1.2))
             for x in range(0.0, 2pi; length = 30)
         ]
-        spec_g = @plot data(rows_g) * mapping(:x, :y; color = :series) begin
+        spec_g = @plot data(rows_g) * mapping(:x, :y; color = binned(:series)) begin
             visual(Lines; linewidth = 2.5)
             visual(Scatter; markersize = 8)
-            legend(position = :inside)
+            Theme(Legend = (; position = :inside))
         end
         fig_g = Grafico.figure(spec_g)
         scr_g = WgpuMakie.Screen(; visible = false)
@@ -972,27 +970,27 @@ end
             [(x = x, signal = sin(x) + 1.4, series = "alpha", phase = round(mod(x, 2pi); digits = 3)) for x in xs_m],
             [(x = x, signal = 0.7 * cos(1.5 * x) + 1.8, series = "beta", phase = round(mod(1.5 * x, 2pi); digits = 3)) for x in xs_m],
         )
-        spec_m = @plot data(rows_m) * mapping(:x => "Time (s)", :signal => "Signal (V)"; color = :series) begin
+        spec_m = @plot data(rows_m) * mapping(:x => "Time (s)", :signal => "Signal (V)"; color = binned(:series)) begin
             visual(Scatter; markersize = 9)
             visual(Lines; linewidth = 2)
-            scales(color = (; categories = ["alpha", "beta"]))
-            coord(x = (; scale = identity))
-            legend(position = :right)
-            inspector(:series; title = "Signal Trace", digits = 4)
+            Scales(color = (; categories = ["alpha", "beta"]))
+            Axes(x = (; scale = identity))
+            Theme(Legend = (; position = :right))
+            Inspector(:series; title = "Signal Trace", digits = 4)
         end
         fig_m = Grafico.figure(spec_m)
         scr_m = WgpuMakie.Screen(; visible = false)
         display(scr_m, fig_m.scene; figure = fig_m)
 
 
-        for col in ("phase", "signal", "series", "x")
+        for (value, col) in (":phase" => "phase", ":signal" => "signal", "binned(:series)" => "series", ":x" => "x")
             WgpuMakie._handle_viewer_event!(scr_m, Dict(
                 "op" => "editor_command",
                 "command" => Dict(
                     "cmd" => "set_mapping",
                     "layer_id" => nothing,
                     "role" => "x",
-                    "value_expr" => ":$col",
+                    "value_expr" => value,
                     "label" => nothing,
                     "transform_expr" => nothing,
                 ),
@@ -1045,15 +1043,15 @@ end
         @test length(scr_m.id_to_scene) <= n_scenes_1
         @test length(scr_m.id_to_plot) <= n_plots_1
 
-        # Cross-kind color mapping switch preserves scales(color=(; categories=...)) without error
-        for col in ("signal", "series")
+        # Cross-kind color mapping switch preserves Scales(color=(; categories=...)) without error
+        for value in (":signal", "binned(:series)")
             WgpuMakie._handle_viewer_event!(scr_m, Dict(
                 "op" => "editor_command",
                 "command" => Dict(
                     "cmd" => "set_mapping",
                     "layer_id" => nothing,
                     "role" => "color",
-                    "value_expr" => ":$col",
+                    "value_expr" => value,
                     "label" => nothing,
                     "transform_expr" => nothing,
                 ),
@@ -1106,10 +1104,10 @@ end
         end
         ax_id = UInt64(objectid(first(filter(b -> b isa Makie.Axis, fig_m.content))))
         move_legend(1, Dict("at" => "inside", "target_id" => ax_id, "bbox_px" => Float32[300, 300, 60, 40]))
-        @test haskey(Grafico.graphic(fig_m)[].legend, :halign)
+        @test haskey(Grafico.graphic(fig_m)[].theme.settings.Legend, :halign)
         preview_right = move_legend(2, Dict("at" => "beside_all", "side" => "right"))
-        @test !haskey(Grafico.graphic(fig_m)[].legend, :halign)
-        @test !haskey(Grafico.graphic(fig_m)[].legend, :valign)
+        @test !haskey(Grafico.graphic(fig_m)[].theme.settings.Legend, :halign)
+        @test !haskey(Grafico.graphic(fig_m)[].theme.settings.Legend, :valign)
         @test all(abs.(preview_right .- WgpuMakie._block_bbox_px(legend_m())) .< 6.0f0)
 
         WgpuMakie._apply_resize!(scr_m, 760, 520, 1.0)

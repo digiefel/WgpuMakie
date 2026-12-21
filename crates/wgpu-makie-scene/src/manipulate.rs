@@ -103,7 +103,7 @@ pub enum DragTarget {
         axis_id: u64,
         x: Option<(f64, bool)>,
         y: Option<(f64, bool)>,
-        /// The code of a label, `T(x, y) * TextMark(...)`: dropped near a corner of the panel it
+        /// The code of a label, `T(x, y) * visual(Makie.Text, ...)`: dropped near a corner of the panel it
         /// snaps there in `rel` units, and elsewhere it takes values on the axes.
         label_code: Option<String>,
         start_px: [f64; 2],
@@ -400,8 +400,8 @@ impl DirectManipController {
                             m.handles.len() == 1
                                 && h.handle == "place"
                                 && m.code.starts_with("T(")
-                                && m.code.contains("TextMark(")
-                                && !m.code.contains("ArrowMark(")
+                                && m.code.contains("visual(Makie.Text,")
+                                && !m.code.contains("Arrows2D")
                         })
                         .map(|m| m.code.clone());
                     self.active_drag = Some(DragTarget::MarkHandle {
@@ -971,11 +971,10 @@ fn resolve_mark_axis<'a>(graph: &'a SceneGraph, mark: &EditorMarkSpec) -> Option
     ids.first().and_then(|id| graph.axes.get(id))
 }
 
-/// Find the text in the mark code `code`: the string of `TextMark("…")` or of `text = "…"`.
+/// Find the text in the mark code `code`: the string of `text = "…"`.
 /// Return its byte range, quotes included, and its text with `\"`, `\\` and `\$` unescaped.
 pub fn text_mark_literal(code: &str) -> Option<(std::ops::Range<usize>, String)> {
-    let start = |prefix: &str| code.find(&format!("{prefix}\"")).map(|i| i + prefix.len());
-    let open = start("TextMark(").or_else(|| start("text = "))?;
+    let open = code.find("text = \"")? + "text = ".len();
     let mut text = String::new();
     let mut chars = code[open + 1..].char_indices();
     while let Some((i, c)) = chars.next() {
@@ -994,7 +993,7 @@ pub fn text_mark_literal(code: &str) -> Option<(std::ops::Range<usize>, String)>
     None
 }
 
-/// Replace the text in the mark code `code`, such as `TextMark("…")` or `text = "…"`, with `text`.
+/// Replace the text in the mark code `code`, such as that of `text = "…"`, with `text`.
 pub fn replace_text_mark_literal(code: &str, text: &str) -> Option<String> {
     let (range, _) = text_mark_literal(code)?;
     Some(format!("{}{}{}", &code[..range.start], quoted(text), &code[range.end..]))
@@ -1176,19 +1175,20 @@ impl NewMark<'_> {
         let arrow = "labelspace = :data, style = Ann.Styles.LineArrow()";
         match *self {
             Self::Text([x, y], text) if in_plot => {
-                format!("T({}, {}) * TextMark({})", f(x), f(y), quoted(text))
+                format!("T({}, {}) * visual(Makie.Text, 0, 0; text = {})", f(x), f(y), quoted(text))
             }
             Self::Text([x, y], text) => {
                 format!("text!(ax, {}, {}; text = {})", f(x), f(y), quoted(text))
             }
             Self::Arrow([x0, y0], [x1, y1]) if in_plot => {
-                format!("ArrowMark(({}, {}), ({}, {}))", f(x0), f(y0), f(x1), f(y1))
+                // `R(0) *` makes the arrow a mark, whose two ends the editor shows and drags.
+                format!("R(0) * visual(Arrows2D, {}, {}, {}, {})", f(x0), f(y0), f(x1 - x0), f(y1 - y0))
             }
             Self::Arrow([x0, y0], [x1, y1]) => {
                 format!("annotation!(ax, {}, {}, {}, {}; {arrow})", f(x0), f(y0), f(x1), f(y1))
             }
             Self::Callout([x0, y0], [x1, y1], text) if in_plot => format!(
-                "T({}, {}) * (TextMark({}) + ArrowMark((0, 0), ({}, {})))",
+                "T({}, {}) * (visual(Makie.Text, 0, 0; text = {}) + visual(Arrows2D, 0, 0, {}, {}))",
                 f(x0),
                 f(y0),
                 quoted(text),
@@ -1204,10 +1204,10 @@ impl NewMark<'_> {
                 quoted(text)
             ),
             Self::VSpan(a, b) | Self::HSpan(a, b) => {
-                let name = if matches!(self, Self::VSpan(..)) { ("VSpanMark", "vspan!") } else { ("HSpanMark", "hspan!") };
+                let name = if matches!(self, Self::VSpan(..)) { ("VSpan", "vspan!") } else { ("HSpan", "hspan!") };
                 let (lo, hi) = (f(a.min(b)), f(a.max(b)));
                 if in_plot {
-                    format!("{}({lo}, {hi})", name.0)
+                    format!("visual({}, {lo}, {hi}; color = (:gray50, 0.2))", name.0)
                 } else {
                     format!("{}(ax, {lo}, {hi}; color = (:gray50, 0.2))", name.1)
                 }
@@ -1217,15 +1217,15 @@ impl NewMark<'_> {
                 let (w, h) = (f((x1 - x0).abs()), f((y1 - y0).abs()));
                 if in_plot {
                     let (x, y) = (f(0.5 * (x0 + x1)), f(0.5 * (y0 + y1)));
-                    format!("T({x}, {y}) * RectMark(w = {w}, h = {h}, color = (:gray50, 0.2))")
+                    format!("T({x}, {y}) * visual(RectMark; w = {w}, h = {h}, color = (:gray50, 0.2))")
                 } else {
                     let (x, y) = (f(x0.min(x1)), f(y0.min(y1)));
                     format!("poly!(ax, Rect2d({x}, {y}, {w}, {h}); color = (:gray50, 0.2))")
                 }
             }
-            Self::HLine(y) if in_plot => format!("HLineMark({})", f(y)),
+            Self::HLine(y) if in_plot => format!("visual(HLines, {})", f(y)),
             Self::HLine(y) => format!("hlines!(ax, {})", f(y)),
-            Self::VLine(x) if in_plot => format!("VLineMark({})", f(x)),
+            Self::VLine(x) if in_plot => format!("visual(VLines, {})", f(x)),
             Self::VLine(x) => format!("vlines!(ax, {})", f(x)),
         }
     }
@@ -1448,7 +1448,7 @@ mod tests {
             inspector: None,
             marks: vec![EditorMarkSpec {
                 id: 1,
-                code: "T(5, 5) * TextMark(\"Hello\")".into(),
+                code: "T(5, 5) * visual(Makie.Text, 0, 0; text = \"Hello\")".into(),
                 visible: true,
                 axis_id: Some(10),
                 handles: vec![wgpu_makie_proto::EditorMarkHandle {
@@ -1591,7 +1591,7 @@ mod tests {
             ar_up.messages.first(),
             Some(ClientMessage::EditorCommand {
                 command: EditorCommand::AddMark { code, .. }
-            }) if code.starts_with("ArrowMark(")
+            }) if code.starts_with("R(0) * visual(Arrows2D, ")
         ));
 
         // 4b. Callout requires a drag and places text at drag start and arrowhead at drag release
@@ -1613,12 +1613,13 @@ mod tests {
                     .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
                     .filter_map(|t| t.parse().ok())
                     .collect();
-                // T(x0, y0) * (TextMark("Callout") + ArrowMark((0, 0), (x1 - x0, y1 - y0)))
-                assert!(code.contains("TextMark(\"Callout\")"));
+                // T(x0, y0) * (visual(Makie.Text, 0, 0; text = "Callout") + visual(Arrows2D, 0, 0, x1 - x0, y1 - y0)),
+                // where `Arrows2D` holds a number too
+                assert!(code.contains("text = \"Callout\""));
                 assert!((nums[0] - start_data[0]).abs() < 1e-3);
                 assert!((nums[1] - start_data[1]).abs() < 1e-3);
-                assert!((nums[4] - (end_data[0] - start_data[0])).abs() < 1e-3);
-                assert!((nums[5] - (end_data[1] - start_data[1])).abs() < 1e-3);
+                assert!((nums[7] - (end_data[0] - start_data[0])).abs() < 1e-3);
+                assert!((nums[8] - (end_data[1] - start_data[1])).abs() < 1e-3);
             }
             other => panic!("expected callout AddMark command, got {other:?}"),
         }
