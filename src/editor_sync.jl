@@ -189,6 +189,15 @@ function _editor_code(screen::Screen, plot)
     return code
 end
 
+# The settings of the block `block`, `:Legend` or `:Colorbar`, in the theme of a plot.
+_theme_settings(plot, block::Symbol) = plot.theme === nothing ? (;) : get(plot.theme.settings, block, (;))
+
+# The plot with the setting `key` of the scale of `role`: `Axes` holds those of the axes, and `Scales`
+# those of the other roles.
+# TODO: change the settings of a second y axis, such as `y2`, too.
+_set_scale(G::Module, plot, role::Symbol, key::Symbol, value) =
+    role in (:x, :y, :z) ? G.set_axes(plot, Symbol(role, key), value) : G.set_scale(plot, role, key, value)
+
 function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = screen.last_editor_error)
     source = _editable_graphic(screen)
     if source !== nothing
@@ -198,10 +207,19 @@ function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = 
         layers = Any[_layer_entry(G, id, nothing, line.layers, line.drawn, plot.header)
             for (id, line) in enumerate(plot.lines) if !(line.layers.layer isa G.AbstractMark)]
         append!(layers, [_layer_entry(G, n + k, name, line, true, plot.header) for (k, (name, line)) in enumerate(plot.steps)])
+        ## The panel shows the scale, the direction and the limits of an axis with the coordinates, and its
+        ## other settings, such as the label, with the scales of the other roles.
         coords = Any[]
-        for step in plot.coords, (k, v) in pairs(step)
-            k in (:x, :y) ? append!(coords, [Any[string(k, sk), _entry(G, sv)] for (sk, sv) in pairs(v)]) :
+        scales = Any[Any[string(role), _entries(G, settings)] for (role, settings) in plot.scales]
+        for step in plot.axes, (k, v) in pairs(step)
+            if v isa NamedTuple
+                shown = [sk => sv for (sk, sv) in pairs(v) if k in (:x, :y) && sk in (:scale, :reversed, :limits)]
+                append!(coords, [Any[string(k, sk), _entry(G, sv)] for (sk, sv) in shown])
+                others = Base.structdiff(v, (; shown...))
+                isempty(others) || push!(scales, Any[string(k), _entries(G, others)])
+            else
                 push!(coords, Any[string(k), _entry(G, v)])
+            end
         end
         theme = plot.theme === nothing ? nothing : Dict{String, Any}(
             "base" => plot.theme.base === nothing ? nothing : string(plot.theme.base),
@@ -221,15 +239,15 @@ function _build_editor_snapshot(screen::Screen; error::Union{Nothing, String} = 
             "header_data_expr" => plot.header isa G.Layer && plot.header.data !== nothing ? G.code(G.Layer(; data = plot.header.data)) : nothing,
             "header_mapping" => _mapping_entries(G, plot.header),
             "layers" => layers,
-            "scales" => Any[Any[string(role), _entries(G, settings)] for (role, settings) in plot.scales],
+            "scales" => scales,
             "coords" => coords,
-            "legend" => [_entries(G, plot.legend); _entries(G, plot.texts)],
+            "legend" => [_entries(G, _theme_settings(plot, :Legend)); _entries(G, plot.texts)],
             "theme" => theme,
             "inspector" => inspector,
             "marks" => _serialize_marks(G, plot, _primary_axis_id(screen)),
             "insets" => _serialize_insets(G, plot),
             "layout_settings" => plot.layout === nothing ? Any[] : _entries(G, plot.layout.settings),
-            "colorbar" => _entries(G, plot.colorbar),
+            "colorbar" => _entries(G, _theme_settings(plot, :Colorbar)),
             "code" => _editor_code(screen, plot),
             "error" => error,
         )
@@ -461,13 +479,18 @@ function _change_grafico_layout(screen::Screen, G::Module, plot, change)
         bbox = round.((side(s[:width].x, s[:halign])..., side(s[:height].x, s[:valign])...); digits = 4)
         return G.set_inset(plot, index, :bbox, bbox)
     elseif blk isa Makie.Colorbar
-        return G.set_colorbar(plot, :position, _grafico_side(root, blk))
+        return G.set_theme(plot, :Colorbar, :position, _grafico_side(root, blk))
     end
     position = _grafico_side(root, blk)
-    plot = G.set_legend(plot, :position, position)
+    plot = G.set_theme(plot, :Legend, :position, position)
     position === :inside || return plot
-    return G.set_legend(G.set_legend(plot, :halign, s[:halign]), :valign, s[:valign])
+    return G.set_theme(G.set_theme(plot, :Legend, :halign, s[:halign]), :Legend, :valign, s[:valign])
 end
+
+# The plot with the setting `key` of its legend. A role such as `:color` sets the text of its entries.
+_set_legend(G::Module, plot, key::Symbol, value) =
+    key in (:color, :marker, :linestyle, :markersize, :linewidth) ? G.set_scale(plot, key, :labels, value) :
+        G.set_theme(plot, :Legend, key, value)
 
 # The plot after the editor command `cmd`, such as `{"cmd": "set_visual", "layer_id": 2, "key":
 # "color", "expr": ":red"}`. A `layer_id` or an `id` is the place of a line among the lines of the
@@ -506,23 +529,25 @@ function _edited_graphic(screen::Screen, G::Module, plot, kind::String, cmd::Dic
     elseif kind == "set_analysis"
         return G.set_analysis(plot, line(), cmd["analysis_expr"] === nothing ? nothing : _eval_line(G, string(cmd["analysis_expr"])))
     elseif kind == "set_scale"
-        return G.set_scale(plot, Symbol(cmd["role"]), key(), value("expr"))
+        return _set_scale(G, plot, Symbol(cmd["role"]), key(), value("expr"))
     elseif kind == "remove_scale"
         role = Symbol(cmd["role"])
-        keys = cmd["key"] === nothing ? [k for (r, settings) in plot.scales if r === role for k in Base.keys(settings)] : [key()]
+        cmd["key"] === nothing || return _set_scale(G, plot, role, key(), nothing)
+        role in (:x, :y, :z) && return G.set_axes(plot, role, nothing)
+        keys = [k for (r, settings) in plot.scales if r === role for k in Base.keys(settings)]
         return foldl((p, k) -> G.set_scale(p, role, k, nothing), keys; init = plot)
     elseif kind == "set_coord"
-        return G.set_coord(plot, key(), value("expr"))
+        return G.set_axes(plot, key(), value("expr"))
     elseif kind == "set_legend"
-        return G.set_legend(plot, key(), value("expr"))
+        return _set_legend(G, plot, key(), value("expr"))
     elseif kind == "remove_legend"
-        return G.set_legend(plot, key(), nothing)
+        return _set_legend(G, plot, key(), nothing)
     elseif kind == "set_theme"
         base = cmd["base"] === nothing ? nothing : Symbol(cmd["base"])
         cmd["key"] === nothing && return G.set_theme(plot; base)
         return G.set_theme(plot; base, key = key(), value = cmd["expr"] === nothing ? nothing : value("expr"))
     elseif kind == "set_inspector"
-        return G.set_inspector(plot, G.inspector(Symbol.(cmd["fields"])...; show = Bool(cmd["show"]),
+        return G.set_inspector(plot, G.Inspector(Symbol.(cmd["fields"])...; show = Bool(cmd["show"]),
             title = cmd["title"], show_coords = Bool(cmd["show_coords"]), digits = Int(cmd["digits"])))
     elseif kind == "add_mark"
         return G.add_line(plot, value("code"))
@@ -545,7 +570,7 @@ function _edited_graphic(screen::Screen, G::Module, plot, kind::String, cmd::Dic
     elseif kind == "set_layout_attr"
         return G.set_layout(plot, key(), value("expr"))
     elseif kind == "set_colorbar_attr"
-        return G.set_colorbar(plot, key(), value("expr"))
+        return G.set_theme(plot, :Colorbar, key(), value("expr"))
     elseif kind == "change_layout"
         screen.saved_layouts[UInt64(cmd["undo_id"])] = plot
         return _change_grafico_layout(screen, G, plot, cmd["change"])
