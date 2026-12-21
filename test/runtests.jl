@@ -60,6 +60,20 @@ end
         !isnothing(scr) && close(scr)
     end
 
+    @testset "The open list of a menu covers the blocks made after the menu" begin
+        fig = Figure(size = (200, 200))
+        menu = Menu(fig[1, 1]; options = ["one", "two", "three"], cell_color_inactive_even = :blue, cell_color_inactive_odd = :blue, cell_color_active = :blue)
+        Box(fig[2, 1]; color = :red)
+        rowsize!(fig.layout, 2, Relative(0.8))
+        blues(img) = count(c -> blue(c) > 0.9 && red(c) < 0.1, img)
+        closed = blues(Makie.colorbuffer(fig))
+        menu.is_open = true
+        @test blues(Makie.colorbuffer(fig)) > closed + 2000
+
+        scr = Makie.getscreen(fig.scene)
+        !isnothing(scr) && close(scr)
+    end
+
     @testset "3D Axis3 + Surface + Mesh + MeshScatter" begin
         fig = Figure(size = (360, 320))
         ax = Axis3(fig[1, 1])

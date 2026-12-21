@@ -109,7 +109,7 @@ impl Frame {
             .map(|g| (g.uv_rect.map(f32::to_bits), g.outline.as_slice()))
             .collect();
         let svg = Svg { height, glyphs };
-        let nodes = graph.scene_order.iter().flat_map(|&sid| svg.scene(graph, sid)).collect();
+        let nodes = graph.scene_render_groups().concat().iter().flat_map(|&sid| svg.scene(graph, sid)).collect();
         Frame { width, height, nodes }
     }
 }

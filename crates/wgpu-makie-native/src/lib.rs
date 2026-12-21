@@ -1758,6 +1758,7 @@ mod tests {
                 background: [1.0, 1.0, 1.0, 1.0],
                 clear: true,
                 visible: true,
+                z: 0.0,
                 camera: CameraState {
                     view: glam::Mat4::IDENTITY.to_cols_array(),
                     projection: proj,

@@ -311,6 +311,10 @@ pub struct SceneState {
     pub background: [f32; 4],
     pub clear: bool,
     pub visible: bool,
+    /// How far Makie moved the scene toward the reader, by `translate!(scene, 0, 0, z)` on the scene
+    /// and on the scenes that contain it. The open list of a menu has 200, for example.
+    #[serde(default)]
+    pub z: f32,
     pub camera: CameraState,
     pub lights: LightState,
 }

@@ -24,6 +24,10 @@ pub struct PlotEntry {
     pub revision: u64,
 }
 
+/// How far Makie must raise a scene to draw it over every block. The blocks arrange their own parts
+/// within 100 of z = 0: the background of an axis is at -100 and the entries of a legend are at 10.
+const OVERLAY_RAISE: f32 = 100.0;
+
 #[derive(Debug, Default)]
 pub struct SceneGraph {
     pub title: String,
@@ -252,31 +256,47 @@ impl SceneGraph {
         self.scene_order = order;
     }
 
-    /// Partition `scene_order` into Makie top-level render groups (root scene + each direct child
-    /// block scene subtree) so overlays like legends and zoom insets clear depth per block.
+    /// The scenes in the order in which they are drawn, in groups. The renderer clears depth before
+    /// each group, so a plot covers every plot of the groups before it, whatever its own z is.
+    ///
+    /// The root scene is one group, and so is each of its children with everything inside it: a
+    /// block of the figure. The white background of an inset axis is at z = -100, below its own
+    /// plots, and still has to cover the axis behind it.
+    ///
+    /// When Makie raises a scene by more than `OVERLAY_RAISE`, that scene and everything inside it
+    /// make a group of their own. Those groups come after all the blocks, the lowest first, so the
+    /// open list of a menu covers the blocks made after the menu.
     pub fn scene_render_groups(&self) -> Vec<Vec<u64>> {
-        let root_ids: std::collections::HashSet<u64> = self
-            .scenes
-            .values()
-            .filter(|s| s.state.parent.is_none() || !self.scenes.contains_key(&s.state.parent.unwrap()))
-            .map(|s| s.state.id)
-            .collect();
-        let mut groups: Vec<Vec<u64>> = Vec::new();
-        for &sid in &self.scene_order {
-            let Some(node) = self.scenes.get(&sid) else {
-                continue;
+        // The scene that starts the group of `id`.
+        let start = |mut id: u64| loop {
+            let scene = &self.scenes[&id].state;
+            let Some(parent) = scene.parent.and_then(|p| self.scenes.get(&p)) else {
+                return id;
             };
-            let starts_group = root_ids.contains(&sid)
-                || node
-                    .state
-                    .parent
-                    .is_some_and(|p| root_ids.contains(&p));
-            if starts_group || groups.is_empty() {
-                groups.push(vec![sid]);
-            } else if let Some(last) = groups.last_mut() {
-                last.push(sid);
+            let parent = &parent.state;
+            let in_root = parent.parent.map_or(true, |p| !self.scenes.contains_key(&p));
+            if in_root || scene.z - parent.z > OVERLAY_RAISE {
+                return id;
             }
+            id = parent.id;
+        };
+        let mut groups: Vec<Vec<u64>> = Vec::new();
+        let mut group_of: HashMap<u64, usize> = HashMap::new();
+        for &id in self.scene_order.iter().filter(|id| self.scenes.contains_key(id)) {
+            let i = *group_of.entry(start(id)).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[i].push(id);
         }
+        // The first scene of a group is the one that starts it. The sort keeps the order of equals.
+        groups.sort_by(|a, b| {
+            let height = |group: &Vec<u64>| {
+                let z = self.scenes[&group[0]].state.z;
+                if z > OVERLAY_RAISE { z } else { 0.0 }
+            };
+            height(a).total_cmp(&height(b))
+        });
         groups
     }
 
@@ -525,6 +545,7 @@ mod tests {
             background: [1.0; 4],
             clear: true,
             visible: true,
+            z: 0.0,
             camera: CameraState {
                 view: Mat4::IDENTITY.to_cols_array(),
                 projection: proj,
@@ -618,6 +639,31 @@ mod tests {
         assert_eq!(
             graph.scene_render_groups(),
             vec![vec![100], vec![50, 200], vec![10, 5]]
+        );
+    }
+
+    // The menu 50 has an open list, 200. The user raised the inset axis 10. The legend 60 holds its
+    // entries, 61, a little above itself, so they stay in its group.
+    #[test]
+    fn a_raised_scene_is_drawn_after_every_block() {
+        let mut graph = SceneGraph::default();
+        let scene = |id, parent, z| SceneState { parent, z, ..dummy_scene(id, 0.2) };
+        for s in [
+            scene(100, None, 0.0),
+            scene(50, Some(100), 0.0),
+            scene(200, Some(50), 200.0),
+            scene(201, Some(200), 200.0),
+            scene(51, Some(50), 0.0),
+            scene(10, Some(100), 150.0),
+            scene(11, Some(10), 150.0),
+            scene(60, Some(100), 0.0),
+            scene(61, Some(60), 10.0),
+        ] {
+            graph.apply(ServerMessage::UpsertScene { scene: s });
+        }
+        assert_eq!(
+            graph.scene_render_groups(),
+            vec![vec![100], vec![50, 51], vec![60, 61], vec![10, 11], vec![200, 201]]
         );
     }
 }

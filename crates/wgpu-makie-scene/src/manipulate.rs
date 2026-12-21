@@ -1322,6 +1322,7 @@ mod tests {
                 background: [1.0, 1.0, 1.0, 1.0],
                 clear: true,
                 visible: true,
+                z: 0.0,
                 camera: CameraState {
                     view: [0.0; 16],
                     projection: [0.0; 16],
