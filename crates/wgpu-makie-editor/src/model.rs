@@ -33,7 +33,7 @@ pub enum EditorAction {
     CopyToClipboard(String),
 }
 
-/// Pending inline canvas edit of the text of a `TextMark`.
+/// Pending inline canvas edit of the text of a label.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineTextEdit {
     pub mark_id: u32,

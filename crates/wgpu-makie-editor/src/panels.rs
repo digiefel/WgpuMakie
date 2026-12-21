@@ -1831,7 +1831,7 @@ fn draw_axes_scales_tab(
                     for (role, entries) in &doc.scales {
                         ui.add_space(2.0);
                         ui.label(egui::RichText::new(format!("Scale of {role}")).strong().color(MUTED_LABEL))
-                            .on_hover_text(format!("scales({role} = (; …)) in the spec"));
+                            .on_hover_text(format!("Scales({role} = (; …)), or Axes for an axis, in the spec"));
                         for (k, ev) in entries {
                             let skey = format!("scale_{role}_{k}");
                             let mut changed = None;
@@ -3458,7 +3458,7 @@ fn draw_sample_indicator(
     painter.circle_filled(center, 2.0, color);
 }
 
-/// Draw a floating inline text box when editing the text of a `TextMark` on the canvas.
+/// Draw a floating inline text box when editing the text of a label on the canvas.
 pub fn draw_inline_text_editor(
     ctx: &egui::Context,
     graph: &SceneGraph,

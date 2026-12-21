@@ -823,7 +823,7 @@ pub enum LayoutChange {
     },
 }
 
-/// One mark line of the plot code, such as `T(4.2, 1.6) * TextMark("peak")` or `VSpanMark(3, 5)`. In a
+/// One mark line of the plot code, such as `T(4.2, 1.6) * visual(Makie.Text, 0, 0; text = "peak")`. In a
 /// figure without an `@plot`, it is the Makie line of an annotation, such as
 /// `text!(ax, 4.2, 1.6; text = "peak")`. The layer commands hide and remove it by its `id`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1362,7 +1362,7 @@ mod tests {
                 }),
                 marks: vec![EditorMarkSpec {
                     id: 1,
-                    code: "T(4, 2) * TextMark(\"Peak\")".into(),
+                    code: "T(4, 2) * visual(Makie.Text, 0, 0; text = \"Peak\")".into(),
                     visible: true,
                     axis_id: Some(10),
                     handles: vec![EditorMarkHandle {

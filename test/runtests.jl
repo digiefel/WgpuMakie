@@ -370,7 +370,7 @@ end
         # Add a rectangle mark, move it, hide it and remove it
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
-            "command" => Dict("cmd" => "add_mark", "code" => "T(2, 5) * RectMark(w = 2, h = 6, color = (:gray50, 0.2))"),
+            "command" => Dict("cmd" => "add_mark", "code" => "T(2, 5) * visual(RectMark; w = 2, h = 6, color = (:gray50, 0.2))"),
         ))
         rect_id = only(i for (i, l) in enumerate(source[].lines) if l.layers.layer isa Grafico.AbstractMark)
         img1 = copy(Makie.colorbuffer(scr; update = true))
@@ -380,7 +380,7 @@ end
             "op" => "editor_command",
             "command" => Dict("cmd" => "move_mark", "id" => rect_id, "handle" => "place", "x" => 2.5, "y" => nothing),
         ))
-        @test occursin("T(2.5, 5) * RectMark", repr(source[]))
+        @test occursin("T(2.5, 5) * visual(", repr(source[]))
         img2 = copy(Makie.colorbuffer(scr; update = true))
         @test img2 != img1
 
