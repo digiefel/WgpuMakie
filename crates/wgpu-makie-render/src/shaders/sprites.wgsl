@@ -25,7 +25,7 @@ struct Uniforms {
     strokewidth: f32,
     glowwidth: f32,
     sdf_shape: u32,
-    billboard: u32,
+    hard_edges: u32,        // 1 = each sample of a pixel is in the marker or outside it
     transform_marker: u32,
     color_mode: u32,        // 0=uniform, 1=per-instance RGBA, 2=per-instance scalar+cmap
     stroke_color_mode: u32, // 0=uniform, 1=per-instance RGBA
@@ -258,21 +258,31 @@ fn sample_sdf(uv: vec2<f32>) -> f32 {
     return textureSampleLevel(atlas_tex, atlas_samp, uv, 0.0).r;
 }
 
-fn sprite_color(in: VsOut) -> vec4<f32> {
+// The distance from the point of the marker at `uv` to its edge, positive inside, in sizes of the marker.
+fn shape_distance(in: VsOut, uv: vec2<f32>) -> f32 {
+    if (u.sdf_shape == 0u) {
+        return sdf_circle(uv);
+    } else if (u.sdf_shape == 1u) {
+        return sdf_rectangle(uv, in.sprite_scale);
+    } else if (u.sdf_shape == 2u) {
+        return sdf_rounded_rectangle(uv);
+    } else if (u.sdf_shape == 3u) {
+        let inside = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
+        let sd = in.distancefield_scale * sample_sdf(mix(in.sdf_uv.xy, in.sdf_uv.zw, inside));
+        return select(sd, sd - length(uv - inside), u.strokewidth > 0.0 || u.glowwidth > 0.0);
+    }
+    return sdf_triangle(uv);
+}
+
+// The color of the pixel. Its alpha falls to 0 across the edge of the marker, unless `hard_edges`:
+// then it is the color of the marker or its stroke, and `covered_samples` gives the edge.
+fn sprite_color(in: VsOut, hard_edges: bool) -> vec4<f32> {
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
-    let tex_uv = mix(in.sdf_uv.xy, in.sdf_uv.zw, clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0)));
-
-    var sd: f32 = 0.0;
+    var sd = shape_distance(in, in.uv);
     var aa_radius: f32 = 0.70710678;
-
-    if (u.sdf_shape == 0u) {
-        sd = sdf_circle(in.uv);
-    } else if (u.sdf_shape == 1u) {
-        sd = sdf_rectangle(in.uv, in.sprite_scale);
-    } else if (u.sdf_shape == 2u) {
-        sd = sdf_rounded_rectangle(in.uv);
-    } else if (u.sdf_shape == 3u) {
+    if (u.sdf_shape == 3u) {
+        let tex_uv = mix(in.sdf_uv.xy, in.sdf_uv.zw, clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0)));
         let center_sd = in.distancefield_scale * sample_sdf(tex_uv);
         let uv1x = mix(in.sdf_uv.xy, in.sdf_uv.zw, clamp(in.uv + 0.5 * uv_dx, vec2<f32>(0.0), vec2<f32>(1.0)));
         let uv0x = mix(in.sdf_uv.xy, in.sdf_uv.zw, clamp(in.uv - 0.5 * uv_dx, vec2<f32>(0.0), vec2<f32>(1.0)));
@@ -287,19 +297,17 @@ fn sprite_color(in: VsOut) -> vec4<f32> {
         let sqy = 2.0 * max(dy1 * dy1, dy2 * dy2);
 
         aa_radius = max(in.uvscale * 0.70710678 * 1.4142135 * sqrt(sqx + sqy), 0.70710678);
-        sd = center_sd;
-        if (u.strokewidth > 0.0 || u.glowwidth > 0.0) {
-            let bufuv = in.uv - clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0));
-            sd -= length(bufuv);
-        }
-    } else {
-        sd = sdf_triangle(in.uv);
     }
 
     sd *= in.uvscale;
     let sw = u.strokewidth * u.px_per_unit;
     let inside_start = max(-sw, 0.0);
     let inside = aastep(inside_start, sd, aa_radius);
+
+    if (hard_edges) {
+        let fill = select(in.color, in.strokecolor, sw != 0.0 && in.color.a <= 0.001);
+        return select(fill, mix(in.strokecolor, fill, inside), sw != 0.0);
+    }
 
     var final_color = in.color;
     final_color.a *= inside;
@@ -337,20 +345,54 @@ struct OitOut {
     @location(1) reveal: vec4<f32>,
 };
 
+struct ColorOut {
+    @location(0) color: vec4<f32>,
+    // One bit for each of the 4 samples of the pixel: whether the fragment draws it.
+    @builtin(sample_mask) samples: u32,
+};
+
+// The places of the 4 samples of a pixel, from its center, which WebGPU fixes.
+const SAMPLE_PLACES = array<vec2<f32>, 4>(
+    vec2<f32>(-0.125, -0.375), vec2<f32>(0.375, -0.125), vec2<f32>(-0.375, 0.125), vec2<f32>(0.125, 0.375),
+);
+
+// The samples of the pixel that lie in the marker or in its stroke. A marker without a color is a
+// hole inside its stroke.
+fn covered_samples(in: VsOut) -> u32 {
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    let sw = u.strokewidth * u.px_per_unit;
+    let outer = min(-sw, 0.0);
+    let inner = select(1e30, max(-sw, 0.0), in.color.a <= 0.001);
+    var places = SAMPLE_PLACES;
+    var covered = 0u;
+    for (var i = 0u; i < 4u; i++) {
+        let place = places[i];
+        let distance = in.uvscale * shape_distance(in, in.uv + place.x * uv_dx + place.y * uv_dy);
+        covered |= select(0u, 1u << i, distance >= outer && distance < inner);
+    }
+    return covered;
+}
+
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VsOut) -> ColorOut {
     check_clip(in);
-    let col = sprite_color(in);
-    if (col.a <= 0.001) {
+    let hard = u.hard_edges != 0u;
+    let col = sprite_color(in, hard);
+    var samples = 0xfu;
+    if (hard) {
+        samples = covered_samples(in);
+    }
+    if (col.a <= 0.001 || samples == 0u) {
         discard;
     }
-    return col;
+    return ColorOut(col, samples);
 }
 
 @fragment
 fn fs_oit(in: VsOut) -> OitOut {
     check_clip(in);
-    let col = sprite_color(in);
+    let col = sprite_color(in, false);
     if (col.a <= 0.001) {
         discard;
     }
@@ -365,7 +407,7 @@ fn fs_oit(in: VsOut) -> OitOut {
 @fragment
 fn fs_pick(in: VsOut) -> @location(0) vec2<u32> {
     check_clip(in);
-    let col = sprite_color(in);
+    let col = sprite_color(in, false);
     if (col.a <= 0.1) {
         discard;
     }

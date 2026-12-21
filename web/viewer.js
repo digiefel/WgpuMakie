@@ -7,7 +7,6 @@
 //
 // `build.sh` builds the WebAssembly module that this file loads, in `module/` beside it.
 // TODO: touch.
-// TODO: tooltips: the WebAssembly viewer does not look for the point under the mouse.
 
 import init, { WebViewer } from './module/wgpu_makie_web.js'
 import { onPixels } from './pixels.js'
@@ -16,6 +15,17 @@ let loading
 // The last call of `WebViewer.create`. The first call makes the device that the viewers of the page
 // share, so each call waits for the one before it.
 let creating = Promise.resolve()
+// Set while the graphics card compiles programs for a viewer of the page: a promise that resolves when
+// it is done. Meanwhile no viewer makes a graphics call, because in WebKit the page would stand still.
+let compiling
+
+// Compile what the next frame of `viewer` needs. Gives a promise to wait for before that frame, or
+// `undefined` when the viewer can draw now.
+function compile(viewer) {
+  const compiled = compiling ? undefined : viewer.compile()
+  if (compiled) compiling = compiled.then(() => (compiling = undefined))
+  return compiling
+}
 
 /**
  * Draw a figure in `element`, in place of what it holds, at the size of `element`.
@@ -42,32 +52,43 @@ export async function openViewer(element, first, send, resized = () => {}) {
   canvas.style.cssText = 'display: block; width: 100%; height: 100%; touch-action: none; outline: none'
   // The canvas takes the focus, so that the text fields of the editor get the keyboard.
   canvas.tabIndex = 0
-  const viewer = await (creating = creating.catch(() => {}).then(() => WebViewer.create(canvas)))
-  const figure = document.createElement('div')
-  figure.style.cssText = 'position: relative; width: 100%; height: 100%; overflow: hidden'
-  figure.append(canvas)
-
   // Give the canvas one pixel for each pixel of the screen that it covers. Each frame starts with
-  // this, so no frame has the resolution of another screen. A new size clears the canvas.
+  // this, so no frame has the resolution of another screen. A new size clears the canvas, and in
+  // WebKit it waits for the graphics process, as each change of the size of the canvas does.
   let fitted = '' // the size and the ratio of the last frame
-  const fit = () => {
+  const fitCanvas = () => {
     const { clientWidth: width, clientHeight: height } = element
-    if (!width || !height) return
     const size = `${width} ${height} ${devicePixelRatio}`
-    if (size === fitted) return
+    if (!width || !height || size === fitted) return
     fitted = size
     canvas.width = Math.round(width * devicePixelRatio)
     canvas.height = Math.round(height * devicePixelRatio)
-    viewer.resize(width, height, devicePixelRatio)
+    return [width, height, devicePixelRatio]
+  }
+  const size = fitCanvas()
+  const create = async () => {
+    await compiling
+    return WebViewer.create(canvas)
+  }
+  const viewer = await (creating = creating.then(create, create))
+  const figure = document.createElement('div')
+  figure.style.cssText = 'position: relative; width: 100%; height: 100%; overflow: hidden'
+  figure.append(canvas)
+  if (size) viewer.resize(...size)
+  const fit = () => {
+    const size = fitCanvas()
+    if (size) viewer.resize(...size)
   }
 
   // Draw at the next frame, and at the two after it, which show what reaches the graphics card
-  // late. egui can ask for more frames, such as for the blinking cursor of a text field.
+  // late. The viewer can ask for more frames, such as for the blinking cursor of a text field.
   let frames = 0
   let later
   let plot = '' // the size of the figure in the last frame
   const frame = () => {
     if (!frames) return
+    const compiled = compile(viewer)
+    if (compiled) return void compiled.then(frame)
     fit()
     const delay = viewer.render_frame()
     afterFrame()
@@ -208,6 +229,7 @@ export async function openViewer(element, first, send, resized = () => {}) {
 
   // The first message has the size at which Julia made the figure, so the size of the page comes after it.
   for (const message of first) viewer.apply_message_bytes(message)
+  for (let compiled; (compiled = compile(viewer)); ) await compiled
   fit()
   viewer.render_frame()
   afterFrame()

@@ -15,7 +15,7 @@ struct Uniforms {
     uniform_linewidth: f32,
     is_segments: u32,
     color_mode: u32,      // 0=uniform, 1=per-vertex RGBA, 2=per-vertex scalar+cmap
-    cmap_nearest: u32,
+    hard_edges: u32,      // 1 = each sample of a pixel is in the line or outside it
     has_vertex_width: u32,
     num_clip_planes: u32,
     object_id: u32,
@@ -335,11 +335,46 @@ struct OitOut {
     @location(1) reveal: vec4<f32>,
 };
 
+struct ColorOut {
+    @location(0) color: vec4<f32>,
+    // One bit for each of the 4 samples of the pixel: whether the fragment draws it.
+    @builtin(sample_mask) samples: u32,
+};
+
+// The places of the 4 samples of a pixel, from its center, which WebGPU fixes.
+const SAMPLE_PLACES = array<vec2<f32>, 4>(
+    vec2<f32>(-0.125, -0.375), vec2<f32>(0.375, -0.125), vec2<f32>(-0.375, 0.125), vec2<f32>(0.125, 0.375),
+);
+
+// The samples of the pixel that lie in the line.
+fn covered_samples(in: VsOut) -> u32 {
+    let sdf_dx = dpdx(in.quad_sdf);
+    let sdf_dy = dpdy(in.quad_sdf);
+    let px_dx = dpdx(in.pos_px);
+    let px_dy = dpdy(in.pos_px);
+    var places = SAMPLE_PLACES;
+    var covered = 0u;
+    for (var i = 0u; i < 4u; i++) {
+        let place = places[i];
+        var at = in;
+        at.quad_sdf += place.x * sdf_dx + place.y * sdf_dy;
+        at.pos_px += place.x * px_dx + place.y * px_dy;
+        covered |= select(0u, 1u << i, line_alpha(at) >= 0.5);
+    }
+    return covered;
+}
+
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VsOut) -> ColorOut {
     check_clip(in);
-    let a = line_alpha(in);
-    if (a <= 0.001) {
+    var a = 1.0;
+    var samples = 0xfu;
+    if (u.hard_edges != 0u) {
+        samples = covered_samples(in);
+    } else {
+        a = line_alpha(in);
+    }
+    if (a <= 0.001 || samples == 0u) {
         discard;
     }
     var col = in.color;
@@ -350,7 +385,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (col.a <= 0.0) {
         discard;
     }
-    return col;
+    return ColorOut(col, samples);
 }
 
 @fragment
