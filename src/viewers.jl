@@ -1,14 +1,21 @@
 # The viewers of WgpuMakie, written in Rust: the library `wgpu_makie_viewer`, which Julia loads to
 # draw a figure in a window or into an image file, and the web viewer, which draws it in a web page.
-# Pkg installs both as artifacts, which the workflow `build` of the repository builds for each
-# version:
+# Each one comes from the first of two places that has it:
+#
+#     viewer       built in this folder (developers)             released build (users)
+#     ──────────   ───────────────────────────────────────────   ──────────────────────────────
+#     native       crates/target/release, after                  artifact `wgpu_makie_viewer`
+#                  `cargo build --release -p wgpu-makie-library`
+#     web          web/module, after `sh web/build.sh`           artifact `wgpu_makie_web`
+#
+# A copy that Pkg installs never holds a build, so users always get the released one. The workflow
+# `build` of the repository builds the released viewers for each version:
 #
 #     version in Project.toml ── GitHub Actions ──▶ release v<version> ──▶ Artifacts.toml ──▶ Pkg
 #
-# To use viewers built from this repository, point the artifacts at the folders of that build in the
-# `Overrides.toml` of a Julia depot, as for any artifact: `wgpu_makie_viewer` at
-# `crates/target/release` after `cargo build --release -p wgpu-makie-library`, and `wgpu_makie_web`
-# at `web` after `sh web/build.sh`.
+# If this folder holds Rust code that differs from its last build, or from the release when it holds
+# no build, WgpuMakie still loads that older build without a warning. Rebuild after each change to
+# the Rust code.
 
 """
     viewer_library_path() -> String
@@ -17,17 +24,17 @@ The path of the native viewer, the library `wgpu_makie_viewer` that Julia loads 
 windows of its own process and offscreen.
 """
 function viewer_library_path()
-    return joinpath(_viewer_folder(), "$(Sys.iswindows() ? "" : "lib")wgpu_makie_viewer.$(Libdl.dlext)")
+    name = "$(Sys.iswindows() ? "" : "lib")wgpu_makie_viewer.$(Libdl.dlext)"
+    built = joinpath(pkgdir(@__MODULE__), "crates", "target", "release", name)
+    isfile(built) && return built
+    return joinpath(_released_viewer_folder(), name)
 end
 
-# The folder of the artifact `wgpu_makie_viewer`, as `artifact"wgpu_makie_viewer"` gives it, with an
-# override in `Overrides.toml` first. Looked up when called, so that WgpuMakie also loads, and can
-# use a viewer built from this repository, on a platform that the release has no viewer for.
-function _viewer_folder()
-    override = Artifacts.query_override(Base.PkgId(@__MODULE__).uuid, "wgpu_makie_viewer")
-    isnothing(override) || return override
+# The folder of the artifact `wgpu_makie_viewer`. Looked up when called, so that WgpuMakie also
+# loads, and can use a viewer built in this folder, on a platform that the release has no viewer for.
+function _released_viewer_folder()
     hash = Artifacts.artifact_hash("wgpu_makie_viewer", joinpath(pkgdir(@__MODULE__), "Artifacts.toml"))
-    isnothing(hash) && error("WgpuMakie has no prebuilt viewer for this platform. Build it with `cargo build --release -p wgpu-makie-library` in $(joinpath(pkgdir(@__MODULE__), "crates")), and point the artifact `wgpu_makie_viewer` at `crates/target/release` in `Overrides.toml`.")
+    isnothing(hash) && error("WgpuMakie has no prebuilt viewer for this platform. Build it with `cargo build --release -p wgpu-makie-library` in $(joinpath(pkgdir(@__MODULE__), "crates")).")
     return Artifacts.artifact_path(hash)
 end
 
@@ -37,4 +44,8 @@ end
 The folder of the web viewer: `viewer.js`, which a web page imports to draw figures, `pixels.js`,
 and in `module` the WebAssembly module that `viewer.js` loads.
 """
-web_viewer_folder() = artifact"wgpu_makie_web"
+function web_viewer_folder()
+    built = joinpath(pkgdir(@__MODULE__), "web")
+    isdir(joinpath(built, "module")) && return built
+    return artifact"wgpu_makie_web"
+end
