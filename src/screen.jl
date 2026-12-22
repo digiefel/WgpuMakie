@@ -121,9 +121,9 @@ mutable struct Screen <: Makie.MakieScreen
     dirty_axes::Set{Makie.Axis}
     dirty_plots::Set{Tuple{Scene, AbstractPlot}}
     # The `_PlotDirtyHook` of each plot whose attributes Makie changed since the last update.
-    changed_plots::Vector{Any}
+    changed_plots::Vector{_PlotDirtyHook}
     # What the update in progress took from the four fields above.
-    taken::@NamedTuple{scenes::Vector{Scene}, axes::Vector{Makie.Axis}, plots::Vector{Tuple{Scene, AbstractPlot}}, changed::Vector{Any}}
+    taken::@NamedTuple{scenes::Vector{Scene}, axes::Vector{Makie.Axis}, plots::Vector{Tuple{Scene, AbstractPlot}}, changed::Vector{_PlotDirtyHook}}
     # The messages of the last update, whose memory the next one uses again.
     batch::Batch
     # The values from which the last message about each plot was made, by the name of the attribute.
@@ -190,7 +190,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Set{Makie.Axis}(),
         Set{Tuple{Scene, AbstractPlot}}(),
         [],
-        (scenes = Scene[], axes = Makie.Axis[], plots = Tuple{Scene, AbstractPlot}[], changed = []),
+        (scenes = Scene[], axes = Makie.Axis[], plots = Tuple{Scene, AbstractPlot}[], changed = _PlotDirtyHook[]),
         Batch(),
         Dict{UInt64, Dict{Symbol, Any}}(),
         Ref(false),

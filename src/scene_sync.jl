@@ -636,6 +636,7 @@ function changed_plot_message!(msgs, screen, scene, @nospecialize(plot))
     id = UInt64(objectid(plot))
     (id in msgs.plots_sent || !haskey(screen.id_to_plot, id)) && return
     push!(msgs.plots_sent, id)
+    plot isa Makie.ComputePlots || return
     plot_message!(msgs, screen, scene, plot, id, get(screen.plot_zorder, id, Int32(0));
         inspectable_override = get(screen.plot_effective_inspectable, id, nothing), sent_points = get(screen.sent_points, id, UInt64(0)))
     return
