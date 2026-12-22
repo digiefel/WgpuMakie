@@ -25,6 +25,9 @@ use wgpu_makie_native::{run_headless, Figure as WindowFigure, HubEvent, Outbound
 use wgpu_makie_proto::{read_frame, write_frame, ServerMessage};
 use winit::event_loop::{EventLoop, EventLoopProxy};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 /// A function that Julia gives to `wm_open`, with its argument: the viewer calls it after it puts
 /// a frame into the queue of the figure.
 pub type WakeFn = extern "C" fn(*mut c_void) -> c_int;
@@ -191,7 +194,8 @@ fn any_thread(builder: &mut winit::event_loop::EventLoopBuilder<HubEvent>) {
     winit::platform::windows::EventLoopBuilderExtWindows::with_any_thread(builder, true);
 }
 
-/// Handle the events that wait, for at most `timeout_ms` milliseconds. Returns 2 if the user did
+/// Handle the events that wait. If there are none, wait up to `timeout_ms` milliseconds for the first
+/// one. While the user drags the edge of a window, macOS returns only when the user lets go. Returns 2 if the user did
 /// something in a window, such as a scroll, 1 if there were only other events, and 0 if there were
 /// none. Only macOS needs it, from the main thread; elsewhere it returns 0 at once.
 #[no_mangle]
@@ -201,7 +205,6 @@ pub extern "C" fn wm_pump(timeout_ms: u32) -> c_int {
 
 #[cfg(target_os = "macos")]
 fn pump(timeout_ms: u32) -> c_int {
-    use winit::platform::pump_events::EventLoopExtPumpEvents;
     if objc2::MainThreadMarker::new().is_none() {
         return NOT_MAIN_THREAD;
     }
@@ -209,7 +212,7 @@ fn pump(timeout_ms: u32) -> c_int {
         Some((event_loop, hub)) => {
             let timeout = std::time::Duration::from_millis(timeout_ms as u64);
             let (handled, acted) = (hub.handled, hub.acted);
-            let _ = event_loop.pump_app_events(Some(timeout), hub);
+            macos::run_for(event_loop, hub, timeout);
             if hub.acted != acted {
                 2
             } else {
