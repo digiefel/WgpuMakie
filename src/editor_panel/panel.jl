@@ -144,7 +144,7 @@ function Page(below::Scene)
     grid = GridLayout(; bbox, valign = :top, tellheight = false, parent = nothing)
     page = Page(area, grid, bbox, Card[], Row[], Plate[])
     fit!(page)
-    on(_ -> page.area.camera.visible && fit!(page), area.scene, area.scene.viewport)
+    on(_ -> page.area.visible && fit!(page), area.scene, area.scene.viewport)
     return page
 end
 

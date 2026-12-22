@@ -193,11 +193,11 @@ end
     resize!(panel.figure, 300, 200)
     WgpuMakie.scroll!(panel.page.area, 20)
     show_tab!(panel, StyleTab())
-    @test panel.page.area.camera.scrolled == 0
+    @test panel.page.area.scrolled == 0
     @test !any(block -> events(user).mouseposition[] in box(block), before)
     show_tab!(panel, AxesTab())
     @test controls(user) == before
-    @test panel.page.area.camera.scrolled == 20
+    @test panel.page.area.scrolled == 20
 
     ## The panel makes the tabs that the user has not opened when it has nothing else to do.
     other = WgpuMakie.plot_editor(user.panel.screen.figure)

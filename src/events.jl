@@ -151,12 +151,6 @@ function _enqueue_viewer_event!(screen, msg::AbstractDict)
             sid = UInt64(msg["scene_id"])
             seq = UInt64(get(msg, "seq", 0))
             screen.pending_camera3d[sid] = (Dict{String, Any}(string(k) => v for (k, v) in pairs(msg)), seq)
-        elseif op == "scene_scrolled"
-            ## Only the last place of a scene that scrolls matters.
-            last_ev = isempty(screen.pending_events) ? nothing : last(screen.pending_events)
-            replaces = !isnothing(last_ev) && last_ev["op"] == op && last_ev["scene_id"] == msg["scene_id"]
-            replaces && pop!(screen.pending_events)
-            push!(screen.pending_events, Dict{String, Any}(string(k) => v for (k, v) in pairs(msg)))
         elseif op == "pointer_event" && get(msg, "kind", "move") == "move"
             ev_dict = Dict{String, Any}(string(k) => v for (k, v) in pairs(msg))
             if !isempty(screen.pending_events)
@@ -279,9 +273,6 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
         h = Int(msg["height"])
         ppu = Float64(msg["px_per_unit"])
         _apply_resize!(screen, w, h, ppu)
-    elseif op == "scene_scrolled"
-        scrolled = get(screen.id_to_scene, UInt64(msg["scene_id"]), nothing)
-        isnothing(scrolled) || scrolled!(Makie.cameracontrols(scrolled), Float32(msg["scrolled"]), UInt32(msg["version"]))
     elseif op == "key_event"
         _apply_key_event!(evs, msg)
     elseif op == "pointer_event"
@@ -302,7 +293,9 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
             screen.defer_flush[] || flush_updates!(screen)
         elseif kind == "scroll"
             sc = msg["scroll"]
-            evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
+            Base.ScopedValues.with(FINGERS => finger_scroll(get(msg, "fingers", nothing))) do
+                evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
+            end
         end
     end
     return nothing

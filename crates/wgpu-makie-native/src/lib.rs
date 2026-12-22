@@ -26,13 +26,13 @@ use wgpu_makie_editor::{
     show_timeline_bar, EditorAction, EditorModel, InlineTextEdit,
 };
 use wgpu_makie_proto::{
-    ClientMessage, EditorCommand, LayoutBlockKind, PointerEventKind,
+    ClientMessage, EditorCommand, FingerPhase, Fingers, LayoutBlockKind, PointerEventKind,
     ServerMessage,
 };
 use wgpu_makie_render::{HeadlessRenderer, WgpuRenderer};
 use wgpu_makie_scene::{
     element_data_pos, format_tooltip, point_inside_legend, resolve_picked_sample, text_mark_literal,
-    CameraController, DirectManipController, FingerPhase, InteractionUpdate, SceneGraph, Scroller, ToolMode, PIXELS_PER_STEP,
+    CameraController, DirectManipController, InteractionUpdate, SceneGraph, ToolMode, PIXELS_PER_STEP,
     ZOOM_PER_STEP,
 };
 use winit::application::ApplicationHandler;
@@ -315,9 +315,6 @@ pub struct ViewerApp {
     graph: SceneGraph,
     svg_recording: wgpu_makie_svg::Recording,
     camera_ctrl: CameraController,
-    scroller: Scroller,
-    /// The start of the times that `scroller` gets.
-    started: Instant,
     manip: DirectManipController,
     editor: EditorModel,
     pointer_unitless: [f64; 2],
@@ -353,8 +350,6 @@ impl ViewerApp {
             },
             svg_recording: Default::default(),
             camera_ctrl: CameraController::default(),
-            scroller: Scroller::default(),
-            started: Instant::now(),
             manip: DirectManipController::default(),
             editor: EditorModel::new(),
             pointer_unitless: [0.0, 0.0],
@@ -515,8 +510,6 @@ impl ViewerApp {
             (self.out)(msg);
         }
         let mut needs_redraw = self.editor.is_timeline_playing();
-        needs_redraw |= self.scroller.advance(&mut self.graph, self.started.elapsed().as_secs_f64());
-        let scrolled = self.scroller.take_moved(&self.graph);
 
         let frame = match ws.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex)
@@ -746,10 +739,6 @@ impl ViewerApp {
             if let Some(ws) = &self.win {
                 ws.egui_ctx.copy_text(text);
             }
-        }
-        // Julia moves the pointer among the contents to where the scroll has brought it.
-        if let Some((scene_id, scrolled, version)) = scrolled {
-            self.send(ClientMessage::SceneScrolled { scene_id, scrolled, version });
         }
         if let Some(msg) = pending_resize {
             self.send(msg);
@@ -1162,6 +1151,7 @@ impl ViewerApp {
                                 modifiers: self.mods_mask,
                                 kind: PointerEventKind::Move,
                                 scroll: [0.0, 0.0],
+                                fingers: None,
                             });
                         }
                     } else {
@@ -1266,6 +1256,7 @@ impl ViewerApp {
                                     modifiers: self.mods_mask,
                                     kind: PointerEventKind::Down,
                                     scroll: [0.0, 0.0],
+                                    fingers: None,
                                 });
                             } else {
                                 let upd = self.camera_ctrl.on_pointer_down(
@@ -1288,6 +1279,7 @@ impl ViewerApp {
                                         modifiers: self.mods_mask,
                                         kind: PointerEventKind::Down,
                                         scroll: [0.0, 0.0],
+                                        fingers: None,
                                     });
                                 }
                             }
@@ -1322,6 +1314,7 @@ impl ViewerApp {
                                     modifiers: self.mods_mask,
                                     kind: PointerEventKind::Down,
                                     scroll: [0.0, 0.0],
+                                    fingers: None,
                                 });
                                 self.send(ClientMessage::PointerEvent {
                                     x: self.pointer_unitless[0],
@@ -1330,6 +1323,7 @@ impl ViewerApp {
                                     modifiers: self.mods_mask,
                                     kind: PointerEventKind::Up,
                                     scroll: [0.0, 0.0],
+                                    fingers: None,
                                 });
                             } else {
                                 let mo = self.manip.on_pointer_up(
@@ -1461,6 +1455,7 @@ impl ViewerApp {
                                     modifiers: self.mods_mask,
                                     kind: PointerEventKind::Up,
                                     scroll: [0.0, 0.0],
+                                    fingers: None,
                                 });
                             }
                         }
@@ -1468,13 +1463,18 @@ impl ViewerApp {
                     request_redraw = true;
                 }
             }
-            WindowEvent::MouseWheel { delta, phase, .. } if !consumed && self.scroll(delta, phase, scale) => {
-                request_redraw = true;
-            }
-            WindowEvent::MouseWheel { delta, .. } if !consumed => {
-                let (sx, mut sy) = match delta {
-                    MouseScrollDelta::LineDelta(dx, dy) => (dx as f64, dy as f64),
-                    MouseScrollDelta::PixelDelta(p) => (p.x / PIXELS_PER_STEP, p.y / PIXELS_PER_STEP),
+            WindowEvent::MouseWheel { delta, phase, .. } if !consumed => {
+                let (sx, mut sy, fingers) = match delta {
+                    MouseScrollDelta::LineDelta(dx, dy) => (dx as f64, dy as f64, None),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let phase = match phase {
+                            TouchPhase::Started => FingerPhase::Started,
+                            TouchPhase::Moved => FingerPhase::Moved,
+                            TouchPhase::Ended | TouchPhase::Cancelled => FingerPhase::Ended,
+                        };
+                        let fingers = Fingers { points: p.y / scale as f64, phase: Some(phase) };
+                        (p.x / PIXELS_PER_STEP, p.y / PIXELS_PER_STEP, Some(fingers))
+                    }
                 };
                 sy = sy.clamp(-5.0, 5.0);
                 let upd = self.camera_ctrl.on_scroll(&mut self.graph, self.pointer_unitless, [0.0, sy]);
@@ -1488,9 +1488,12 @@ impl ViewerApp {
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Scroll,
                         scroll: [sx.clamp(-5.0, 5.0), sy],
+                        fingers,
                     });
                 }
-                request_redraw = true;
+                // Makie answers a scroll that the viewer passes on. A frame drawn before the answer would
+                // show nothing new, and the answer would wait until the screen has taken that frame.
+                request_redraw = cam_consumed;
             }
             // A pinch on a touchpad zooms, as a scroll with Ctrl held, by the share that the
             // fingers moved apart.
@@ -1507,6 +1510,7 @@ impl ViewerApp {
                         modifiers: self.mods_mask | 0b0010,
                         kind: PointerEventKind::Scroll,
                         scroll: [0.0, steps],
+                        fingers: None,
                     });
                 }
                 request_redraw = true;
@@ -1519,26 +1523,6 @@ impl ViewerApp {
 
         if request_redraw {
             self.redraw = true;
-        }
-    }
-
-    // Scroll the scene under the pointer. Returns whether there is one that the user can scroll.
-    fn scroll(&mut self, delta: MouseScrollDelta, phase: TouchPhase, scale: f32) -> bool {
-        let now = self.started.elapsed().as_secs_f64();
-        match delta {
-            MouseScrollDelta::LineDelta(_, lines) => {
-                self.scroller.on_wheel(&mut self.graph, self.pointer_unitless, lines as f64, now)
-            }
-            MouseScrollDelta::PixelDelta(pixels) => {
-                let phase = match phase {
-                    TouchPhase::Started => FingerPhase::Started,
-                    TouchPhase::Moved => FingerPhase::Moved,
-                    TouchPhase::Ended | TouchPhase::Cancelled => FingerPhase::Ended,
-                };
-                let points = pixels.y / scale as f64;
-                let coasts = cfg!(target_os = "macos");
-                self.scroller.on_fingers(&mut self.graph, self.pointer_unitless, points, phase, coasts, now)
-            }
         }
     }
 
@@ -1804,7 +1788,6 @@ mod tests {
                 visible: true,
                 z: 0.0,
                 scroll: [0.0; 2],
-                scroll_area: None,
                 camera: CameraState {
                     view: glam::Mat4::IDENTITY.to_cols_array(),
                     projection: proj,

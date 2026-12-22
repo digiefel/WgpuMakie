@@ -62,14 +62,23 @@ end
 # than a second ago.
 _pump_idle() = OPEN_WINDOWS[] == 0 && time() - LAST_WINDOW_CLOSED[] > 1.0
 
-# Asking macOS for events takes more than a millisecond, even when there are none. So once the user has
-# done nothing for a second, the task asks only after each pause of this many seconds. The first event
-# after that waits for the pause to end, which is about one frame of the screen.
-const IDLE_PAUSE = 0.02
+# `wm_pump` returns once in each frame of the screen, and keeps the main thread busy until then if
+# Julia calls it sooner. The tasks that answer the viewer run on the same thread, so they would wait
+# too. The pause between two calls therefore adapts to the screen, so that a call takes about a
+# millisecond:
+#
+#     frames of the screen   │               │               │
+#     pause of 2 ms          pp█████████████pp█████████████pp   █ wm_pump: Julia's tasks wait
+#     adapted pause          pppppppppppppp█pppppppppppppp█pp   p pause: Julia's tasks run
+#
+# `took` is how long the last call took, in seconds.
+const SHORTEST_PAUSE = 0.002
+const LONGEST_PAUSE = 0.02
+next_pause(pause, took) = clamp(took > 0.001 ? pause + took / 2 : pause - 0.0005, SHORTEST_PAUSE, LONGEST_PAUSE)
 
 # macOS allows windows only on the main thread: there the event loop starts on it, and a task on it
-# hands the waiting events to the viewer every few milliseconds while a window is open, as GLMakie
-# does for GLFW. Elsewhere the event loop runs on a thread of the viewer.
+# hands the waiting events to the viewer once in each frame while a window is open, as GLMakie does
+# for GLFW. Elsewhere the event loop runs on a thread of the viewer.
 #
 # While the user drags the edge of a window, macOS keeps the main thread until the user lets go. The
 # tasks of the main thread wait for all that time, so another thread answers the viewer:
@@ -87,24 +96,32 @@ function _start_viewer_library(lib::ViewerLibrary)
     started = Channel{Cint}(1)
     task = @task begin
         put!(started, @ccall $(lib.start)()::Cint)
-        last_event = time()
+        last_event, pause = time(), SHORTEST_PAUSE
         while true
+            called = time()
             handled = _hold_main_thread() do
                 @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
             end
+            pause = next_pause(pause, time() - called)
             handled == 1 && (last_event = time())
             if _pump_idle()
                 @lock PUMP_WAKE (_pump_idle() && wait(PUMP_WAKE))
             else
-                sleep(time() - last_event < 1 ? 0.002 : IDLE_PAUSE)
+                ## Once the user has done nothing for a second, longer pauses save power.
+                sleep(time() - last_event < 1 ? pause : LONGEST_PAUSE)
             end
         end
     end
-    task.sticky = true
-    ccall(:jl_set_task_tid, Cint, (Any, Cint), task, 0)
-    schedule(task)
+    on_main_thread!(task)
     lib.pump_task = task
     return take!(started)
+end
+
+# Start `task` on the main thread.
+function on_main_thread!(task::Task)
+    task.sticky = true
+    ccall(:jl_set_task_tid, Cint, (Any, Cint), task, 0)
+    return schedule(task)
 end
 
 # When the main thread went into the viewer, by `time()`, or `Inf` while it runs Julia code.

@@ -234,7 +234,6 @@ mod tests {
                 visible: true,
                 z: 0.0,
                 scroll: [0.0; 2],
-                scroll_area: None,
                 camera: CameraState {
                     view: glam::Mat4::IDENTITY.to_cols_array(),
                     projection: glam::Mat4::IDENTITY.to_cols_array(),

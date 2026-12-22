@@ -94,8 +94,6 @@ function add!(place::LinePlace, B, columns; kw...)
     ## The layout sets the place of every block again at each change. A block that stays in its place
     ## then needs no new plots.
     block.layoutobservables.computedbbox.ignore_equal_values = true
-    block isa Union{Dropdown, ColorButton} &&
-        on(open -> take_scroll!(place.page.area, block, open), block.blockscene, block.is_open)
     push!(place.row.blocks, block)
     place.grid[1, columns] = block
     return block

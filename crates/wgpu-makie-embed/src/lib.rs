@@ -6,22 +6,21 @@ use wgpu_makie_editor::{
     draw_toolbar, show_timeline_bar, EditorAction, EditorModel,
 };
 use wgpu_makie_proto::{
-    read_frame, ClientMessage, EditorCommand, LayoutBlockKind, PointerEventKind, ProtoError,
+    read_frame, ClientMessage, EditorCommand, Fingers, LayoutBlockKind, PointerEventKind, ProtoError,
     ServerMessage,
 };
 use wgpu_makie_render::{RenderPipelines, WgpuRenderer};
 #[cfg(not(target_arch = "wasm32"))]
 use wgpu_makie_scene::{element_data_pos, format_tooltip, resolve_picked_sample};
 use wgpu_makie_scene::{
-    point_inside_legend, CameraController, DirectManipController, InteractionUpdate, Scroller, PIXELS_PER_STEP,
-    SceneGraph, ToolMode,
+    point_inside_legend, CameraController, DirectManipController, InteractionUpdate,
+    SceneGraph, ToolMode, PIXELS_PER_STEP,
 };
 
 /// Embeddable plot and editor session that hosts can drive inside any wgpu surface and egui UI.
 pub struct EmbeddedViewer {
     pub graph: SceneGraph,
     pub camera: CameraController,
-    scroller: Scroller,
     pub manip: DirectManipController,
     pub editor: EditorModel,
     pub renderer: WgpuRenderer,
@@ -57,7 +56,6 @@ impl EmbeddedViewer {
                 ..Default::default()
             },
             camera: CameraController::default(),
-            scroller: Scroller::default(),
             manip: DirectManipController::default(),
             editor: EditorModel::new(),
             renderer: WgpuRenderer::with_pipelines(device, queue, pipelines),
@@ -292,6 +290,7 @@ impl EmbeddedViewer {
                     modifiers: self.mods_mask,
                     kind: PointerEventKind::Move,
                     scroll: [0.0, 0.0],
+                    fingers: None,
                 });
             }
         }
@@ -347,6 +346,7 @@ impl EmbeddedViewer {
                         modifiers,
                         kind: PointerEventKind::Down,
                         scroll: [0.0, 0.0],
+                        fingers: None,
                     });
                 } else {
                     let upd = self.camera.on_pointer_down(
@@ -366,6 +366,7 @@ impl EmbeddedViewer {
                             modifiers,
                             kind: PointerEventKind::Down,
                             scroll: [0.0, 0.0],
+                            fingers: None,
                         });
                     }
                 }
@@ -388,6 +389,7 @@ impl EmbeddedViewer {
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Down,
                         scroll: [0.0, 0.0],
+                        fingers: None,
                     });
                     self.outbound.push(ClientMessage::PointerEvent {
                         x: self.pointer_unitless[0],
@@ -396,6 +398,7 @@ impl EmbeddedViewer {
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Up,
                         scroll: [0.0, 0.0],
+                        fingers: None,
                     });
                 } else {
                     let mo = self
@@ -443,6 +446,7 @@ impl EmbeddedViewer {
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Up,
                         scroll: [0.0, 0.0],
+                        fingers: None,
                     });
                 }
             }
@@ -454,12 +458,6 @@ impl EmbeddedViewer {
     /// one notch of a mouse wheel. The viewer zooms a 3D scene; Makie zooms or pans an axis.
     pub fn on_scroll(&mut self, dx: f64, dy: f64, modifiers: u8) {
         self.mods_mask = modifiers;
-        if self.scroller.on_points(&mut self.graph, self.pointer_unitless, dy * PIXELS_PER_STEP) {
-            if let Some((scene_id, scrolled, version)) = self.scroller.take_moved(&self.graph) {
-                self.outbound.push(ClientMessage::SceneScrolled { scene_id, scrolled, version });
-            }
-            return;
-        }
         let clamped_dy = dy.clamp(-5.0, 5.0);
         let upd = self.camera.on_scroll(&mut self.graph, self.pointer_unitless, [0.0, clamped_dy]);
         let cam_consumed = !matches!(upd, InteractionUpdate::None);
@@ -472,6 +470,7 @@ impl EmbeddedViewer {
                 modifiers,
                 kind: PointerEventKind::Scroll,
                 scroll: [dx, clamped_dy],
+                fingers: Some(Fingers { points: dy * PIXELS_PER_STEP, phase: None }),
             });
         }
     }
@@ -672,7 +671,6 @@ mod tests {
                     visible: true,
                     z: 0.0,
                     scroll: [0.0; 2],
-                    scroll_area: None,
                     camera: CameraState {
                         view: glam::Mat4::IDENTITY.to_cols_array(),
                         projection: proj.to_cols_array(),
