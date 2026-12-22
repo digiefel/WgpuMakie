@@ -535,32 +535,43 @@ function starts(p::Plot)
 end
 letter(p::Plot, i) = p.kind == LETTERS ? (p.letters[2i - 1], p.letters[2i]) : (0x00000000, 0x00000000)
 
+# How far a letter moves within its text.
+function shift(a::Side, b::Side)
+    return ntuple(k -> b.offset[k] - a.offset[k], Val(4))
+end
+moved_by(s::Side, anchor, by) = Side(anchor, s.color, ntuple(k -> s.offset[k] + by[k], Val(4)), s.size, s.rotation)
+
 # Match the letters `i1:i2` of `a` with the letters `j1:j2` of `b`: the longest piece that both have, then the
-# same on each side of it. A piece shorter than `least` letters would look like letters flying around.
-function letters_between!(parts, a, i1, i2, b, j1, j2, dim, least)
-    best, bi, bj = 0, 0, 0
+# same on each side of it. Of two pieces of the same length, take the one that moves less. A piece shorter than
+# `least` letters would look like letters flying around. `by` is how far the matched piece beside these letters moves.
+# `from` and `to` are where the two texts are.
+function letters_between!(parts, a, i1, i2, b, j1, j2, dim, least, by, from, to)
+    best, bi, bj, far = 0, 0, 0, 0f0
     for i in i1:i2, j in j1:j2
         n = 0
         while i + n <= i2 && j + n <= j2 && letter(a, i + n) == letter(b, j + n)
             n += 1
         end
-        n > best && ((best, bi, bj) = (n, i, j))
+        n >= max(best, 1) || continue
+        d = shift(side(a, i), side(b, j))
+        away = abs(d[1]) + abs(d[2])
+        (n > best || away < far) && ((best, bi, bj, far) = (n, i, j, away))
     end
     if best < least
-        # The letters that only one text has keep their place in it while the text moves.
+        # A letter that only one text has moves with the letters beside it, so the words keep their distance.
         for i in i1:i2
-            s = side(a, i); push!(parts, Part(s, at_anchor(s, side(b, j1 > 1 ? j1 - 1 : j1).anchor), letter(a, i), dim, -1))
+            s = side(a, i); push!(parts, Part(s, moved_by(s, to, by), letter(a, i), dim, -1))
         end
         for j in j1:j2
-            s = side(b, j); push!(parts, Part(at_anchor(s, side(a, i1 > 1 ? i1 - 1 : i1).anchor), s, letter(b, j), dim, 1))
+            s = side(b, j); push!(parts, Part(moved_by(s, from, map(-, by)), s, letter(b, j), dim, 1))
         end
         return nothing
     end
     for k in 0:(best - 1)
         push!(parts, Part(side(a, bi + k), side(b, bj + k), letter(a, bi + k), dim, 0))
     end
-    letters_between!(parts, a, i1, bi - 1, b, j1, bj - 1, dim, least)
-    letters_between!(parts, a, bi + best, i2, b, bj + best, j2, dim, least)
+    letters_between!(parts, a, i1, bi - 1, b, j1, bj - 1, dim, least, shift(side(a, bi), side(b, bj)), from, to)
+    letters_between!(parts, a, bi + best, i2, b, bj + best, j2, dim, least, shift(side(a, bi + best - 1), side(b, bj + best - 1)), from, to)
     return nothing
 end
 function alone!(parts, p, range, dim, fade)
@@ -608,7 +619,7 @@ function parts(a::Plot, b::Plot, sa::Union{SceneState, Nothing}, sb::Union{Scene
                     push!(out, Part(side(a, from[k] + i), side(b, to[same] + i), letter(a, 1), dim, 0))
                 end
             else
-                letters_between!(out, a, from[k], from[k + 1] - 1, b, to[same], to[same + 1] - 1, dim, 1)
+                letters_between!(out, a, from[k], from[k + 1] - 1, b, to[same], to[same + 1] - 1, dim, 1, (0f0, 0f0, 0f0, 0f0), side(a, from[k]).anchor, side(b, to[same]).anchor)
             end
         end
     end
@@ -618,7 +629,7 @@ function parts(a::Plot, b::Plot, sa::Union{SceneState, Nothing}, sb::Union{Scene
     return out
 end
 # Two texts that stand for each other: their common words move.
-fixed!(out, a, i1, i2, b, j1, j2) = letters_between!(out, a, i1, i2, b, j1, j2, 0, min(3, i2 - i1 + 1, j2 - j1 + 1))
+fixed!(out, a, i1, i2, b, j1, j2) = letters_between!(out, a, i1, i2, b, j1, j2, 0, min(3, i2 - i1 + 1, j2 - j1 + 1), (0f0, 0f0, 0f0, 0f0), side(a, i1).anchor, side(b, j1).anchor)
 
 # Where the anchor of a part is at the moment `t`, and how much of its colour it keeps.
 function moved(p::Part, sa::SceneState, sb::SceneState, now::SceneState, t)
