@@ -49,6 +49,26 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         !isnothing(scr) && close(scr)
     end
 
+    @testset "One number as the color takes its color from the colormap" begin
+        # At 0.5 the colormap is green, below its range `lowclip` holds, and NaN has its own color.
+        colors = (; colormap = [:red, :lime, :blue], colorrange = (0, 1), lowclip = :magenta, nan_color = :yellow)
+        plots = [
+            (ax, color) -> lines!(ax, [0, 1], [0, 0]; color, linewidth = 40, colors...),
+            (ax, color) -> linesegments!(ax, [0, 1], [0, 0]; color, linewidth = 40, colors...),
+            (ax, color) -> scatter!(ax, [0.5], [0]; color, markersize = 60, marker = Rect, colors...),
+            (ax, color) -> mesh!(ax, Rect2f(0, -1, 1, 2); color, shading = NoShading, colors...),
+            (ax, color) -> meshscatter!(ax, [0.5], [0]; color, markersize = 0.3, shading = NoShading, colors...),
+        ]
+        for plot! in plots, (color, expected) in (0.5 => colorant"lime", -1 => colorant"magenta", NaN => colorant"yellow")
+            fig = Figure(size = (100, 100))
+            ax = Axis(fig[1, 1]; limits = (0, 1, -1, 1))
+            hidedecorations!(ax)
+            plot!(ax, color)
+            @test RGB{Float32}(Makie.colorbuffer(fig)[50, 50]) ≈ RGB{Float32}(expected) atol = 0.02
+            close(Makie.getscreen(fig.scene))
+        end
+    end
+
     @testset "Heatmap and Image" begin
         fig = Figure(size = (400, 240))
         ax1 = Axis(fig[1, 1])
@@ -100,6 +120,18 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         scatter!(after, Point2f(10, 10); color = :black, markersize = 1)
         WgpuMakie.flush_updates!(screen; reconcile_tree = true)
         @test reds() == shown
+        close(screen)
+    end
+
+    @testset "A plot added to a drawn figure can get its inspector label later" begin
+        fig, ax, _ = scatter(1:3, 1:3)
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        plot = lines!(ax, 1:3, 3:-1:1)
+        WgpuMakie.flush_updates!(screen)
+        plot.inspector_label = (_, index, _) -> "Point $index"
+        WgpuMakie.flush_updates!(screen)
+        @test plot.inspector_label[](plot, 2, nothing) == "Point 2"
         close(screen)
     end
 

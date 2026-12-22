@@ -1,32 +1,32 @@
 [[wgpu_makie_viewer]]
 arch = "aarch64"
-git-tree-sha1 = "d98ff375658c1b03949dd783ecfb938c81bd15fa"
+git-tree-sha1 = "99a9464446626ffacd2e80f79f5fbf0b7088e2ef"
 os = "macos"
 
     [[wgpu_makie_viewer.download]]
-    sha256 = "9348b8a1f4135810ef96ce20e551d3cb31f092c937059b0d6bb3788cc0c31bd5"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.2.1/wgpu-makie-viewer-aarch64-apple-darwin.tar.gz"
+    sha256 = "f1a7ca1b9fdc2b79da39f0f6b59a9181db749b196d8e8853fa4e41e26e4303dd"
+    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.3.0/wgpu-makie-viewer-aarch64-apple-darwin.tar.gz"
 [[wgpu_makie_viewer]]
 arch = "x86_64"
-git-tree-sha1 = "fa5ecd4a1848388cbc764996d19c31d546c2b694"
+git-tree-sha1 = "5ba728419ed3306f6152bd874c28a6f4eb1f7f72"
 libc = "glibc"
 os = "linux"
 
     [[wgpu_makie_viewer.download]]
-    sha256 = "37bb160100869703f7ada1936a0c7046cd4b446cfa591dfb553ca39989c925d2"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.2.1/wgpu-makie-viewer-x86_64-linux-gnu.tar.gz"
+    sha256 = "d528aa4448c949e60d32be947d3658fbdabace8e6a3a4f85d310d05cc4c8f216"
+    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.3.0/wgpu-makie-viewer-x86_64-linux-gnu.tar.gz"
 [[wgpu_makie_viewer]]
 arch = "x86_64"
-git-tree-sha1 = "2cb40f8eb0755cd96899f0732120532647943da6"
+git-tree-sha1 = "b8acdb68568a56399d34676504e0216540764a9b"
 os = "windows"
 
     [[wgpu_makie_viewer.download]]
-    sha256 = "9ea1f827578de0b08c76257e032cad8d0943ac3a6cf609b995b43ceeaf940433"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.2.1/wgpu-makie-viewer-x86_64-w64-mingw32.tar.gz"
+    sha256 = "8ed1dcd656e884186f940286ce5f072aac58000f6b33aa91ef20b7b6abef4713"
+    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.3.0/wgpu-makie-viewer-x86_64-w64-mingw32.tar.gz"
 
 [wgpu_makie_web]
-git-tree-sha1 = "46e7d939446a2afe3f8ea2488626e7f9dd122e14"
+git-tree-sha1 = "b373e8ad2e4dacf5c05653a173340d25f8de27f4"
 
     [[wgpu_makie_web.download]]
-    sha256 = "c9e387acf4596d90df859dbbc06c670cec380db4597cbaacbdbb228e61e915a2"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.2.1/wgpu-makie-web.tar.gz"
+    sha256 = "67008a5d2a990464fa368599690de8b2850e8b5fa27a201d65ed8b8943b5e08c"
+    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.3.0/wgpu-makie-web.tar.gz"

@@ -86,6 +86,15 @@ function one_color!(batch, color)
     return
 end
 
+# The colors of the plot whose computed attributes are `attr`. If its color is one number, the whole plot
+# has one color, the one that the number has in the colormap.
+plot_color(attr) = plot_color(attr, attr[:scaled_color][])
+plot_color(attr, color) = color
+plot_color(attr, color::Real) = Makie.sample_color(
+    attr[:alpha_colormap][], color, attr[:scaled_colorrange][],
+    attr[:lowclip_color][], attr[:highclip_color][], attr[:nan_color][], attr[:color_mapping_type][],
+)
+
 function colors_of_points!(batch, kind, values, width)
     field!(batch, "kind", kind)
     array!(batch, "data", values, width)
@@ -133,7 +142,9 @@ function point_labels(plot::AbstractPlot)
     return (; label, xlabel = string(given.xlabel), ylabel = string(given.ylabel), zlabel, given.fields)
 end
 
-# The names and fields that the user gave the plot for its tooltip, or `nothing`.
+# The names and fields that the user gave the plot for its tooltip, or `nothing`. Makie computes the value
+# of an attribute when something reads it, and keeps the type of the first value. So reading `automatic`
+# from the plot would make Makie fail when the plot gets a label later, as each new plot of Grafico does.
 function inspector_label(plot)
     haskey(plot.attributes, :inspector_label) || return nothing
     input = get(plot.attributes.inputs, :inspector_label, nothing)
@@ -395,7 +406,8 @@ function plot_message!(batch::Batch, screen, scene::Scene, @nospecialize(plot::M
         close!(batch, primitive)
         inspector!(batch, plot)
         ## The inspector reads these from the plot itself.
-        foreach(name -> haskey(attr, name) && attr[name], (:label, :inspector_label, :inspectable))
+        foreach(name -> haskey(attr, name) && attr[name], (:label, :inspectable))
+        attr.values[:inspector_label] = inspector_label(plot)
         close!(batch, payload)
         close!(batch, message)
     catch
@@ -426,7 +438,7 @@ function primitive!(batch, scene, @nospecialize(plot::Union{Lines, LineSegments}
     field!(batch, "kind", "lines")
     field!(batch, "is_segments", plot isa LineSegments)
     points!(batch, plot_id, attr, sent_points)
-    colors!(batch, "colors", attr[:scaled_color][])
+    colors!(batch, "colors", plot_color(attr))
     each_or_all!(batch, "linewidth", attr[:uniform_linewidth][], 1)
     field!(batch, "linecap", _linecap_code(attr[:linecap][]))
     field!(batch, "joinstyle", plot isa Lines ? _joinstyle_code(attr[:joinstyle][]) : UInt8(0))
@@ -480,7 +492,7 @@ function primitive!(batch, scene, @nospecialize(plot::Scatter), plot_id, attr, s
     points!(batch, plot_id, attr, sent_points)
     ## The picture that the markers show, or several in one, if their marker is a picture.
     image = attr[:image][]
-    colors!(batch, "colors", isnothing(image) ? attr[:scaled_color][] : image)
+    colors!(batch, "colors", isnothing(image) ? plot_color(attr) : image)
     markers!(batch, attr, attr[rotation_name(attr)][])
     field!(batch, "sdf_shape", UInt32(attr[:sdf_marker_shape][]))
     field!(batch, "strokewidth", Float32(attr[:strokewidth][]))
@@ -558,7 +570,7 @@ function primitive!(batch, scene, @nospecialize(plot::Makie.Surface), plot_id, a
     end
     field!(batch, "kind", "mesh")
     write_mesh!(batch, attr[:positions_transformed_f32c][], attr[:faces][], attr[:normals][], attr[:texturecoordinates][])
-    colors!(batch, "colors", attr[:scaled_color][]; interpolate = Bool(value_or(attr, :interpolate, true)))
+    colors!(batch, "colors", plot_color(attr); interpolate = Bool(value_or(attr, :interpolate, true)))
     colormap!(batch, attr)
     floats!(batch, "uv_transform", uvt, 9)
     light!(batch, attr)
@@ -569,7 +581,7 @@ end
 function primitive!(batch, scene, @nospecialize(plot::Makie.Mesh), plot_id, attr, sent_points)
     field!(batch, "kind", "mesh")
     write_mesh!(batch, attr[:positions_transformed_f32c][], attr[:faces][], value_or(attr, :normals, nothing), value_or(attr, :texturecoordinates, nothing))
-    colors!(batch, "colors", attr[:scaled_color][]; interpolate = Bool(value_or(attr, :interpolate, false)))
+    colors!(batch, "colors", plot_color(attr); interpolate = Bool(value_or(attr, :interpolate, false)))
     colormap!(batch, attr)
     floats!(batch, "uv_transform", haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I), 9)
     light!(batch, attr)
@@ -581,7 +593,7 @@ function primitive!(batch, scene, @nospecialize(plot::Union{Heatmap, Image}), pl
     positions, faces, uvs, uvt = picture_mesh(scene, plot, attr)
     field!(batch, "kind", "mesh")
     write_mesh!(batch, positions, faces, nothing, uvs)
-    colors!(batch, "colors", attr[:scaled_color][]; interpolate = Bool(value_or(attr, :interpolate, false)))
+    colors!(batch, "colors", plot_color(attr); interpolate = Bool(value_or(attr, :interpolate, false)))
     colormap!(batch, attr)
     floats!(batch, "uv_transform", uvt, 9)
     field!(batch, "shading", false)
@@ -651,7 +663,7 @@ function primitive!(batch, scene, @nospecialize(plot::MeshScatter), plot_id, att
     each_or_all!(batch, "instance_scales", attr[:markersize][], 3)
     rotation = attr[rotation_name(attr)][]
     each_or_all!(batch, "instance_rotations", rotation isa Number ? Makie.to_rotation(Float32(rotation)) : rotation, 4)
-    colors!(batch, "colors", attr[:scaled_color][])
+    colors!(batch, "colors", plot_color(attr))
     colormap!(batch, attr)
     light!(batch, attr)
     field!(batch, "transform_marker", Bool(attr[:transform_marker][]))
