@@ -37,10 +37,8 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-@group(0) @binding(1) var color_tex: texture_2d<f32>;
-@group(0) @binding(2) var color_samp: sampler;
-@group(0) @binding(3) var cmap_tex: texture_2d<f32>;
-@group(0) @binding(4) var cmap_samp: sampler;
+@group(0) @binding(1) var<storage, read> picture: Picture;
+@group(0) @binding(2) var<storage, read> colormap: Picture;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -64,24 +62,6 @@ struct OitOut {
     @location(0) accum: vec4<f32>,
     @location(1) reveal: vec4<f32>,
 };
-
-fn eval_cmap(val: f32) -> vec4<f32> {
-    let cmin = u.colorrange.x;
-    let cmax = u.colorrange.y;
-    if (val < cmin) {
-        return u.lowclip_color;
-    } else if (val > cmax) {
-        return u.highclip_color;
-    } else if (!(val >= cmin && val <= cmax)) {
-        return u.nan_color;
-    }
-    let span = max(cmax - cmin, 1e-20);
-    var i01 = clamp((val - cmin) / span, 0.0, 1.0);
-    let tex_w = f32(textureDimensions(cmap_tex, 0).x);
-    let step = 1.0 / max(tex_w, 1.0);
-    i01 = (1.0 - step) * i01 + 0.5 * step;
-    return textureSampleLevel(cmap_tex, cmap_samp, vec2<f32>(i01, 0.5), 0.0);
-}
 
 fn clip_of(world: vec4<f32>) -> vec4<f32> {
     var clip = u.proj_view * world;
@@ -180,22 +160,36 @@ fn shade_color(base: vec3<f32>, world_pos: vec3<f32>, raw_normal: vec3<f32>) -> 
     return rgb;
 }
 
+fn picture_size() -> vec2<i32> {
+    let width = max(picture.width, 1u);
+    return vec2<i32>(i32(width), i32(max(arrayLength(&picture.texels) / width, 1u)));
+}
+
+// A color of the picture, or a number that the colormap turns into one.
+fn picture_texel(x: i32, y: i32) -> vec4<f32> {
+    let texel = picture.texels[y * i32(picture.width) + x];
+    if (u.color_mode == 4u) {
+        return vec4<f32>(bitcast<f32>(texel), 0.0, 0.0, 1.0);
+    }
+    return unpack4x8unorm(texel);
+}
+
 fn sample_tex_2d(uv: vec2<f32>) -> vec4<f32> {
-    let dim = vec2<i32>(textureDimensions(color_tex, 0));
+    let dim = picture_size();
     let fdim = vec2<f32>(dim);
     let clamped_uv = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
     if (u.interpolate_tex == 0u) {
         let ij = clamp(vec2<i32>(clamped_uv * fdim), vec2<i32>(0), dim - vec2<i32>(1));
-        return textureLoad(color_tex, ij, 0);
+        return picture_texel(ij.x, ij.y);
     }
     let coord = clamped_uv * fdim - vec2<f32>(0.5);
     let i0 = clamp(vec2<i32>(floor(coord)), vec2<i32>(0), dim - vec2<i32>(1));
     let i1 = min(i0 + vec2<i32>(1), dim - vec2<i32>(1));
     let f = clamp(coord - vec2<f32>(i0), vec2<f32>(0.0), vec2<f32>(1.0));
-    let c00 = textureLoad(color_tex, vec2<i32>(i0.x, i0.y), 0);
-    let c10 = textureLoad(color_tex, vec2<i32>(i1.x, i0.y), 0);
-    let c01 = textureLoad(color_tex, vec2<i32>(i0.x, i1.y), 0);
-    let c11 = textureLoad(color_tex, vec2<i32>(i1.x, i1.y), 0);
+    let c00 = picture_texel(i0.x, i0.y);
+    let c10 = picture_texel(i1.x, i0.y);
+    let c01 = picture_texel(i0.x, i1.y);
+    let c11 = picture_texel(i1.x, i1.y);
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
@@ -263,7 +257,7 @@ fn fs_pick(in: VsOut) -> @location(0) vec2<u32> {
     }
     var idx = in.vertex_id;
     if (u.pick_from_uv != 0u) {
-        let dim = vec2<i32>(textureDimensions(color_tex, 0));
+        let dim = picture_size();
         let ij = clamp(vec2<i32>(in.uv * vec2<f32>(dim)), vec2<i32>(0), dim - vec2<i32>(1));
         idx = u32(ij.x + ij.y * dim.x);
     }

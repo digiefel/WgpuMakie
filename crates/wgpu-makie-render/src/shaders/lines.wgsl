@@ -35,8 +35,7 @@ struct Uniforms {
 @group(0) @binding(3) var<storage, read> scalar_colors: array<f32>;
 @group(0) @binding(4) var<storage, read> linewidths: array<f32>;
 @group(0) @binding(5) var<storage, read> orig_indices: array<u32>;
-@group(0) @binding(6) var cmap_tex: texture_2d<f32>;
-@group(0) @binding(7) var cmap_samp: sampler;
+@group(0) @binding(6) var<storage, read> colormap: Picture;
 // Makie's dash pattern: a signed distance, in line widths, sampled evenly over one period of
 // `pattern_len` line widths. The line is drawn where it is below 0.
 @group(0) @binding(8) var<storage, read> pattern: array<f32>;
@@ -75,24 +74,6 @@ fn fetch_color(idx: u32) -> vec4<f32> {
         return vec4<f32>(val, 0.0, 0.0, 0.0);
     }
     return u.uniform_color;
-}
-
-fn eval_cmap(val: f32) -> vec4<f32> {
-    let cmin = u.colorrange.x;
-    let cmax = u.colorrange.y;
-    if (val < cmin) {
-        return u.lowclip_color;
-    } else if (val > cmax) {
-        return u.highclip_color;
-    } else if (!(val >= cmin && val <= cmax)) {
-        return u.nan_color;
-    }
-    let span = max(cmax - cmin, 1e-20);
-    var i01 = clamp((val - cmin) / span, 0.0, 1.0);
-    let tex_w = f32(textureDimensions(cmap_tex, 0).x);
-    let step = 1.0 / max(tex_w, 1.0);
-    i01 = (1.0 - step) * i01 + 0.5 * step;
-    return textureSampleLevel(cmap_tex, cmap_samp, vec2<f32>(i01, 0.5), 0.0);
 }
 
 fn to_screen(clip: vec4<f32>) -> vec3<f32> {

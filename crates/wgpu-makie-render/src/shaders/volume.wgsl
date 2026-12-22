@@ -37,8 +37,7 @@ struct Uniforms {
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var vol_tex: texture_3d<f32>;
-@group(0) @binding(2) var cmap_tex: texture_2d<f32>;
-@group(0) @binding(3) var cmap_samp: sampler;
+@group(0) @binding(2) var<storage, read> colormap: Picture;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -93,24 +92,6 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     out.clip_pos = clip;
     out.local_pos = local_p;
     return out;
-}
-
-fn eval_cmap(val: f32) -> vec4<f32> {
-    let cmin = u.colorrange.x;
-    let cmax = u.colorrange.y;
-    if (val < cmin) {
-        return u.lowclip_color;
-    } else if (val > cmax) {
-        return u.highclip_color;
-    } else if (!(val >= cmin && val <= cmax)) {
-        return u.nan_color;
-    }
-    let span = max(cmax - cmin, 1e-20);
-    var i01 = clamp((val - cmin) / span, 0.0, 1.0);
-    let tex_w = f32(textureDimensions(cmap_tex, 0).x);
-    let step = 1.0 / max(tex_w, 1.0);
-    i01 = (1.0 - step) * i01 + 0.5 * step;
-    return textureSampleLevel(cmap_tex, cmap_samp, vec2<f32>(i01, 0.5), 0.0);
 }
 
 // Manual trilinear lookup so R32Float 3D volumes work identically across WebGPU and WebGL2.
