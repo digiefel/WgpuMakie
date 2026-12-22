@@ -85,12 +85,12 @@ end
         reds() = count(c -> red(c) > 0.9 && blue(c) < 0.1, Makie.colorbuffer(screen))
         shown = reds()
         @test shown > 100
-        foreach(x -> scatter!(before, Point2f(x, 10)), 10:20)
+        foreach(x -> scatter!(before, Point2f(x, 10); color = :black), 10:20)
         WgpuMakie.flush_updates!(screen; reconcile_tree = true)
         background.color = :green
         Makie.colorbuffer(screen)
         ## The viewer sorts the plots again when one arrives.
-        scatter!(after, Point2f(10, 10); markersize = 1)
+        scatter!(after, Point2f(10, 10); color = :black, markersize = 1)
         WgpuMakie.flush_updates!(screen; reconcile_tree = true)
         @test reds() == shown
         close(screen)
