@@ -217,8 +217,8 @@ pub fn color_source_buffers(
         ColorSource::Uniform { rgba } => (
             0,
             *rgba,
-            create_dummy_storage(device, "dummy_col_rgba"),
-            create_dummy_storage(device, "dummy_col_scalar"),
+            dummy.clone(),
+            dummy.clone(),
         ),
         ColorSource::PerVertexRgba { data } => {
             let f32s = data.as_f32().unwrap_or_default();
@@ -228,12 +228,11 @@ pub fn color_source_buffers(
                 wgpu::BufferUsages::STORAGE,
                 bytemuck::cast_slice(&f32s),
             );
-            let _ = dummy;
             (
                 1,
                 [1.0; 4],
                 buf,
-                create_dummy_storage(device, "dummy_col_scalar"),
+                dummy.clone(),
             )
         }
         ColorSource::PerVertexScalar { data } => {
@@ -247,15 +246,15 @@ pub fn color_source_buffers(
             (
                 2,
                 [1.0; 4],
-                create_dummy_storage(device, "dummy_col_rgba"),
+                dummy.clone(),
                 buf,
             )
         }
         ColorSource::Texture2D { .. } => (
             0,
             [1.0; 4],
-            create_dummy_storage(device, "dummy_col_rgba"),
-            create_dummy_storage(device, "dummy_col_scalar"),
+            dummy.clone(),
+            dummy.clone(),
         ),
     }
 }
@@ -384,6 +383,8 @@ impl CachedPlotGpu {
 pub struct GpuPlotRecord {
     pub revision: u64,
     pub gpu: CachedPlotGpu,
+    /// The uniforms that the GPU has.
+    pub uniforms: Vec<u8>,
 }
 
 pub struct GpuResourceCache {
@@ -419,7 +420,7 @@ pub fn build_lines_gpu(
                 bytemuck::cast_slice(&f),
             )
         }
-        _ => create_dummy_storage(device, "dummy_lw"),
+        _ => dummy.clone(),
     };
     let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
         device,
@@ -437,18 +438,18 @@ pub fn build_lines_gpu(
     });
     CachedPlotGpu::Lines {
         uniform_buf,
-        pos_buf: create_dummy_storage(device, "lines_pos"),
+        pos_buf: dummy.clone(),
         col_rgba_buf,
         col_scalar_buf,
         width_buf,
-        orig_idx_buf: create_dummy_storage(device, "lines_orig_idx"),
+        orig_idx_buf: dummy.clone(),
         cmap_tex,
         cmap_nearest,
         bind_group: None,
         uploaded_idx_count: 0,
         chosen_for: None,
-        pattern_buf: create_dummy_storage(device, "lines_pattern"),
-        lengths_buf: create_dummy_storage(device, "lines_lengths"),
+        pattern_buf: dummy.clone(),
+        lengths_buf: dummy.clone(),
         lengths_for: None,
     }
 }
@@ -482,7 +483,7 @@ pub fn screen_lengths(points: &[f32], to_clip: &glam::Mat4, res_px: [f32; 2]) ->
     lengths
 }
 
-fn scalar_or_buf_vec4(device: &wgpu::Device, sob: &ScalarOrBuffer, label: &str) -> wgpu::Buffer {
+fn scalar_or_buf_vec4(device: &wgpu::Device, dummy: &wgpu::Buffer, sob: &ScalarOrBuffer, label: &str) -> wgpu::Buffer {
     match sob {
         ScalarOrBuffer::Buffer { stride, data } => {
             let f = pad_stride_to_vec4(&data.as_f32().unwrap_or_default(), *stride);
@@ -493,7 +494,7 @@ fn scalar_or_buf_vec4(device: &wgpu::Device, sob: &ScalarOrBuffer, label: &str) 
                 bytemuck::cast_slice(&f),
             )
         }
-        _ => create_dummy_storage(device, label),
+        _ => dummy.clone(),
     }
 }
 
@@ -605,8 +606,8 @@ pub fn build_scatter_gpu(
     let count = positions.len() / 3;
     let (pos_buf, orig_idx_buf, instance_count) = if has_lod {
         (
-            create_dummy_storage(device, "scatter_lod_placeholder_pos"),
-            create_dummy_storage(device, "scatter_lod_placeholder_idx"),
+            dummy.clone(),
+            dummy.clone(),
             0u32,
         )
     } else {
@@ -958,8 +959,8 @@ pub fn build_meshscatter_gpu(
         wgpu::BufferUsages::STORAGE,
         bytemuck::cast_slice(&inst_pos4),
     );
-    let inst_scale_buf = scalar_or_buf_vec4(device, &data.instance_scales, "ms_inst_scale");
-    let inst_rot_buf = scalar_or_buf_vec4(device, &data.instance_rotations, "ms_inst_rot");
+    let inst_scale_buf = scalar_or_buf_vec4(device, dummy, &data.instance_scales, "ms_inst_scale");
+    let inst_rot_buf = scalar_or_buf_vec4(device, dummy, &data.instance_rotations, "ms_inst_rot");
     let (_, _, col_rgba_buf, col_scalar_buf) =
         color_source_buffers(device, dummy, &data.colors);
     let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(

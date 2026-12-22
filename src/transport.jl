@@ -143,7 +143,7 @@ end
 
 # How long the main thread stays in the viewer, in seconds, before another thread answers for it. When
 # the user drags nothing, the main thread is back sooner.
-const DRAG_AFTER = 0.01
+const DRAG_AFTER = 0.001
 
 # Handle the messages of `vp` that arrive while a drag keeps the main thread.
 function _answer_during_drag!(vp)

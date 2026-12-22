@@ -88,7 +88,15 @@ pub struct WindowInput {
 
 /// Hands a drawn frame to the event loop. It has no room to store one, so that a frame is either taken
 /// or stays with the drawing thread.
-type FrameSender = std::sync::mpsc::SyncSender<(wgpu::Queue, wgpu::SurfaceTexture)>;
+type FrameSender = std::sync::mpsc::SyncSender<DrawnFrame>;
+
+/// A frame for the event loop to show, which then drops `shown`: until then the drawing thread waits,
+/// since a window can't start a frame before the one before is shown.
+struct DrawnFrame {
+    queue: wgpu::Queue,
+    texture: wgpu::SurfaceTexture,
+    shown: Sender<()>,
+}
 
 /// The inbox of a figure's drawing thread, for Julia's messages.
 pub struct Figure {
@@ -720,11 +728,16 @@ impl ViewerApp {
         match self.shows.take() {
             None => ws.queue.present(frame),
             Some(shows) => {
-                if let Err(std::sync::mpsc::SendError((queue, frame))) = shows.send((ws.queue.clone(), frame)) {
-                    queue.present(frame);
-                    // This thread has no event loop that would hand its changes to macOS.
-                    #[cfg(target_os = "macos")]
-                    objc2_quartz_core::CATransaction::flush();
+                let (shown, wait) = std::sync::mpsc::channel();
+                match shows.send(DrawnFrame { queue: ws.queue.clone(), texture: frame, shown }) {
+                    // An error means that the event loop has dropped `shown`.
+                    Ok(()) => drop(wait.recv()),
+                    Err(std::sync::mpsc::SendError(frame)) => {
+                        frame.queue.present(frame.texture);
+                        // This thread has no event loop that would hand its changes to macOS.
+                        #[cfg(target_os = "macos")]
+                        objc2_quartz_core::CATransaction::flush();
+                    }
                 }
             }
         }
@@ -1659,8 +1672,7 @@ pub struct Gpu {
     pipelines: Vec<wgpu_makie_render::RenderPipelines>,
     // Configuring a surface waits until the queue of the device is empty, and wgpu fails with
     // "Failed to wait for GPU to come idle" if another thread submits work meanwhile. Each drawing
-    // thread holds this lock while it draws a frame, picks a plot, or configures its surface, and the
-    // event loop while it shows a frame.
+    // thread holds this lock while it draws a frame, picks a plot, or configures its surface.
     submitting: Arc<Mutex<()>>,
 }
 
@@ -1783,6 +1795,10 @@ impl ApplicationHandler<HubEvent> for Hub {
         let Some(shown) = self.windows.get(&window_id).and_then(|id| self.shown.get_mut(id)) else {
             return;
         };
+        // macOS keeps the last frame of a window, and asks for the same frame again after each new size.
+        if cfg!(target_os = "macos") && event == WindowEvent::RedrawRequested {
+            return;
+        }
         let response = shown.egui_state.on_window_event(&shown.window, &event);
         let waits = cfg!(target_os = "macos")
             && matches!(event, WindowEvent::Resized(_))
@@ -1804,10 +1820,9 @@ impl ApplicationHandler<HubEvent> for Hub {
         //     event loop         │ waits for frame 2 │ shows it
         //     drawing thread     │ lays out, draws 2 │
         if let (Ok(()), Some(frame)) = (sent, frame) {
-            if let Ok((queue, frame)) = frame.recv_timeout(FRAME_WAIT) {
-                let submitting = self.gpu.as_ref().map(|gpu| gpu.submitting.clone());
-                let _submitting = submitting.as_ref().map(|lock| lock.lock().unwrap_or_else(|e| e.into_inner()));
-                queue.present(frame);
+            if let Ok(DrawnFrame { queue, texture, shown }) = frame.recv_timeout(FRAME_WAIT) {
+                queue.present(texture);
+                drop(shown);
             }
         }
     }

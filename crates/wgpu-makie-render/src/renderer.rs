@@ -343,6 +343,7 @@ impl WgpuRenderer {
                 GpuPlotRecord {
                     revision: entry.revision,
                     gpu,
+                    uniforms: Vec::new(),
                 },
             );
         }
@@ -470,6 +471,10 @@ impl WgpuRenderer {
                 continue;
             };
             let scene = &scene_node.state;
+            // Nothing draws a hidden plot. The first frame that shows it brings it up to date.
+            if !scene.visible || !entry.payload.visible {
+                continue;
+            }
             let obj_id = self.id_to_obj.get(&pid).copied().unwrap_or(0);
             let rec = self.cache.plots.get_mut(&pid).unwrap();
             update_one_plot(
@@ -490,7 +495,9 @@ impl WgpuRenderer {
                 &self.nearest_sampler,
                 &self.dummy_rgba_tex.1,
                 &self.atlas_tex.1,
+                &self.dummy_storage,
                 &mut rec.gpu,
+                &mut rec.uniforms,
             );
         }
     }
@@ -1330,6 +1337,15 @@ fn try_stream_update_in_place(
     }
 }
 
+// Write the uniforms of a plot, unless the GPU has them already.
+fn write_uniforms(queue: &wgpu::Queue, buffer: &wgpu::Buffer, uniforms: &[u8], last: &mut Vec<u8>) {
+    if last != uniforms {
+        queue.write_buffer(buffer, 0, uniforms);
+        last.clear();
+        last.extend_from_slice(uniforms);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_one_plot(
     device: &wgpu::Device,
@@ -1349,7 +1365,9 @@ fn update_one_plot(
     nearest_samp: &wgpu::Sampler,
     fallback_tex: &wgpu::TextureView,
     atlas_view: &wgpu::TextureView,
+    dummy: &wgpu::Buffer,
     gpu: &mut CachedPlotGpu,
+    last_uniforms: &mut Vec<u8>,
 ) {
     let payload = &entry.payload;
     let billboard = match &payload.primitive {
@@ -1409,7 +1427,7 @@ fn update_one_plot(
                     Some(samples) if !samples.is_empty() => {
                         create_buffer_with_data(device, "lines_pattern", usage, bytemuck::cast_slice(samples))
                     }
-                    _ => create_dummy_storage(device, "lines_pattern"),
+                    _ => dummy.clone(),
                 };
                 *bind_group = None;
             }
@@ -1460,7 +1478,7 @@ fn update_one_plot(
                 linecap: d.linecap as u32,
                 has_pattern: u32::from(has_pattern),
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
@@ -1643,7 +1661,7 @@ fn update_one_plot(
                 num_clip_planes: n_clips as u32,
                 object_id: obj_id,
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
@@ -1730,7 +1748,7 @@ fn update_one_plot(
                 num_clip_planes: n_clips as u32,
                 object_id: obj_id,
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
@@ -1818,7 +1836,7 @@ fn update_one_plot(
                 num_point_lights: lights.num_point,
                 _pad0: [0, 0],
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let c_view = color_tex
                     .as_ref()
@@ -1911,7 +1929,7 @@ fn update_one_plot(
                 num_point_lights: lights.num_point,
                 _pad0: [0, 0],
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let c_view = color_tex
                     .as_ref()
@@ -2001,7 +2019,7 @@ fn update_one_plot(
                 object_id: obj_id,
                 depth_shift: payload.depth_shift,
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
@@ -2089,7 +2107,7 @@ fn update_one_plot(
                 num_dir_lights: lights.num_dir,
                 num_point_lights: lights.num_point,
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
