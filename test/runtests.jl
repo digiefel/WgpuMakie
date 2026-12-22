@@ -368,7 +368,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
 
     include("editor_panel.jl")
 
-    @testset "An undo from code shows in the window and in the viewer's editor" begin
+    @testset "A move along the timeline of the edits shows in the window and in the viewer's editor" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])
         dots = scatter!(ax, 1:3; color = :red)
@@ -380,7 +380,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
         WgpuMakie._handle_viewer_event!(screen, Dict("op" => "editor_command",
             "command" => Dict("cmd" => "set_plot_attr", "plot_id" => objectid(dots), "key" => "color", "expr" => ":blue")))
         @test Makie.colorbuffer(fig) != first_picture
-        @test Grafico.undo!(fig)
+        Grafico.seek!(Grafico.timeline(fig), 0)
         @test Makie.colorbuffer(fig) == first_picture
         close(screen)
     end
@@ -680,7 +680,6 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
             "op" => "editor_command",
             "command" => Dict(
                 "cmd" => "change_layout",
-                "undo_id" => 1,
                 "change" => Dict(
                     "kind" => "resize_split",
                     "grid_id" => only(lmeta["splits"])["grid_id"],
@@ -699,7 +698,6 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
             "op" => "editor_command",
             "command" => Dict(
                 "cmd" => "change_layout",
-                "undo_id" => 2,
                 "change" => Dict(
                     "kind" => "move_block",
                     "block_id" => leg_block["block_id"],
@@ -1307,20 +1305,20 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
 
         # A legend moved inside and back to the right has no alignment left, and lands at its preview
         legend_m() = only(filter(b -> b isa Makie.Legend, fig_m.content))
-        function move_legend(undo_id, place)
+        function move_legend(place)
             WgpuMakie._extract_layout_meta(scr_m, fig_m)
             change = Dict("kind" => "move_block", "block_id" => UInt64(objectid(legend_m())), "place" => place)
             preview = Dict(only(Grafico.editor(fig_m)(Dict("cmd" => "preview_layout", "changes" => [change]))))[change["block_id"]]
             WgpuMakie._handle_viewer_event!(scr_m, Dict(
                 "op" => "editor_command",
-                "command" => Dict("cmd" => "change_layout", "undo_id" => undo_id, "change" => change),
+                "command" => Dict("cmd" => "change_layout", "change" => change),
             ))
             return preview
         end
         ax_id = UInt64(objectid(first(filter(b -> b isa Makie.Axis, fig_m.content))))
-        move_legend(1, Dict("at" => "inside", "target_id" => ax_id, "bbox_px" => Float32[300, 300, 60, 40]))
+        move_legend(Dict("at" => "inside", "target_id" => ax_id, "bbox_px" => Float32[300, 300, 60, 40]))
         @test haskey(Grafico.graphic(fig_m)[].theme.settings.Legend, :halign)
-        preview_right = move_legend(2, Dict("at" => "beside_all", "side" => "right"))
+        preview_right = move_legend(Dict("at" => "beside_all", "side" => "right"))
         @test !haskey(Grafico.graphic(fig_m)[].theme.settings.Legend, :halign)
         @test !haskey(Grafico.graphic(fig_m)[].theme.settings.Legend, :valign)
         @test all(abs.(preview_right .- WgpuMakie._block_bbox_px(legend_m())) .< 6.0f0)

@@ -39,7 +39,7 @@ function _follow_editor!(screen::Screen)
         screen = weak.value
         ## `_handle_editor_command!` sends the changes of the figure and then the state.
         (screen === nothing || !screen.open || screen.running_command[]) && return
-        ## An undo from code can also have failed or changed the layout.
+        ## A move along the timeline of the edits can also have failed or changed the layout.
         flush_updates!(screen; include_axes = true, include_layout = true)
         # TODO: hold back the editor state too while the client applies messages.
         sync_editor_state!(screen, state)

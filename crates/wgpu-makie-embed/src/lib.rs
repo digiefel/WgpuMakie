@@ -6,7 +6,7 @@ use wgpu_makie_editor::{
     draw_toolbar, show_timeline_bar, EditorAction, EditorModel,
 };
 use wgpu_makie_proto::{
-    read_frame, ClientMessage, EditorCommand, Fingers, LayoutBlockKind, PointerEventKind, ProtoError,
+    read_frame, ClientMessage, Fingers, LayoutBlockKind, PointerEventKind, ProtoError,
     ServerMessage,
 };
 use wgpu_makie_render::{PendingPick, RenderPipelines, WgpuRenderer};
@@ -452,23 +452,8 @@ impl EmbeddedViewer {
                     } else if let Some(br) = mo.brush {
                         self.editor.brush = Some(br);
                     }
-                    if let Some((fwd, inv)) = mo.undo_pair {
-                        self.editor.push_undo_pair(
-                            ClientMessage::EditorCommand { command: fwd },
-                            ClientMessage::EditorCommand { command: inv },
-                        );
-                    }
                     let created = !mo.messages.is_empty();
                     for msg in mo.messages {
-                        match &msg {
-                            ClientMessage::EditorCommand {
-                                command: cmd @ EditorCommand::AddMark { .. },
-                            } => self.editor.record_pending_add_mark(cmd.clone()),
-                            ClientMessage::EditorCommand {
-                                command: cmd @ EditorCommand::AddInset { .. },
-                            } => self.editor.record_pending_add_inset(cmd.clone()),
-                            _ => {}
-                        }
                         self.outbound.push(msg);
                     }
                     if created && !matches!(self.editor.tool_mode, ToolMode::Brush | ToolMode::Edit) {
@@ -754,6 +739,8 @@ mod tests {
                     colorbar: vec![],
                     code: "@plot data(rows)".into(),
                     error: None,
+                    previous_step: None,
+                    next_step: None,
                 },
             },
         ];

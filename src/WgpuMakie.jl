@@ -164,7 +164,7 @@ public ScrollArea, content_height!, scroll!, set_visible!
             "columns" => Any[Dict{String, Any}("name" => "V", "kind" => "number", "samples" => ["1", "2"])],
             "header_mapping" => Any[Dict{String, Any}("role" => "x", "value_expr" => ":V", "label" => nothing, "transform_expr" => nothing)]))
         ## Grafico makes the editor of a figure. This one shows a state and makes no edits.
-        editor = (; history = (; done = [], undone = []), state = Observable{Any}(state), selection = Observable{Any}(nothing),
+        editor = (; state = Observable{Any}(state), selection = Observable{Any}(nothing),
             brush_selection = Observable{Any}(nothing), include_imports = false, include_figure = false)
         panel = EditorPanel.PlotEditor(scr, editor, state)
         window = Screen(nothing, ScreenConfig("Layers", false, 1.0f0, (300, 760), :zoom))

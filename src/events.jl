@@ -243,8 +243,11 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
         pid = UInt64(msg["plot_id"])
         vis = Bool(msg["visible"])
         plt = get(screen.id_to_plot, pid, nothing)
-        if !isnothing(plt)
-            plt.visible[] = vis
+        if !isnothing(plt) && isnothing(_editor(screen))
+            plt.visible = vis
+        elseif !isnothing(plt)
+            ## An edit, which becomes a step of the timeline.
+            _handle_editor_command!(screen, Dict{String, Any}("cmd" => "set_plot_attr", "plot_id" => pid, "key" => "visible", "expr" => string(vis)))
         end
     elseif op == "editor_command"
         _handle_editor_command!(screen, msg["command"])

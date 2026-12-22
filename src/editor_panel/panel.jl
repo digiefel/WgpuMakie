@@ -97,8 +97,8 @@ the editor inside its own window shows in the panel.
 
 For a figure of a Grafico plot, an edit changes the plot and its code. For any other Makie figure, it
 changes the attributes of the axes and the plots, once the figure has an editor, which
-`Grafico.editor(figure)` makes. `Grafico.undo!(figure)` takes back the last edit, and so
-does Ctrl+Z, or Cmd+Z on macOS, in the panel.
+`Grafico.editor(figure)` makes. Ctrl+Z in the panel, or Cmd+Z on macOS, takes back the last edit: it
+moves the figure back along `Grafico.timeline(figure)`.
 """
 function plot_editor(figure::Figure)
     screen = Makie.getscreen(figure.scene)
@@ -506,8 +506,8 @@ function listen_to_bar!(panel::PlotEditor, tabs)
     for tab in tabs
         on_click(() -> after_event(() -> show_tab!(panel, tab), panel), bar[tab])
     end
-    on_click(() -> send!(panel, command("undo")), bar[:undo])
-    on_click(() -> send!(panel, command("redo")), bar[:redo])
+    on_click(() -> send!(panel, command("seek"; to = "previous_step")), bar[:undo])
+    on_click(() -> send!(panel, command("seek"; to = "next_step")), bar[:redo])
     events = Makie.events(panel.figure)
     on(panel.figure.scene, events.keyboardbutton) do event
         control = !isdisjoint(events.keyboardstate, (Keyboard.left_control, Keyboard.right_control, Keyboard.left_super, Keyboard.right_super))
@@ -515,23 +515,23 @@ function listen_to_bar!(panel::PlotEditor, tabs)
         typing = any(block -> block isa Textbox && block.focused[], blocks(panel))
         (event.action == Keyboard.press && control && !typing) || return Consume(false)
         shift = !isdisjoint(events.keyboardstate, (Keyboard.left_shift, Keyboard.right_shift))
-        event.key == Keyboard.z && send!(panel, command(shift ? "redo" : "undo"))
-        event.key == Keyboard.y && send!(panel, command("redo"))
+        event.key == Keyboard.z && send!(panel, command("seek"; to = shift ? "next_step" : "previous_step"))
+        event.key == Keyboard.y && send!(panel, command("seek"; to = "next_step"))
         return Consume(event.key in (Keyboard.z, Keyboard.y))
     end
     return
 end
 
 function show_bar!(panel::PlotEditor)
-    (; done, undone) = panel.editor.history
+    can_go(step) = get(panel.state, step, nothing) !== nothing
     paint!(plate, color) = set!(plate.drawingcolor, fill(color, length(plate.drawing[])))
     for (key, plate) in panel.bar
         key isa Tab || continue
         set!(plate.color, key == panel.tab ? CHOSEN_COLOR : with_alpha(PANEL_COLOR, 0))
         paint!(plate, key == panel.tab ? RGBAf(1, 1, 1, 1) : MUTED_TEXT)
     end
-    paint!(panel.bar[:undo], isempty(done) ? BORDER_COLOR : VALUE_TEXT)
-    paint!(panel.bar[:redo], isempty(undone) ? BORDER_COLOR : VALUE_TEXT)
+    paint!(panel.bar[:undo], can_go("previous_step") ? VALUE_TEXT : BORDER_COLOR)
+    paint!(panel.bar[:redo], can_go("next_step") ? VALUE_TEXT : BORDER_COLOR)
     set!(panel.tab_title.text, title(panel.tab))
     return
 end
