@@ -144,21 +144,9 @@ mutable struct Screen <: Makie.MakieScreen
     opened::UInt64
     rest::Timer
     syncing_from_viewer::Ref{Bool}
-    syncing_editor::Ref{Bool}
-    selection::Observable{Any}
-    brush_selection::Observable{Any}
-    id_to_block::Dict{UInt64, Any}
-    # What undo and redo exchange with the current layout, by the undo id of each change of the
-    # layout: an `Arrangement`, or the plot of a figure made by `@plot`.
-    saved_layouts::Dict{UInt64, Any}
-    history::EditHistory
-    annotations::Vector{AnnotationLine}
-    editor_include_imports::Bool
-    editor_include_figure::Bool
-    last_editor_error::Union{Nothing, String}
+    # Whether the editor runs a command of the viewer, which then gets the changes at the end.
+    running_command::Ref{Bool}
     editor_observers::Vector{Any}
-    # The last state sent to the editor, which the editor panels made of Makie blocks show.
-    editor_state::Observable{Any}
     editor_visible::Observable{Bool}
     # Notified after each update of the window.
     updated::Observable{Nothing}
@@ -208,17 +196,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Timer(0),
         Ref(false),
         Ref(false),
-        Observable{Any}(nothing),
-        Observable{Any}(nothing),
-        Dict{UInt64, Any}(),
-        Dict{UInt64, Any}(),
-        EditHistory(),
-        AnnotationLine[],
-        false,
-        false,
-        nothing,
         Any[],
-        Observable{Any}(nothing),
         Observable(false),
         Observable(nothing),
         Base.Event(),
@@ -376,8 +354,7 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         finally
             screen.defer_flush[] = false
         end
-        _attach_editor_observers!(screen)
-        sync_editor_state!(screen)
+        _follow_editor!(screen)
         return screen
     end
 end
@@ -500,10 +477,6 @@ function _clear_observers!(screen::Screen)
     empty!(screen.id_to_plot)
     empty!(screen.plot_zorder)
     empty!(screen.id_to_axis)
-    empty!(screen.id_to_block)
-    empty!(screen.saved_layouts)
-    empty!(screen.history)
-    empty!(screen.annotations)
     empty!(screen.dirty_scenes)
     empty!(screen.dirty_axes)
     empty!(screen.dirty_plots)

@@ -5,11 +5,11 @@ title(::CodeTab) = "Code"
 icon(::CodeTab) = CODE_ICON
 
 function cards(panel, ::CodeTab)
-    (; editor_include_imports, editor_include_figure) = panel.screen
-    setting(key) = CodeSetting(editor_include_imports, editor_include_figure, key)
+    (; include_imports, include_figure) = panel.editor
+    setting(key) = CodeSetting(include_imports, include_figure, key)
     (; code) = (; code = panel.state["code"])
     return [CardLines(:code, [
-        Toggles([("Imports", setting(:imports), editor_include_imports), ("Figure", setting(:figure), editor_include_figure)]),
+        Toggles([("Imports", setting(:imports), include_imports), ("Figure", setting(:figure), include_figure)]),
         Buttons(["Copy Code" => CopyText(code)]),
         CodeText(code),
     ])]

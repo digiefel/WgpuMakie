@@ -3,6 +3,7 @@
 # edge, or by any point with the Edit tool. With the Brush tool, drag a rectangle over
 # points to select them.
 
+using Grafico
 using WgpuMakie
 
 xs = collect(Float32, range(0.0f0, 12.0f0; length = 260))
@@ -43,8 +44,10 @@ Colorbar(fig[2, 1:2]; vertical = false, colormap = :plasma, limits = (minimum(y2
 colgap!(fig.layout, 1, 22)
 rowgap!(fig.layout, 1, 22)
 
+# A figure made with Makie alone has an editor once Grafico makes one.
+editor = Grafico.editor(fig)
 screen = display(fig; title = "WgpuMakie Layout, Insets & Brushing")
-on(screen.brush_selection) do sel
+on(editor.brush_selection) do sel
     isnothing(sel) && return
     count = sum(length(idxs) for (_, idxs) in sel.plots)
     println("Brushed ", count, " vertices inside ", sel.rect)
