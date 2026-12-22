@@ -217,8 +217,8 @@ struct _PlotDirtyHook
     scene::Scene
     plot::AbstractPlot
 end
-function (h::_PlotDirtyHook)(_)
-    @lock h.screen.sync_lock push!(h.screen.dirty_plots, (h.scene, h.plot))
+function (h::_PlotDirtyHook)(names)
+    @lock h.screen.sync_lock union!(get!(Set{Symbol}, h.screen.changed_plots, (h.scene, h.plot)), names)
     _schedule_flush!(h.screen)
     return nothing
 end
@@ -250,7 +250,8 @@ function _register_plot_observers!(screen, scene::Scene, plot::AbstractPlot)
         pid = UInt64(objectid(plot))
         screen.id_to_plot[pid] = plot
         if !haskey(screen.plot_observers, pid)
-            obs_fn = on(_PlotDirtyHook(screen, scene, plot), plot.attributes.onchange)
+            ## Before the listener of Makie, which removes most of the names.
+            obs_fn = on(_PlotDirtyHook(screen, scene, plot), plot.attributes.onchange; priority = 1000)
             screen.plot_observers[pid] = (plot, obs_fn)
         end
     end
@@ -344,6 +345,7 @@ function _send_batch!(screen, msgs)
         for msg in msgs
             if msg["op"] == "remove_plot"
                 delete!(screen.sent_points, msg["id"])
+                delete!(screen.sent_values, msg["id"])
             elseif msg["op"] == "upsert_plot" && msg["plot"]["primitive"]["kind"] in ("lines", "scatter")
                 screen.sent_points[msg["plot"]["id"]] = get(msg["plot"]["primitive"]["positions"], "id", UInt64(0))
             end
@@ -573,14 +575,19 @@ function _collect_flush_msgs!(
                 _reconcile_live_tree!(screen, msgs, emitted_plots, emitted_scenes)
             end
 
-            dirty_sc, dirty_ax, dirty_pl = @lock screen.sync_lock begin
+            dirty_sc, dirty_ax, dirty_pl, changed_pl = @lock screen.sync_lock begin
                 sc = collect(screen.dirty_scenes)
                 empty!(screen.dirty_scenes)
                 ax = collect(screen.dirty_axes)
                 empty!(screen.dirty_axes)
                 pl = collect(screen.dirty_plots)
                 empty!(screen.dirty_plots)
-                (sc, ax, pl)
+                changed = copy(screen.changed_plots)
+                empty!(screen.changed_plots)
+                (sc, ax, pl, changed)
+            end
+            for ((scene, plot), names) in changed_pl
+                payload_changed(screen, plot, names) && push!(dirty_pl, (scene, plot))
             end
 
             for sc in dirty_sc

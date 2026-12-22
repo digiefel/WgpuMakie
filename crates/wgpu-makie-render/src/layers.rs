@@ -86,16 +86,20 @@ impl WgpuRenderer {
     }
 
     /// Tell the shaders the layers of the plots.
-    pub(crate) fn write_layers(&self, queue: &wgpu::Queue) {
+    pub(crate) fn write_layers(&mut self, queue: &wgpu::Queue) {
         for (pid, layers) in &self.layers {
-            let (buffer, first, depth) = match self.cache.plots.get(pid).map(|rec| &rec.gpu) {
-                Some(CachedPlotGpu::Sprites { uniform_buf, .. }) => (uniform_buf, offset_of!(SpritesUniforms, first_layer), offset_of!(SpritesUniforms, flat_depth)),
-                Some(CachedPlotGpu::Lines { uniform_buf, .. }) => (uniform_buf, offset_of!(LinesUniforms, first_layer), offset_of!(LinesUniforms, flat_depth)),
-                Some(CachedPlotGpu::Mesh { uniform_buf, .. }) => (uniform_buf, offset_of!(MeshUniforms, first_layer), offset_of!(MeshUniforms, flat_depth)),
+            let Some(rec) = self.cache.plots.get_mut(pid) else { continue };
+            let (buffer, first, depth) = match &rec.gpu {
+                CachedPlotGpu::Sprites { uniform_buf, .. } => (uniform_buf, offset_of!(SpritesUniforms, first_layer), offset_of!(SpritesUniforms, flat_depth)),
+                CachedPlotGpu::Lines { uniform_buf, .. } => (uniform_buf, offset_of!(LinesUniforms, first_layer), offset_of!(LinesUniforms, flat_depth)),
+                CachedPlotGpu::Mesh { uniform_buf, .. } => (uniform_buf, offset_of!(MeshUniforms, first_layer), offset_of!(MeshUniforms, flat_depth)),
                 _ => continue,
             };
-            queue.write_buffer(buffer, first as u64, &layers.first.to_le_bytes());
-            queue.write_buffer(buffer, depth as u64, &layers.depth.to_le_bytes());
+            // The copy in `uniforms` changes too, so that a plot without layers in the next frame gets new uniforms.
+            for (offset, bytes) in [(first, layers.first.to_le_bytes()), (depth, layers.depth.to_le_bytes())] {
+                queue.write_buffer(buffer, offset as u64, &bytes);
+                rec.uniforms[offset..offset + 4].copy_from_slice(&bytes);
+            }
         }
     }
 }

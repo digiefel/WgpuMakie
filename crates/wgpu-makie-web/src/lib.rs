@@ -377,7 +377,8 @@ mod wasm_host {
             let left = (plot.min.x * ppp).round().max(0.0);
             let top = (plot.min.y * ppp).round().max(0.0);
             let bottom = ((self.logical[1] - plot.max.y) * ppp).round().max(0.0);
-            self.viewer.renderer.set_plot_offset_px([left, bottom]);
+            let rise = (self.viewer.graph.rise(plot.height()) * ppp).round();
+            self.viewer.renderer.set_plot_offset_px([left, bottom + rise]);
             self.viewer.renderer.set_plot_clip_rect_px(Some([
                 left,
                 top,

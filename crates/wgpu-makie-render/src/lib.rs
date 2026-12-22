@@ -968,11 +968,12 @@ mod tests {
                 (HeadlessRenderer::new().expect("headless wgpu init"), graph)
             };
             let (mut renderer, mut graph) = start();
-            // The mesh of the last plot covers the others in the second picture, and is gone in the third.
-            for (x, cover) in [(5.0, 3.0), (5.2, 5.0), (5.4, 20.0), (4.0, 3.0)] {
+            // The last plot covers the others in the second picture, and is gone in the third. Without the
+            // large plot, the others are drawn in the order of the plots again, also those that stay as they are.
+            for (x, cover, visible) in [(5.0, 3.0, true), (5.2, 5.0, true), (5.4, 20.0, true), (4.0, 3.0, true), (4.0, 5.0, false)] {
                 let plots = [
                     plot(1, 0, [x, 5.0, 0.0], &line),
-                    PlotPayload { transparency, ..plot(2, 1, [x, 5.0, 0.0], &primitive) },
+                    PlotPayload { transparency, visible, ..plot(2, 1, [x, 5.0, 0.0], &primitive) },
                     plot(3, 2, [5.0, 5.0, 0.0], &circles(0.5)),
                     plot(4, 3, [5.0, 5.0, 0.0], &line),
                     // Drawn last, but behind the others.
@@ -990,11 +991,11 @@ mod tests {
                 let expected = fresh.render_rgba8(&mut whole, 200, 200).unwrap();
                 let different = picture.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(p, q)| p.iter().zip(*q).any(|(p, q)| p.abs_diff(*q) > 1)).count();
                 assert_eq!(different, 0, "{name}, transparent: {transparency}, at {x}");
-            }
-            // Polygons and meshes are drawn whole.
-            if !transparency && matches!(primitive, PrimitiveKind::Scatter(_) | PrimitiveKind::Lines(_)) {
-                let [drawn, all] = renderer.renderer.count_drawn(&renderer.device, &renderer.queue, 2).expect("hidden pieces are left out");
-                assert!(4 * drawn < 3 * all, "{name}: {drawn} of {all} pieces are drawn");
+                // Polygons and meshes are drawn whole.
+                if x == 4.0 && visible && !transparency && matches!(primitive, PrimitiveKind::Scatter(_) | PrimitiveKind::Lines(_)) {
+                    let [drawn, all] = renderer.renderer.count_drawn(&renderer.device, &renderer.queue, 2).expect("hidden pieces are left out");
+                    assert!(4 * drawn < 3 * all, "{name}: {drawn} of {all} pieces are drawn");
+                }
             }
         }
     }

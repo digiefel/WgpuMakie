@@ -26,6 +26,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     framerate = 30.0,
     interpolate = true,
     toolbar = true,
+    fps = false,
 )
 
 """
@@ -108,7 +109,7 @@ for name in names(Makie; all = true)
 end
 
 export Screen, ScreenConfig
-public ScrollArea, content_height!, scroll!
+public ScrollArea, content_height!, scroll!, set_visible!
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]

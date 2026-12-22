@@ -75,6 +75,12 @@ pub struct SceneGraph {
     pub revision: u64,
 }
 
+/// `points` rounded to whole pixels, which keeps a text sharp while it moves.
+fn to_pixel(points: f32, px_per_unit: f32) -> f32 {
+    let scale = if px_per_unit > 0.0 { px_per_unit } else { 1.0 };
+    (points * scale).round() / scale
+}
+
 impl SceneGraph {
     /// Return `true` when `scene_id` uses a 3D camera (`Camera3D` or `Axis3`).
     pub fn is_3d_scene(&self, scene_id: u64) -> bool {
@@ -129,6 +135,7 @@ impl SceneGraph {
                 let rev = self.revision + 1;
                 self.revision = rev;
                 let sent_viewport = scene.viewport;
+                scene.scroll = scene.scroll.map(|points| to_pixel(points, self.px_per_unit));
                 let (parent, scroll) = (scene.parent, scene.scroll);
                 // Julia can send the scenes of a resized window in any order, so the scenes inside
                 // this one may be there already.
@@ -270,7 +277,8 @@ impl SceneGraph {
             ServerMessage::AckInteraction { seq } => {
                 self.acked_interaction_seq = self.acked_interaction_seq.max(seq);
             }
-            ServerMessage::RequestColorBuffer { .. }
+            ServerMessage::SetFpsVisible { .. }
+            | ServerMessage::RequestColorBuffer { .. }
             | ServerMessage::RequestSvg { .. }
             | ServerMessage::AddSvgFrame { .. }
             | ServerMessage::RequestPick { .. }
@@ -282,6 +290,18 @@ impl SceneGraph {
             | ServerMessage::SyncTimelineState { .. }
             | ServerMessage::Close => {}
         }
+    }
+
+    /// The width and height of the figure, in points, as Julia laid it out last.
+    pub fn root_size(&self) -> Option<[f32; 2]> {
+        let root = self.scenes.get(self.scene_order.first()?)?;
+        Some([root.sent_viewport[2], root.sent_viewport[3]])
+    }
+
+    /// How far the figure moves up, in points, to hang from the top of a room of this height: until
+    /// Julia has laid out the figure in a new size, its last layout keeps its place from the top left.
+    pub fn rise(&self, room: f32) -> f32 {
+        self.root_size().map_or(0.0, |[_, height]| room.round() - height)
     }
 
     /// Move the viewport of a scene by its `scroll` and by that of each scene that contains it, and

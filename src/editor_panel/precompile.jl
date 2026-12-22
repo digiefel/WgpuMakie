@@ -3,7 +3,7 @@
 function click_through!(collect!, panel::PlotEditor)
     show!(state = panel.state) = (update!(panel, state); collect!())
     collect!()
-    events = Makie.events(panel.area.scene)
+    events = Makie.events(panel.page.area.scene)
     function click_all!()
         for block in blocks(panel)
             block isa Union{Dropdown, Textbox, ColorButton} || continue
@@ -28,7 +28,7 @@ function click_through!(collect!, panel::PlotEditor)
     show!(merge(panel.state, Dict("columns" => [], "error" => nothing)))
     panel.open_item = open_item
     show!()
-    scroll!(panel.area, 40)
+    scroll!(panel.page.area, 40)
     collect!()
     ## Every tab, for a Grafico plot and then for any other figure.
     for state in (panel.state, merge(panel.state, Dict("has_grafico" => false))), tab in available_tabs(state)

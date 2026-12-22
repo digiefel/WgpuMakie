@@ -1143,6 +1143,10 @@ pub enum ServerMessage {
     SetToolbarVisible {
         visible: bool,
     },
+    /// Show how many frames the window drew in the last second, or hide it.
+    SetFpsVisible {
+        visible: bool,
+    },
     /// The answer to `PreviewLayout`: for each change, the box of each block after it.
     LayoutPreview {
         seq: u64,
@@ -1183,6 +1187,23 @@ pub enum PointerEventKind {
     Scroll,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FingerPhase {
+    Started,
+    Moved,
+    Ended,
+}
+
+/// A scroll with two fingers on a touchpad.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Fingers {
+    /// How far down the fingers moved the contents under the pointer, in points.
+    pub points: f64,
+    /// Nothing in a browser, which doesn't tell when the fingers touch the touchpad or leave it.
+    pub phase: Option<FingerPhase>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ClientMessage {
@@ -1213,7 +1234,10 @@ pub enum ClientMessage {
         buttons: u8,
         modifiers: u8,
         kind: PointerEventKind,
+        /// The steps of a scroll, where one step is one notch of a mouse wheel.
         scroll: [f64; 2],
+        /// The same scroll in points, if it came from a touchpad.
+        fingers: Option<Fingers>,
     },
     KeyEvent {
         key: String,

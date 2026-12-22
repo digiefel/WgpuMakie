@@ -168,8 +168,7 @@ pub fn draw_toolbar(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
     graph: &SceneGraph,
-    fps: f32,
-    frame_ms: f32,
+    fps: usize,
 ) -> Vec<EditorAction> {
     let mut actions = Vec::new();
     if model.copy_notice_frames > 0 {
@@ -276,7 +275,7 @@ pub fn draw_toolbar(
             if model.show_fps {
                 ui.separator();
                 ui.label(
-                    egui::RichText::new(format!("{:3.0} FPS ({:5.2} ms)", fps, frame_ms))
+                    egui::RichText::new(format!("{fps:3} FPS"))
                         .small()
                         .monospace(),
                 );

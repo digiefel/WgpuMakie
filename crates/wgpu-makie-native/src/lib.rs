@@ -17,7 +17,7 @@
 //! ```
 
 use serde_bytes::ByteBuf;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,7 +26,7 @@ use wgpu_makie_editor::{
     show_timeline_bar, EditorAction, EditorModel, InlineTextEdit,
 };
 use wgpu_makie_proto::{
-    ClientMessage, EditorCommand, LayoutBlockKind, PointerEventKind,
+    ClientMessage, EditorCommand, FingerPhase, Fingers, LayoutBlockKind, PointerEventKind,
     ServerMessage,
 };
 use wgpu_makie_render::{HeadlessRenderer, WgpuRenderer};
@@ -36,7 +36,7 @@ use wgpu_makie_scene::{
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
@@ -81,6 +81,20 @@ pub struct WindowInput {
     consumed: bool,
     repaint: bool,
     scale: f32,
+    /// Where the event loop waits for the frame that follows this event, to show it itself.
+    shows: Option<FrameSender>,
+}
+
+/// Hands a drawn frame to the event loop. It has no room to store one, so that a frame is either taken
+/// or stays with the drawing thread.
+type FrameSender = std::sync::mpsc::SyncSender<DrawnFrame>;
+
+/// A frame for the event loop to show, which then drops `shown`: until then the drawing thread waits,
+/// since a window can't start a frame before the one before is shown.
+struct DrawnFrame {
+    queue: wgpu::Queue,
+    texture: wgpu::SurfaceTexture,
+    shown: Sender<()>,
 }
 
 /// The inbox of a figure's drawing thread, for Julia's messages.
@@ -140,7 +154,7 @@ fn run_figure(inbox: Receiver<DrawInput>, mut app: ViewerApp) {
     let mut early = Vec::new();
     loop {
         let wait = if app.redraw && app.win.is_some() {
-            Some(Duration::ZERO)
+            Some(app.layout_due.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now())))
         } else {
             app.deadline().map(|at| at.saturating_duration_since(Instant::now()))
         };
@@ -176,9 +190,13 @@ fn run_figure(inbox: Receiver<DrawInput>, mut app: ViewerApp) {
             break;
         }
         app.check_deadline();
-        if app.redraw && app.win.is_some() {
+        let waits = app.layout_due.is_some_and(|at| Instant::now() < at);
+        if app.redraw && app.win.is_some() && !waits {
             app.redraw = false;
+            app.layout_due = None;
             app.render_frame();
+            // Without a frame to show, the event loop stops waiting.
+            app.shows = None;
         }
     }
 }
@@ -273,6 +291,8 @@ pub struct WindowState {
     // configures its surface: see `Gpu::submitting`.
     submitting: Arc<Mutex<()>>,
     surface_config: wgpu::SurfaceConfiguration,
+    /// The width and height of the window, in points.
+    size_pts: [f32; 2],
     renderer: WgpuRenderer,
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
@@ -283,7 +303,8 @@ pub struct WindowState {
     start: Instant,
     scale: f32,
     last_frame: Instant,
-    fps_ema: f32,
+    // When the window drew each frame of the last second.
+    drawn: VecDeque<Instant>,
 }
 
 impl WindowState {
@@ -329,7 +350,23 @@ pub struct ViewerApp {
     last_resize_send: Instant,
     resize_in_flight: bool,
     pending_resize_deadline: Option<Instant>,
+    /// Until this time, the frame of a new size waits for its layout.
+    layout_due: Option<Instant>,
+    /// Set while the event loop waits for the next frame.
+    shows: Option<FrameSender>,
 }
+
+/// How long the edge of a window waits at most for the frame of its new size.
+const FRAME_WAIT: Duration = Duration::from_millis(100);
+
+// The size of the figure that fills `rect`, in points.
+fn plot_size(rect: egui::Rect) -> [u32; 2] {
+    [rect.width(), rect.height()].map(|side| side.round().max(64.0) as u32)
+}
+
+/// How long the frame of a new size waits for Julia's layout. After that, the figure draws the old
+/// layout in the new size.
+const LAYOUT_WAIT: Duration = Duration::from_millis(50);
 
 impl ViewerApp {
     fn new(out: Outbound, shell: Shell) -> Self {
@@ -365,6 +402,8 @@ impl ViewerApp {
             last_resize_send: Instant::now(),
             resize_in_flight: false,
             pending_resize_deadline: None,
+            layout_due: None,
+            shows: None,
         }
     }
 
@@ -448,17 +487,18 @@ impl ViewerApp {
         let now = Instant::now();
         let dt = now.duration_since(ws.last_frame).as_secs_f32().max(1e-4);
         ws.last_frame = now;
-        ws.fps_ema = if ws.fps_ema == 0.0 {
-            1.0 / dt
-        } else {
-            ws.fps_ema * 0.9 + (1.0 / dt) * 0.1
-        };
+        ws.drawn.push_back(now);
+        while ws.drawn.front().is_some_and(|&at| now - at >= Duration::from_secs(1)) {
+            ws.drawn.pop_front();
+        }
 
         if let Some(EditorAction::Send(msg)) = self.editor.step_playback(dt as f64) {
             (self.out)(msg);
         }
         let mut needs_redraw = self.editor.is_timeline_playing();
 
+        #[cfg(target_os = "macos")]
+        show_with_window(&ws.surface, self.shows.is_some());
         let frame = match ws.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex)
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
@@ -478,16 +518,24 @@ impl ViewerApp {
 
         let raw_input = ws.take_input();
         let mut editor_actions: Vec<EditorAction> = Vec::new();
-        let fps = ws.fps_ema;
-        let frame_ms = dt * 1000.0;
+        let fps = ws.drawn.len();
         let mut central_rect = self.plot_rect_pts;
         let pixels_per_point = ws.egui_ctx.pixels_per_point().max(0.5);
 
         let full_output = ws.egui_ctx.run_ui(raw_input, |ui| {
             if !self.graph.toolbar_hidden {
                 egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
-                    editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms));
+                    editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps));
                 });
+            } else if self.editor.show_fps {
+                egui::Area::new(egui::Id::unique("wgpu_makie_fps"))
+                    .anchor(egui::Align2::RIGHT_BOTTOM, [-4.0, -4.0])
+                    .interactable(false)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.label(egui::RichText::new(format!("{fps:3} FPS")).small().monospace());
+                        });
+                    });
             }
             if !self.editor.show_inspector_dock {
                 self.editor.hovered_sample = None;
@@ -525,33 +573,13 @@ impl ViewerApp {
             .max(0.0);
         let clip_w_px = (central_rect.width() * pixels_per_point).round().max(0.0);
         let clip_h_px = (central_rect.height() * pixels_per_point).round().max(0.0);
-        ws.renderer.set_plot_offset_px([ox, oy_bottom]);
+        let rise = (self.graph.rise(central_rect.height()) * pixels_per_point).round();
+        ws.renderer.set_plot_offset_px([ox, oy_bottom + rise]);
         ws.renderer
             .set_plot_clip_rect_px(Some([ox, oy_top, clip_w_px, clip_h_px]));
 
-        let cw = central_rect.width().round().max(64.0) as u32;
-        let ch = central_rect.height().round().max(64.0) as u32;
-        let mut pending_resize = None;
-        if self.window_shown && self.last_sent_plot_size != [cw, ch] {
-            let elapsed_ms = self.last_resize_send.elapsed().as_millis();
-            let ready = (!self.resize_in_flight && elapsed_ms >= 33) || elapsed_ms >= 180;
-            if ready {
-                self.last_sent_plot_size = [cw, ch];
-                self.last_resize_send = Instant::now();
-                self.resize_in_flight = true;
-                self.pending_resize_deadline = None;
-                self.graph.size = [cw, ch];
-                pending_resize = Some(ClientMessage::ResizeEvent {
-                    width: cw,
-                    height: ch,
-                    px_per_unit: scale,
-                });
-            } else {
-                let wait_ms = if self.resize_in_flight { 180 } else { 35 };
-                self.pending_resize_deadline =
-                    Some(self.last_resize_send + std::time::Duration::from_millis(wait_ms));
-            }
-        } else {
+        let asks = self.window_shown && self.last_sent_plot_size != plot_size(self.plot_rect_pts);
+        if !asks {
             self.pending_resize_deadline = None;
         }
 
@@ -619,7 +647,22 @@ impl ViewerApp {
         let mut cmd_bufs = extra_cmds;
         cmd_bufs.push(encoder.finish());
         ws.queue.submit(cmd_bufs);
-        ws.queue.present(frame);
+        match self.shows.take() {
+            None => ws.queue.present(frame),
+            Some(shows) => {
+                let (shown, wait) = std::sync::mpsc::channel();
+                match shows.send(DrawnFrame { queue: ws.queue.clone(), texture: frame, shown }) {
+                    // An error means that the event loop has dropped `shown`.
+                    Ok(()) => drop(wait.recv()),
+                    Err(std::sync::mpsc::SendError(frame)) => {
+                        frame.queue.present(frame.texture);
+                        // This thread has no event loop that would hand its changes to macOS.
+                        #[cfg(target_os = "macos")]
+                        objc2_quartz_core::CATransaction::flush();
+                    }
+                }
+            }
+        }
 
         let mut copy_text: Option<String> = None;
         for act in editor_actions {
@@ -631,7 +674,6 @@ impl ViewerApp {
                     }
                     self.resize_in_flight = false;
                     self.pending_resize_deadline = None;
-                    self.last_resize_send = Instant::now() - std::time::Duration::from_millis(100);
                     needs_redraw = true;
                     self.send(ClientMessage::EditorVisibilityChanged {
                         visible: self.graph.editor_visible,
@@ -655,11 +697,47 @@ impl ViewerApp {
                 ws.egui_ctx.copy_text(text);
             }
         }
-        if let Some(msg) = pending_resize {
-            self.send(msg);
+        if asks {
+            self.ask_layout();
         }
         if needs_redraw {
             self.redraw = true;
+        }
+    }
+}
+
+// When a window has a new size, macOS shows its last frame until the next one is ready. By default it
+// stretches that frame to the new size, so everything in it would move up and down during a resize.
+// Instead, the frame stays at the top left:
+//
+//     last frame    default            here
+//     ┌──────┐      ┌─────────┐        ┌──────┬──┐
+//     │ text │      │         │        │ text │  │
+//     └──────┘      │  text   │        ├──────┘  │
+//                   └─────────┘        └─────────┘
+#[cfg(target_os = "macos")]
+fn hang_from_top_left(surface: &wgpu::Surface<'static>) {
+    use objc2_quartz_core::{kCAGravityBottomLeft, kCAGravityTopLeft};
+    // SAFETY: `as_hal` gives nothing unless Metal draws the surface, and the two names are constants.
+    unsafe {
+        if let Some(surface) = surface.as_hal::<wgpu::hal::api::Metal>() {
+            let layer = surface.render_layer().lock();
+            // Core Animation calls the edge with the larger y the top. The view of winit counts y down.
+            let flipped = layer.contentsAreFlipped();
+            layer.setContentsGravity(if flipped { kCAGravityBottomLeft } else { kCAGravityTopLeft });
+        }
+    }
+}
+
+// Let macOS show the next frame of `surface` together with the changes that the main thread makes to the
+// window, or as soon as the frame is ready.
+#[cfg(target_os = "macos")]
+fn show_with_window(surface: &wgpu::Surface<'static>, with_window: bool) {
+    // SAFETY: `as_hal` gives nothing unless Metal draws the surface.
+    if let Some(surface) = unsafe { surface.as_hal::<wgpu::hal::api::Metal>() } {
+        let layer = surface.render_layer().lock();
+        if layer.presentsWithTransaction() != with_window {
+            layer.setPresentsWithTransaction(with_window);
         }
     }
 }
@@ -685,6 +763,8 @@ fn open_window(
         .instance
         .create_surface(window.clone())
         .expect("create surface");
+    #[cfg(target_os = "macos")]
+    hang_from_top_left(&surface);
     // The adapter of the shared device may not reach this window, on a computer with two GPUs.
     if !shared.adapter.is_surface_supported(&surface) {
         panic!("the GPU device of WgpuMakie cannot draw into this window");
@@ -734,7 +814,9 @@ fn open_window(
         egui_wgpu::RendererOptions::default(),
     );
     let egui_input = egui_state.take_egui_input(&window);
+    let size_pts = [surface_config.width, surface_config.height].map(|side| side as f32 / scale);
     let ws = WindowState {
+        size_pts,
         surface,
         device,
         queue,
@@ -748,7 +830,7 @@ fn open_window(
         start: Instant::now(),
         scale,
         last_frame: Instant::now(),
-        fps_ema: 0.0,
+        drawn: VecDeque::new(),
     };
     (window, egui_state, ws, format!("{} ({:?})", info.name, info.backend))
 }
@@ -849,23 +931,15 @@ impl ViewerApp {
                 if matches!(&msg, ServerMessage::SetEditorVisible { .. }) {
                     self.resize_in_flight = false;
                     self.pending_resize_deadline = None;
-                    self.last_resize_send = Instant::now() - std::time::Duration::from_millis(100);
                 }
+                let mut answers = false;
                 if matches!(
                     &msg,
                     ServerMessage::Batch { .. }
                         | ServerMessage::UpsertScene { .. }
                         | ServerMessage::UpsertLayoutMeta { .. }
                 ) {
-                    self.resize_in_flight = false;
-                    if self.last_sent_plot_size != [
-                        self.plot_rect_pts.width().round().max(64.0) as u32,
-                        self.plot_rect_pts.height().round().max(64.0) as u32,
-                    ] {
-                        self.pending_resize_deadline = Some(Instant::now());
-                    } else {
-                        self.pending_resize_deadline = None;
-                    }
+                    answers = true;
                 }
                 let is_sync_editor = matches!(&msg, ServerMessage::SyncEditorState { .. });
                 let is_editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
@@ -875,6 +949,17 @@ impl ViewerApp {
                     }
                 } else if !self.editor.apply_server_message(&msg) {
                     self.graph.apply(msg);
+                }
+                let laid_out = self.graph.root_size().map(|size| size.map(|side| side.round() as u32));
+                if answers && self.resize_in_flight && laid_out == Some(self.last_sent_plot_size) {
+                    self.resize_in_flight = false;
+                    self.pending_resize_deadline = None;
+                    // The frame waits no longer, unless the window has another size by now.
+                    if self.last_sent_plot_size == plot_size(self.plot_rect_pts) {
+                        self.layout_due = None;
+                    } else {
+                        self.ask_layout();
+                    }
                 }
                 if is_editor_off {
                     self.close_editor_interactions();
@@ -916,8 +1001,13 @@ impl ViewerApp {
     }
 
     fn window_event(&mut self, input: WindowInput) {
-        let WindowInput { event, input, consumed, repaint, scale } = input;
-        let mut request_redraw = repaint;
+        let WindowInput { event, input, consumed, repaint, scale, shows } = input;
+        if shows.is_some() {
+            self.shows = shows;
+        }
+        // egui asks for a frame also after these two, which change nothing in a window.
+        let changes_nothing = matches!(event, WindowEvent::Moved(_) | WindowEvent::CursorEntered { .. });
+        let mut request_redraw = repaint && !changes_nothing;
         if let Some(ws) = &mut self.win {
             ws.add_input(input);
             ws.scale = scale;
@@ -934,10 +1024,19 @@ impl ViewerApp {
                     let h = new_size.height.max(1);
                     ws.surface_config.width = w;
                     ws.surface_config.height = h;
-                    let _submitting = ws.submitting.lock().unwrap_or_else(|e| e.into_inner());
-                    ws.surface.configure(&ws.device, &ws.surface_config);
+                    {
+                        let _submitting = ws.submitting.lock().unwrap_or_else(|e| e.into_inner());
+                        ws.surface.configure(&ws.device, &ws.surface_config);
+                    }
                     self.graph.px_per_unit = scale;
                     self.redraw = true;
+                    // The bars around the figure keep their size, so the figure takes the difference.
+                    let new = [w as f32 / scale, h as f32 / scale];
+                    let old = std::mem::replace(&mut ws.size_pts, new);
+                    self.plot_rect_pts.max += egui::vec2(new[0] - old[0], new[1] - old[1]);
+                    if self.window_shown {
+                        self.ask_layout();
+                    }
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
@@ -1067,6 +1166,7 @@ impl ViewerApp {
                                 modifiers: self.mods_mask,
                                 kind: PointerEventKind::Move,
                                 scroll: [0.0, 0.0],
+                                fingers: None,
                             });
                         }
                     } else {
@@ -1171,6 +1271,7 @@ impl ViewerApp {
                                     modifiers: self.mods_mask,
                                     kind: PointerEventKind::Down,
                                     scroll: [0.0, 0.0],
+                                    fingers: None,
                                 });
                             } else {
                                 let upd = self.camera_ctrl.on_pointer_down(
@@ -1193,6 +1294,7 @@ impl ViewerApp {
                                         modifiers: self.mods_mask,
                                         kind: PointerEventKind::Down,
                                         scroll: [0.0, 0.0],
+                                        fingers: None,
                                     });
                                 }
                             }
@@ -1227,6 +1329,7 @@ impl ViewerApp {
                                     modifiers: self.mods_mask,
                                     kind: PointerEventKind::Down,
                                     scroll: [0.0, 0.0],
+                                    fingers: None,
                                 });
                                 self.send(ClientMessage::PointerEvent {
                                     x: self.pointer_unitless[0],
@@ -1235,6 +1338,7 @@ impl ViewerApp {
                                     modifiers: self.mods_mask,
                                     kind: PointerEventKind::Up,
                                     scroll: [0.0, 0.0],
+                                    fingers: None,
                                 });
                             } else {
                                 let mo = self.manip.on_pointer_up(
@@ -1330,6 +1434,7 @@ impl ViewerApp {
                                     modifiers: self.mods_mask,
                                     kind: PointerEventKind::Up,
                                     scroll: [0.0, 0.0],
+                                    fingers: None,
                                 });
                             }
                         }
@@ -1337,10 +1442,18 @@ impl ViewerApp {
                     request_redraw = true;
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } if !consumed => {
-                let (sx, mut sy) = match delta {
-                    MouseScrollDelta::LineDelta(dx, dy) => (dx as f64, dy as f64),
-                    MouseScrollDelta::PixelDelta(p) => (p.x / PIXELS_PER_STEP, p.y / PIXELS_PER_STEP),
+            WindowEvent::MouseWheel { delta, phase, .. } if !consumed => {
+                let (sx, mut sy, fingers) = match delta {
+                    MouseScrollDelta::LineDelta(dx, dy) => (dx as f64, dy as f64, None),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let phase = match phase {
+                            TouchPhase::Started => FingerPhase::Started,
+                            TouchPhase::Moved => FingerPhase::Moved,
+                            TouchPhase::Ended | TouchPhase::Cancelled => FingerPhase::Ended,
+                        };
+                        let fingers = Fingers { points: p.y / scale as f64, phase: Some(phase) };
+                        (p.x / PIXELS_PER_STEP, p.y / PIXELS_PER_STEP, Some(fingers))
+                    }
                 };
                 sy = sy.clamp(-5.0, 5.0);
                 let upd = self.camera_ctrl.on_scroll(&mut self.graph, self.pointer_unitless, [0.0, sy]);
@@ -1354,9 +1467,12 @@ impl ViewerApp {
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Scroll,
                         scroll: [sx.clamp(-5.0, 5.0), sy],
+                        fingers,
                     });
                 }
-                request_redraw = true;
+                // Makie answers a scroll that the viewer passes on. A frame drawn before the answer would
+                // show nothing new, and the answer would wait until the screen has taken that frame.
+                request_redraw = cam_consumed;
             }
             // A pinch on a touchpad zooms, as a scroll with Ctrl held, by the share that the
             // fingers moved apart.
@@ -1373,6 +1489,7 @@ impl ViewerApp {
                         modifiers: self.mods_mask | 0b0010,
                         kind: PointerEventKind::Scroll,
                         scroll: [0.0, steps],
+                        fingers: None,
                     });
                 }
                 request_redraw = true;
@@ -1386,6 +1503,36 @@ impl ViewerApp {
         if request_redraw {
             self.redraw = true;
         }
+    }
+
+    // Ask Julia to lay out the figure in its new size, before the viewer draws it, so that the first
+    // frame of this size can already show the new layout. Julia gets one size at a time:
+    //
+    //     window   │ size 1        │ size 2     │ size 3
+    //     Julia    │ lay out 1 │   │ lay out 2 │ lay out 3 │
+    //     frames               │ 1             │           │ 3
+    fn ask_layout(&mut self) {
+        let size = plot_size(self.plot_rect_pts);
+        if size == self.last_sent_plot_size {
+            return;
+        }
+        let now = Instant::now();
+        self.layout_due.get_or_insert(now + LAYOUT_WAIT);
+        let answered = !self.resize_in_flight || self.last_resize_send.elapsed() >= Duration::from_millis(180);
+        if !answered {
+            self.pending_resize_deadline = Some(self.last_resize_send + Duration::from_millis(180));
+            return;
+        }
+        self.last_sent_plot_size = size;
+        self.last_resize_send = now;
+        self.resize_in_flight = true;
+        self.pending_resize_deadline = None;
+        self.graph.size = size;
+        self.send(ClientMessage::ResizeEvent {
+            width: size[0],
+            height: size[1],
+            px_per_unit: self.graph.px_per_unit,
+        });
     }
 
     // The time at which the figure wants to draw next, if any.
@@ -1467,6 +1614,10 @@ pub struct Hub {
     shown: HashMap<u64, Shown>,
     gpu: Option<Gpu>,
     windows: HashMap<WindowId, u64>,
+    /// How many events the hub has handled, which tells whether the user or Julia is active.
+    pub handled: u64,
+    /// How many times the user moved the pointer, scrolled, pressed or resized a window.
+    pub acted: u64,
 }
 
 impl Default for Hub {
@@ -1477,7 +1628,7 @@ impl Default for Hub {
 
 impl Hub {
     pub fn new() -> Self {
-        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new() }
+        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new(), handled: 0, acted: 0 }
     }
 
     fn close(&mut self, id: u64) {
@@ -1497,6 +1648,7 @@ impl ApplicationHandler<HubEvent> for Hub {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HubEvent) {
+        self.handled += 1;
         match event {
             HubEvent::Open { id, draw } => {
                 let (window, egui_state, ws, adapter_info) = open_window(event_loop, &mut self.gpu);
@@ -1526,18 +1678,49 @@ impl ApplicationHandler<HubEvent> for Hub {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+        self.handled += 1;
         let Some(shown) = self.windows.get(&window_id).and_then(|id| self.shown.get_mut(id)) else {
             return;
         };
+        // macOS keeps the last frame of a window, and asks for the same frame again after each new size.
+        if cfg!(target_os = "macos") && event == WindowEvent::RedrawRequested {
+            return;
+        }
+        self.acted += u64::from(matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::PinchGesture { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Resized(_)
+        ));
         let response = shown.egui_state.on_window_event(&shown.window, &event);
+        let waits = cfg!(target_os = "macos")
+            && matches!(event, WindowEvent::Resized(_))
+            && shown.window.is_visible() == Some(true);
+        let (shows, frame) = waits.then(|| std::sync::mpsc::sync_channel(0)).unzip();
         let input = WindowInput {
             input: shown.egui_state.take_egui_input(&shown.window),
             consumed: response.consumed,
             repaint: response.repaint,
             scale: shown.window.scale_factor() as f32,
             event,
+            shows,
         };
-        let _ = shown.draw.send(DrawInput::Window(input));
+        let sent = shown.draw.send(DrawInput::Window(input));
+        // macOS shows the new size of the window once this function returns. The frame for that size is
+        // shown here, so that both appear at the same moment:
+        //
+        //     window             │ size 1 ──────────── │ size 2 ────
+        //     event loop         │ waits for frame 2 │ shows it
+        //     drawing thread     │ lays out, draws 2 │
+        if let (Ok(()), Some(frame)) = (sent, frame) {
+            if let Ok(DrawnFrame { queue, texture, shown }) = frame.recv_timeout(FRAME_WAIT) {
+                queue.present(texture);
+                drop(shown);
+            }
+        }
     }
 }
 
@@ -1605,7 +1788,7 @@ mod tests {
         let mut central = egui::Rect::NOTHING;
         let mut out1 = egui_ctx.run_ui(raw_input.clone(), |ui| {
             egui::Panel::top("tb").show(ui, |ui| {
-                let _ = draw_toolbar(ui, &mut model, &graph, 120.0, 8.33);
+                let _ = draw_toolbar(ui, &mut model, &graph, 120);
             });
             egui::Panel::right("ed").default_size(235.0).show(ui, |ui| {
                 let _ = draw_editor_panel(ui, &mut model, &mut graph);
@@ -1733,7 +1916,7 @@ mod tests {
 
         let mut out2 = egui_ctx.run_ui(raw_input.clone(), |ui| {
             egui::Panel::top("tb").show(ui, |ui| {
-                let _ = draw_toolbar(ui, &mut model, &graph, 120.0, 8.33);
+                let _ = draw_toolbar(ui, &mut model, &graph, 120);
             });
             egui::Panel::right("ed").default_size(235.0).show(ui, |ui| {
                 let _ = draw_editor_panel(ui, &mut model, &mut graph);

@@ -2,7 +2,8 @@
 
 use crate::gpu_resources::{
     build_plot_gpu, create_atlas_texture, create_buffer_with_data, create_dummy_rgba_texture,
-    create_dummy_storage, decode_atlas_patch_f16_bytes, pad_vec3_to_vec4, screen_lengths,
+    create_dummy_storage, decode_atlas_patch_f16_bytes, mesh_vertices, pad_vec3_to_vec4, refill, refill_colors,
+    screen_lengths, text_attrs,
     CachedPlotGpu, GpuPlotRecord, GpuResourceCache,
 };
 use crate::oit::{self, OitPipelines, OitTargets};
@@ -232,6 +233,8 @@ pub struct WgpuRenderer {
     /// The largest width and height of a viewport on this device, in pixels.
     largest_viewport: f32,
     plot_offset_px: [f32; 2],
+    /// The plots of each scene, in the order in which they are drawn.
+    plots_of_scene: HashMap<u64, Vec<u64>>,
     plot_clip_rect_px: Option<[f32; 4]>,
     msaa_color_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
     depth_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
@@ -333,6 +336,7 @@ impl WgpuRenderer {
             atlas_size,
             largest_viewport: device.limits().max_texture_dimension_2d as f32,
             plot_offset_px: [0.0, 0.0],
+            plots_of_scene: HashMap::new(),
             plot_clip_rect_px: None,
             msaa_color_tex: None,
             depth_tex: None,
@@ -471,10 +475,12 @@ impl WgpuRenderer {
         self.id_to_obj.clear();
         self.obj_to_id.clear();
         self.obj_to_id.push(0); // object_id 0 = empty background
+        self.plots_of_scene.clear();
         for &pid in &graph.plot_order {
             let oid = self.obj_to_id.len() as u32;
             self.obj_to_id.push(pid);
             self.id_to_obj.insert(pid, oid);
+            self.plots_of_scene.entry(graph.plots[&pid].payload.scene_id).or_default().push(pid);
         }
 
         // Build or refresh plot GPU state (reusing GPU buffers in-place on 60Hz streaming when size matches)
@@ -484,7 +490,7 @@ impl WgpuRenderer {
                 if rec.revision == entry.revision {
                     continue;
                 }
-                if try_stream_update_in_place(queue, rec, entry) {
+                if try_stream_update_in_place(queue, &self.dummy_storage, rec, entry) {
                     continue;
                 }
             }
@@ -502,6 +508,7 @@ impl WgpuRenderer {
                 GpuPlotRecord {
                     revision: entry.revision,
                     gpu,
+                    uniforms: Vec::new(),
                 },
             );
         }
@@ -677,6 +684,10 @@ impl WgpuRenderer {
                 continue;
             };
             let scene = &scene_node.state;
+            // Nothing draws a hidden plot. The first frame that shows it brings it up to date.
+            if !scene.visible || !entry.payload.visible {
+                continue;
+            }
             let obj_id = self.id_to_obj.get(&pid).copied().unwrap_or(0);
             // A pixel at a soft edge mixes the mark with what is already drawn, and hides what is
             // drawn later behind the mark. In a 3D scene, marks are drawn in any order of depth, so
@@ -707,7 +718,9 @@ impl WgpuRenderer {
                 &self.nearest_sampler,
                 &self.dummy_rgba_tex.1,
                 &self.atlas_tex.1,
+                &self.dummy_storage,
                 &mut rec.gpu,
+                &mut rec.uniforms,
             );
         }
     }
@@ -733,9 +746,9 @@ impl WgpuRenderer {
         {
             return false;
         }
-        graph.plot_order.iter().any(|pid| {
+        self.plots_of_scene.get(&sid).into_iter().flatten().any(|pid| {
             let entry = &graph.plots[pid];
-            if entry.payload.scene_id != sid || !entry.payload.visible {
+            if !entry.payload.visible {
                 return false;
             }
             match mode {
@@ -964,9 +977,9 @@ impl WgpuRenderer {
             rpass.set_viewport(vp[0], vp[1], vp[2], vp[3], 0.0, 1.0);
             rpass.set_scissor_rect(sc[0], sc[1], sc[2], sc[3]);
 
-            for &pid in &graph.plot_order {
+            for &pid in self.plots_of_scene.get(&sid).into_iter().flatten() {
                 let entry = &graph.plots[&pid];
-                if entry.payload.scene_id != sid || !entry.payload.visible {
+                if !entry.payload.visible {
                     continue;
                 }
                 match mode {
@@ -1532,6 +1545,7 @@ fn only_shape_matters(line: &LinesData) -> bool {
 
 fn try_stream_update_in_place(
     queue: &wgpu::Queue,
+    dummy: &wgpu::Buffer,
     rec: &mut GpuPlotRecord,
     entry: &PlotEntry,
 ) -> bool {
@@ -1558,7 +1572,8 @@ fn try_stream_update_in_place(
             && matches!(d.quad_offset, ScalarOrBuffer::Scalar2(_))
             && matches!(d.marker_offset, ScalarOrBuffer::Scalar4(_) | ScalarOrBuffer::Scalar2(_))
             && matches!(d.rotation, ScalarOrBuffer::Scalar4(_))
-            && matches!(d.sdf_uv, ScalarOrBuffer::Scalar4(_)) =>
+            && matches!(d.sdf_uv, ScalarOrBuffer::Scalar4(_))
+            && !matches!(d.strokecolor, ColorSource::PerVertexRgba { .. }) =>
         {
             let Ok(new_pos) = d.positions.as_f32() else {
                 return false;
@@ -1571,7 +1586,54 @@ fn try_stream_update_in_place(
             rec.revision = entry.revision;
             true
         }
+        // A text or a mesh that has as many letters or corners as before, such as one that only moved.
+        (
+            PrimitiveKind::Text(d),
+            CachedPlotGpu::Sprites {
+                pos_buf,
+                col_rgba_buf,
+                col_scalar_buf,
+                attrs_buf,
+                raw_point_count,
+                cmap_tex: None,
+                is_text: true,
+                ..
+            },
+        ) if d.colormap.is_none() => {
+            let positions = pad_vec3_to_vec4(&d.positions.as_f32().unwrap_or_default());
+            let count = *raw_point_count;
+            let fits = d.positions.len as usize / 3 == count
+                && refill(queue, dummy, pos_buf, bytemuck::cast_slice(&positions))
+                && refill_colors(queue, dummy, &d.colors, col_rgba_buf, col_scalar_buf)
+                && refill(queue, dummy, attrs_buf, bytemuck::cast_slice(&text_attrs(count, d)));
+            if fits {
+                rec.revision = entry.revision;
+            }
+            fits
+        }
+        (
+            PrimitiveKind::Mesh(d),
+            CachedPlotGpu::Mesh { vertex_buf, index_buf, index_count, color_tex: None, cmap_tex: None, .. },
+        ) if d.colormap.is_none() && !matches!(d.colors, ColorSource::Texture2D { .. }) => {
+            let faces = d.faces.as_u32_vec().unwrap_or_default();
+            let fits = faces.len() as u32 == *index_count
+                && refill(queue, dummy, vertex_buf, bytemuck::cast_slice(&mesh_vertices(d)))
+                && refill(queue, dummy, index_buf, bytemuck::cast_slice(&faces));
+            if fits {
+                rec.revision = entry.revision;
+            }
+            fits
+        }
         _ => false,
+    }
+}
+
+// Write the uniforms of a plot, unless the GPU has them already.
+fn write_uniforms(queue: &wgpu::Queue, buffer: &wgpu::Buffer, uniforms: &[u8], last: &mut Vec<u8>) {
+    if last != uniforms {
+        queue.write_buffer(buffer, 0, uniforms);
+        last.clear();
+        last.extend_from_slice(uniforms);
     }
 }
 
@@ -1594,7 +1656,9 @@ fn update_one_plot(
     nearest_samp: &wgpu::Sampler,
     fallback_tex: &wgpu::TextureView,
     atlas_view: &wgpu::TextureView,
+    dummy: &wgpu::Buffer,
     gpu: &mut CachedPlotGpu,
+    last_uniforms: &mut Vec<u8>,
 ) {
     let payload = &entry.payload;
     let billboard = match &payload.primitive {
@@ -1633,6 +1697,7 @@ fn update_one_plot(
         ) => {
             // Choose the points to draw again when the plot or its view changes.
             let to_clip = pv * Mat4::from_cols_array(&payload.model);
+            let has_pattern = d.pattern.as_ref().is_some_and(|samples| !samples.is_empty());
             let lod = entry.line_lod.as_ref().filter(|_| only_shape_matters(d));
             let view = lod.and_then(|_| LineView::new(&to_clip, res.map(|side| side * px_per_unit)));
             if *chosen_for != Some((entry.revision, view)) {
@@ -1647,19 +1712,25 @@ fn update_one_plot(
                     .map(|i| [points[i], points[i + 1], points[i + 2], 1.0])
                     .collect();
                 let usage = wgpu::BufferUsages::STORAGE;
-                *pos_buf = create_buffer_with_data(device, queue, "lines_pos", usage, bytemuck::cast_slice(&pos4));
-                *orig_idx_buf = create_buffer_with_data(device, queue, "lines_orig_idx", usage, bytemuck::cast_slice(&chosen));
+                let refilled = !has_pattern
+                    && pattern_buf == dummy
+                    && *uploaded_idx_count == chosen.len()
+                    && refill(queue, dummy, pos_buf, bytemuck::cast_slice(&pos4))
+                    && refill(queue, dummy, orig_idx_buf, bytemuck::cast_slice(&chosen));
                 *uploaded_idx_count = chosen.len();
                 *chosen_for = Some((entry.revision, view));
-                *pattern_buf = match &d.pattern {
-                    Some(samples) if !samples.is_empty() => {
-                        create_buffer_with_data(device, queue, "lines_pattern", usage, bytemuck::cast_slice(samples))
-                    }
-                    _ => create_dummy_storage(device, queue, "lines_pattern"),
-                };
-                *bind_group = None;
+                if !refilled {
+                    *pos_buf = create_buffer_with_data(device, queue, "lines_pos", usage, bytemuck::cast_slice(&pos4));
+                    *orig_idx_buf = create_buffer_with_data(device, queue, "lines_orig_idx", usage, bytemuck::cast_slice(&chosen));
+                    *pattern_buf = match &d.pattern {
+                        Some(samples) if !samples.is_empty() => {
+                            create_buffer_with_data(device, queue, "lines_pattern", usage, bytemuck::cast_slice(samples))
+                        }
+                        _ => dummy.clone(),
+                    };
+                    *bind_group = None;
+                }
             }
-            let has_pattern = d.pattern.as_ref().is_some_and(|samples| !samples.is_empty());
 
             // The pattern of a dashed line follows the distance along the line on the screen, so
             // it changes with each zoom or pan. Each segment of `linesegments` starts the pattern
@@ -1709,7 +1780,7 @@ fn update_one_plot(
                 flat_depth: 0.0,
                 _pad: [0; 2],
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
@@ -1830,7 +1901,7 @@ fn update_one_plot(
                 flat_depth: 0.0,
                 _pad: [0; 2],
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
@@ -1918,7 +1989,7 @@ fn update_one_plot(
                 flat_depth: 0.0,
                 _pad: [0; 2],
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
@@ -2006,7 +2077,7 @@ fn update_one_plot(
                 first_layer: NO_LAYER,
                 flat_depth: 0.0,
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let c_view = color_tex
                     .as_ref()
@@ -2100,7 +2171,7 @@ fn update_one_plot(
                 first_layer: NO_LAYER,
                 flat_depth: 0.0,
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let c_view = color_tex
                     .as_ref()
@@ -2190,7 +2261,7 @@ fn update_one_plot(
                 object_id: obj_id,
                 depth_shift: payload.depth_shift,
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()
@@ -2278,7 +2349,7 @@ fn update_one_plot(
                 num_dir_lights: lights.num_dir,
                 num_point_lights: lights.num_point,
             };
-            queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
+            write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
                 let cm_view = cmap_tex
                     .as_ref()

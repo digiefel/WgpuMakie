@@ -69,10 +69,51 @@ _drags(event::AbstractDict)::Bool = get(event, "op", "") == "pointer_event" &&
 # drag. While the user zooms or pans an axis, Makie keeps the space of its tick labels, so that the
 # plot stays in place, and it fits the space to the labels again at a tick after a rest. The viewer
 # draws the frames, so no other tick comes from Julia.
-function _tick_after_rest!(screen, start::UInt64, last::UInt64)
+function _tick_after_rest!(screen, last::UInt64)
     @lock FIGURE_LOCK begin
         scene = screen.scene
-        isnothing(scene) || Makie.next_tick!(Makie.events(scene).tick, Makie.RegularRenderTick, start, last)
+        isnothing(scene) || Makie.next_tick!(Makie.events(scene).tick, Makie.RegularRenderTick, screen.opened, last)
+    end
+    return nothing
+end
+
+# Handle the events that wait, then send the update that waits for the viewer, if there is one.
+function _handle_events!(screen)
+    while screen.open
+        rsz, cam3d, ev_list = @lock screen.event_lock begin
+            r = screen.pending_resize[]
+            screen.pending_resize[] = nothing
+            c = copy(screen.pending_camera3d)
+            empty!(screen.pending_camera3d)
+            e = copy(screen.pending_events)
+            empty!(screen.pending_events)
+            (r, c, e)
+        end
+        isnothing(rsz) && isempty(cam3d) && isempty(ev_list) && break
+        try
+            @lock FIGURE_LOCK begin
+                isnothing(rsz) || _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
+                isempty(cam3d) || _apply_camera3d!(screen, cam3d)
+                for ev in ev_list
+                    _handle_viewer_event!(screen, ev)
+                end
+            end
+        catch err
+            @warn "Error processing viewer event" exception = (err, catch_backtrace())
+        end
+        if any(_drags, ev_list)
+            last = time_ns()
+            @lock screen.event_lock begin
+                close(screen.rest)
+                screen.rest = Timer(_ -> _tick_after_rest!(screen, last), REST_AFTER_DRAG)
+            end
+        end
+    end
+    ## A confirmation also wakes this task. After the events, so that one update has both.
+    try
+        @lock FIGURE_LOCK isnothing(screen.held_update) || flush_updates!(screen)
+    catch err
+        @warn "Failed to send the held update" exception = (err, catch_backtrace())
     end
     return nothing
 end
@@ -82,55 +123,13 @@ function _ensure_event_worker!(screen)
         return nothing
     end
     screen.event_worker = @async begin
-        start = time_ns()
-        rest = Timer(0)
         while screen.open && isopen(screen.event_wake)
             try
                 take!(screen.event_wake)
             catch
                 break
             end
-            while screen.open
-                rsz, cam3d, ev_list = @lock screen.event_lock begin
-                    r = screen.pending_resize[]
-                    screen.pending_resize[] = nothing
-                    c = copy(screen.pending_camera3d)
-                    empty!(screen.pending_camera3d)
-                    e = copy(screen.pending_events)
-                    empty!(screen.pending_events)
-                    (r, c, e)
-                end
-                if isnothing(rsz) && isempty(cam3d) && isempty(ev_list)
-                    break
-                end
-                screen.open || break
-                try
-                    @lock FIGURE_LOCK begin
-                        if !isnothing(rsz)
-                            _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
-                        end
-                        if !isempty(cam3d)
-                            _apply_camera3d!(screen, cam3d)
-                        end
-                        for ev in ev_list
-                            _handle_viewer_event!(screen, ev)
-                        end
-                    end
-                catch err
-                    @warn "Error processing viewer event" exception = (err, catch_backtrace())
-                end
-                if any(_drags, ev_list)
-                    close(rest)
-                    last = time_ns()
-                    rest = Timer(_ -> _tick_after_rest!(screen, start, last), REST_AFTER_DRAG)
-                end
-            end
-            ## A confirmation also wakes this task. After the events, so that one update has both.
-            try
-                @lock FIGURE_LOCK isnothing(screen.held_update) || flush_updates!(screen)
-            catch err
-                @warn "Failed to send the held update" exception = (err, catch_backtrace())
-            end
+            _handle_events!(screen)
         end
     end
     return nothing
@@ -321,7 +320,9 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
             screen.defer_flush[] || flush_updates!(screen)
         elseif kind == "scroll"
             sc = msg["scroll"]
-            evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
+            Base.ScopedValues.with(FINGERS => finger_scroll(get(msg, "fingers", nothing))) do
+                evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
+            end
         end
     end
     return nothing
