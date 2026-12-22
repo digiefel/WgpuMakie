@@ -350,14 +350,9 @@ function _glyph_outline(font::Makie.NativeFont, glyph::UInt64)
     return segments
 end
 
-function _ensure_clip_planes!(attr, clip_sym = nothing)
-    if !haskey(attr, :uniform_clip_planes)
-        if isnothing(clip_sym)
-            Makie.add_computation!(attr, Val(:uniform_clip_planes))
-        else
-            Makie.add_computation!(attr, Val(:uniform_clip_planes), clip_sym)
-        end
-    end
+# The clip planes of a plot in world space, where the shaders of every primitive test them.
+function _ensure_clip_planes!(attr)
+    haskey(attr, :uniform_clip_planes) || Makie.add_computation!(attr, Val(:uniform_clip_planes))
 end
 
 # The attributes of a plot, which keep the value of each one that a message reads. `payload_changed` uses
@@ -426,7 +421,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
 
     if plot isa Union{Lines, LineSegments}
         haskey(attr, :uniform_pattern) || Makie.add_computation!(graph, :uniform_pattern, :uniform_pattern_length)
-        _ensure_clip_planes!(graph, :clip)
+        _ensure_clip_planes!(graph)
         if plot isa Lines && !haskey(attr, :gl_miter_limit)
             Makie.add_computation!(graph, :gl_miter_limit)
         end
@@ -479,8 +474,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         end
 
         points = _pack_points(attr, sent_points)
-        m = attr[:marker][]
-        scolor = m isa AbstractMatrix ? Makie.to_color(m) : attr[:scaled_color][]
+        ## The picture that the markers show, or several in one, if their marker is a picture.
+        image = attr[:image][]
+        scolor = isnothing(image) ? attr[:scaled_color][] : image
         cmap = _extract_colormap(attr)
         strokecol = attr[:strokecolor][]
         rot = haskey(attr, :converted_rotation) ? attr[:converted_rotation][] : attr[:rotation][]

@@ -47,16 +47,17 @@ struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    // The index of the point whose mesh this is.
+    @location(3) piece: u32,
 };
 
 struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    // `cull.rs` may draw the depth first and then the colour, and both have to give a point the same depth.
+    @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) world_pos: vec3<f32>,
-    @location(2) color: vec4<f32>,
+    @location(2) @interpolate(flat) color: u32,
     @location(3) @interpolate(flat) instance_id: u32,
-    @location(4) clip_d0: vec4<f32>,
-    @location(5) clip_d1: vec4<f32>,
 };
 
 struct OitOut {
@@ -86,52 +87,56 @@ fn eval_cmap(val: f32) -> vec4<f32> {
     return textureSampleLevel(cmap_tex, cmap_samp, vec2<f32>(i01, 0.5), 0.0);
 }
 
-@vertex
-fn vs_main(in: VsIn, @builtin(instance_index) iid: u32) -> VsOut {
-    var out: VsOut;
-    let sc = select(u.uniform_scale, inst_scales[iid].xyz, u.has_scale_buf != 0u);
-    let rot = select(u.uniform_rotation, inst_rots[iid], u.has_rot_buf != 0u);
-    let safe_sc = select(vec3<f32>(1e-6), sc, abs(sc) > vec3<f32>(1e-6));
+fn scale_of(piece: u32) -> vec3<f32> {
+    return select(u.uniform_scale, inst_scales[piece].xyz, u.has_scale_buf != 0u);
+}
 
-    var vp = qmul(rot, sc * in.position) * u.f32c_scale;
-    var n = qmul(rot, in.normal / safe_sc) / max(u.f32c_scale, vec3<f32>(1e-6));
-    let ip = inst_pos[iid].xyz;
+fn rotation_of(piece: u32) -> vec4<f32> {
+    return select(u.uniform_rotation, inst_rots[piece], u.has_rot_buf != 0u);
+}
 
-    var pos_world: vec4<f32>;
+// Where the point `p` of the mesh lies, for the mesh of the point `piece`.
+fn mesh_point(piece: u32, p: vec3<f32>) -> vec4<f32> {
+    let moved = qmul(rotation_of(piece), scale_of(piece) * p) * u.f32c_scale;
+    let centre = inst_pos[piece].xyz;
     if (u.transform_marker != 0u) {
-        pos_world = u.model * vec4<f32>(ip + vp, 1.0);
-        n = (mat3x3<f32>(u.model[0].xyz, u.model[1].xyz, u.model[2].xyz)) * n;
-    } else {
-        pos_world = u.model * vec4<f32>(ip, 1.0) + vec4<f32>(vp, 0.0);
+        return u.model * vec4<f32>(centre + moved, 1.0);
     }
+    return u.model * vec4<f32>(centre, 1.0) + vec4<f32>(moved, 0.0);
+}
 
-    var clip = u.proj_view * pos_world;
-    clip.z = clip.z * 0.5 + clip.w * 0.5 + clip.w * u.depth_shift;
-    out.clip_pos = clip;
+fn clip_of(world: vec4<f32>) -> vec4<f32> {
+    var clip = u.proj_view * world;
+    clip.z = picture_depth(clip.z, clip.w, u.depth_shift);
+    return clip;
+}
+
+@vertex
+fn vs_main(in: VsIn) -> VsOut {
+    var out: VsOut;
+    let sc = scale_of(in.piece);
+    let safe_sc = select(vec3<f32>(1e-6), sc, abs(sc) > vec3<f32>(1e-6));
+    var n = qmul(rotation_of(in.piece), in.normal / safe_sc) / max(u.f32c_scale, vec3<f32>(1e-6));
+    if (u.transform_marker != 0u) {
+        n = (mat3x3<f32>(u.model[0].xyz, u.model[1].xyz, u.model[2].xyz)) * n;
+    }
+    let pos_world = mesh_point(in.piece, in.position);
+    out.clip_pos = clip_of(pos_world);
     out.normal = n;
     out.world_pos = pos_world.xyz / pos_world.w;
-    out.instance_id = iid;
+    out.instance_id = in.piece;
 
+    var color = u.uniform_color;
     if (u.color_mode == 1u) {
-        out.color = colors[iid];
+        color = colors[in.piece];
     } else if (u.color_mode == 2u) {
-        out.color = eval_cmap(scalar_colors[iid]);
-    } else {
-        out.color = u.uniform_color;
+        color = eval_cmap(scalar_colors[in.piece]);
     }
-
-    var cd0 = vec4<f32>(1.0);
-    var cd1 = vec4<f32>(1.0);
-    if (u.num_clip_planes > 0u) { cd0.x = dot(pos_world.xyz, u.clip_planes[0].xyz) - u.clip_planes[0].w; }
-    if (u.num_clip_planes > 1u) { cd0.y = dot(pos_world.xyz, u.clip_planes[1].xyz) - u.clip_planes[1].w; }
-    if (u.num_clip_planes > 2u) { cd0.z = dot(pos_world.xyz, u.clip_planes[2].xyz) - u.clip_planes[2].w; }
-    if (u.num_clip_planes > 3u) { cd0.w = dot(pos_world.xyz, u.clip_planes[3].xyz) - u.clip_planes[3].w; }
-    if (u.num_clip_planes > 4u) { cd1.x = dot(pos_world.xyz, u.clip_planes[4].xyz) - u.clip_planes[4].w; }
-    if (u.num_clip_planes > 5u) { cd1.y = dot(pos_world.xyz, u.clip_planes[5].xyz) - u.clip_planes[5].w; }
-    if (u.num_clip_planes > 6u) { cd1.z = dot(pos_world.xyz, u.clip_planes[6].xyz) - u.clip_planes[6].w; }
-    if (u.num_clip_planes > 7u) { cd1.w = dot(pos_world.xyz, u.clip_planes[7].xyz) - u.clip_planes[7].w; }
-    out.clip_d0 = cd0;
-    out.clip_d1 = cd1;
+    out.color = pack4x8unorm(color);
+    // A marker without a colour, such as one for a missing value, goes outside the picture.
+    if (color.a <= 0.0) {
+        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    }
     return out;
 }
 
@@ -187,33 +192,38 @@ fn shade_color(base: vec3<f32>, world_pos: vec3<f32>, raw_normal: vec3<f32>) -> 
     return rgb;
 }
 
-fn check_clip(in: VsOut) {
-    if (u.num_clip_planes > 0u) {
-        if (in.clip_d0.x < 0.0 || in.clip_d0.y < 0.0 || in.clip_d0.z < 0.0 || in.clip_d0.w < 0.0 ||
-            in.clip_d1.x < 0.0 || in.clip_d1.y < 0.0 || in.clip_d1.z < 0.0 || in.clip_d1.w < 0.0) {
-            discard;
-        }
+// Leave out the pixel if a clip plane cuts off its point of the mesh. The point comes from `world_pos`,
+// because each value more that a triangle passes to its pixels costs time.
+fn check_clip(world_pos: vec3<f32>) {
+    for (var k = 0u; k < u.num_clip_planes; k++) {
+        if (dot(world_pos, u.clip_planes[k].xyz) < u.clip_planes[k].w) { discard; }
     }
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    check_clip(in);
-    if (in.color.a <= 0.0) {
-        discard;
-    }
-    let rgb = shade_color(in.color.rgb, in.world_pos, in.normal);
-    return vec4<f32>(rgb, in.color.a);
+    check_clip(in.world_pos);
+    let color = unpack4x8unorm(in.color);
+    let rgb = shade_color(color.rgb, in.world_pos, in.normal);
+    return vec4<f32>(rgb, color.a);
+}
+
+// For opaque plots without clip planes. This shader never leaves out a pixel, so the graphics card can
+// find the nearest triangle of each pixel first and shade only that one.
+@fragment
+fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(shade_color(unpack4x8unorm(in.color).rgb, in.world_pos, in.normal), 1.0);
 }
 
 @fragment
 fn fs_oit(in: VsOut) -> OitOut {
-    check_clip(in);
-    if (in.color.a <= 0.001) {
+    check_clip(in.world_pos);
+    let color = unpack4x8unorm(in.color);
+    if (color.a <= 0.001) {
         discard;
     }
-    let rgb = shade_color(in.color.rgb, in.world_pos, in.normal);
-    let a = in.color.a;
+    let rgb = shade_color(color.rgb, in.world_pos, in.normal);
+    let a = color.a;
     let z = clamp(in.clip_pos.z, 0.0, 1.0);
     let w = clamp(a * max(1e-2, 3e3 * pow(1.0 - z, 3.0)), 1e-2, 3e3);
     return OitOut(
@@ -224,8 +234,9 @@ fn fs_oit(in: VsOut) -> OitOut {
 
 @fragment
 fn fs_pick(in: VsOut) -> @location(0) vec2<u32> {
-    check_clip(in);
-    if (in.color.a <= 0.1) {
+    check_clip(in.world_pos);
+    let color = unpack4x8unorm(in.color);
+    if (color.a <= 0.1) {
         discard;
     }
     return vec2<u32>(u.object_id, in.instance_id);

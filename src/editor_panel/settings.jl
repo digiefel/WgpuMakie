@@ -29,7 +29,7 @@ change(s::Mapped, code) = command("set_mapping"; layer_id = s.layer, role = s.ro
     label = nothing, transform_expr = s.transform)
 removal(s::Mapped) = command("remove_mapping"; layer_id = s.layer, role = s.role)
 name(s::Mapped) = (:mapping, s.layer, s.role)
-title(s::Mapped) = (i = findfirst(==(s.role), POSITIONAL_ROLES); i === nothing ? s.role : string(i))
+title(s::Mapped) = s.role
 
 struct Visual <: Setting
     layer::UInt32

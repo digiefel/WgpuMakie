@@ -1,6 +1,10 @@
 //! GPU uniform structs matching WGSL layouts byte-for-byte.
+//!
+//! `first_layer` and `flat_depth` come from `layers.rs`. `NO_LAYER` in `first_layer` leaves the depth as it is.
 
 use bytemuck::{Pod, Zeroable};
+
+pub const NO_LAYER: u32 = u32::MAX;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -19,13 +23,16 @@ pub struct LinesUniforms {
     pub uniform_linewidth: f32,
     pub is_segments: u32,
     pub color_mode: u32,
-    pub cmap_nearest: u32,
+    pub hard_edges: u32,
     pub has_vertex_width: u32,
     pub num_clip_planes: u32,
     pub object_id: u32,
     pub pattern_len: f32,
     pub linecap: u32,
     pub has_pattern: u32,
+    pub first_layer: u32,
+    pub flat_depth: f32,
+    pub _pad: [u32; 2],
 }
 
 #[repr(C)]
@@ -55,7 +62,7 @@ pub struct SpritesUniforms {
     pub strokewidth: f32,
     pub glowwidth: f32,
     pub sdf_shape: u32,
-    pub billboard: u32,
+    pub hard_edges: u32,
     pub transform_marker: u32,
     pub color_mode: u32,
     pub stroke_color_mode: u32,
@@ -66,6 +73,9 @@ pub struct SpritesUniforms {
     pub has_sdf_uv_buf: u32,
     pub num_clip_planes: u32,
     pub object_id: u32,
+    pub first_layer: u32,
+    pub flat_depth: f32,
+    pub _pad: [u32; 2],
 }
 
 #[repr(C)]
@@ -101,7 +111,8 @@ pub struct MeshUniforms {
     pub interpolate_tex: u32,
     pub num_dir_lights: u32,
     pub num_point_lights: u32,
-    pub _pad0: [u32; 2],
+    pub first_layer: u32,
+    pub flat_depth: f32,
 }
 
 #[repr(C)]

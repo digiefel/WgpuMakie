@@ -644,11 +644,11 @@ impl UvMap {
 }
 
 /// The outline of a marker shape of the sprite shader, in texture coordinates: 0 is a circle,
-/// 1 a rectangle, 2 a rounded rectangle and 4 a triangle. Shape 3 comes from the glyph atlas.
+/// 1 a rectangle, 2 a rounded rectangle, 4 a triangle and 5 an ellipse. Shape 3 comes from the glyph atlas.
 fn marker_shape(sdf_shape: u32) -> Option<Vec<PathSegment>> {
     use PathSegment::*;
     match sdf_shape {
-        0 => Some(rounded_box(0.0, 1.0, 0.5)),
+        0 | 5 => Some(rounded_box(0.0, 1.0, 0.5)),
         1 => Some(vec![
             Move { to: [0.0, 0.0] },
             Line { to: [1.0, 0.0] },

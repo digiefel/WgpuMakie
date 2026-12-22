@@ -3,7 +3,7 @@
 #
 #     ┌ :header ────────────────┐   CardLines(:header, [
 #     │ ▼ Header Mappings       │       Heading(:header, "Header Mappings", INDIGO, true),
-#     │      1  [:month   ▼] ƒ ×│       Property(Mapped(nothing, "x", …), columns, ":month", …),
+#     │      x  [:month   ▼] ƒ ×│       Property(Mapped(nothing, "x", …), columns, ":month", …),
 #     └─────────────────────────┘       … ])
 #
 # After each change of the figure, the panel compares the new lines with the ones that it shows. Making
