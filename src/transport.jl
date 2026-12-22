@@ -340,6 +340,17 @@ function send_msg!(vp::NativeViewer, msg)
     return nothing
 end
 
+function send_msg!(vp::NativeViewer, batch::Batch)
+    vp.open[] || return nothing
+    bytes = frame(batch)
+    code = @lock vp.write_lock begin
+        GC.@preserve batch @ccall $(vp.lib.send)(vp.id::UInt64, pointer(bytes)::Ptr{UInt8}, length(bytes)::Csize_t)::Cint
+    end
+    ## A batch lets go of its shares, unless the viewer has them now.
+    code < 0 || empty!(batch.shares)
+    return nothing
+end
+
 # A viewer that runs in a client. `send` gets each message as the bytes of one frame.
 struct ClientViewer <: Viewer
     send::Any

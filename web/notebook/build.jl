@@ -25,7 +25,7 @@ const SIZE = (360, 270)
 function frames(msgs; hello = nothing)
     io = IOBuffer()
     hello === nothing || W.write_frame(io, W.hello_message(hello))
-    W.write_frame(io, Dict{String,Any}("op" => "batch", "messages" => msgs))
+    W.write_frame(io, msgs)
     return take!(io)
 end
 
@@ -36,7 +36,7 @@ function save_parts!(entry, parts)
     println(entry["name"], ": ", sum(length, parts), " bytes in ", length(parts), " parts")
 end
 
-changes(screen) = frames(W._collect_flush_msgs!(screen; include_axes = true, include_layout = true))
+changes(screen) = frames(W._collect_flush_msgs!(screen, empty!(screen.batch); include_axes = true, include_layout = true))
 
 # The motion from the drawn plot to `next`, then back to the plot before, sampled at `rate`.
 function motion_frames(screen, fig, next, back; rate = 30)
@@ -95,7 +95,7 @@ cell!("edit", plain; edit = (plot = colored, call = "next = Grafico.set_mapping(
 function live_cell!(name, fig, plots; info...)
     screen = W.offline_screen(fig; size = SIZE)
     msgs = W.drawn_messages(screen)
-    sent = Set(m["plot"]["id"] for m in msgs if m["op"] == "upsert_plot")
+    sent = Set(m["plot"]["id"] for m in W.messages(msgs) if m["op"] == "upsert_plot")
     ids = Dict{String,Any}()
     for (key, plot) in plots
         id = UInt64(objectid(plot))

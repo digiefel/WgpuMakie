@@ -33,11 +33,17 @@ function MsgPack.pack_type(io, ::BinaryOrShared, b::Binary)
     if isnothing(shares) || length(b.bytes) < MIN_SHARED_BYTES
         return MsgPack.pack_type(io, MsgPack.BinaryType(), b.bytes)
     end
-    share = Threads.atomic_add!(NEXT_SHARE, UInt64(1))
-    @lock SHARED_LOCK SHARED[share] = b.bytes
+    share = keep_shared!(b.bytes)
     push!(shares, share)
     data = reinterpret(UInt8, htol.(UInt64[UInt64(pointer(b.bytes)), length(b.bytes), share]))
     return MsgPack.pack_type(io, MsgPack.ExtensionType(), MsgPack.Extension(SHARED_EXT_TYPE, collect(data)))
+end
+
+# Keep `bytes` until the viewer releases them. Returns their share.
+function keep_shared!(bytes::Vector{UInt8})
+    share = Threads.atomic_add!(NEXT_SHARE, UInt64(1))
+    @lock SHARED_LOCK SHARED[share] = bytes
+    return share
 end
 
 # Let the arrays of `shares` go, once the viewer no longer reads them.
@@ -99,144 +105,14 @@ function read_frame(io::IO)
     return MsgPack.unpack(payload)
 end
 
-# TODO: the other packers still fill a typed array and copy it here; `pack_vec3_buf` writes into the
-# bytes directly. Do the same for any buffer that streams, such as per-vertex colors.
-@inline function _raw_bytes(arr::Vector{T}) where {T}
-    return Binary(copy(reinterpret(UInt8, arr)))
-end
-
-function _flatten_colors(colors)
-    out = Vector{Float32}(undef, 4length(colors))
-    for (i, color) in enumerate(colors)
-        c = Colors.RGBA{Float32}(color)
-        out[4i - 3], out[4i - 2], out[4i - 1], out[4i] = c.r, c.g, c.b, c.alpha
-    end
-    return out
-end
-
-function _flatten_f32(xs::AbstractVector)
-    n = length(xs)
-    n == 0 && return Float32[]
-    first_x = first(xs)
-    if first_x isa Number
-        out = Vector{Float32}(undef, n)
-        @inbounds for i in 1:n
-            out[i] = Float32(xs[i])
-        end
-        return out
-    elseif first_x isa GeometryBasics.StaticVector || first_x isa Tuple
-        k = length(first_x)
-        out = Vector{Float32}(undef, n * k)
-        idx = 1
-        @inbounds for item in xs
-            for j in 1:k
-                out[idx] = Float32(item[j])
-                idx += 1
-            end
-        end
-        return out
-    elseif first_x isa Colorant
-        return Base.inferencebarrier(_flatten_colors)(xs)::Vector{Float32}
-    elseif first_x isa Makie.Quaternion
-        out = Vector{Float32}(undef, n * 4)
-        idx = 1
-        @inbounds for q in xs
-            out[idx] = Float32(q.data[1])
-            out[idx + 1] = Float32(q.data[2])
-            out[idx + 2] = Float32(q.data[3])
-            out[idx + 3] = Float32(q.data[4])
-            idx += 4
-        end
-        return out
-    else
-        error("Unsupported element type for Float32 buffer packing: $(typeof(first_x))")
-    end
-end
-
-function pack_f32_buf(xs::AbstractVector)
-    flat = _flatten_f32(xs)
-    return Dict{String, Any}(
-        "dtype" => "f32",
-        "len" => UInt32(length(flat)),
-        "bytes" => _raw_bytes(flat),
-    )
-end
-
-function pack_vec3_buf(xs::AbstractVector)
-    n = length(xs)
-    # The floats go straight into the bytes that are sent: a separate copy of a 1M-point line costs
-    # ~5 ms of allocation, ten times the loop.
-    bytes = Vector{UInt8}(undef, n * 12)
-    out = reinterpret(Float32, bytes)
-    idx = 1
-    @inbounds for item in xs
-        if length(item) >= 3
-            out[idx] = Float32(item[1])
-            out[idx + 1] = Float32(item[2])
-            out[idx + 2] = Float32(item[3])
-        elseif length(item) == 2
-            out[idx] = Float32(item[1])
-            out[idx + 1] = Float32(item[2])
-            out[idx + 2] = 0.0f0
-        else
-            out[idx] = Float32(item[1])
-            out[idx + 1] = 0.0f0
-            out[idx + 2] = 0.0f0
-        end
-        idx += 3
-    end
-    return Dict{String, Any}(
-        "dtype" => "f32",
-        "len" => UInt32(length(out)),
-        "bytes" => Binary(bytes),
-    )
-end
-
-function pack_vec2_buf(xs::AbstractVector)
-    n = length(xs)
-    out = Vector{Float32}(undef, n * 2)
-    idx = 1
-    @inbounds for item in xs
-        out[idx] = Float32(item[1])
-        out[idx + 1] = Float32(item[2])
-        idx += 2
-    end
-    return Dict{String, Any}(
-        "dtype" => "f32",
-        "len" => UInt32(length(out)),
-        "bytes" => _raw_bytes(out),
-    )
-end
-
-function pack_u32_buf(xs::AbstractVector{<:Integer})
-    arr = Vector{UInt32}(xs)
-    return Dict{String, Any}(
-        "dtype" => "u32",
-        "len" => UInt32(length(arr)),
-        "bytes" => _raw_bytes(arr),
-    )
-end
-
-function pack_u8_buf(xs::AbstractVector{UInt8})
-    arr = Vector{UInt8}(xs)
-    return Dict{String, Any}(
-        "dtype" => "u8",
-        "len" => UInt32(length(arr)),
-        "bytes" => Binary(arr),
-    )
-end
-
 function pack_f16_buf(xs::AbstractArray{Float16})
     arr = vec(collect(Float16, xs))
     return Dict{String, Any}(
         "dtype" => "f16",
         "len" => UInt32(length(arr)),
-        "bytes" => _raw_bytes(arr),
+        "bytes" => Binary(collect(reinterpret(UInt8, arr))),
     )
 end
-
-pack_mat4(m::AbstractMatrix) = Float32[m[i] for i in 1:16]
-pack_mat3(m::AbstractMatrix) = Float32[m[i] for i in 1:9]
 
 """
     rgbaf(color)
@@ -249,24 +125,8 @@ again after a package such as Dictionaries adds a method to `Base.Broadcast.mate
 rgbaf(color) = Base.inferencebarrier(Colors.RGBA{Float32})(Makie.to_color(color))::Colors.RGBA{Float32}
 rgbaf(color::Colors.RGBA{Float32}) = color
 
-function pack_rgba(c)
-    rgba = rgbaf(c)
-    return Float32[rgba.r, rgba.g, rgba.b, rgba.alpha]
-end
-
-function pack_rgb(c)
-    rgb = rgbaf(c)
-    return Float32[rgb.r, rgb.g, rgb.b]
-end
-
 pack_vec2(v) = Float32[Float32(v[1]), Float32(v[2])]
-pack_vec3(v) = Float32[Float32(v[1]), Float32(v[2]), length(v) >= 3 ? Float32(v[3]) : 0.0f0]
 pack_vec4(v) = Float32[Float32(v[1]), Float32(v[2]), Float32(v[3]), Float32(v[4])]
-
-function pack_quat(q::Makie.Quaternion)
-    return Float32[Float32(q.data[1]), Float32(q.data[2]), Float32(q.data[3]), Float32(q.data[4])]
-end
-pack_quat(q) = pack_vec4(q)
 
 function pack_coord_space(s)
     sym = Symbol(s)
@@ -283,84 +143,4 @@ function pack_axis_scale(s)
     s === log2 && return "log2"
     s === log && return "ln"
     return "other"
-end
-
-function pack_scalar_or_vec2_buf(v)
-    if v isa AbstractVector && !Makie.is_scalar_attribute(v)
-        first_v = isempty(v) ? nothing : first(v)
-        if first_v isa Number
-            return Dict{String, Any}(
-                "kind" => "buffer",
-                "value" => Dict{String, Any}("stride" => UInt8(1), "data" => pack_f32_buf(v)),
-            )
-        else
-            return Dict{String, Any}(
-                "kind" => "buffer",
-                "value" => Dict{String, Any}("stride" => UInt8(2), "data" => pack_vec2_buf(v)),
-            )
-        end
-    elseif v isa Number
-        return Dict{String, Any}("kind" => "scalar1", "value" => Float32(v))
-    elseif length(v) == 1
-        return Dict{String, Any}("kind" => "scalar1", "value" => Float32(v[1]))
-    else
-        return Dict{String, Any}("kind" => "scalar2", "value" => pack_vec2(v))
-    end
-end
-
-function pack_scalar_or_vec3_buf(v)
-    if v isa AbstractVector && !Makie.is_scalar_attribute(v)
-        first_v = isempty(v) ? nothing : first(v)
-        stride = isnothing(first_v) ? UInt8(3) :
-                 (first_v isa Number ? UInt8(1) : UInt8(min(3, length(first_v))))
-        data = stride == 3 ? pack_vec3_buf(v) :
-               stride == 2 ? pack_vec2_buf(v) : pack_f32_buf(v)
-        return Dict{String, Any}(
-            "kind" => "buffer",
-            "value" => Dict{String, Any}("stride" => stride, "data" => data),
-        )
-    elseif v isa Number
-        s = Float32(v)
-        return Dict{String, Any}("kind" => "scalar3", "value" => Float32[s, s, s])
-    else
-        return Dict{String, Any}("kind" => "scalar3", "value" => pack_vec3(v))
-    end
-end
-
-function pack_scalar_or_quat_buf(v)
-    if v isa AbstractVector && !Makie.is_scalar_attribute(v)
-        return Dict{String, Any}(
-            "kind" => "buffer",
-            "value" => Dict{String, Any}("stride" => UInt8(4), "data" => pack_f32_buf(v)),
-        )
-    elseif v isa Makie.Quaternion
-        return Dict{String, Any}("kind" => "scalar4", "value" => pack_quat(v))
-    elseif v isa Number
-        q = Makie.to_rotation(Float32(v))
-        return Dict{String, Any}("kind" => "scalar4", "value" => pack_quat(q))
-    else
-        return Dict{String, Any}("kind" => "scalar4", "value" => pack_vec4(v))
-    end
-end
-
-function pack_scalar_or_vec4_buf(v)
-    if v isa AbstractVector && !Makie.is_scalar_attribute(v)
-        return Dict{String, Any}(
-            "kind" => "buffer",
-            "value" => Dict{String, Any}("stride" => UInt8(4), "data" => pack_f32_buf(v)),
-        )
-    else
-        return Dict{String, Any}("kind" => "scalar4", "value" => pack_vec4(v))
-    end
-end
-
-function pack_scalar_or_f32_buf(v)
-    if v isa AbstractVector && !Makie.is_scalar_attribute(v)
-        return Dict{String, Any}(
-            "kind" => "buffer",
-            "value" => Dict{String, Any}("stride" => UInt8(1), "data" => pack_f32_buf(v)),
-        )
-    else
-        return Dict{String, Any}("kind" => "scalar1", "value" => Float32(first(v)))
-    end
 end
