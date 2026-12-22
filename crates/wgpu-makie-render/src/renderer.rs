@@ -13,7 +13,7 @@ use glam::{Mat3, Mat4};
 use std::collections::HashMap;
 use thiserror::Error;
 use wgpu_makie_proto::{ColorSource, LinesData, PrimitiveKind, ScalarOrBuffer};
-use wgpu_makie_scene::{resolve_scene_lights, space_matrices, LineView, PlotEntry, SceneGraph};
+use wgpu_makie_scene::{resolve_scene_lights, space_matrices, LineView, PlotEntry, SceneGraph, SceneNode};
 
 #[derive(Debug, Error)]
 pub enum RenderError {
@@ -203,51 +203,51 @@ impl WgpuRenderer {
         self.plot_clip_rect_px = clip_rect_px;
     }
 
+    /// Where to draw a scene in the frame buffer: its viewport, and the part of it that shows.
     fn scene_viewport_and_scissor(
         &self,
         graph: &SceneGraph,
-        scene: &wgpu_makie_proto::SceneState,
+        node: &SceneNode,
         fb_width: u32,
         fb_height: u32,
     ) -> Option<([f32; 4], [u32; 4])> {
         let ppu = graph.px_per_unit.max(0.5);
-        let vw = (scene.viewport[2] * ppu).round().clamp(1.0, self.largest_viewport);
-        let vh = (scene.viewport[3] * ppu).round().clamp(1.0, self.largest_viewport);
         let fb_w = fb_width.max(1) as f32;
         let fb_h = fb_height.max(1) as f32;
-
-        let (vx, vy_top, clip) = if let Some([cx, cy_top, cw, ch]) = self.plot_clip_rect_px {
+        // The place of the figure: its left and bottom edges, and the rectangle that clips it.
+        let (left, bottom, clip) = if let Some([cx, cy_top, cw, ch]) = self.plot_clip_rect_px {
             let root_h_px = graph
                 .scenes
                 .values()
                 .find(|s| s.state.parent.is_none())
                 .map(|s| (s.state.viewport[3] * ppu).round().max(1.0))
                 .unwrap_or(ch.max(1.0));
-            let vx = (cx + scene.viewport[0] * ppu).round();
-            let vy_top = (cy_top + root_h_px - (scene.viewport[1] * ppu + vh)).round();
-            let c_x0 = cx.max(0.0);
-            let c_y0 = cy_top.max(0.0);
             let c_x1 = (cx + cw.max(0.0)).min(fb_w);
             let c_y1 = (cy_top + ch.max(0.0)).min(fb_h);
-            (vx, vy_top, [c_x0, c_y0, c_x1, c_y1])
+            (cx, cy_top + root_h_px, [cx.max(0.0), cy_top.max(0.0), c_x1, c_y1])
         } else {
-            let vx = (self.plot_offset_px[0] + scene.viewport[0] * ppu).round();
-            let makie_y = self.plot_offset_px[1] + scene.viewport[1] * ppu;
-            let vy_top = (fb_h - (makie_y + vh)).round();
-            (vx, vy_top, [0.0, 0.0, fb_w, fb_h])
+            (self.plot_offset_px[0], fb_h - self.plot_offset_px[1], [0.0, 0.0, fb_w, fb_h])
+        };
+        // The left and top edges, the width and the height in pixels of a rectangle of the figure.
+        let place = |[x, y, width, height]: [f32; 4]| {
+            let w = (width * ppu).round().clamp(1.0, self.largest_viewport);
+            let h = (height * ppu).round().clamp(1.0, self.largest_viewport);
+            [(left + x * ppu).round(), (bottom - (y * ppu + h)).round(), w, h]
         };
 
-        let sx0 = vx.max(clip[0]).ceil();
-        let sy0 = vy_top.max(clip[1]).ceil();
-        let sx1 = (vx + vw).min(clip[2]).floor();
-        let sy1 = (vy_top + vh).min(clip[3]).floor();
-        if sx1 <= sx0 || sy1 <= sy0 || sx0 >= fb_w || sy0 >= fb_h {
+        let [x, y, w, h] = place(node.shown);
+        let sx0 = x.max(clip[0]).ceil();
+        let sy0 = y.max(clip[1]).ceil();
+        let sx1 = (x + w).min(clip[2]).floor();
+        let sy1 = (y + h).min(clip[3]).floor();
+        let empty = node.shown[2] <= 0.0 || node.shown[3] <= 0.0;
+        if empty || sx1 <= sx0 || sy1 <= sy0 || sx0 >= fb_w || sy0 >= fb_h {
             return None;
         }
 
         // A viewport may lie partly outside the window, and the scissor cuts it at the border.
         Some((
-            [vx, vy_top, vw, vh],
+            place(node.state.viewport),
             [
                 sx0 as u32,
                 sy0 as u32,
@@ -511,7 +511,7 @@ impl WgpuRenderer {
             return false;
         }
         if self
-            .scene_viewport_and_scissor(graph, scene, fb_width, fb_height)
+            .scene_viewport_and_scissor(graph, scene_node, fb_width, fb_height)
             .is_none()
         {
             return false;
@@ -763,7 +763,7 @@ impl WgpuRenderer {
             if !scene.visible {
                 continue;
             }
-            let Some((vp, sc)) = self.scene_viewport_and_scissor(graph, scene, fb_width, fb_height)
+            let Some((vp, sc)) = self.scene_viewport_and_scissor(graph, scene_node, fb_width, fb_height)
             else {
                 continue;
             };

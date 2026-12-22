@@ -394,8 +394,9 @@ end
     end
 
     @testset "A scroll area moves its contents, and the pointer finds them there" begin
-        window = Scene(size = (200, 100), camera = campixel!)
-        area = WgpuMakie.ScrollArea(window)
+        ## The area is the lower part of the window, and nothing of its contents shows above it.
+        window = Scene(size = (200, 130), camera = campixel!)
+        area = WgpuMakie.ScrollArea(Scene(window; viewport = Observable(Rect2i(0, 0, 200, 100)), camera = campixel!))
         top = maximum(area.scene.viewport[])[2]
         ## A red square, and a text field 100 points below it.
         poly!(area.scene, Rect2f(0, top - 50, 200, 50); color = :red)
@@ -404,12 +405,15 @@ end
         red_rows() = count(c -> c.r > 0.9 && c.g < 0.1, Makie.colorbuffer(window; px_per_unit = 1)[:, 10])
         @test red_rows() == 50
         ev = Makie.events(window)
+        ev.mouseposition[] = (60.0, 120.0)
+        ev.scroll[] = (0.0, -1.0)
+        @test red_rows() == 50
+        ev.mouseposition[] = (60.0, 55.0)
         ev.scroll[] = (0.0, -1.0)
         @test red_rows() == 20
         ## The contents end 80 points below the window.
         ev.scroll[] = (0.0, -10.0)
         @test red_rows() == 0
-        ev.mouseposition[] = (60.0, 55.0)
         ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, Mouse.press)
         @test field.focused[]
     end

@@ -15,6 +15,9 @@ pub struct SceneNode {
     pub state: SceneState,
     /// The viewport that Julia sent.
     sent_viewport: [f32; 4],
+    /// The part of the viewport that shows. The contents of a scene that scrolls show only inside
+    /// the scene that contains it.
+    pub shown: [f32; 4],
     pub initial_camera: CameraState,
     pub revision: u64,
     pub insert_order: u64,
@@ -133,6 +136,7 @@ impl SceneGraph {
                         SceneNode {
                             state: scene,
                             sent_viewport,
+                            shown: sent_viewport,
                             initial_camera,
                             revision: rev,
                             insert_order,
@@ -254,18 +258,34 @@ impl SceneGraph {
         }
     }
 
-    /// Move the viewport of a scene by its `scroll` and by that of each scene that contains it.
+    /// Move the viewport of a scene by its `scroll` and by that of each scene that contains it, and
+    /// cut the part that shows where a scene that scrolls ends.
     fn place_scene(&mut self, id: u64) {
-        let (mut x, mut y) = (0.0, 0.0);
+        // From the outermost scene to this one.
+        let mut path = Vec::new();
         let mut next = Some(id);
         while let Some(node) = next.and_then(|id| self.scenes.get(&id)) {
-            x += node.state.scroll[0];
-            y += node.state.scroll[1];
+            path.push(node);
             next = node.state.parent;
         }
-        if let Some(node) = self.scenes.get_mut(&id) {
+        let (mut x, mut y) = (0.0, 0.0);
+        let mut around: Option<[f32; 4]> = None;
+        let mut area = None;
+        for node in path.into_iter().rev() {
+            if node.state.scroll != [0.0; 2] {
+                area = match (area, around) {
+                    (Some(a), Some(b)) => Some(intersection(a, b)),
+                    (a, b) => a.or(b),
+                };
+            }
+            x += node.state.scroll[0];
+            y += node.state.scroll[1];
             let [vx, vy, w, h] = node.sent_viewport;
-            node.state.viewport = [vx + x, vy + y, w, h];
+            around = Some([vx + x, vy + y, w, h]);
+        }
+        if let (Some(node), Some(viewport)) = (self.scenes.get_mut(&id), around) {
+            node.state.viewport = viewport;
+            node.shown = area.map_or(viewport, |area| intersection(viewport, area));
         }
     }
 
@@ -348,6 +368,14 @@ impl SceneGraph {
         });
         self.plot_order = ids;
     }
+}
+
+/// The part of two rectangles, each `[x, y, width, height]`, that both contain.
+fn intersection(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let (x, y) = (a[0].max(b[0]), a[1].max(b[1]));
+    let width = (a[0] + a[2]).min(b[0] + b[2]) - x;
+    let height = (a[1] + a[3]).min(b[1] + b[3]) - y;
+    [x, y, width.max(0.0), height.max(0.0)]
 }
 
 fn positions_mut(primitive: &mut PrimitiveKind) -> Option<&mut TypedBuffer> {
@@ -723,6 +751,9 @@ mod tests {
         }
         let y = |graph: &SceneGraph, id: u64| graph.scenes[&id].state.viewport[1];
         assert_eq!([y(&graph, 50), y(&graph, 51), y(&graph, 60)], [25.0, 45.0, 0.0]);
+        // The window, 300 points high, cuts the top of the list.
+        assert_eq!(graph.scenes[&50].shown, [0.0, 25.0, 400.0, 275.0]);
+        assert_eq!(graph.scenes[&51].shown, [10.0, 45.0, 80.0, 30.0]);
         graph.apply(ServerMessage::UpsertScene { scene: SceneState { scroll: [0.0; 2], ..list } });
         assert_eq!([y(&graph, 50), y(&graph, 51), y(&graph, 60)], [0.0, 20.0, 0.0]);
     }

@@ -26,7 +26,8 @@ scene_offset(camera) = Vec2f(0)
 """
     ScrollArea(parent::Scene; step = 30)
 
-An area of the size of `parent`, with contents that the user scrolls up and down. Make the blocks and
+An area of the size of `parent`, with contents that the user scrolls up and down. They show only
+inside the area. Make the blocks and
 the plots of the contents in `area.scene`, from its top edge down, then give their height to
 [`content_height!`](@ref). Scrolling moves the contents without drawing them again. `step` is how
 many points one step of the mouse wheel moves them.
@@ -53,11 +54,18 @@ function ScrollArea(parent::Scene; step = 30)
     Makie.cameracontrols!(moved, ScrollCamera(offset))
     scene = Scene(moved; camera = Makie.campixel!)
     area = ScrollArea(parent, moved, scene, offset, Ref(0.0f0), Ref(0.0f0))
-    follow() = (mouse.val = Tuple(from.mouseposition[] .- offset[]); Consume(notify(mouse)))
+    ## Outside the area, the contents see the pointer just beside them, unless the user drags it there.
+    function follow()
+        position, window = Vec2(from.mouseposition[]), parent.viewport[]
+        inside = position in window || !isempty(from.mousebuttonstate)
+        mouse.val = Tuple((inside ? position : minimum(window) .- 1.0) .- offset[])
+        return Consume(notify(mouse))
+    end
     on(_ -> follow(), scene, from.mouseposition; priority = 100)
     on(_ -> (follow(); nothing), scene, offset)
     on(_ -> place!(area), scene, parent.viewport)
     on(scene, from.scroll) do (_, y)
+        Vec2(from.mouseposition[]) in parent.viewport[] || return Consume(false)
         scroll!(area, area.scrolled[] - step * y)
         return Consume(true)
     end
