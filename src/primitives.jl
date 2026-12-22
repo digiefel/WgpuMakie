@@ -370,7 +370,8 @@ ReadAttributes(graph) = ReadAttributes(graph, Dict{Symbol, Any}())
 Base.haskey(attr::ReadAttributes, name::Symbol) = haskey(attr.graph, name)
 function Base.getindex(attr::ReadAttributes, name::Symbol)
     computed = attr.graph[name]
-    attr.values[name] = computed[]
+    ## The id of the points changes with the points, which are compared themselves.
+    name === :wgpu_points_id || (attr.values[name] = kept(computed[]))
     return computed
 end
 
@@ -383,8 +384,17 @@ function payload_changed(screen, plot, names)
     return any(name -> haskey(values, name) && !same_value(values[name], plot.attributes[name][]), names)
 end
 
-# An array can be the same object as before and still have other contents, so only plain values count.
+# What to keep of a value to compare it with later. An array can be the same object as before and still
+# have other contents, so a small one is copied. A large one counts as changed: comparing it would take
+# as long as sending it.
+kept(value) = value
+kept(value::Array{T}) where {T} = isbitstype(T) && sizeof(value) <= LARGEST_KEPT ? copy(value) : TooLarge()
+kept(fonts::Vector{Makie.NativeFont}) = copy(fonts)
+const LARGEST_KEPT = 2^16 # bytes
+struct TooLarge end
+
 same_value(old, new) = isbits(old) && old === new
+same_value(old::Array{T, N}, new::Array{T, N}) where {T, N} = isequal(old, new)
 
 const POINTS_ID = Threads.Atomic{UInt64}(0)
 

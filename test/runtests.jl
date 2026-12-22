@@ -438,6 +438,9 @@ end
         ## So do new limits.
         limits!(content(fig[2, 1:2]), 10, 60, 10, 60)
         @test isdisjoint(sent_plots(), data_plots)
+        ## A new array with the same values is no change.
+        lines_plot.arg2 = copy(lines_plot.arg2[])
+        @test id(lines_plot) ∉ sent_plots()
         ## A change of the data is sent, also when the array stays the same object.
         pixels[1:50, :] .= 0
         image_plot[1] = pixels
