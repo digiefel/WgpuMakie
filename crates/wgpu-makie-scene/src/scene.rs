@@ -278,6 +278,12 @@ impl SceneGraph {
         Some([root.sent_viewport[2], root.sent_viewport[3]])
     }
 
+    /// How far the figure moves up, in points, to hang from the top of a room of this height: until
+    /// Julia has laid out the figure in a new size, its last layout keeps its place from the top left.
+    pub fn rise(&self, room: f32) -> f32 {
+        self.root_size().map_or(0.0, |[_, height]| room.round() - height)
+    }
+
     /// Move the viewport of a scene by its `scroll` and by that of each scene that contains it, and
     /// cut the part that shows where a scene that scrolls ends.
     fn place_scene(&mut self, id: u64) {

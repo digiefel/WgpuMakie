@@ -650,9 +650,8 @@ impl ViewerApp {
             .max(0.0);
         let clip_w_px = (central_rect.width() * pixels_per_point).round().max(0.0);
         let clip_h_px = (central_rect.height() * pixels_per_point).round().max(0.0);
-        // Until Julia has laid out the figure in a new size, the old layout hangs from the top left.
-        let above = self.graph.root_size().map_or(0.0, |[_, height]| central_rect.height().round() - height);
-        ws.renderer.set_plot_offset_px([ox, oy_bottom + (above * pixels_per_point).round()]);
+        let rise = (self.graph.rise(central_rect.height()) * pixels_per_point).round();
+        ws.renderer.set_plot_offset_px([ox, oy_bottom + rise]);
         ws.renderer
             .set_plot_clip_rect_px(Some([ox, oy_top, clip_w_px, clip_h_px]));
 

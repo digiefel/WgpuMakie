@@ -8,14 +8,46 @@ use wgpu_makie_proto::{
 };
 use wgpu_makie_scene::{LineView, PlotEntry};
 
+// The size of a buffer that holds `data`: at least 16 bytes, and whole words.
+fn padded_len(data: &[u8]) -> usize {
+    (data.len().max(16) + 3) & !3
+}
+
+/// Write `data` into the buffer of a plot, if it was made for as many bytes. Returns whether it was. The
+/// buffer `dummy` belongs to all plots, so nothing writes into it.
+pub fn refill(queue: &wgpu::Queue, dummy: &wgpu::Buffer, buffer: &wgpu::Buffer, data: &[u8]) -> bool {
+    let fits = buffer != dummy && buffer.size() == padded_len(data) as u64 && data.len() % 4 == 0;
+    if fits {
+        queue.write_buffer(buffer, 0, data);
+    }
+    fits
+}
+
+/// Write the colors `src` into the buffers of a plot, as `refill` does.
+pub fn refill_colors(
+    queue: &wgpu::Queue,
+    dummy: &wgpu::Buffer,
+    src: &ColorSource,
+    rgba_buf: &wgpu::Buffer,
+    scalar_buf: &wgpu::Buffer,
+) -> bool {
+    match src {
+        ColorSource::Uniform { .. } => rgba_buf == dummy && scalar_buf == dummy,
+        ColorSource::PerVertexRgba { data } => {
+            let colors = data.as_f32().unwrap_or_default();
+            scalar_buf == dummy && refill(queue, dummy, rgba_buf, bytemuck::cast_slice(&colors))
+        }
+        _ => false,
+    }
+}
+
 pub fn create_buffer_with_data(
     device: &wgpu::Device,
     label: &str,
     usage: wgpu::BufferUsages,
     data: &[u8],
 ) -> wgpu::Buffer {
-    let min_bytes = data.len().max(16);
-    let padded_len = (min_bytes + 3) & !3;
+    let padded_len = padded_len(data);
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: padded_len as u64,
@@ -498,8 +530,7 @@ fn scalar_or_buf_vec4(device: &wgpu::Device, dummy: &wgpu::Buffer, sob: &ScalarO
     }
 }
 
-fn pack_sprite_attrs(
-    device: &wgpu::Device,
+fn sprite_attrs(
     count: usize,
     quad_scale: &ScalarOrBuffer,
     quad_offset: &ScalarOrBuffer,
@@ -507,7 +538,7 @@ fn pack_sprite_attrs(
     rotation: &ScalarOrBuffer,
     sdf_uv: &ScalarOrBuffer,
     strokecolor: &ColorSource,
-) -> wgpu::Buffer {
+) -> Vec<SpriteAttrs> {
     let n = count.max(1);
     let qs_vec = match quad_scale {
         ScalarOrBuffer::Buffer { stride, data } => {
@@ -583,11 +614,18 @@ fn pack_sprite_attrs(
             strokecolor: sc,
         });
     }
-    create_buffer_with_data(
-        device,
-        "sprite_attrs",
-        wgpu::BufferUsages::STORAGE,
-        bytemuck::cast_slice(&attrs),
+    attrs
+}
+
+pub fn text_attrs(count: usize, data: &TextData) -> Vec<SpriteAttrs> {
+    sprite_attrs(
+        count,
+        &data.quad_scale,
+        &data.quad_offset,
+        &data.marker_offset,
+        &data.rotation,
+        &data.sdf_uv,
+        &data.strokecolor,
     )
 }
 
@@ -629,8 +667,7 @@ pub fn build_scatter_gpu(
     };
     let (_, _, col_rgba_buf, col_scalar_buf) =
         color_source_buffers(device, dummy, &data.colors);
-    let attrs_buf = pack_sprite_attrs(
-        device,
+    let attrs = sprite_attrs(
         if has_lod { 1 } else { count },
         &data.quad_scale,
         &data.quad_offset,
@@ -639,6 +676,8 @@ pub fn build_scatter_gpu(
         &data.sdf_uv,
         &data.strokecolor,
     );
+    let usage = wgpu::BufferUsages::STORAGE;
+    let attrs_buf = create_buffer_with_data(device, "sprite_attrs", usage, bytemuck::cast_slice(&attrs));
     let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
         device,
         queue,
@@ -692,15 +731,11 @@ pub fn build_text_gpu(
     );
     let (_, _, col_rgba_buf, col_scalar_buf) =
         color_source_buffers(device, dummy, &data.colors);
-    let attrs_buf = pack_sprite_attrs(
+    let attrs_buf = create_buffer_with_data(
         device,
-        count,
-        &data.quad_scale,
-        &data.quad_offset,
-        &data.marker_offset,
-        &data.rotation,
-        &data.sdf_uv,
-        &data.strokecolor,
+        "sprite_attrs",
+        wgpu::BufferUsages::STORAGE,
+        bytemuck::cast_slice(&text_attrs(count, data)),
     );
     let orig_indices: Vec<u32> = (0..count as u32).collect();
     let orig_idx_buf = create_buffer_with_data(
@@ -741,14 +776,7 @@ pub fn build_text_gpu(
     }
 }
 
-pub fn build_mesh_gpu(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
-    data: &MeshData,
-) -> CachedPlotGpu {
+pub fn mesh_vertices(data: &MeshData) -> Vec<MeshVertex> {
     let pos = data.positions.as_f32().unwrap_or_default();
     let vcount = pos.len() / 3;
     let normals = data
@@ -802,7 +830,18 @@ pub fn build_mesh_gpu(
             scalar: s,
         });
     }
+    verts
+}
 
+pub fn build_mesh_gpu(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    fallback_tex: &wgpu::TextureView,
+    linear_samp: &wgpu::Sampler,
+    nearest_samp: &wgpu::Sampler,
+    data: &MeshData,
+) -> CachedPlotGpu {
+    let verts = mesh_vertices(data);
     let faces = data.faces.as_u32_vec().unwrap_or_default();
     let vertex_buf = create_buffer_with_data(
         device,
