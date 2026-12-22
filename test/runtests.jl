@@ -96,6 +96,18 @@ end
         close(screen)
     end
 
+    @testset "A plot added to a drawn figure can get its inspector label later" begin
+        fig, ax, _ = scatter(1:3, 1:3)
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        plot = lines!(ax, 1:3, 3:-1:1)
+        WgpuMakie.flush_updates!(screen)
+        plot.inspector_label = (_, index, _) -> "Point $index"
+        WgpuMakie.flush_updates!(screen)
+        @test plot.inspector_label[](plot, 2, nothing) == "Point 2"
+        close(screen)
+    end
+
     @testset "3D Axis3 + Surface + Mesh + MeshScatter" begin
         fig = Figure(size = (360, 320))
         ax = Axis3(fig[1, 1])

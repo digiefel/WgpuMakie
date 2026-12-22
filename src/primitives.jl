@@ -153,6 +153,15 @@ function _pack_color_source(color; interpolate::Bool = true)
     end
 end
 
+# What the user or Grafico set as the `inspector_label` of a plot, or `automatic`. Makie computes the value
+# of an attribute when something reads it, and keeps the type of the first value. So reading `automatic`
+# from the plot would make Makie fail when the plot gets a label later, as each new plot of Grafico does.
+function inspector_label(plot)
+    input = get(plot.attributes.inputs, :inspector_label, nothing)
+    unset = isnothing(input) || Makie.to_value(input.value) === Makie.automatic
+    return unset ? Makie.automatic : plot.inspector_label[]
+end
+
 function _extract_inspector_meta(plot::AbstractPlot)
     if haskey(plot, :inspectable) && plot.inspectable[] === false
         return Dict{String, Any}(
@@ -163,15 +172,8 @@ function _extract_inspector_meta(plot::AbstractPlot)
             "fields" => Any[],
         )
     end
-    insp = nothing
-    if haskey(plot.attributes, :inspector_label)
-        inp = get(plot.attributes.inputs, :inspector_label, nothing)
-        raw = inp !== nothing ? Makie.to_value(inp.value) : Makie.automatic
-        if raw !== Makie.automatic
-            insp = plot.inspector_label[]
-        end
-    end
-    if insp !== nothing && hasproperty(insp, :fields) && hasproperty(insp, :xlabel) && hasproperty(insp, :ylabel)
+    insp = inspector_label(plot)
+    if hasproperty(insp, :fields) && hasproperty(insp, :xlabel) && hasproperty(insp, :ylabel)
         lbl = hasproperty(insp, :label) && !isempty(string(insp.label)) ?
             string(insp.label) :
             (haskey(plot, :label) ? string(something(plot.label[], "")) : string(Makie.plotkey(plot)))
@@ -832,7 +834,8 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         "inspector" => _extract_inspector_meta(plot),
     )
     ## The inspector and the points read these from the plot itself.
-    foreach(name -> haskey(attr, name) && attr[name], (:label, :inspector_label, :inspectable, :positions_transformed_f32c))
+    foreach(name -> haskey(attr, name) && attr[name], (:label, :inspectable, :positions_transformed_f32c))
+    attr.values[:inspector_label] = inspector_label(plot)
     screen.sent_values[plot_id] = attr.values
     msg = Dict{String, Any}("op" => "upsert_plot", "plot" => payload)
     return msg, extra_msgs
