@@ -82,9 +82,13 @@ pub struct WindowInput {
     consumed: bool,
     repaint: bool,
     scale: f32,
-    /// Told once the figure has drawn the frame that follows this event.
-    drawn: Option<std::sync::mpsc::Sender<()>>,
+    /// Where the event loop waits for the frame that follows this event, to show it itself.
+    shows: Option<FrameSender>,
 }
+
+/// Hands a drawn frame to the event loop. It has no room to store one, so that a frame is either taken
+/// or stays with the drawing thread.
+type FrameSender = std::sync::mpsc::SyncSender<(wgpu::Queue, wgpu::SurfaceTexture)>;
 
 /// The inbox of a figure's drawing thread, for Julia's messages.
 pub struct Figure {
@@ -184,9 +188,8 @@ fn run_figure(inbox: Receiver<DrawInput>, mut app: ViewerApp) {
             app.redraw = false;
             app.layout_due = None;
             app.render_frame();
-            for waiting in app.told_when_drawn.drain(..) {
-                let _ = waiting.send(());
-            }
+            // Without a frame to show, the event loop stops waiting.
+            app.shows = None;
         }
     }
 }
@@ -343,7 +346,8 @@ pub struct ViewerApp {
     pending_resize_deadline: Option<Instant>,
     /// Until this time, the frame of a new size waits for its layout.
     layout_due: Option<Instant>,
-    told_when_drawn: Vec<std::sync::mpsc::Sender<()>>,
+    /// Set while the event loop waits for the next frame.
+    shows: Option<FrameSender>,
 }
 
 /// How long the edge of a window waits at most for the frame of its new size.
@@ -395,7 +399,7 @@ impl ViewerApp {
             resize_in_flight: false,
             pending_resize_deadline: None,
             layout_due: None,
-            told_when_drawn: Vec::new(),
+            shows: None,
         }
     }
 
@@ -537,6 +541,8 @@ impl ViewerApp {
         }
         let mut needs_redraw = self.editor.is_timeline_playing();
 
+        #[cfg(target_os = "macos")]
+        show_with_window(&ws.surface, self.shows.is_some());
         let frame = match ws.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex)
             | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
@@ -711,7 +717,17 @@ impl ViewerApp {
         let mut cmd_bufs = extra_cmds;
         cmd_bufs.push(encoder.finish());
         ws.queue.submit(cmd_bufs);
-        ws.queue.present(frame);
+        match self.shows.take() {
+            None => ws.queue.present(frame),
+            Some(shows) => {
+                if let Err(std::sync::mpsc::SendError((queue, frame))) = shows.send((ws.queue.clone(), frame)) {
+                    queue.present(frame);
+                    // This thread has no event loop that would hand its changes to macOS.
+                    #[cfg(target_os = "macos")]
+                    objc2_quartz_core::CATransaction::flush();
+                }
+            }
+        }
 
         let mut copy_text: Option<String> = None;
         for act in editor_actions {
@@ -774,6 +790,19 @@ fn hang_from_top_left(surface: &wgpu::Surface<'static>) {
             // Core Animation calls the edge with the larger y the top. The view of winit counts y down.
             let flipped = layer.contentsAreFlipped();
             layer.setContentsGravity(if flipped { kCAGravityBottomLeft } else { kCAGravityTopLeft });
+        }
+    }
+}
+
+// Let macOS show the next frame of `surface` together with the changes that the main thread makes to the
+// window, or as soon as the frame is ready.
+#[cfg(target_os = "macos")]
+fn show_with_window(surface: &wgpu::Surface<'static>, with_window: bool) {
+    // SAFETY: `as_hal` gives nothing unless Metal draws the surface.
+    if let Some(surface) = unsafe { surface.as_hal::<wgpu::hal::api::Metal>() } {
+        let layer = surface.render_layer().lock();
+        if layer.presentsWithTransaction() != with_window {
+            layer.setPresentsWithTransaction(with_window);
         }
     }
 }
@@ -1037,8 +1066,10 @@ impl ViewerApp {
     }
 
     fn window_event(&mut self, input: WindowInput) {
-        let WindowInput { event, input, consumed, repaint, scale, drawn } = input;
-        self.told_when_drawn.extend(drawn);
+        let WindowInput { event, input, consumed, repaint, scale, shows } = input;
+        if shows.is_some() {
+            self.shows = shows;
+        }
         let mut request_redraw = repaint;
         if let Some(ws) = &mut self.win {
             ws.add_input(input);
@@ -1628,7 +1659,8 @@ pub struct Gpu {
     pipelines: Vec<wgpu_makie_render::RenderPipelines>,
     // Configuring a surface waits until the queue of the device is empty, and wgpu fails with
     // "Failed to wait for GPU to come idle" if another thread submits work meanwhile. Each drawing
-    // thread holds this lock while it draws a frame, picks a plot, or configures its surface.
+    // thread holds this lock while it draws a frame, picks a plot, or configures its surface, and the
+    // event loop while it shows a frame.
     submitting: Arc<Mutex<()>>,
 }
 
@@ -1755,20 +1787,28 @@ impl ApplicationHandler<HubEvent> for Hub {
         let waits = cfg!(target_os = "macos")
             && matches!(event, WindowEvent::Resized(_))
             && shown.window.is_visible() == Some(true);
-        let (drawn, frame) = waits.then(std::sync::mpsc::channel).unzip();
+        let (shows, frame) = waits.then(|| std::sync::mpsc::sync_channel(0)).unzip();
         let input = WindowInput {
             input: shown.egui_state.take_egui_input(&shown.window),
             consumed: response.consumed,
             repaint: response.repaint,
             scale: shown.window.scale_factor() as f32,
             event,
-            drawn,
+            shows,
         };
         let sent = shown.draw.send(DrawInput::Window(input));
-        // While this function runs, macOS keeps the edge of the window where it is. So the edge moves on
-        // only with the frame for its new place, and the figure never trails behind it.
+        // macOS shows the new size of the window once this function returns. The frame for that size is
+        // shown here, so that both appear at the same moment:
+        //
+        //     window             │ size 1 ──────────── │ size 2 ────
+        //     event loop         │ waits for frame 2 │ shows it
+        //     drawing thread     │ lays out, draws 2 │
         if let (Ok(()), Some(frame)) = (sent, frame) {
-            let _ = frame.recv_timeout(FRAME_WAIT);
+            if let Ok((queue, frame)) = frame.recv_timeout(FRAME_WAIT) {
+                let submitting = self.gpu.as_ref().map(|gpu| gpu.submitting.clone());
+                let _submitting = submitting.as_ref().map(|lock| lock.lock().unwrap_or_else(|e| e.into_inner()));
+                queue.present(frame);
+            }
         }
     }
 }

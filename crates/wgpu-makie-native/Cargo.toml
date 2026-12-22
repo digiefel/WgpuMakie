@@ -25,7 +25,7 @@ serde_bytes.workspace = true
 # where its last frame stays during a resize.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "CATransaction"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSScreen", "objc2-core-foundation"] }
 
 [dev-dependencies]
