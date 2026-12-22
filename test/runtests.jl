@@ -80,6 +80,54 @@ end
         !isnothing(scr) && close(scr)
     end
 
+    @testset "The open list of a menu covers the blocks made after the menu" begin
+        fig = Figure(size = (200, 200))
+        menu = Menu(fig[1, 1]; options = ["one", "two", "three"], cell_color_inactive_even = :blue, cell_color_inactive_odd = :blue, cell_color_active = :blue)
+        Box(fig[2, 1]; color = :red)
+        rowsize!(fig.layout, 2, Relative(0.8))
+        blues(img) = count(c -> blue(c) > 0.9 && red(c) < 0.1, img)
+        closed = blues(Makie.colorbuffer(fig))
+        menu.is_open = true
+        @test blues(Makie.colorbuffer(fig)) > closed + 2000
+
+        scr = Makie.getscreen(fig.scene)
+        !isnothing(scr) && close(scr)
+    end
+
+    @testset "A plot keeps its place in the draw order after another scene gains plots" begin
+        fig = Figure(size = (200, 200))
+        before, after = Scene(fig.scene; camera = campixel!), Scene(fig.scene; camera = campixel!)
+        background = poly!(after, Rect2f(50, 50, 100, 100); color = :blue)
+        scatter!(after, Point2f(100, 100); color = :red, markersize = 40)
+        Makie.colorbuffer(fig)
+        ## The same screen draws both pictures, so the second one has only the plots that changed.
+        screen = Makie.getscreen(fig.scene)
+        reds() = count(c -> red(c) > 0.9 && blue(c) < 0.1, Makie.colorbuffer(screen))
+        shown = reds()
+        @test shown > 100
+        foreach(x -> scatter!(before, Point2f(x, 10); color = :black), 10:20)
+        WgpuMakie.flush_updates!(screen; reconcile_tree = true)
+        background.color = :green
+        Makie.colorbuffer(screen)
+        ## The viewer sorts the plots again when one arrives.
+        scatter!(after, Point2f(10, 10); color = :black, markersize = 1)
+        WgpuMakie.flush_updates!(screen; reconcile_tree = true)
+        @test reds() == shown
+        close(screen)
+    end
+
+    @testset "A plot added to a drawn figure can get its inspector label later" begin
+        fig, ax, _ = scatter(1:3, 1:3)
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        plot = lines!(ax, 1:3, 3:-1:1)
+        WgpuMakie.flush_updates!(screen)
+        plot.inspector_label = (_, index, _) -> "Point $index"
+        WgpuMakie.flush_updates!(screen)
+        @test plot.inspector_label[](plot, 2, nothing) == "Point 2"
+        close(screen)
+    end
+
     @testset "3D Axis3 + Surface + Mesh + MeshScatter" begin
         fig = Figure(size = (360, 320))
         ax = Axis3(fig[1, 1])
@@ -305,6 +353,216 @@ end
             "command" => Dict("cmd" => "request_custom_tooltip", "plot_id" => pid, "element_index" => 1, "pos" => [2.0, 4.0, 0.0]),
         ))
         close(pscr)
+    end
+
+    include("editor_panel.jl")
+
+    @testset "Undo and redo edits" begin
+        edit(screen, cmd; settings...) = WgpuMakie._handle_editor_command!(screen,
+            Dict{String, Any}("cmd" => cmd, (string(k) => v for (k, v) in settings)...))
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1]; title = "Wind")
+        dots = scatter!(ax, 1:3; color = :red)
+        @test_throws ArgumentError WgpuMakie.undo!(fig)
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        @test !WgpuMakie.undo!(fig)
+        edit(screen, "set_axis_attr"; axis_id = objectid(ax), key = "title", expr = "\"Rain\"")
+        ## A drag sends many edits of one setting, and they are undone together.
+        for color in (":blue", ":green")
+            edit(screen, "set_plot_attr"; plot_id = objectid(dots), key = "color", expr = color)
+        end
+        edit(screen, "add_mark"; axis_id = objectid(ax), code = "hlines!(ax, 2)")
+        edit(screen, "set_layout_attr"; key = "colgaps", expr = "3")
+        ## An edit that fails is not in the history.
+        edit(screen, "set_plot_attr"; plot_id = objectid(dots), key = "color", expr = "no_such_name")
+        shown() = (ax.title[], dots.color[] == Makie.to_color(:red), length(ax.scene.plots))
+        @test shown() == ("Rain", false, 2)
+        foreach(_ -> @test(WgpuMakie.undo!(fig)), 1:2)
+        @test shown() == ("Rain", false, 1)
+        @test WgpuMakie.undo!(fig)
+        @test shown() == ("Rain", true, 1)
+        @test WgpuMakie.undo!(fig)
+        @test shown() == ("Wind", true, 1)
+        @test !WgpuMakie.undo!(fig)
+        foreach(_ -> WgpuMakie.redo!(fig), 1:4)
+        @test shown() == ("Rain", false, 2)
+        WgpuMakie.undo!(fig)
+        ## After a new edit, there is nothing to redo.
+        edit(screen, "set_axis_attr"; axis_id = objectid(ax), key = "title", expr = "\"Sun\"")
+        @test !WgpuMakie.redo!(fig)
+        close(screen)
+
+        fig = Grafico.figure(@plot data((; x = 1:3, y = 1:3)) * mapping(:x, :y) * visual(Scatter; markersize = 9))
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        source = Grafico.graphic(fig)
+        first_plot = source[]
+        edit(screen, "set_visual"; layer_id = 1, key = "markersize", expr = "20")
+        edit(screen, "add_layer"; plottype_expr = "Lines")
+        second_plot = source[]
+        WgpuMakie.undo!(fig); WgpuMakie.undo!(fig)
+        @test source[] === first_plot
+        WgpuMakie.redo!(fig); WgpuMakie.redo!(fig)
+        @test source[] === second_plot
+        ## The code changes the plot, which undo would take back without a trace.
+        source[] = first_plot
+        @test !WgpuMakie.undo!(fig)
+        close(screen)
+    end
+
+    @testset "A scroll area moves its contents, and the pointer finds them there" begin
+        ## The area is the lower part of the window, and nothing of its contents shows above it.
+        window = Scene(size = (200, 130), camera = campixel!)
+        area = WgpuMakie.ScrollArea(Scene(window; viewport = Observable(Rect2i(0, 0, 200, 100)), camera = campixel!))
+        top = maximum(area.scene.viewport[])[2]
+        ## A red square, and a text field 100 points below it.
+        poly!(area.scene, Rect2f(0, top - 50, 200, 50); color = :red)
+        field = Makie.Textbox(area.scene; bbox = Rect2f(20, top - 140, 100, 30), stored_string = "a")
+        WgpuMakie.content_height!(area, 180)
+        red_rows() = count(c -> c.r > 0.9 && c.g < 0.1, Makie.colorbuffer(window; px_per_unit = 1)[:, 10])
+        @test red_rows() == 50
+        ev = Makie.events(window)
+        ## A turn of the wheel moves the contents over some frames.
+        turn(steps) = (ev.scroll[] = (0.0, steps); WgpuMakie.advance!(area, time() + 10))
+        ev.mouseposition[] = (60.0, 120.0)
+        turn(-1.0)
+        @test red_rows() == 50
+        ev.mouseposition[] = (60.0, 55.0)
+        turn(-1.0)
+        @test red_rows() == 20
+        ## The contents end 80 points below the window.
+        turn(-10.0)
+        @test red_rows() == 0
+        ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, Mouse.press)
+        @test field.focused[]
+        ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, Mouse.release)
+
+        WgpuMakie.scroll!(area, 0)
+        @test red_rows() == 50
+        WgpuMakie.set_visible!(area, false)
+        @test red_rows() == 0
+        WgpuMakie.set_visible!(area, true)
+        @test red_rows() == 50
+    end
+
+    @testset "A new size sends only the plots that it changes" begin
+        fig = Figure(size = (600, 400))
+        _, lines_plot = lines(fig[1, 1], 1:100, rand(100))
+        hist_plot = hist!(Axis(fig[1, 2]), randn(1000); bins = 50)
+        pixels = rand(Float32, 100, 100)
+        _, image_plot = image(fig[2, 1:2], pixels)
+        screen = WgpuMakie.Screen(; visible = false)
+        display(screen, fig)
+        ## The ids of the plots in the next update.
+        function sent_plots()
+            msgs = WgpuMakie._collect_flush_msgs!(screen)
+            return Set(msg["plot"]["id"] for msg in msgs if msg["op"] == "upsert_plot")
+        end
+        id(plot) = UInt64(objectid(plot))
+        bars = only(plot for plot in values(screen.id_to_plot) if plot isa Makie.Mesh && Makie.parent_scene(plot) === content(fig[1, 2]).scene)
+        data_plots = id.([lines_plot, image_plot, bars])
+        sent_plots()
+        screen.defer_flush[] = true
+        Makie.events(fig).window_area[] = Rect2i(0, 0, 700, 450)
+        sent = sent_plots()
+        @test !isempty(sent) && isdisjoint(sent, data_plots)
+        ## So do new limits.
+        limits!(content(fig[2, 1:2]), 10, 60, 10, 60)
+        @test isdisjoint(sent_plots(), data_plots)
+        ## A new array with the same values is no change.
+        lines_plot.arg2 = copy(lines_plot.arg2[])
+        @test id(lines_plot) ∉ sent_plots()
+        ## A change of the data is sent, also when the array stays the same object.
+        pixels[1:50, :] .= 0
+        image_plot[1] = pixels
+        lines_plot.color = :red
+        hist_plot.bins = 20
+        @test issubset(data_plots, sent_plots())
+        screen.defer_flush[] = false
+        close(screen)
+    end
+
+    @testset "Two fingers scroll an area, with inertia and elastic ends" begin
+        ## A window of 300 points on contents of 1300, moved at given times, in seconds.
+        function moved_area(system_coasts)
+            area = WgpuMakie.ScrollArea(Scene(size = (400, 300), camera = campixel!))
+            WgpuMakie.content_height!(area, 1300)
+            area.system_coasts = system_coasts
+            return area
+        end
+        fingers!(area, phase, points, time) =
+            WgpuMakie.scrolled!(area, WgpuMakie.FingerScroll{phase}(points), 0.0, time)
+        ## The places in the frames after `from`, until the contents rest.
+        function frames!(area, from)
+            places = Float64[]
+            while WgpuMakie.moves(area.motion) && length(places) < 1000
+                WgpuMakie.advance!(area, from + 0.01 * (length(places) + 1))
+                push!(places, area.scrolled)
+            end
+            return places
+        end
+        ## The fingers push the contents up by 20 points in each of ten frames, and leave.
+        function flick!(area)
+            fingers!(area, :started, 0.0, 0.0)
+            foreach(i -> fingers!(area, :moved, -20.0, 0.01i), 1:10)
+            fingers!(area, :ended, 0.0, 0.1)
+        end
+
+        area = moved_area(false)
+        flick!(area)
+        @test area.scrolled == 200
+        places = frames!(area, 0.1)
+        @test issorted(places) && 600 < last(places) < 1000
+
+        ## macOS sends the movement after a flick.
+        area = moved_area(true)
+        flick!(area)
+        @test isempty(frames!(area, 0.1))
+        fingers!(area, :started, -15.0, 0.11)
+        @test area.scrolled == 215
+        ## It carries the contents past their end, and the spring brings them back, whatever macOS sends
+        ## after that.
+        foreach(i -> fingers!(area, :moved, -100.0, 0.11 + 0.01i), 1:9)
+        places = Float64[]
+        for i in 1:80
+            WgpuMakie.advance!(area, 0.2 + 0.01i)
+            ## A busy computer gets some of it late.
+            isodd(i ÷ 10) && fingers!(area, :moved, -1.0, 0.2 + 0.01i)
+            push!(places, area.scrolled)
+        end
+        @test maximum(places) > 1010 && last(places) == 1000
+        fingers!(area, :ended, 0.0, 1.01)
+        @test area.scrolled == 1000
+
+        ## Fingers that pull past the top move the contents about half as far.
+        area = moved_area(true)
+        fingers!(area, :started, 0.0, 0.0)
+        fingers!(area, :moved, 60.0, 0.01)
+        @test -35 < area.scrolled < -25
+        fingers!(area, :ended, 0.0, 0.02)
+        places = frames!(area, 0.02)
+        @test issorted(places) && last(places) == 0
+
+        ## A browser smooths the scroll itself, and stops at the ends.
+        fingers!(area, :unknown, -40.0, 1.0)
+        @test area.scrolled == 40 && isempty(frames!(area, 1.0))
+        fingers!(area, :unknown, 90.0, 1.1)
+        @test area.scrolled == 0
+    end
+
+    @testset "The pause between two calls for macOS events adapts to the frames of the screen" begin
+        ## A call returns once in each frame, here of a screen with 60 and one with 120 frames a second.
+        for frame in (1 / 60, 1 / 120)
+            pause, took, waits = WgpuMakie.SHORTEST_PAUSE, 0.0, Float64[]
+            for _ in 1:200
+                took = max(frame - pause, 0.0002)
+                pause = WgpuMakie.next_pause(pause, took)
+                push!(waits, took)
+            end
+            @test maximum(waits[21:end]) < 0.002
+            @test 0.8frame < pause < 1.05frame
+        end
     end
 
     @testset "High-throughput streaming & large-N LOD rendering" begin
@@ -746,8 +1004,8 @@ end
         scr = display(fig)
         typed = Char[]
         on(c -> push!(typed, c), events(fig).unicode_input)
-        key(name, pressed; text = nothing) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
-            "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => 0x00, "text" => text))
+        key(name, pressed; text = nothing, modifiers = 0x00) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+            "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => modifiers, "text" => text))
         key("x", true; text = "x")
         @test ispressed(fig.scene, Keyboard.x)
         @test events(fig).keyboardbutton[] == Makie.KeyEvent(Keyboard.x, Keyboard.press)
@@ -757,6 +1015,9 @@ end
         @test !ispressed(fig.scene, Keyboard.x)
         key("Named(ArrowLeft)", true)
         @test ispressed(fig.scene, Keyboard.left)
+        ## Ctrl + A is a command and types no letter.
+        key("a", true; text = "a", modifiers = 0x02)
+        @test ispressed(fig.scene, Keyboard.a)
         @test typed == ['x', 'x']
         close(scr)
     end
@@ -1177,6 +1438,30 @@ end
             @test isopen(third_screen) && third_screen.viewer !== viewer
             close(third_screen)
         end
+
+        # macOS keeps the main thread while the user drags the edge of a window. The call to `uv_sleep`
+        # keeps it here.
+        Threads.nthreads(:default) + Threads.nthreads(:interactive) > 1 &&
+            @testset "The figure follows the window while the user drags its edge" begin
+                Base.Experimental.make_io_thread()
+                fig = Figure(size = (400, 300))
+                screen = display(WgpuMakie.Screen(; visible = true), fig)
+                ## The window can send a size of its own, so the test looks at each size and not at the last.
+                sizes_during_drag = []
+                on(viewport -> WgpuMakie.MAIN_THREAD_HELD[] < Inf && push!(sizes_during_drag, Tuple(widths(viewport))), fig.scene.viewport)
+                Sys.isapple() || errormonitor(Threads.@spawn WgpuMakie._answer_for_main!(screen.viewer))
+                sleep(0.5)
+                sender = Threads.@spawn begin
+                    sleep(0.2)
+                    WgpuMakie._enqueue_viewer_event!(screen, Dict{String, Any}(
+                        "op" => "resize_event", "width" => 440, "height" => 320, "px_per_unit" => 1.0))
+                    @ccall uv_async_send(screen.viewer.wake.handle::Ptr{Cvoid})::Cint
+                end
+                WgpuMakie._hold_main_thread(() -> @ccall gc_safe = true uv_sleep(1500::Cuint)::Cvoid)
+                wait(sender)
+                @test (440, 320) in sizes_during_drag
+                close(screen)
+            end
     end
 end
 

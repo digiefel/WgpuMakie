@@ -1,6 +1,9 @@
 //! Retained scene graph, coordinate space transforms, and incremental updates.
 
-use crate::decimate::{LineLod, ScatterLod};
+use crate::flat::{depth_of, plane_of, Plane};
+use crate::opaque::is_opaque;
+use std::sync::OnceLock;
+use crate::decimate::LineLod;
 use glam::{Mat3, Mat4, Vec3};
 use std::collections::HashMap;
 use wgpu_makie_proto::{
@@ -10,7 +13,14 @@ use wgpu_makie_proto::{
 
 #[derive(Debug, Clone)]
 pub struct SceneNode {
+    /// The scene as Julia sent it, but with the viewport where the scene is drawn: moved by its own
+    /// `scroll` and by that of each scene that contains it.
     pub state: SceneState,
+    /// The viewport that Julia sent.
+    sent_viewport: [f32; 4],
+    /// The part of the viewport that shows. The contents of a scene that scrolls show only inside
+    /// the scene that contains it.
+    pub shown: [f32; 4],
     pub initial_camera: CameraState,
     pub revision: u64,
     pub insert_order: u64,
@@ -20,9 +30,28 @@ pub struct SceneNode {
 pub struct PlotEntry {
     pub payload: PlotPayload,
     pub line_lod: Option<LineLod>,
-    pub scatter_lod: Option<ScatterLod>,
     pub revision: u64,
+    opaque: OnceLock<bool>,
+    plane: OnceLock<Option<Plane>>,
 }
+
+impl PlotEntry {
+    /// Whether each marker, line or mesh of the plot hides what is behind it.
+    pub fn is_opaque(&self) -> bool {
+        // A plot with `overdraw` leaves no depth, so it is drawn like one that hides nothing.
+        !self.payload.overdraw && *self.opaque.get_or_init(|| is_opaque(&self.payload.primitive))
+    }
+
+    /// The depth that all points of the plot have in the picture, if they have the same.
+    pub fn flat_depth(&self, scene: &SceneState) -> Option<f32> {
+        let plane = self.plane.get_or_init(|| plane_of(&self.payload.primitive));
+        depth_of((*plane)?, &self.payload, scene)
+    }
+}
+
+/// How far Makie must raise a scene to draw it over every block. The blocks arrange their own parts
+/// within 100 of z = 0: the background of an axis is at -100 and the entries of a legend are at 10.
+const OVERLAY_RAISE: f32 = 100.0;
 
 #[derive(Debug, Default)]
 pub struct SceneGraph {
@@ -30,6 +59,7 @@ pub struct SceneGraph {
     pub size: [u32; 2],
     pub px_per_unit: f32,
     pub editor_visible: bool,
+    pub toolbar_hidden: bool,
     pub acked_interaction_seq: u64,
     pub local_cam3d_seq: HashMap<u64, u64>,
     pub scenes: HashMap<u64, SceneNode>,
@@ -43,6 +73,12 @@ pub struct SceneGraph {
     pub pending_atlas_patches: Vec<GlyphAtlasPatch>,
     pub glyph_metrics: HashMap<u32, GlyphMetric>,
     pub revision: u64,
+}
+
+/// `points` rounded to whole pixels, which keeps a text sharp while it moves.
+fn to_pixel(points: f32, px_per_unit: f32) -> f32 {
+    let scale = if px_per_unit > 0.0 { px_per_unit } else { 1.0 };
+    (points * scale).round() / scale
 }
 
 impl SceneGraph {
@@ -76,6 +112,7 @@ impl SceneGraph {
                     size,
                     px_per_unit: px_per_unit.max(0.5),
                     editor_visible: self.editor_visible,
+                    toolbar_hidden: self.toolbar_hidden,
                     atlas_size: self.atlas_size,
                     pending_atlas_patches: std::mem::take(&mut self.pending_atlas_patches),
                     glyph_metrics: std::mem::take(&mut self.glyph_metrics),
@@ -97,8 +134,22 @@ impl SceneGraph {
                     .is_some_and(|&s| s > self.acked_interaction_seq);
                 let rev = self.revision + 1;
                 self.revision = rev;
+                let sent_viewport = scene.viewport;
+                scene.scroll = scene.scroll.map(|points| to_pixel(points, self.px_per_unit));
+                let (parent, scroll) = (scene.parent, scene.scroll);
+                // Julia can send the scenes of a resized window in any order, so the scenes inside
+                // this one may be there already.
+                let moved = match self.scenes.get(&id) {
+                    Some(node) => {
+                        node.state.scroll != scroll
+                            || node.state.parent != parent
+                            || node.sent_viewport != sent_viewport
+                                && self.scenes.values().any(|s| s.state.parent == Some(id))
+                    }
+                    None => scroll != [0.0; 2],
+                };
                 if let Some(node) = self.scenes.get_mut(&id) {
-                    let vp_changed = node.state.viewport != scene.viewport;
+                    let vp_changed = node.sent_viewport != sent_viewport;
                     if cam_locked {
                         scene.camera = node.state.camera.clone();
                         if vp_changed {
@@ -106,6 +157,7 @@ impl SceneGraph {
                         }
                     }
                     node.state = scene;
+                    node.sent_viewport = sent_viewport;
                     node.revision = rev;
                 } else {
                     let initial_camera = scene.camera.clone();
@@ -115,12 +167,22 @@ impl SceneGraph {
                         id,
                         SceneNode {
                             state: scene,
+                            sent_viewport,
+                            shown: sent_viewport,
                             initial_camera,
                             revision: rev,
                             insert_order,
                         },
                     );
                     self.rebuild_scene_order();
+                }
+                if moved {
+                    // The scenes inside this one move with it.
+                    for id in self.scenes.keys().copied().collect::<Vec<_>>() {
+                        self.place_scene(id);
+                    }
+                } else {
+                    self.place_scene(id);
                 }
             }
             ServerMessage::RemoveScene { id } => {
@@ -151,22 +213,23 @@ impl SceneGraph {
                 let id = plot.id;
                 let rev = self.revision + 1;
                 self.revision = rev;
-                let (line_lod, scatter_lod) = self
+                let line_lod = self
                     .plots
                     .get_mut(&id)
                     .and_then(|old| take_points(&mut plot.primitive, old))
-                    .unwrap_or_else(|| build_lods(&plot.primitive));
-                let is_new = !self.plots.contains_key(&id);
-                self.plots.insert(
+                    .unwrap_or_else(|| build_line_lod(&plot.primitive));
+                let place = place_of(&plot);
+                let old = self.plots.insert(
                     id,
                     PlotEntry {
                         payload: plot,
                         line_lod,
-                        scatter_lod,
                         revision: rev,
+                        opaque: OnceLock::new(),
+                        plane: OnceLock::new(),
                     },
                 );
-                if is_new {
+                if old.is_none_or(|old| place_of(&old.payload) != place) {
                     self.rebuild_plot_order();
                 }
             }
@@ -179,9 +242,9 @@ impl SceneGraph {
             } => {
                 if let Some(entry) = self.plots.get_mut(&id) {
                     if apply_buffer_patch(&mut entry.payload.primitive, &field, offset_elems, total_elems, data) {
-                        let (ll, sl) = build_lods(&entry.payload.primitive);
-                        entry.line_lod = ll;
-                        entry.scatter_lod = sl;
+                        entry.line_lod = build_line_lod(&entry.payload.primitive);
+                        entry.opaque = OnceLock::new();
+                        entry.plane = OnceLock::new();
                         self.revision += 1;
                         entry.revision = self.revision;
                     }
@@ -208,10 +271,14 @@ impl SceneGraph {
             ServerMessage::SetEditorVisible { visible } => {
                 self.editor_visible = visible;
             }
+            ServerMessage::SetToolbarVisible { visible } => {
+                self.toolbar_hidden = !visible;
+            }
             ServerMessage::AckInteraction { seq } => {
                 self.acked_interaction_seq = self.acked_interaction_seq.max(seq);
             }
-            ServerMessage::RequestColorBuffer { .. }
+            ServerMessage::SetFpsVisible { .. }
+            | ServerMessage::RequestColorBuffer { .. }
             | ServerMessage::RequestSvg { .. }
             | ServerMessage::AddSvgFrame { .. }
             | ServerMessage::RequestPick { .. }
@@ -222,6 +289,49 @@ impl SceneGraph {
             | ServerMessage::InspectorTooltipReply { .. }
             | ServerMessage::SyncTimelineState { .. }
             | ServerMessage::Close => {}
+        }
+    }
+
+    /// The width and height of the figure, in points, as Julia laid it out last.
+    pub fn root_size(&self) -> Option<[f32; 2]> {
+        let root = self.scenes.get(self.scene_order.first()?)?;
+        Some([root.sent_viewport[2], root.sent_viewport[3]])
+    }
+
+    /// How far the figure moves up, in points, to hang from the top of a room of this height: until
+    /// Julia has laid out the figure in a new size, its last layout keeps its place from the top left.
+    pub fn rise(&self, room: f32) -> f32 {
+        self.root_size().map_or(0.0, |[_, height]| room.round() - height)
+    }
+
+    /// Move the viewport of a scene by its `scroll` and by that of each scene that contains it, and
+    /// cut the part that shows where a scene that scrolls ends.
+    fn place_scene(&mut self, id: u64) {
+        // From the outermost scene to this one.
+        let mut path = Vec::new();
+        let mut next = Some(id);
+        while let Some(node) = next.and_then(|id| self.scenes.get(&id)) {
+            path.push(node);
+            next = node.state.parent;
+        }
+        let (mut x, mut y) = (0.0, 0.0);
+        let mut around: Option<[f32; 4]> = None;
+        let mut area = None;
+        for node in path.into_iter().rev() {
+            if node.state.scroll != [0.0; 2] {
+                area = match (area, around) {
+                    (Some(a), Some(b)) => Some(intersection(a, b)),
+                    (a, b) => a.or(b),
+                };
+            }
+            x += node.state.scroll[0];
+            y += node.state.scroll[1];
+            let [vx, vy, w, h] = node.sent_viewport;
+            around = Some([vx + x, vy + y, w, h]);
+        }
+        if let (Some(node), Some(viewport)) = (self.scenes.get_mut(&id), around) {
+            node.state.viewport = viewport;
+            node.shown = area.map_or(viewport, |area| intersection(viewport, area));
         }
     }
 
@@ -252,42 +362,73 @@ impl SceneGraph {
         self.scene_order = order;
     }
 
-    /// Partition `scene_order` into Makie top-level render groups (root scene + each direct child
-    /// block scene subtree) so overlays like legends and zoom insets clear depth per block.
+    /// The scenes in the order in which they are drawn, in groups. The renderer clears depth before
+    /// each group, so a plot covers every plot of the groups before it, whatever its own z is.
+    ///
+    /// The root scene is one group, and so is each of its children with everything inside it: a
+    /// block of the figure. The white background of an inset axis is at z = -100, below its own
+    /// plots, and still has to cover the axis behind it.
+    ///
+    /// When Makie raises a scene by more than `OVERLAY_RAISE`, that scene and everything inside it
+    /// make a group of their own. Those groups come after all the blocks, the lowest first, so the
+    /// open list of a menu covers the blocks made after the menu.
     pub fn scene_render_groups(&self) -> Vec<Vec<u64>> {
-        let root_ids: std::collections::HashSet<u64> = self
-            .scenes
-            .values()
-            .filter(|s| s.state.parent.is_none() || !self.scenes.contains_key(&s.state.parent.unwrap()))
-            .map(|s| s.state.id)
-            .collect();
-        let mut groups: Vec<Vec<u64>> = Vec::new();
-        for &sid in &self.scene_order {
-            let Some(node) = self.scenes.get(&sid) else {
-                continue;
+        // The scene that starts the group of `id`.
+        let start = |mut id: u64| loop {
+            let scene = &self.scenes[&id].state;
+            let Some(parent) = scene.parent.and_then(|p| self.scenes.get(&p)) else {
+                return id;
             };
-            let starts_group = root_ids.contains(&sid)
-                || node
-                    .state
-                    .parent
-                    .is_some_and(|p| root_ids.contains(&p));
-            if starts_group || groups.is_empty() {
-                groups.push(vec![sid]);
-            } else if let Some(last) = groups.last_mut() {
-                last.push(sid);
+            let parent = &parent.state;
+            let in_root = parent.parent.map_or(true, |p| !self.scenes.contains_key(&p));
+            if in_root || scene.z - parent.z > OVERLAY_RAISE {
+                return id;
             }
+            id = parent.id;
+        };
+        let mut groups: Vec<Vec<u64>> = Vec::new();
+        let mut group_of: HashMap<u64, usize> = HashMap::new();
+        for &id in self.scene_order.iter().filter(|id| self.scenes.contains_key(id)) {
+            let i = *group_of.entry(start(id)).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[i].push(id);
         }
+        // The first scene of a group is the one that starts it. The sort keeps the order of equals.
+        groups.sort_by(|a, b| {
+            let height = |group: &Vec<u64>| {
+                let z = self.scenes[&group[0]].state.z;
+                if z > OVERLAY_RAISE { z } else { 0.0 }
+            };
+            height(a).total_cmp(&height(b))
+        });
         groups
     }
 
     fn rebuild_plot_order(&mut self) {
         let mut ids: Vec<u64> = self.plots.keys().copied().collect();
-        ids.sort_by_key(|id| {
-            let p = &self.plots[id].payload;
-            (p.z_order, *id)
+        ids.sort_by(|a, b| {
+            let [(height_a, order_a), (height_b, order_b)] = [a, b].map(|id| place_of(&self.plots[id].payload));
+            height_a.total_cmp(&height_b).then((order_a, a).cmp(&(order_b, b)))
         });
         self.plot_order = ids;
     }
+}
+
+/// What decides when a plot is drawn: first how high `translate!` lifted it, as in the other backends of Makie, and
+/// then its place among the plots of the figure. So a half-transparent plot shows one that lies below it,
+/// even if that one was added later.
+fn place_of(plot: &PlotPayload) -> (f32, i32) {
+    (plot.model[14], plot.z_order)
+}
+
+/// The part of two rectangles, each `[x, y, width, height]`, that both contain.
+fn intersection(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let (x, y) = (a[0].max(b[0]), a[1].max(b[1]));
+    let width = (a[0] + a[2]).min(b[0] + b[2]) - x;
+    let height = (a[1] + a[3]).min(b[1] + b[3]) - y;
+    [x, y, width.max(0.0), height.max(0.0)]
 }
 
 fn positions_mut(primitive: &mut PrimitiveKind) -> Option<&mut TypedBuffer> {
@@ -300,34 +441,20 @@ fn positions_mut(primitive: &mut PrimitiveKind) -> Option<&mut TypedBuffer> {
 
 /// When `new` gives the id of the points of `old` without the points, move them from `old` into
 /// `new`, and return the simplified versions made from them.
-fn take_points(new: &mut PrimitiveKind, old: &mut PlotEntry) -> Option<(Option<LineLod>, Option<ScatterLod>)> {
+fn take_points(new: &mut PrimitiveKind, old: &mut PlotEntry) -> Option<Option<LineLod>> {
     let new_points = positions_mut(new)?;
     let old_points = positions_mut(&mut old.payload.primitive)?;
     if new_points.id == 0 || new_points.id != old_points.id || !new_points.bytes.is_empty() {
         return None;
     }
     std::mem::swap(new_points, old_points);
-    Some((old.line_lod.take(), old.scatter_lod.take()))
+    Some(old.line_lod.take())
 }
 
-fn build_lods(primitive: &PrimitiveKind) -> (Option<LineLod>, Option<ScatterLod>) {
+fn build_line_lod(primitive: &PrimitiveKind) -> Option<LineLod> {
     match primitive {
-        PrimitiveKind::Lines(lines) if !lines.is_segments => {
-            if let Ok(pos) = lines.positions.as_f32() {
-                return (Some(LineLod::build(&pos)), None);
-            }
-            (None, None)
-        }
-        PrimitiveKind::Scatter(scatter) => {
-            if let Ok(pos) = scatter.positions.as_f32() {
-                let lod = ScatterLod::build(&pos);
-                if !lod.levels.is_empty() {
-                    return (None, Some(lod));
-                }
-            }
-            (None, None)
-        }
-        _ => (None, None),
+        PrimitiveKind::Lines(lines) if !lines.is_segments => lines.positions.as_f32().ok().map(|points| LineLod::build(&points)),
+        _ => None,
     }
 }
 
@@ -482,7 +609,7 @@ pub fn resolve_scene_lights(scene: &SceneState) -> ResolvedLights {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wgpu_makie_proto::{AxisScale, CameraState, GlyphMetric, LightState};
+    use wgpu_makie_proto::{CameraState, GlyphMetric, LightState};
 
     fn hello(title: &str) -> ServerMessage {
         ServerMessage::Hello {
@@ -525,6 +652,8 @@ mod tests {
             background: [1.0; 4],
             clear: true,
             visible: true,
+            z: 0.0,
+            scroll: [0.0; 2],
             camera: CameraState {
                 view: Mat4::IDENTITY.to_cols_array(),
                 projection: proj,
@@ -546,33 +675,6 @@ mod tests {
                 dir_lights: vec![],
                 point_lights: vec![],
             },
-        }
-    }
-
-    fn dummy_axis(axis_id: u64, scene_id: u64, limits: [f64; 4]) -> AxisMeta {
-        AxisMeta {
-            axis_id,
-            data_scene_id: scene_id,
-            block_scene_id: scene_id,
-            limits,
-            reset_limits: [0.0, 0.0, 10.0, 10.0],
-            xscale: AxisScale::Linear,
-            yscale: AxisScale::Linear,
-            xreversed: false,
-            yreversed: false,
-            rescaling: Default::default(),
-            protrusions: [0.0; 4],
-            xaxis_top: false,
-            yaxis_right: false,
-            linked_x: vec![],
-            linked_y: vec![],
-            makie_tick_plot_ids: vec![],
-            custom_xticks: false,
-            custom_yticks: false,
-            xlabel: String::new(),
-            ylabel: String::new(),
-            title: String::new(),
-            decorations: Default::default(),
         }
     }
 
@@ -619,5 +721,56 @@ mod tests {
             graph.scene_render_groups(),
             vec![vec![100], vec![50, 200], vec![10, 5]]
         );
+    }
+
+    // The menu 50 has an open list, 200. The user raised the inset axis 10. The legend 60 holds its
+    // entries, 61, a little above itself, so they stay in its group.
+    #[test]
+    fn a_raised_scene_is_drawn_after_every_block() {
+        let mut graph = SceneGraph::default();
+        let scene = |id, parent, z| SceneState { parent, z, ..dummy_scene(id, 0.2) };
+        for s in [
+            scene(100, None, 0.0),
+            scene(50, Some(100), 0.0),
+            scene(200, Some(50), 200.0),
+            scene(201, Some(200), 200.0),
+            scene(51, Some(50), 0.0),
+            scene(10, Some(100), 150.0),
+            scene(11, Some(10), 150.0),
+            scene(60, Some(100), 0.0),
+            scene(61, Some(60), 10.0),
+        ] {
+            graph.apply(ServerMessage::UpsertScene { scene: s });
+        }
+        assert_eq!(
+            graph.scene_render_groups(),
+            vec![vec![100], vec![50, 51], vec![60, 61], vec![10, 11], vec![200, 201]]
+        );
+    }
+
+    // The list 50 holds a text field, 51. Scene 60 lies beside the list.
+    #[test]
+    fn a_scroll_moves_the_scenes_inside() {
+        let mut graph = SceneGraph::default();
+        let list = SceneState { parent: Some(100), scroll: [0.0, 25.0], ..dummy_scene(50, 0.2) };
+        for scene in [
+            dummy_scene(100, 0.2),
+            SceneState { parent: Some(50), viewport: [10.0, 20.0, 80.0, 30.0], ..dummy_scene(51, 0.2) },
+            SceneState { parent: Some(100), ..dummy_scene(60, 0.2) },
+            list.clone(),
+        ] {
+            graph.apply(ServerMessage::UpsertScene { scene });
+        }
+        let y = |graph: &SceneGraph, id: u64| graph.scenes[&id].state.viewport[1];
+        assert_eq!([y(&graph, 50), y(&graph, 51), y(&graph, 60)], [25.0, 45.0, 0.0]);
+        // The window, 300 points high, cuts the top of the list.
+        assert_eq!(graph.scenes[&50].shown, [0.0, 25.0, 400.0, 275.0]);
+        assert_eq!(graph.scenes[&51].shown, [10.0, 45.0, 80.0, 30.0]);
+        // The user makes the window higher, so it shows all of the list.
+        let window = SceneState { viewport: [0.0, 0.0, 400.0, 400.0], ..dummy_scene(100, 0.2) };
+        graph.apply(ServerMessage::UpsertScene { scene: window });
+        assert_eq!(graph.scenes[&50].shown, [0.0, 25.0, 400.0, 300.0]);
+        graph.apply(ServerMessage::UpsertScene { scene: SceneState { scroll: [0.0; 2], ..list } });
+        assert_eq!([y(&graph, 50), y(&graph, 51), y(&graph, 60)], [0.0, 20.0, 0.0]);
     }
 }

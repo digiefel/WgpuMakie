@@ -25,9 +25,9 @@ struct Uniforms {
     strokewidth: f32,
     glowwidth: f32,
     sdf_shape: u32,
-    billboard: u32,
+    hard_edges: u32,        // 1 = each sample of a pixel is in the marker or outside it
     transform_marker: u32,
-    color_mode: u32,        // 0=uniform, 1=per-instance RGBA, 2=per-instance scalar+cmap
+    color_mode: u32,        // 0=uniform, 1=per-instance RGBA, 2=per-instance scalar+cmap, 3=a picture
     stroke_color_mode: u32, // 0=uniform, 1=per-instance RGBA
     has_quad_scale_buf: u32,
     has_quad_offset_buf: u32,
@@ -36,6 +36,11 @@ struct Uniforms {
     has_sdf_uv_buf: u32,
     num_clip_planes: u32,
     object_id: u32,
+    // The layer of the first piece, or NO_LAYER, and then the depth that the plot has without layers.
+    first_layer: u32,
+    flat_depth: f32,
+    _pad0: u32,
+    _pad1: u32,
 };
 
 struct SpriteAttrs {
@@ -51,24 +56,24 @@ struct SpriteAttrs {
 @group(0) @binding(2) var<storage, read> colors: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> scalar_colors: array<f32>;
 @group(0) @binding(4) var<storage, read> attrs: array<SpriteAttrs>;
-@group(0) @binding(5) var<storage, read> orig_indices: array<u32>;
 @group(0) @binding(6) var atlas_tex: texture_2d<f32>;
 @group(0) @binding(7) var atlas_samp: sampler;
+// The colormap, or the picture that the markers show.
 @group(0) @binding(8) var cmap_tex: texture_2d<f32>;
 @group(0) @binding(9) var cmap_samp: sampler;
 
 struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    // `cull.rs` may draw the depth first and then the colour, and both have to give a point the same depth.
+    @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) uvscale: f32,
     @location(2) distancefield_scale: f32,
     @location(3) sdf_uv: vec4<f32>,
-    @location(4) color: vec4<f32>,
-    @location(5) strokecolor: vec4<f32>,
+    // The colours, each packed into one number: passing eight took a fifth of the time of a large plot.
+    @location(4) @interpolate(flat) color: u32,
+    @location(5) @interpolate(flat) strokecolor: u32,
     @location(6) sprite_scale: vec2<f32>,
     @location(7) @interpolate(flat) instance_id: u32,
-    @location(8) clip_d0: vec4<f32>,
-    @location(9) clip_d1: vec4<f32>,
 };
 
 fn qmat(q: vec4<f32>) -> mat4x4<f32> {
@@ -106,62 +111,68 @@ fn eval_cmap(val: f32) -> vec4<f32> {
     return textureSampleLevel(cmap_tex, cmap_samp, vec2<f32>(i01, 0.5), 0.0);
 }
 
-@vertex
-fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> VsOut {
-    var out: VsOut;
-    let src_idx = orig_indices[iid];
+// The square that a point is drawn in, at one of its corners.
+struct Corner {
+    clip_pos: vec4<f32>,
+    uv: vec2<f32>,
+    uvscale: f32,
+    sprite_scale: vec2<f32>,
+    visible: bool,
+};
+
+// From the directions of a marker to clip space.
+fn marker_transform(rot: vec4<f32>) -> mat4x4<f32> {
+    if (u.transform_marker != 0u) {
+        return u.proj_view * qmat(rot) * u.model;
+    }
+    return u.proj_view * qmat(rot);
+}
+
+// The centre of the marker of the point `p`, in clip space.
+fn sprite_centre(p: vec3<f32>, qs: vec2<f32>, qo: vec2<f32>, mo: vec3<f32>, rot: vec4<f32>) -> vec4<f32> {
+    var marker_offset = u.f32c_scale * mo;
+    if (u.transform_marker != 0u) {
+        marker_offset = mat3x3<f32>(u.model[0].xyz, u.model[1].xyz, u.model[2].xyz) * marker_offset;
+    }
+    let pre = u.preprojection * (u.model * vec4<f32>(p, 1.0));
+    let bbox_centre = u.f32c_scale.xy * (qo + 0.5 * qs);
+    return u.proj_view * vec4<f32>(pre.xyz / pre.w + marker_offset, 1.0) + marker_transform(rot) * vec4<f32>(bbox_centre, 0.0, 0.0);
+}
+
+// Whether a clip plane cuts off the point `p`.
+fn is_clipped(p: vec3<f32>) -> bool {
+    let world = (u.model * vec4<f32>(p, 1.0)).xyz;
+    for (var k = 0u; k < u.num_clip_planes; k++) {
+        if (dot(world, u.clip_planes[k].xyz) < u.clip_planes[k].w) { return true; }
+    }
+    return false;
+}
+
+fn sprite_corner(vid: u32, src_idx: u32, qs: vec2<f32>, qo: vec2<f32>, mo: vec3<f32>, rot: vec4<f32>) -> Corner {
+    var out: Corner;
+    out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     let p_raw = positions[src_idx].xyz;
     if (!all(p_raw == p_raw) || abs(p_raw.x) > 1e30 || abs(p_raw.y) > 1e30 || abs(p_raw.z) > 1e30) {
-        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return out;
+    }
+    // A clip plane keeps the whole marker of a point or leaves it out.
+    if (is_clipped(p_raw)) {
         return out;
     }
 
-    var local_pos = vec2<f32>(0.0);
-    var base_uv = vec2<f32>(0.0);
-    switch vid {
-        case 0u: { local_pos = vec2<f32>(-0.5, -0.5); base_uv = vec2<f32>(0.0, 1.0); }
-        case 1u: { local_pos = vec2<f32>( 0.5, -0.5); base_uv = vec2<f32>(1.0, 1.0); }
-        case 2u: { local_pos = vec2<f32>( 0.5,  0.5); base_uv = vec2<f32>(1.0, 0.0); }
-        case 3u: { local_pos = vec2<f32>(-0.5, -0.5); base_uv = vec2<f32>(0.0, 1.0); }
-        case 4u: { local_pos = vec2<f32>( 0.5,  0.5); base_uv = vec2<f32>(1.0, 0.0); }
-        default: { local_pos = vec2<f32>(-0.5,  0.5); base_uv = vec2<f32>(0.0, 0.0); }
-    }
-
-    let inst_attr = attrs[src_idx];
-    let qs = select(u.uniform_quad_scale, inst_attr.quad_scale_offset.xy, u.has_quad_scale_buf != 0u);
-    let qo = select(u.uniform_quad_offset, inst_attr.quad_scale_offset.zw, u.has_quad_offset_buf != 0u);
-    let mo = select(u.uniform_marker_offset.xyz, inst_attr.marker_offset.xyz, u.has_marker_offset_buf != 0u);
-    let rot = select(u.uniform_rotation, inst_attr.rotation, u.has_rotation_buf != 0u);
-    let suv = select(u.uniform_sdf_uv, inst_attr.sdf_uv, u.has_sdf_uv_buf != 0u);
+    // The corners of a triangle strip: top left, bottom left, top right, bottom right.
+    let side = vec2<f32>(f32(vid >> 1u), f32(1u - (vid & 1u)));
+    let local_pos = side - vec2<f32>(0.5);
+    let base_uv = vec2<f32>(side.x, 1.0 - side.y);
 
     let ms = u.f32c_scale.xy * qs;
-    let quad_offset = u.f32c_scale.xy * qo;
-    let marker_offset = u.f32c_scale * mo;
     let bbox_radius = 0.5 * ms;
     if (abs(bbox_radius.x) < 1e-9 || abs(bbox_radius.y) < 1e-9) {
-        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return out;
     }
 
-    let sprite_bbox_centre = quad_offset + bbox_radius;
-    var m_trans = mat4x4<f32>(
-        vec4<f32>(1.0, 0.0, 0.0, 0.0),
-        vec4<f32>(0.0, 1.0, 0.0, 0.0),
-        vec4<f32>(0.0, 0.0, 1.0, 0.0),
-        vec4<f32>(0.0, 0.0, 0.0, 1.0)
-    );
-    if (u.transform_marker != 0u) {
-        m_trans = u.model;
-    }
-
-    let pos_world = u.model * vec4<f32>(p_raw, 1.0);
-    let pre = u.preprojection * pos_world;
-    let m3 = mat3x3<f32>(m_trans[0].xyz, m_trans[1].xyz, m_trans[2].xyz);
-    let data_pt = u.proj_view * vec4<f32>(pre.xyz / pre.w + m3 * marker_offset, 1.0);
-
-    let trans = u.proj_view * qmat(rot) * m_trans;
-    let sprite_center = trans * vec4<f32>(sprite_bbox_centre, 0.0, 0.0);
-    let vclip = data_pt + sprite_center;
+    let trans = marker_transform(rot);
+    let vclip = sprite_centre(p_raw, qs, qo, mo, rot);
 
     let d_ndc_d_clip = mat4x4<f32>(
         vec4<f32>(1.0 / vclip.w, 0.0, 0.0, 0.0),
@@ -177,46 +188,79 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     );
     let viewport_from_sprite_scale = max(sqrt(abs(det2(dxyv_dxys))), 1e-6);
 
-    let sprite_from_u_scale = min(abs(ms.x), abs(ms.y));
-    out.uvscale = viewport_from_sprite_scale * sprite_from_u_scale;
-    let pixsize_x = max((suv.z - suv.x) * u.atlas_size, 1e-4);
-    out.distancefield_scale = -1.0 / pixsize_x;
-
     let ppu = u.px_per_unit;
     let bbox_buf = (0.8 + max(0.0, u.strokewidth * ppu) + max(0.0, u.glowwidth * ppu)) / viewport_from_sprite_scale;
     let padded_bbox_size = bbox_radius + sign(bbox_radius) * bbox_buf;
-    let uv_pad_scale = padded_bbox_size / bbox_radius;
-
-    var base_col = u.uniform_color;
-    if (u.color_mode == 1u) {
-        base_col = colors[src_idx];
-    } else if (u.color_mode == 2u) {
-        base_col = eval_cmap(scalar_colors[src_idx]);
-    }
-    out.color = base_col;
-    out.strokecolor = select(u.uniform_strokecolor, inst_attr.strokecolor, u.stroke_color_mode != 0u);
-    out.sdf_uv = suv;
-    out.uv = vec2<f32>(0.5) + (base_uv - vec2<f32>(0.5)) * uv_pad_scale;
-    out.sprite_scale = ms;
-    out.instance_id = src_idx;
 
     let quad_vertex = trans * vec4<f32>(2.0 * padded_bbox_size * local_pos, 0.0, 0.0);
     var final_clip = vclip + quad_vertex;
-    final_clip.z = final_clip.z * 0.5 + final_clip.w * 0.5 + final_clip.w * u.depth_shift;
-    out.clip_pos = final_clip;
+    final_clip.z = picture_depth(final_clip.z, final_clip.w, u.depth_shift);
+    if (u.first_layer != NO_LAYER) {
+        final_clip.z = layer_depth(u.first_layer + src_idx) * final_clip.w;
+    }
 
-    var cd0 = vec4<f32>(1.0);
-    var cd1 = vec4<f32>(1.0);
-    if (u.num_clip_planes > 0u) { cd0.x = dot(pos_world.xyz, u.clip_planes[0].xyz) - u.clip_planes[0].w; }
-    if (u.num_clip_planes > 1u) { cd0.y = dot(pos_world.xyz, u.clip_planes[1].xyz) - u.clip_planes[1].w; }
-    if (u.num_clip_planes > 2u) { cd0.z = dot(pos_world.xyz, u.clip_planes[2].xyz) - u.clip_planes[2].w; }
-    if (u.num_clip_planes > 3u) { cd0.w = dot(pos_world.xyz, u.clip_planes[3].xyz) - u.clip_planes[3].w; }
-    if (u.num_clip_planes > 4u) { cd1.x = dot(pos_world.xyz, u.clip_planes[4].xyz) - u.clip_planes[4].w; }
-    if (u.num_clip_planes > 5u) { cd1.y = dot(pos_world.xyz, u.clip_planes[5].xyz) - u.clip_planes[5].w; }
-    if (u.num_clip_planes > 6u) { cd1.z = dot(pos_world.xyz, u.clip_planes[6].xyz) - u.clip_planes[6].w; }
-    if (u.num_clip_planes > 7u) { cd1.w = dot(pos_world.xyz, u.clip_planes[7].xyz) - u.clip_planes[7].w; }
-    out.clip_d0 = cd0;
-    out.clip_d1 = cd1;
+    out.clip_pos = final_clip;
+    out.uv = vec2<f32>(0.5) + (base_uv - vec2<f32>(0.5)) * (padded_bbox_size / bbox_radius);
+    out.uvscale = viewport_from_sprite_scale * min(abs(ms.x), abs(ms.y));
+    out.sprite_scale = ms;
+    out.visible = true;
+    return out;
+}
+
+fn point_color(src_idx: u32) -> vec4<f32> {
+    if (u.color_mode == 1u) {
+        return colors[src_idx];
+    } else if (u.color_mode == 2u) {
+        return eval_cmap(scalar_colors[src_idx]);
+    }
+    return u.uniform_color;
+}
+
+// The marker of a point: its size, the corner of its square, its offset, its rotation and its place in the atlas.
+struct Marker {
+    size: vec2<f32>,
+    corner: vec2<f32>,
+    offset: vec3<f32>,
+    rotation: vec4<f32>,
+    sdf_uv: vec4<f32>,
+};
+
+// `attrs` holds one record for each point, or a single one when no point has its own.
+fn attrs_of(piece: u32) -> SpriteAttrs {
+    return attrs[min(piece, arrayLength(&attrs) - 1u)];
+}
+
+fn marker_of(piece: u32) -> Marker {
+    let own = attrs_of(piece);
+    return Marker(
+        select(u.uniform_quad_scale, own.quad_scale_offset.xy, u.has_quad_scale_buf != 0u),
+        select(u.uniform_quad_offset, own.quad_scale_offset.zw, u.has_quad_offset_buf != 0u),
+        select(u.uniform_marker_offset.xyz, own.marker_offset.xyz, u.has_marker_offset_buf != 0u),
+        select(u.uniform_rotation, own.rotation, u.has_rotation_buf != 0u),
+        select(u.uniform_sdf_uv, own.sdf_uv, u.has_sdf_uv_buf != 0u),
+    );
+}
+
+// `piece` is the index of a point.
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32, @location(0) piece: u32) -> VsOut {
+    var out: VsOut;
+    let marker = marker_of(piece);
+    let suv = marker.sdf_uv;
+    let corner = sprite_corner(vid, piece, marker.size, marker.corner, marker.offset, marker.rotation);
+    out.clip_pos = corner.clip_pos;
+    if (!corner.visible) {
+        return out;
+    }
+    out.uvscale = corner.uvscale;
+    let pixsize_x = max((suv.z - suv.x) * u.atlas_size, 1e-4);
+    out.distancefield_scale = -1.0 / pixsize_x;
+    out.color = pack4x8unorm(point_color(piece));
+    out.strokecolor = pack4x8unorm(select(u.uniform_strokecolor, attrs_of(piece).strokecolor, u.stroke_color_mode != 0u));
+    out.sdf_uv = suv;
+    out.uv = corner.uv;
+    out.sprite_scale = corner.sprite_scale;
+    out.instance_id = piece;
     return out;
 }
 
@@ -254,25 +298,81 @@ fn sdf_triangle(uv: vec2<f32>) -> f32 {
     return -max(r1, p.y);
 }
 
+// Newton's method finds the nearest point of the ellipse, as in GLMakie and https://iquilezles.org/articles/ellipsedist.
+fn sdf_ellipse(uv: vec2<f32>, scale: vec2<f32>) -> f32 {
+    let size = abs(scale) / max(min(abs(scale.x), abs(scale.y)), 1e-6);
+    let p = size * abs(uv - vec2<f32>(0.5));
+    let radii = 0.5 * size;
+    let q = radii * (p - radii);
+    var turn = normalize(select(vec2<f32>(1.0, 0.01), vec2<f32>(0.01, 1.0), q.x < q.y));
+    for (var step = 0; step < 5; step++) {
+        let on = radii * turn;
+        let along = radii * vec2<f32>(-turn.y, turn.x);
+        let a = dot(p - on, along);
+        let c = dot(p - on, on) + dot(along, along);
+        let b = sqrt(max(c * c - a * a, 0.0));
+        turn = vec2<f32>(turn.x * b - turn.y * a, turn.y * b + turn.x * a) / c;
+    }
+    let distance = length(p - radii * turn);
+    return select(distance, -distance, dot(p / radii, p / radii) > 1.0);
+}
+
+// The distance from `uv` to the edge of the marker, positive inside, for the shapes that need no atlas.
+fn shape_distance(uv: vec2<f32>, scale: vec2<f32>) -> f32 {
+    if (u.sdf_shape == 0u) {
+        return sdf_circle(uv);
+    } else if (u.sdf_shape == 1u) {
+        return sdf_rectangle(uv, scale);
+    } else if (u.sdf_shape == 2u) {
+        return sdf_rounded_rectangle(uv);
+    } else if (u.sdf_shape == 5u) {
+        return sdf_ellipse(uv, scale);
+    }
+    return sdf_triangle(uv);
+}
+
 fn sample_sdf(uv: vec2<f32>) -> f32 {
     return textureSampleLevel(atlas_tex, atlas_samp, uv, 0.0).r;
 }
 
-fn sprite_color(in: VsOut) -> vec4<f32> {
-    let uv_dx = dpdx(in.uv);
-    let uv_dy = dpdy(in.uv);
+// How far `uv` lies inside the shape of a marker, in pixels, and negative outside. The stroke isn't part of
+// the shape. `ms` is the size of the marker, and `sdf_uv` its place in the atlas.
+fn inside_shape(uv: vec2<f32>, ms: vec2<f32>, uvscale: f32, sdf_uv: vec4<f32>) -> f32 {
+    if (u.sdf_shape == 3u) {
+        let in_marker = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
+        let distance = -sample_sdf(mix(sdf_uv.xy, sdf_uv.zw, in_marker)) / max((sdf_uv.z - sdf_uv.x) * u.atlas_size, 1e-4);
+        return (distance - length(uv - in_marker)) * uvscale;
+    }
+    return shape_distance(uv, ms) * uvscale;
+}
+
+// `inside_shape` at the four places of the pixel whose centre is at `uv`.
+fn inside_shape_4(uv: vec2<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>, ms: vec2<f32>, uvscale: f32, sdf_uv: vec4<f32>) -> vec4<f32> {
+    let x = uv.x + uv_dx.x * SAMPLES_X + uv_dy.x * SAMPLES_Y;
+    let y = uv.y + uv_dx.y * SAMPLES_X + uv_dy.y * SAMPLES_Y;
+    if (u.sdf_shape == 0u) {
+        let dx = x - 0.5;
+        let dy = y - 0.5;
+        return (0.5 - sqrt(dx * dx + dy * dy)) * uvscale;
+    }
+    return vec4<f32>(
+        inside_shape(vec2<f32>(x.x, y.x), ms, uvscale, sdf_uv),
+        inside_shape(vec2<f32>(x.y, y.y), ms, uvscale, sdf_uv),
+        inside_shape(vec2<f32>(x.z, y.z), ms, uvscale, sdf_uv),
+        inside_shape(vec2<f32>(x.w, y.w), ms, uvscale, sdf_uv),
+    );
+}
+
+// The color of the pixel. `uv_dx` and `uv_dy` are the changes of `in.uv` from one pixel to the next. The alpha
+// falls to 0 across the edge of the marker, unless `hard_edges`: then it is the color of the marker or its
+// stroke, and `covered_samples` gives the edge.
+fn sprite_color(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>, hard_edges: bool) -> vec4<f32> {
     let tex_uv = mix(in.sdf_uv.xy, in.sdf_uv.zw, clamp(in.uv, vec2<f32>(0.0), vec2<f32>(1.0)));
 
     var sd: f32 = 0.0;
     var aa_radius: f32 = 0.70710678;
 
-    if (u.sdf_shape == 0u) {
-        sd = sdf_circle(in.uv);
-    } else if (u.sdf_shape == 1u) {
-        sd = sdf_rectangle(in.uv, in.sprite_scale);
-    } else if (u.sdf_shape == 2u) {
-        sd = sdf_rounded_rectangle(in.uv);
-    } else if (u.sdf_shape == 3u) {
+    if (u.sdf_shape == 3u) {
         let center_sd = in.distancefield_scale * sample_sdf(tex_uv);
         let uv1x = mix(in.sdf_uv.xy, in.sdf_uv.zw, clamp(in.uv + 0.5 * uv_dx, vec2<f32>(0.0), vec2<f32>(1.0)));
         let uv0x = mix(in.sdf_uv.xy, in.sdf_uv.zw, clamp(in.uv - 0.5 * uv_dx, vec2<f32>(0.0), vec2<f32>(1.0)));
@@ -293,7 +393,7 @@ fn sprite_color(in: VsOut) -> vec4<f32> {
             sd -= length(bufuv);
         }
     } else {
-        sd = sdf_triangle(in.uv);
+        sd = shape_distance(in.uv, in.sprite_scale);
     }
 
     sd *= in.uvscale;
@@ -301,15 +401,25 @@ fn sprite_color(in: VsOut) -> vec4<f32> {
     let inside_start = max(-sw, 0.0);
     let inside = aastep(inside_start, sd, aa_radius);
 
-    var final_color = in.color;
+    let strokecolor = unpack4x8unorm(in.strokecolor);
+    var color = unpack4x8unorm(in.color);
+    if (u.color_mode == 3u) {
+        color = textureSampleLevel(cmap_tex, cmap_samp, tex_uv.yx, 0.0);
+    }
+    if (hard_edges) {
+        let fill = select(color, strokecolor, sw != 0.0 && color.a <= 0.001);
+        return select(fill, mix(strokecolor, fill, inside), sw != 0.0);
+    }
+
+    var final_color = color;
     final_color.a *= inside;
 
     if (sw != 0.0) {
         let lo = min(-sw, 0.0);
         let hi = max(-sw, 0.0);
         let t = aastep2(lo, hi, sd, aa_radius);
-        let bg = mix(final_color, vec4<f32>(in.strokecolor.rgb, 0.0), f32(sd < 0.5 * (-sw)));
-        final_color = mix(bg, in.strokecolor, t);
+        let bg = mix(final_color, vec4<f32>(strokecolor.rgb, 0.0), f32(sd < 0.5 * (-sw)));
+        final_color = mix(bg, strokecolor, t);
     }
 
     let gw = u.glowwidth * u.px_per_unit;
@@ -323,49 +433,76 @@ fn sprite_color(in: VsOut) -> vec4<f32> {
     return final_color;
 }
 
-fn check_clip(in: VsOut) {
-    if (u.num_clip_planes > 0u) {
-        if (in.clip_d0.x < 0.0 || in.clip_d0.y < 0.0 || in.clip_d0.z < 0.0 || in.clip_d0.w < 0.0 ||
-            in.clip_d1.x < 0.0 || in.clip_d1.y < 0.0 || in.clip_d1.z < 0.0 || in.clip_d1.w < 0.0) {
-            discard;
-        }
-    }
-}
-
 struct OitOut {
     @location(0) accum: vec4<f32>,
     @location(1) reveal: vec4<f32>,
 };
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    check_clip(in);
-    let col = sprite_color(in);
-    if (col.a <= 0.001) {
-        discard;
-    }
-    return col;
+// The samples of the pixel that lie in the marker or in its stroke. A marker without a color is a
+// hole inside its stroke.
+fn covered_samples(in: VsOut) -> u32 {
+    let stroke = u.strokewidth * u.px_per_unit;
+    let inside = inside_shape_4(in.uv, dpdx(in.uv), dpdy(in.uv), in.sprite_scale, in.uvscale, in.sdf_uv);
+    let hole = select(1e30, max(-stroke, 0.0), unpack4x8unorm(in.color).a <= 0.001);
+    return sample_mask((inside >= vec4<f32>(-max(stroke, 0.0))) & (inside < vec4<f32>(hole)));
 }
 
 @fragment
+fn fs_main(in: VsOut) -> CoveredOut {
+    let hard = u.hard_edges != 0u;
+    let col = sprite_color(in, dpdx(in.uv), dpdy(in.uv), hard);
+    var samples = 0xfu;
+    if (hard) {
+        samples = covered_samples(in);
+    }
+    if (col.a <= 0.001 || samples == 0u) {
+        discard;
+    }
+    return CoveredOut(col, samples);
+}
+
+@fragment
+fn fs_opaque(in: VsOut) -> CoveredOut {
+    let fill = unpack4x8unorm(in.color);
+    // The stroke lies outside the shape, or inside it if its width is negative.
+    let stroke = u.strokewidth * u.px_per_unit;
+    let inside = inside_shape_4(in.uv, dpdx(in.uv), dpdy(in.uv), in.sprite_scale, in.uvscale, in.sdf_uv);
+    // A marker without a colour is a hole inside its stroke.
+    let hole = select(1e30, max(-stroke, 0.0), fill.a <= 0.0);
+    let covers = (inside > vec4<f32>(-max(stroke, 0.0))) & (inside < vec4<f32>(hole));
+    if (!any(covers)) {
+        discard;
+    }
+    let one = select(vec4<f32>(0.0), vec4<f32>(1.0), covers);
+    let on_stroke = select(vec4<f32>(0.0), one, inside < vec4<f32>(max(-stroke, 0.0)));
+    let color = mix(fill.rgb, unpack4x8unorm(in.strokecolor).rgb, dot(on_stroke, vec4<f32>(1.0)) / dot(one, vec4<f32>(1.0)));
+    return CoveredOut(vec4<f32>(color, 1.0), sample_mask(covers));
+}
+
+// The depth of the opaque plots, in the four samples of each pixel.
+@group(1) @binding(0) var opaque_depth: texture_depth_multisampled_2d;
+// Whether the plot is drawn over the plots before it, whatever their depth.
+override overdraw: bool = false;
+
+@fragment
 fn fs_oit(in: VsOut) -> OitOut {
-    check_clip(in);
-    let col = sprite_color(in);
+    let col = sprite_color(in, dpdx(in.uv), dpdy(in.uv), false);
     if (col.a <= 0.001) {
         discard;
     }
-    let z = clamp(in.clip_pos.z, 0.0, 1.0);
+    let z = clamp(select(in.clip_pos.z, u.flat_depth, u.first_layer != NO_LAYER), 0.0, 1.0);
     let w = clamp(col.a * max(1e-2, 3e3 * pow(1.0 - z, 3.0)), 1e-2, 3e3);
+    let at = vec2<u32>(in.clip_pos.xy);
+    let opaque_z = vec4<f32>(textureLoad(opaque_depth, at, 0), textureLoad(opaque_depth, at, 1), textureLoad(opaque_depth, at, 2), textureLoad(opaque_depth, at, 3));
     return OitOut(
         vec4<f32>(col.rgb * col.a * w, col.a * w),
-        vec4<f32>(col.a, col.a, col.a, col.a),
+        select(vec4<f32>(0.0), vec4<f32>(col.a), vec4<bool>(overdraw) | (vec4<f32>(in.clip_pos.z) <= opaque_z)),
     );
 }
 
 @fragment
 fn fs_pick(in: VsOut) -> @location(0) vec2<u32> {
-    check_clip(in);
-    let col = sprite_color(in);
+    let col = sprite_color(in, dpdx(in.uv), dpdy(in.uv), false);
     if (col.a <= 0.1) {
         discard;
     }

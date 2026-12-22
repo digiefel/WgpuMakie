@@ -1,4 +1,4 @@
-//! Choose the points to draw for large lines and scatter plots.
+//! Choose the points to draw for large lines.
 
 use glam::Mat4;
 
@@ -144,55 +144,6 @@ impl LineLod {
                 }
             }
         }
-    }
-}
-
-/// Deterministic strided LOD for massive (>100k) scatter clouds.
-#[derive(Debug, Clone)]
-pub struct ScatterLod {
-    pub raw_point_count: usize,
-    pub levels: Vec<(usize, Vec<u32>)>,
-}
-
-const SCATTER_LOD_THRESHOLD: usize = 100_000;
-
-impl ScatterLod {
-    pub fn build(raw_positions: &[f32]) -> Self {
-        let count = raw_positions.len() / 3;
-        if count <= SCATTER_LOD_THRESHOLD {
-            return Self {
-                raw_point_count: count,
-                levels: Vec::new(),
-            };
-        }
-        let mut levels = Vec::new();
-        let mut stride = 4usize;
-        while count / stride >= 25_000 {
-            let indices: Vec<u32> = (0..count).step_by(stride).map(|i| i as u32).collect();
-            levels.push((stride, indices));
-            stride *= 4;
-        }
-        Self {
-            raw_point_count: count,
-            levels,
-        }
-    }
-
-    /// Select stride indices when zoomed out, or `None` to draw all points.
-    pub fn select_indices(&self, zoomed_in_fraction: f64) -> Option<&[u32]> {
-        if self.levels.is_empty() {
-            return None;
-        }
-        let estimated_visible = (self.raw_point_count as f64) * zoomed_in_fraction.clamp(0.001, 1.0);
-        if estimated_visible <= 200_000.0 {
-            return None;
-        }
-        for (stride, indices) in &self.levels {
-            if estimated_visible / (*stride as f64) <= 200_000.0 {
-                return Some(indices);
-            }
-        }
-        self.levels.last().map(|(_, idx)| idx.as_slice())
     }
 }
 

@@ -25,6 +25,8 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     duration = 0.0,
     framerate = 30.0,
     interpolate = true,
+    toolbar = true,
+    fps = false,
 )
 
 """
@@ -47,14 +49,19 @@ include("viewers.jl")
 include("protocol.jl")
 include("transport.jl")
 include("primitives.jl")
+include("scroll_area.jl")
 include("scene_sync.jl")
 include("layout.jl")
 include("annotations.jl")
+include("edit_history.jl")
 include("events.jl")
 include("scroll.jl")
 include("screen.jl")
 include("offline.jl")
 include("editor_sync.jl")
+include("editor_panel/EditorPanel.jl")
+using .EditorPanel: plot_editor
+include("letters.jl")
 
 const LAST_INLINE = Ref{Union{Makie.Automatic, Bool}}(false)
 
@@ -84,9 +91,12 @@ const EXITING = Threads.Atomic{Bool}(false)
 
 function __init__()
     activate!()
-    # This runs before the exit function of FreeTypeAbstraction, which was loaded first.
-    # TODO: wait for an update that already runs on another thread.
-    atexit(() -> EXITING[] = true)
+    # This runs before the exit function of FreeTypeAbstraction, which was loaded first. It waits for
+    # the task that works on a figure, and keeps the lock so that no other task starts.
+    atexit() do
+        EXITING[] = true
+        lock(FIGURE_LOCK)
+    end
     return nothing
 end
 
@@ -99,6 +109,7 @@ for name in names(Makie; all = true)
 end
 
 export Screen, ScreenConfig
+public ScrollArea, content_height!, scroll!, set_visible!
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]
@@ -179,6 +190,31 @@ export Screen, ScreenConfig
             ))
         end
         _collect_flush_msgs!(scr; include_axes = true, include_layout = false)
+
+        ## The panel of the plot editor, for a plot of two layers with a setting for each kind of control.
+        entry(expr) = Dict{String, Any}("expr" => expr, "is_literal" => true)
+        layer(id, settings...) = Dict{String, Any}("id" => UInt32(id), "name" => nothing, "visible" => true, "data_expr" => nothing,
+            "mapping" => Any[], "analysis_expr" => nothing, "plottype_expr" => "Scatter", "is_statement_only" => false,
+            "visual_kwargs" => Any[Any[key, entry(code)] for (key, code) in settings])
+        layers = Any[
+            layer(1, "markersize" => "9", "marker" => ":circle", "color" => ":red", "colormap" => ":viridis", "cycle" => "1"),
+            layer(2, "markersize" => "8", "marker" => ":rect", "color" => ":blue", "colormap" => ":plasma", "cycle" => "2"),
+            layer(3)]
+        state = _build_editor_snapshot(scr)
+        merge!(state, Dict{String, Any}("has_grafico" => true, "layers" => layers, "error" => "No such name",
+            "columns" => Any[Dict{String, Any}("name" => "V", "kind" => "number", "samples" => ["1", "2"])],
+            "header_mapping" => Any[Dict{String, Any}("role" => "x", "value_expr" => ":V", "label" => nothing, "transform_expr" => nothing)]))
+        panel = EditorPanel.PlotEditor(scr, state)
+        window = Screen(nothing, ScreenConfig("Layers", false, 1.0f0, (300, 760), :zoom))
+        window.scene, window.figure, window.open = panel.figure.scene, panel.figure, true
+        ## There is no viewer, so the window only notes which plots come and go.
+        window.defer_flush[] = true
+        Makie.push_screen!(window.scene, window)
+        EditorPanel.click_through!(panel) do
+            MsgPack.pack(Dict{String, Any}("op" => "batch", "messages" => _collect_flush_msgs!(window; reconcile_tree = true)))
+        end
+        _clear_observers!(window)
+        window.open = false
         _clear_observers!(scr)
         scr.open = false
     end

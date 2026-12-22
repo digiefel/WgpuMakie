@@ -60,6 +60,8 @@ function _extract_scene_state(scene::Scene, parent_id::Union{Nothing, UInt64})
         "background" => pack_rgba(bg),
         "clear" => Bool(Makie.to_value(scene.clear)),
         "visible" => Bool(Makie.to_value(scene.visible)),
+        "z" => Float32(scene.transformation.model[][3, 4]),
+        "scroll" => pack_vec2(scene_offset(scene)),
         "camera" => Dict{String, Any}(
             "view" => pack_mat4(cam.view[]),
             "projection" => pack_mat4(cam.projection[]),
@@ -215,8 +217,8 @@ struct _PlotDirtyHook
     scene::Scene
     plot::AbstractPlot
 end
-function (h::_PlotDirtyHook)(_)
-    @lock h.screen.sync_lock push!(h.screen.dirty_plots, (h.scene, h.plot))
+function (h::_PlotDirtyHook)(names)
+    @lock h.screen.sync_lock union!(get!(Set{Symbol}, h.screen.changed_plots, (h.scene, h.plot)), names)
     _schedule_flush!(h.screen)
     return nothing
 end
@@ -248,7 +250,8 @@ function _register_plot_observers!(screen, scene::Scene, plot::AbstractPlot)
         pid = UInt64(objectid(plot))
         screen.id_to_plot[pid] = plot
         if !haskey(screen.plot_observers, pid)
-            obs_fn = on(_PlotDirtyHook(screen, scene, plot), plot.attributes.onchange)
+            ## Before the listener of Makie, which removes most of the names.
+            obs_fn = on(_PlotDirtyHook(screen, scene, plot), plot.attributes.onchange; priority = 1000)
             screen.plot_observers[pid] = (plot, obs_fn)
         end
     end
@@ -290,10 +293,13 @@ function _register_scene_observers!(screen, scene::Scene, parent_id::Union{Nothi
         on(_SceneDirtyHook(screen, scene, parent_id, true), Makie.viewport(scene)),
         on(_SceneDirtyHook(screen, scene, parent_id, true), scene.backgroundcolor),
         on(_SceneDirtyHook(screen, scene, parent_id, true), scene.visible),
+        on(_SceneDirtyHook(screen, scene, parent_id, true), scene.transformation.model),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.camera.projectionview),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.camera.eyeposition),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.compute.onchange),
     ]
+    camera = Makie.cameracontrols(scene)
+    camera isa ScrollCamera && push!(obs_list, on(_SceneDirtyHook(screen, scene, parent_id, true), camera.offset))
     screen.scene_observers[sid] = obs_list
     return nothing
 end
@@ -339,6 +345,7 @@ function _send_batch!(screen, msgs)
         for msg in msgs
             if msg["op"] == "remove_plot"
                 delete!(screen.sent_points, msg["id"])
+                delete!(screen.sent_values, msg["id"])
             elseif msg["op"] == "upsert_plot" && msg["plot"]["primitive"]["kind"] in ("lines", "scatter")
                 screen.sent_points[msg["plot"]["id"]] = get(msg["plot"]["primitive"]["positions"], "id", UInt64(0))
             end
@@ -405,7 +412,9 @@ function _collect_figure_axes_msgs!(
             pop!(screen.id_to_axis, aid, nothing)
             o = pop!(screen.axis_observers, aid, nothing)
             if !isnothing(o)
-                foreach(Observables.off, o)
+                for observer in o
+                    Observables.off(observer)
+                end
             end
         end
     end
@@ -441,9 +450,12 @@ function _walk_live_plots!(
         if plot isa Makie.ComputePlots
             pid = UInt64(objectid(plot))
             push!(live_plots, pid)
-            z_counter[] += Int32(1)
-            z = z_counter[]
+            ## The viewer draws the plots of a scene from the lowest `z_order` to the highest. A plot keeps
+            ## the one that the viewer has, unless a plot now stands before it with the same or a higher one.
             is_new = !haskey(screen.id_to_plot, pid)
+            drawn_z = get(screen.plot_zorder, pid, Int32(0))
+            z = z_counter[] = max(z_counter[] + Int32(1), drawn_z)
+            is_new || z == drawn_z || @lock screen.sync_lock push!(screen.dirty_plots, (scene, plot))
             screen.id_to_plot[pid] = plot
             screen.plot_effective_inspectable[pid] = eff_inspectable
             screen.plot_zorder[pid] = z
@@ -471,7 +483,6 @@ function _walk_live_scenes!(
     msgs::Vector{Dict{String, Any}},
     emitted_scenes::Set{UInt64},
     emitted_plots::Set{UInt64},
-    z_counter::Ref{Int32},
 )
     sid = UInt64(objectid(scene))
     push!(live_scenes, sid)
@@ -485,9 +496,9 @@ function _walk_live_scenes!(
         ))
         push!(emitted_scenes, sid)
     end
-    _walk_live_plots!(screen, scene, scene.plots, live_plots, msgs, emitted_plots, z_counter)
+    _walk_live_plots!(screen, scene, scene.plots, live_plots, msgs, emitted_plots, Ref(Int32(0)))
     for child in scene.children
-        _walk_live_scenes!(screen, child, sid, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots, z_counter)
+        _walk_live_scenes!(screen, child, sid, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots)
     end
     return nothing
 end
@@ -501,7 +512,7 @@ function _reconcile_live_tree!(
     isnothing(screen.scene) && return nothing
     live_scenes = Set{UInt64}()
     live_plots = Set{UInt64}()
-    _walk_live_scenes!(screen, screen.scene, nothing, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots, Ref(Int32(0)))
+    _walk_live_scenes!(screen, screen.scene, nothing, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots)
 
     for pid in collect(keys(screen.id_to_plot))
         if !(pid in live_plots)
@@ -564,31 +575,19 @@ function _collect_flush_msgs!(
                 _reconcile_live_tree!(screen, msgs, emitted_plots, emitted_scenes)
             end
 
-            # Ensure lazy ComputePipeline outputs are resolved so `onchange` fires before draining
-            for (pid, plot) in collect(screen.id_to_plot)
-                (pid in emitted_plots) && continue
-                if plot isa Makie.ComputePlots
-                    sc = Makie.parent_scene(plot)
-                    sc === nothing && continue
-                    for key in (:positions_transformed_f32c, :per_char_positions_transformed_f32c, :scaled_color, :text_color, :font_per_char, :uniform_linewidth, :quad_scale, :visible)
-                        if haskey(plot.attributes, key)
-                            try
-                                plot.attributes[key][]
-                            catch
-                            end
-                        end
-                    end
-                end
-            end
-
-            dirty_sc, dirty_ax, dirty_pl = @lock screen.sync_lock begin
+            dirty_sc, dirty_ax, dirty_pl, changed_pl = @lock screen.sync_lock begin
                 sc = collect(screen.dirty_scenes)
                 empty!(screen.dirty_scenes)
                 ax = collect(screen.dirty_axes)
                 empty!(screen.dirty_axes)
                 pl = collect(screen.dirty_plots)
                 empty!(screen.dirty_plots)
-                (sc, ax, pl)
+                changed = copy(screen.changed_plots)
+                empty!(screen.changed_plots)
+                (sc, ax, pl, changed)
+            end
+            for ((scene, plot), names) in changed_pl
+                payload_changed(screen, plot, names) && push!(dirty_pl, (scene, plot))
             end
 
             for sc in dirty_sc
@@ -681,6 +680,7 @@ function flush_updates!(
         msgs = _collect_flush_msgs!(screen; options...)
         if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
             _send_batch!(screen, msgs)
+            isempty(Observables.listeners(screen.updated)) || notify(screen.updated)
         end
     end
     return nothing

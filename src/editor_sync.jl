@@ -74,7 +74,10 @@ _entries(G::Module, settings) = Any[Any[string(k), _entry(G, v)] for (k, v) in p
 # The roles of a layer's mapping, each with its value, its label and its function after `=>`.
 function _mapping_entries(G::Module, layer)
     layer isa G.Layer || return Any[]
-    roles = Tuple{Symbol, Any}[(G.POSITIONAL_ROLES[i], v) for (i, v) in enumerate(layer.positional) if i <= 3 && v !== nothing]
+    ## One position alone is y, as in `lines(ys)` and as `set_mapping` names it.
+    # TODO: name the positions as `signatures` of the plot type does: `Hist` takes x alone.
+    places = length(layer.positional) == 1 ? (:y,) : G.POSITIONAL_ROLES
+    roles = Tuple{Symbol, Any}[(role, v) for (role, v) in zip(places, layer.positional) if v !== nothing]
     append!(roles, [(k, v) for (k, v) in pairs(layer.named)])
     entries = Any[]
     for (role, value) in roles
@@ -99,7 +102,8 @@ function _layer_entry(G::Module, id::Int, name, line, visible::Bool, header)
     visual = findlast(step -> step isa G.Visual, found)
     analyses = layer isa G.Layer ? filter(step -> !(step isa G.Visual), found) : Any[layer]
     ## A line that draws a named result, such as `f * visual(Lines)`, starts with its name.
-    analysis = String[line.result === nothing ? String[] : [string(line.result)]; map(G.code, analyses)]
+    analysis = String[G.code(step) for step in analyses]
+    line.result === nothing || pushfirst!(analysis, string(line.result))
     data = layer isa G.Layer && layer.data !== nothing && (header === nothing || layer.data !== header.data) ?
         G.code(G.Layer(; data = layer.data)) : nothing
     return Dict{String, Any}(
@@ -112,6 +116,7 @@ function _layer_entry(G::Module, id::Int, name, line, visible::Bool, header)
         "plottype_expr" => visual === nothing || found[visual].plottype === Makie.Plot{Makie.plot} ? "" : G.code(found[visual].plottype),
         "visual_kwargs" => visual === nothing ? Any[] : _entries(G, found[visual].attributes),
         "is_statement_only" => name !== nothing,
+        "code" => G.code(line),
     )
 end
 
@@ -164,7 +169,7 @@ function _editor_columns(G::Module, table)
     out = Any[]
     table === nothing && return out
     cols = G.Tables.columns(table)
-    for name in sort!(string.(collect(G.Tables.columnnames(cols))))
+    for name in sort!(String[string(name) for name in G.Tables.columnnames(cols)])
         col = G.Tables.getcolumn(cols, Symbol(name))
         T = nonmissingtype(eltype(col))
         kind = T <: Number ? "number" :
@@ -290,7 +295,8 @@ end
 """
     sync_editor_state!(screen; error = screen.last_editor_error)
 
-Send the parts of the Grafico plot drawn by the screen, and its code, to the editor panel of the Rust viewer.
+Send the parts of the Grafico plot drawn by the screen, and its code, to the editor panel of the Rust
+viewer and to the panels that [`plot_editor`](@ref) made.
 """
 function sync_editor_state!(screen::Screen; error::Union{Nothing, String} = screen.last_editor_error)
     (isnothing(screen.viewer) || !screen.open) && return nothing
@@ -299,6 +305,7 @@ function sync_editor_state!(screen::Screen; error::Union{Nothing, String} = scre
         "op" => "sync_editor_state",
         "state" => state,
     ))
+    screen.editor_state[] = state
     return nothing
 end
 
@@ -311,6 +318,8 @@ function _attach_editor_observers!(screen::Screen)
         scr = weak_scr.value
         scr === nothing && return
         scr.syncing_editor[] && return
+        ## Undo would bring back a plot without this change.
+        empty!(scr.history)
         !scr.open && return
         flush_updates!(scr; include_axes = true, include_layout = true, reconcile_tree = false)
         # TODO: hold back the editor state too while the client applies messages.
@@ -373,57 +382,80 @@ function _handle_readonly_editor_cmd!(screen::Screen, kind::String, cmd::Dict{St
                 "include_figure" => screen.editor_include_figure,
             ))
         end
+        sync_editor_state!(screen)
         return true
     end
     return false
 end
 
+# The axis with the id `id`, or `nothing` if the figure no longer has it.
+function _find_axis(screen::Screen, id)
+    id = UInt64(id)
+    axis = get(screen.id_to_axis, id, nothing)
+    (axis === nothing && screen.figure !== nothing) || return axis
+    i = findfirst(block -> block isa Makie.AbstractAxis && objectid(block) == id, screen.figure.content)
+    return i === nothing ? nothing : screen.figure.content[i]
+end
+
+function _set_axis_attr!(screen::Screen, ax, key::Symbol, val)
+    if key === :limits
+        ax.limits[] = val
+    elseif ax isa Makie.Axis && (key === :xscale || key === :yscale)
+        prev_xs = ax.xscale[]
+        prev_ys = ax.yscale[]
+        prev_tf = ax.scene.transformation.transform_func[]
+        prev_fl = ax.finallimits[]
+        prev_tl = ax.targetlimits[]
+        try
+            setproperty!(ax, key, val)
+        catch
+            ax.xscale.val = prev_xs
+            ax.yscale.val = prev_ys
+            ax.scene.transformation.transform_func[] = prev_tf
+            ax.targetlimits.val = prev_tl
+            ax.finallimits[] = prev_fl
+            @lock screen.sync_lock begin
+                push!(screen.dirty_scenes, ax.scene)
+                push!(screen.dirty_axes, ax)
+                for p in ax.scene.plots
+                    p isa Makie.ComputePlots && push!(screen.dirty_plots, (ax.scene, p))
+                end
+            end
+            flush_updates!(screen; include_axes = true)
+            rethrow()
+        end
+    else
+        setproperty!(ax, key, val)
+    end
+    return nothing
+end
+
+function _set_plot_attr!(screen::Screen, plot, key::Symbol, value)
+    setproperty!(plot, key, value)
+    sc = Makie.parent_scene(plot)
+    isnothing(sc) || @lock screen.sync_lock push!(screen.dirty_plots, (sc, plot))
+    return nothing
+end
+
+# Give the figure the layout `saved`, which holds the same blocks.
+function _restore_layout!(screen::Screen, saved)
+    blocks(a) = Set(objectid(c.content) for g in _grids(a) for c in g.cells if !(c.content isa Arrangement))
+    blocks(saved) == blocks(arrangement(screen.figure.layout)) ||
+        error("The figure has gained or lost blocks since this change of its layout.")
+    apply_layout!(saved)
+    return nothing
+end
+
 function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{String, Any})::Symbol
     if kind == "set_axis_attr"
-        aid = UInt64(cmd["axis_id"])
-        ax = get(screen.id_to_axis, aid, nothing)
+        ax = _find_axis(screen, cmd["axis_id"])
         isnothing(ax) && return :noop
-        key = Symbol(cmd["key"])
-        val = _eval_wgpu_expr(string(cmd["expr"]))
-        if key === :limits
-            ax.limits[] = val
-        elseif key === :xscale || key === :yscale
-            prev_xs = ax.xscale[]
-            prev_ys = ax.yscale[]
-            prev_tf = ax.scene.transformation.transform_func[]
-            prev_fl = ax.finallimits[]
-            prev_tl = ax.targetlimits[]
-            try
-                setproperty!(ax, key, val)
-            catch err
-                ax.xscale.val = prev_xs
-                ax.yscale.val = prev_ys
-                ax.scene.transformation.transform_func[] = prev_tf
-                ax.targetlimits.val = prev_tl
-                ax.finallimits[] = prev_fl
-                @lock screen.sync_lock begin
-                    push!(screen.dirty_scenes, ax.scene)
-                    push!(screen.dirty_axes, ax)
-                    for p in ax.scene.plots
-                        p isa Makie.ComputePlots && push!(screen.dirty_plots, (ax.scene, p))
-                    end
-                end
-                flush_updates!(screen; include_axes = true)
-                rethrow(err)
-            end
-        else
-            setproperty!(ax, key, val)
-        end
+        _set_axis_attr!(screen, ax, Symbol(cmd["key"]), _eval_wgpu_expr(string(cmd["expr"])))
         return :flush_axes
     elseif kind == "set_plot_attr"
-        pid = UInt64(cmd["plot_id"])
-        plt = get(screen.id_to_plot, pid, nothing)
+        plt = get(screen.id_to_plot, UInt64(cmd["plot_id"]), nothing)
         isnothing(plt) && return :noop
-        key = Symbol(cmd["key"])
-        val = _eval_wgpu_expr(string(cmd["expr"]))
-        setproperty!(plt, key, val)
-        sc = Makie.parent_scene(plt)
-        !isnothing(sc) && @lock screen.sync_lock push!(screen.dirty_plots, (sc, plt))
+        _set_plot_attr!(screen, plt, Symbol(cmd["key"]), _eval_wgpu_expr(string(cmd["expr"])))
         return :flush_plots
     elseif kind == "change_layout" && isnothing(_editable_graphic(screen))
         # TODO: a figure that combines several plots made by `@plot` has no code for its layout, so its
@@ -434,13 +466,16 @@ function _handle_common_editor_cmd!(screen::Screen, kind::String, cmd::Dict{Stri
         apply_layout!(root)
         return :flush_layout
     elseif kind == "restore_layout" && isnothing(_editable_graphic(screen))
-        # Undo and redo: exchange the layout of the figure and the saved one.
-        saved = screen.saved_layouts[UInt64(cmd["undo_id"])]
+        # Undo and redo in the viewer's editor: exchange the layout of the figure and the saved one.
         before = arrangement(screen.figure.layout)
-        blocks(a) = Set(objectid(c.content) for g in _grids(a) for c in g.cells if !(c.content isa Arrangement))
-        blocks(saved) == blocks(before) || error("The figure has gained or lost blocks since this change of its layout.")
+        _restore_layout!(screen, screen.saved_layouts[UInt64(cmd["undo_id"])])
         screen.saved_layouts[UInt64(cmd["undo_id"])] = before
-        apply_layout!(saved)
+        return :flush_layout
+    elseif kind in ("undo", "redo")
+        (; done, undone) = screen.history
+        from, to = kind == "undo" ? (done, undone) : (undone, done)
+        isempty(from) && return :noop
+        exchange_last!(from, to)
         return :flush_layout
     end
     return :unhandled
@@ -591,19 +626,25 @@ function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
     screen.defer_flush[] = true
     try
         screen.last_editor_error = nothing
+        source = _editable_graphic(screen)
+        exchange! = kind in ("undo", "redo") ? nothing :
+            source === nothing || kind in ("set_axis_attr", "set_plot_attr") ? plain_exchange(screen, kind, cmd) :
+            exchange(() -> source[], plot -> source[] = plot, source[])
+        save!() = isnothing(exchange!) || save_edit!(screen.history, _editor_command_coalesce_key(cmd), exchange!)
         status = _handle_common_editor_cmd!(screen, kind, cmd)
         if status === :noop
             return nothing
         elseif status === :flush_axes || status === :flush_plots || status === :flush_layout
+            save!()
             screen.defer_flush[] = prev_defer
             flush_updates!(screen; include_axes = (status !== :flush_plots), include_layout = (status === :flush_layout))
             sync_editor_state!(screen)
             return nothing
         end
 
-        source = _editable_graphic(screen)
         if isnothing(source)
             _handle_plain_editor_cmd!(screen, kind, cmd)
+            save!()
             screen.defer_flush[] = prev_defer
             flush_updates!(screen; include_axes = true, include_layout = true)
             sync_editor_state!(screen)
@@ -619,6 +660,7 @@ function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
             source[] = old
             rethrow()
         end
+        save!()
         # TODO: an edit of one attribute, such as a drag of a mark, flushes every axis and the layout.
         screen.defer_flush[] = prev_defer
         flush_updates!(screen; include_axes = true, include_layout = true)
@@ -632,4 +674,32 @@ function _handle_editor_command!(screen::Screen, cmd::Dict{String, Any})
         screen.syncing_editor[] = false
     end
     return nothing
+end
+
+"""
+    WgpuMakie.undo!(figure) -> Bool
+    WgpuMakie.redo!(figure) -> Bool
+
+Undo the last edit that the plot editor made in a displayed figure, or redo the last one that was
+undone. Returns `false` if there is none. When code changes the plot of a Grafico figure, the edits
+before that change can no longer be undone.
+"""
+undo!(target) = _run_history!(target, "undo")
+@doc (@doc undo!) redo!(target) = _run_history!(target, "redo")
+
+function _run_history!(target, kind)
+    screen = _screen_of(target)
+    edits = kind == "undo" ? screen.history.done : screen.history.undone
+    isempty(edits) && return false
+    @lock FIGURE_LOCK _handle_editor_command!(screen, Dict{String, Any}("cmd" => kind))
+    screen.last_editor_error === nothing || error(screen.last_editor_error)
+    return true
+end
+
+_screen_of(screen::Screen) = screen
+_screen_of(figure::Union{Makie.Figure, Makie.FigureAxisPlot}) = _screen_of(Makie.get_scene(figure))
+function _screen_of(scene::Scene)
+    screen = Makie.getscreen(scene)
+    screen isa Screen || throw(ArgumentError("Display the figure with WgpuMakie first."))
+    return screen
 end

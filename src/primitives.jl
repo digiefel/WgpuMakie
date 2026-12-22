@@ -35,7 +35,7 @@ function _extract_colormap(attr)
     n == 0 && return nothing
     rgba_bytes = Vector{UInt8}(undef, n * 4)
     @inbounds for i in 1:n
-        c = Colors.RGBA{Float32}(cmap[i])
+        c = rgbaf(cmap[i])
         base = (i - 1) * 4
         rgba_bytes[base + 1] = round(UInt8, clamp(c.r, 0.0f0, 1.0f0) * 255.0f0)
         rgba_bytes[base + 2] = round(UInt8, clamp(c.g, 0.0f0, 1.0f0) * 255.0f0)
@@ -77,22 +77,26 @@ function _scalar_width_value(x)::Float32
     return 0.0f0
 end
 
+# The pixels of a picture as 8-bit red, green, blue and opacity. Callers hide the function with
+# `inferencebarrier`, as `rgbaf` explains.
+function _pixel_bytes(colors::AbstractMatrix{<:Colorant})
+    bytes = Vector{UInt8}(undef, 4length(colors))
+    for (i, color) in enumerate(colors)
+        c = Colors.RGBA{Float32}(color)
+        for (part, value) in enumerate((c.r, c.g, c.b, c.alpha))
+            bytes[4i - 4 + part] = round(UInt8, clamp(value, 0.0f0, 1.0f0) * 255.0f0)
+        end
+    end
+    return bytes
+end
+
 function _pack_color_source(color; interpolate::Bool = true)
     if color isa ShaderAbstractions.AbstractSampler
         color = color.data
     end
     if color isa AbstractMatrix{<:Colorant}
         w, h = size(color)
-        bytes = Vector{UInt8}(undef, w * h * 4)
-        idx = 1
-        @inbounds for j in 1:h, i in 1:w
-            c = Colors.RGBA{Float32}(color[i, j])
-            bytes[idx] = round(UInt8, clamp(c.r, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 1] = round(UInt8, clamp(c.g, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 2] = round(UInt8, clamp(c.b, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 3] = round(UInt8, clamp(c.alpha, 0.0f0, 1.0f0) * 255.0f0)
-            idx += 4
-        end
+        bytes = Base.inferencebarrier(_pixel_bytes)(color)::Vector{UInt8}
         return Dict{String, Any}(
             "kind" => "texture_2d",
             "width" => UInt32(w),
@@ -159,6 +163,15 @@ function _pack_plot_color(attr, color::Real; interpolate::Bool = true)
     ))
 end
 
+# What the user or Grafico set as the `inspector_label` of a plot, or `automatic`. Makie computes the value
+# of an attribute when something reads it, and keeps the type of the first value. So reading `automatic`
+# from the plot would make Makie fail when the plot gets a label later, as each new plot of Grafico does.
+function inspector_label(plot)
+    input = get(plot.attributes.inputs, :inspector_label, nothing)
+    unset = isnothing(input) || Makie.to_value(input.value) === Makie.automatic
+    return unset ? Makie.automatic : plot.inspector_label[]
+end
+
 function _extract_inspector_meta(plot::AbstractPlot)
     if haskey(plot, :inspectable) && plot.inspectable[] === false
         return Dict{String, Any}(
@@ -169,15 +182,8 @@ function _extract_inspector_meta(plot::AbstractPlot)
             "fields" => Any[],
         )
     end
-    insp = nothing
-    if haskey(plot.attributes, :inspector_label)
-        inp = get(plot.attributes.inputs, :inspector_label, nothing)
-        raw = inp !== nothing ? Makie.to_value(inp.value) : Makie.automatic
-        if raw !== Makie.automatic
-            insp = plot.inspector_label[]
-        end
-    end
-    if insp !== nothing && hasproperty(insp, :fields) && hasproperty(insp, :xlabel) && hasproperty(insp, :ylabel)
+    insp = inspector_label(plot)
+    if hasproperty(insp, :fields) && hasproperty(insp, :xlabel) && hasproperty(insp, :ylabel)
         lbl = hasproperty(insp, :label) && !isempty(string(insp.label)) ?
             string(insp.label) :
             (haskey(plot, :label) ? string(something(plot.label[], "")) : string(Makie.plotkey(plot)))
@@ -218,6 +224,7 @@ Collect SDF glyph patches that have not yet been uploaded to the Rust viewer
 and return `UploadGlyphAtlas` message(s) for them.
 """
 function _collect_atlas_patches!(tracker::Set{UInt32}, atlas::Makie.TextureAtlas, glyphs, fonts)
+    insert_drawn_letters!(atlas, glyphs, fonts)
     _, new_glyphs = Makie.get_glyph_data(atlas, tracker, glyphs, fonts)
     isempty(new_glyphs) && return nothing
 
@@ -290,10 +297,9 @@ end
 
 function _atlas_outline(atlas::Makie.TextureAtlas, glyph::UInt64, font::Makie.NativeFont)
     # Makie pads the ink box of the glyph by `glyph_padding` pixels of the atlas, as in `text.jl`.
-    size, lo = Makie.glyph_boundingbox(glyph, font)
-    pad = atlas.glyph_padding / atlas.pix_per_glyph
-    lo = lo .- pad
-    size = size .+ 2pad
+    ink_size, ink_lo = map(Vec2f, Makie.glyph_boundingbox(glyph, font))::Tuple{Vec2f, Vec2f}
+    pad = Float32(atlas.glyph_padding / atlas.pix_per_glyph)
+    lo, size = ink_lo .- pad, ink_size .+ 2pad
     uv(p) = Float32[(p[1] - lo[1]) / size[1], 1 - (p[2] - lo[2]) / size[2]]
     segments = Any[]
     for (kind, points) in _glyph_outline(font, glyph)
@@ -356,25 +362,56 @@ function _glyph_outline(font::Makie.NativeFont, glyph::UInt64)
     return segments
 end
 
-function _ensure_clip_planes!(attr, clip_sym = nothing)
-    if !haskey(attr, :uniform_clip_planes)
-        if isnothing(clip_sym)
-            Makie.add_computation!(attr, Val(:uniform_clip_planes))
-        else
-            Makie.add_computation!(attr, Val(:uniform_clip_planes), clip_sym)
-        end
-    end
+# The clip planes of a plot in world space, where the shaders of every primitive test them.
+function _ensure_clip_planes!(attr)
+    haskey(attr, :uniform_clip_planes) || Makie.add_computation!(attr, Val(:uniform_clip_planes))
 end
+
+# The attributes of a plot, which keep the value of each one that a message reads. `payload_changed` uses
+# these values to leave out the message when they are still the same.
+struct ReadAttributes
+    graph::Makie.ComputePipeline.ComputeGraph
+    values::Dict{Symbol, Any}
+end
+ReadAttributes(graph) = ReadAttributes(graph, Dict{Symbol, Any}())
+Base.haskey(attr::ReadAttributes, name::Symbol) = haskey(attr.graph, name)
+function Base.getindex(attr::ReadAttributes, name::Symbol)
+    computed = attr.graph[name]
+    ## The id of the points changes with the points, which are compared themselves.
+    name === :wgpu_points_id || (attr.values[name] = kept(computed[]))
+    return computed
+end
+
+# Whether the viewer needs a new message about `plot`, after Makie changed the attributes `names`. A new
+# size of the window or new limits of an axis change the camera of every plot, but the viewer gets the
+# camera with the scene. So a plot in the units of its data, such as an image, stays as it is.
+function payload_changed(screen, plot, names)
+    values = get(screen.sent_values, UInt64(objectid(plot)), nothing)
+    isnothing(values) && return true
+    return any(name -> haskey(values, name) && !same_value(values[name], plot.attributes[name][]), names)
+end
+
+# What to keep of a value to compare it with later. An array can be the same object as before and still
+# have other contents, so a small one is copied. A large one counts as changed: comparing it would take
+# as long as sending it.
+kept(value) = value
+kept(value::Array{T}) where {T} = isbitstype(T) && sizeof(value) <= LARGEST_KEPT ? copy(value) : TooLarge()
+kept(fonts::Vector{Makie.NativeFont}) = copy(fonts)
+const LARGEST_KEPT = 2^16 # bytes
+struct TooLarge end
+
+same_value(old, new) = isbits(old) && old === new
+same_value(old::Array{T, N}, new::Array{T, N}) where {T, N} = isequal(old, new)
 
 const POINTS_ID = Threads.Atomic{UInt64}(0)
 
 # The points of a line or scatter plot, with an id that changes whenever they do. The viewer keeps
 # the points that it has when a message gives their id without them, so points whose id is
 # `sent_id` are left out.
-function _pack_points(attr, sent_id::UInt64)
+function _pack_points(attr::ReadAttributes, sent_id::UInt64)
     if !haskey(attr, :wgpu_points_id)
         # Makie runs this only when the points change.
-        Makie.ComputePipeline.register_computation!(attr, [:positions_transformed_f32c], [:wgpu_points_id]) do _, _, _
+        Makie.ComputePipeline.register_computation!(attr.graph, [:positions_transformed_f32c], [:wgpu_points_id]) do _, _, _
             return (Threads.atomic_add!(POINTS_ID, UInt64(1)) + UInt64(1),)
         end
     end
@@ -390,14 +427,15 @@ end
 # With `sent_points`, the id of the points that the viewer has for `plot`, the message leaves out
 # those points. Only an update of a plot that the viewer already shows can use it.
 function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plot_id::UInt64, scene_id::UInt64, z_order::Int32; inspectable_override::Union{Nothing, Bool} = nothing, sent_points::UInt64 = UInt64(0))
-    attr = plot.attributes
+    graph = plot.attributes
+    attr = ReadAttributes(graph)
     extra_msgs = Dict{String, Any}[]
 
     if plot isa Union{Lines, LineSegments}
-        haskey(attr, :uniform_pattern) || Makie.add_computation!(attr, :uniform_pattern, :uniform_pattern_length)
-        _ensure_clip_planes!(attr, :clip)
+        haskey(attr, :uniform_pattern) || Makie.add_computation!(graph, :uniform_pattern, :uniform_pattern_length)
+        _ensure_clip_planes!(graph)
         if plot isa Lines && !haskey(attr, :gl_miter_limit)
-            Makie.add_computation!(attr, :gl_miter_limit)
+            Makie.add_computation!(graph, :gl_miter_limit)
         end
         points = _pack_points(attr, sent_points)
         scolor = attr[:scaled_color][]
@@ -407,9 +445,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         pat_arr = if isnothing(pat) || pat === false
             nothing
         elseif pat isa ShaderAbstractions.AbstractSampler
-            Float32.(vec(pat.data))
+            Float32[x for x in vec(pat.data)]
         else
-            Float32.(collect(pat))
+            Float32[x for x in pat]
         end
         pat_len = Float32(attr[:uniform_pattern_length][])
         prim = Dict{String, Any}(
@@ -430,15 +468,15 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         markersym = :marker
         if attr[:marker][] isa Makie.FastPixel
             if !haskey(attr, :fast_pixel_marker)
-                map!(attr, :marker, :fast_pixel_marker) do _
+                map!(graph, :marker, :fast_pixel_marker) do _
                     return Rect
                 end
             end
             markersym = :fast_pixel_marker
         end
-        haskey(attr, :sdf_marker_shape) || Makie.all_marker_computations!(attr, markersym)
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        _ensure_clip_planes!(attr)
+        haskey(attr, :sdf_marker_shape) || Makie.all_marker_computations!(graph, markersym)
+        haskey(attr, :f32c_scale) || Makie.add_computation!(graph, scene, Val(:meshscatter_f32c_scale))
+        _ensure_clip_planes!(graph)
 
         shape = UInt32(attr[:sdf_marker_shape][])
         if shape == 3
@@ -448,8 +486,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         end
 
         points = _pack_points(attr, sent_points)
-        m = attr[:marker][]
-        scolor = m isa AbstractMatrix ? Makie.to_color(m) : attr[:scaled_color][]
+        ## The picture that the markers show, or several in one, if their marker is a picture.
+        image = attr[:image][]
+        scolor = isnothing(image) ? attr[:scaled_color][] : image
         cmap = _extract_colormap(attr)
         strokecol = attr[:strokecolor][]
         rot = haskey(attr, :converted_rotation) ? attr[:converted_rotation][] : attr[:rotation][]
@@ -475,8 +514,8 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = Float32[1, 0, 0, 0, 1, 0, 0, 0, 1]
     elseif plot isa Makie.Text
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        _ensure_clip_planes!(attr)
+        haskey(attr, :f32c_scale) || Makie.add_computation!(graph, scene, Val(:meshscatter_f32c_scale))
+        _ensure_clip_planes!(graph)
 
         glyphs = attr[:glyphindices][]
         fonts = attr[:font_per_char][]
@@ -526,10 +565,10 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         end
         nm = Float32[1, 0, 0, 0, 1, 0, 0, 0, 1]
     elseif plot isa Makie.Surface
-        haskey(attr, :positions_transformed_f32c) || Makie.add_computation!(attr, Val(:surface_as_mesh))
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
-        haskey(attr, :pattern_uv_transform) || Makie.add_computation!(attr, scene, Val(:pattern_uv_transform))
-        _ensure_clip_planes!(attr)
+        haskey(attr, :positions_transformed_f32c) || Makie.add_computation!(graph, Val(:surface_as_mesh))
+        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(graph)
+        haskey(attr, :pattern_uv_transform) || Makie.add_computation!(graph, scene, Val(:pattern_uv_transform))
+        _ensure_clip_planes!(graph)
 
         positions = attr[:positions_transformed_f32c][]
         faces = attr[:faces][]
@@ -564,9 +603,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
     elseif plot isa Union{Heatmap, Image}
-        _ensure_clip_planes!(attr)
-        haskey(attr, :model_f32c) || Makie.register_model_f32c!(attr)
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
+        _ensure_clip_planes!(graph)
+        haskey(attr, :model_f32c) || Makie.register_model_f32c!(graph)
+        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(graph)
         interp = haskey(attr, :interpolate) ? Bool(attr[:interpolate][]) : false
         scolor = attr[:scaled_color][]
 
@@ -633,8 +672,8 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
     elseif plot isa Makie.Mesh
-        _ensure_clip_planes!(attr)
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
+        _ensure_clip_planes!(graph)
+        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(graph)
         uvt = haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I)
         positions = attr[:positions_transformed_f32c][]
         faces = attr[:faces][]
@@ -660,9 +699,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
     elseif plot isa MeshScatter
-        _ensure_clip_planes!(attr)
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
+        _ensure_clip_planes!(graph)
+        haskey(attr, :f32c_scale) || Makie.add_computation!(graph, scene, Val(:meshscatter_f32c_scale))
+        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(graph)
 
         mpos = attr[:vertex_position][]
         mfaces = attr[:faces][]
@@ -692,7 +731,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
     elseif plot isa Makie.Volume
-        _ensure_clip_planes!(attr)
+        _ensure_clip_planes!(graph)
         xs = attr[:x][]
         ys = attr[:y][]
         zs = attr[:z][]
@@ -736,7 +775,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(Makie.Mat3f(Makie.I))
     elseif plot isa Makie.Voxels
-        _ensure_clip_planes!(attr)
+        _ensure_clip_planes!(graph)
         xs = attr[:x][]
         ys = attr[:y][]
         zs = attr[:z][]
@@ -804,6 +843,10 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         "primitive" => prim,
         "inspector" => _extract_inspector_meta(plot),
     )
+    ## The inspector and the points read these from the plot itself.
+    foreach(name -> haskey(attr, name) && attr[name], (:label, :inspectable, :positions_transformed_f32c))
+    attr.values[:inspector_label] = inspector_label(plot)
+    screen.sent_values[plot_id] = attr.values
     msg = Dict{String, Any}("op" => "upsert_plot", "plot" => payload)
     return msg, extra_msgs
 end
