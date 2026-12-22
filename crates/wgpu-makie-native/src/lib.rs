@@ -82,6 +82,8 @@ pub struct WindowInput {
     consumed: bool,
     repaint: bool,
     scale: f32,
+    /// Told once the figure has drawn the frame that follows this event.
+    drawn: Option<std::sync::mpsc::Sender<()>>,
 }
 
 /// The inbox of a figure's drawing thread, for Julia's messages.
@@ -182,6 +184,9 @@ fn run_figure(inbox: Receiver<DrawInput>, mut app: ViewerApp) {
             app.redraw = false;
             app.layout_due = None;
             app.render_frame();
+            for waiting in app.told_when_drawn.drain(..) {
+                let _ = waiting.send(());
+            }
         }
     }
 }
@@ -338,7 +343,11 @@ pub struct ViewerApp {
     pending_resize_deadline: Option<Instant>,
     /// Until this time, the frame of a new size waits for its layout.
     layout_due: Option<Instant>,
+    told_when_drawn: Vec<std::sync::mpsc::Sender<()>>,
 }
+
+/// How long the edge of a window waits at most for the frame of its new size.
+const FRAME_WAIT: Duration = Duration::from_millis(100);
 
 // The size of the figure that fills `rect`, in points.
 fn plot_size(rect: egui::Rect) -> [u32; 2] {
@@ -386,6 +395,7 @@ impl ViewerApp {
             resize_in_flight: false,
             pending_resize_deadline: None,
             layout_due: None,
+            told_when_drawn: Vec::new(),
         }
     }
 
@@ -1027,7 +1037,8 @@ impl ViewerApp {
     }
 
     fn window_event(&mut self, input: WindowInput) {
-        let WindowInput { event, input, consumed, repaint, scale } = input;
+        let WindowInput { event, input, consumed, repaint, scale, drawn } = input;
+        self.told_when_drawn.extend(drawn);
         let mut request_redraw = repaint;
         if let Some(ws) = &mut self.win {
             ws.add_input(input);
@@ -1741,14 +1752,24 @@ impl ApplicationHandler<HubEvent> for Hub {
             return;
         };
         let response = shown.egui_state.on_window_event(&shown.window, &event);
+        let waits = cfg!(target_os = "macos")
+            && matches!(event, WindowEvent::Resized(_))
+            && shown.window.is_visible() == Some(true);
+        let (drawn, frame) = waits.then(std::sync::mpsc::channel).unzip();
         let input = WindowInput {
             input: shown.egui_state.take_egui_input(&shown.window),
             consumed: response.consumed,
             repaint: response.repaint,
             scale: shown.window.scale_factor() as f32,
             event,
+            drawn,
         };
-        let _ = shown.draw.send(DrawInput::Window(input));
+        let sent = shown.draw.send(DrawInput::Window(input));
+        // While this function runs, macOS keeps the edge of the window where it is. So the edge moves on
+        // only with the frame for its new place, and the figure never trails behind it.
+        if let (Ok(()), Some(frame)) = (sent, frame) {
+            let _ = frame.recv_timeout(FRAME_WAIT);
+        }
     }
 }
 
