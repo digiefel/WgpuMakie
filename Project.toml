@@ -1,6 +1,6 @@
 name = "WgpuMakie"
 uuid = "7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d"
-version = "0.3.0"
+version = "0.3.1"
 authors = ["Davide Lombardo <dlombardo32@gmail.com>"]
 
 [deps]
