@@ -558,20 +558,6 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         @test area.scrolled == 0
     end
 
-    @testset "The pause between two calls for macOS events adapts to the frames of the screen" begin
-        ## A call returns once in each frame, here of a screen with 60 and one with 120 frames a second.
-        for frame in (1 / 60, 1 / 120)
-            pause, took, waits = WgpuMakie.SHORTEST_PAUSE, 0.0, Float64[]
-            for _ in 1:200
-                took = max(frame - pause, 0.0002)
-                pause = WgpuMakie.next_pause(pause, took)
-                push!(waits, took)
-            end
-            @test maximum(waits[21:end]) < 0.002
-            @test 0.8frame < pause < 1.05frame
-        end
-    end
-
     @testset "High-throughput streaming & large-N LOD rendering" begin
         WgpuMakie.activate!(; visible = false)
 

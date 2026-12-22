@@ -62,35 +62,26 @@ end
 # than a second ago.
 _pump_idle() = OPEN_WINDOWS[] == 0 && time() - LAST_WINDOW_CLOSED[] > 1.0
 
-# `wm_pump` returns once in each frame of the screen, and keeps the main thread busy until then if
-# Julia calls it sooner. The tasks that answer the viewer run on the same thread, so they would wait
-# too. The pause between two calls therefore adapts to the screen, so that a call takes about a
-# millisecond:
+# While the user acts, for example scrolls, `wm_pump` waits for the next event for up to `EVENT_WAIT`
+# milliseconds, and hands it to the viewer as soon as it arrives. The tasks that answer the viewer run on
+# the same thread, so another thread answers during the wait:
 #
-#     frames of the screen   │               │               │
-#     pause of 2 ms          pp█████████████pp█████████████pp   █ wm_pump: Julia's tasks wait
-#     adapted pause          pppppppppppppp█pppppppppppppp█pp   p pause: Julia's tasks run
+#     events of the user   │ scroll      │ scroll      │
+#     main thread          w█wwwwwwwwwwwww█wwwwwwwwwwwww█   w wm_pump waits   █ it handles an event
+#     another thread         answer        answer
 #
-# A pause that ends just after a frame loses the next one, because the call then lasts until the frame
-# after it. While the user acts, for example scrolls, each lost frame shows. The pause then stays short,
-# so that a call always waits for the next frame, and another thread answers the viewer during the call:
-#
-#     frames of the screen   │               │               │
-#     adapted pause          ppppppppppppppppp██████████████pp   the scroll moves in every second frame
-#     pause of 2 ms          pp█████████████pp█████████████pp   the scroll moves in every frame
-#     other thread             answers         answers
-#
-# `took` is how long the last call took, in seconds.
-const SHORTEST_PAUSE = 0.002
-const LONGEST_PAUSE = 0.02
+# At other times Julia sleeps between two calls: shortly while events of a window still arrive, such as
+# its new title, and for longer after a second without one, which saves power.
+const EVENT_WAIT = 4
+const SHORT_PAUSE = 0.002
+const LONG_PAUSE = 0.02
 # How long after a scroll, a press, a move of the pointer or a new size the user counts as acting, in
 # seconds.
 const ACTING_TIME = 0.2
-next_pause(pause, took) = clamp(took > 0.001 ? pause + took / 2 : pause - 0.0005, SHORTEST_PAUSE, LONGEST_PAUSE)
 
 # macOS allows windows only on the main thread: there the event loop starts on it, and a task on it
-# hands the waiting events to the viewer once in each frame while a window is open, as GLMakie does
-# for GLFW. Elsewhere the event loop runs on a thread of the viewer.
+# hands the waiting events to the viewer while a window is open, as GLMakie does for GLFW.
+# Elsewhere the event loop runs on a thread of the viewer.
 #
 # While the user drags the edge of a window, macOS keeps the main thread until the user lets go. The
 # tasks of the main thread wait for all that time, so another thread answers the viewer:
@@ -108,21 +99,20 @@ function _start_viewer_library(lib::ViewerLibrary)
     started = Channel{Cint}(1)
     task = @task begin
         put!(started, @ccall $(lib.start)()::Cint)
-        last_event, last_act, pause = time(), 0.0, SHORTEST_PAUSE
+        last_event, last_act = time(), 0.0
         while true
-            called = time()
+            acts = time() - last_act < ACTING_TIME
             handled = _hold_main_thread() do
-                @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
+                @ccall gc_safe = true $(lib.pump)((acts ? EVENT_WAIT : 0)::UInt32)::Cint
             end
             handled > 0 && (last_event = time())
             handled == 2 && (last_act = time())
-            acts = time() - last_act < ACTING_TIME
-            acts || (pause = next_pause(pause, time() - called))
             if _pump_idle()
                 @lock PUMP_WAKE (_pump_idle() && wait(PUMP_WAKE))
+            elseif time() - last_act < ACTING_TIME
+                yield()
             else
-                ## Once the user has done nothing for a second, longer pauses save power.
-                sleep(acts ? SHORTEST_PAUSE : time() - last_event < 1 ? pause : LONGEST_PAUSE)
+                sleep(time() - last_event < 1 ? SHORT_PAUSE : LONG_PAUSE)
             end
         end
     end

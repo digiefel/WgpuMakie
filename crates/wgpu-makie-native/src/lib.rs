@@ -1614,6 +1614,8 @@ pub struct Hub {
     shown: HashMap<u64, Shown>,
     gpu: Option<Gpu>,
     windows: HashMap<WindowId, u64>,
+    // Whether the event loop has started before. On macOS it starts again for each few milliseconds.
+    started: bool,
     /// How many events the hub has handled, which tells whether the user or Julia is active.
     pub handled: u64,
     /// How many times the user moved the pointer, scrolled, pressed or resized a window.
@@ -1628,7 +1630,7 @@ impl Default for Hub {
 
 impl Hub {
     pub fn new() -> Self {
-        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new(), handled: 0, acted: 0 }
+        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new(), started: false, handled: 0, acted: 0 }
     }
 
     fn close(&mut self, id: u64) {
@@ -1642,7 +1644,7 @@ impl ApplicationHandler<HubEvent> for Hub {
     // Make the GPU device as the event loop starts, so that the first window opens as fast as the
     // next ones.
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.gpu.is_none() {
+        if !std::mem::replace(&mut self.started, true) {
             self.gpu = Gpu::new(event_loop);
         }
     }
