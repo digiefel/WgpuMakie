@@ -1,5 +1,5 @@
 # The controls of the editor panel that Makie has no block for, made as Makie blocks: `Plate`, a
-# shape with a text, and `Dropdown`, a list that opens. The panel uses Makie's own `Textbox` and
+# shape with a text, and `Dropdown`, a list that opens. `ColorButton` is in color_picker.jl. The panel uses Makie's own `Textbox` and
 # `Label` for the rest. The colors are those of the panel that the viewer draws with egui, a Rust
 # library for user interfaces.
 
@@ -19,6 +19,9 @@ const HINT_TEXT = rgb(128, 130, 133)
 const TEAL = rgb(64, 190, 178)
 const INDIGO = rgb(112, 146, 245)
 const CORAL = rgb(230, 118, 96)
+const STEEL = rgb(110, 165, 220)
+const VIOLET = rgb(170, 128, 232)
+const AMBER = rgb(232, 168, 66)
 
 font_path(name) = joinpath(@__DIR__, "..", "..", "assets", "fonts", name)
 const TEXT_FONT = font_path("Ubuntu-Light.ttf")
@@ -37,9 +40,8 @@ end
 # `text`, or as much of its start as fits in `width` points, with "…" after it.
 function shorten(text, font, fontsize, width)
     text_width(text, font, fontsize) <= width && return String(text)
-    letters = collect(text)
-    count = findlast(n -> text_width(String([letters[1:n]; '…']), font, fontsize) <= width, eachindex(letters))
-    return String([letters[1:something(count, 0)]; '…'])
+    start(count) = first(text, count) * "…"
+    return start(something(findlast(n -> text_width(start(n), font, fontsize) <= width, 1:length(text)), 0))
 end
 
 # `text` with line breaks between words, so that it fits in `width` points, or the first `lines` lines of it.
@@ -131,7 +133,7 @@ function Makie.initialize_block!(plate::Plate)
     if !isempty(plate.drawing[])
         polygons = lift(scene, bbox, plate.drawing) do bbox, drawing
             center = Point2f(minimum(bbox) .+ widths(bbox) ./ 2)
-            [Makie.Polygon([center + p for p in polygon]) for polygon in drawing]
+            [Makie.Polygon(Point2f[center + p for p in polygon]) for polygon in drawing::Drawing]
         end
         poly!(scene, polygons; color = plate.drawingcolor, strokewidth = 0, inspectable = false)
     end
@@ -145,9 +147,12 @@ function Makie.initialize_block!(plate::Plate)
         hovered[] = false
         return Consume(false)
     end
-    Makie.onmouseleftclick(mouse) do _
-        plate.clicks[] += 1
-        return Consume(false)
+    ## The second of two fast clicks counts too, such as on the undo button.
+    for on_click in (Makie.onmouseleftclick, Makie.onmouseleftdoubleclick)
+        on_click(mouse) do _
+            plate.clicks[] += 1
+            return Consume(false)
+        end
     end
     return plate
 end

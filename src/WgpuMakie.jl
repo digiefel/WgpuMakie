@@ -52,13 +52,14 @@ include("scroll_area.jl")
 include("scene_sync.jl")
 include("layout.jl")
 include("annotations.jl")
+include("edit_history.jl")
 include("events.jl")
 include("scroll.jl")
 include("screen.jl")
 include("offline.jl")
 include("editor_sync.jl")
 include("editor_panel/EditorPanel.jl")
-using .EditorPanel: layers_panel
+using .EditorPanel: plot_editor
 include("letters.jl")
 
 const LAST_INLINE = Ref{Union{Makie.Automatic, Bool}}(false)
@@ -89,9 +90,12 @@ const EXITING = Threads.Atomic{Bool}(false)
 
 function __init__()
     activate!()
-    # This runs before the exit function of FreeTypeAbstraction, which was loaded first.
-    # TODO: wait for an update that already runs on another thread.
-    atexit(() -> EXITING[] = true)
+    # This runs before the exit function of FreeTypeAbstraction, which was loaded first. It waits for
+    # the task that works on a figure, and keeps the lock so that no other task starts.
+    atexit() do
+        EXITING[] = true
+        lock(FIGURE_LOCK)
+    end
     return nothing
 end
 
@@ -186,7 +190,7 @@ public ScrollArea, content_height!, scroll!
         end
         _collect_flush_msgs!(scr; include_axes = true, include_layout = false)
 
-        ## The Layers panel, for a plot of two layers with a setting for each kind of control.
+        ## The panel of the plot editor, for a plot of two layers with a setting for each kind of control.
         entry(expr) = Dict{String, Any}("expr" => expr, "is_literal" => true)
         layer(id, settings...) = Dict{String, Any}("id" => UInt32(id), "name" => nothing, "visible" => true, "data_expr" => nothing,
             "mapping" => Any[], "analysis_expr" => nothing, "plottype_expr" => "Scatter", "is_statement_only" => false,
@@ -196,10 +200,10 @@ public ScrollArea, content_height!, scroll!
             layer(2, "markersize" => "8", "marker" => ":rect", "color" => ":blue", "colormap" => ":plasma", "cycle" => "2"),
             layer(3)]
         state = _build_editor_snapshot(scr)
-        merge!(state, Dict{String, Any}("layers" => layers, "error" => "No such name",
+        merge!(state, Dict{String, Any}("has_grafico" => true, "layers" => layers, "error" => "No such name",
             "columns" => Any[Dict{String, Any}("name" => "V", "kind" => "number", "samples" => ["1", "2"])],
             "header_mapping" => Any[Dict{String, Any}("role" => "x", "value_expr" => ":V", "label" => nothing, "transform_expr" => nothing)]))
-        panel = EditorPanel.LayersPanel(scr, state)
+        panel = EditorPanel.PlotEditor(scr, state)
         window = Screen(nothing, ScreenConfig("Layers", false, 1.0f0, (300, 760), :zoom))
         window.scene, window.figure, window.open = panel.figure.scene, panel.figure, true
         ## There is no viewer, so the window only notes which plots come and go.

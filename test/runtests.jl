@@ -323,73 +323,59 @@ end
         close(pscr)
     end
 
-    @testset "The Layers panel edits the plot and shows its changes" begin
-        rows = [(x = Float64(i), y = Float64(i)^2) for i in 1:5]
-        fig = Grafico.figure(@plot data(rows) * mapping(:x, :y) begin
-            visual(Scatter; marker = :circle, markersize = 9, rotation = 0.1)
-            visual(Lines)
-        end)
+    include("editor_panel.jl")
+
+    @testset "Undo and redo edits" begin
+        edit(screen, cmd; settings...) = WgpuMakie._handle_editor_command!(screen,
+            Dict{String, Any}("cmd" => cmd, (string(k) => v for (k, v) in settings)...))
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1]; title = "Wind")
+        dots = scatter!(ax, 1:3; color = :red)
+        @test_throws ArgumentError WgpuMakie.undo!(fig)
         Makie.colorbuffer(fig)
         screen = Makie.getscreen(fig.scene)
-        panel = WgpuMakie.layers_panel(fig)
-        code() = repr(Grafico.graphic(fig)[])
-        blocks() = WgpuMakie.EditorPanel.blocks(panel)
-        control(label) = first(b for b in blocks() if !(b isa Makie.Textbox) && hasproperty(b, :label) && b.label[] == label)
-        ev = Makie.events(panel.area.scene)
-        function click(block; below = nothing)
-            box = block.layoutobservables.computedbbox[]
-            y = below === nothing ? sum(extrema(box)[i][2] for i in 1:2) / 2 : minimum(box)[2] - below
-            ev.mouseposition[] = (minimum(box)[1] + 20, y)
-            for action in (Mouse.press, Mouse.release)
-                ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, action)
-            end
+        @test !WgpuMakie.undo!(fig)
+        edit(screen, "set_axis_attr"; axis_id = objectid(ax), key = "title", expr = "\"Rain\"")
+        ## A drag sends many edits of one setting, and they are undone together.
+        for color in (":blue", ":green")
+            edit(screen, "set_plot_attr"; plot_id = objectid(dots), key = "color", expr = color)
         end
-        ## The panel sends each edit to the task of the figure's screen, which then sends the new state.
-        states = Channel{Any}(Inf)
-        on(state -> put!(states, state), screen.editor_state)
+        edit(screen, "add_mark"; axis_id = objectid(ax), code = "hlines!(ax, 2)")
+        edit(screen, "set_layout_attr"; key = "colgaps", expr = "3")
+        ## An edit that fails is not in the history.
+        edit(screen, "set_plot_attr"; plot_id = objectid(dots), key = "color", expr = "no_such_name")
+        shown() = (ax.title[], dots.color[] == Makie.to_color(:red), length(ax.scene.plots))
+        @test shown() == ("Rain", false, 2)
+        foreach(_ -> @test(WgpuMakie.undo!(fig)), 1:2)
+        @test shown() == ("Rain", false, 1)
+        @test WgpuMakie.undo!(fig)
+        @test shown() == ("Rain", true, 1)
+        @test WgpuMakie.undo!(fig)
+        @test shown() == ("Wind", true, 1)
+        @test !WgpuMakie.undo!(fig)
+        foreach(_ -> WgpuMakie.redo!(fig), 1:4)
+        @test shown() == ("Rain", false, 2)
+        WgpuMakie.undo!(fig)
+        ## After a new edit, there is nothing to redo.
+        edit(screen, "set_axis_attr"; axis_id = objectid(ax), key = "title", expr = "\"Sun\"")
+        @test !WgpuMakie.redo!(fig)
+        close(screen)
 
-        ## The second option of the open list is `:rect`.
-        click(control(":circle"))
-        click(control(":circle"); below = 40)
-        take!(states)
-        @test occursin("marker = :rect", code())
-
-        function type_code(shown, text)
-            field = only(b for b in blocks() if b isa Makie.Textbox && b.displayed_string[] == shown)
-            click(field)
-            field.displayed_string[] = text
-            ev.keyboardbutton[] = Makie.KeyEvent(Keyboard.enter, Keyboard.press)
-            return take!(states)
-        end
-        type_code("0.1", "1 / 4")
-        @test occursin("rotation = 0.25", code())
-
-        ## Code that fails leaves the plot as it is.
-        @test type_code("0.25", "no_such_name")["error"] !== nothing
-        @test occursin("rotation = 0.25", code())
-
-        ## A change from the code shows in the panel.
+        fig = Grafico.figure(@plot data((; x = 1:3, y = 1:3)) * mapping(:x, :y) * visual(Scatter; markersize = 9))
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
         source = Grafico.graphic(fig)
-        source[] = Grafico.set_visual(source[], 1, :markersize, 21)
-        take!(states)
-        @test control("21") isa WgpuMakie.EditorPanel.Plate
-
-        ## The controls of the first layer move to the second one when it opens, and edit that layer.
-        ## `update!` stands for the task that opens a layer after a click on its title.
-        source[] = Grafico.set_visual(source[], 2, :overdraw, false)
-        take!(states)
-        before = blocks()
-        panel.open_layer = panel.state["layers"][2]["id"]
-        WgpuMakie.EditorPanel.update!(panel)
-        @test issubset(blocks(), before)
-        type_code("false", "1 > 0")
-        @test occursin("rotation = 0.25", code())
-        @test occursin("overdraw = true", code())
-
-        click(control("+ Add Layer"))
-        take!(states)
-        @test length(source[].lines) == 3
-        @test count(card -> card.key isa Integer, panel.cards) == 3
+        first_plot = source[]
+        edit(screen, "set_visual"; layer_id = 1, key = "markersize", expr = "20")
+        edit(screen, "add_layer"; plottype_expr = "Lines")
+        second_plot = source[]
+        WgpuMakie.undo!(fig); WgpuMakie.undo!(fig)
+        @test source[] === first_plot
+        WgpuMakie.redo!(fig); WgpuMakie.redo!(fig)
+        @test source[] === second_plot
+        ## The code changes the plot, which undo would take back without a trace.
+        source[] = first_plot
+        @test !WgpuMakie.undo!(fig)
         close(screen)
     end
 
