@@ -141,7 +141,7 @@ fn run_figure(inbox: Receiver<DrawInput>, mut app: ViewerApp) {
     let mut early = Vec::new();
     loop {
         let wait = if app.redraw && app.win.is_some() {
-            Some(Duration::ZERO)
+            Some(app.layout_due.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now())))
         } else {
             app.deadline().map(|at| at.saturating_duration_since(Instant::now()))
         };
@@ -177,8 +177,10 @@ fn run_figure(inbox: Receiver<DrawInput>, mut app: ViewerApp) {
             break;
         }
         app.check_deadline();
-        if app.redraw && app.win.is_some() {
+        let waits = app.layout_due.is_some_and(|at| Instant::now() < at);
+        if app.redraw && app.win.is_some() && !waits {
             app.redraw = false;
+            app.layout_due = None;
             app.render_frame();
         }
     }
@@ -274,6 +276,8 @@ pub struct WindowState {
     // configures its surface: see `Gpu::submitting`.
     submitting: Arc<Mutex<()>>,
     surface_config: wgpu::SurfaceConfiguration,
+    /// The width and height of the window, in points.
+    size_pts: [f32; 2],
     renderer: WgpuRenderer,
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
@@ -332,7 +336,18 @@ pub struct ViewerApp {
     last_resize_send: Instant,
     resize_in_flight: bool,
     pending_resize_deadline: Option<Instant>,
+    /// Until this time, the frame of a new size waits for its layout.
+    layout_due: Option<Instant>,
 }
+
+// The size of the figure that fills `rect`, in points.
+fn plot_size(rect: egui::Rect) -> [u32; 2] {
+    [rect.width(), rect.height()].map(|side| side.round().max(64.0) as u32)
+}
+
+/// How long the frame of a new size waits for Julia's layout. After that, the figure draws the old
+/// layout in the new size.
+const LAYOUT_WAIT: Duration = Duration::from_millis(50);
 
 impl ViewerApp {
     fn new(out: Outbound, shell: Shell) -> Self {
@@ -370,6 +385,7 @@ impl ViewerApp {
             last_resize_send: Instant::now(),
             resize_in_flight: false,
             pending_resize_deadline: None,
+            layout_due: None,
         }
     }
 
@@ -611,33 +627,13 @@ impl ViewerApp {
         let clip_w_px = (central_rect.width() * pixels_per_point).round().max(0.0);
         let clip_h_px = (central_rect.height() * pixels_per_point).round().max(0.0);
         // Until Julia has laid out the figure in a new size, the old layout hangs from the top left.
-        let above = self.graph.root_height().map_or(0.0, |height| central_rect.height().round() - height);
+        let above = self.graph.root_size().map_or(0.0, |[_, height]| central_rect.height().round() - height);
         ws.renderer.set_plot_offset_px([ox, oy_bottom + (above * pixels_per_point).round()]);
         ws.renderer
             .set_plot_clip_rect_px(Some([ox, oy_top, clip_w_px, clip_h_px]));
 
-        let cw = central_rect.width().round().max(64.0) as u32;
-        let ch = central_rect.height().round().max(64.0) as u32;
-        let mut pending_resize = None;
-        if self.window_shown && self.last_sent_plot_size != [cw, ch] {
-            let elapsed_ms = self.last_resize_send.elapsed().as_millis();
-            // Julia answers each size before it gets the next one, at its own speed.
-            let ready = !self.resize_in_flight || elapsed_ms >= 180;
-            if ready {
-                self.last_sent_plot_size = [cw, ch];
-                self.last_resize_send = Instant::now();
-                self.resize_in_flight = true;
-                self.pending_resize_deadline = None;
-                self.graph.size = [cw, ch];
-                pending_resize = Some(ClientMessage::ResizeEvent {
-                    width: cw,
-                    height: ch,
-                    px_per_unit: scale,
-                });
-            } else {
-                self.pending_resize_deadline = Some(self.last_resize_send + Duration::from_millis(180));
-            }
-        } else {
+        let asks = self.window_shown && self.last_sent_plot_size != plot_size(self.plot_rect_pts);
+        if !asks {
             self.pending_resize_deadline = None;
         }
 
@@ -740,8 +736,8 @@ impl ViewerApp {
                 ws.egui_ctx.copy_text(text);
             }
         }
-        if let Some(msg) = pending_resize {
-            self.send(msg);
+        if asks {
+            self.ask_layout();
         }
         if needs_redraw {
             self.redraw = true;
@@ -819,7 +815,9 @@ fn open_window(
         egui_wgpu::RendererOptions::default(),
     );
     let egui_input = egui_state.take_egui_input(&window);
+    let size_pts = [surface_config.width, surface_config.height].map(|side| side as f32 / scale);
     let ws = WindowState {
+        size_pts,
         surface,
         device,
         queue,
@@ -935,21 +933,14 @@ impl ViewerApp {
                     self.resize_in_flight = false;
                     self.pending_resize_deadline = None;
                 }
+                let mut answers = false;
                 if matches!(
                     &msg,
                     ServerMessage::Batch { .. }
                         | ServerMessage::UpsertScene { .. }
                         | ServerMessage::UpsertLayoutMeta { .. }
                 ) {
-                    self.resize_in_flight = false;
-                    if self.last_sent_plot_size != [
-                        self.plot_rect_pts.width().round().max(64.0) as u32,
-                        self.plot_rect_pts.height().round().max(64.0) as u32,
-                    ] {
-                        self.pending_resize_deadline = Some(Instant::now());
-                    } else {
-                        self.pending_resize_deadline = None;
-                    }
+                    answers = true;
                 }
                 let is_sync_editor = matches!(&msg, ServerMessage::SyncEditorState { .. });
                 let is_editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
@@ -959,6 +950,17 @@ impl ViewerApp {
                     }
                 } else if !self.editor.apply_server_message(&msg) {
                     self.graph.apply(msg);
+                }
+                let laid_out = self.graph.root_size().map(|size| size.map(|side| side.round() as u32));
+                if answers && self.resize_in_flight && laid_out == Some(self.last_sent_plot_size) {
+                    self.resize_in_flight = false;
+                    self.pending_resize_deadline = None;
+                    // The frame waits no longer, unless the window has another size by now.
+                    if self.last_sent_plot_size == plot_size(self.plot_rect_pts) {
+                        self.layout_due = None;
+                    } else {
+                        self.ask_layout();
+                    }
                 }
                 if is_editor_off {
                     self.close_editor_interactions();
@@ -1018,10 +1020,19 @@ impl ViewerApp {
                     let h = new_size.height.max(1);
                     ws.surface_config.width = w;
                     ws.surface_config.height = h;
-                    let _submitting = ws.submitting.lock().unwrap_or_else(|e| e.into_inner());
-                    ws.surface.configure(&ws.device, &ws.surface_config);
+                    {
+                        let _submitting = ws.submitting.lock().unwrap_or_else(|e| e.into_inner());
+                        ws.surface.configure(&ws.device, &ws.surface_config);
+                    }
                     self.graph.px_per_unit = scale;
                     self.redraw = true;
+                    // The bars around the figure keep their size, so the figure takes the difference.
+                    let new = [w as f32 / scale, h as f32 / scale];
+                    let old = std::mem::replace(&mut ws.size_pts, new);
+                    self.plot_rect_pts.max += egui::vec2(new[0] - old[0], new[1] - old[1]);
+                    if self.window_shown {
+                        self.ask_layout();
+                    }
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
@@ -1524,6 +1535,36 @@ impl ViewerApp {
         if request_redraw {
             self.redraw = true;
         }
+    }
+
+    // Ask Julia to lay out the figure in its new size, before the viewer draws it, so that the first
+    // frame of this size can already show the new layout. Julia gets one size at a time:
+    //
+    //     window   │ size 1        │ size 2     │ size 3
+    //     Julia    │ lay out 1 │   │ lay out 2 │ lay out 3 │
+    //     frames               │ 1             │           │ 3
+    fn ask_layout(&mut self) {
+        let size = plot_size(self.plot_rect_pts);
+        if size == self.last_sent_plot_size {
+            return;
+        }
+        let now = Instant::now();
+        self.layout_due.get_or_insert(now + LAYOUT_WAIT);
+        let answered = !self.resize_in_flight || self.last_resize_send.elapsed() >= Duration::from_millis(180);
+        if !answered {
+            self.pending_resize_deadline = Some(self.last_resize_send + Duration::from_millis(180));
+            return;
+        }
+        self.last_sent_plot_size = size;
+        self.last_resize_send = now;
+        self.resize_in_flight = true;
+        self.pending_resize_deadline = None;
+        self.graph.size = size;
+        self.send(ClientMessage::ResizeEvent {
+            width: size[0],
+            height: size[1],
+            px_per_unit: self.graph.px_per_unit,
+        });
     }
 
     // The time at which the figure wants to draw next, if any.

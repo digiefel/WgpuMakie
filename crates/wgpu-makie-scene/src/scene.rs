@@ -272,10 +272,10 @@ impl SceneGraph {
         }
     }
 
-    /// The height of the figure, in points, as Julia laid it out last.
-    pub fn root_height(&self) -> Option<f32> {
+    /// The width and height of the figure, in points, as Julia laid it out last.
+    pub fn root_size(&self) -> Option<[f32; 2]> {
         let root = self.scenes.get(self.scene_order.first()?)?;
-        Some(root.sent_viewport[3])
+        Some([root.sent_viewport[2], root.sent_viewport[3]])
     }
 
     /// Move the viewport of a scene by its `scroll` and by that of each scene that contains it, and
