@@ -1,7 +1,7 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate, toolbar)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -31,6 +31,7 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   colors then change smoothly between frames, so fewer frames are enough. With `false`, the SVG
   shows each frame unchanged until the next one, as for a counter. Text and changes in the shape of
   a path always switch from frame to frame.
+- `toolbar::Bool = true`: Show the bar with the tools above the figure in a window.
 """
 mutable struct ScreenConfig
     title::String
@@ -41,6 +42,7 @@ mutable struct ScreenConfig
     duration::Float64
     framerate::Float64
     interpolate::Bool
+    toolbar::Bool
 
     function ScreenConfig(
         title::AbstractString,
@@ -51,6 +53,7 @@ mutable struct ScreenConfig
         duration::Real = 0,
         framerate::Real = 30,
         interpolate::Bool = true,
+        toolbar::Bool = true,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         framerate > 0 || throw(ArgumentError("framerate must be positive, not $framerate"))
@@ -63,6 +66,7 @@ mutable struct ScreenConfig
             Float64(duration),
             Float64(framerate),
             interpolate,
+            toolbar,
         )
     end
 end
@@ -136,6 +140,8 @@ mutable struct Screen <: Makie.MakieScreen
     editor_include_figure::Bool
     last_editor_error::Union{Nothing, String}
     editor_observers::Vector{Any}
+    # The last state sent to the editor, which the editor panels made of Makie blocks show.
+    editor_state::Observable{Any}
     editor_visible::Observable{Bool}
     closed_event::Base.Event
     open::Bool
@@ -186,6 +192,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         false,
         nothing,
         Any[],
+        Observable{Any}(nothing),
         Observable(false),
         Base.Event(),
         true,
@@ -272,6 +279,7 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     ))
     ## A window that showed another figure can have its editor open.
     send_msg!(vp, Dict{String, Any}("op" => "set_editor_visible", "visible" => screen.editor_visible[]))
+    send_msg!(vp, Dict{String, Any}("op" => "set_toolbar_visible", "visible" => screen.config.toolbar))
     return vp
 end
 

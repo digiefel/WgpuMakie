@@ -109,7 +109,7 @@ impl Frame {
             .map(|g| (g.uv_rect.map(f32::to_bits), g.outline.as_slice()))
             .collect();
         let svg = Svg { height, glyphs };
-        let nodes = graph.scene_order.iter().flat_map(|&sid| svg.scene(graph, sid)).collect();
+        let nodes = graph.scene_render_groups().concat().iter().flat_map(|&sid| svg.scene(graph, sid)).collect();
         Frame { width, height, nodes }
     }
 }
@@ -250,7 +250,7 @@ struct Svg<'g> {
 }
 
 impl Svg<'_> {
-    /// Draw the background of a scene and its plots, clipped to its viewport: a clip path and a
+    /// Draw the background of a scene and its plots, clipped to the part of its viewport that shows: a clip path and a
     /// group that uses it.
     fn scene(&self, graph: &SceneGraph, sid: u64) -> Vec<Node> {
         let Some(node) = graph.scenes.get(&sid) else { return Vec::new() };
@@ -258,7 +258,7 @@ impl Svg<'_> {
         if !scene.visible {
             return Vec::new();
         }
-        let [x, y, w, h] = scene.viewport;
+        let [x, y, w, h] = node.shown;
         let rect = vec![
             ("x", num(x)),
             ("y", num(self.height - y - h)),

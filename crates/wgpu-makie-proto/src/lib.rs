@@ -311,6 +311,14 @@ pub struct SceneState {
     pub background: [f32; 4],
     pub clear: bool,
     pub visible: bool,
+    /// How far Makie moved the scene toward the reader, by `translate!(scene, 0, 0, z)` on the scene
+    /// and on the scenes that contain it. The open list of a menu has 200, for example.
+    #[serde(default)]
+    pub z: f32,
+    /// How far the scene and the scenes inside it are moved from their viewports, in points to the
+    /// right and up. A program scrolls by this value alone, so the plots stay as they are.
+    #[serde(default)]
+    pub scroll: [f32; 2],
     pub camera: CameraState,
     pub lights: LightState,
 }
@@ -1129,6 +1137,10 @@ pub enum ServerMessage {
         sorted: bool,
     },
     SetEditorVisible {
+        visible: bool,
+    },
+    /// Show the bar with the tools above the figure, or hide it.
+    SetToolbarVisible {
         visible: bool,
     },
     /// The answer to `PreviewLayout`: for each change, the box of each block after it.

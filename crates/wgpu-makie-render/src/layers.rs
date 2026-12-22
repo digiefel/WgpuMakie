@@ -46,8 +46,10 @@ impl WgpuRenderer {
     /// The layers of the plots of `scenes`, which are drawn with one depth buffer, or `None` if they need none.
     fn layers_of(&self, graph: &SceneGraph, scenes: &[u64], w: u32, h: u32) -> Option<Vec<(u64, Layers)>> {
         let mut plots = Vec::new();
-        for scene in scenes.iter().filter_map(|id| graph.scenes.get(id)).map(|node| &node.state) {
-            if scene.visible && self.scene_viewport_and_scissor(graph, scene, w, h).is_some() {
+        for scene in scenes.iter().filter_map(|id| graph.scenes.get(id)) {
+            let shows = self.scene_viewport_and_scissor(graph, scene, w, h).is_some();
+            let scene = &scene.state;
+            if scene.visible && shows {
                 let entries = graph.plot_order.iter().map(|&pid| (pid, &graph.plots[&pid]));
                 plots.extend(entries.filter(|(_, entry)| entry.payload.scene_id == scene.id && entry.payload.visible).map(|(pid, entry)| (pid, entry, scene)));
             }

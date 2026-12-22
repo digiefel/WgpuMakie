@@ -60,6 +60,42 @@ end
         !isnothing(scr) && close(scr)
     end
 
+    @testset "The open list of a menu covers the blocks made after the menu" begin
+        fig = Figure(size = (200, 200))
+        menu = Menu(fig[1, 1]; options = ["one", "two", "three"], cell_color_inactive_even = :blue, cell_color_inactive_odd = :blue, cell_color_active = :blue)
+        Box(fig[2, 1]; color = :red)
+        rowsize!(fig.layout, 2, Relative(0.8))
+        blues(img) = count(c -> blue(c) > 0.9 && red(c) < 0.1, img)
+        closed = blues(Makie.colorbuffer(fig))
+        menu.is_open = true
+        @test blues(Makie.colorbuffer(fig)) > closed + 2000
+
+        scr = Makie.getscreen(fig.scene)
+        !isnothing(scr) && close(scr)
+    end
+
+    @testset "A plot keeps its place in the draw order after another scene gains plots" begin
+        fig = Figure(size = (200, 200))
+        before, after = Scene(fig.scene; camera = campixel!), Scene(fig.scene; camera = campixel!)
+        background = poly!(after, Rect2f(50, 50, 100, 100); color = :blue)
+        scatter!(after, Point2f(100, 100); color = :red, markersize = 40)
+        Makie.colorbuffer(fig)
+        ## The same screen draws both pictures, so the second one has only the plots that changed.
+        screen = Makie.getscreen(fig.scene)
+        reds() = count(c -> red(c) > 0.9 && blue(c) < 0.1, Makie.colorbuffer(screen))
+        shown = reds()
+        @test shown > 100
+        foreach(x -> scatter!(before, Point2f(x, 10)), 10:20)
+        WgpuMakie.flush_updates!(screen; reconcile_tree = true)
+        background.color = :green
+        Makie.colorbuffer(screen)
+        ## The viewer sorts the plots again when one arrives.
+        scatter!(after, Point2f(10, 10); markersize = 1)
+        WgpuMakie.flush_updates!(screen; reconcile_tree = true)
+        @test reds() == shown
+        close(screen)
+    end
+
     @testset "3D Axis3 + Surface + Mesh + MeshScatter" begin
         fig = Figure(size = (360, 320))
         ax = Axis3(fig[1, 1])
@@ -285,6 +321,101 @@ end
             "command" => Dict("cmd" => "request_custom_tooltip", "plot_id" => pid, "element_index" => 1, "pos" => [2.0, 4.0, 0.0]),
         ))
         close(pscr)
+    end
+
+    @testset "The Layers panel edits the plot and shows its changes" begin
+        rows = [(x = Float64(i), y = Float64(i)^2) for i in 1:5]
+        fig = Grafico.figure(@plot data(rows) * mapping(:x, :y) begin
+            visual(Scatter; marker = :circle, markersize = 9, rotation = 0.1)
+            visual(Lines)
+        end)
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        panel = WgpuMakie.layers_panel(fig)
+        code() = repr(Grafico.graphic(fig)[])
+        blocks() = WgpuMakie.EditorPanel.blocks(panel)
+        control(label) = first(b for b in blocks() if !(b isa Makie.Textbox) && hasproperty(b, :label) && b.label[] == label)
+        ev = Makie.events(panel.area.scene)
+        function click(block; below = nothing)
+            box = block.layoutobservables.computedbbox[]
+            y = below === nothing ? sum(extrema(box)[i][2] for i in 1:2) / 2 : minimum(box)[2] - below
+            ev.mouseposition[] = (minimum(box)[1] + 20, y)
+            for action in (Mouse.press, Mouse.release)
+                ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, action)
+            end
+        end
+        ## The panel sends each edit to the task of the figure's screen, which then sends the new state.
+        states = Channel{Any}(Inf)
+        on(state -> put!(states, state), screen.editor_state)
+
+        ## The second option of the open list is `:rect`.
+        click(control(":circle"))
+        click(control(":circle"); below = 40)
+        take!(states)
+        @test occursin("marker = :rect", code())
+
+        function type_code(shown, text)
+            field = only(b for b in blocks() if b isa Makie.Textbox && b.displayed_string[] == shown)
+            click(field)
+            field.displayed_string[] = text
+            ev.keyboardbutton[] = Makie.KeyEvent(Keyboard.enter, Keyboard.press)
+            return take!(states)
+        end
+        type_code("0.1", "1 / 4")
+        @test occursin("rotation = 0.25", code())
+
+        ## Code that fails leaves the plot as it is.
+        @test type_code("0.25", "no_such_name")["error"] !== nothing
+        @test occursin("rotation = 0.25", code())
+
+        ## A change from the code shows in the panel.
+        source = Grafico.graphic(fig)
+        source[] = Grafico.set_visual(source[], 1, :markersize, 21)
+        take!(states)
+        @test control("21") isa WgpuMakie.EditorPanel.Plate
+
+        ## The controls of the first layer move to the second one when it opens, and edit that layer.
+        ## `update!` stands for the task that opens a layer after a click on its title.
+        source[] = Grafico.set_visual(source[], 2, :overdraw, false)
+        take!(states)
+        before = blocks()
+        panel.open_layer = panel.state["layers"][2]["id"]
+        WgpuMakie.EditorPanel.update!(panel)
+        @test issubset(blocks(), before)
+        type_code("false", "1 > 0")
+        @test occursin("rotation = 0.25", code())
+        @test occursin("overdraw = true", code())
+
+        click(control("+ Add Layer"))
+        take!(states)
+        @test length(source[].lines) == 3
+        @test count(card -> card.key isa Integer, panel.cards) == 3
+        close(screen)
+    end
+
+    @testset "A scroll area moves its contents, and the pointer finds them there" begin
+        ## The area is the lower part of the window, and nothing of its contents shows above it.
+        window = Scene(size = (200, 130), camera = campixel!)
+        area = WgpuMakie.ScrollArea(Scene(window; viewport = Observable(Rect2i(0, 0, 200, 100)), camera = campixel!))
+        top = maximum(area.scene.viewport[])[2]
+        ## A red square, and a text field 100 points below it.
+        poly!(area.scene, Rect2f(0, top - 50, 200, 50); color = :red)
+        field = Makie.Textbox(area.scene; bbox = Rect2f(20, top - 140, 100, 30), stored_string = "a")
+        WgpuMakie.content_height!(area, 180)
+        red_rows() = count(c -> c.r > 0.9 && c.g < 0.1, Makie.colorbuffer(window; px_per_unit = 1)[:, 10])
+        @test red_rows() == 50
+        ev = Makie.events(window)
+        ev.mouseposition[] = (60.0, 120.0)
+        ev.scroll[] = (0.0, -1.0)
+        @test red_rows() == 50
+        ev.mouseposition[] = (60.0, 55.0)
+        ev.scroll[] = (0.0, -1.0)
+        @test red_rows() == 20
+        ## The contents end 80 points below the window.
+        ev.scroll[] = (0.0, -10.0)
+        @test red_rows() == 0
+        ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, Mouse.press)
+        @test field.focused[]
     end
 
     @testset "High-throughput streaming & large-N LOD rendering" begin
@@ -726,8 +857,8 @@ end
         scr = display(fig)
         typed = Char[]
         on(c -> push!(typed, c), events(fig).unicode_input)
-        key(name, pressed; text = nothing) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
-            "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => 0x00, "text" => text))
+        key(name, pressed; text = nothing, modifiers = 0x00) = WgpuMakie._handle_viewer_event!(scr, Dict{String, Any}(
+            "op" => "key_event", "key" => name, "pressed" => pressed, "modifiers" => modifiers, "text" => text))
         key("x", true; text = "x")
         @test ispressed(fig.scene, Keyboard.x)
         @test events(fig).keyboardbutton[] == Makie.KeyEvent(Keyboard.x, Keyboard.press)
@@ -737,6 +868,9 @@ end
         @test !ispressed(fig.scene, Keyboard.x)
         key("Named(ArrowLeft)", true)
         @test ispressed(fig.scene, Keyboard.left)
+        ## Ctrl + A is a command and types no letter.
+        key("a", true; text = "a", modifiers = 0x02)
+        @test ispressed(fig.scene, Keyboard.a)
         @test typed == ['x', 'x']
         close(scr)
     end

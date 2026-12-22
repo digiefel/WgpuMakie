@@ -60,6 +60,8 @@ function _extract_scene_state(scene::Scene, parent_id::Union{Nothing, UInt64})
         "background" => pack_rgba(bg),
         "clear" => Bool(Makie.to_value(scene.clear)),
         "visible" => Bool(Makie.to_value(scene.visible)),
+        "z" => Float32(scene.transformation.model[][3, 4]),
+        "scroll" => pack_vec2(scene_offset(scene)),
         "camera" => Dict{String, Any}(
             "view" => pack_mat4(cam.view[]),
             "projection" => pack_mat4(cam.projection[]),
@@ -290,10 +292,13 @@ function _register_scene_observers!(screen, scene::Scene, parent_id::Union{Nothi
         on(_SceneDirtyHook(screen, scene, parent_id, true), Makie.viewport(scene)),
         on(_SceneDirtyHook(screen, scene, parent_id, true), scene.backgroundcolor),
         on(_SceneDirtyHook(screen, scene, parent_id, true), scene.visible),
+        on(_SceneDirtyHook(screen, scene, parent_id, true), scene.transformation.model),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.camera.projectionview),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.camera.eyeposition),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.compute.onchange),
     ]
+    camera = Makie.cameracontrols(scene)
+    camera isa ScrollCamera && push!(obs_list, on(_SceneDirtyHook(screen, scene, parent_id, true), camera.offset))
     screen.scene_observers[sid] = obs_list
     return nothing
 end
@@ -564,23 +569,6 @@ function _collect_flush_msgs!(
             if screen.tree_dirty[] || reconcile_tree
                 screen.tree_dirty[] = false
                 _reconcile_live_tree!(screen, msgs, emitted_plots, emitted_scenes)
-            end
-
-            # Ensure lazy ComputePipeline outputs are resolved so `onchange` fires before draining
-            for (pid, plot) in collect(screen.id_to_plot)
-                (pid in emitted_plots) && continue
-                if plot isa Makie.ComputePlots
-                    sc = Makie.parent_scene(plot)
-                    sc === nothing && continue
-                    for key in (:positions_transformed_f32c, :per_char_positions_transformed_f32c, :scaled_color, :text_color, :font_per_char, :uniform_linewidth, :quad_scale, :visible)
-                        if haskey(plot.attributes, key)
-                            try
-                                plot.attributes[key][]
-                            catch
-                            end
-                        end
-                    end
-                end
             end
 
             dirty_sc, dirty_ax, dirty_pl = @lock screen.sync_lock begin

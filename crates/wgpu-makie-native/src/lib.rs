@@ -484,9 +484,11 @@ impl ViewerApp {
         let pixels_per_point = ws.egui_ctx.pixels_per_point().max(0.5);
 
         let full_output = ws.egui_ctx.run_ui(raw_input, |ui| {
-            egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
-                editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms));
-            });
+            if !self.graph.toolbar_hidden {
+                egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
+                    editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms));
+                });
+            }
             if !self.editor.show_inspector_dock {
                 self.editor.hovered_sample = None;
             }
@@ -1429,6 +1431,11 @@ impl Gpu {
         .ok()?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("wgpu_makie_window_device"),
+            // A scene that the user scrolls can be far higher than the window.
+            required_limits: wgpu::Limits {
+                max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+                ..Default::default()
+            },
             ..Default::default()
         }))
         .ok()?;
@@ -1634,6 +1641,8 @@ mod tests {
                 background: [1.0, 1.0, 1.0, 1.0],
                 clear: true,
                 visible: true,
+                z: 0.0,
+                scroll: [0.0; 2],
                 camera: CameraState {
                     view: glam::Mat4::IDENTITY.to_cols_array(),
                     projection: proj,
