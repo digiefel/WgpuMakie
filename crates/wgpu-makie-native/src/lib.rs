@@ -1581,6 +1581,9 @@ impl Gpu {
             // A scene that the user scrolls can be far higher than the window.
             required_limits: wgpu::Limits {
                 max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+                // A picture is one buffer, and so are the points of a plot.
+                max_buffer_size: adapter.limits().max_buffer_size,
+                max_storage_buffer_binding_size: adapter.limits().max_storage_buffer_binding_size,
                 ..Default::default()
             },
             ..Default::default()
