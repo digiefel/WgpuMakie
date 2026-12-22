@@ -17,7 +17,7 @@
 //! ```
 
 use serde_bytes::ByteBuf;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -304,7 +304,8 @@ pub struct WindowState {
     start: Instant,
     scale: f32,
     last_frame: Instant,
-    fps_ema: f32,
+    // When the window drew each frame of the last second.
+    drawn: VecDeque<Instant>,
 }
 
 impl WindowState {
@@ -538,11 +539,10 @@ impl ViewerApp {
         let now = Instant::now();
         let dt = now.duration_since(ws.last_frame).as_secs_f32().max(1e-4);
         ws.last_frame = now;
-        ws.fps_ema = if ws.fps_ema == 0.0 {
-            1.0 / dt
-        } else {
-            ws.fps_ema * 0.9 + (1.0 / dt) * 0.1
-        };
+        ws.drawn.push_back(now);
+        while ws.drawn.front().is_some_and(|&at| now - at >= Duration::from_secs(1)) {
+            ws.drawn.pop_front();
+        }
 
         if let Some(EditorAction::Send(msg)) = self.editor.step_playback(dt as f64) {
             (self.out)(msg);
@@ -570,16 +570,24 @@ impl ViewerApp {
 
         let raw_input = ws.take_input();
         let mut editor_actions: Vec<EditorAction> = Vec::new();
-        let fps = ws.fps_ema;
-        let frame_ms = dt * 1000.0;
+        let fps = ws.drawn.len();
         let mut central_rect = self.plot_rect_pts;
         let pixels_per_point = ws.egui_ctx.pixels_per_point().max(0.5);
 
         let full_output = ws.egui_ctx.run_ui(raw_input, |ui| {
             if !self.graph.toolbar_hidden {
                 egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
-                    editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms));
+                    editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps));
                 });
+            } else if self.editor.show_fps {
+                egui::Area::new(egui::Id::unique("wgpu_makie_fps"))
+                    .anchor(egui::Align2::RIGHT_BOTTOM, [-4.0, -4.0])
+                    .interactable(false)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.label(egui::RichText::new(format!("{fps:3} FPS")).small().monospace());
+                        });
+                    });
             }
             if !self.editor.show_inspector_dock {
                 self.hover_tooltip = None;
@@ -907,7 +915,7 @@ fn open_window(
         start: Instant::now(),
         scale,
         last_frame: Instant::now(),
-        fps_ema: 0.0,
+        drawn: VecDeque::new(),
     };
     (window, egui_state, ws, format!("{} ({:?})", info.name, info.backend))
 }
@@ -1729,8 +1737,8 @@ pub struct Hub {
     windows: HashMap<WindowId, u64>,
     /// How many events the hub has handled, which tells whether the user or Julia is active.
     pub handled: u64,
-    /// How many new sizes of a window the hub has waited for, until their frame was drawn.
-    pub resized: u64,
+    /// How many times the user moved the pointer, scrolled, pressed or resized a window.
+    pub acted: u64,
 }
 
 impl Default for Hub {
@@ -1741,7 +1749,7 @@ impl Default for Hub {
 
 impl Hub {
     pub fn new() -> Self {
-        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new(), handled: 0, resized: 0 }
+        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new(), handled: 0, acted: 0 }
     }
 
     fn close(&mut self, id: u64) {
@@ -1802,6 +1810,15 @@ impl ApplicationHandler<HubEvent> for Hub {
         if cfg!(target_os = "macos") && event == WindowEvent::RedrawRequested {
             return;
         }
+        self.acted += u64::from(matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::PinchGesture { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Resized(_)
+        ));
         let response = shown.egui_state.on_window_event(&shown.window, &event);
         let waits = cfg!(target_os = "macos")
             && matches!(event, WindowEvent::Resized(_))
@@ -1823,7 +1840,6 @@ impl ApplicationHandler<HubEvent> for Hub {
         //     event loop         │ waits for frame 2 │ shows it
         //     drawing thread     │ lays out, draws 2 │
         if let (Ok(()), Some(frame)) = (sent, frame) {
-            self.resized += 1;
             if let Ok(DrawnFrame { queue, texture, shown }) = frame.recv_timeout(FRAME_WAIT) {
                 queue.present(texture);
                 drop(shown);
@@ -1896,7 +1912,7 @@ mod tests {
         let mut central = egui::Rect::NOTHING;
         let mut out1 = egui_ctx.run_ui(raw_input.clone(), |ui| {
             egui::Panel::top("tb").show(ui, |ui| {
-                let _ = draw_toolbar(ui, &mut model, &graph, 120.0, 8.33);
+                let _ = draw_toolbar(ui, &mut model, &graph, 120);
             });
             egui::Panel::right("ed").default_size(235.0).show(ui, |ui| {
                 let _ = draw_editor_panel(ui, &mut model, &mut graph);
@@ -2024,7 +2040,7 @@ mod tests {
 
         let mut out2 = egui_ctx.run_ui(raw_input.clone(), |ui| {
             egui::Panel::top("tb").show(ui, |ui| {
-                let _ = draw_toolbar(ui, &mut model, &graph, 120.0, 8.33);
+                let _ = draw_toolbar(ui, &mut model, &graph, 120);
             });
             egui::Panel::right("ed").default_size(235.0).show(ui, |ui| {
                 let _ = draw_editor_panel(ui, &mut model, &mut graph);

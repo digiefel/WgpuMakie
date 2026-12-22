@@ -1143,6 +1143,10 @@ pub enum ServerMessage {
     SetToolbarVisible {
         visible: bool,
     },
+    /// Show how many frames the window drew in the last second, or hide it.
+    SetFpsVisible {
+        visible: bool,
+    },
     /// The answer to `PreviewLayout`: for each change, the box of each block after it.
     LayoutPreview {
         seq: u64,

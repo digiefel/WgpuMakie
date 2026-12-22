@@ -258,7 +258,8 @@ impl SceneGraph {
             ServerMessage::AckInteraction { seq } => {
                 self.acked_interaction_seq = self.acked_interaction_seq.max(seq);
             }
-            ServerMessage::RequestColorBuffer { .. }
+            ServerMessage::SetFpsVisible { .. }
+            | ServerMessage::RequestColorBuffer { .. }
             | ServerMessage::RequestSvg { .. }
             | ServerMessage::AddSvgFrame { .. }
             | ServerMessage::RequestPick { .. }

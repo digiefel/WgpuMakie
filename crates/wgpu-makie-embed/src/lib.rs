@@ -144,8 +144,8 @@ impl EmbeddedViewer {
     }
 
     /// Render the top toolbar UI and queue resulting commands, returning text copied to clipboard.
-    pub fn draw_toolbar_ui(&mut self, ui: &mut egui::Ui, fps: f32, frame_ms: f32) -> Option<String> {
-        let actions = draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms);
+    pub fn draw_toolbar_ui(&mut self, ui: &mut egui::Ui, fps: usize) -> Option<String> {
+        let actions = draw_toolbar(ui, &mut self.editor, &self.graph, fps);
         self.apply_editor_actions(actions)
     }
 
@@ -187,7 +187,7 @@ impl EmbeddedViewer {
         let mut actions = Vec::new();
         if !self.graph.toolbar_hidden {
             egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
-                actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, 0.0, 0.0));
+                actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, 0));
             });
         }
         if self.graph.editor_visible {
@@ -829,7 +829,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut ui_out = ctx.run_ui(egui::RawInput::default(), |ui| {
             egui::Panel::top("tb").show(ui, |ui| {
-                let _ = ev.draw_toolbar_ui(ui, 120.0, 8.3);
+                let _ = ev.draw_toolbar_ui(ui, 120);
             });
             egui::Panel::right("ed").show(ui, |ui| {
                 let _ = ev.draw_editor_ui(ui);

@@ -26,6 +26,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     framerate = 30.0,
     interpolate = true,
     toolbar = true,
+    fps = false,
 )
 
 """

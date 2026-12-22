@@ -1,7 +1,7 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate, toolbar)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate, toolbar, fps)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -32,6 +32,8 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   shows each frame unchanged until the next one, as for a counter. Text and changes in the shape of
   a path always switch from frame to frame.
 - `toolbar::Bool = true`: Show the bar with the tools above the figure in a window.
+- `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
+  when something changes, so the number is the speed of a zoom or a scroll while it goes on.
 """
 mutable struct ScreenConfig
     title::String
@@ -43,6 +45,7 @@ mutable struct ScreenConfig
     framerate::Float64
     interpolate::Bool
     toolbar::Bool
+    fps::Bool
 
     function ScreenConfig(
         title::AbstractString,
@@ -54,6 +57,7 @@ mutable struct ScreenConfig
         framerate::Real = 30,
         interpolate::Bool = true,
         toolbar::Bool = true,
+        fps::Bool = false,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         framerate > 0 || throw(ArgumentError("framerate must be positive, not $framerate"))
@@ -67,6 +71,7 @@ mutable struct ScreenConfig
             Float64(framerate),
             interpolate,
             toolbar,
+            fps,
         )
     end
 end
@@ -290,6 +295,8 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     ## A window that showed another figure can have its editor open.
     send_msg!(vp, Dict{String, Any}("op" => "set_editor_visible", "visible" => screen.editor_visible[]))
     send_msg!(vp, Dict{String, Any}("op" => "set_toolbar_visible", "visible" => screen.config.toolbar))
+    ## The user can also turn it on in the plot editor, so the default leaves it as it is.
+    screen.config.fps && send_msg!(vp, Dict{String, Any}("op" => "set_fps_visible", "visible" => true))
     return vp
 end
 

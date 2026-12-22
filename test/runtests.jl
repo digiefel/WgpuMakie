@@ -1417,7 +1417,7 @@ end
                 ## The window can send a size of its own, so the test looks at each size and not at the last.
                 sizes_during_drag = []
                 on(viewport -> WgpuMakie.MAIN_THREAD_HELD[] < Inf && push!(sizes_during_drag, Tuple(widths(viewport))), fig.scene.viewport)
-                Sys.isapple() || errormonitor(Threads.@spawn WgpuMakie._answer_during_drag!(screen.viewer))
+                Sys.isapple() || errormonitor(Threads.@spawn WgpuMakie._answer_for_main!(screen.viewer))
                 sleep(0.5)
                 sender = Threads.@spawn begin
                     sleep(0.2)

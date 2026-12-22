@@ -311,7 +311,7 @@ mod tests {
             let manip = DirectManipController::default();
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 egui::Panel::top("top").show(ui, |ui| {
-                    let _ = draw_toolbar(ui, &mut model, &graph, 120.0, 8.3);
+                    let _ = draw_toolbar(ui, &mut model, &graph, 120);
                 });
                 egui::Panel::right("right").show(ui, |ui| {
                     let _ = draw_editor_panel(ui, &mut model, &mut graph);
@@ -371,7 +371,7 @@ mod tests {
         });
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             egui::Panel::top("top").show(ui, |ui| {
-                let _ = draw_toolbar(ui, &mut model, &graph, 120.0, 8.3);
+                let _ = draw_toolbar(ui, &mut model, &graph, 120);
             });
             egui::Panel::right("right").show(ui, |ui| {
                 let _ = draw_editor_panel(ui, &mut model, &mut graph);

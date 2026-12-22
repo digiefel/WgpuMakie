@@ -145,6 +145,10 @@ impl EditorModel {
     /// Apply an incoming server message if it targets editor, code export, or custom tooltip state.
     pub fn apply_server_message(&mut self, msg: &ServerMessage) -> bool {
         match msg {
+            ServerMessage::SetFpsVisible { visible } => {
+                self.show_fps = *visible;
+                true
+            }
             ServerMessage::SyncEditorState { state } => {
                 self.exported_code = state.code.clone();
                 if let Some(insp) = &state.inspector {

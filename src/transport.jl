@@ -71,9 +71,21 @@ _pump_idle() = OPEN_WINDOWS[] == 0 && time() - LAST_WINDOW_CLOSED[] > 1.0
 #     pause of 2 ms          pp█████████████pp█████████████pp   █ wm_pump: Julia's tasks wait
 #     adapted pause          pppppppppppppp█pppppppppppppp█pp   p pause: Julia's tasks run
 #
+# A pause that ends just after a frame loses the next one, because the call then lasts until the frame
+# after it. While the user acts, for example scrolls, each lost frame shows. The pause then stays short,
+# so that a call always waits for the next frame, and another thread answers the viewer during the call:
+#
+#     frames of the screen   │               │               │
+#     adapted pause          ppppppppppppppppp██████████████pp   the scroll moves in every second frame
+#     pause of 2 ms          pp█████████████pp█████████████pp   the scroll moves in every frame
+#     other thread             answers         answers
+#
 # `took` is how long the last call took, in seconds.
 const SHORTEST_PAUSE = 0.002
 const LONGEST_PAUSE = 0.02
+# How long after a scroll, a press, a move of the pointer or a new size the user counts as acting, in
+# seconds.
+const ACTING_TIME = 0.2
 next_pause(pause, took) = clamp(took > 0.001 ? pause + took / 2 : pause - 0.0005, SHORTEST_PAUSE, LONGEST_PAUSE)
 
 # macOS allows windows only on the main thread: there the event loop starts on it, and a task on it
@@ -86,7 +98,7 @@ next_pause(pause, took) = clamp(took > 0.001 ? pause + took / 2 : pause - 0.0005
 #     main thread    │ pump │ pump: the user drags the edge ─────────────────────────│ pump │
 #     other thread   │      │      │ new size: compute the layout, send it │ new size │      │
 #
-# See `_answer_during_drag!`. Julia needs a thread besides the main one for it, which it has unless the
+# See `_answer_for_main!`. Julia needs a thread besides the main one for it, which it has unless the
 # user starts it with `-t 1`.
 function _start_viewer_library(lib::ViewerLibrary)
     Sys.isapple() || return @ccall $(lib.start)()::Cint
@@ -96,23 +108,21 @@ function _start_viewer_library(lib::ViewerLibrary)
     started = Channel{Cint}(1)
     task = @task begin
         put!(started, @ccall $(lib.start)()::Cint)
-        last_event, last_size, pause = time(), 0.0, SHORTEST_PAUSE
+        last_event, last_act, pause = time(), 0.0, SHORTEST_PAUSE
         while true
             called = time()
             handled = _hold_main_thread() do
                 @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
             end
             handled > 0 && (last_event = time())
-            handled == 2 && (last_size = time())
-            ## A call with a new size takes long because it waits for the frame, and the next size
-            ## follows soon. Another thread answers the viewer meanwhile.
-            resizing = time() - last_size < 0.2
-            resizing || (pause = next_pause(pause, time() - called))
+            handled == 2 && (last_act = time())
+            acts = time() - last_act < ACTING_TIME
+            acts || (pause = next_pause(pause, time() - called))
             if _pump_idle()
                 @lock PUMP_WAKE (_pump_idle() && wait(PUMP_WAKE))
             else
                 ## Once the user has done nothing for a second, longer pauses save power.
-                sleep(resizing ? SHORTEST_PAUSE : time() - last_event < 1 ? pause : LONGEST_PAUSE)
+                sleep(acts ? SHORTEST_PAUSE : time() - last_event < 1 ? pause : LONGEST_PAUSE)
             end
         end
     end
@@ -145,12 +155,12 @@ function _hold_main_thread(f)
     end
 end
 
-# How long the main thread stays in the viewer, in seconds, before another thread answers for it. When
-# the user drags nothing, the main thread is back sooner.
-const DRAG_AFTER = 0.001
+# How long the main thread stays in the viewer, in seconds, before another thread answers for it. While
+# the user does nothing, the main thread is back sooner.
+const ANSWER_AFTER = 0.001
 
-# Handle the messages of `vp` that arrive while a drag keeps the main thread.
-function _answer_during_drag!(vp)
+# Handle the messages of `vp` that arrive while the viewer keeps the main thread, such as during a drag.
+function _answer_for_main!(vp)
     while vp.open[]
         try
             wait(vp.wake)
@@ -159,11 +169,13 @@ function _answer_during_drag!(vp)
             rethrow()
         end
         MAIN_THREAD_HELD[] < Inf || continue
-        time() - MAIN_THREAD_HELD[] < DRAG_AFTER && sleep(DRAG_AFTER)
+        time() - MAIN_THREAD_HELD[] < ANSWER_AFTER && sleep(ANSWER_AFTER)
         @lock IN_PLACE_OF_MAIN begin
-            if time() - MAIN_THREAD_HELD[] >= DRAG_AFTER
+            if time() - MAIN_THREAD_HELD[] >= ANSWER_AFTER
                 _handle_messages!(vp)
                 _handle_events!(vp.screen)
+                ## Send the changes before the main thread, which may change the figure too, goes on.
+                flush_updates!(vp.screen)
             end
         end
     end
@@ -233,7 +245,7 @@ function start_viewer!(screen; headless::Bool = false)
         !headless,
     )
     vp.reader_task = @async _viewer_reader_loop!(vp)
-    !headless && Sys.isapple() && errormonitor(Threads.@spawn _answer_during_drag!(vp))
+    !headless && Sys.isapple() && errormonitor(Threads.@spawn _answer_for_main!(vp))
     timer = Timer(_ -> close(vp.ready, ErrorException("Timed out waiting for the viewer to be ready")), 15.0)
     ready = try
         take!(vp.ready)
