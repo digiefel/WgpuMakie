@@ -2,6 +2,7 @@
 name = "wgpu-makie-library"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 # The viewer as a library that Julia loads into its own process.
 [lib]

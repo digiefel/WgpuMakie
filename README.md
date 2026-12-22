@@ -108,3 +108,5 @@ You can also run it alone with
 ## License
 
 WgpuMakie is released under the [MIT license](LICENSE).
+The released viewers also contain other software and fonts, whose licenses are in the files next to
+them.
