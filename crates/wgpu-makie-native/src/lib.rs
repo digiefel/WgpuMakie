@@ -1082,7 +1082,9 @@ impl ViewerApp {
         if shows.is_some() {
             self.shows = shows;
         }
-        let mut request_redraw = repaint;
+        // egui asks for a frame also after these two, which change nothing in a window.
+        let changes_nothing = matches!(event, WindowEvent::Moved(_) | WindowEvent::CursorEntered { .. });
+        let mut request_redraw = repaint && !changes_nothing;
         if let Some(ws) = &mut self.win {
             ws.add_input(input);
             ws.scale = scale;
@@ -1727,6 +1729,8 @@ pub struct Hub {
     windows: HashMap<WindowId, u64>,
     /// How many events the hub has handled, which tells whether the user or Julia is active.
     pub handled: u64,
+    /// How many new sizes of a window the hub has waited for, until their frame was drawn.
+    pub resized: u64,
 }
 
 impl Default for Hub {
@@ -1737,7 +1741,7 @@ impl Default for Hub {
 
 impl Hub {
     pub fn new() -> Self {
-        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new(), handled: 0 }
+        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new(), handled: 0, resized: 0 }
     }
 
     fn close(&mut self, id: u64) {
@@ -1819,6 +1823,7 @@ impl ApplicationHandler<HubEvent> for Hub {
         //     event loop         │ waits for frame 2 │ shows it
         //     drawing thread     │ lays out, draws 2 │
         if let (Ok(()), Some(frame)) = (sent, frame) {
+            self.resized += 1;
             if let Ok(DrawnFrame { queue, texture, shown }) = frame.recv_timeout(FRAME_WAIT) {
                 queue.present(texture);
                 drop(shown);

@@ -96,19 +96,23 @@ function _start_viewer_library(lib::ViewerLibrary)
     started = Channel{Cint}(1)
     task = @task begin
         put!(started, @ccall $(lib.start)()::Cint)
-        last_event, pause = time(), SHORTEST_PAUSE
+        last_event, last_size, pause = time(), 0.0, SHORTEST_PAUSE
         while true
             called = time()
             handled = _hold_main_thread() do
                 @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
             end
-            pause = next_pause(pause, time() - called)
-            handled == 1 && (last_event = time())
+            handled > 0 && (last_event = time())
+            handled == 2 && (last_size = time())
+            ## A call with a new size takes long because it waits for the frame, and the next size
+            ## follows soon. Another thread answers the viewer meanwhile.
+            resizing = time() - last_size < 0.2
+            resizing || (pause = next_pause(pause, time() - called))
             if _pump_idle()
                 @lock PUMP_WAKE (_pump_idle() && wait(PUMP_WAKE))
             else
                 ## Once the user has done nothing for a second, longer pauses save power.
-                sleep(time() - last_event < 1 ? pause : LONGEST_PAUSE)
+                sleep(resizing ? SHORTEST_PAUSE : time() - last_event < 1 ? pause : LONGEST_PAUSE)
             end
         end
     end

@@ -191,8 +191,8 @@ fn any_thread(builder: &mut winit::event_loop::EventLoopBuilder<HubEvent>) {
     winit::platform::windows::EventLoopBuilderExtWindows::with_any_thread(builder, true);
 }
 
-/// Handle the events that wait, for at most `timeout_ms` milliseconds. Returns 1 if there were any,
-/// and 0 if not. Only macOS needs it, from the main thread; elsewhere it returns 0 at once.
+/// Handle the events that wait, for at most `timeout_ms` milliseconds. Returns 2 if the user changed
+/// the size of a window, 1 if there were only other events, and 0 if there were none. Only macOS needs it, from the main thread; elsewhere it returns 0 at once.
 #[no_mangle]
 pub extern "C" fn wm_pump(timeout_ms: u32) -> c_int {
     guard(|| pump(timeout_ms))
@@ -207,9 +207,13 @@ fn pump(timeout_ms: u32) -> c_int {
     MAIN_LOOP.with(|cell| match cell.borrow_mut().as_mut() {
         Some((event_loop, hub)) => {
             let timeout = std::time::Duration::from_millis(timeout_ms as u64);
-            let before = hub.handled;
+            let (handled, resized) = (hub.handled, hub.resized);
             let _ = event_loop.pump_app_events(Some(timeout), hub);
-            c_int::from(hub.handled != before)
+            if hub.resized != resized {
+                2
+            } else {
+                c_int::from(hub.handled != handled)
+            }
         }
         None => NOT_STARTED,
     })
