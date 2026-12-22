@@ -208,6 +208,7 @@ Collect SDF glyph patches that have not yet been uploaded to the Rust viewer
 and return `UploadGlyphAtlas` message(s) for them.
 """
 function _collect_atlas_patches!(tracker::Set{UInt32}, atlas::Makie.TextureAtlas, glyphs, fonts)
+    insert_drawn_letters!(atlas, glyphs, fonts)
     _, new_glyphs = Makie.get_glyph_data(atlas, tracker, glyphs, fonts)
     isempty(new_glyphs) && return nothing
 
