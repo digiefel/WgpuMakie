@@ -3,23 +3,26 @@
 //! draws such plots in two parts:
 //!
 //! ```text
-//! ┌──────────────────────────┐   ┌──────────────────────────┐   ┌──────────────────────────┐
-//! │ draw only the depth of   │   │ test every piece: does   │   │ draw the pieces that are │
-//! │ the pieces that were     │──▶│ this depth hide it       │──▶│ visible now, in colour   │
-//! │ visible in the last frame│   │ completely?              │   │                          │
-//! └──────────────────────────┘   └──────────────────────────┘   └────────────┬─────────────┘
-//!              ▲                              for the next frame             │
-//!              └─────────────────────────────────────────────────────────────┘
+//! ┌─────────────────────┐   ┌─────────────────────┐   ┌──────────────────────┐
+//! │ draw the pieces     │   │ test every piece:   │   │ draw the pieces that │
+//! │ that were visible   │──▶│ does the depth so   │──▶│ are visible but      │
+//! │ in the last frame   │   │ far hide it whole?  │   │ missing              │
+//! └─────────────────────┘   └──────────┬──────────┘   └──────────────────────┘
+//!            ▲                         │ the visible pieces,
+//!            └─────────────────────────┘ for the next frame
 //! ```
 //!
 //! A piece is left out only if everything in the rectangle around it is nearer than its nearest point, so
-//! the picture is the same as with all pieces. That holds for every size, shape and rotation. The second part
-//! draws in the order of the plots and their pieces, so where two pieces have the same depth, the later one is on
-//! top, as without this file. Only opaque plots are drawn in the first part. A plot that mixes with what
-//! is behind it hides nothing in the test, and is drawn once.
+//! the picture is the same as with all pieces. That holds for every size, shape and rotation. Plots that mix with
+//! what is behind them hide nothing in the test, and are drawn once, after the opaque ones.
 //!
-//! The plots of a 2D axis usually all have the same depth. Pieces at the same depth
-//! don't hide each other in the test, so `layers.rs` turns the order of drawing into depths there.
+//! This way, a missing piece is drawn after pieces that should come later. That is wrong where two of them have the
+//! same depth, because there the later one has to be on top. So if the camera looks straight along an axis
+//! of a plot, as in a 2D axis, the first part draws only the depth, and the second draws all visible pieces in
+//! their order. That takes up to 70 % longer.
+//!
+//! The plots of a 2D axis usually all have the same depth. There, `layers.rs` turns the order of drawing into
+//! depths if it can, so that a marker hides the ones drawn before it and the faster way works.
 //!
 //! A piece of a mesh is up to 64 triangles that follow each other in its list of faces, because a test of each
 //! triangle would take longer than drawing it. A triangle that lies far from the ones before it starts a new
@@ -39,7 +42,6 @@ pub const FEWEST_TRIANGLES: u32 = 128_000;
 /// The number of pieces that a workgroup of `cull.wgsl` tests.
 const GROUP: u32 = 1024;
 /// The bytes of the arguments of one draw call.
-#[cfg(test)]
 const DRAW: u64 = 20;
 
 /// `Cull` in `cull.wgsl`.
@@ -52,6 +54,8 @@ struct CullUniforms {
     count: u32,
     mesh_high: [f32; 3],
     levels: u32,
+    transparent: u32,
+    _pad: [u32; 3],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,7 +96,6 @@ pub struct Pieces<'a> {
     /// How many vertices or indices the graphics card draws for each piece.
     pub vertices: u32,
     pub mesh: Option<&'a MeshPieces>,
-    /// Whether it is one of the plots of `oit.rs`.
     pub transparent: bool,
     /// The lowest and highest corner of the box around the mesh of a mesh scatter plot.
     pub mesh_box: [[f32; 3]; 2],
@@ -177,8 +180,8 @@ impl CullPipelines {
             format: wgpu::TextureFormat::R32Float,
             view_dimension: wgpu::TextureViewDimension::D2,
         };
-        let test_bgl = layout(&[(0, buffer(wgpu::BufferBindingType::Uniform)), (1, level), (2, write), (3, write)]);
-        let lists_bgl = layout(&[(0, read), (1, write), (2, write), (3, write)]);
+        let test_bgl = layout(&[(0, buffer(wgpu::BufferBindingType::Uniform)), (1, level), (2, write), (3, write), (4, write)]);
+        let lists_bgl = layout(&[(0, read), (1, read), (2, write), (3, write), (4, write), (5, write)]);
         let farthest_bgl = [layout(&[(0, texture(wgpu::TextureSampleType::Depth, true)), (1, to)]), layout(&[(1, to), (2, level)])];
         let test = |(code, bounds, bgl): PlotShaders<'_>| Lazy::new("cs_test", &[code, bounds, include_str!("shaders/cull.wgsl")], &[bgl, &test_bgl]);
         let (lists_code, farthest_code) = (include_str!("shaders/lists.wgsl"), include_str!("shaders/farthest.wgsl"));
@@ -289,11 +292,10 @@ pub struct Culled {
     mesh: Option<MeshPieces>,
     transparent: bool,
     uniform_buf: wgpu::Buffer,
-    visible: wgpu::Buffer,
-    counts: wgpu::Buffer,
-    /// The visible pieces, and the arguments of the call that draws them.
-    list: wgpu::Buffer,
-    draw: wgpu::Buffer,
+    bits: [wgpu::Buffer; 3],
+    /// The pieces that were visible in the last frame, and those that are missing in this one.
+    lists: [wgpu::Buffer; 2],
+    draws: wgpu::Buffer,
     test: wgpu::BindGroup,
     make_lists: wgpu::BindGroup,
 }
@@ -311,6 +313,8 @@ impl Culled {
             count: pieces.count,
             mesh_high: pieces.mesh_box[1],
             levels: farthest.levels.len() as u32,
+            transparent: u32::from(pieces.transparent),
+            _pad: [0; 3],
         };
         if let Some(old) = old {
             // The lists of a mesh hold corners, so they are of no use to a mesh with other triangles.
@@ -325,35 +329,34 @@ impl Culled {
             old.destroy();
         }
         let count = pieces.count;
+        let words = count.div_ceil(32);
         let storage = wgpu::BufferUsages::STORAGE;
         let uniform_buf = create_buffer_with_data(device, queue, "cull_uniform", wgpu::BufferUsages::UNIFORM, bytemuck::bytes_of(&uniforms));
         let numbers = |label, usage, values: &[u32]| create_buffer_with_data(device, queue, label, usage, bytemuck::cast_slice(values));
-        let visible = numbers("cull_visible", storage, &vec![u32::MAX; count.div_ceil(32) as usize]);
-        let groups = count.div_ceil(GROUP);
-        let counts = numbers("cull_counts", storage, &vec![0; groups as usize]);
-        // A small buffer is longer than its data, and `find_places` adds up all that is bound.
-        let bound_counts = wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &counts, offset: 0, size: std::num::NonZeroU64::new(4 * u64::from(groups)) });
-        // For a mesh, the list holds the corners of the triangles and is an index buffer.
+        let ones = vec![u32::MAX; words as usize];
+        let bits = [numbers("cull_visible", storage, &ones), numbers("cull_missing", storage, &ones), numbers("cull_counts", storage, &vec![0; 2 * count.div_ceil(GROUP) as usize])];
+        // For a mesh, a list holds the corners of the triangles and is an index buffer.
         let (all, usage, draw) = match pieces.mesh {
             Some(mesh) => (mesh.corners.to_vec(), wgpu::BufferUsages::INDEX, [mesh.corners.len() as u32, 1, 0, 0, 0]),
             None => ((0..count).collect::<Vec<u32>>(), wgpu::BufferUsages::VERTEX, [pieces.vertices, count, 0, 0, 0]),
         };
-        let list = numbers("cull_list", storage | usage, &all);
-        let draw = numbers("cull_draw", storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC, &draw);
+        let lists = ["cull_visible_list", "cull_missing_list"].map(|label| numbers(label, storage | usage, &all));
+        let draws = numbers("cull_draws", storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC, &[draw, draw].concat());
         let test = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cull_test"),
             layout: &pipelines.test_bgl,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniform_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&farthest.view) },
-                wgpu::BindGroupEntry { binding: 2, resource: visible.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: bound_counts.clone() },
+                wgpu::BindGroupEntry { binding: 2, resource: bits[0].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: bits[1].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: bits[2].as_entire_binding() },
             ],
         });
-        let resources = [visible.as_entire_binding(), bound_counts, list.as_entire_binding(), draw.as_entire_binding()];
-        let entries: Vec<_> = resources.into_iter().zip(0..).map(|(resource, binding)| wgpu::BindGroupEntry { binding, resource }).collect();
+        let buffers = [&bits[0], &bits[1], &bits[2], &lists[0], &lists[1], &draws];
+        let entries: Vec<_> = buffers.iter().zip(0..).map(|(buffer, binding)| wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }).collect();
         let make_lists = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("cull_lists"), layout: &pipelines.lists_bgl, entries: &entries });
-        Self { kind: pieces.kind, count, mesh: pieces.mesh.cloned(), transparent: pieces.transparent, uniform_buf, visible, counts, list, draw, test, make_lists }
+        Self { kind: pieces.kind, count, mesh: pieces.mesh.cloned(), transparent: pieces.transparent, uniform_buf, bits, lists, draws, test, make_lists }
     }
 
     /// Test the pieces against the picture so far. `plot` holds the buffers of the plot.
@@ -379,9 +382,10 @@ impl Culled {
         self.transparent
     }
 
-    /// The list of the visible pieces, and the arguments of the call that draws them.
-    pub fn list(&self) -> (&wgpu::Buffer, &wgpu::Buffer) {
-        (&self.list, &self.draw)
+    /// The pieces that were visible in the last frame, for the first part of a frame, or those that are missing.
+    pub fn list(&self, missing: bool) -> (&wgpu::Buffer, &wgpu::Buffer, u64) {
+        let which = usize::from(missing);
+        (&self.lists[which], &self.draws, which as u64 * DRAW)
     }
 
     /// How many pieces count as visible after the last frame, and how many there are. For a mesh, their corners.
@@ -389,7 +393,7 @@ impl Culled {
     pub fn count_drawn(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> [u32; 2] {
         let copy = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: DRAW, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(&self.draw, 0, &copy, 0, DRAW);
+        encoder.copy_buffer_to_buffer(&self.draws, 0, &copy, 0, DRAW);
         queue.submit([encoder.finish()]);
         copy.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
@@ -398,7 +402,7 @@ impl Culled {
     }
 
     pub fn destroy(&self) {
-        for buffer in [&self.visible, &self.counts, &self.list, &self.draw, &self.uniform_buf] {
+        for buffer in self.bits.iter().chain(&self.lists).chain([&self.uniform_buf, &self.draws]) {
             buffer.destroy();
         }
     }

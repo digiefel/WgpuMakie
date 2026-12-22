@@ -44,7 +44,7 @@ struct Uniforms {
 @group(0) @binding(9) var<storage, read> lengths: array<f32>;
 
 struct VsOut {
-    // `cull.rs` draws the depth first and then the colour, so both have to give a point the same depth.
+    // `cull.rs` may draw the depth first and then the colour, and both have to give a point the same depth.
     @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) quad_sdf: vec2<f32>,
     @location(1) halfwidth: f32,

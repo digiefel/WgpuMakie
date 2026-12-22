@@ -16,7 +16,7 @@
 //!
 //! This is done only for an axis with a plot of enough pieces for `cull.rs`, and only if all of its plots are
 //! flat. A mesh scatter plot in a 2D axis is not, because its meshes have a height. Such an axis still looks right,
-//! but fewer pieces are left out.
+//! but takes longer, as `cull.rs` explains.
 
 use crate::cull::pieces_of;
 use crate::gpu_resources::CachedPlotGpu;

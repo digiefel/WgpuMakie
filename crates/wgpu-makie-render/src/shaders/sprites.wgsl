@@ -63,7 +63,7 @@ struct SpriteAttrs {
 @group(0) @binding(9) var cmap_samp: sampler;
 
 struct VsOut {
-    // `cull.rs` draws the depth first and then the colour, so both have to give a point the same depth.
+    // `cull.rs` may draw the depth first and then the colour, and both have to give a point the same depth.
     @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) uvscale: f32,

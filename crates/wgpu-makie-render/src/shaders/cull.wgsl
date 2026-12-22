@@ -4,7 +4,7 @@
 //
 // This file continues sprites.wgsl, lines.wgsl, meshscatter.wgsl or mesh.wgsl, and a file for each of them with
 // two functions. `piece_bounds` says where a piece can appear. `size_of` says how many numbers the pieces of a
-// word of 32 bits take in the list of lists.wgsl, for the bits that are set.
+// word of 32 bits take in a list of lists.wgsl, for the bits that are set.
 
 // The rectangle that holds a piece on the screen, in pixels from the top left corner of the viewport, and
 // the depth of its nearest point.
@@ -25,6 +25,7 @@ struct Cull {
     count: u32,           // the number of pieces
     mesh_high: vec3<f32>,
     levels: u32,          // the number of levels of `farthest`
+    transparent: u32,     // whether the pieces show what is behind them
 };
 
 @group(1) @binding(0) var<uniform> cull: Cull;
@@ -32,12 +33,15 @@ struct Cull {
 // 2 x 2 pixels, and one of each next level the largest of 2 x 2 texels: a piece farther away than that is
 // hidden everywhere in the texel.
 @group(1) @binding(1) var farthest: texture_2d<f32>;
-// A bit for each piece: whether it is visible.
+// A bit for each piece: whether it was visible in the last frame, and then whether it is visible now.
 @group(1) @binding(2) var<storage, read_write> visible: array<u32>;
-// How much each group of 1024 pieces adds to the list of lists.wgsl, as `size_of` says.
-@group(1) @binding(3) var<storage, read_write> counts: array<u32>;
+// A bit for each piece that still has to be drawn in this frame.
+@group(1) @binding(3) var<storage, read_write> missing: array<u32>;
+// How much each group of 1024 pieces adds to the two lists of lists.wgsl, as `size_of` says.
+@group(1) @binding(4) var<storage, read_write> counts: array<vec2<u32>>;
 
 var<workgroup> visible_count: atomic<u32>;
+var<workgroup> missing_count: atomic<u32>;
 
 fn empty_bounds() -> Bounds {
     return Bounds(vec2<f32>(1e30), vec2<f32>(-1e30), 1e30, NO_BOUNDS);
@@ -91,11 +95,14 @@ fn cs_test(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
         now |= select(0u, 1u, is_visible(piece)) << (piece % 32u);
     }
     if (word * 32u < cull.count) {
+        let draw = select(now & ~visible[word], now, cull.transparent != 0u);
         visible[word] = now;
+        missing[word] = draw;
         atomicAdd(&visible_count, size_of(word, now));
+        atomicAdd(&missing_count, size_of(word, draw));
     }
     workgroupBarrier();
     if (local == 0u) {
-        counts[group.x] = atomicLoad(&visible_count);
+        counts[group.x] = vec2<u32>(atomicLoad(&visible_count), atomicLoad(&missing_count));
     }
 }

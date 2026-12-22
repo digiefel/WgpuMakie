@@ -92,6 +92,15 @@ pub fn depth_of(plane: Plane, payload: &PlotPayload, scene: &SceneState) -> Opti
     ((depth - shown).abs() <= 1e-6).then_some(shown)
 }
 
+/// Whether the depth of a point of the plot depends on only one of its coordinates x, y and z, as in a 2D axis or in a
+/// 3D scene seen from straight above.
+pub fn looks_along_axis(payload: &PlotPayload, scene: &SceneState) -> bool {
+    let to_clip = space_matrices(scene, payload.space, payload.markerspace, false).space_pv * Mat4::from_cols_array(&payload.model);
+    let changes = [to_clip.x_axis, to_clip.y_axis, to_clip.z_axis].map(|axis| axis.z.abs().max(axis.w.abs()));
+    let largest = changes.into_iter().fold(0.0, f32::max);
+    changes.into_iter().filter(|&change| change > 1e-6 * largest).count() <= 1
+}
+
 /// `matrix`, if the z and w that it gives don't depend on x and y, and w stays 1.
 fn across(matrix: &Mat4) -> Option<Mat4> {
     let (z, w) = (matrix.row(2), matrix.row(3));
