@@ -1,0 +1,38 @@
+# Publish the website of WgpuMakie with GitHub Pages, at https://digiefel.github.io/WgpuMakie/.
+#
+#     website/                      ──┬─▶ the page
+#     web viewer of a release       ──┘
+name: website
+
+on:
+  push:
+    branches: [main]
+    paths: [website/**, .github/workflows/website.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  # `deploy-pages` finds the page that `upload-pages-artifact` gave through the API of the run.
+  actions: read
+
+# GitHub Pages refuses a deployment while another one is in progress.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh website/viewer.sh
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: website
+      - id: deploy
+        uses: actions/deploy-pages@v5

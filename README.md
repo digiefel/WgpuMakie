@@ -2,7 +2,8 @@
 
 `WgpuMakie` is a Makie backend that draws figures with `wgpu`, in a window on screen, into image
 files, or in a web page with WebGPU. It draws 2D and 3D plots, and it has an editor for the plot
-and its layout, which stays open beside the figure.
+and its layout, which stays open beside the figure. The [website](https://digiefel.github.io/WgpuMakie/)
+holds a live figure that WgpuMakie draws in the page.
 
 ```julia
 using WgpuMakie
@@ -33,6 +34,10 @@ with no build it loads the prebuilt viewer.
 To publish new viewers, raise the version in `Project.toml` and push it to `main`. The workflow
 `.github/workflows/build.yml` then builds the viewers, commits the `Artifacts.toml` that names them,
 tags that commit with the version and publishes the release.
+
+The website is in [`website/`](website), and a push to `main` that changes it publishes it. Its live figure
+is a recording that only the viewer of one version can read: `website/viewer.sh` holds this version, and
+`website/record.jl` makes the recording.
 
 [`examples/`](examples/README.md) shows one feature in each script, from 2D lines to 10 million
 points, live streaming at 60 Hz, annotations and the editor.

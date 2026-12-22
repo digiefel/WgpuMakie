@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<!-- The home page of WgpuMakie: a live figure at the top (attractor.js), then rows of sections. site.css divides the width of a row
+     between its sections.
+     To see the page on your computer, download the viewer of the live figure once, and start a web server:
+       sh website/viewer.sh
+       python3 -m http.server --directory website -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WgpuMakie</title>
+<meta name="description" content="A Makie backend that draws on the graphics card with wgpu. The same figure opens in a window, saves to a file, or runs in a web page.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta property="og:title" content="WgpuMakie">
+<meta property="og:description" content="A Makie backend that draws on the graphics card with wgpu. The same figure opens in a window, saves to a file, or runs in a web page.">
+<meta property="og:image" content="https://digiefel.github.io/WgpuMakie/figs/share.jpg">
+<meta property="og:url" content="https://digiefel.github.io/WgpuMakie/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2317171b'/%3E%3Cpath fill='none' stroke='%23ececee' stroke-width='2.6' d='M16 5c8 4 8 18 0 22c-8-4-8-18 0-22zM6 12c4 8 16 8 20 0M6 20c4-8 16-8 20 0'/%3E%3C/svg%3E">
+<script>
+// data-look is the theme of the page, light or dark: the one that the reader chose, or else the one of their system.
+{ const root = document.documentElement, night = matchMedia('(prefers-color-scheme: dark)')
+  let chosen; try { chosen = localStorage.getItem('look') } catch {}
+  const follow = () => { root.dataset.look = night.matches ? 'dark' : 'light' }
+  if (chosen) root.dataset.look = chosen; else { follow(); night.addEventListener('change', follow) } }
+</script>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main>
+  <div class="live-figure" id="attractor">
+    <div class="sky"><picture class="light"><source media="(max-width: 699px)" srcset="figs/attractor-phone-light.webp"><img loading="lazy" src="figs/attractor-light.webp" alt=""></picture><picture class="dark"><source media="(max-width: 699px)" srcset="figs/attractor-phone-dark.webp"><img loading="lazy" src="figs/attractor-dark.webp" alt=""></picture><canvas aria-hidden="true"></canvas></div>
+    <div class="grab"></div>
+    <div class="over"><h1>WgpuMakie</h1><p class="lead">A Makie backend that draws on the graphics card with wgpu. <span class="more">The same figure opens in a window, saves to a file, or runs in a web page like this one.</span></p>
+      <div class="buttons"><a class="button" href="#w-install">Install</a><a class="button quiet" href="https://github.com/digiefel/WgpuMakie#readme">Documentation</a></div></div>
+    <form class="panel" aria-label="Change the figure">
+      <p class="equation more"><i>ẋ</i> = (<i>z</i> − 0.7) <i>x</i> − <b>d</b> <i>y</i><br><i>ẏ</i> = <b>d</b> <i>x</i> + (<i>z</i> − 0.7) <i>y</i><br><i>ż</i> = 0.6 + <b>a</b> <i>z</i> − <i>z</i>³/3<br>    − (<i>x</i>² + <i>y</i>²)(1 + <i>z</i>/4) + <i>z</i> <i>x</i>³/10</p>
+      <label><span>a <output for="a">0.95</output></span><input type="range" name="a" min=".5" max=".95" step=".001" value=".95"></label>
+      <label><span>d <output for="d">3.50</output></span><input type="range" name="d" min="-.523" max=".602" step=".001" value=".544"></label>
+      <label class="more"><span>Marker size <output for="size">2.2</output></span><input type="range" name="size" min="1" max="7" step=".1" value="2.2"></label>
+      <div class="maps" role="group" aria-label="Colours"></div>
+      <small class="more">120,000 points, computed in this page in <output for="time">…</output> and drawn by WgpuMakie</small>
+    </form>
+    <small class="note"></small>
+  </div>
+  <div class="slabs">
+    <div class="row">
+    <section class="slab" style="--w:5"><h2>Your Makie code stays the same</h2><p>Load WgpuMakie in place of another backend. It draws 2D and 3D plots, and has an editor beside the figure for the plot and its layout.</p></section>
+    <section class="slab code" style="--w:7"><button class="copy" type="button">Copy</button><pre><b>using</b> WgpuMakie
+WgpuMakie.activate!()
+
+fig = scatter(1:10, rand(10))
+display(fig)              <em># opens a window</em>
+save("points.png", fig)
+save("points.svg", fig)   <em># vector shapes, one group for each plot</em></pre></section>
+    </div>
+    <div class="row small">
+    <section class="slab"><p class="big">55 ms</p><p>to the first frame of a scatter plot of a million points in a window.</p></section>
+    <section class="slab"><p class="big">10 million</p><p>points in one line. The viewer draws a simplified line that keeps every spike.</p></section>
+    <section class="slab"><p class="big">1.8 MB</p><p>for the whole viewer in a web page, compressed.</p></section>
+    </div>
+    <div class="row">
+    <section class="slab" id="w-kinds"><div class="two"><h2>Every kind of Makie plot</h2><p>Makie makes all its plots from eleven kinds, and a backend has to draw those. <span class="dim">WgpuMakie draws the eleven, so violins, contours and maps work too.</span></p></div><div class="kinds" id="kinds"></div></section>
+    </div>
+    <div class="row">
+    <section class="slab" id="w-zoom"><div class="two"><h2>Zoom in on one point of ten million</h2><p>Four points of this line are out of place. The viewer draws a simpler line that is never more than half a pixel away from the real one. <span class="dim">So each of the four shows as a spike at every zoom, and at the last one you see the points beside it.</span></p></div><div class="lens" id="lens"></div></section>
+    </div>
+    <div class="row">
+    <section class="slab" id="w-editor"><div class="two"><h2>Change the figure with the mouse</h2><p>The editor opens beside the figure, in the same window. <span class="dim">When Grafico made the plot, each change is also a change of its code, and the last tab has that code for your script.</span></p></div>
+      <div class="segments" role="group" aria-label="Tabs of the editor"><button type="button" data-show="ed-layers" aria-pressed="true">Layers</button><button type="button" data-show="ed-axes" aria-pressed="false">Axes and scales</button><button type="button" data-show="ed-style" aria-pressed="false">Style</button><button type="button" data-show="ed-code" aria-pressed="false">Code</button></div>
+      <div class="shot"><img id="ed-layers" loading="lazy" src="figs/editor-layers.webp" width="2160" height="1380" alt="A plot of two signals in a window, with the editor on the right: the columns of the plot and its two layers"><img id="ed-axes" hidden loading="lazy" src="figs/editor-axes.webp" width="2160" height="1380" alt="The tab with the labels, scales and limits of the axes"><img id="ed-style" hidden loading="lazy" src="figs/editor-style.webp" width="2160" height="1380" alt="The tab with themes, the size of the text and the legend"><img id="ed-code" hidden loading="lazy" src="figs/editor-code.webp" width="2160" height="1380" alt="The tab with the code of the plot"></div>
+      <div class="three"><p><b>Drag the layout</b><span class="dim">Legends, colorbars, insets, whole plots, and the gaps between them.</span></p><p><b>Write on the plot</b><span class="dim">Text, arrows and callouts stay at their place in the data when you zoom.</span></p><p><b>Undo</b><span class="dim">Each change can be taken back, also one of the layout.</span></p></div></section>
+    </div>
+    <div class="row">
+    <section class="slab"><h2>Two parts that talk</h2><div class="flow"><div><h3>Julia</h3><p class="dim">keeps the figure, its Observables and the REPL.</p></div>
+      <p class="wire"><span>plots, cameras, changes</span><span>clicks, edits</span></p>
+      <div><h3>The viewer</h3><p class="dim">draws, zooms, finds the point under the mouse and shows the editor.</p></div></div>
+      <p style="max-width:62ch">In a window, the viewer reads large arrays where Julia keeps them, so it needs 2 MB of its own for a million points. In a web page, the same messages go over a connection or, as here, come from a file.</p></section>
+    </div>
+    <div class="row">
+    <section class="slab" id="w-places"><h2>One figure, four places</h2><div class="places">
+      <div><div class="place"><i></i><img class="light" loading="lazy" src="figs/kind-surface-light.webp" alt=""><img class="dark" loading="lazy" src="figs/kind-surface-dark.webp" alt=""></div><h3>A window</h3><code>display(fig)</code></div>
+      <div><div class="place file"><img class="light" loading="lazy" src="figs/kind-surface-light.webp" alt=""><img class="dark" loading="lazy" src="figs/kind-surface-dark.webp" alt=""></div><h3>A file</h3><code>save("figure.svg", fig)</code></div>
+      <div><div class="place web"><i></i><img class="light" loading="lazy" src="figs/kind-surface-light.webp" alt=""><img class="dark" loading="lazy" src="figs/kind-surface-dark.webp" alt=""></div><h3>A web page</h3><code>import { openViewer } from "./viewer.js"</code></div>
+      <div><div class="place app"><ul><li><li><li><li><li></ul><img class="light" loading="lazy" src="figs/kind-surface-light.webp" alt=""><img class="dark" loading="lazy" src="figs/kind-surface-dark.webp" alt=""><div></div></div><h3>Another application</h3><code>DataBrowser shows it as a view</code></div>
+    </div></section>
+    </div>
+    <div class="row">
+    <section class="slab" id="w-examples"><div class="two"><h2>Ten examples</h2><p>Each one is a script of a page or less that opens a window.</p></div><ul class="examples"><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/01_lines_scatter_2d.jl">Lines and points in 2D<span>01</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/02_3d_surface_mesh.jl">A surface and meshes in 3D<span>02</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/03_heatmap_image.jl">A heatmap and an image<span>03</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/04_grafico_quickstart.jl">A first plot with Grafico<span>04</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/05_live_editor.jl">The editor and the code that it writes<span>05</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/06_10m_points_lod.jl">A line of ten million points<span>06</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/07_live_streaming_60hz.jl">A signal that changes 60 times a second<span>07</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/08_linked_axes_and_3d_compose.jl">Linked axes beside a 3D plot<span>08</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/09_annotations_and_fit_labels.jl">Annotations, and a label that follows a fit<span>09</span></a><li><a href="https://github.com/digiefel/WgpuMakie/blob/main/examples/10_interactive_layout_insets_brush.jl">An inset, and points selected with a brush<span>10</span></a></ul></section>
+    </div>
+    <div class="row">
+    <section class="slab" id="w-backends"><h2>Which backend to use</h2><table class="backends"><tbody>
+      <tr><th>WgpuMakie<td>Windows and web pages with the same viewer, very long lines, and an editor beside the figure.
+      <tr><th>CairoMakie<td>Files for a paper, also as PDF, on a computer without a graphics card.
+      <tr><th>GLMakie<td>Windows on computers for which WgpuMakie has no viewer yet, such as a Mac with an Intel processor.
+      <tr><th>WGLMakie<td>Plots in a notebook or a browser without WebGPU, connected to Julia.
+    </tbody></table></section>
+    </div>
+    <div class="row">
+    <section class="slab" style="--w:4"><h2>Questions</h2></section>
+    <section class="slab" style="--w:8"><div class="questions">
+      <details name="q-w"><summary>Does a web page need Julia?</summary><p>Not to show a figure, turn it and zoom in it: the page above has only the viewer and a file. When the plot has to change with code in Julia, the page needs a connection to it.</p></details>
+      <details name="q-w"><summary>Which browsers can show a figure?</summary><p>Those with WebGPU. For the others a page can show a picture in its place, as this one does.</p></details>
+      <details name="q-w"><summary>Can it save a PDF?</summary><p>It saves PNG and SVG. For a PDF, save the same figure with CairoMakie.</p></details>
+      <details name="q-w"><summary>Does the window freeze while Julia computes?</summary><p>On Linux and Windows it keeps answering, because the viewer has threads of its own. On macOS the window belongs to Julia’s main thread, so it waits when that thread is busy.</p></details>
+    </div></section>
+    </div>
+    <div class="row">
+    <section class="slab" style="--w:5" id="w-install"><h2>Install</h2><p class="dim">The viewer comes prebuilt for macOS on Apple silicon, and for Linux and Windows on x86-64.</p></section>
+    <section class="slab code" style="--w:7"><button class="copy" type="button">Copy</button><pre><b>using</b> Pkg
+Pkg.add(url = "https://github.com/digiefel/WgpuMakie")</pre></section>
+    </div>
+    <footer class="slab">
+    <nav aria-label="WgpuMakie"><b>WgpuMakie</b><a href="https://github.com/digiefel/WgpuMakie#readme">Documentation</a><a href="https://github.com/digiefel/WgpuMakie">Source code</a><a href="https://github.com/digiefel/WgpuMakie/issues">Report a problem</a><a href="https://github.com/digiefel/WgpuMakie/blob/main/LICENSE">License: MIT</a></nav>
+    <nav aria-label="Related packages"><b>Related</b><a href="https://digiefel.github.io/DataBrowser/">DataBrowser, the app for measurements</a><a href="https://digiefel.github.io/Grafico/">Grafico, plots written as expressions</a><a href="https://makie.org/">Makie, plotting for Julia</a></nav>
+    <button id="theme" type="button"><svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 2a7 7 0 0 1 0 14z" fill="currentColor"/></svg>Light or dark</button>
+  </footer>
+  </div>
+</main>
+<script type="module" src="site.js"></script>
+</body>
+</html>
