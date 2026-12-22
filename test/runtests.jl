@@ -1300,20 +1300,22 @@ end
         Threads.nthreads(:default) + Threads.nthreads(:interactive) > 1 &&
             @testset "The figure follows the window while the user drags its edge" begin
                 Base.Experimental.make_io_thread()
-                fig = Figure(size = (300, 200))
+                fig = Figure(size = (400, 300))
                 screen = display(WgpuMakie.Screen(; visible = true), fig)
+                ## The window can send a size of its own, so the test looks at each size and not at the last.
+                sizes_during_drag = []
+                on(viewport -> WgpuMakie.MAIN_THREAD_HELD[] < Inf && push!(sizes_during_drag, Tuple(widths(viewport))), fig.scene.viewport)
                 Sys.isapple() || errormonitor(Threads.@spawn WgpuMakie._answer_during_drag!(screen.viewer))
                 sleep(0.5)
-                size_during_drag = Threads.@spawn begin
+                sender = Threads.@spawn begin
                     sleep(0.2)
                     WgpuMakie._enqueue_viewer_event!(screen, Dict{String, Any}(
-                        "op" => "resize_event", "width" => 340, "height" => 220, "px_per_unit" => 1.0))
+                        "op" => "resize_event", "width" => 440, "height" => 320, "px_per_unit" => 1.0))
                     @ccall uv_async_send(screen.viewer.wake.handle::Ptr{Cvoid})::Cint
-                    sleep(0.8)
-                    size(fig.scene)
                 end
                 WgpuMakie._hold_main_thread(() -> @ccall gc_safe = true uv_sleep(1500::Cuint)::Cvoid)
-                @test fetch(size_during_drag) == (340, 220)
+                wait(sender)
+                @test (440, 320) in sizes_during_drag
                 close(screen)
             end
     end
