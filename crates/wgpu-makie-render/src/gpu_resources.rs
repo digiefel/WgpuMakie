@@ -8,15 +8,15 @@ use wgpu_makie_proto::{
 };
 use wgpu_makie_scene::{LineView, PlotEntry};
 
-// The size of a buffer that holds `data`: at least 16 bytes, and whole words.
-fn padded_len(data: &[u8]) -> usize {
-    (data.len().max(16) + 3) & !3
+// The size of a buffer that holds `data`, whose length is a multiple of 4 bytes.
+fn buffer_size(data: &[u8]) -> u64 {
+    data.len().max(16) as u64
 }
 
 /// Write `data` into the buffer of a plot, if it was made for as many bytes. Returns whether it was. The
 /// buffer `dummy` belongs to all plots, so nothing writes into it.
 pub fn refill(queue: &wgpu::Queue, dummy: &wgpu::Buffer, buffer: &wgpu::Buffer, data: &[u8]) -> bool {
-    let fits = buffer != dummy && buffer.size() == padded_len(data) as u64 && data.len() % 4 == 0;
+    let fits = buffer != dummy && buffer.size() == buffer_size(data);
     if fits {
         queue.write_buffer(buffer, 0, data);
     }
@@ -41,35 +41,29 @@ pub fn refill_colors(
     }
 }
 
+/// A buffer of at least 16 bytes that starts with `data`, whose length is a multiple of 4 bytes.
+///
+/// The queue copies the data. A buffer mapped at its creation would not need the queue, but in WebKit
+/// each such buffer makes the page wait for the process that does the graphics work.
 pub fn create_buffer_with_data(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     label: &str,
     usage: wgpu::BufferUsages,
     data: &[u8],
 ) -> wgpu::Buffer {
-    let padded_len = padded_len(data);
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
-        size: padded_len as u64,
+        size: data.len().max(16) as u64,
         usage: usage | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: true,
+        mapped_at_creation: false,
     });
-    {
-        let mut view = buf
-            .slice(..)
-            .get_mapped_range_mut()
-            .expect("mapped buffer range");
-        view.slice(..data.len()).copy_from_slice(data);
-        if padded_len > data.len() {
-            view.slice(data.len()..).fill(0);
-        }
-    }
-    buf.unmap();
+    queue.write_buffer(&buf, 0, data);
     buf
 }
 
-pub fn create_dummy_storage(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
-    create_buffer_with_data(device, label, wgpu::BufferUsages::STORAGE, &[0u8; 32])
+pub fn create_dummy_storage(device: &wgpu::Device, queue: &wgpu::Queue, label: &str) -> wgpu::Buffer {
+    create_buffer_with_data(device, queue, label, wgpu::BufferUsages::STORAGE, &[0u8; 32])
 }
 
 pub fn create_dummy_rgba_texture(
@@ -188,6 +182,57 @@ pub fn pad_stride_to_vec2(raw: &[f32], stride: u8) -> Vec<f32> {
     }
 }
 
+/// A picture that gives a mesh or the markers of a scatter plot their colours.
+fn upload_picture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    format: TextureFormatKind,
+    tex_data: &TypedBuffer,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let w = width.max(1);
+    let h = height.max(1);
+    let wgpu_fmt = match format {
+        TextureFormatKind::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
+        TextureFormatKind::R32f => wgpu::TextureFormat::R32Float,
+    };
+    let bpp = match format {
+        TextureFormatKind::Rgba8 => 4,
+        TextureFormatKind::R32f => 4,
+    };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("picture"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu_fmt,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        tex.as_image_copy(),
+        tex_data.as_u8_slice(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * bpp),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    let view = tex.create_view(&Default::default());
+    (tex, view)
+}
+
 pub fn upload_colormap(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -242,6 +287,7 @@ pub fn upload_colormap(
 
 pub fn color_source_buffers(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     dummy: &wgpu::Buffer,
     src: &ColorSource,
 ) -> (u32, [f32; 4], wgpu::Buffer, wgpu::Buffer) {
@@ -256,6 +302,7 @@ pub fn color_source_buffers(
             let f32s = data.as_f32().unwrap_or_default();
             let buf = create_buffer_with_data(
                 device,
+                queue,
                 "vertex_rgba",
                 wgpu::BufferUsages::STORAGE,
                 bytemuck::cast_slice(&f32s),
@@ -271,6 +318,7 @@ pub fn color_source_buffers(
             let f32s = data.as_f32().unwrap_or_default();
             let buf = create_buffer_with_data(
                 device,
+                queue,
                 "vertex_scalar",
                 wgpu::BufferUsages::STORAGE,
                 bytemuck::cast_slice(&f32s),
@@ -318,16 +366,12 @@ pub enum CachedPlotGpu {
         col_rgba_buf: wgpu::Buffer,
         col_scalar_buf: wgpu::Buffer,
         attrs_buf: wgpu::Buffer,
-        orig_idx_buf: wgpu::Buffer,
         cmap_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
         cmap_nearest: bool,
         bind_group: Option<wgpu::BindGroup>,
         instance_count: u32,
         is_text: bool,
         raw_point_count: usize,
-        // The positions of the points, as the scene holds them: a clone shares their bytes.
-        raw_positions: TypedBuffer,
-        last_lod_key: (u64, u32),
     },
     Mesh {
         uniform_buf: wgpu::Buffer,
@@ -355,6 +399,8 @@ pub enum CachedPlotGpu {
         cmap_nearest: bool,
         bind_group: Option<wgpu::BindGroup>,
         instance_count: u32,
+        /// The lowest and highest corner of the box around the mesh.
+        mesh_box: [[f32; 3]; 2],
     },
     Volume {
         uniform_buf: wgpu::Buffer,
@@ -383,8 +429,8 @@ impl CachedPlotGpu {
                 }
                 destroy_texture(cmap_tex);
             }
-            CachedPlotGpu::Sprites { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, orig_idx_buf, cmap_tex, .. } => {
-                for b in [uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, orig_idx_buf] {
+            CachedPlotGpu::Sprites { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, cmap_tex, .. } => {
+                for b in [uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf] {
                     b.destroy();
                 }
                 destroy_texture(cmap_tex);
@@ -441,12 +487,13 @@ pub fn build_lines_gpu(
     data: &LinesData,
 ) -> CachedPlotGpu {
     let (_, _, col_rgba_buf, col_scalar_buf) =
-        color_source_buffers(device, dummy, &data.colors);
+        color_source_buffers(device, queue, dummy, &data.colors);
     let width_buf = match &data.linewidth {
         ScalarOrBuffer::Buffer { data: wb, .. } => {
             let f = wb.as_f32().unwrap_or_default();
             create_buffer_with_data(
                 device,
+                queue,
                 "lines_width",
                 wgpu::BufferUsages::STORAGE,
                 bytemuck::cast_slice(&f),
@@ -515,12 +562,13 @@ pub fn screen_lengths(points: &[f32], to_clip: &glam::Mat4, res_px: [f32; 2]) ->
     lengths
 }
 
-fn scalar_or_buf_vec4(device: &wgpu::Device, dummy: &wgpu::Buffer, sob: &ScalarOrBuffer, label: &str) -> wgpu::Buffer {
+fn scalar_or_buf_vec4(device: &wgpu::Device, queue: &wgpu::Queue, dummy: &wgpu::Buffer, sob: &ScalarOrBuffer, label: &str) -> wgpu::Buffer {
     match sob {
         ScalarOrBuffer::Buffer { stride, data } => {
             let f = pad_stride_to_vec4(&data.as_f32().unwrap_or_default(), *stride);
             create_buffer_with_data(
                 device,
+                queue,
                 label,
                 wgpu::BufferUsages::STORAGE,
                 bytemuck::cast_slice(&f),
@@ -539,7 +587,11 @@ fn sprite_attrs(
     sdf_uv: &ScalarOrBuffer,
     strokecolor: &ColorSource,
 ) -> Vec<SpriteAttrs> {
-    let n = count.max(1);
+    // A plot whose points all look the same needs one record, which the shader reads for every point.
+    let buffer = |value: &ScalarOrBuffer| matches!(value, ScalarOrBuffer::Buffer { .. });
+    let varies = [quad_scale, quad_offset, marker_offset, rotation, sdf_uv].into_iter().any(buffer)
+        || matches!(strokecolor, ColorSource::PerVertexRgba { .. });
+    let n = if varies { count.max(1) } else { 1 };
     let qs_vec = match quad_scale {
         ScalarOrBuffer::Buffer { stride, data } => {
             pad_stride_to_vec2(&data.as_f32().unwrap_or_default(), *stride)
@@ -637,38 +689,20 @@ pub fn build_scatter_gpu(
     linear_samp: &wgpu::Sampler,
     nearest_samp: &wgpu::Sampler,
     data: &ScatterData,
-    has_lod: bool,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.clone();
-    let positions = raw_positions.as_f32().unwrap_or_default();
+    let positions = data.positions.as_f32().unwrap_or_default();
     let count = positions.len() / 3;
-    let (pos_buf, orig_idx_buf, instance_count) = if has_lod {
-        (
-            dummy.clone(),
-            dummy.clone(),
-            0u32,
-        )
-    } else {
-        let pos4 = pad_vec3_to_vec4(&positions);
-        let pbuf = create_buffer_with_data(
-            device,
-            "scatter_pos",
-            wgpu::BufferUsages::STORAGE,
-            bytemuck::cast_slice(&pos4),
-        );
-        let orig_indices: Vec<u32> = (0..count as u32).collect();
-        let ibuf = create_buffer_with_data(
-            device,
-            "scatter_orig_idx",
-            wgpu::BufferUsages::STORAGE,
-            bytemuck::cast_slice(&orig_indices),
-        );
-        (pbuf, ibuf, count as u32)
-    };
+    let pos_buf = create_buffer_with_data(
+        device,
+        queue,
+        "scatter_pos",
+        wgpu::BufferUsages::STORAGE,
+        bytemuck::cast_slice(&pad_vec3_to_vec4(&positions)),
+    );
     let (_, _, col_rgba_buf, col_scalar_buf) =
-        color_source_buffers(device, dummy, &data.colors);
+        color_source_buffers(device, queue, dummy, &data.colors);
     let attrs = sprite_attrs(
-        if has_lod { 1 } else { count },
+        count,
         &data.quad_scale,
         &data.quad_offset,
         &data.marker_offset,
@@ -677,7 +711,7 @@ pub fn build_scatter_gpu(
         &data.strokecolor,
     );
     let usage = wgpu::BufferUsages::STORAGE;
-    let attrs_buf = create_buffer_with_data(device, "sprite_attrs", usage, bytemuck::cast_slice(&attrs));
+    let attrs_buf = create_buffer_with_data(device, queue, "sprite_attrs", usage, bytemuck::cast_slice(&attrs));
     let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
         device,
         queue,
@@ -686,6 +720,11 @@ pub fn build_scatter_gpu(
         linear_samp,
         nearest_samp,
     );
+    // The picture that the markers show takes the place of the colormap.
+    let cmap_tex = match &data.colors {
+        ColorSource::Texture2D { width, height, format, data, .. } => Some(upload_picture(device, queue, *width, *height, *format, data)),
+        _ => cmap_tex,
+    };
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("sprites_uniform"),
         size: std::mem::size_of::<crate::uniforms::SpritesUniforms>() as u64,
@@ -698,15 +737,12 @@ pub fn build_scatter_gpu(
         col_rgba_buf,
         col_scalar_buf,
         attrs_buf,
-        orig_idx_buf,
         cmap_tex,
         cmap_nearest,
         bind_group: None,
-        instance_count,
+        instance_count: count as u32,
         is_text: false,
         raw_point_count: count,
-        raw_positions,
-        last_lod_key: (0, 0),
     }
 }
 
@@ -719,30 +755,24 @@ pub fn build_text_gpu(
     nearest_samp: &wgpu::Sampler,
     data: &TextData,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.clone();
-    let positions = raw_positions.as_f32().unwrap_or_default();
+    let positions = data.positions.as_f32().unwrap_or_default();
     let count = positions.len() / 3;
     let pos4 = pad_vec3_to_vec4(&positions);
     let pos_buf = create_buffer_with_data(
         device,
+        queue,
         "text_pos",
         wgpu::BufferUsages::STORAGE,
         bytemuck::cast_slice(&pos4),
     );
     let (_, _, col_rgba_buf, col_scalar_buf) =
-        color_source_buffers(device, dummy, &data.colors);
+        color_source_buffers(device, queue, dummy, &data.colors);
     let attrs_buf = create_buffer_with_data(
         device,
+        queue,
         "sprite_attrs",
         wgpu::BufferUsages::STORAGE,
         bytemuck::cast_slice(&text_attrs(count, data)),
-    );
-    let orig_indices: Vec<u32> = (0..count as u32).collect();
-    let orig_idx_buf = create_buffer_with_data(
-        device,
-        "text_orig_idx",
-        wgpu::BufferUsages::STORAGE,
-        bytemuck::cast_slice(&orig_indices),
     );
     let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
         device,
@@ -764,15 +794,12 @@ pub fn build_text_gpu(
         col_rgba_buf,
         col_scalar_buf,
         attrs_buf,
-        orig_idx_buf,
         cmap_tex,
         cmap_nearest,
         bind_group: None,
         instance_count: count as u32,
         is_text: true,
         raw_point_count: count,
-        raw_positions,
-        last_lod_key: (0, 0),
     }
 }
 
@@ -845,12 +872,14 @@ pub fn build_mesh_gpu(
     let faces = data.faces.as_u32_vec().unwrap_or_default();
     let vertex_buf = create_buffer_with_data(
         device,
+        queue,
         "mesh_verts",
         wgpu::BufferUsages::VERTEX,
         bytemuck::cast_slice(&verts),
     );
     let index_buf = create_buffer_with_data(
         device,
+        queue,
         "mesh_indices",
         wgpu::BufferUsages::INDEX,
         bytemuck::cast_slice(&faces),
@@ -864,46 +893,7 @@ pub fn build_mesh_gpu(
             interpolate,
             data: tex_data,
         } => {
-            let w = (*width).max(1);
-            let h = (*height).max(1);
-            let wgpu_fmt = match format {
-                TextureFormatKind::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
-                TextureFormatKind::R32f => wgpu::TextureFormat::R32Float,
-            };
-            let bpp = match format {
-                TextureFormatKind::Rgba8 => 4,
-                TextureFormatKind::R32f => 4,
-            };
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("mesh_color_tex"),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu_fmt,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                tex.as_image_copy(),
-                tex_data.as_u8_slice(),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * bpp),
-                    rows_per_image: Some(h),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-            let view = tex.create_view(&Default::default());
-            (Some((tex, view)), !*interpolate, true)
+            (Some(upload_picture(device, queue, *width, *height, *format, tex_data)), !*interpolate, true)
         }
         _ => (None, false, false),
     };
@@ -979,12 +969,14 @@ pub fn build_meshscatter_gpu(
     let faces = data.mesh_faces.as_u32_vec().unwrap_or_default();
     let vertex_buf = create_buffer_with_data(
         device,
+        queue,
         "ms_verts",
         wgpu::BufferUsages::VERTEX,
         bytemuck::cast_slice(&verts),
     );
     let index_buf = create_buffer_with_data(
         device,
+        queue,
         "ms_indices",
         wgpu::BufferUsages::INDEX,
         bytemuck::cast_slice(&faces),
@@ -994,14 +986,15 @@ pub fn build_meshscatter_gpu(
     let inst_pos4 = pad_vec3_to_vec4(&inst_pos_raw);
     let inst_pos_buf = create_buffer_with_data(
         device,
+        queue,
         "ms_inst_pos",
         wgpu::BufferUsages::STORAGE,
         bytemuck::cast_slice(&inst_pos4),
     );
-    let inst_scale_buf = scalar_or_buf_vec4(device, dummy, &data.instance_scales, "ms_inst_scale");
-    let inst_rot_buf = scalar_or_buf_vec4(device, dummy, &data.instance_rotations, "ms_inst_rot");
+    let inst_scale_buf = scalar_or_buf_vec4(device, queue, dummy, &data.instance_scales, "ms_inst_scale");
+    let inst_rot_buf = scalar_or_buf_vec4(device, queue, dummy, &data.instance_rotations, "ms_inst_rot");
     let (_, _, col_rgba_buf, col_scalar_buf) =
-        color_source_buffers(device, dummy, &data.colors);
+        color_source_buffers(device, queue, dummy, &data.colors);
     let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
         device,
         queue,
@@ -1030,6 +1023,10 @@ pub fn build_meshscatter_gpu(
         cmap_nearest,
         bind_group: None,
         instance_count,
+        mesh_box: [f32::min as fn(f32, f32) -> f32, f32::max].map(|pick| {
+            let corner = |axis: usize| verts.iter().map(|vertex| vertex.position[axis]).reduce(pick).unwrap_or(0.0);
+            [corner(0), corner(1), corner(2)]
+        }),
     }
 }
 
@@ -1060,7 +1057,6 @@ pub fn build_plot_gpu(
             linear_samp,
             nearest_samp,
             d,
-            entry.scatter_lod.is_some(),
         ),
         PrimitiveKind::Text(d) => build_text_gpu(
             device,
@@ -1179,7 +1175,7 @@ pub fn build_volume_gpu(
 
 pub fn build_voxels_gpu(
     device: &wgpu::Device,
-    _queue: &wgpu::Queue,
+    queue: &wgpu::Queue,
     fallback_tex: &wgpu::TextureView,
     linear_samp: &wgpu::Sampler,
     nearest_samp: &wgpu::Sampler,
@@ -1296,12 +1292,14 @@ pub fn build_voxels_gpu(
 
     let vertex_buf = create_buffer_with_data(
         device,
+        queue,
         "voxels_verts",
         wgpu::BufferUsages::VERTEX,
         bytemuck::cast_slice(&verts),
     );
     let index_buf = create_buffer_with_data(
         device,
+        queue,
         "voxels_indices",
         wgpu::BufferUsages::INDEX,
         bytemuck::cast_slice(&indices),

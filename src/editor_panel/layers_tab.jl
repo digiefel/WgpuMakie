@@ -88,9 +88,9 @@ function mapping_lines(panel, layer, entries, columns)
     for role in POSITIONAL_ROLES, entry in entries
         entry["role"] == role && push!(lines, line(entry))
     end
-    ## The argument after the last one: `mapping(:x)` can gain a second argument.
-    next = something(findlast(in(roles), POSITIONAL_ROLES), 0) + 1
-    next <= length(POSITIONAL_ROLES) && push!(lines, NewMapping(layer, POSITIONAL_ROLES[next], String[], columns))
+    ## The first position without a column. The only argument of `mapping(:V)` is y, so that is x.
+    next = findfirst(!in(roles), POSITIONAL_ROLES)
+    next === nothing || push!(lines, NewMapping(layer, POSITIONAL_ROLES[next], String[], columns))
     append!(lines, [line(entry) for entry in entries if !(entry["role"] in POSITIONAL_ROLES)])
     push!(lines, NewMapping(layer, nothing, setdiff(NAMED_ROLES, roles), columns))
     return lines
@@ -112,9 +112,8 @@ function draw!(place::LinePlace, line::NewMapping)
             set!(roles.labelcolor, HINT_TEXT)
         end
     else
-        number(role) = string(findfirst(==(role), POSITIONAL_ROLES))
-        label = name!(place, number(line.role))
-        line -> set!(label.text, number(line.role))
+        label = name!(place, line.role)
+        line -> set!(label.text, line.role)
     end
     show_columns! = if isempty(line.columns.options)
         field, show_code! = field!(identity, place, 2:3, ""; hint = ":column")

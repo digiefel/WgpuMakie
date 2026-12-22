@@ -295,14 +295,9 @@ function _glyph_outline(font::Makie.NativeFont, glyph::UInt64)
     return segments
 end
 
-function _ensure_clip_planes!(attr, clip_sym = nothing)
-    if !haskey(attr, :uniform_clip_planes)
-        if isnothing(clip_sym)
-            Makie.add_computation!(attr, Val(:uniform_clip_planes))
-        else
-            Makie.add_computation!(attr, Val(:uniform_clip_planes), clip_sym)
-        end
-    end
+# The clip planes of a plot in world space, where the shaders of every primitive test them.
+function _ensure_clip_planes!(attr)
+    haskey(attr, :uniform_clip_planes) || Makie.add_computation!(attr, Val(:uniform_clip_planes))
 end
 
 # The attributes of a plot, which keep the value of each one that a message reads. `payload_changed` uses
@@ -422,7 +417,7 @@ prepare!(batch, screen, scene, @nospecialize(plot::Union{Makie.Volume, Makie.Vox
 function prepare!(batch, screen, scene, @nospecialize(plot::Union{Lines, LineSegments}), attr)
     graph = attr.graph
     haskey(attr, :uniform_pattern) || Makie.add_computation!(graph, :uniform_pattern, :uniform_pattern_length)
-    _ensure_clip_planes!(graph, :clip)
+    _ensure_clip_planes!(graph)
     plot isa Lines && !haskey(attr, :gl_miter_limit) && Makie.add_computation!(graph, :gl_miter_limit)
     return
 end
@@ -483,8 +478,9 @@ rotation_name(attr) = haskey(attr, :converted_rotation) ? :converted_rotation : 
 function primitive!(batch, scene, @nospecialize(plot::Scatter), plot_id, attr, sent_points)
     field!(batch, "kind", "scatter")
     points!(batch, plot_id, attr, sent_points)
-    marker = attr[:marker][]
-    colors!(batch, "colors", marker isa AbstractMatrix ? Makie.to_color(marker) : attr[:scaled_color][])
+    ## The picture that the markers show, or several in one, if their marker is a picture.
+    image = attr[:image][]
+    colors!(batch, "colors", isnothing(image) ? attr[:scaled_color][] : image)
     markers!(batch, attr, attr[rotation_name(attr)][])
     field!(batch, "sdf_shape", UInt32(attr[:sdf_marker_shape][]))
     field!(batch, "strokewidth", Float32(attr[:strokewidth][]))

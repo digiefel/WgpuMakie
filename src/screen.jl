@@ -140,6 +140,9 @@ mutable struct Screen <: Makie.MakieScreen
     pending_events::Vector{Dict{String, Any}}
     event_wake::Channel{Nothing}
     event_worker::Union{Nothing, Task}
+    # When the screen was made, by `time_ns()`, and the timer that waits for a rest after a scroll or a drag.
+    opened::UInt64
+    rest::Timer
     syncing_from_viewer::Ref{Bool}
     syncing_editor::Ref{Bool}
     selection::Observable{Any}
@@ -201,6 +204,8 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Dict{String, Any}[],
         Channel{Nothing}(1),
         nothing,
+        time_ns(),
+        Timer(0),
         Ref(false),
         Ref(false),
         Observable{Any}(nothing),
@@ -391,7 +396,8 @@ function Base.insert!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
             parent_id = isnothing(scene.parent) ? nothing : UInt64(objectid(scene.parent))
             _sync_subtree!(screen, scene, parent_id)
         else
-            z = Ref(Int32(length(screen.id_to_plot)))
+            ## The new plot is drawn after all others.
+            z = Ref(maximum(values(screen.plot_zorder); init = Int32(0)))
             msgs = Batch(screen)
             _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
             !isempty(msgs) && _send_batch!(screen, msgs)
@@ -596,6 +602,7 @@ function _release!(screen::Screen)
     catch
     end
     screen.event_worker = nothing
+    close(screen.rest)
     if !isnothing(screen.scene)
         scene = screen.scene
         filter!(x -> x !== screen, scene.current_screens)
