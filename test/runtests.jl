@@ -313,7 +313,7 @@ end
         code() = repr(Grafico.graphic(fig)[])
         blocks() = WgpuMakie.EditorPanel.blocks(panel)
         control(label) = first(b for b in blocks() if !(b isa Makie.Textbox) && hasproperty(b, :label) && b.label[] == label)
-        ev = Makie.events(panel.figure)
+        ev = Makie.events(panel.area.scene)
         function click(block; below = nothing)
             box = block.layoutobservables.computedbbox[]
             y = below === nothing ? sum(extrema(box)[i][2] for i in 1:2) / 2 : minimum(box)[2] - below
@@ -369,6 +369,27 @@ end
         @test length(source[].lines) == 3
         @test count(card -> card.key isa Integer, panel.cards) == 3
         close(screen)
+    end
+
+    @testset "A scroll area moves its contents, and the pointer finds them there" begin
+        window = Scene(size = (200, 100), camera = campixel!)
+        area = WgpuMakie.ScrollArea(window)
+        top = maximum(area.scene.viewport[])[2]
+        ## A red square, and a text field 100 points below it.
+        poly!(area.scene, Rect2f(0, top - 50, 200, 50); color = :red)
+        field = Makie.Textbox(area.scene; bbox = Rect2f(20, top - 140, 100, 30), stored_string = "a")
+        WgpuMakie.content_height!(area, 180)
+        red_rows() = count(c -> c.r > 0.9 && c.g < 0.1, Makie.colorbuffer(window; px_per_unit = 1)[:, 10])
+        @test red_rows() == 50
+        ev = Makie.events(window)
+        ev.scroll[] = (0.0, -1.0)
+        @test red_rows() == 20
+        ## The contents end 80 points below the window.
+        ev.scroll[] = (0.0, -10.0)
+        @test red_rows() == 0
+        ev.mouseposition[] = (60.0, 55.0)
+        ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, Mouse.press)
+        @test field.focused[]
     end
 
     @testset "High-throughput streaming & large-N LOD rendering" begin

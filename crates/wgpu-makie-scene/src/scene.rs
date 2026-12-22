@@ -10,7 +10,11 @@ use wgpu_makie_proto::{
 
 #[derive(Debug, Clone)]
 pub struct SceneNode {
+    /// The scene as Julia sent it, but with the viewport where the scene is drawn: moved by its own
+    /// `scroll` and by that of each scene that contains it.
     pub state: SceneState,
+    /// The viewport that Julia sent.
+    sent_viewport: [f32; 4],
     pub initial_camera: CameraState,
     pub revision: u64,
     pub insert_order: u64,
@@ -103,8 +107,14 @@ impl SceneGraph {
                     .is_some_and(|&s| s > self.acked_interaction_seq);
                 let rev = self.revision + 1;
                 self.revision = rev;
+                let sent_viewport = scene.viewport;
+                let (parent, scroll) = (scene.parent, scene.scroll);
+                let moved = match self.scenes.get(&id) {
+                    Some(node) => node.state.scroll != scroll || node.state.parent != parent,
+                    None => scroll != [0.0; 2],
+                };
                 if let Some(node) = self.scenes.get_mut(&id) {
-                    let vp_changed = node.state.viewport != scene.viewport;
+                    let vp_changed = node.sent_viewport != sent_viewport;
                     if cam_locked {
                         scene.camera = node.state.camera.clone();
                         if vp_changed {
@@ -112,6 +122,7 @@ impl SceneGraph {
                         }
                     }
                     node.state = scene;
+                    node.sent_viewport = sent_viewport;
                     node.revision = rev;
                 } else {
                     let initial_camera = scene.camera.clone();
@@ -121,12 +132,21 @@ impl SceneGraph {
                         id,
                         SceneNode {
                             state: scene,
+                            sent_viewport,
                             initial_camera,
                             revision: rev,
                             insert_order,
                         },
                     );
                     self.rebuild_scene_order();
+                }
+                if moved {
+                    // The scenes inside this one move with it.
+                    for id in self.scenes.keys().copied().collect::<Vec<_>>() {
+                        self.place_scene(id);
+                    }
+                } else {
+                    self.place_scene(id);
                 }
             }
             ServerMessage::RemoveScene { id } => {
@@ -231,6 +251,21 @@ impl SceneGraph {
             | ServerMessage::InspectorTooltipReply { .. }
             | ServerMessage::SyncTimelineState { .. }
             | ServerMessage::Close => {}
+        }
+    }
+
+    /// Move the viewport of a scene by its `scroll` and by that of each scene that contains it.
+    fn place_scene(&mut self, id: u64) {
+        let (mut x, mut y) = (0.0, 0.0);
+        let mut next = Some(id);
+        while let Some(node) = next.and_then(|id| self.scenes.get(&id)) {
+            x += node.state.scroll[0];
+            y += node.state.scroll[1];
+            next = node.state.parent;
+        }
+        if let Some(node) = self.scenes.get_mut(&id) {
+            let [vx, vy, w, h] = node.sent_viewport;
+            node.state.viewport = [vx + x, vy + y, w, h];
         }
     }
 
@@ -551,6 +586,7 @@ mod tests {
             clear: true,
             visible: true,
             z: 0.0,
+            scroll: [0.0; 2],
             camera: CameraState {
                 view: Mat4::IDENTITY.to_cols_array(),
                 projection: proj,
@@ -670,5 +706,24 @@ mod tests {
             graph.scene_render_groups(),
             vec![vec![100], vec![50, 51], vec![60, 61], vec![10, 11], vec![200, 201]]
         );
+    }
+
+    // The list 50 holds a text field, 51. Scene 60 lies beside the list.
+    #[test]
+    fn a_scroll_moves_the_scenes_inside() {
+        let mut graph = SceneGraph::default();
+        let list = SceneState { parent: Some(100), scroll: [0.0, 25.0], ..dummy_scene(50, 0.2) };
+        for scene in [
+            dummy_scene(100, 0.2),
+            SceneState { parent: Some(50), viewport: [10.0, 20.0, 80.0, 30.0], ..dummy_scene(51, 0.2) },
+            SceneState { parent: Some(100), ..dummy_scene(60, 0.2) },
+            list.clone(),
+        ] {
+            graph.apply(ServerMessage::UpsertScene { scene });
+        }
+        let y = |graph: &SceneGraph, id: u64| graph.scenes[&id].state.viewport[1];
+        assert_eq!([y(&graph, 50), y(&graph, 51), y(&graph, 60)], [25.0, 45.0, 0.0]);
+        graph.apply(ServerMessage::UpsertScene { scene: SceneState { scroll: [0.0; 2], ..list } });
+        assert_eq!([y(&graph, 50), y(&graph, 51), y(&graph, 60)], [0.0, 20.0, 0.0]);
     }
 }

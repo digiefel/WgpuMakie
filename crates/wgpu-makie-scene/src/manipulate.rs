@@ -1323,6 +1323,7 @@ mod tests {
                 clear: true,
                 visible: true,
                 z: 0.0,
+                scroll: [0.0; 2],
                 camera: CameraState {
                     view: [0.0; 16],
                     projection: [0.0; 16],

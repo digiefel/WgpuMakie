@@ -315,6 +315,10 @@ pub struct SceneState {
     /// and on the scenes that contain it. The open list of a menu has 200, for example.
     #[serde(default)]
     pub z: f32,
+    /// How far the scene and the scenes inside it are moved from their viewports, in points to the
+    /// right and up. A program scrolls by this value alone, so the plots stay as they are.
+    #[serde(default)]
+    pub scroll: [f32; 2],
     pub camera: CameraState,
     pub lights: LightState,
 }

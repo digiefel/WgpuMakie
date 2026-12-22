@@ -25,6 +25,7 @@ mod tests {
             clear: true,
             visible: true,
             z: 0.0,
+            scroll: [0.0; 2],
             camera: CameraState {
                 view: Mat4::IDENTITY.to_cols_array(),
                 projection: proj,
@@ -232,6 +233,7 @@ mod tests {
                 clear: true,
                 visible: true,
                 z: 0.0,
+                scroll: [0.0; 2],
                 camera: wgpu_makie_proto::CameraState {
                     view: view.to_cols_array(),
                     projection: proj.to_cols_array(),
@@ -322,6 +324,7 @@ mod tests {
                 clear: true,
                 visible: true,
                 z: 0.0,
+                scroll: [0.0; 2],
                 camera: wgpu_makie_proto::CameraState {
                     view: Mat4::IDENTITY.to_cols_array(),
                     projection: proj.to_cols_array(),
@@ -488,6 +491,7 @@ mod tests {
             clear: true,
             visible: true,
             z: 0.0,
+            scroll: [0.0; 2],
             camera: CameraState {
                 view: view.to_cols_array(),
                 projection: proj.to_cols_array(),
@@ -762,6 +766,7 @@ mod tests {
             clear: parent.is_none(),
             visible: true,
             z: 0.0,
+            scroll: [0.0; 2],
             camera: CameraState {
                 view: Mat4::IDENTITY.to_cols_array(),
                 projection: pv,
@@ -958,6 +963,7 @@ mod tests {
                 clear: true,
                 visible: true,
                 z: 0.0,
+                scroll: [0.0; 2],
                 camera: CameraState {
                     view: Mat4::IDENTITY.to_cols_array(),
                     projection: pv,

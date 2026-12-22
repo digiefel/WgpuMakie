@@ -9,8 +9,8 @@ using GeometryBasics
 using Makie
 using Makie: Fixed, Keyboard, Mouse, Outside, campixel!, make_block_docstring
 using Observables
-using ..WgpuMakie: FIGURE_LOCK, Screen, _build_editor_snapshot, _editable_graphic, _enqueue_viewer_event!, _eval_wgpu_expr,
-    flush_updates!
+using ..WgpuMakie: FIGURE_LOCK, Screen, ScrollArea, _build_editor_snapshot, _editable_graphic, _enqueue_viewer_event!,
+    _eval_wgpu_expr, content_height!, flush_updates!, scroll!, visible_area
 
 export layers_panel
 

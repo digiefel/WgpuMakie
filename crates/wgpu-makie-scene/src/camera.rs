@@ -311,6 +311,7 @@ mod tests {
             clear: true,
             visible: true,
             z: 0.0,
+            scroll: [0.0; 2],
             camera: CameraState {
                 view: Mat4::IDENTITY.to_cols_array(),
                 projection: Mat4::IDENTITY.to_cols_array(),

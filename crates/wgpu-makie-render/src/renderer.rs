@@ -87,6 +87,8 @@ pub struct WgpuRenderer {
     dummy_rgba_tex: (wgpu::Texture, wgpu::TextureView),
     atlas_tex: (wgpu::Texture, wgpu::TextureView),
     atlas_size: u32,
+    /// The largest width and height of a viewport on this device, in pixels.
+    largest_viewport: f32,
     plot_offset_px: [f32; 2],
     plot_clip_rect_px: Option<[f32; 4]>,
     msaa_color_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
@@ -174,6 +176,7 @@ impl WgpuRenderer {
             dummy_rgba_tex,
             atlas_tex,
             atlas_size,
+            largest_viewport: device.limits().max_texture_dimension_2d as f32,
             plot_offset_px: [0.0, 0.0],
             plot_clip_rect_px: None,
             msaa_color_tex: None,
@@ -208,8 +211,8 @@ impl WgpuRenderer {
         fb_height: u32,
     ) -> Option<([f32; 4], [u32; 4])> {
         let ppu = graph.px_per_unit.max(0.5);
-        let vw = (scene.viewport[2] * ppu).round().max(1.0);
-        let vh = (scene.viewport[3] * ppu).round().max(1.0);
+        let vw = (scene.viewport[2] * ppu).round().clamp(1.0, self.largest_viewport);
+        let vh = (scene.viewport[3] * ppu).round().clamp(1.0, self.largest_viewport);
         let fb_w = fb_width.max(1) as f32;
         let fb_h = fb_height.max(1) as f32;
 
@@ -242,15 +245,9 @@ impl WgpuRenderer {
             return None;
         }
 
-        // wgpu validates viewport origin/extent inside [0..fb_w, 0..fb_h]; keep scale un-squished by
-        // only clamping when the scene starts near or outside the edge.
-        let vx_c = vx.clamp(0.0, (fb_w - 1.0).max(0.0));
-        let vy_c = vy_top.clamp(0.0, (fb_h - 1.0).max(0.0));
-        let vw_c = if vx < 0.0 { vw + vx } else { vw }.min(fb_w - vx_c).max(1.0);
-        let vh_c = if vy_top < 0.0 { vh + vy_top } else { vh }.min(fb_h - vy_c).max(1.0);
-
+        // A viewport may lie partly outside the window, and the scissor cuts it at the border.
         Some((
-            [vx_c, vy_c, vw_c, vh_c],
+            [vx, vy_top, vw, vh],
             [
                 sx0 as u32,
                 sy0 as u32,

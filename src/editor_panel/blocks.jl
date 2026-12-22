@@ -180,6 +180,8 @@ Makie.@Block Dropdown begin
         "How many options the open list shows at once."
         rows = 10
         is_open = false
+        "A function that returns the part of the scene that the window shows, where the list has to fit."
+        visible_area = Makie.automatic
         "The option that the user chose last."
         picked = ""
     end
@@ -218,10 +220,12 @@ function Makie.initialize_block!(dropdown::Dropdown)
         found[first_row:min(end, first_row + rows - 1)]
     end
     ## The list opens below the control, or above it if the window ends before the list does.
-    list = lift(scene, bbox, shown, dropdown.notes) do bbox, shown, notes
+    list = lift(scene, bbox, shown, dropdown.notes, is_open) do bbox, shown, notes, _
         height = ROW_HEIGHT * max(length(shown), 1) + 2LIST_PADDING
+        window = dropdown.visible_area[] isa Makie.Automatic ? scene.viewport[] : dropdown.visible_area[]()
         x, y = minimum(bbox)
-        y = y - height < 0 && maximum(bbox)[2] + height < maximum(scene.viewport[])[2] ? maximum(bbox)[2] : y - height
+        above = y - height < minimum(window)[2] && maximum(bbox)[2] + height < maximum(window)[2]
+        y = above ? maximum(bbox)[2] : y - height
         Rect2f(x, y, widths(bbox)[1], height)
     end
     ## Most lists of a panel never open, so the plots of a list are made when it first opens.

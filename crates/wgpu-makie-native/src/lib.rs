@@ -1552,6 +1552,11 @@ impl Gpu {
         .ok()?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("wgpu_makie_window_device"),
+            // A scene that the user scrolls can be far higher than the window.
+            required_limits: wgpu::Limits {
+                max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+                ..Default::default()
+            },
             ..Default::default()
         }))
         .ok()?;
@@ -1761,6 +1766,7 @@ mod tests {
                 clear: true,
                 visible: true,
                 z: 0.0,
+                scroll: [0.0; 2],
                 camera: CameraState {
                     view: glam::Mat4::IDENTITY.to_cols_array(),
                     projection: proj,

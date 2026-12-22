@@ -48,6 +48,7 @@ include("viewers.jl")
 include("protocol.jl")
 include("transport.jl")
 include("primitives.jl")
+include("scroll_area.jl")
 include("scene_sync.jl")
 include("layout.jl")
 include("annotations.jl")
@@ -103,6 +104,7 @@ for name in names(Makie; all = true)
 end
 
 export Screen, ScreenConfig
+public ScrollArea, content_height!, scroll!
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]

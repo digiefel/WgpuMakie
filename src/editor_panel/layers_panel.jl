@@ -209,10 +209,8 @@ holds its controls. Make one with [`layers_panel`](@ref).
 mutable struct LayersPanel
     const screen::Screen
     const figure::Figure
-    const scene::Scene
+    const area::ScrollArea
     const grid::GridLayout
-    # How far the user has scrolled down, in points.
-    const scrolled::Observable{Float32}
     state::Dict{String, Any}
     cards::Vector{Card}
     # The rounded shapes behind the cards.
@@ -250,32 +248,18 @@ end
 function LayersPanel(screen::Screen, state)
     window = Figure(; size = (300, 760), backgroundcolor = PANEL_COLOR)
     ## All the blocks are in one scene, so WgpuMakie sorts them by height, and an open list covers them.
-    scene = Scene(window.scene, window.scene.viewport; camera = campixel!, clear = false)
-    scrolled = Observable(0.0f0)
-    bbox = lift((area, y) -> Rect2f(9, y, widths(area)[1] - 17, widths(area)[2] - 9), scene, scene.viewport, scrolled)
+    area = ScrollArea(window.scene)
+    bbox = lift(room -> Rect2f(9, 0, widths(room)[1] - 17, widths(room)[2] - 9), area.scene, area.scene.viewport)
     grid = GridLayout(; bbox, valign = :top, tellheight = false, parent = nothing)
     drawn = [layer["id"] for layer in state["layers"] if !layer["is_statement_only"]]
-    panel = LayersPanel(screen, window, scene, grid, scrolled, state, Card[], Plate[],
+    panel = LayersPanel(screen, window, area, grid, state, Card[], Plate[],
         isempty(drawn) ? nothing : first(drawn), Set{String}(), Set{Any}(), nothing)
-    on(scene, Makie.events(scene).scroll) do (_, y)
-        scroll!(panel, scrolled[] - 30 * y)
-        return Consume(true)
-    end
-    on(_ -> scroll!(panel, scrolled[]), scene, scene.viewport)
     @lock FIGURE_LOCK update!(panel)
     return panel
 end
 
 Base.display(panel::LayersPanel) =
     display(Screen(; title = "Layers", visible = true, toolbar = false), panel.figure)
-
-# Scroll so that `y` points of the panel are above the window, or as far as the panel goes.
-function scroll!(panel::LayersPanel, y)
-    height = something(Makie.GridLayoutBase.determinedirsize(panel.grid, Makie.GridLayoutBase.Row()), 0.0f0)
-    y = clamp(y, 0, max(height - widths(panel.scene.viewport[])[2] + 18, 0))
-    y == panel.scrolled[] || (panel.scrolled[] = y)
-    return
-end
 
 # Send a command to the screen of the figure, as the editor in the viewer does. The task of that
 # screen runs it after the present event, because the edit can delete the control that sent it.
@@ -391,7 +375,8 @@ function change_blocks!(panel::LayersPanel)
         rowsize!(panel.grid, 1, failed ? Makie.Auto() : Fixed(0))
         rowgap!(panel.grid, 1, failed ? 10 : 0)
         arrange!(panel.grid)
-        scroll!(panel, panel.scrolled[])
+        height = something(Makie.GridLayoutBase.determinedirsize(panel.grid, Makie.GridLayoutBase.Row()), 0.0f0)
+        content_height!(panel.area, height + 18)
     end
     ## The user has turned on `ƒ`, and types the code next.
     if panel.focus !== nothing
@@ -470,7 +455,7 @@ Base.delete!(row::Row) = foreach(delete!, row.blocks)
 function click_through!(collect!, panel::LayersPanel)
     show!(state = panel.state) = (update!(panel, state); collect!())
     collect!()
-    events = Makie.events(panel.figure)
+    events = Makie.events(panel.area.scene)
     for block in blocks(panel)
         block isa Union{Dropdown, Textbox} || continue
         box = block.layoutobservables.computedbbox[]
@@ -492,7 +477,7 @@ function click_through!(collect!, panel::LayersPanel)
     show!(merge(panel.state, Dict("columns" => [], "error" => nothing)))
     panel.open_layer = first_layer
     show!()
-    scroll!(panel, 40)
+    scroll!(panel.area, 40)
     collect!()
     push!(panel.folded, "Layers")
     show!()
@@ -553,7 +538,7 @@ function place_cards!(panel::LayersPanel, cards)
     foreach(delete!, panel.backgrounds)
     empty!(panel.backgrounds)
     empty_grid!(panel.grid)
-    background(color) = push!(panel.backgrounds, Plate(panel.scene; color, strokecolor = BORDER_COLOR,
+    background(color) = push!(panel.backgrounds, Plate(panel.area.scene; color, strokecolor = BORDER_COLOR,
         corners = (5, 5, 5, 5), tellheight = false))[end]
     padded(sides...) = quiet_grid(; alignmode = Outside(sides...), default_rowgap = 5)
 
@@ -592,7 +577,7 @@ end
 
 # Make a block of the type `B` in the given columns of the line.
 function add!(place::LinePlace, B, columns; kw...)
-    block = B(place.panel.scene; kw...)
+    block = B(place.panel.area.scene; kw...)
     push!(place.row.blocks, block)
     place.grid[1, columns] = block
     return block
@@ -635,7 +620,7 @@ function field!(commit, place, columns, text; hint = "", font = CODE_FONT, corne
         textcolor_placeholder = HINT_TEXT, boxcolor = :transparent, boxcolor_hover = :transparent,
         boxcolor_focused = :transparent, bordercolor = :transparent, bordercolor_hover = :transparent,
         bordercolor_focused = INDIGO, borderwidth = 1, cornerradius = 4, textpadding = (4, 4, 2, 2), cursorcolor = :white)
-    scene = place.panel.scene
+    scene = place.panel.area.scene
     shown = Ref(text)
     on(field.blockscene, field.focused) do focused
         typed = strip(field.displayed_string[])
@@ -656,7 +641,8 @@ function field!(commit, place, columns, text; hint = "", font = CODE_FONT, corne
 end
 
 function dropdown!(pick, place, columns, options::Choice, label; corners = (4, 4, 4, 4), labelcolor = VALUE_TEXT)
-    dropdown = add!(place, Dropdown, columns; options = options.options, notes = options.notes, label, corners, labelcolor)
+    dropdown = add!(place, Dropdown, columns; options = options.options, notes = options.notes, label, corners, labelcolor,
+        visible_area = () -> visible_area(place.panel.area))
     on(pick, dropdown.blockscene, dropdown.picked)
     return dropdown
 end
@@ -668,7 +654,7 @@ function show_options!(dropdown, options::Choice)
 end
 
 function draw!(place::LinePlace, line::Failure)
-    width = widths(place.panel.scene.viewport[])[1] - 17
+    width = widths(place.panel.area.scene.viewport[])[1] - 17
     message(line) = wrap(line.text, TEXT_FONT, 13, width; lines = 5)
     label = add!(place, Label, 1:4; text = message(line), color = CORAL, font = TEXT_FONT,
         fontsize = 13, justification = :left, halign = :left, tellwidth = false)

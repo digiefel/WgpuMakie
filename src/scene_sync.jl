@@ -61,6 +61,7 @@ function _extract_scene_state(scene::Scene, parent_id::Union{Nothing, UInt64})
         "clear" => Bool(Makie.to_value(scene.clear)),
         "visible" => Bool(Makie.to_value(scene.visible)),
         "z" => Float32(scene.transformation.model[][3, 4]),
+        "scroll" => pack_vec2(scene_offset(scene)),
         "camera" => Dict{String, Any}(
             "view" => pack_mat4(cam.view[]),
             "projection" => pack_mat4(cam.projection[]),
@@ -296,6 +297,8 @@ function _register_scene_observers!(screen, scene::Scene, parent_id::Union{Nothi
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.camera.eyeposition),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.compute.onchange),
     ]
+    camera = Makie.cameracontrols(scene)
+    camera isa ScrollCamera && push!(obs_list, on(_SceneDirtyHook(screen, scene, parent_id, true), camera.offset))
     screen.scene_observers[sid] = obs_list
     return nothing
 end
