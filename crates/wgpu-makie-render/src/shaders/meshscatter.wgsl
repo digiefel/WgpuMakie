@@ -52,7 +52,8 @@ struct VsIn {
 };
 
 struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    // `cull.rs` draws the depth first and then the colour, so both have to give a point the same depth.
+    @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) world_pos: vec3<f32>,
     @location(2) @interpolate(flat) color: u32,
@@ -106,7 +107,7 @@ fn mesh_point(piece: u32, p: vec3<f32>) -> vec4<f32> {
 
 fn clip_of(world: vec4<f32>) -> vec4<f32> {
     var clip = u.proj_view * world;
-    clip.z = clip.z * 0.5 + clip.w * 0.5 + clip.w * u.depth_shift;
+    clip.z = picture_depth(clip.z, clip.w, u.depth_shift);
     return clip;
 }
 

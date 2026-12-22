@@ -13,7 +13,7 @@ fn piece_bounds(piece: u32) -> Bounds {
     var bounds = empty_bounds();
     for (var k = 0u; k < 2u; k++) {
         var clip = to_clip(first + k);
-        clip.z = (clip.z + clip.w * u.depth_shift) * 0.5 + clip.w * 0.5;
+        clip.z = picture_depth(clip.z, clip.w, 0.5 * u.depth_shift);
         if (u.first_layer != NO_LAYER) {
             clip.z = layer_depth(u.first_layer + piece) * clip.w;
         }

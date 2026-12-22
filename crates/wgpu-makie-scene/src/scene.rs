@@ -31,7 +31,8 @@ pub struct PlotEntry {
 impl PlotEntry {
     /// Whether each marker, line or mesh of the plot hides what is behind it.
     pub fn is_opaque(&self) -> bool {
-        *self.opaque.get_or_init(|| is_opaque(&self.payload.primitive))
+        // A plot with `overdraw` leaves no depth, so it is drawn like one that hides nothing.
+        !self.payload.overdraw && *self.opaque.get_or_init(|| is_opaque(&self.payload.primitive))
     }
 
     /// The depth that all points of the plot have in the picture, if they have the same.
@@ -173,7 +174,8 @@ impl SceneGraph {
                     .get_mut(&id)
                     .and_then(|old| take_points(&mut plot.primitive, old))
                     .unwrap_or_else(|| build_line_lod(&plot.primitive));
-                let is_new = !self.plots.contains_key(&id);
+                let place = place_of(&plot);
+                let moves = self.plots.get(&id).is_none_or(|old| place_of(&old.payload) != place);
                 self.plots.insert(
                     id,
                     PlotEntry {
@@ -184,7 +186,7 @@ impl SceneGraph {
                         plane: OnceLock::new(),
                     },
                 );
-                if is_new {
+                if moves {
                     self.rebuild_plot_order();
                 }
             }
@@ -300,12 +302,19 @@ impl SceneGraph {
 
     fn rebuild_plot_order(&mut self) {
         let mut ids: Vec<u64> = self.plots.keys().copied().collect();
-        ids.sort_by_key(|id| {
-            let p = &self.plots[id].payload;
-            (p.z_order, *id)
+        ids.sort_by(|a, b| {
+            let [(height_a, order_a), (height_b, order_b)] = [a, b].map(|id| place_of(&self.plots[id].payload));
+            height_a.total_cmp(&height_b).then((order_a, a).cmp(&(order_b, b)))
         });
         self.plot_order = ids;
     }
+}
+
+/// What decides when a plot is drawn: first how high `translate!` lifted it, as in the other backends of Makie, and
+/// then its place among the plots of the figure. So a half-transparent plot shows one that lies below it,
+/// even if that one was added later.
+fn place_of(plot: &PlotPayload) -> (f32, i32) {
+    (plot.model[14], plot.z_order)
 }
 
 fn positions_mut(primitive: &mut PrimitiveKind) -> Option<&mut TypedBuffer> {

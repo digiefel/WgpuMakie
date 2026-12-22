@@ -27,7 +27,7 @@ struct Uniforms {
     sdf_shape: u32,
     hard_edges: u32,        // 1 = each sample of a pixel is in the marker or outside it
     transform_marker: u32,
-    color_mode: u32,        // 0=uniform, 1=per-instance RGBA, 2=per-instance scalar+cmap
+    color_mode: u32,        // 0=uniform, 1=per-instance RGBA, 2=per-instance scalar+cmap, 3=a picture
     stroke_color_mode: u32, // 0=uniform, 1=per-instance RGBA
     has_quad_scale_buf: u32,
     has_quad_offset_buf: u32,
@@ -58,11 +58,13 @@ struct SpriteAttrs {
 @group(0) @binding(4) var<storage, read> attrs: array<SpriteAttrs>;
 @group(0) @binding(6) var atlas_tex: texture_2d<f32>;
 @group(0) @binding(7) var atlas_samp: sampler;
+// The colormap, or the picture that the markers show.
 @group(0) @binding(8) var cmap_tex: texture_2d<f32>;
 @group(0) @binding(9) var cmap_samp: sampler;
 
 struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    // `cull.rs` draws the depth first and then the colour, so both have to give a point the same depth.
+    @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) uvscale: f32,
     @location(2) distancefield_scale: f32,
@@ -192,7 +194,7 @@ fn sprite_corner(vid: u32, src_idx: u32, qs: vec2<f32>, qo: vec2<f32>, mo: vec3<
 
     let quad_vertex = trans * vec4<f32>(2.0 * padded_bbox_size * local_pos, 0.0, 0.0);
     var final_clip = vclip + quad_vertex;
-    final_clip.z = final_clip.z * 0.5 + final_clip.w * 0.5 + final_clip.w * u.depth_shift;
+    final_clip.z = picture_depth(final_clip.z, final_clip.w, u.depth_shift);
     if (u.first_layer != NO_LAYER) {
         final_clip.z = layer_depth(u.first_layer + src_idx) * final_clip.w;
     }
@@ -296,6 +298,25 @@ fn sdf_triangle(uv: vec2<f32>) -> f32 {
     return -max(r1, p.y);
 }
 
+// Newton's method finds the nearest point of the ellipse, as in GLMakie and https://iquilezles.org/articles/ellipsedist.
+fn sdf_ellipse(uv: vec2<f32>, scale: vec2<f32>) -> f32 {
+    let size = abs(scale) / max(min(abs(scale.x), abs(scale.y)), 1e-6);
+    let p = size * abs(uv - vec2<f32>(0.5));
+    let radii = 0.5 * size;
+    let q = radii * (p - radii);
+    var turn = normalize(select(vec2<f32>(1.0, 0.01), vec2<f32>(0.01, 1.0), q.x < q.y));
+    for (var step = 0; step < 5; step++) {
+        let on = radii * turn;
+        let along = radii * vec2<f32>(-turn.y, turn.x);
+        let a = dot(p - on, along);
+        let c = dot(p - on, on) + dot(along, along);
+        let b = sqrt(max(c * c - a * a, 0.0));
+        turn = vec2<f32>(turn.x * b - turn.y * a, turn.y * b + turn.x * a) / c;
+    }
+    let distance = length(p - radii * turn);
+    return select(distance, -distance, dot(p / radii, p / radii) > 1.0);
+}
+
 // The distance from `uv` to the edge of the marker, positive inside, for the shapes that need no atlas.
 fn shape_distance(uv: vec2<f32>, scale: vec2<f32>) -> f32 {
     if (u.sdf_shape == 0u) {
@@ -304,6 +325,8 @@ fn shape_distance(uv: vec2<f32>, scale: vec2<f32>) -> f32 {
         return sdf_rectangle(uv, scale);
     } else if (u.sdf_shape == 2u) {
         return sdf_rounded_rectangle(uv);
+    } else if (u.sdf_shape == 5u) {
+        return sdf_ellipse(uv, scale);
     }
     return sdf_triangle(uv);
 }
@@ -379,7 +402,10 @@ fn sprite_color(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>, hard_edges: bool)
     let inside = aastep(inside_start, sd, aa_radius);
 
     let strokecolor = unpack4x8unorm(in.strokecolor);
-    let color = unpack4x8unorm(in.color);
+    var color = unpack4x8unorm(in.color);
+    if (u.color_mode == 3u) {
+        color = textureSampleLevel(cmap_tex, cmap_samp, tex_uv.yx, 0.0);
+    }
     if (hard_edges) {
         let fill = select(color, strokecolor, sw != 0.0 && color.a <= 0.001);
         return select(fill, mix(strokecolor, fill, inside), sw != 0.0);
@@ -441,8 +467,10 @@ fn fs_opaque(in: VsOut) -> CoveredOut {
     // The stroke lies outside the shape, or inside it if its width is negative.
     let stroke = u.strokewidth * u.px_per_unit;
     let inside = inside_shape_4(in.uv, dpdx(in.uv), dpdy(in.uv), in.sprite_scale, in.uvscale, in.sdf_uv);
-    let covers = inside > vec4<f32>(-max(stroke, 0.0));
-    if (!any(covers) || fill.a <= 0.0) {
+    // A marker without a colour is a hole inside its stroke.
+    let hole = select(1e30, max(-stroke, 0.0), fill.a <= 0.0);
+    let covers = (inside > vec4<f32>(-max(stroke, 0.0))) & (inside < vec4<f32>(hole));
+    if (!any(covers)) {
         discard;
     }
     let one = select(vec4<f32>(0.0), vec4<f32>(1.0), covers);
@@ -453,6 +481,8 @@ fn fs_opaque(in: VsOut) -> CoveredOut {
 
 // The depth of the opaque plots, in the four samples of each pixel.
 @group(1) @binding(0) var opaque_depth: texture_depth_multisampled_2d;
+// Whether the plot is drawn over the plots before it, whatever their depth.
+override overdraw: bool = false;
 
 @fragment
 fn fs_oit(in: VsOut) -> OitOut {
@@ -466,7 +496,7 @@ fn fs_oit(in: VsOut) -> OitOut {
     let opaque_z = vec4<f32>(textureLoad(opaque_depth, at, 0), textureLoad(opaque_depth, at, 1), textureLoad(opaque_depth, at, 2), textureLoad(opaque_depth, at, 3));
     return OitOut(
         vec4<f32>(col.rgb * col.a * w, col.a * w),
-        select(vec4<f32>(0.0), vec4<f32>(col.a), vec4<f32>(in.clip_pos.z) <= opaque_z),
+        select(vec4<f32>(0.0), vec4<f32>(col.a), vec4<bool>(overdraw) | (vec4<f32>(in.clip_pos.z) <= opaque_z)),
     );
 }
 

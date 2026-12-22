@@ -715,7 +715,17 @@ mod tests {
 
     #[test]
     fn leaving_out_hidden_pieces_keeps_the_picture() {
-        for (name, primitive, last) in crowded_plots(1.0) {
+        check_3d_pictures(1.0);
+    }
+
+    /// Where pieces lie in one plane, the order of drawing decides which is on top.
+    #[test]
+    fn leaving_out_hidden_pieces_keeps_the_picture_of_a_plane() {
+        check_3d_pictures(0.0);
+    }
+
+    fn check_3d_pictures(height: f32) {
+        for (name, primitive, last) in crowded_plots(height) {
             let plot = |angle: f32, primitive: &PrimitiveKind| PlotPayload {
                 id: 7,
                 scene_id: 1,
@@ -748,10 +758,9 @@ mod tests {
                 whole.apply(ServerMessage::UpsertPlot { plot: plot(angle, primitive) });
                 let expected = fresh.render_rgba8(&mut whole, 160, 160).unwrap();
                 let drawn = expected.chunks_exact(4).filter(|pixel| pixel[..3] != [255; 3]).count();
-                assert!(drawn > 2_000, "{name} fill only {drawn} pixels");
+                assert!(drawn > 1_500, "{name} fill only {drawn} pixels");
                 let different = picture.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(p, q)| p != q).count();
-                // Of two meshes with the same depth in a pixel, the one drawn last shows, which may be another one here.
-                assert!(200 * different < drawn, "{name}, turned by {angle}: {different} pixels differ");
+                assert_eq!(different, 0, "{name}, turned by {angle}");
             }
         }
     }
@@ -969,11 +978,7 @@ mod tests {
                 }
                 let picture = renderer.render_rgba8(&mut graph, 200, 200).unwrap();
                 let (mut fresh, mut whole) = start();
-                let mut plots = Vec::from(plots);
-                plots.push(plot(9, 9, [0.0; 3], &elsewhere));
-                // Without layers, the plot at the back has to be drawn first to show through the half-transparent one.
-                plots[4].z_order = -1;
-                for plot in plots {
+                for plot in plots.into_iter().chain([plot(9, 9, [0.0; 3], &elsewhere)]) {
                     whole.apply(ServerMessage::UpsertPlot { plot });
                 }
                 let expected = fresh.render_rgba8(&mut whole, 200, 200).unwrap();
@@ -985,6 +990,123 @@ mod tests {
                 assert!(4 * drawn < 3 * all, "{name}: {drawn} of {all} pieces are drawn");
             }
         }
+    }
+
+    /// A mesh of 2,145 pieces, close to the fewest that a mesh is cut into.
+    #[test]
+    fn a_mesh_of_few_pieces_stays_in_the_picture() {
+        let Some((_, PrimitiveKind::Mesh(mesh), _)) = crowded_plots(1.0).pop() else { panic!("the last plot is a mesh") };
+        let faces = mesh.faces.as_u8_slice()[..12 * 137_280].to_vec();
+        let mesh = MeshData { faces: TypedBuffer::from_u32(&bytemuck::pod_collect_to_vec::<u8, u32>(&faces)), ..mesh };
+        let mut graph = SceneGraph::default();
+        graph.apply(ServerMessage::Hello { protocol_version: 1, title: "".into(), size: [160, 160], px_per_unit: 1.0 });
+        graph.apply(ServerMessage::UpsertScene { scene: make_3d_scene(vec![]) });
+        let plot = PlotPayload {
+            id: 7,
+            scene_id: 1,
+            z_order: 1,
+            visible: true,
+            inspectable: true,
+            overdraw: false,
+            transparency: false,
+            depth_shift: 0.0,
+            space: CoordSpace::Data,
+            markerspace: CoordSpace::Pixel,
+            model: Mat4::IDENTITY.to_cols_array(),
+            world_normal_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            clip_planes: vec![],
+            primitive: PrimitiveKind::Mesh(mesh),
+            inspector: None,
+        };
+        graph.apply(ServerMessage::UpsertPlot { plot });
+        let mut renderer = HeadlessRenderer::new().expect("headless wgpu init");
+        let first = renderer.render_rgba8(&mut graph, 160, 160).unwrap();
+        assert!(first.chunks_exact(4).filter(|pixel| pixel[..3] != [255; 3]).count() > 2_000);
+        for _ in 0..2 {
+            assert!(renderer.render_rgba8(&mut graph, 160, 160).unwrap() == first, "the picture changes from one frame to the next");
+        }
+    }
+
+    #[test]
+    fn markers_show_their_shape_stroke_and_order() {
+        let circle = |rgba: [f32; 4]| ScatterData {
+            positions: TypedBuffer::from_f32(&[5.0, 5.0, 0.0]),
+            colors: ColorSource::Uniform { rgba },
+            quad_scale: ScalarOrBuffer::Scalar2([80.0; 2]),
+            quad_offset: ScalarOrBuffer::Scalar2([-40.0; 2]),
+            marker_offset: ScalarOrBuffer::Scalar3([0.0; 3]),
+            rotation: ScalarOrBuffer::Scalar4([0.0, 0.0, 0.0, 1.0]),
+            sdf_uv: ScalarOrBuffer::Scalar4([0.0, 0.0, 1.0, 1.0]),
+            sdf_shape: 0,
+            strokewidth: 0.0,
+            strokecolor: ColorSource::Uniform { rgba: [0.0, 0.0, 0.0, 1.0] },
+            glowwidth: 0.0,
+            glowcolor: [0.0; 4],
+            billboard: true,
+            transform_marker: false,
+            f32c_scale: [1.0; 3],
+            colormap: None,
+        };
+        let plot = |id: u64, height: f32, data: ScatterData| PlotPayload {
+            id,
+            scene_id: 1,
+            z_order: id as i32,
+            visible: true,
+            inspectable: true,
+            overdraw: false,
+            transparency: false,
+            depth_shift: 0.0,
+            space: CoordSpace::Data,
+            markerspace: CoordSpace::Pixel,
+            model: Mat4::from_translation(glam::Vec3::new(0.0, 0.0, height)).to_cols_array(),
+            world_normal_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            clip_planes: vec![],
+            primitive: PrimitiveKind::Scatter(data),
+            inspector: None,
+        };
+        // The colours at the centre of the picture and at a point `[right, up]` from it, in pixels.
+        let colors = |plots: Vec<PlotPayload>, [right, up]: [i32; 2]| {
+            let mut graph = SceneGraph::default();
+            graph.apply(ServerMessage::Hello { protocol_version: 1, title: "".into(), size: [200, 200], px_per_unit: 1.0 });
+            graph.apply(ServerMessage::UpsertScene { scene: make_2d_scene() });
+            for plot in plots {
+                graph.apply(ServerMessage::UpsertPlot { plot });
+            }
+            let picture = HeadlessRenderer::new().expect("headless wgpu init").render_rgba8(&mut graph, 200, 200).unwrap();
+            [[100, 100], [100 + right, 100 - up]].map(|[x, y]| {
+                let at = 4 * (200 * y + x) as usize;
+                [0, 1, 2].map(|k| picture[at + k] > 200)
+            })
+        };
+        let (red, green, black, white) = ([true, false, false], [false, true, false], [false; 3], [true; 3]);
+        // A plot below a half-transparent one shows through it, even if it is added later.
+        let below = colors(vec![plot(1, 0.0, circle([1.0, 0.0, 0.0, 0.1])), plot(2, -5.0, circle([0.0, 1.0, 0.0, 1.0]))], [0, 0]);
+        assert_eq!(below[0], green, "a green circle under a faint red one");
+        // `overdraw` shows a plot that lies behind another, and doesn't hide later plots.
+        let label = PlotPayload { overdraw: true, depth_shift: 0.1, ..plot(2, 0.0, circle([1.0, 0.0, 0.0, 1.0])) };
+        for transparency in [false, true] {
+            let label = PlotPayload { transparency, ..label.clone() };
+            assert_eq!(colors(vec![plot(1, 0.0, circle([0.0, 1.0, 0.0, 1.0])), label], [0, 0])[0], red, "overdraw, transparent: {transparency}");
+        }
+        // A marker whose value is missing keeps its stroke.
+        let missing = ScatterData {
+            colors: ColorSource::PerVertexScalar { data: TypedBuffer::from_f32(&[f32::NAN]) },
+            colormap: Some(ColormapData {
+                name: None,
+                rgba: TypedBuffer::from_u8(vec![255; 8]),
+                range: [0.0, 1.0],
+                nearest: false,
+                lowclip: [1.0; 4],
+                highclip: [1.0; 4],
+                nan_color: [0.0; 4],
+            }),
+            strokewidth: 10.0,
+            ..circle([1.0; 4])
+        };
+        assert_eq!(colors(vec![plot(1, 0.0, missing)], [45, 0]), [white, black], "a marker without a value");
+        let ellipse = ScatterData { sdf_shape: 5, quad_scale: ScalarOrBuffer::Scalar2([80.0, 30.0]), quad_offset: ScalarOrBuffer::Scalar2([-40.0, -15.0]), ..circle([1.0, 0.0, 0.0, 1.0]) };
+        assert_eq!(colors(vec![plot(1, 0.0, ellipse.clone())], [35, 0]), [red, red], "an ellipse");
+        assert_eq!(colors(vec![plot(1, 0.0, ellipse)], [32, 11])[1], white, "beside an ellipse");
     }
 
     fn make_3d_scene(point_lights: Vec<PointLightState>) -> SceneState {

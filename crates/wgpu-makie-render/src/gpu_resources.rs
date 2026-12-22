@@ -151,6 +151,57 @@ pub fn pad_stride_to_vec2(raw: &[f32], stride: u8) -> Vec<f32> {
     }
 }
 
+/// A picture that gives a mesh or the markers of a scatter plot their colours.
+fn upload_picture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    format: TextureFormatKind,
+    tex_data: &TypedBuffer,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let w = width.max(1);
+    let h = height.max(1);
+    let wgpu_fmt = match format {
+        TextureFormatKind::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
+        TextureFormatKind::R32f => wgpu::TextureFormat::R32Float,
+    };
+    let bpp = match format {
+        TextureFormatKind::Rgba8 => 4,
+        TextureFormatKind::R32f => 4,
+    };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("picture"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu_fmt,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        tex.as_image_copy(),
+        tex_data.as_u8_slice(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * bpp),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    let view = tex.create_view(&Default::default());
+    (tex, view)
+}
+
 pub fn upload_colormap(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -722,6 +773,11 @@ pub fn build_scatter_gpu(
         linear_samp,
         nearest_samp,
     );
+    // The picture that the markers show takes the place of the colormap.
+    let cmap_tex = match &data.colors {
+        ColorSource::Texture2D { width, height, format, data, .. } => Some(upload_picture(device, queue, *width, *height, *format, data)),
+        _ => cmap_tex,
+    };
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("sprites_uniform"),
         size: std::mem::size_of::<crate::uniforms::SpritesUniforms>() as u64,
@@ -894,46 +950,7 @@ pub fn build_mesh_gpu(
             interpolate,
             data: tex_data,
         } => {
-            let w = (*width).max(1);
-            let h = (*height).max(1);
-            let wgpu_fmt = match format {
-                TextureFormatKind::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
-                TextureFormatKind::R32f => wgpu::TextureFormat::R32Float,
-            };
-            let bpp = match format {
-                TextureFormatKind::Rgba8 => 4,
-                TextureFormatKind::R32f => 4,
-            };
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("mesh_color_tex"),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu_fmt,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                tex.as_image_copy(),
-                tex_data.as_u8_slice(),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * bpp),
-                    rows_per_image: Some(h),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-            let view = tex.create_view(&Default::default());
-            (Some((tex, view)), !*interpolate, true)
+            (Some(upload_picture(device, queue, *width, *height, *format, tex_data)), !*interpolate, true)
         }
         _ => (None, false, false),
     };

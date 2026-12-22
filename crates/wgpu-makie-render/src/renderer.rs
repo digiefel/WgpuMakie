@@ -31,10 +31,10 @@ pub enum RenderError {
 }
 
 const MSAA_SAMPLES: u32 = 4;
-const SPRITES_WGSL: &str = concat!(include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/sprites.wgsl"));
-const LINES_WGSL: &str = concat!(include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/lines.wgsl"));
-const MESH_WGSL: &str = concat!(include_str!("shaders/layers.wgsl"), include_str!("shaders/mesh.wgsl"));
-const MESHSCATTER_WGSL: &str = include_str!("shaders/meshscatter.wgsl");
+const SPRITES_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/sprites.wgsl"));
+const LINES_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/lines.wgsl"));
+const MESH_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/mesh.wgsl"));
+const MESHSCATTER_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/meshscatter.wgsl"));
 
 /// The shader and the render pipelines of one kind of mark, such as lines. Each is made when the first
 /// mark that needs it is drawn, because compiling one can take a second.
@@ -51,6 +51,11 @@ struct MarkPipelines {
     shader: OnceLock<wgpu::ShaderModule>,
     /// Draws marks that hide what is behind them everywhere.
     opaque: OnceLock<wgpu::RenderPipeline>,
+    /// Draw only the depth of such marks.
+    depth: OnceLock<wgpu::RenderPipeline>,
+    cut_depth: OnceLock<wgpu::RenderPipeline>,
+    /// Draw plots with `overdraw`: in the picture, transparent ones, and for `Pick`.
+    overdraw: [OnceLock<wgpu::RenderPipeline>; 3],
     color: OnceLock<wgpu::RenderPipeline>,
     oit: OnceLock<wgpu::RenderPipeline>,
     pick: OnceLock<wgpu::RenderPipeline>,
@@ -92,6 +97,9 @@ impl RenderPipelines {
             }),
             shader: OnceLock::new(),
             opaque: OnceLock::new(),
+            depth: OnceLock::new(),
+            cut_depth: OnceLock::new(),
+            overdraw: Default::default(),
             color: OnceLock::new(),
             oit: OnceLock::new(),
             pick: OnceLock::new(),
@@ -141,7 +149,7 @@ impl RenderPipelines {
             bgl_tex2d(6, true),
             bgl_sampler(7, true),
         ]);
-        let volume = marks("volume", include_str!("shaders/volume.wgsl"), &[], false, Some(wgpu::Face::Front), &[
+        let volume = marks("volume", concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/volume.wgsl")), &[], false, Some(wgpu::Face::Front), &[
             bgl_uniform(0),
             bgl_tex3d(1, false),
             bgl_tex2d(2, true),
@@ -173,6 +181,8 @@ impl RenderPipelines {
         if transparent.peek().is_some() {
             self.0.oit.make(transparent.any(|entry| !is_flat(&entry.payload.primitive)));
         }
+        let is_large = |entry: &PlotEntry| pieces_of(&entry.payload.primitive).is_some_and(|(kind, count)| count >= kind.fewest());
+        let in_two_parts = graph.plots.values().any(|entry| entry.payload.visible && entry.is_opaque() && !entry.payload.transparency && is_large(entry));
         for entry in graph.plots.values().filter(|entry| entry.payload.visible) {
             let payload = &entry.payload;
             let marks = match payload.primitive {
@@ -183,19 +193,23 @@ impl RenderPipelines {
                 PrimitiveKind::Volume(_) => &self.0.volume,
             };
             let mode = match payload.transparency {
-                false => RenderMode::Opaque,
+                false => RenderMode::Color,
                 true if is_flat(&payload.primitive) => RenderMode::OitFlat,
                 true => RenderMode::OitMeshes,
             };
             let opaque = entry.is_opaque();
-            marks.get(mode, opaque && (marks.is_flat || payload.clip_planes.is_empty()));
+            let uncut = marks.is_flat || payload.clip_planes.is_empty();
+            marks.get(mode, opaque && uncut, payload.overdraw);
+            if in_two_parts && opaque && !payload.transparency {
+                marks.get(RenderMode::Depth, uncut, false);
+            }
             if let Some((kind, count)) = pieces_of(&payload.primitive) {
                 if (opaque || payload.transparency) && count >= kind.fewest() {
                     self.0.cull.make_for(kind);
                 }
             }
             if picking {
-                marks.get(RenderMode::Pick, false);
+                marks.get(RenderMode::Pick, false, payload.overdraw);
             }
         }
     }
@@ -205,7 +219,7 @@ impl RenderPipelines {
         let set = &*self.0;
         let marks = [&set.lines, &set.sprites, &set.mesh, &set.meshscatter, &set.volume]
             .into_iter()
-            .flat_map(|marks| [&marks.opaque, &marks.color, &marks.oit, &marks.pick])
+            .flat_map(|marks| [&marks.opaque, &marks.depth, &marks.cut_depth, &marks.color, &marks.oit, &marks.pick])
             .filter(|pipeline| pipeline.get().is_some())
             .count();
         marks + set.cull.count() + set.oit.count()
@@ -593,11 +607,7 @@ impl WgpuRenderer {
             let scene = graph.scenes.get(&entry.payload.scene_id).map(|node| &node.state);
             let Some(scene) = scene.filter(|scene| scene.visible && entry.payload.visible) else { continue };
             let Some((viewport, _)) = self.scene_viewport_and_scissor(graph, scene, w, h) else { continue };
-            // Of two pieces at the same depth, the one drawn last is on top, and drawing them in two parts would
-            // change which one that is. So a flat plot needs layers.
-            let has_layers = self.layers.contains_key(&pid) && !matches!(&rec.gpu, CachedPlotGpu::Mesh { layers: None, .. });
-            let has_order = || has_layers || entry.flat_depth(scene).is_none();
-            if (entry.is_opaque() || transparent) && enough && has_order() {
+            if (entry.is_opaque() || transparent) && enough && !entry.payload.overdraw {
                 found.push((pid, Pieces { viewport, ..pieces }));
             }
         }
@@ -734,7 +744,7 @@ impl WgpuRenderer {
                 return false;
             }
             match mode {
-                RenderMode::Opaque if entry.payload.transparency => return false,
+                RenderMode::Color if entry.payload.transparency => return false,
                 RenderMode::OitFlat | RenderMode::OitMeshes if !mode.draws_transparent(entry) => return false,
                 RenderMode::Pick if !entry.payload.inspectable => return false,
                 _ => {}
@@ -799,7 +809,7 @@ impl WgpuRenderer {
             .filter_map(|group| {
                 let has_opaque = group
                     .iter()
-                    .any(|&sid| self.scene_draws_mode(graph, sid, fb_width, fb_height, RenderMode::Opaque));
+                    .any(|&sid| self.scene_draws_mode(graph, sid, fb_width, fb_height, RenderMode::Color));
                 let has_oit = self.oit.is_some()
                     && group
                         .iter()
@@ -852,18 +862,17 @@ impl WgpuRenderer {
             } else {
                 wgpu::LoadOp::Load
             };
+            let color = |load, store, resolve: bool| wgpu::RenderPassColorAttachment {
+                view: msaa_color_view,
+                depth_slice: None,
+                resolve_target: resolve.then_some(color_view),
+                ops: wgpu::Operations { load, store: keep(store) },
+            };
             {
+                let whole = [Some(color(color_load, !finishes, finishes))];
                 let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("wgpu_makie_color_pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: msaa_color_view,
-                        depth_slice: None,
-                        resolve_target: if finishes && !in_two_parts { Some(color_view) } else { None },
-                        ops: wgpu::Operations {
-                            load: color_load,
-                            store: keep(!finishes || in_two_parts),
-                        },
-                    })],
+                    label: Some(if in_two_parts { "wgpu_makie_depth_pass" } else { "wgpu_makie_color_pass" }),
+                    color_attachments: if in_two_parts { &[] } else { &whole },
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: depth_view,
                         depth_ops: Some(wgpu::Operations {
@@ -875,23 +884,15 @@ impl WgpuRenderer {
                     ..Default::default()
                 });
 
-                self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::Opaque);
-                if !in_two_parts {
-                    self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::Soft);
-                }
+                self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, if in_two_parts { RenderMode::Depth } else { RenderMode::Color });
             }
             if culls {
                 self.encode_culling(encoder, graph, group);
             }
             if in_two_parts {
                 let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("wgpu_makie_missing_pieces_pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: msaa_color_view,
-                        depth_slice: None,
-                        resolve_target: if finishes { Some(color_view) } else { None },
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: keep(!finishes) },
-                    })],
+                    label: Some("wgpu_makie_color_pass"),
+                    color_attachments: &[Some(color(color_load, !finishes, finishes))],
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                         view: depth_view,
                         depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: keep(can_oit) }),
@@ -899,8 +900,7 @@ impl WgpuRenderer {
                     }),
                     ..Default::default()
                 });
-                self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::MissingPieces);
-                self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::Soft);
+                self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::Color);
             }
 
             let Some(oit) = self.oit.as_ref().filter(|_| can_oit) else { continue };
@@ -963,10 +963,8 @@ impl WgpuRenderer {
                     continue;
                 }
                 match mode {
-                    RenderMode::Opaque if entry.payload.transparency => continue,
-                    RenderMode::Opaque if self.is_soft_layer(pid, entry) => continue,
-                    RenderMode::Soft if !self.is_soft_layer(pid, entry) => continue,
-                    RenderMode::MissingPieces if !self.culled.get(&pid).is_some_and(|culled| !culled.transparent()) => continue,
+                    RenderMode::Color if entry.payload.transparency => continue,
+                    RenderMode::Depth if entry.payload.transparency || !entry.is_opaque() => continue,
                     RenderMode::OitFlat | RenderMode::OitMeshes if !mode.draws_transparent(entry) => continue,
                     RenderMode::Pick if !entry.payload.inspectable => continue,
                     _ => {}
@@ -984,7 +982,7 @@ impl WgpuRenderer {
                         let is_seg = matches!(&entry.payload.primitive, PrimitiveKind::Lines(line) if line.is_segments);
                         let instances = segment_count(*uploaded_idx_count, is_seg);
                         if instances > 0 {
-                            rpass.set_pipeline(self.pipelines.0.lines.get(mode, entry.is_opaque()));
+                            rpass.set_pipeline(self.pipelines.0.lines.get(mode, entry.is_opaque(), entry.payload.overdraw));
                             rpass.set_bind_group(0, bg, &[]);
                             self.draw_pieces(rpass, pid, mode, 0, 4, instances);
                         }
@@ -995,7 +993,7 @@ impl WgpuRenderer {
                         ..
                     } if *instance_count > 0 => {
                         rpass.set_bind_group(0, bg, &[]);
-                        rpass.set_pipeline(self.pipelines.0.sprites.get(mode, entry.is_opaque()));
+                        rpass.set_pipeline(self.pipelines.0.sprites.get(mode, entry.is_opaque(), entry.payload.overdraw));
                         self.draw_pieces(rpass, pid, mode, 0, 4, *instance_count);
                     }
                     CachedPlotGpu::Mesh {
@@ -1005,14 +1003,14 @@ impl WgpuRenderer {
                         bind_group: Some(bg),
                         ..
                     } if *index_count > 0 => {
-                        rpass.set_pipeline(self.pipelines.0.mesh.get(mode, entry.is_opaque() && uncut));
+                        rpass.set_pipeline(self.pipelines.0.mesh.get(mode, entry.is_opaque() && uncut, entry.payload.overdraw));
                         rpass.set_bind_group(0, bg, &[]);
                         rpass.set_vertex_buffer(0, vertex_buf.slice(..));
                         match self.culled.get(&pid).filter(|_| !matches!(mode, RenderMode::Pick)) {
                             Some(culled) => {
-                                let (corners, draws, at) = culled.list(mode.draws_missing());
+                                let (corners, draw) = culled.list();
                                 rpass.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
-                                rpass.draw_indexed_indirect(draws, at);
+                                rpass.draw_indexed_indirect(draw, 0);
                             }
                             None => {
                                 rpass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
@@ -1028,7 +1026,7 @@ impl WgpuRenderer {
                         instance_count,
                         ..
                     } if *index_count > 0 && *instance_count > 0 => {
-                        rpass.set_pipeline(self.pipelines.0.meshscatter.get(mode, entry.is_opaque() && uncut));
+                        rpass.set_pipeline(self.pipelines.0.meshscatter.get(mode, entry.is_opaque() && uncut, entry.payload.overdraw));
                         rpass.set_bind_group(0, bg, &[]);
                         rpass.set_vertex_buffer(0, vertex_buf.slice(..));
                         rpass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
@@ -1038,7 +1036,7 @@ impl WgpuRenderer {
                         bind_group: Some(bg),
                         ..
                     } => {
-                        rpass.set_pipeline(self.pipelines.0.volume.get(mode, false));
+                        rpass.set_pipeline(self.pipelines.0.volume.get(mode, false, entry.payload.overdraw));
                         rpass.set_bind_group(0, bg, &[]);
                         rpass.draw(0..36, 0..1);
                     }
@@ -1054,9 +1052,9 @@ impl WgpuRenderer {
         let is_mesh = slot == 1;
         match self.culled.get(&pid).filter(|_| !matches!(mode, RenderMode::Pick)) {
             Some(culled) => {
-                let (pieces, draws, at) = culled.list(mode.draws_missing());
+                let (pieces, draw) = culled.list();
                 rpass.set_vertex_buffer(slot, pieces.slice(..));
-                if is_mesh { rpass.draw_indexed_indirect(draws, at) } else { rpass.draw_indirect(draws, at) }
+                if is_mesh { rpass.draw_indexed_indirect(draw, 0) } else { rpass.draw_indirect(draw, 0) }
             }
             None => {
                 rpass.set_vertex_buffer(slot, self.all_pieces.slice(..));
@@ -2348,7 +2346,7 @@ fn color_mode_and_rgba(src: &ColorSource) -> (u32, [f32; 4]) {
         ColorSource::Uniform { rgba } => (0, *rgba),
         ColorSource::PerVertexRgba { .. } => (1, [1.0; 4]),
         ColorSource::PerVertexScalar { .. } => (2, [1.0; 4]),
-        ColorSource::Texture2D { .. } => (0, [1.0; 4]),
+        ColorSource::Texture2D { .. } => (3, [1.0; 4]),
     }
 }
 
@@ -2446,13 +2444,21 @@ fn is_flat(primitive: &PrimitiveKind) -> bool {
     matches!(primitive, PrimitiveKind::Scatter(_) | PrimitiveKind::Text(_) | PrimitiveKind::Lines(_))
 }
 
+/// What a pipeline does with the depth of the picture.
+enum Depth {
+    /// Hide what is drawn later behind a mark.
+    Write,
+    /// Only leave out what lies behind other marks.
+    Test,
+    Ignore,
+}
+
 #[derive(Clone, Copy)]
 enum RenderMode {
-    Opaque,
-    /// The pieces of opaque plots that `cull.rs` finds missing in the picture.
-    MissingPieces,
-    /// Plots with layers and with soft edges or half-transparent colours, as `layers.rs` describes.
-    Soft,
+    /// The depth of opaque plots, for the test of `cull.rs`.
+    Depth,
+    /// All plots but the transparent ones.
+    Color,
     /// Transparent markers, lines and text, and then other transparent plots, as `oit.rs` describes.
     OitFlat,
     OitMeshes,
@@ -2460,11 +2466,6 @@ enum RenderMode {
 }
 
 impl RenderMode {
-    /// Whether to draw the pieces that `cull.rs` finds missing, and not those of the last frame.
-    fn draws_missing(self) -> bool {
-        matches!(self, RenderMode::MissingPieces | RenderMode::OitFlat | RenderMode::OitMeshes)
-    }
-
     fn draws_transparent(self, entry: &PlotEntry) -> bool {
         entry.payload.transparency && is_flat(&entry.payload.primitive) == matches!(self, RenderMode::OitFlat)
     }
@@ -2586,38 +2587,38 @@ const MESHSCATTER_VERTICES: &[Option<wgpu::VertexBufferLayout<'static>>] = &[Som
 
 impl MarkPipelines {
     /// The pipeline that draws the marks in `mode`. `opaque`: whether they hide what is behind them everywhere.
-    /// Then nothing is blended, so the graphics card can skip the layers that others hide.
-    fn get(&self, mode: RenderMode, opaque: bool) -> &wgpu::RenderPipeline {
+    /// Then nothing is blended, so the graphics card can skip the layers that others hide. `overdraw`: whether they
+    /// are drawn over everything before them, whatever its depth, and leave no depth themselves.
+    fn get(&self, mode: RenderMode, opaque: bool, overdraw: bool) -> &wgpu::RenderPipeline {
+        let blended = wgpu::ColorTargetState {
+            format: self.color_format,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        };
+        let object = wgpu::ColorTargetState { format: wgpu::TextureFormat::Rg32Uint, blend: None, write_mask: wgpu::ColorWrites::ALL };
+        let oit_samples = if self.is_flat { 1 } else { MSAA_SAMPLES };
         match mode {
-            RenderMode::Opaque | RenderMode::MissingPieces | RenderMode::Soft if opaque => self.opaque.get_or_init(|| {
-                self.create("fs_opaque", true, MSAA_SAMPLES, &[Some(self.color_format.into())])
+            RenderMode::Color if overdraw => self.overdraw[0].get_or_init(|| self.create("fs_main", Depth::Ignore, MSAA_SAMPLES, &[Some(blended)])),
+            RenderMode::OitFlat | RenderMode::OitMeshes if overdraw => self.overdraw[1].get_or_init(|| self.create("fs_oit", Depth::Ignore, oit_samples, &oit::targets())),
+            RenderMode::Pick if overdraw => self.overdraw[2].get_or_init(|| self.create("fs_pick", Depth::Ignore, 1, &[Some(object)])),
+            RenderMode::Depth if opaque => self.depth.get_or_init(|| self.create("fs_opaque", Depth::Write, MSAA_SAMPLES, &[])),
+            // A mesh that clip planes cut.
+            RenderMode::Depth => self.cut_depth.get_or_init(|| self.create("fs_main", Depth::Write, MSAA_SAMPLES, &[])),
+            RenderMode::Color if opaque => self.opaque.get_or_init(|| {
+                self.create("fs_opaque", Depth::Write, MSAA_SAMPLES, &[Some(self.color_format.into())])
             }),
-            RenderMode::Opaque | RenderMode::MissingPieces | RenderMode::Soft => self.color.get_or_init(|| {
-                self.create("fs_main", true, MSAA_SAMPLES, &[Some(wgpu::ColorTargetState {
-                    format: self.color_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })])
-            }),
-            RenderMode::OitFlat | RenderMode::OitMeshes => self.oit.get_or_init(|| {
-                self.create("fs_oit", false, if self.is_flat { 1 } else { MSAA_SAMPLES }, &oit::targets())
-            }),
-            RenderMode::Pick => self.pick.get_or_init(|| {
-                self.create("fs_pick", true, 1, &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rg32Uint,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })])
-            }),
+            RenderMode::Color => self.color.get_or_init(|| self.create("fs_main", Depth::Write, MSAA_SAMPLES, &[Some(blended)])),
+            RenderMode::OitFlat | RenderMode::OitMeshes => self.oit.get_or_init(|| self.create("fs_oit", Depth::Test, oit_samples, &oit::targets())),
+            RenderMode::Pick => self.pick.get_or_init(|| self.create("fs_pick", Depth::Write, 1, &[Some(object)])),
         }
     }
 
-    // A pipeline that colors its pixels with the function `fragment` of the shader. `hides`: whether
-    // a mark hides what is drawn later behind it.
+    // A pipeline that colors its pixels with the function `fragment` of the shader. `depth`: what
+    // it does with the depth of the picture.
     fn create(
         &self,
         fragment: &str,
-        hides: bool,
+        depth: Depth,
         samples: u32,
         targets: &[Option<wgpu::ColorTargetState>],
     ) -> wgpu::RenderPipeline {
@@ -2635,6 +2636,7 @@ impl MarkPipelines {
             bind_group_layouts: if fragment == "fs_oit" && self.is_flat { &with_depth } else { &with_depth[..1] },
             immediate_size: 0,
         });
+        let in_shader = matches!(depth, Depth::Ignore) && fragment == "fs_oit" && self.is_flat;
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(&format!("{} {fragment}", self.label)),
             layout: Some(&layout),
@@ -2648,7 +2650,7 @@ impl MarkPipelines {
                 module: shader,
                 entry_point: Some(fragment),
                 targets,
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions { constants: if in_shader { &[("overdraw", 1.0)] } else { &[] }, ..Default::default() },
             }),
             primitive: wgpu::PrimitiveState {
                 topology: if self.is_flat { wgpu::PrimitiveTopology::TriangleStrip } else { wgpu::PrimitiveTopology::TriangleList },
@@ -2658,8 +2660,8 @@ impl MarkPipelines {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(hides),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_write_enabled: Some(matches!(depth, Depth::Write)),
+                depth_compare: Some(if matches!(depth, Depth::Ignore) { wgpu::CompareFunction::Always } else { wgpu::CompareFunction::LessEqual }),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),

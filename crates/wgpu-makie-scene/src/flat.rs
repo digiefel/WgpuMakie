@@ -87,7 +87,9 @@ pub fn depth_of(plane: Plane, payload: &PlotPayload, scene: &SceneState) -> Opti
         PrimitiveKind::Lines(_) => (z + payload.depth_shift) * 0.5 + 0.5,
         _ => z * 0.5 + 0.5 + payload.depth_shift,
     };
-    (0.0..=1.0).contains(&depth).then_some(depth)
+    // As `depth.wgsl` does at the edge of what the camera shows.
+    let shown = depth.clamp(0.0, 1.0);
+    ((depth - shown).abs() <= 1e-6).then_some(shown)
 }
 
 /// `matrix`, if the z and w that it gives don't depend on x and y, and w stays 1.

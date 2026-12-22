@@ -44,7 +44,8 @@ struct Uniforms {
 @group(0) @binding(9) var<storage, read> lengths: array<f32>;
 
 struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    // `cull.rs` draws the depth first and then the colour, so both have to give a point the same depth.
+    @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) quad_sdf: vec2<f32>,
     @location(1) halfwidth: f32,
     @location(2) seg_len: f32,
@@ -214,8 +215,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @location(0) piece: u32) -> VsOut {
 
     let pos_px = mix(s0.xy, s1.xy, qx) + dir * ((qx * 2.0 - 1.0) * ext) + norm * (qy * ext);
     out.pos_px = pos_px;
-    let z_ndc_gl = mix(s0.z, s1.z, qx) + u.depth_shift;
-    let z_wgpu = select(z_ndc_gl * 0.5 + 0.5, layer_depth(u.first_layer + piece), u.first_layer != NO_LAYER);
+    let z_wgpu = select(picture_depth(mix(s0.z, s1.z, qx), 1.0, 0.5 * u.depth_shift), layer_depth(u.first_layer + piece), u.first_layer != NO_LAYER);
     let ndc_xy = (pos_px / (u.px_per_unit * u.resolution)) * 2.0 - 1.0;
 
     out.clip_pos = vec4<f32>(ndc_xy, z_wgpu, 1.0);
@@ -402,6 +402,8 @@ fn fs_main(in: VsOut) -> CoveredOut {
 
 // The depth of the opaque plots, in the four samples of each pixel.
 @group(1) @binding(0) var opaque_depth: texture_depth_multisampled_2d;
+// Whether the plot is drawn over the plots before it, whatever their depth.
+override overdraw: bool = false;
 
 @fragment
 fn fs_oit(in: VsOut) -> OitOut {
@@ -423,7 +425,7 @@ fn fs_oit(in: VsOut) -> OitOut {
     let opaque_z = vec4<f32>(textureLoad(opaque_depth, at, 0), textureLoad(opaque_depth, at, 1), textureLoad(opaque_depth, at, 2), textureLoad(opaque_depth, at, 3));
     return OitOut(
         vec4<f32>(col.rgb * col.a * w, col.a * w),
-        select(vec4<f32>(0.0), vec4<f32>(col.a), vec4<f32>(in.clip_pos.z) <= opaque_z),
+        select(vec4<f32>(0.0), vec4<f32>(col.a), vec4<bool>(overdraw) | (vec4<f32>(in.clip_pos.z) <= opaque_z)),
     );
 }
 

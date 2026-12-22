@@ -14,15 +14,9 @@
 //! farthest ─────────────────────────────────────────────────▶ nearest
 //! ```
 //!
-//! With these depths, opaque plots can be drawn in any order. Plots with soft edges or half-transparent colours,
-//! such as text, mix with what is behind them, so they are drawn after all opaque plots, from the back to
-//! the front.
-//!
-//! The triangles of one polygon share a layer. If a polygon that `cull.rs` cuts into pieces overlaps itself, and only
-//! part of it was visible in the last frame, the wrong part can be on top for one frame.
-//!
 //! This is done only for an axis with a plot of enough pieces for `cull.rs`, and only if all of its plots are
-//! flat. A mesh scatter plot in a 2D axis is not, because its meshes have a height.
+//! flat. A mesh scatter plot in a 2D axis is not, because its meshes have a height. Such an axis still looks right,
+//! but fewer pieces are left out.
 
 use crate::cull::pieces_of;
 use crate::gpu_resources::CachedPlotGpu;
@@ -101,10 +95,5 @@ impl WgpuRenderer {
             queue.write_buffer(buffer, first as u64, &layers.first.to_le_bytes());
             queue.write_buffer(buffer, depth as u64, &layers.depth.to_le_bytes());
         }
-    }
-
-    /// Whether a plot has layers and mixes with what is behind it.
-    pub(crate) fn is_soft_layer(&self, pid: u64, entry: &PlotEntry) -> bool {
-        !entry.payload.transparency && !entry.is_opaque() && self.layers.contains_key(&pid)
     }
 }
