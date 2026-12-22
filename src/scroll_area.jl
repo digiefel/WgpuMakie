@@ -260,22 +260,20 @@ function start!(area, ::Resting, points, now)
     area.motion = Coasting(true)
     return true
 end
-start!(area, ::Spring, points, now) = ignore!(area, points != 0, now) || grab!(area, now)
+function start!(area, ::Spring, points, now)
+    ## Fingers that touch the touchpad take the contents from the spring. The movement of macOS doesn't.
+    system = area.system_coasts && points != 0 && now - area.at < LIFT_TIME
+    return !system && grab!(area, now)
+end
 
-# The fingers move. Returns whether the contents follow.
+# The fingers move. Returns whether the contents follow. macOS goes on sending movement after the
+# contents have reached their end, so contents that the spring caught wait until the fingers touch the
+# touchpad again.
 meet!(area, motion, now) = grab!(area, now)
 meet!(area, ::Following, now) = true
 meet!(area, motion::Coasting, now) = motion.system || grab!(area, now)
-meet!(area, ::Spring, now) = (ignore!(area, true, now); false)
-meet!(area, motion::Resting, now) = !ignore!(area, motion.caught, now) && grab!(area, now)
-
-# macOS goes on sending movement after the contents have reached their end. Returns whether this scroll is
-# such a rest, which comes right after the one before.
-function ignore!(area, possible, now)
-    ignored = possible && area.system_coasts && now - area.at < LIFT_TIME
-    ignored && (area.at = now)
-    return ignored
-end
+meet!(area, ::Spring, now) = false
+meet!(area, motion::Resting, now) = !motion.caught && grab!(area, now)
 
 # The contents follow the fingers from where they are.
 function grab!(area, now)
@@ -358,7 +356,7 @@ function advance!(area, motion::Coasting, now)
 end
 function advance!(area, motion::Spring, now)
     ## The spring brings the contents back without swinging over the end. `area.at` stays the time of the
-    ## last scroll, which `ignore!` needs.
+    ## last scroll, which `start!` needs.
     time = now - motion.since
     past = (motion.past + (motion.speed + SPRING_STIFFNESS * motion.past) * time) * exp(-SPRING_STIFFNESS * time)
     rests = time > 0.1 && abs(past) < 0.5

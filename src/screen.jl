@@ -115,6 +115,10 @@ mutable struct Screen <: Makie.MakieScreen
     dirty_scenes::Set{Scene}
     dirty_axes::Set{Makie.Axis}
     dirty_plots::Set{Tuple{Scene, AbstractPlot}}
+    # The attributes of each plot that Makie changed since the last update.
+    changed_plots::Dict{Tuple{Scene, AbstractPlot}, Set{Symbol}}
+    # The values from which the last message about each plot was made, by the name of the attribute.
+    sent_values::Dict{UInt64, Dict{Symbol, Any}}
     defer_flush::Ref{Bool}
     tree_dirty::Ref{Bool}
     flush_scheduled::Threads.Atomic{Bool}
@@ -173,6 +177,8 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Set{Scene}(),
         Set{Makie.Axis}(),
         Set{Tuple{Scene, AbstractPlot}}(),
+        Dict{Tuple{Scene, AbstractPlot}, Set{Symbol}}(),
+        Dict{UInt64, Dict{Symbol, Any}}(),
         Ref(false),
         Ref(false),
         Threads.Atomic{Bool}(false),
@@ -334,6 +340,7 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         end
         # A new viewer has no glyphs yet.
         (isnothing(screen.viewer) || !screen.viewer.open[]) && empty!(screen.atlas_tracker)
+        empty!(screen.sent_values)
         init_msgs = Dict{String, Any}[]
         screen.defer_flush[] = true
         try
@@ -477,6 +484,7 @@ function _clear_observers!(screen::Screen)
     empty!(screen.dirty_scenes)
     empty!(screen.dirty_axes)
     empty!(screen.dirty_plots)
+    empty!(screen.changed_plots)
     screen.tree_dirty[] = false
     @lock screen.event_lock begin
         screen.pending_resize[] = nothing

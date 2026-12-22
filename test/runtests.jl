@@ -414,6 +414,40 @@ end
         @test red_rows() == 50
     end
 
+    @testset "A new size sends only the plots that it changes" begin
+        fig = Figure(size = (600, 400))
+        _, lines_plot = lines(fig[1, 1], 1:100, rand(100))
+        hist_plot = hist!(Axis(fig[1, 2]), randn(1000); bins = 50)
+        pixels = rand(Float32, 100, 100)
+        _, image_plot = image(fig[2, 1:2], pixels)
+        screen = WgpuMakie.Screen(; visible = false)
+        display(screen, fig)
+        ## The ids of the plots in the next update.
+        function sent_plots()
+            msgs = WgpuMakie._collect_flush_msgs!(screen)
+            return Set(msg["plot"]["id"] for msg in msgs if msg["op"] == "upsert_plot")
+        end
+        id(plot) = UInt64(objectid(plot))
+        bars = only(plot for plot in values(screen.id_to_plot) if plot isa Makie.Mesh && Makie.parent_scene(plot) === content(fig[1, 2]).scene)
+        data_plots = id.([lines_plot, image_plot, bars])
+        sent_plots()
+        screen.defer_flush[] = true
+        Makie.events(fig).window_area[] = Rect2i(0, 0, 700, 450)
+        sent = sent_plots()
+        @test !isempty(sent) && isdisjoint(sent, data_plots)
+        ## So do new limits.
+        limits!(content(fig[2, 1:2]), 10, 60, 10, 60)
+        @test isdisjoint(sent_plots(), data_plots)
+        ## A change of the data is sent, also when the array stays the same object.
+        pixels[1:50, :] .= 0
+        image_plot[1] = pixels
+        lines_plot.color = :red
+        hist_plot.bins = 20
+        @test issubset(data_plots, sent_plots())
+        screen.defer_flush[] = false
+        close(screen)
+    end
+
     @testset "Two fingers scroll an area, with inertia and elastic ends" begin
         ## A window of 300 points on contents of 1300, moved at given times, in seconds.
         function moved_area(system_coasts)
@@ -458,7 +492,8 @@ end
         places = Float64[]
         for i in 1:80
             WgpuMakie.advance!(area, 0.2 + 0.01i)
-            fingers!(area, :moved, -1.0, 0.2 + 0.01i)
+            ## A busy computer gets some of it late.
+            isodd(i ÷ 10) && fingers!(area, :moved, -1.0, 0.2 + 0.01i)
             push!(places, area.scrolled)
         end
         @test maximum(places) > 1010 && last(places) == 1000

@@ -745,6 +745,29 @@ impl ViewerApp {
     }
 }
 
+// When a window has a new size, macOS shows its last frame until the next one is ready. By default it
+// stretches that frame to the new size, so everything in it would move up and down during a resize.
+// Instead, the frame stays at the top left:
+//
+//     last frame    default            here
+//     ┌──────┐      ┌─────────┐        ┌──────┬──┐
+//     │ text │      │         │        │ text │  │
+//     └──────┘      │  text   │        ├──────┘  │
+//                   └─────────┘        └─────────┘
+#[cfg(target_os = "macos")]
+fn hang_from_top_left(surface: &wgpu::Surface<'static>) {
+    use objc2_quartz_core::{kCAGravityBottomLeft, kCAGravityTopLeft};
+    // SAFETY: `as_hal` gives nothing unless Metal draws the surface, and the two names are constants.
+    unsafe {
+        if let Some(surface) = surface.as_hal::<wgpu::hal::api::Metal>() {
+            let layer = surface.render_layer().lock();
+            // Core Animation calls the edge with the larger y the top. The view of winit counts y down.
+            let flipped = layer.contentsAreFlipped();
+            layer.setContentsGravity(if flipped { kCAGravityBottomLeft } else { kCAGravityTopLeft });
+        }
+    }
+}
+
 // Make the window of a figure, hidden until its first scene, and what its drawing thread draws it
 // with. Returns the window, the state of egui that stays with it on the event loop, and the
 // adapter of the GPU.
@@ -766,6 +789,8 @@ fn open_window(
         .instance
         .create_surface(window.clone())
         .expect("create surface");
+    #[cfg(target_os = "macos")]
+    hang_from_top_left(&surface);
     // The adapter of the shared device may not reach this window, on a computer with two GPUs.
     if !shared.adapter.is_surface_supported(&surface) {
         panic!("the GPU device of WgpuMakie cannot draw into this window");

@@ -360,15 +360,41 @@ function _ensure_clip_planes!(attr, clip_sym = nothing)
     end
 end
 
+# The attributes of a plot, which keep the value of each one that a message reads. `payload_changed` uses
+# these values to leave out the message when they are still the same.
+struct ReadAttributes
+    graph::Makie.ComputePipeline.ComputeGraph
+    values::Dict{Symbol, Any}
+end
+ReadAttributes(graph) = ReadAttributes(graph, Dict{Symbol, Any}())
+Base.haskey(attr::ReadAttributes, name::Symbol) = haskey(attr.graph, name)
+function Base.getindex(attr::ReadAttributes, name::Symbol)
+    computed = attr.graph[name]
+    attr.values[name] = computed[]
+    return computed
+end
+
+# Whether the viewer needs a new message about `plot`, after Makie changed the attributes `names`. A new
+# size of the window or new limits of an axis change the camera of every plot, but the viewer gets the
+# camera with the scene. So a plot in the units of its data, such as an image, stays as it is.
+function payload_changed(screen, plot, names)
+    values = get(screen.sent_values, UInt64(objectid(plot)), nothing)
+    isnothing(values) && return true
+    return any(name -> haskey(values, name) && !same_value(values[name], plot.attributes[name][]), names)
+end
+
+# An array can be the same object as before and still have other contents, so only plain values count.
+same_value(old, new) = isbits(old) && old === new
+
 const POINTS_ID = Threads.Atomic{UInt64}(0)
 
 # The points of a line or scatter plot, with an id that changes whenever they do. The viewer keeps
 # the points that it has when a message gives their id without them, so points whose id is
 # `sent_id` are left out.
-function _pack_points(attr, sent_id::UInt64)
+function _pack_points(attr::ReadAttributes, sent_id::UInt64)
     if !haskey(attr, :wgpu_points_id)
         # Makie runs this only when the points change.
-        Makie.ComputePipeline.register_computation!(attr, [:positions_transformed_f32c], [:wgpu_points_id]) do _, _, _
+        Makie.ComputePipeline.register_computation!(attr.graph, [:positions_transformed_f32c], [:wgpu_points_id]) do _, _, _
             return (Threads.atomic_add!(POINTS_ID, UInt64(1)) + UInt64(1),)
         end
     end
@@ -384,14 +410,15 @@ end
 # With `sent_points`, the id of the points that the viewer has for `plot`, the message leaves out
 # those points. Only an update of a plot that the viewer already shows can use it.
 function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plot_id::UInt64, scene_id::UInt64, z_order::Int32; inspectable_override::Union{Nothing, Bool} = nothing, sent_points::UInt64 = UInt64(0))
-    attr = plot.attributes
+    graph = plot.attributes
+    attr = ReadAttributes(graph)
     extra_msgs = Dict{String, Any}[]
 
     if plot isa Union{Lines, LineSegments}
-        haskey(attr, :uniform_pattern) || Makie.add_computation!(attr, :uniform_pattern, :uniform_pattern_length)
-        _ensure_clip_planes!(attr, :clip)
+        haskey(attr, :uniform_pattern) || Makie.add_computation!(graph, :uniform_pattern, :uniform_pattern_length)
+        _ensure_clip_planes!(graph, :clip)
         if plot isa Lines && !haskey(attr, :gl_miter_limit)
-            Makie.add_computation!(attr, :gl_miter_limit)
+            Makie.add_computation!(graph, :gl_miter_limit)
         end
         points = _pack_points(attr, sent_points)
         scolor = attr[:scaled_color][]
@@ -424,15 +451,15 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         markersym = :marker
         if attr[:marker][] isa Makie.FastPixel
             if !haskey(attr, :fast_pixel_marker)
-                map!(attr, :marker, :fast_pixel_marker) do _
+                map!(graph, :marker, :fast_pixel_marker) do _
                     return Rect
                 end
             end
             markersym = :fast_pixel_marker
         end
-        haskey(attr, :sdf_marker_shape) || Makie.all_marker_computations!(attr, markersym)
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        _ensure_clip_planes!(attr)
+        haskey(attr, :sdf_marker_shape) || Makie.all_marker_computations!(graph, markersym)
+        haskey(attr, :f32c_scale) || Makie.add_computation!(graph, scene, Val(:meshscatter_f32c_scale))
+        _ensure_clip_planes!(graph)
 
         shape = UInt32(attr[:sdf_marker_shape][])
         if shape == 3
@@ -469,8 +496,8 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = Float32[1, 0, 0, 0, 1, 0, 0, 0, 1]
     elseif plot isa Makie.Text
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        _ensure_clip_planes!(attr)
+        haskey(attr, :f32c_scale) || Makie.add_computation!(graph, scene, Val(:meshscatter_f32c_scale))
+        _ensure_clip_planes!(graph)
 
         glyphs = attr[:glyphindices][]
         fonts = attr[:font_per_char][]
@@ -520,10 +547,10 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         end
         nm = Float32[1, 0, 0, 0, 1, 0, 0, 0, 1]
     elseif plot isa Makie.Surface
-        haskey(attr, :positions_transformed_f32c) || Makie.add_computation!(attr, Val(:surface_as_mesh))
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
-        haskey(attr, :pattern_uv_transform) || Makie.add_computation!(attr, scene, Val(:pattern_uv_transform))
-        _ensure_clip_planes!(attr)
+        haskey(attr, :positions_transformed_f32c) || Makie.add_computation!(graph, Val(:surface_as_mesh))
+        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(graph)
+        haskey(attr, :pattern_uv_transform) || Makie.add_computation!(graph, scene, Val(:pattern_uv_transform))
+        _ensure_clip_planes!(graph)
 
         positions = attr[:positions_transformed_f32c][]
         faces = attr[:faces][]
@@ -558,9 +585,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
     elseif plot isa Union{Heatmap, Image}
-        _ensure_clip_planes!(attr)
-        haskey(attr, :model_f32c) || Makie.register_model_f32c!(attr)
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
+        _ensure_clip_planes!(graph)
+        haskey(attr, :model_f32c) || Makie.register_model_f32c!(graph)
+        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(graph)
         interp = haskey(attr, :interpolate) ? Bool(attr[:interpolate][]) : false
         scolor = attr[:scaled_color][]
 
@@ -627,8 +654,8 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
     elseif plot isa Makie.Mesh
-        _ensure_clip_planes!(attr)
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
+        _ensure_clip_planes!(graph)
+        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(graph)
         uvt = haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I)
         positions = attr[:positions_transformed_f32c][]
         faces = attr[:faces][]
@@ -654,9 +681,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
     elseif plot isa MeshScatter
-        _ensure_clip_planes!(attr)
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
+        _ensure_clip_planes!(graph)
+        haskey(attr, :f32c_scale) || Makie.add_computation!(graph, scene, Val(:meshscatter_f32c_scale))
+        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(graph)
 
         mpos = attr[:vertex_position][]
         mfaces = attr[:faces][]
@@ -686,7 +713,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(attr[:world_normalmatrix][])
     elseif plot isa Makie.Volume
-        _ensure_clip_planes!(attr)
+        _ensure_clip_planes!(graph)
         xs = attr[:x][]
         ys = attr[:y][]
         zs = attr[:z][]
@@ -730,7 +757,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         )
         nm = pack_mat3(Makie.Mat3f(Makie.I))
     elseif plot isa Makie.Voxels
-        _ensure_clip_planes!(attr)
+        _ensure_clip_planes!(graph)
         xs = attr[:x][]
         ys = attr[:y][]
         zs = attr[:z][]
@@ -798,6 +825,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         "primitive" => prim,
         "inspector" => _extract_inspector_meta(plot),
     )
+    ## The inspector and the points read these from the plot itself.
+    foreach(name -> haskey(attr, name) && attr[name], (:label, :inspector_label, :inspectable, :positions_transformed_f32c))
+    screen.sent_values[plot_id] = attr.values
     msg = Dict{String, Any}("op" => "upsert_plot", "plot" => payload)
     return msg, extra_msgs
 end
