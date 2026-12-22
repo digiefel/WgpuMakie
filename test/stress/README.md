@@ -1,6 +1,6 @@
 # Stress plots
 
-These 44 plots try to break the renderer. Each one looks like a plot from a laboratory or a company,
+These 45 plots try to break the renderer. Each one looks like a plot from a laboratory or a company,
 but it has more data, harder numbers or faster changes than most. The tests of the package don't run them.
 
 - `plots.jl` holds the plots. For each one, it says what the plot shows and what it attacks.

@@ -667,6 +667,24 @@ stress!("zoom_inset";
     end,
     change! = (h, s) -> limits!(h.inset, s.limits...))
 
+stress!("panned_sheet";
+    looks = "A map of 60,000 trees on a sheet larger than the window, which the user moves.",
+    attacks = "Skipping hidden markers in a scene that lies partly outside the window.",
+    judges = (:fresh, :split), steps = 3,
+    state = function (k, m)
+        r, n = rng(15), many(60_000, m)
+        corner = (Vec2f(0), Vec2f(-300, -250), Vec2f(-700, -20), Vec2f(250, 180))[k+1]
+        return (; points = [Point2f(1200rand(r), 900rand(r)) for _ in 1:n], colors = random_colors(r, n), area = Makie.Rect2i(corner, Vec2f(1200, 900)))
+    end,
+    draw = function (s; split = false)
+        fig = Figure(size = (600, 450))
+        area = Observable(s.area)
+        sheet = Scene(fig.scene; viewport = area, camera = campixel!, clear = true, backgroundcolor = :beige)
+        scatter_parts!(sheet, s.points; split, color = s.colors, markersize = 24)
+        return (; fig, area)
+    end,
+    change! = (h, s) -> h.area[] = s.area)
+
 # The share of the pixels of `img` for which `test(red, green, blue)` holds.
 share(test, img) = count(c -> test(Float32(c.r), Float32(c.g), Float32(c.b)), img) / length(img)
 
