@@ -6,8 +6,8 @@
 # The recordings in figs/*.bin hold the messages that Julia sent to a viewer of this version. If you change the
 # version, record them again.
 set -e
-version=v0.2.1
-sha256=c9e387acf4596d90df859dbbc06c670cec380db4597cbaacbdbb228e61e915a2
+version=v0.3.1
+sha256=b571c68bb87bfd976cdd733e97019bf177b149e25cd996f10e4f39110c8aafdf
 
 cd "$(dirname "$0")"
 work=$(mktemp -d)

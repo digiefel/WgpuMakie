@@ -1,10 +1,10 @@
 // Draws a figure with WgpuMakie's web viewer, in a page without Julia. Julia recorded the messages that
-// draw the figure (see figure-scripts/), and the page takes the part of Julia from there: it changes the
+// draw the figure (see record.jl), and the page takes the part of Julia from there: it changes the
 // recorded scenes and plots, and sends them to the viewer again.
 //
-//     Julia, once:     figure ── messages ──▶ figs/planets.bin
-//     in the page:     figs/planets.bin ──▶ viewer ──▶ canvas
-//                      a star is chosen ──▶ changed plots ──▶ viewer
+//     Julia, once:     figure ── messages ──▶ figs/attractor.bin
+//     in the page:     figs/attractor.bin ──▶ viewer ──▶ canvas
+//                      a slider moves ──▶ changed plots ──▶ viewer
 import init, { WebViewer } from './viewer/wgpu_makie_web.js'
 
 // The files are compressed with gzip, so that every server sends them small.
@@ -37,6 +37,8 @@ export async function openFigure(canvas, url) {
       if (m.op === 'upsert_plot') plots.set(m.plot.id.toString(16), m.plot)
     }
   }
+  // Compile the programs of the graphics card that the plots need. In Safari, a frame that needs one of them would stop the page.
+  for (let compiled; (compiled = drawing.compile()); ) await compiled
   let bar = 0,
     width = 1,
     height = 1

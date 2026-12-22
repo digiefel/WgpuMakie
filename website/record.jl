@@ -27,7 +27,7 @@ plots = (
 screen = WgpuMakie.offline_screen(figure; size = SIZE)
 recording = IOBuffer()
 WgpuMakie.write_frame(recording, WgpuMakie.hello_message(screen))
-WgpuMakie.write_frame(recording, Dict{String,Any}("op" => "batch", "messages" => WgpuMakie.drawn_messages(screen)))
+WgpuMakie.write_frame(recording, WgpuMakie.drawn_messages(screen))
 open(pipeline(`gzip -9 -n`; stdout = joinpath(figs, "attractor.bin")), "w") do gzip
     write(gzip, take!(recording))
 end
