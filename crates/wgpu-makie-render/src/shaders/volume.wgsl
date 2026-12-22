@@ -89,7 +89,7 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     let local_p = mix(u.bounds_min, u.bounds_max, unit);
     let world_p = u.model * vec4<f32>(local_p, 1.0);
     var clip = u.proj_view * world_p;
-    clip.z = clip.z * 0.5 + clip.w * 0.5 + clip.w * u.depth_shift;
+    clip.z = picture_depth(clip.z, clip.w, u.depth_shift);
     out.clip_pos = clip;
     out.local_pos = local_p;
     return out;

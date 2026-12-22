@@ -54,6 +54,21 @@ function type_code(user, field, text)
 end
 field(blocks) = only(b for b in blocks if b isa Makie.Textbox)
 
+# `lines(ys)` takes its only column as y, so the panel shows the column as y and offers to add x.
+@testset "The panel adds x to a mapping of one column" begin
+    user = PanelUser(Grafico.figure(@plot data((; a = 1:5, b = 5:-1:1)) * mapping(:b) * visual(Lines)))
+    source = Grafico.graphic(user.figure)
+    @test any(b -> b isa Makie.Label && b.text[] == "y", controls(user))
+    new = first(row for row in rows(user) if row.line isa WgpuMakie.EditorPanel.NewMapping)
+    click(user, only(b for b in new.blocks if b isa Plate && b.label[] == "+"))
+    new_state(user)
+    @test occursin("x = :a", repr(source[]))
+    axis = only(b for b in user.figure.content if b isa Makie.Axis)
+    line = only(p for p in Makie.collect_atomic_plots(axis.scene) if p isa Lines)
+    @test line[1][] == Point2f.(1:5, 5:-1:1)
+    close(user.panel.screen)
+end
+
 @testset "The panel edits the layers of a Grafico plot and shows its changes" begin
     table = [(x = Float64(i), y = Float64(i)^2) for i in 1:5]
     user = PanelUser(Grafico.figure(@plot data(table) * mapping(:x, :y) begin
