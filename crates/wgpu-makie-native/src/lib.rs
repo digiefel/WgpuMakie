@@ -806,19 +806,6 @@ fn hang_from_top_left(surface: &wgpu::Surface<'static>) {
     }
 }
 
-// Remove the events with which winit asks `pump_app_events` to return. It can't return while the user
-// drags the edge of a window, and winit adds one each time that macOS looks for events: 200,000 in a
-// drag of 5 s. The longer this queue, the later macOS gives the next movement of the mouse. After
-// the drag, the next one that winit adds makes `pump_app_events` return.
-#[cfg(target_os = "macos")]
-fn discard_stop_events() {
-    use objc2_app_kit::{NSApplication, NSEventMask};
-    if let Some(main_thread) = objc2::MainThreadMarker::new() {
-        let app = NSApplication::sharedApplication(main_thread);
-        app.discardEventsMatchingMask_beforeEvent(NSEventMask::ApplicationDefined, None);
-    }
-}
-
 // Let macOS show the next frame of `surface` together with the changes that the main thread makes to the
 // window, or as soon as the frame is ready.
 #[cfg(target_os = "macos")]
@@ -1808,10 +1795,6 @@ impl ApplicationHandler<HubEvent> for Hub {
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
         self.handled += 1;
-        #[cfg(target_os = "macos")]
-        if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
-            discard_stop_events();
-        }
         let Some(shown) = self.windows.get(&window_id).and_then(|id| self.shown.get_mut(id)) else {
             return;
         };
