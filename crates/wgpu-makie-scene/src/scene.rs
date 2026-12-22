@@ -1,6 +1,9 @@
 //! Retained scene graph, coordinate space transforms, and incremental updates.
 
-use crate::decimate::{LineLod, ScatterLod};
+use crate::flat::{depth_of, plane_of, Plane};
+use crate::opaque::is_opaque;
+use std::sync::OnceLock;
+use crate::decimate::LineLod;
 use glam::{Mat3, Mat4, Vec3};
 use std::collections::HashMap;
 use wgpu_makie_proto::{
@@ -27,8 +30,23 @@ pub struct SceneNode {
 pub struct PlotEntry {
     pub payload: PlotPayload,
     pub line_lod: Option<LineLod>,
-    pub scatter_lod: Option<ScatterLod>,
     pub revision: u64,
+    opaque: OnceLock<bool>,
+    plane: OnceLock<Option<Plane>>,
+}
+
+impl PlotEntry {
+    /// Whether each marker, line or mesh of the plot hides what is behind it.
+    pub fn is_opaque(&self) -> bool {
+        // A plot with `overdraw` leaves no depth, so it is drawn like one that hides nothing.
+        !self.payload.overdraw && *self.opaque.get_or_init(|| is_opaque(&self.payload.primitive))
+    }
+
+    /// The depth that all points of the plot have in the picture, if they have the same.
+    pub fn flat_depth(&self, scene: &SceneState) -> Option<f32> {
+        let plane = self.plane.get_or_init(|| plane_of(&self.payload.primitive));
+        depth_of((*plane)?, &self.payload, scene)
+    }
 }
 
 /// How far Makie must raise a scene to draw it over every block. The blocks arrange their own parts
@@ -188,22 +206,23 @@ impl SceneGraph {
                 let id = plot.id;
                 let rev = self.revision + 1;
                 self.revision = rev;
-                let (line_lod, scatter_lod) = self
+                let line_lod = self
                     .plots
                     .get_mut(&id)
                     .and_then(|old| take_points(&mut plot.primitive, old))
-                    .unwrap_or_else(|| build_lods(&plot.primitive));
-                let z_order = plot.z_order;
+                    .unwrap_or_else(|| build_line_lod(&plot.primitive));
+                let place = place_of(&plot);
                 let old = self.plots.insert(
                     id,
                     PlotEntry {
                         payload: plot,
                         line_lod,
-                        scatter_lod,
                         revision: rev,
+                        opaque: OnceLock::new(),
+                        plane: OnceLock::new(),
                     },
                 );
-                if old.is_none_or(|old| old.payload.z_order != z_order) {
+                if old.is_none_or(|old| place_of(&old.payload) != place) {
                     self.rebuild_plot_order();
                 }
             }
@@ -216,9 +235,9 @@ impl SceneGraph {
             } => {
                 if let Some(entry) = self.plots.get_mut(&id) {
                     if apply_buffer_patch(&mut entry.payload.primitive, &field, offset_elems, total_elems, data) {
-                        let (ll, sl) = build_lods(&entry.payload.primitive);
-                        entry.line_lod = ll;
-                        entry.scatter_lod = sl;
+                        entry.line_lod = build_line_lod(&entry.payload.primitive);
+                        entry.opaque = OnceLock::new();
+                        entry.plane = OnceLock::new();
                         self.revision += 1;
                         entry.revision = self.revision;
                     }
@@ -369,12 +388,19 @@ impl SceneGraph {
 
     fn rebuild_plot_order(&mut self) {
         let mut ids: Vec<u64> = self.plots.keys().copied().collect();
-        ids.sort_by_key(|id| {
-            let p = &self.plots[id].payload;
-            (p.z_order, *id)
+        ids.sort_by(|a, b| {
+            let [(height_a, order_a), (height_b, order_b)] = [a, b].map(|id| place_of(&self.plots[id].payload));
+            height_a.total_cmp(&height_b).then((order_a, a).cmp(&(order_b, b)))
         });
         self.plot_order = ids;
     }
+}
+
+/// What decides when a plot is drawn: first how high `translate!` lifted it, as in the other backends of Makie, and
+/// then its place among the plots of the figure. So a half-transparent plot shows one that lies below it,
+/// even if that one was added later.
+fn place_of(plot: &PlotPayload) -> (f32, i32) {
+    (plot.model[14], plot.z_order)
 }
 
 /// The part of two rectangles, each `[x, y, width, height]`, that both contain.
@@ -395,34 +421,20 @@ fn positions_mut(primitive: &mut PrimitiveKind) -> Option<&mut TypedBuffer> {
 
 /// When `new` gives the id of the points of `old` without the points, move them from `old` into
 /// `new`, and return the simplified versions made from them.
-fn take_points(new: &mut PrimitiveKind, old: &mut PlotEntry) -> Option<(Option<LineLod>, Option<ScatterLod>)> {
+fn take_points(new: &mut PrimitiveKind, old: &mut PlotEntry) -> Option<Option<LineLod>> {
     let new_points = positions_mut(new)?;
     let old_points = positions_mut(&mut old.payload.primitive)?;
     if new_points.id == 0 || new_points.id != old_points.id || !new_points.bytes.is_empty() {
         return None;
     }
     std::mem::swap(new_points, old_points);
-    Some((old.line_lod.take(), old.scatter_lod.take()))
+    Some(old.line_lod.take())
 }
 
-fn build_lods(primitive: &PrimitiveKind) -> (Option<LineLod>, Option<ScatterLod>) {
+fn build_line_lod(primitive: &PrimitiveKind) -> Option<LineLod> {
     match primitive {
-        PrimitiveKind::Lines(lines) if !lines.is_segments => {
-            if let Ok(pos) = lines.positions.as_f32() {
-                return (Some(LineLod::build(&pos)), None);
-            }
-            (None, None)
-        }
-        PrimitiveKind::Scatter(scatter) => {
-            if let Ok(pos) = scatter.positions.as_f32() {
-                let lod = ScatterLod::build(&pos);
-                if !lod.levels.is_empty() {
-                    return (None, Some(lod));
-                }
-            }
-            (None, None)
-        }
-        _ => (None, None),
+        PrimitiveKind::Lines(lines) if !lines.is_segments => lines.positions.as_f32().ok().map(|points| LineLod::build(&points)),
+        _ => None,
     }
 }
 
@@ -577,7 +589,7 @@ pub fn resolve_scene_lights(scene: &SceneState) -> ResolvedLights {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wgpu_makie_proto::{AxisScale, CameraState, GlyphMetric, LightState};
+    use wgpu_makie_proto::{CameraState, GlyphMetric, LightState};
 
     fn hello(title: &str) -> ServerMessage {
         ServerMessage::Hello {
@@ -643,33 +655,6 @@ mod tests {
                 dir_lights: vec![],
                 point_lights: vec![],
             },
-        }
-    }
-
-    fn dummy_axis(axis_id: u64, scene_id: u64, limits: [f64; 4]) -> AxisMeta {
-        AxisMeta {
-            axis_id,
-            data_scene_id: scene_id,
-            block_scene_id: scene_id,
-            limits,
-            reset_limits: [0.0, 0.0, 10.0, 10.0],
-            xscale: AxisScale::Linear,
-            yscale: AxisScale::Linear,
-            xreversed: false,
-            yreversed: false,
-            rescaling: Default::default(),
-            protrusions: [0.0; 4],
-            xaxis_top: false,
-            yaxis_right: false,
-            linked_x: vec![],
-            linked_y: vec![],
-            makie_tick_plot_ids: vec![],
-            custom_xticks: false,
-            custom_yticks: false,
-            xlabel: String::new(),
-            ylabel: String::new(),
-            title: String::new(),
-            decorations: Default::default(),
         }
     }
 

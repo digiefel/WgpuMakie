@@ -369,7 +369,8 @@ function Base.insert!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
             parent_id = isnothing(scene.parent) ? nothing : UInt64(objectid(scene.parent))
             _sync_subtree!(screen, scene, parent_id)
         else
-            z = Ref(Int32(length(screen.id_to_plot)))
+            ## The new plot is drawn after all others.
+            z = Ref(maximum(values(screen.plot_zorder); init = Int32(0)))
             msgs = Dict{String, Any}[]
             _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
             !isempty(msgs) && _send_batch!(screen, msgs)

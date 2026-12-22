@@ -22,6 +22,11 @@ struct Uniforms {
     pattern_len: f32,
     linecap: u32,
     has_pattern: u32,
+    // The layer of the first piece, or NO_LAYER, and then the depth that the plot has without layers.
+    first_layer: u32,
+    flat_depth: f32,
+    _pad0: u32,
+    _pad1: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -39,24 +44,23 @@ struct Uniforms {
 @group(0) @binding(9) var<storage, read> lengths: array<f32>;
 
 struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    // `cull.rs` may draw the depth first and then the colour, and both have to give a point the same depth.
+    @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) quad_sdf: vec2<f32>,
     @location(1) halfwidth: f32,
     @location(2) seg_len: f32,
     @location(3) color: vec4<f32>,
     @location(4) @interpolate(flat) instance_id: u32,
-    @location(5) clip_d0: vec4<f32>,
-    @location(6) clip_d1: vec4<f32>,
-    @location(7) @interpolate(flat) join_caps: vec2<f32>,
+    @location(5) @interpolate(flat) join_caps: vec2<f32>,
     // On the screen: the point before the segment and its first point, then its last point and the next one.
-    @location(8) @interpolate(flat) before_start: vec4<f32>,
-    @location(9) @interpolate(flat) end_after: vec4<f32>,
+    @location(6) @interpolate(flat) before_start: vec4<f32>,
+    @location(7) @interpolate(flat) end_after: vec4<f32>,
     // Whether to compare with the segment before and with the one after, and whether those two
     // join another segment at their far ends.
-    @location(10) @interpolate(flat) neighbors: vec4<f32>,
-    @location(11) pos_px: vec2<f32>,
+    @location(8) @interpolate(flat) neighbors: vec4<f32>,
+    @location(9) pos_px: vec2<f32>,
     // The distance along the line to the first point of the segment, in pixels.
-    @location(12) @interpolate(flat) start_length: f32,
+    @location(10) @interpolate(flat) start_length: f32,
 };
 
 fn is_valid_pt(p: vec3<f32>) -> bool {
@@ -101,10 +105,11 @@ fn to_clip(idx: u32) -> vec4<f32> {
     return u.proj_view * (u.model * vec4<f32>(positions[idx].xyz, 1.0));
 }
 
+// `piece` is the index of a segment.
 @vertex
-fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> VsOut {
+fn vs_main(@builtin(vertex_index) vid: u32, @location(0) piece: u32) -> VsOut {
     var out: VsOut;
-    let idx0 = select(iid, iid * 2u, u.is_segments != 0u);
+    let idx0 = select(piece, piece * 2u, u.is_segments != 0u);
     let idx1 = idx0 + 1u;
 
     let p0_raw = positions[idx0].xyz;
@@ -118,8 +123,6 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
         out.seg_len = 0.0;
         out.color = vec4<f32>(0.0);
         out.instance_id = 0u;
-        out.clip_d0 = vec4<f32>(1.0);
-        out.clip_d1 = vec4<f32>(1.0);
         out.join_caps = vec2<f32>(0.0);
         out.start_length = 0.0;
         return out;
@@ -136,24 +139,35 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     }
     out.join_caps = vec2<f32>(select(0.0, 1.0, has_prev), select(0.0, 1.0, has_next));
 
-    // Quad vertices: 6 vertices (2 triangles) per segment
-    // vid: 0:(0,-1), 1:(1,-1), 2:(1,1), 3:(0,-1), 4:(1,1), 5:(0,1)
-    var qx = 0.0;
-    var qy = 0.0;
-    switch vid {
-        case 0u: { qx = 0.0; qy = -1.0; }
-        case 1u: { qx = 1.0; qy = -1.0; }
-        case 2u: { qx = 1.0; qy =  1.0; }
-        case 3u: { qx = 0.0; qy = -1.0; }
-        case 4u: { qx = 1.0; qy =  1.0; }
-        default: { qx = 0.0; qy =  1.0; }
-    }
+    // The corners of a triangle strip: at the start of the segment and then at its end, on both sides.
+    var qx = f32(vid >> 1u);
+    let qy = f32(vid & 1u) * 2.0 - 1.0;
 
     let w0_world = u.model * vec4<f32>(p0_raw, 1.0);
     let w1_world = u.model * vec4<f32>(p1_raw, 1.0);
 
     var c0 = to_clip(idx0);
     var c1 = to_clip(idx1);
+
+    // Where clip planes cut the segment, the quad ends there.
+    var visible = vec2<f32>(0.0, 1.0);
+    for (var k = 0u; k < u.num_clip_planes; k++) {
+        let d0 = dot(w0_world.xyz, u.clip_planes[k].xyz) - u.clip_planes[k].w;
+        let d1 = dot(w1_world.xyz, u.clip_planes[k].xyz) - u.clip_planes[k].w;
+        if (d0 < 0.0 && d1 < 0.0) {
+            visible = vec2<f32>(1.0, 0.0);
+        } else if (d0 < 0.0) {
+            visible.x = max(visible.x, d0 / (d0 - d1));
+        } else if (d1 < 0.0) {
+            visible.y = min(visible.y, d0 / (d0 - d1));
+        }
+    }
+    if (visible.x >= visible.y) {
+        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return out;
+    }
+    let at_end = qx > 0.5;
+    qx = select(visible.x, visible.y, at_end);
 
     // Compare with the neighbors, unless a point is behind the camera or each point has its own width.
     let before = to_clip(select(idx0, idx0 - 1u, has_prev));
@@ -193,7 +207,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     // Colors and widths are those of all the points, of which only some are drawn.
     let point0 = orig_indices[idx0];
     let point1 = orig_indices[idx1];
-    let lw_raw = select(u.uniform_linewidth, select(linewidths[point0], linewidths[point1], qx > 0.5), u.has_vertex_width != 0u);
+    let lw_raw = select(u.uniform_linewidth, select(linewidths[point0], linewidths[point1], at_end), u.has_vertex_width != 0u);
     let lw_px = max(0.8, lw_raw * u.px_per_unit);
     let halfwidth = 0.5 * lw_px;
     let aa_pad = 1.0;
@@ -201,8 +215,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
 
     let pos_px = mix(s0.xy, s1.xy, qx) + dir * ((qx * 2.0 - 1.0) * ext) + norm * (qy * ext);
     out.pos_px = pos_px;
-    let z_ndc_gl = mix(s0.z, s1.z, qx) + u.depth_shift;
-    let z_wgpu = z_ndc_gl * 0.5 + 0.5;
+    let z_wgpu = select(picture_depth(mix(s0.z, s1.z, qx), 1.0, 0.5 * u.depth_shift), layer_depth(u.first_layer + piece), u.first_layer != NO_LAYER);
     let ndc_xy = (pos_px / (u.px_per_unit * u.resolution)) * 2.0 - 1.0;
 
     out.clip_pos = vec4<f32>(ndc_xy, z_wgpu, 1.0);
@@ -213,21 +226,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let col0 = fetch_color(point0);
     let col1 = fetch_color(point1);
     out.color = mix(col0, col1, qx);
-    out.instance_id = select(point0, point1, qx > 0.5);
-
-    let w_pos = mix(w0_world.xyz, w1_world.xyz, qx);
-    var cd0 = vec4<f32>(1.0);
-    var cd1 = vec4<f32>(1.0);
-    if (u.num_clip_planes > 0u) { cd0.x = dot(w_pos, u.clip_planes[0].xyz) - u.clip_planes[0].w; }
-    if (u.num_clip_planes > 1u) { cd0.y = dot(w_pos, u.clip_planes[1].xyz) - u.clip_planes[1].w; }
-    if (u.num_clip_planes > 2u) { cd0.z = dot(w_pos, u.clip_planes[2].xyz) - u.clip_planes[2].w; }
-    if (u.num_clip_planes > 3u) { cd0.w = dot(w_pos, u.clip_planes[3].xyz) - u.clip_planes[3].w; }
-    if (u.num_clip_planes > 4u) { cd1.x = dot(w_pos, u.clip_planes[4].xyz) - u.clip_planes[4].w; }
-    if (u.num_clip_planes > 5u) { cd1.y = dot(w_pos, u.clip_planes[5].xyz) - u.clip_planes[5].w; }
-    if (u.num_clip_planes > 6u) { cd1.z = dot(w_pos, u.clip_planes[6].xyz) - u.clip_planes[6].w; }
-    if (u.num_clip_planes > 7u) { cd1.w = dot(w_pos, u.clip_planes[7].xyz) - u.clip_planes[7].w; }
-    out.clip_d0 = cd0;
-    out.clip_d1 = cd1;
+    out.instance_id = select(point0, point1, at_end);
     return out;
 }
 
@@ -286,6 +285,11 @@ fn line_alpha(in: VsOut) -> f32 {
     if (neighbor_draws(in)) {
         return 0.0;
     }
+    return coverage(in);
+}
+
+// How much of a pixel the segment covers, from 0 to 1.
+fn coverage(in: VsOut) -> f32 {
     let x = in.quad_sdf.x;
     let y = abs(in.quad_sdf.y);
     var dist: f32;
@@ -321,13 +325,51 @@ fn line_alpha(in: VsOut) -> f32 {
     return 1.0 - smoothstep(-aa, aa, edge);
 }
 
-fn check_clip(in: VsOut) {
-    if (u.num_clip_planes > 0u) {
-        if (in.clip_d0.x < 0.0 || in.clip_d0.y < 0.0 || in.clip_d0.z < 0.0 || in.clip_d0.w < 0.0 ||
-            in.clip_d1.x < 0.0 || in.clip_d1.y < 0.0 || in.clip_d1.z < 0.0 || in.clip_d1.w < 0.0) {
-            discard;
-        }
+// How far beyond the end of the segment each place lies, as a distance to the segment: round where the line
+// goes on, and else as `linecap` says.
+fn distance_past_end(beyond: vec4<f32>, y: vec4<f32>, joined: bool, halfwidth: f32) -> vec4<f32> {
+    if (joined || u.linecap == 2u) {
+        return sqrt(beyond * beyond + y * y);
+    } else if (u.linecap == 1u) {
+        return max(beyond, y);
     }
+    return max(beyond + halfwidth, y);
+}
+
+// The samples of the pixel that the line covers: as many of the four as come nearest to its coverage, so
+// its edge looks smooth, also if the line is thinner than a pixel. The other places keep showing what is
+// behind the line, so it leaves no pale gap in another line.
+fn covered_samples(in: VsOut) -> u32 {
+    let to_right = dpdx(in.quad_sdf);
+    let down = dpdy(in.quad_sdf);
+    let count = round(4.0 * coverage(in));
+
+    let x = in.quad_sdf.x + to_right.x * SAMPLES_X + down.x * SAMPLES_Y;
+    let y = abs(in.quad_sdf.y + to_right.y * SAMPLES_X + down.y * SAMPLES_Y);
+    var dist = select(y, distance_past_end(-x, y, in.join_caps.x > 0.5, in.halfwidth), x < vec4<f32>(0.0));
+    dist = select(dist, distance_past_end(x - in.seg_len, y, in.join_caps.y > 0.5, in.halfwidth), x > vec4<f32>(in.seg_len));
+    // The rank of each place, from 0 for the one nearest to the line. The small numbers decide between equal ones.
+    dist += vec4<f32>(0.0, 1e-4, 2e-4, 3e-4);
+    let zero = vec4<f32>(0.0);
+    let one = vec4<f32>(1.0);
+    let rank = select(zero, one, dist.yxxx < dist) + select(zero, one, dist.zzyy < dist) + select(zero, one, dist.wwwz < dist);
+    return sample_mask(rank < vec4<f32>(count));
+}
+
+// The colour of an opaque line is never mixed with what is behind: then the graphics card would have to draw
+// every hidden layer, which takes more than twice as long for a million points. Segments that join may both
+// cover a place, because they have the same colour there.
+@fragment
+fn fs_opaque(in: VsOut) -> CoveredOut {
+    var color = in.color;
+    if (u.color_mode == 2u) {
+        color = eval_cmap(color.x);
+    }
+    let samples = covered_samples(in);
+    if (samples == 0u || color.a <= 0.0) {
+        discard;
+    }
+    return CoveredOut(vec4<f32>(color.rgb, 1.0), samples);
 }
 
 struct OitOut {
@@ -335,42 +377,12 @@ struct OitOut {
     @location(1) reveal: vec4<f32>,
 };
 
-struct ColorOut {
-    @location(0) color: vec4<f32>,
-    // One bit for each of the 4 samples of the pixel: whether the fragment draws it.
-    @builtin(sample_mask) samples: u32,
-};
-
-// The places of the 4 samples of a pixel, from its center, which WebGPU fixes.
-const SAMPLE_PLACES = array<vec2<f32>, 4>(
-    vec2<f32>(-0.125, -0.375), vec2<f32>(0.375, -0.125), vec2<f32>(-0.375, 0.125), vec2<f32>(0.125, 0.375),
-);
-
-// The samples of the pixel that lie in the line.
-fn covered_samples(in: VsOut) -> u32 {
-    let sdf_dx = dpdx(in.quad_sdf);
-    let sdf_dy = dpdy(in.quad_sdf);
-    let px_dx = dpdx(in.pos_px);
-    let px_dy = dpdy(in.pos_px);
-    var places = SAMPLE_PLACES;
-    var covered = 0u;
-    for (var i = 0u; i < 4u; i++) {
-        let place = places[i];
-        var at = in;
-        at.quad_sdf += place.x * sdf_dx + place.y * sdf_dy;
-        at.pos_px += place.x * px_dx + place.y * px_dy;
-        covered |= select(0u, 1u << i, line_alpha(at) >= 0.5);
-    }
-    return covered;
-}
-
 @fragment
-fn fs_main(in: VsOut) -> ColorOut {
-    check_clip(in);
+fn fs_main(in: VsOut) -> CoveredOut {
     var a = 1.0;
     var samples = 0xfu;
     if (u.hard_edges != 0u) {
-        samples = covered_samples(in);
+        samples = select(covered_samples(in), 0u, neighbor_draws(in));
     } else {
         a = line_alpha(in);
     }
@@ -385,12 +397,16 @@ fn fs_main(in: VsOut) -> ColorOut {
     if (col.a <= 0.0) {
         discard;
     }
-    return ColorOut(col, samples);
+    return CoveredOut(col, samples);
 }
+
+// The depth of the opaque plots, in the four samples of each pixel.
+@group(1) @binding(0) var opaque_depth: texture_depth_multisampled_2d;
+// Whether the plot is drawn over the plots before it, whatever their depth.
+override overdraw: bool = false;
 
 @fragment
 fn fs_oit(in: VsOut) -> OitOut {
-    check_clip(in);
     let a = line_alpha(in);
     if (a <= 0.001) {
         discard;
@@ -403,17 +419,18 @@ fn fs_oit(in: VsOut) -> OitOut {
     if (col.a <= 0.001) {
         discard;
     }
-    let z = clamp(in.clip_pos.z, 0.0, 1.0);
+    let z = clamp(select(in.clip_pos.z, u.flat_depth, u.first_layer != NO_LAYER), 0.0, 1.0);
     let w = clamp(col.a * max(1e-2, 3e3 * pow(1.0 - z, 3.0)), 1e-2, 3e3);
+    let at = vec2<u32>(in.clip_pos.xy);
+    let opaque_z = vec4<f32>(textureLoad(opaque_depth, at, 0), textureLoad(opaque_depth, at, 1), textureLoad(opaque_depth, at, 2), textureLoad(opaque_depth, at, 3));
     return OitOut(
         vec4<f32>(col.rgb * col.a * w, col.a * w),
-        vec4<f32>(col.a, col.a, col.a, col.a),
+        select(vec4<f32>(0.0), vec4<f32>(col.a), vec4<bool>(overdraw) | (vec4<f32>(in.clip_pos.z) <= opaque_z)),
     );
 }
 
 @fragment
 fn fs_pick(in: VsOut) -> @location(0) vec2<u32> {
-    check_clip(in);
     let a = line_alpha(in);
     if (a <= 0.1) {
         discard;

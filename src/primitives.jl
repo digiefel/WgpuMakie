@@ -437,8 +437,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         end
 
         points = _pack_points(attr, sent_points)
-        m = attr[:marker][]
-        scolor = m isa AbstractMatrix ? Makie.to_color(m) : attr[:scaled_color][]
+        ## The picture that the markers show, or several in one, if their marker is a picture.
+        image = attr[:image][]
+        scolor = isnothing(image) ? attr[:scaled_color][] : image
         cmap = _extract_colormap(attr)
         strokecol = attr[:strokecolor][]
         rot = haskey(attr, :converted_rotation) ? attr[:converted_rotation][] : attr[:rotation][]

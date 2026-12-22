@@ -1,7 +1,9 @@
 pub mod camera;
 pub mod decimate;
+pub mod flat;
 pub mod inspector;
 pub mod manipulate;
+pub mod opaque;
 pub mod place;
 pub mod scene;
 pub mod ticks;
@@ -10,7 +12,7 @@ pub use camera::{
     point_inside_legend, recompute_2d_axis_camera, reset_3d_scenes, CameraController,
     InteractionUpdate, PIXELS_PER_STEP, ZOOM_PER_STEP,
 };
-pub use decimate::{LineLod, LineView, ScatterLod};
+pub use decimate::{LineLod, LineView};
 pub use inspector::{format_tooltip, project_plot_point_px, resolve_picked_sample};
 pub use manipulate::{
     compute_brush, data_to_pixel, fmt_f64, grip_bbox_px, pixel_to_data, pixel_to_relative, relative_to_pixel, replace_text_mark_literal,
