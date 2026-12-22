@@ -1,5 +1,12 @@
 # Tests of the plot editor's panel. They click and type in it as a user does, and check the figure.
+# The module keeps the names of the helper functions, such as `lines`, apart from those of Makie.
 
+module EditorPanelTests
+
+using GeometryBasics
+using Grafico
+using Test
+using WgpuMakie
 using WgpuMakie.EditorPanel: AxesTab, CodeTab, ColorButton, InspectorTab, LayersTab, MarksTab, Plate, StyleTab, show_tab!, update!
 
 "A figure with its panel, and the states of the editor that the panel gets after each edit."
@@ -225,4 +232,6 @@ end
     timedwait(() -> shows(user, "Copy Point"), 5)
     @test shows(user, "3")
     close(panel.screen)
+end
+
 end

@@ -4,7 +4,7 @@ const Drawing = Vector{Vector{Point2f}}
 
 # Lines through `points`, `width` points wide, as a polygon for each line.
 function strokes(points...; width = 1.4)
-    corners = Point2f.(points)
+    corners = Point2f[Point2f(point) for point in points]
     return Drawing(map(1:(length(corners) - 1)) do i
         a, b = corners[i], corners[i + 1]
         along = normalize(b - a) * width / 2

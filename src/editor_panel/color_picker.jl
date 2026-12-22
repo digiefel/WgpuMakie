@@ -51,9 +51,10 @@ function Makie.initialize_block!(button::ColorButton)
         color = button.color, strokecolor = rgb(80, 86, 98), strokewidth = 1, inspectable = false)
 
     ## The chosen color. A gray has no hue, so the picker keeps the one from before.
-    chosen = Observable(hsva(RGBAf(button.color[])))
-    on(scene, button.color) do color
-        same_color(rgba(chosen[]), RGBAf(color)) || (chosen[] = hsva(RGBAf(color)))
+    chosen = Observable(hsva(rgbaf(button.color[])))
+    on(scene, button.color) do value
+        color = rgbaf(value)
+        same_color(rgba(chosen[]), color) || (chosen[] = hsva(color))
     end
 
     ## The picker opens below the control, or above it if the window ends before the picker does.
@@ -103,13 +104,13 @@ function Makie.initialize_block!(button::ColorButton)
     ## An open picker takes each event before the controls under it do, as an open list does.
     held = Ref{Any}(nothing)      # the part of the picker that the user drags in
     function choose!(position)
-        area = held[](picker[])
+        area = held[](picker[])::Rect2f
         x, y = clamp.((Point2f(position) .- minimum(area)) ./ widths(area), 0, 1)
         h, s, v, a = chosen[]
         color = held[] === square ? Vec4f(h, x, y, a) : held[] === hues ? Vec4f(360x, s, v, a) : Vec4f(h, s, v, x)
         color == chosen[] && return
         chosen[] = color
-        button.picked[] = rgba(color)
+        set!(button.picked, rgba(color))
         return
     end
     ev = Makie.events(scene)

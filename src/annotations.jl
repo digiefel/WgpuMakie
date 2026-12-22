@@ -74,7 +74,7 @@ function _restore_annotations!(screen, saved)
     for (line, code, visible) in saved
         (line.code == code && visible == !isnothing(line.plot)) || _redraw_annotation!(line, code; visible)
     end
-    copy!(screen.annotations, first.(saved))
+    copy!(screen.annotations, [line for (line, _, _) in saved])
     return nothing
 end
 

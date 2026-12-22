@@ -99,7 +99,8 @@ function _layer_entry(G::Module, id::Int, name, line, visible::Bool, header)
     visual = findlast(step -> step isa G.Visual, found)
     analyses = layer isa G.Layer ? filter(step -> !(step isa G.Visual), found) : Any[layer]
     ## A line that draws a named result, such as `f * visual(Lines)`, starts with its name.
-    analysis = String[line.result === nothing ? String[] : [string(line.result)]; map(G.code, analyses)]
+    analysis = String[G.code(step) for step in analyses]
+    line.result === nothing || pushfirst!(analysis, string(line.result))
     data = layer isa G.Layer && layer.data !== nothing && (header === nothing || layer.data !== header.data) ?
         G.code(G.Layer(; data = layer.data)) : nothing
     return Dict{String, Any}(
@@ -165,7 +166,7 @@ function _editor_columns(G::Module, table)
     out = Any[]
     table === nothing && return out
     cols = G.Tables.columns(table)
-    for name in sort!(string.(collect(G.Tables.columnnames(cols))))
+    for name in sort!(String[string(name) for name in G.Tables.columnnames(cols)])
         col = G.Tables.getcolumn(cols, Symbol(name))
         T = nonmissingtype(eltype(col))
         kind = T <: Number ? "number" :

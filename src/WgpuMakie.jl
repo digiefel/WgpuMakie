@@ -90,9 +90,12 @@ const EXITING = Threads.Atomic{Bool}(false)
 
 function __init__()
     activate!()
-    # This runs before the exit function of FreeTypeAbstraction, which was loaded first.
-    # TODO: wait for an update that already runs on another thread.
-    atexit(() -> EXITING[] = true)
+    # This runs before the exit function of FreeTypeAbstraction, which was loaded first. It waits for
+    # the task that works on a figure, and keeps the lock so that no other task starts.
+    atexit() do
+        EXITING[] = true
+        lock(FIGURE_LOCK)
+    end
     return nothing
 end
 

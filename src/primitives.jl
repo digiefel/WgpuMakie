@@ -35,7 +35,7 @@ function _extract_colormap(attr)
     n == 0 && return nothing
     rgba_bytes = Vector{UInt8}(undef, n * 4)
     @inbounds for i in 1:n
-        c = Colors.RGBA{Float32}(cmap[i])
+        c = rgbaf(cmap[i])
         base = (i - 1) * 4
         rgba_bytes[base + 1] = round(UInt8, clamp(c.r, 0.0f0, 1.0f0) * 255.0f0)
         rgba_bytes[base + 2] = round(UInt8, clamp(c.g, 0.0f0, 1.0f0) * 255.0f0)
@@ -77,22 +77,26 @@ function _scalar_width_value(x)::Float32
     return 0.0f0
 end
 
+# The pixels of a picture as 8-bit red, green, blue and opacity. Callers hide the function with
+# `inferencebarrier`, as `rgbaf` explains.
+function _pixel_bytes(colors::AbstractMatrix{<:Colorant})
+    bytes = Vector{UInt8}(undef, 4length(colors))
+    for (i, color) in enumerate(colors)
+        c = Colors.RGBA{Float32}(color)
+        for (part, value) in enumerate((c.r, c.g, c.b, c.alpha))
+            bytes[4i - 4 + part] = round(UInt8, clamp(value, 0.0f0, 1.0f0) * 255.0f0)
+        end
+    end
+    return bytes
+end
+
 function _pack_color_source(color; interpolate::Bool = true)
     if color isa ShaderAbstractions.AbstractSampler
         color = color.data
     end
     if color isa AbstractMatrix{<:Colorant}
         w, h = size(color)
-        bytes = Vector{UInt8}(undef, w * h * 4)
-        idx = 1
-        @inbounds for j in 1:h, i in 1:w
-            c = Colors.RGBA{Float32}(color[i, j])
-            bytes[idx] = round(UInt8, clamp(c.r, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 1] = round(UInt8, clamp(c.g, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 2] = round(UInt8, clamp(c.b, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 3] = round(UInt8, clamp(c.alpha, 0.0f0, 1.0f0) * 255.0f0)
-            idx += 4
-        end
+        bytes = Base.inferencebarrier(_pixel_bytes)(color)::Vector{UInt8}
         return Dict{String, Any}(
             "kind" => "texture_2d",
             "width" => UInt32(w),
@@ -281,10 +285,9 @@ end
 
 function _atlas_outline(atlas::Makie.TextureAtlas, glyph::UInt64, font::Makie.NativeFont)
     # Makie pads the ink box of the glyph by `glyph_padding` pixels of the atlas, as in `text.jl`.
-    size, lo = Makie.glyph_boundingbox(glyph, font)
-    pad = atlas.glyph_padding / atlas.pix_per_glyph
-    lo = lo .- pad
-    size = size .+ 2pad
+    ink_size, ink_lo = map(Vec2f, Makie.glyph_boundingbox(glyph, font))::Tuple{Vec2f, Vec2f}
+    pad = Float32(atlas.glyph_padding / atlas.pix_per_glyph)
+    lo, size = ink_lo .- pad, ink_size .+ 2pad
     uv(p) = Float32[(p[1] - lo[1]) / size[1], 1 - (p[2] - lo[2]) / size[2]]
     segments = Any[]
     for (kind, points) in _glyph_outline(font, glyph)
@@ -398,9 +401,9 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         pat_arr = if isnothing(pat) || pat === false
             nothing
         elseif pat isa ShaderAbstractions.AbstractSampler
-            Float32.(vec(pat.data))
+            Float32[x for x in vec(pat.data)]
         else
-            Float32.(collect(pat))
+            Float32[x for x in pat]
         end
         pat_len = Float32(attr[:uniform_pattern_length][])
         prim = Dict{String, Any}(

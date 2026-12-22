@@ -455,7 +455,9 @@ function _clear_observers!(screen::Screen)
     end
     empty!(screen.plot_observers)
     for (_, o) in screen.axis_observers
-        foreach(Observables.off, o)
+        for observer in o
+            Observables.off(observer)
+        end
     end
     empty!(screen.axis_observers)
     for o in screen.editor_observers

@@ -73,7 +73,8 @@ function brush_lines(panel)
     axis === nothing && return lines
     grafico = panel.state["has_grafico"]
     ## `mark_code` leaves the fifths at each side of a box free.
-    around(share) = Rect2d(minimum(rect) .- widths(rect) .* share, widths(rect) .* (1 + 2share))
+    corner, size = Point2d(minimum(rect)), Vec2d(widths(rect))
+    around(share) = Rect2d(corner - size * share, size * (1 + 2share))
     add(kind) = command("add_mark"; axis_id = objectid(axis), code = mark_code(kind, around(2), grafico))
     push!(lines, Buttons(["Save as Rectangle" => add("Rectangle"), "Save as Span" => add("Vertical span")]))
     return lines

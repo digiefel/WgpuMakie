@@ -40,9 +40,8 @@ end
 # `text`, or as much of its start as fits in `width` points, with "…" after it.
 function shorten(text, font, fontsize, width)
     text_width(text, font, fontsize) <= width && return String(text)
-    letters = collect(text)
-    count = findlast(n -> text_width(String([letters[1:n]; '…']), font, fontsize) <= width, eachindex(letters))
-    return String([letters[1:something(count, 0)]; '…'])
+    start(count) = first(text, count) * "…"
+    return start(something(findlast(n -> text_width(start(n), font, fontsize) <= width, 1:length(text)), 0))
 end
 
 # `text` with line breaks between words, so that it fits in `width` points, or the first `lines` lines of it.
@@ -134,7 +133,7 @@ function Makie.initialize_block!(plate::Plate)
     if !isempty(plate.drawing[])
         polygons = lift(scene, bbox, plate.drawing) do bbox, drawing
             center = Point2f(minimum(bbox) .+ widths(bbox) ./ 2)
-            [Makie.Polygon([center + p for p in polygon]) for polygon in drawing]
+            [Makie.Polygon(Point2f[center + p for p in polygon]) for polygon in drawing::Drawing]
         end
         poly!(scene, polygons; color = plate.drawingcolor, strokewidth = 0, inspectable = false)
     end

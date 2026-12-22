@@ -410,7 +410,9 @@ function _collect_figure_axes_msgs!(
             pop!(screen.id_to_axis, aid, nothing)
             o = pop!(screen.axis_observers, aid, nothing)
             if !isnothing(o)
-                foreach(Observables.off, o)
+                for observer in o
+                    Observables.off(observer)
+                end
             end
         end
     end

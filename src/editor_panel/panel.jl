@@ -193,7 +193,7 @@ end
 function change_blocks!(panel::PlotEditor)
     show_bar!(panel)
     failure = panel.state["error"] === nothing ? [] : [Failure(panel.state["error"])]
-    lines = [CardLines(:error, failure; color = nothing); cards(panel, panel.tab)]
+    lines = [CardLines(:error, failure; color = nothing); cards(panel, panel.tab)::Vector{CardLines}]
     rows = [row for card in panel.cards for row in card.rows]
     if [card.key for card in lines] != [card.key for card in panel.cards]
         place_cards!(panel, lines)
@@ -293,7 +293,10 @@ function Row(panel::PlotEditor, line)
 end
 
 # Give an observable a value, if it has another one: each change makes the viewer draw again.
-set!(observable, value) = isequal(observable[], value) || (observable[] = value; true)
+# `inferencebarrier` hides the types of attributes that can hold any value. Without it, a package that
+# adds a method to `isequal` makes Julia compile every caller of `set!` again.
+set!(observable, value) =
+    Base.inferencebarrier(isequal)(observable[], value)::Bool || (Base.inferencebarrier(setindex!)(observable, value); true)
 
 blocks(panel::PlotEditor) = [block for card in panel.cards for row in card.rows for block in row.blocks]
 

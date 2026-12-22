@@ -54,13 +54,11 @@ function layer_cards(panel)
     shown = [CardLines(:header, header)]
     layers.open || return [shown; CardLines(:layers, [layers])]
     removable = count(layer -> !layer["is_statement_only"], state["layers"]) > 1
-    return [
-        shown
-        CardLines(:layers, [layers])
-        [CardLines(LayerItem(layer["id"]), layer_lines(panel, layer, columns, removable); color = LAYER_COLOR, outer = :layers)
-            for layer in state["layers"]]
-        CardLines(:add, [Buttons(["+ Add Layer" => command("add_layer"; plottype_expr = "Scatter")])]; color = nothing, outer = :layers)
-    ]
+    push!(shown, CardLines(:layers, [layers]))
+    for layer in state["layers"]
+        push!(shown, CardLines(LayerItem(layer["id"]), layer_lines(panel, layer, columns, removable); color = LAYER_COLOR, outer = :layers))
+    end
+    return push!(shown, CardLines(:add, [Buttons(["+ Add Layer" => command("add_layer"; plottype_expr = "Scatter")])]; color = nothing, outer = :layers))
 end
 
 function layer_lines(panel, layer, columns, removable)
