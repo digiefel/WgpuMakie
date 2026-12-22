@@ -41,9 +41,9 @@ function _apply_camera3d!(screen, updates::Dict{UInt64, Tuple{Dict{String, Any},
             isnothing(sc) && continue
             cc = Makie.cameracontrols(sc)
             if cc isa Makie.Camera3D
-                cc.eyeposition[] = Makie.Vec3f(Float32.(msg["eyeposition"])...)
-                cc.lookat[] = Makie.Vec3f(Float32.(msg["lookat"])...)
-                cc.upvector[] = Makie.Vec3f(Float32.(msg["upvector"])...)
+                cc.eyeposition[] = Makie.Vec3f(msg["eyeposition"]...)
+                cc.lookat[] = Makie.Vec3f(msg["lookat"]...)
+                cc.upvector[] = Makie.Vec3f(msg["upvector"]...)
                 cc.fov[] = Float32(msg["fov"])
                 Makie.update_cam!(sc, cc)
                 @lock screen.sync_lock push!(screen.dirty_scenes, sc)

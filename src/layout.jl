@@ -482,7 +482,7 @@ function _size_when_turned(leg::Makie.Legend, settings)
     horizontal = settings[:orientation] === :horizontal
     horizontal == (leg.orientation[] === :horizontal) && return autosize, protrusions
 
-    size_of(label) = something.(label.layoutobservables.autosize[], 0.0f0)
+    size_of(label) = map(side -> something(side, 0.0f0), label.layoutobservables.autosize[])
     gap(value) = Float32(value isa Makie.Fixed ? value.x : value)
     patch_width, patch_height = leg.patchsize[]
     function entries_size(labels)

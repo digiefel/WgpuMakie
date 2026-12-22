@@ -105,6 +105,15 @@ end
     return Binary(copy(reinterpret(UInt8, arr)))
 end
 
+function _flatten_colors(colors)
+    out = Vector{Float32}(undef, 4length(colors))
+    for (i, color) in enumerate(colors)
+        c = Colors.RGBA{Float32}(color)
+        out[4i - 3], out[4i - 2], out[4i - 1], out[4i] = c.r, c.g, c.b, c.alpha
+    end
+    return out
+end
+
 function _flatten_f32(xs::AbstractVector)
     n = length(xs)
     n == 0 && return Float32[]
@@ -127,17 +136,7 @@ function _flatten_f32(xs::AbstractVector)
         end
         return out
     elseif first_x isa Colorant
-        out = Vector{Float32}(undef, n * 4)
-        idx = 1
-        @inbounds for item in xs
-            c = Colors.RGBA{Float32}(item)
-            out[idx] = c.r
-            out[idx + 1] = c.g
-            out[idx + 2] = c.b
-            out[idx + 3] = c.alpha
-            idx += 4
-        end
-        return out
+        return Base.inferencebarrier(_flatten_colors)(xs)::Vector{Float32}
     elseif first_x isa Makie.Quaternion
         out = Vector{Float32}(undef, n * 4)
         idx = 1
@@ -239,13 +238,24 @@ end
 pack_mat4(m::AbstractMatrix) = Float32[m[i] for i in 1:16]
 pack_mat3(m::AbstractMatrix) = Float32[m[i] for i in 1:9]
 
+"""
+    rgbaf(color)
+
+The value of an attribute, such as `:red`, as an `RGBAf`.
+
+`inferencebarrier` hides that the type of `color` is unknown. Otherwise Julia compiles every caller
+again after a package such as Dictionaries adds a method to `Base.Broadcast.materialize`.
+"""
+rgbaf(color) = Base.inferencebarrier(Colors.RGBA{Float32})(Makie.to_color(color))::Colors.RGBA{Float32}
+rgbaf(color::Colors.RGBA{Float32}) = color
+
 function pack_rgba(c)
-    rgba = Colors.RGBA{Float32}(Makie.to_color(c))
+    rgba = rgbaf(c)
     return Float32[rgba.r, rgba.g, rgba.b, rgba.alpha]
 end
 
 function pack_rgb(c)
-    rgb = Colors.RGB{Float32}(Makie.to_color(c))
+    rgb = rgbaf(c)
     return Float32[rgb.r, rgb.g, rgb.b]
 end
 

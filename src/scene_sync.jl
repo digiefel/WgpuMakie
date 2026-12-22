@@ -410,7 +410,9 @@ function _collect_figure_axes_msgs!(
             pop!(screen.id_to_axis, aid, nothing)
             o = pop!(screen.axis_observers, aid, nothing)
             if !isnothing(o)
-                foreach(Observables.off, o)
+                for observer in o
+                    Observables.off(observer)
+                end
             end
         end
     end
@@ -671,6 +673,7 @@ function flush_updates!(
         msgs = _collect_flush_msgs!(screen; options...)
         if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
             _send_batch!(screen, msgs)
+            isempty(Observables.listeners(screen.updated)) || notify(screen.updated)
         end
     end
     return nothing
