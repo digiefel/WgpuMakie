@@ -346,14 +346,9 @@ function _glyph_outline(font::Makie.NativeFont, glyph::UInt64)
     return segments
 end
 
-function _ensure_clip_planes!(attr, clip_sym = nothing)
-    if !haskey(attr, :uniform_clip_planes)
-        if isnothing(clip_sym)
-            Makie.add_computation!(attr, Val(:uniform_clip_planes))
-        else
-            Makie.add_computation!(attr, Val(:uniform_clip_planes), clip_sym)
-        end
-    end
+# The clip planes of a plot in world space, where the shaders of every primitive test them.
+function _ensure_clip_planes!(attr)
+    haskey(attr, :uniform_clip_planes) || Makie.add_computation!(attr, Val(:uniform_clip_planes))
 end
 
 const POINTS_ID = Threads.Atomic{UInt64}(0)
@@ -385,7 +380,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
 
     if plot isa Union{Lines, LineSegments}
         haskey(attr, :uniform_pattern) || Makie.add_computation!(attr, :uniform_pattern, :uniform_pattern_length)
-        _ensure_clip_planes!(attr, :clip)
+        _ensure_clip_planes!(attr)
         if plot isa Lines && !haskey(attr, :gl_miter_limit)
             Makie.add_computation!(attr, :gl_miter_limit)
         end

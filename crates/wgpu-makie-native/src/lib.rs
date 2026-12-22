@@ -31,9 +31,8 @@ use wgpu_makie_proto::{
 };
 use wgpu_makie_render::{HeadlessRenderer, WgpuRenderer};
 use wgpu_makie_scene::{
-    element_data_pos, format_tooltip, point_inside_legend, resolve_picked_sample, text_mark_literal,
-    CameraController, DirectManipController, InteractionUpdate, SceneGraph, ToolMode, PIXELS_PER_STEP,
-    ZOOM_PER_STEP,
+    point_inside_legend, text_mark_literal, CameraController, DirectManipController,
+    InteractionUpdate, SceneGraph, ToolMode, PIXELS_PER_STEP, ZOOM_PER_STEP,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -320,8 +319,6 @@ pub struct ViewerApp {
     pointer_unitless: [f64; 2],
     buttons_mask: u8,
     mods_mask: u8,
-    hover_tooltip: Option<String>,
-    hover_anchor_px: Option<[f32; 2]>,
     last_pick_time: Instant,
     last_edit_click: Option<(Instant, [f64; 2])>,
     left_down_pos: Option<[f64; 2]>,
@@ -355,8 +352,6 @@ impl ViewerApp {
             pointer_unitless: [0.0, 0.0],
             buttons_mask: 0,
             mods_mask: 0,
-            hover_tooltip: None,
-            hover_anchor_px: None,
             last_pick_time: Instant::now(),
             last_edit_click: None,
             left_down_pos: None,
@@ -384,7 +379,7 @@ impl ViewerApp {
         self.manip = DirectManipController::default();
         self.editor = EditorModel::new();
         self.svg_recording = Default::default();
-        self.clear_hover();
+        self.editor.hovered_sample = None;
         self.left_down_pos = None;
         self.last_edit_click = None;
         self.interaction_seq = 0;
@@ -419,15 +414,9 @@ impl ViewerApp {
         }
     }
 
-    fn clear_hover(&mut self) {
-        self.hover_tooltip = None;
-        self.hover_anchor_px = None;
-        self.editor.hovered_sample = None;
-    }
-
     fn update_hover_tooltip(&mut self) {
         if !self.editor.show_inspector_dock {
-            self.clear_hover();
+            self.editor.hovered_sample = None;
             return;
         }
         if self.last_pick_time.elapsed().as_millis() < 16 {
@@ -441,53 +430,12 @@ impl ViewerApp {
         let px_h = ws.surface_config.height;
         let x = self.pointer_unitless[0].round() as i32;
         let y = self.pointer_unitless[1].round() as i32;
-        let Ok(hits) = ws
+        let hits = ws
             .renderer
-            .pick_region(&ws.device, &ws.queue, &mut self.graph, px_w, px_h, x, y, 5)
-        else {
-            self.clear_hover();
-            return;
-        };
-        let Some(&(plot_id, raw_elem_idx)) = hits.first() else {
-            self.clear_hover();
-            return;
-        };
-        let resolved = resolve_picked_sample(&self.graph, plot_id, raw_elem_idx, self.pointer_unitless);
-        let Some(entry) = self.graph.plots.get(&plot_id) else {
-            self.clear_hover();
-            return;
-        };
-        let is_3d = self.graph.is_3d_scene(entry.payload.scene_id);
-        let (elem_idx, pos, anchor_px) = if let Some((idx, dpos, px)) = resolved {
-            self.editor.hovered_sample = Some((plot_id, idx, dpos));
-            (idx, dpos, px)
-        } else {
-            self.editor.hovered_sample = None;
-            (
-                raw_elem_idx,
-                [self.pointer_unitless[0], self.pointer_unitless[1], 0.0],
-                [self.pointer_unitless[0] as f32, self.pointer_unitless[1] as f32],
-            )
-        };
-        self.hover_anchor_px = Some(anchor_px);
-        if let Some(custom) = self.editor.custom_tooltips.get(&(plot_id, elem_idx)) {
-            self.hover_tooltip = Some(custom.clone());
-        } else {
-            self.hover_tooltip = Some(format_tooltip(
-                entry.payload.inspector.as_ref(),
-                pos,
-                elem_idx,
-                is_3d,
-            ));
-            if self.editor.has_custom_inspector_callback() {
-                self.send(ClientMessage::EditorCommand {
-                    command: EditorCommand::RequestCustomTooltip {
-                        plot_id,
-                        element_index: elem_idx,
-                        pos,
-                    },
-                });
-            }
+            .pick_region(&ws.device, &ws.queue, &mut self.graph, px_w, px_h, x, y, 5);
+        let hit = hits.ok().and_then(|hits| hits.first().copied());
+        if let Some(request) = self.editor.hover(&self.graph, hit, self.pointer_unitless) {
+            self.send(request);
         }
     }
 
@@ -540,8 +488,6 @@ impl ViewerApp {
                 editor_actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms));
             });
             if !self.editor.show_inspector_dock {
-                self.hover_tooltip = None;
-                self.hover_anchor_px = None;
                 self.editor.hovered_sample = None;
             }
 
@@ -566,37 +512,6 @@ impl ViewerApp {
                 &mut self.editor,
                 central_rect,
             ));
-
-            // Hover tooltip anchored to central plot pane
-            let scale_to_pts = self.graph.px_per_unit / pixels_per_point;
-            if self.editor.show_inspector_dock {
-                if let Some(tip) = &self.hover_tooltip {
-                    let anchor = self.hover_anchor_px.unwrap_or([
-                        self.pointer_unitless[0] as f32,
-                        self.pointer_unitless[1] as f32,
-                    ]);
-                    let px = (central_rect.min.x + anchor[0] * scale_to_pts + 14.0)
-                        .clamp(central_rect.min.x + 4.0, (central_rect.max.x - 150.0).max(central_rect.min.x + 4.0));
-                    let py = (central_rect.max.y - anchor[1] * scale_to_pts - 14.0)
-                        .clamp(central_rect.min.y + 4.0, (central_rect.max.y - 60.0).max(central_rect.min.y + 4.0));
-                    egui::Area::new(egui::Id::unique("wgpu_makie_hover_tooltip"))
-                        .fixed_pos(egui::pos2(px, py))
-                        .interactable(false)
-                        .order(egui::Order::Tooltip)
-                        .show(ui.ctx(), |ui| {
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                                for (i, line) in tip.lines().enumerate() {
-                                    if i == 0 {
-                                        ui.strong(line);
-                                    } else {
-                                        ui.monospace(line);
-                                    }
-                                }
-                            });
-                        });
-                }
-            }
         });
 
         self.plot_rect_pts = central_rect;
@@ -1032,7 +947,7 @@ impl ViewerApp {
                 self.left_down_pos = None;
                 self.camera_ctrl.cancel();
                 self.manip.cancel_drag();
-                self.clear_hover();
+                self.editor.hovered_sample = None;
                 request_redraw = true;
             }
             WindowEvent::ModifiersChanged(mods) => {
@@ -1107,8 +1022,8 @@ impl ViewerApp {
                 }
             }
             WindowEvent::CursorMoved { .. } if consumed => {
-                if self.hover_tooltip.is_some() || self.editor.hovered_sample.is_some() {
-                    self.clear_hover();
+                if self.editor.hovered_sample.is_some() {
+                    self.editor.hovered_sample = None;
                     request_redraw = true;
                 }
             }
@@ -1121,7 +1036,7 @@ impl ViewerApp {
                     let uy = (self.plot_rect_pts.max.y as f64) - py_pts;
                     self.pointer_unitless = [ux, uy];
                     if self.manip.active_drag.is_some() {
-                        self.clear_hover();
+                        self.editor.hovered_sample = None;
                         let mo = self.manip.on_pointer_move(
                             &self.graph,
                             self.editor.doc.as_ref(),
@@ -1140,7 +1055,7 @@ impl ViewerApp {
                         self.handle_interaction_update(upd);
                         let dragging = self.camera_ctrl.gesture_3d.is_some();
                         if dragging {
-                            self.clear_hover();
+                            self.editor.hovered_sample = None;
                         } else {
                             self.update_hover_tooltip();
                             self.send(ClientMessage::PointerEvent {
@@ -1153,7 +1068,7 @@ impl ViewerApp {
                             });
                         }
                     } else {
-                        self.clear_hover();
+                        self.editor.hovered_sample = None;
                     }
                     request_redraw = true;
                 }
@@ -1397,45 +1312,9 @@ impl ViewerApp {
                                             self.pointer_unitless[1].round() as i32,
                                             5,
                                         ) {
-                                            let (sel, pos) = match hits.first().copied() {
-                                                Some((p, raw_i)) => {
-                                                    if let Some((ri, rpos, _)) = resolve_picked_sample(
-                                                        &self.graph,
-                                                        p,
-                                                        raw_i,
-                                                        self.pointer_unitless,
-                                                    ) {
-                                                        (Some((p, ri)), Some(rpos))
-                                                    } else {
-                                                        let fallback_pos =
-                                                            element_data_pos(&self.graph, p, raw_i);
-                                                        (Some((p, raw_i)), fallback_pos)
-                                                    }
-                                                }
-                                                None => (None, None),
-                                            };
-                                            self.editor.set_selection(sel, pos);
-                                            let (pid, idx) = match sel {
-                                                Some((p, i)) => (Some(p), Some(i)),
-                                                None => (None, None),
-                                            };
-                                            self.send(ClientMessage::SelectionChanged {
-                                                plot_id: pid,
-                                                element_index: idx,
-                                            });
-                                            if let (Some((p, i)), Some(ppos)) =
-                                                (self.editor.selected_elem, self.editor.selected_pos)
-                                            {
-                                                if self.editor.has_custom_inspector_callback() {
-                                                    self.send(ClientMessage::EditorCommand {
-                                                        command:
-                                                            EditorCommand::RequestCustomTooltip {
-                                                                plot_id: p,
-                                                                element_index: i,
-                                                                pos: ppos,
-                                                            },
-                                                    });
-                                                }
+                                            let hit = hits.first().copied();
+                                            for msg in self.editor.click(&self.graph, hit, self.pointer_unitless) {
+                                                self.send(msg);
                                             }
                                         }
                                     }
@@ -1522,8 +1401,8 @@ impl ViewerApp {
 }
 
 /// The GPU device that every window of the process draws with, and its pipelines for each color
-/// format of a window. Making the device and compiling the pipelines takes most of the time of
-/// opening a window: 166 of 200 ms with Mesa's software driver lavapipe.
+/// format of a window. Making the device takes much of the time of opening a window, and each
+/// pipeline compiles when a window first draws with it.
 pub struct Gpu {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
@@ -1556,7 +1435,7 @@ impl Gpu {
         Some(Gpu { instance, adapter, device, queue, pipelines: Vec::new(), submitting: Arc::default() })
     }
 
-    // The pipelines that draw into textures of `format`, compiled at the first request.
+    // The pipelines that draw into textures of `format`.
     fn pipelines(&mut self, format: wgpu::TextureFormat) -> wgpu_makie_render::RenderPipelines {
         if let Some(found) = self.pipelines.iter().find(|p| p.color_format() == format) {
             return found.clone();
@@ -1602,14 +1481,11 @@ impl Hub {
 }
 
 impl ApplicationHandler<HubEvent> for Hub {
-    // Make the GPU device and compile the pipelines for the usual color format of a window as the
-    // event loop starts, so that the first window opens as fast as the next ones.
+    // Make the GPU device as the event loop starts, so that the first window opens as fast as the
+    // next ones.
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gpu.is_none() {
             self.gpu = Gpu::new(event_loop);
-            if let Some(gpu) = &mut self.gpu {
-                gpu.pipelines(wgpu::TextureFormat::Bgra8Unorm);
-            }
         }
     }
 

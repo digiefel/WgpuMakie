@@ -74,7 +74,10 @@ _entries(G::Module, settings) = Any[Any[string(k), _entry(G, v)] for (k, v) in p
 # The roles of a layer's mapping, each with its value, its label and its function after `=>`.
 function _mapping_entries(G::Module, layer)
     layer isa G.Layer || return Any[]
-    roles = Tuple{Symbol, Any}[(G.POSITIONAL_ROLES[i], v) for (i, v) in enumerate(layer.positional) if i <= 3 && v !== nothing]
+    ## One position alone is y, as in `lines(ys)` and as `set_mapping` names it.
+    # TODO: name the positions as `signatures` of the plot type does: `Hist` takes x alone.
+    places = length(layer.positional) == 1 ? (:y,) : G.POSITIONAL_ROLES
+    roles = Tuple{Symbol, Any}[(role, v) for (role, v) in zip(places, layer.positional) if v !== nothing]
     append!(roles, [(k, v) for (k, v) in pairs(layer.named)])
     entries = Any[]
     for (role, value) in roles
