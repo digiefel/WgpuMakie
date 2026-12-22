@@ -22,6 +22,11 @@ struct Uniforms {
     pattern_len: f32,
     linecap: u32,
     has_pattern: u32,
+    // The layer of the first piece, or NO_LAYER, and then the depth that the plot has without layers.
+    first_layer: u32,
+    flat_depth: f32,
+    _pad0: u32,
+    _pad1: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -210,7 +215,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @location(0) piece: u32) -> VsOut {
     let pos_px = mix(s0.xy, s1.xy, qx) + dir * ((qx * 2.0 - 1.0) * ext) + norm * (qy * ext);
     out.pos_px = pos_px;
     let z_ndc_gl = mix(s0.z, s1.z, qx) + u.depth_shift;
-    let z_wgpu = z_ndc_gl * 0.5 + 0.5;
+    let z_wgpu = select(z_ndc_gl * 0.5 + 0.5, layer_depth(u.first_layer + piece), u.first_layer != NO_LAYER);
     let ndc_xy = (pos_px / (u.px_per_unit * u.resolution)) * 2.0 - 1.0;
 
     out.clip_pos = vec4<f32>(ndc_xy, z_wgpu, 1.0);
@@ -412,7 +417,7 @@ fn fs_oit(in: VsOut) -> OitOut {
     if (col.a <= 0.001) {
         discard;
     }
-    let z = clamp(in.clip_pos.z, 0.0, 1.0);
+    let z = clamp(select(in.clip_pos.z, u.flat_depth, u.first_layer != NO_LAYER), 0.0, 1.0);
     let w = clamp(col.a * max(1e-2, 3e3 * pow(1.0 - z, 3.0)), 1e-2, 3e3);
     let at = vec2<u32>(in.clip_pos.xy);
     let opaque_z = vec4<f32>(textureLoad(opaque_depth, at, 0), textureLoad(opaque_depth, at, 1), textureLoad(opaque_depth, at, 2), textureLoad(opaque_depth, at, 3));

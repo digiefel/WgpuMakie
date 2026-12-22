@@ -31,8 +31,9 @@ struct Uniforms {
     interpolate_tex: u32,
     num_dir_lights: u32,
     num_point_lights: u32,
-    _pad0: u32,
-    _pad1: u32,
+    // The layer of the first piece, or NO_LAYER, and then the depth that the plot has without layers.
+    first_layer: u32,
+    flat_depth: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -47,6 +48,7 @@ struct VsIn {
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
     @location(4) scalar: f32,
+    @location(5) layer: u32,
 };
 
 struct VsOut {
@@ -96,6 +98,9 @@ fn vs_main(in: VsIn, @builtin(vertex_index) vid: u32) -> VsOut {
     }
     let pos_world = u.model * vec4<f32>(p, 1.0);
     out.clip_pos = clip_of(pos_world);
+    if (u.first_layer != NO_LAYER) {
+        out.clip_pos.z = layer_depth(u.first_layer + in.layer) * out.clip_pos.w;
+    }
 
     let uv3 = (u.uv_transform * vec4<f32>(in.uv, 1.0, 0.0)).xy;
     out.uv = uv3;
@@ -241,7 +246,7 @@ fn fs_oit(in: VsOut) -> OitOut {
     }
     let rgb = shade_color(real_color.rgb, in.world_pos, in.normal);
     let a = real_color.a;
-    let z = clamp(in.clip_pos.z, 0.0, 1.0);
+    let z = clamp(select(in.clip_pos.z, u.flat_depth, u.first_layer != NO_LAYER), 0.0, 1.0);
     let w = clamp(a * max(1e-2, 3e3 * pow(1.0 - z, 3.0)), 1e-2, 3e3);
     return OitOut(
         vec4<f32>(rgb * a * w, a * w),

@@ -36,6 +36,11 @@ struct Uniforms {
     has_sdf_uv_buf: u32,
     num_clip_planes: u32,
     object_id: u32,
+    // The layer of the first piece, or NO_LAYER, and then the depth that the plot has without layers.
+    first_layer: u32,
+    flat_depth: f32,
+    _pad0: u32,
+    _pad1: u32,
 };
 
 struct SpriteAttrs {
@@ -188,6 +193,9 @@ fn sprite_corner(vid: u32, src_idx: u32, qs: vec2<f32>, qo: vec2<f32>, mo: vec3<
     let quad_vertex = trans * vec4<f32>(2.0 * padded_bbox_size * local_pos, 0.0, 0.0);
     var final_clip = vclip + quad_vertex;
     final_clip.z = final_clip.z * 0.5 + final_clip.w * 0.5 + final_clip.w * u.depth_shift;
+    if (u.first_layer != NO_LAYER) {
+        final_clip.z = layer_depth(u.first_layer + src_idx) * final_clip.w;
+    }
 
     out.clip_pos = final_clip;
     out.uv = vec2<f32>(0.5) + (base_uv - vec2<f32>(0.5)) * (padded_bbox_size / bbox_radius);
@@ -452,7 +460,7 @@ fn fs_oit(in: VsOut) -> OitOut {
     if (col.a <= 0.001) {
         discard;
     }
-    let z = clamp(in.clip_pos.z, 0.0, 1.0);
+    let z = clamp(select(in.clip_pos.z, u.flat_depth, u.first_layer != NO_LAYER), 0.0, 1.0);
     let w = clamp(col.a * max(1e-2, 3e3 * pow(1.0 - z, 3.0)), 1e-2, 3e3);
     let at = vec2<u32>(in.clip_pos.xy);
     let opaque_z = vec4<f32>(textureLoad(opaque_depth, at, 0), textureLoad(opaque_depth, at, 1), textureLoad(opaque_depth, at, 2), textureLoad(opaque_depth, at, 3));

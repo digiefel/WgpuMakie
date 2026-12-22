@@ -1,5 +1,6 @@
 //! Retained scene graph, coordinate space transforms, and incremental updates.
 
+use crate::flat::{depth_of, plane_of, Plane};
 use crate::opaque::is_opaque;
 use std::sync::OnceLock;
 use crate::decimate::LineLod;
@@ -24,12 +25,19 @@ pub struct PlotEntry {
     pub line_lod: Option<LineLod>,
     pub revision: u64,
     opaque: OnceLock<bool>,
+    plane: OnceLock<Option<Plane>>,
 }
 
 impl PlotEntry {
     /// Whether each marker, line or mesh of the plot hides what is behind it.
     pub fn is_opaque(&self) -> bool {
         *self.opaque.get_or_init(|| is_opaque(&self.payload.primitive))
+    }
+
+    /// The depth that all points of the plot have in the picture, if they have the same.
+    pub fn flat_depth(&self, scene: &SceneState) -> Option<f32> {
+        let plane = self.plane.get_or_init(|| plane_of(&self.payload.primitive));
+        depth_of((*plane)?, &self.payload, scene)
     }
 }
 
@@ -173,6 +181,7 @@ impl SceneGraph {
                         line_lod,
                         revision: rev,
                         opaque: OnceLock::new(),
+                        plane: OnceLock::new(),
                     },
                 );
                 if is_new {
@@ -190,6 +199,7 @@ impl SceneGraph {
                     if apply_buffer_patch(&mut entry.payload.primitive, &field, offset_elems, total_elems, data) {
                         entry.line_lod = build_line_lod(&entry.payload.primitive);
                         entry.opaque = OnceLock::new();
+                        entry.plane = OnceLock::new();
                         self.revision += 1;
                         entry.revision = self.revision;
                     }

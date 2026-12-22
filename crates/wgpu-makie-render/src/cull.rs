@@ -13,6 +13,9 @@
 //! the picture is the same as with all pieces. That holds for every size, shape and rotation. Transparent
 //! pieces don't hide anything. They are drawn once, after the opaque plots that may hide them.
 //!
+//! The plots of a 2D axis usually all have the same depth. There, `layers.rs` turns the order of drawing into
+//! depths, so that a marker hides the ones drawn before it.
+//!
 //! A piece of a mesh is a group of 64 triangles that follow each other in its list of faces, because a test
 //! of each triangle would take longer than drawing it. Polygons and surfaces are meshes too.
 
@@ -326,7 +329,7 @@ impl Culled {
             None => ((0..count).collect::<Vec<u32>>(), wgpu::BufferUsages::VERTEX, [pieces.vertices, count, 0, 0, 0]),
         };
         let lists = ["cull_visible_list", "cull_missing_list"].map(|label| numbers(label, storage | usage, &all));
-        let draws = numbers("cull_draws", storage | wgpu::BufferUsages::INDIRECT, &[draw, draw].concat());
+        let draws = numbers("cull_draws", storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC, &[draw, draw].concat());
         let test = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cull_test"),
             layout: &pipelines.test_bgl,
@@ -371,6 +374,19 @@ impl Culled {
     pub fn list(&self, missing: bool) -> (&wgpu::Buffer, &wgpu::Buffer, u64) {
         let which = usize::from(missing);
         (&self.lists[which], &self.draws, which as u64 * DRAW)
+    }
+
+    /// How many pieces count as visible after the last frame, and how many there are.
+    #[cfg(test)]
+    pub fn count_drawn(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> [u32; 2] {
+        let copy = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: DRAW, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&self.draws, 0, &copy, 0, DRAW);
+        queue.submit([encoder.finish()]);
+        copy.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let draw: Vec<u32> = bytemuck::pod_collect_to_vec(&copy.get_mapped_range(..).unwrap());
+        [if self.kind == PieceKind::Mesh { draw[0] / (3 * GROUP_TRIANGLES) } else { draw[1] }, self.count]
     }
 
     pub fn destroy(&self) {

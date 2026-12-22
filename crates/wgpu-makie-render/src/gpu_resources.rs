@@ -306,6 +306,8 @@ pub enum CachedPlotGpu {
         /// The boxes around the groups of triangles, for `cull.rs`, and all corners again if there are enough groups.
         boxes_buf: wgpu::Buffer,
         corners: Arc<[u32]>,
+        /// How many layers the triangles have, if their order allows layers: see `mesh_layers`.
+        layers: Option<u32>,
     },
     MeshScatter {
         uniform_buf: wgpu::Buffer,
@@ -402,20 +404,45 @@ fn in_groups(corners: &[u32]) -> bool {
     corners.len() as u32 >= 3 * GROUP_TRIANGLES * FEWEST_GROUPS
 }
 
-/// The box around each group of triangles, as its lowest and then its highest corner.
+/// The layer of each vertex of a mesh, as in `layers.rs`, and the number of layers. Triangles that share
+/// vertices, such as those of one polygon, get the same layer. The result is `None` if later triangles use
+/// vertices of an earlier layer, so that no such numbers follow the order of drawing.
+fn mesh_layers(faces: &[u32], vertices: usize) -> Option<(Vec<u32>, u32)> {
+    let mut layers = vec![0; vertices];
+    let (mut count, mut first, mut last) = (0, 0, 0);
+    for triangle in faces.chunks_exact(3) {
+        let (low, high) = (*triangle.iter().min()?, *triangle.iter().max()?);
+        if count == 0 || low > last {
+            (count, first, last) = (count + 1, low, high);
+        } else if low < first {
+            return None;
+        }
+        last = last.max(high);
+        for &vertex in triangle {
+            *layers.get_mut(vertex as usize)? = count - 1;
+        }
+    }
+    Some((layers, count))
+}
+
+/// The box around each group of triangles, as its lowest and then its highest corner, and its highest layer.
 fn group_boxes(device: &wgpu::Device, queue: &wgpu::Queue, verts: &[MeshVertex], corners: &[u32]) -> wgpu::Buffer {
     let mut boxes: Vec<[f32; 4]> = vec![[0.0; 4]; 2];
     if in_groups(corners) {
         boxes.clear();
         for group in corners.chunks(3 * GROUP_TRIANGLES as usize) {
             let (mut low, mut high) = ([f32::INFINITY; 4], [f32::NEG_INFINITY; 4]);
+            let mut layer = 0;
             for vertex in group.iter().filter_map(|&corner| verts.get(corner as usize)) {
+                layer = layer.max(vertex.layer);
                 // `mesh.wgsl` draws a missing height at 0.
                 let [x, y, z] = vertex.position;
                 for (axis, value) in [x, y, if z.is_nan() { 0.0 } else { z }].into_iter().enumerate() {
                     (low[axis], high[axis]) = (low[axis].min(value), high[axis].max(value));
                 }
             }
+            // A number of type f32 holds only 24 bits exactly.
+            (low[3], high[3]) = ((layer % 65_536) as f32, (layer / 65_536) as f32);
             boxes.extend([low, high]);
         }
     }
@@ -772,6 +799,9 @@ pub fn build_mesh_gpu(
         _ => Vec::new(),
     };
 
+    let faces = data.faces.as_u32_vec().unwrap_or_default();
+    let (layer_of, layers) = mesh_layers(&faces, vcount).unzip();
+    let layer_of: Vec<u32> = layer_of.unwrap_or_default();
     let mut verts = Vec::with_capacity(vcount);
     for i in 0..vcount {
         let p = [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
@@ -802,10 +832,10 @@ pub fn build_mesh_gpu(
             uv,
             color: c,
             scalar: s,
+            layer: layer_of.get(i).copied().unwrap_or(0),
         });
     }
 
-    let faces = data.faces.as_u32_vec().unwrap_or_default();
     let vertex_buf = create_buffer_with_data(
         device,
         queue,
@@ -900,6 +930,7 @@ pub fn build_mesh_gpu(
         pick_from_uv,
         boxes_buf: group_boxes(device, queue, &verts, &faces),
         corners: if in_groups(&faces) { faces.into() } else { Arc::default() },
+        layers,
     }
 }
 
@@ -1258,6 +1289,7 @@ pub fn build_voxels_gpu(
                                 uv: [0.5, 0.5],
                                 color: col,
                                 scalar: 0.0,
+                                layer: 0,
                             });
                         }
                         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -1301,6 +1333,7 @@ pub fn build_voxels_gpu(
         pick_from_uv: false,
         boxes_buf: group_boxes(device, queue, &verts, &indices),
         corners: if in_groups(&indices) { indices.into() } else { Arc::default() },
+        layers: None,
     }
 }
 

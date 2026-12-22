@@ -1,5 +1,6 @@
 pub mod gpu_resources;
 mod cull;
+mod layers;
 mod oit;
 pub mod renderer;
 pub mod uniforms;
@@ -714,13 +715,57 @@ mod tests {
 
     #[test]
     fn leaving_out_hidden_pieces_keeps_the_picture() {
+        for (name, primitive, last) in crowded_plots(1.0) {
+            let plot = |angle: f32, primitive: &PrimitiveKind| PlotPayload {
+                id: 7,
+                scene_id: 1,
+                z_order: 1,
+                visible: true,
+                inspectable: true,
+                overdraw: false,
+                transparency: false,
+                depth_shift: 0.0,
+                space: CoordSpace::Data,
+                markerspace: CoordSpace::Pixel,
+                model: Mat4::from_rotation_y(angle).to_cols_array(),
+                world_normal_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                clip_planes: vec![],
+                primitive: primitive.clone(),
+                inspector: None,
+            };
+            let start = || {
+                let mut graph = SceneGraph::default();
+                graph.apply(ServerMessage::Hello { protocol_version: 1, title: "".into(), size: [160, 160], px_per_unit: 1.0 });
+                graph.apply(ServerMessage::UpsertScene { scene: make_3d_scene(vec![]) });
+                (HeadlessRenderer::new().expect("headless wgpu init"), graph)
+            };
+            // The plot turns in one renderer. In the other one, each picture is the first, which has every piece.
+            let (mut turning, mut graph) = start();
+            for (angle, primitive) in [(0.0, &primitive), (0.3, &primitive), (0.6, &primitive), (3.0, &primitive), (3.0, &last)] {
+                graph.apply(ServerMessage::UpsertPlot { plot: plot(angle, primitive) });
+                let picture = turning.render_rgba8(&mut graph, 160, 160).unwrap();
+                let (mut fresh, mut whole) = start();
+                whole.apply(ServerMessage::UpsertPlot { plot: plot(angle, primitive) });
+                let expected = fresh.render_rgba8(&mut whole, 160, 160).unwrap();
+                let drawn = expected.chunks_exact(4).filter(|pixel| pixel[..3] != [255; 3]).count();
+                assert!(drawn > 2_000, "{name} fill only {drawn} pixels");
+                let different = picture.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(p, q)| p != q).count();
+                // Of two meshes with the same depth in a pixel, the one drawn last shows, which may be another one here.
+                assert!(200 * different < drawn, "{name}, turned by {angle}: {different} pixels differ");
+            }
+        }
+    }
+
+    /// Plots of each kind with enough pieces to leave out the hidden ones, in a cube of side 1.2 whose height is
+    /// multiplied by `height`. The second of each pair has as many pieces as the first, but may have others.
+    fn crowded_plots(height: f32) -> Vec<(&'static str, PrimitiveKind, PrimitiveKind)> {
         let n = 60_000usize;
         let mut state = 1u64;
         let mut random = || {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (state >> 40) as f32 / (1u64 << 24) as f32
         };
-        let positions = TypedBuffer::from_f32(&(0..3 * n).map(|_| 1.2 * random() - 0.6).collect::<Vec<_>>());
+        let positions = TypedBuffer::from_f32(&(0..3 * n).map(|k| if k % 3 == 2 { height } else { 1.0 } * (1.2 * random() - 0.6)).collect::<Vec<_>>());
         let colors = ColorSource::PerVertexRgba { data: TypedBuffer::from_f32(&(0..4 * n).map(|k| if k % 4 == 3 { 1.0 } else { random() }).collect::<Vec<_>>()) };
         let sizes: Vec<f32> = (0..n).map(|_| 2.0 + 14.0 * random()).collect();
         let pairs = |scale: f32| ScalarOrBuffer::Buffer { stride: 2, data: TypedBuffer::from_f32(&sizes.iter().flat_map(|size| [scale * size; 2]).collect::<Vec<_>>()) };
@@ -779,7 +824,7 @@ mod tests {
         for wave in 0..40u32 {
             for k in 0..81 * 81u32 {
                 let (x, y) = ((k % 81) as f32 / 80.0, (k / 81) as f32 / 80.0);
-                corners.extend_from_slice(&[1.2 * x - 0.6, 1.2 * y - 0.6, 0.03 * wave as f32 - 0.6 + 0.05 * (9.0 * x + 5.0 * y).sin()]);
+                corners.extend_from_slice(&[1.2 * x - 0.6, 1.2 * y - 0.6, height * (0.03 * wave as f32 - 0.6 + 0.05 * (9.0 * x + 5.0 * y).sin())]);
                 if k % 81 < 80 && k / 81 < 80 {
                     let k = k + wave * 81 * 81;
                     faces.extend_from_slice(&[k, k + 1, k + 82, k, k + 82, k + 81]);
@@ -806,43 +851,127 @@ mod tests {
         // At the end, the lower waves of the mesh go away, and it still has as many triangles.
         let upper: Vec<u32> = faces.iter().map(|&k| if k < 20 * 81 * 81 { k + 20 * 81 * 81 } else { k }).collect();
         let (mesh, upper) = (mesh(&faces), mesh(&upper));
-        for (name, primitive, last) in [("markers", markers.clone(), markers), ("a line", line.clone(), line), ("meshes", meshes.clone(), meshes), ("a mesh", mesh, upper)] {
-            let plot = |angle: f32, primitive: &PrimitiveKind| PlotPayload {
-                id: 7,
-                scene_id: 1,
-                z_order: 1,
-                visible: true,
-                inspectable: true,
-                overdraw: false,
-                transparency: false,
-                depth_shift: 0.0,
-                space: CoordSpace::Data,
-                markerspace: CoordSpace::Pixel,
-                model: Mat4::from_rotation_y(angle).to_cols_array(),
-                world_normal_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-                clip_planes: vec![],
-                primitive: primitive.clone(),
-                inspector: None,
-            };
+        vec![("markers", markers.clone(), markers), ("a line", line.clone(), line), ("meshes", meshes.clone(), meshes), ("a mesh", mesh, upper)]
+    }
+
+    #[test]
+    fn leaving_out_hidden_pieces_keeps_the_picture_in_2d() {
+        check_2d_pictures(false);
+    }
+
+    #[test]
+    fn transparent_plots_look_the_same_in_2d() {
+        check_2d_pictures(true);
+    }
+
+    /// Compare pictures of a large plot among others. In a 2D axis, all plots have the same depth, and the
+    /// order of drawing decides what is on top.
+    fn check_2d_pictures(transparency: bool) {
+        let plot = |id: u64, z_order: i32, at: [f32; 3], primitive: &PrimitiveKind| PlotPayload {
+            id,
+            scene_id: 1,
+            z_order,
+            visible: true,
+            inspectable: true,
+            overdraw: false,
+            transparency: false,
+            depth_shift: 0.0,
+            space: CoordSpace::Data,
+            markerspace: CoordSpace::Pixel,
+            model: (Mat4::from_translation(at.into()) * Mat4::from_scale(glam::Vec3::splat(6.0))).to_cols_array(),
+            world_normal_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            clip_planes: vec![],
+            primitive: primitive.clone(),
+            inspector: None,
+        };
+        let positions = |n: usize| TypedBuffer::from_f32(&(0..n).flat_map(|k| [0.6 * (0.7 * k as f32).cos(), 0.6 * (1.1 * k as f32).sin(), 0.0]).collect::<Vec<_>>());
+        let circles = |alpha: f32| PrimitiveKind::Scatter(ScatterData {
+            positions: positions(40),
+            colors: ColorSource::Uniform { rgba: [0.9, 0.1, 0.1, alpha] },
+            quad_scale: ScalarOrBuffer::Scalar2([24.0; 2]),
+            quad_offset: ScalarOrBuffer::Scalar2([-12.0; 2]),
+            marker_offset: ScalarOrBuffer::Scalar3([0.0; 3]),
+            rotation: ScalarOrBuffer::Scalar4([0.0, 0.0, 0.0, 1.0]),
+            sdf_uv: ScalarOrBuffer::Scalar4([0.0, 0.0, 1.0, 1.0]),
+            sdf_shape: 0,
+            strokewidth: 0.0,
+            strokecolor: ColorSource::Uniform { rgba: [0.0; 4] },
+            glowwidth: 0.0,
+            glowcolor: [0.0; 4],
+            billboard: true,
+            transform_marker: false,
+            f32c_scale: [1.0; 3],
+            colormap: None,
+        });
+        let line = PrimitiveKind::Lines(LinesData {
+            is_segments: false,
+            positions: positions(30),
+            colors: ColorSource::Uniform { rgba: [0.0, 0.0, 0.0, 1.0] },
+            linewidth: ScalarOrBuffer::Scalar1(2.5),
+            linecap: 0,
+            joinstyle: 0,
+            miter_limit: 4.0,
+            pattern: None,
+            pattern_length: 1.0,
+            colormap: None,
+        });
+        // A mesh scatter plot isn't flat, so an axis with one is drawn in the order of its plots, and whole.
+        let elsewhere = PrimitiveKind::MeshScatter(MeshScatterData {
+            mesh_positions: TypedBuffer::from_f32(&[0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.1]),
+            mesh_faces: TypedBuffer::from_u32(&[0, 1, 2]),
+            mesh_normals: None,
+            mesh_uvs: None,
+            instance_positions: TypedBuffer::from_f32(&[50.0, 50.0, 0.0]),
+            instance_scales: ScalarOrBuffer::Scalar3([1.0; 3]),
+            instance_rotations: ScalarOrBuffer::Scalar4([0.0, 0.0, 0.0, 1.0]),
+            colors: ColorSource::Uniform { rgba: [0.0, 0.0, 0.0, 1.0] },
+            colormap: None,
+            shading: false,
+            diffuse: [1.0; 3],
+            specular: [0.0; 3],
+            shininess: 32.0,
+            backlight: 0.0,
+            transform_marker: false,
+            f32c_scale: [1.0; 3],
+        });
+        for (name, primitive, _) in crowded_plots(0.0).into_iter().filter(|(name, ..)| *name != "meshes") {
             let start = || {
                 let mut graph = SceneGraph::default();
-                graph.apply(ServerMessage::Hello { protocol_version: 1, title: "".into(), size: [160, 160], px_per_unit: 1.0 });
-                graph.apply(ServerMessage::UpsertScene { scene: make_3d_scene(vec![]) });
+                graph.apply(ServerMessage::Hello { protocol_version: 1, title: "".into(), size: [200, 200], px_per_unit: 1.0 });
+                graph.apply(ServerMessage::UpsertScene { scene: make_2d_scene() });
                 (HeadlessRenderer::new().expect("headless wgpu init"), graph)
             };
-            // The plot turns in one renderer. In the other one, each picture is the first, which has every piece.
-            let (mut turning, mut graph) = start();
-            for (angle, primitive) in [(0.0, &primitive), (0.3, &primitive), (0.6, &primitive), (3.0, &primitive), (3.0, &last)] {
-                graph.apply(ServerMessage::UpsertPlot { plot: plot(angle, primitive) });
-                let picture = turning.render_rgba8(&mut graph, 160, 160).unwrap();
+            let (mut renderer, mut graph) = start();
+            // The mesh of the last plot covers the others in the second picture, and is gone in the third.
+            for (x, cover) in [(5.0, 3.0), (5.2, 5.0), (5.4, 20.0), (4.0, 3.0)] {
+                let plots = [
+                    plot(1, 0, [x, 5.0, 0.0], &line),
+                    PlotPayload { transparency, ..plot(2, 1, [x, 5.0, 0.0], &primitive) },
+                    plot(3, 2, [5.0, 5.0, 0.0], &circles(0.5)),
+                    plot(4, 3, [5.0, 5.0, 0.0], &line),
+                    // Drawn last, but behind the others.
+                    plot(5, 4, [5.0, 5.0, -5.0], &circles(1.0)),
+                    plot(6, 5, [cover, 7.0, 0.0], &circles(1.0)),
+                ];
+                for plot in plots.clone() {
+                    graph.apply(ServerMessage::UpsertPlot { plot });
+                }
+                let picture = renderer.render_rgba8(&mut graph, 200, 200).unwrap();
                 let (mut fresh, mut whole) = start();
-                whole.apply(ServerMessage::UpsertPlot { plot: plot(angle, primitive) });
-                let expected = fresh.render_rgba8(&mut whole, 160, 160).unwrap();
-                let drawn = expected.chunks_exact(4).filter(|pixel| pixel[..3] != [255; 3]).count();
-                assert!(drawn > 2_000, "{name} fill only {drawn} pixels");
-                let different = picture.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(p, q)| p != q).count();
-                // Of two meshes with the same depth in a pixel, the one drawn last shows, which may be another one here.
-                assert!(200 * different < drawn, "{name}, turned by {angle}: {different} pixels differ");
+                let mut plots = Vec::from(plots);
+                plots.push(plot(9, 9, [0.0; 3], &elsewhere));
+                // Without layers, the plot at the back has to be drawn first to show through the half-transparent one.
+                plots[4].z_order = -1;
+                for plot in plots {
+                    whole.apply(ServerMessage::UpsertPlot { plot });
+                }
+                let expected = fresh.render_rgba8(&mut whole, 200, 200).unwrap();
+                let different = picture.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(p, q)| p.iter().zip(*q).any(|(p, q)| p.abs_diff(*q) > 1)).count();
+                assert_eq!(different, 0, "{name}, transparent: {transparency}, at {x}");
+            }
+            if !transparency {
+                let [drawn, all] = renderer.renderer.count_drawn(&renderer.device, &renderer.queue, 2).expect("hidden pieces are left out");
+                assert!(4 * drawn < 3 * all, "{name}: {drawn} of {all} pieces are drawn");
             }
         }
     }

@@ -14,6 +14,9 @@ fn piece_bounds(piece: u32) -> Bounds {
     for (var k = 0u; k < 2u; k++) {
         var clip = to_clip(first + k);
         clip.z = (clip.z + clip.w * u.depth_shift) * 0.5 + clip.w * 0.5;
+        if (u.first_layer != NO_LAYER) {
+            clip.z = layer_depth(u.first_layer + piece) * clip.w;
+        }
         bounds = with_point(bounds, clip, reach);
     }
     return bounds;

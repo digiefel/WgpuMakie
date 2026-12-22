@@ -7,7 +7,9 @@ use crate::gpu_resources::{
 };
 use crate::oit::{self, OitPipelines, OitTargets};
 use crate::cull::{CullPipelines, Culled, Farthest, PieceKind, Pieces, GROUP_TRIANGLES, pieces_of};
+use crate::layers::Layers;
 use crate::uniforms::{
+    NO_LAYER,
     LinesUniforms, MeshScatterUniforms, MeshScatterVertex, MeshUniforms, MeshVertex,
     SpritesUniforms, VolumeUniforms,
 };
@@ -29,9 +31,9 @@ pub enum RenderError {
 }
 
 const MSAA_SAMPLES: u32 = 4;
-const SPRITES_WGSL: &str = concat!(include_str!("shaders/samples.wgsl"), include_str!("shaders/sprites.wgsl"));
-const LINES_WGSL: &str = concat!(include_str!("shaders/samples.wgsl"), include_str!("shaders/lines.wgsl"));
-const MESH_WGSL: &str = include_str!("shaders/mesh.wgsl");
+const SPRITES_WGSL: &str = concat!(include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/sprites.wgsl"));
+const LINES_WGSL: &str = concat!(include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/lines.wgsl"));
+const MESH_WGSL: &str = concat!(include_str!("shaders/layers.wgsl"), include_str!("shaders/mesh.wgsl"));
 const MESHSCATTER_WGSL: &str = include_str!("shaders/meshscatter.wgsl");
 
 /// The shader and the render pipelines of one kind of mark, such as lines. Each is made when the first
@@ -226,9 +228,11 @@ pub struct WgpuRenderer {
     depth_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
     pick_color_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
     pick_depth_tex: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
-    cache: GpuResourceCache,
+    pub(crate) cache: GpuResourceCache,
     /// The plots that leave out their hidden pieces, as `cull.rs` describes.
     culled: HashMap<u64, Culled>,
+    /// The flat plots whose pieces have layers, as `layers.rs` describes.
+    pub(crate) layers: HashMap<u64, Layers>,
     /// The depth of the picture at smaller sizes, for a picture of the given size.
     farthest: Option<([u32; 2], Farthest)>,
     /// The numbers 0, 1, 2, …: the pieces of a plot that is drawn whole.
@@ -326,6 +330,7 @@ impl WgpuRenderer {
             pick_depth_tex: None,
             cache: GpuResourceCache::default(),
             culled: HashMap::new(),
+            layers: HashMap::new(),
             farthest: None,
             all_pieces: create_all_pieces(device, queue, 1024),
             id_to_obj: HashMap::new(),
@@ -347,7 +352,7 @@ impl WgpuRenderer {
         self.plot_clip_rect_px = clip_rect_px;
     }
 
-    fn scene_viewport_and_scissor(
+    pub(crate) fn scene_viewport_and_scissor(
         &self,
         graph: &SceneGraph,
         scene: &wgpu_makie_proto::SceneState,
@@ -555,6 +560,8 @@ impl WgpuRenderer {
 
         // Update per-plot uniforms & bind groups
         self.update_plot_uniforms(device, queue, graph);
+        self.layers = self.find_layers(graph, w, h);
+        self.write_layers(queue);
         self.update_culled(device, queue, graph, w, h);
     }
 
@@ -585,7 +592,11 @@ impl WgpuRenderer {
             let scene = graph.scenes.get(&entry.payload.scene_id).map(|node| &node.state);
             let Some(scene) = scene.filter(|scene| scene.visible && entry.payload.visible) else { continue };
             let Some((viewport, _)) = self.scene_viewport_and_scissor(graph, scene, w, h) else { continue };
-            if (entry.is_opaque() || transparent) && pieces.count >= pieces.kind.fewest() {
+            // Of two pieces at the same depth, the one drawn last is on top, and drawing them in two parts would
+            // change which one that is. So a flat plot needs layers.
+            let has_layers = self.layers.contains_key(&pid) && !matches!(&rec.gpu, CachedPlotGpu::Mesh { layers: None, .. });
+            let has_order = || has_layers || entry.flat_depth(scene).is_none();
+            if (entry.is_opaque() || transparent) && pieces.count >= pieces.kind.fewest() && has_order() {
                 found.push((pid, Pieces { viewport, ..pieces }));
             }
         }
@@ -614,6 +625,12 @@ impl WgpuRenderer {
         for culled in old.values() {
             culled.destroy();
         }
+    }
+
+    /// How many pieces of a plot count as visible, and how many it has, if it leaves out the hidden ones.
+    #[cfg(test)]
+    pub fn count_drawn(&self, device: &wgpu::Device, queue: &wgpu::Queue, pid: u64) -> Option<[u32; 2]> {
+        self.culled.get(&pid).map(|culled| culled.count_drawn(device, queue))
     }
 
     /// Whether a plot of `scenes` leaves out its hidden pieces, among the opaque plots or the transparent ones.
@@ -858,6 +875,9 @@ impl WgpuRenderer {
                 });
 
                 self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::Opaque);
+                if !in_two_parts {
+                    self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::Soft);
+                }
             }
             if culls {
                 self.encode_culling(encoder, graph, group);
@@ -879,6 +899,7 @@ impl WgpuRenderer {
                     ..Default::default()
                 });
                 self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::MissingPieces);
+                self.draw_scene_list(&mut rpass, graph, group, fb_width, fb_height, RenderMode::Soft);
             }
 
             let Some(oit) = self.oit.as_ref().filter(|_| can_oit) else { continue };
@@ -942,6 +963,8 @@ impl WgpuRenderer {
                 }
                 match mode {
                     RenderMode::Opaque if entry.payload.transparency => continue,
+                    RenderMode::Opaque if self.is_soft_layer(pid, entry) => continue,
+                    RenderMode::Soft if !self.is_soft_layer(pid, entry) => continue,
                     RenderMode::MissingPieces if !self.culled.get(&pid).is_some_and(|culled| !culled.transparent()) => continue,
                     RenderMode::OitFlat | RenderMode::OitMeshes if !mode.draws_transparent(entry) => continue,
                     RenderMode::Pick if !entry.payload.inspectable => continue,
@@ -1683,6 +1706,9 @@ fn update_one_plot(
                 pattern_len: d.pattern_length,
                 linecap: d.linecap as u32,
                 has_pattern: u32::from(has_pattern),
+                first_layer: NO_LAYER,
+                flat_depth: 0.0,
+                _pad: [0; 2],
             };
             queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
             if bind_group.is_none() {
@@ -1801,6 +1827,9 @@ fn update_one_plot(
                 has_sdf_uv_buf: has_suv,
                 num_clip_planes: n_clips as u32,
                 object_id: obj_id,
+                first_layer: NO_LAYER,
+                flat_depth: 0.0,
+                _pad: [0; 2],
             };
             queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
             if bind_group.is_none() {
@@ -1886,6 +1915,9 @@ fn update_one_plot(
                 has_sdf_uv_buf: has_suv,
                 num_clip_planes: n_clips as u32,
                 object_id: obj_id,
+                first_layer: NO_LAYER,
+                flat_depth: 0.0,
+                _pad: [0; 2],
             };
             queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
             if bind_group.is_none() {
@@ -1974,7 +2006,8 @@ fn update_one_plot(
                 interpolate_tex: u32::from(!*color_tex_nearest),
                 num_dir_lights: lights.num_dir,
                 num_point_lights: lights.num_point,
-                _pad0: [0, 0],
+                first_layer: NO_LAYER,
+                flat_depth: 0.0,
             };
             queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
             if bind_group.is_none() {
@@ -2071,7 +2104,8 @@ fn update_one_plot(
                 interpolate_tex: u32::from(!*color_tex_nearest),
                 num_dir_lights: lights.num_dir,
                 num_point_lights: lights.num_point,
-                _pad0: [0, 0],
+                first_layer: NO_LAYER,
+                flat_depth: 0.0,
             };
             queue.write_buffer(uniform_buf, 0, bytemuck::bytes_of(&u));
             if bind_group.is_none() {
@@ -2416,6 +2450,8 @@ enum RenderMode {
     Opaque,
     /// The pieces of opaque plots that `cull.rs` finds missing in the picture.
     MissingPieces,
+    /// Plots with layers and with soft edges or half-transparent colours, as `layers.rs` describes.
+    Soft,
     /// Transparent markers, lines and text, and then other transparent plots, as `oit.rs` describes.
     OitFlat,
     OitMeshes,
@@ -2484,7 +2520,7 @@ fn create_all_pieces(device: &wgpu::Device, queue: &wgpu::Queue, count: u32) -> 
 }
 
 /// The number of segments of a line with `points` points, or of separate segments with two points each.
-fn segment_count(points: usize, separate: bool) -> u32 {
+pub(crate) fn segment_count(points: usize, separate: bool) -> u32 {
     (if separate { points / 2 } else { points.saturating_sub(1) }) as u32
 }
 
@@ -2517,6 +2553,11 @@ const MESH_VERTICES: &[Option<wgpu::VertexBufferLayout<'static>>] = &[Some(wgpu:
             offset: 48,
             shader_location: 4,
         },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Uint32,
+            offset: 52,
+            shader_location: 5,
+        },
     ],
 })];
 
@@ -2547,10 +2588,10 @@ impl MarkPipelines {
     /// Then nothing is blended, so the graphics card can skip the layers that others hide.
     fn get(&self, mode: RenderMode, opaque: bool) -> &wgpu::RenderPipeline {
         match mode {
-            RenderMode::Opaque | RenderMode::MissingPieces if opaque => self.opaque.get_or_init(|| {
+            RenderMode::Opaque | RenderMode::MissingPieces | RenderMode::Soft if opaque => self.opaque.get_or_init(|| {
                 self.create("fs_opaque", true, MSAA_SAMPLES, &[Some(self.color_format.into())])
             }),
-            RenderMode::Opaque | RenderMode::MissingPieces => self.color.get_or_init(|| {
+            RenderMode::Opaque | RenderMode::MissingPieces | RenderMode::Soft => self.color.get_or_init(|| {
                 self.create("fs_main", true, MSAA_SAMPLES, &[Some(wgpu::ColorTargetState {
                     format: self.color_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),

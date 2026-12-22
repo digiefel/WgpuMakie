@@ -1,5 +1,6 @@
 pub mod camera;
 pub mod decimate;
+pub mod flat;
 pub mod inspector;
 pub mod manipulate;
 pub mod opaque;
