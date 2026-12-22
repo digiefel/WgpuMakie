@@ -311,6 +311,14 @@ pub struct SceneState {
     pub background: [f32; 4],
     pub clear: bool,
     pub visible: bool,
+    /// How far Makie moved the scene toward the reader, by `translate!(scene, 0, 0, z)` on the scene
+    /// and on the scenes that contain it. The open list of a menu has 200, for example.
+    #[serde(default)]
+    pub z: f32,
+    /// How far the scene and the scenes inside it are moved from their viewports, in points to the
+    /// right and up. A program scrolls by this value alone, so the plots stay as they are.
+    #[serde(default)]
+    pub scroll: [f32; 2],
     pub camera: CameraState,
     pub lights: LightState,
 }
@@ -1131,6 +1139,14 @@ pub enum ServerMessage {
     SetEditorVisible {
         visible: bool,
     },
+    /// Show the bar with the tools above the figure, or hide it.
+    SetToolbarVisible {
+        visible: bool,
+    },
+    /// Show how many frames the window drew in the last second, or hide it.
+    SetFpsVisible {
+        visible: bool,
+    },
     /// The answer to `PreviewLayout`: for each change, the box of each block after it.
     LayoutPreview {
         seq: u64,
@@ -1171,6 +1187,23 @@ pub enum PointerEventKind {
     Scroll,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FingerPhase {
+    Started,
+    Moved,
+    Ended,
+}
+
+/// A scroll with two fingers on a touchpad.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Fingers {
+    /// How far down the fingers moved the contents under the pointer, in points.
+    pub points: f64,
+    /// Nothing in a browser, which doesn't tell when the fingers touch the touchpad or leave it.
+    pub phase: Option<FingerPhase>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ClientMessage {
@@ -1201,7 +1234,10 @@ pub enum ClientMessage {
         buttons: u8,
         modifiers: u8,
         kind: PointerEventKind,
+        /// The steps of a scroll, where one step is one notch of a mouse wheel.
         scroll: [f64; 2],
+        /// The same scroll in points, if it came from a touchpad.
+        fingers: Option<Fingers>,
     },
     KeyEvent {
         key: String,

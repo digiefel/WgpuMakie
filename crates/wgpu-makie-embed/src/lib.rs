@@ -6,16 +6,22 @@ use wgpu_makie_editor::{
     draw_toolbar, show_timeline_bar, EditorAction, EditorModel,
 };
 use wgpu_makie_proto::{
-    read_frame, ClientMessage, EditorCommand, LayoutBlockKind, PointerEventKind, ProtoError,
+    read_frame, ClientMessage, EditorCommand, Fingers, LayoutBlockKind, PointerEventKind, ProtoError,
     ServerMessage,
 };
-use wgpu_makie_render::{RenderPipelines, WgpuRenderer};
-#[cfg(not(target_arch = "wasm32"))]
-use wgpu_makie_scene::{element_data_pos, format_tooltip, resolve_picked_sample};
+use wgpu_makie_render::{PendingPick, RenderPipelines, WgpuRenderer};
 use wgpu_makie_scene::{
     point_inside_legend, CameraController, DirectManipController, InteractionUpdate,
-    SceneGraph, ToolMode,
+    SceneGraph, ToolMode, PIXELS_PER_STEP,
 };
+
+// A search of the graphics card for the plot element at a place of the figure.
+struct Search {
+    pick: PendingPick,
+    at: [f64; 2],
+    // Whether the user clicked there, which selects the element.
+    clicked: bool,
+}
 
 /// Embeddable plot and editor session that hosts can drive inside any wgpu surface and egui UI.
 pub struct EmbeddedViewer {
@@ -24,8 +30,15 @@ pub struct EmbeddedViewer {
     pub manip: DirectManipController,
     pub editor: EditorModel,
     pub renderer: WgpuRenderer,
-    pub hover_tooltip: Option<String>,
     pointer_unitless: [f64; 2],
+    // Whether the mouse is on the plot and drags nothing, so that the inspector shows a tooltip, and
+    // whether the mouse or the figure changed since the last search for the element under the mouse.
+    hovering: bool,
+    search_due: bool,
+    search: Option<Search>,
+    // Where the left button went down, and a click that waits for its search.
+    left_down_pos: Option<[f64; 2]>,
+    clicked_at: Option<[f64; 2]>,
     buttons_mask: u8,
     mods_mask: u8,
     interaction_seq: u64,
@@ -59,8 +72,12 @@ impl EmbeddedViewer {
             manip: DirectManipController::default(),
             editor: EditorModel::new(),
             renderer: WgpuRenderer::with_pipelines(device, queue, pipelines),
-            hover_tooltip: None,
             pointer_unitless: [0.0, 0.0],
+            hovering: false,
+            search_due: false,
+            search: None,
+            left_down_pos: None,
+            clicked_at: None,
             buttons_mask: 0,
             mods_mask: 0,
             interaction_seq: 0,
@@ -70,6 +87,7 @@ impl EmbeddedViewer {
 
     /// Apply a decoded [`ServerMessage`] to either the editor model or the retained scene graph.
     pub fn apply_server_message(&mut self, msg: ServerMessage) {
+        self.search_due = true;
         let editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
         if let ServerMessage::LayoutPreview { seq, layouts } = msg {
             self.outbound.extend(self.manip.on_layout_preview(seq, layouts));
@@ -144,8 +162,8 @@ impl EmbeddedViewer {
     }
 
     /// Render the top toolbar UI and queue resulting commands, returning text copied to clipboard.
-    pub fn draw_toolbar_ui(&mut self, ui: &mut egui::Ui, fps: f32, frame_ms: f32) -> Option<String> {
-        let actions = draw_toolbar(ui, &mut self.editor, &self.graph, fps, frame_ms);
+    pub fn draw_toolbar_ui(&mut self, ui: &mut egui::Ui, fps: usize) -> Option<String> {
+        let actions = draw_toolbar(ui, &mut self.editor, &self.graph, fps);
         self.apply_editor_actions(actions)
     }
 
@@ -185,9 +203,11 @@ impl EmbeddedViewer {
     /// gets its size.
     pub fn show_ui(&mut self, ui: &mut egui::Ui) -> (egui::Rect, Option<String>) {
         let mut actions = Vec::new();
-        egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
-            actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, 0.0, 0.0));
-        });
+        if !self.graph.toolbar_hidden {
+            egui::Panel::top("wgpu_makie_top").show(ui, |ui| {
+                actions.extend(draw_toolbar(ui, &mut self.editor, &self.graph, 0));
+            });
+        }
         if self.graph.editor_visible {
             egui::Panel::right("wgpu_makie_editor")
                 .resizable(true)
@@ -288,9 +308,23 @@ impl EmbeddedViewer {
                     modifiers: self.mods_mask,
                     kind: PointerEventKind::Move,
                     scroll: [0.0, 0.0],
+                    fingers: None,
                 });
             }
         }
+        self.update_hovering();
+    }
+
+    /// The mouse left the plot, for a panel or for the outside of the canvas.
+    pub fn on_pointer_leave(&mut self) {
+        self.hovering = false;
+    }
+
+    fn update_hovering(&mut self) {
+        self.hovering = self.editor.tool_mode == ToolMode::Navigate
+            && self.manip.active_drag.is_none()
+            && self.camera.gesture_3d.is_none();
+        self.search_due = true;
     }
 
     /// Handle mouse press (`0 = left, 1 = right, 2 = middle`) in bottom-left coordinates.
@@ -343,6 +377,7 @@ impl EmbeddedViewer {
                         modifiers,
                         kind: PointerEventKind::Down,
                         scroll: [0.0, 0.0],
+                        fingers: None,
                     });
                 } else {
                     let upd = self.camera.on_pointer_down(
@@ -354,6 +389,9 @@ impl EmbeddedViewer {
                     let cam_consumed = self.camera.gesture_3d.is_some()
                         || !matches!(upd, InteractionUpdate::None);
                     self.push_interaction_update(upd);
+                    if button == 0 {
+                        self.left_down_pos = Some(self.pointer_unitless);
+                    }
                     if !cam_consumed {
                         self.outbound.push(ClientMessage::PointerEvent {
                             x: self.pointer_unitless[0],
@@ -362,6 +400,7 @@ impl EmbeddedViewer {
                             modifiers,
                             kind: PointerEventKind::Down,
                             scroll: [0.0, 0.0],
+                            fingers: None,
                         });
                     }
                 }
@@ -374,8 +413,17 @@ impl EmbeddedViewer {
         if button < 3 {
             let bit = 1u8 << button;
             self.buttons_mask &= !bit;
+            let clicked_block = self.manip.clicked_block(self.pointer_unitless).filter(|_| button == 0);
+            // A click on a plot or an inset that a drag could move selects a point.
+            if matches!(
+                clicked_block,
+                Some(LayoutBlockKind::Axis | LayoutBlockKind::Axis3 | LayoutBlockKind::Inset)
+            ) {
+                self.manip.cancel_drag();
+                self.clicked_at = Some(self.pointer_unitless);
+            }
             if button == 0 && self.manip.active_drag.is_some() {
-                if self.manip.clicked_block(self.pointer_unitless) == Some(LayoutBlockKind::Legend) {
+                if clicked_block == Some(LayoutBlockKind::Legend) {
                     self.manip.cancel_drag();
                     self.outbound.push(ClientMessage::PointerEvent {
                         x: self.pointer_unitless[0],
@@ -384,6 +432,7 @@ impl EmbeddedViewer {
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Down,
                         scroll: [0.0, 0.0],
+                        fingers: None,
                     });
                     self.outbound.push(ClientMessage::PointerEvent {
                         x: self.pointer_unitless[0],
@@ -392,6 +441,7 @@ impl EmbeddedViewer {
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Up,
                         scroll: [0.0, 0.0],
+                        fingers: None,
                     });
                 } else {
                     let mo = self
@@ -431,6 +481,12 @@ impl EmbeddedViewer {
                 let had_gesture = self.camera.gesture_3d.is_some();
                 let upd = self.camera.on_pointer_up(&mut self.graph, self.pointer_unitless);
                 self.push_interaction_update(upd);
+                let [x, y] = self.pointer_unitless;
+                if let Some([x0, y0]) = self.left_down_pos.take_if(|_| button == 0) {
+                    if (x - x0).hypot(y - y0) < 4.0 {
+                        self.clicked_at = Some(self.pointer_unitless);
+                    }
+                }
                 if !had_gesture {
                     self.outbound.push(ClientMessage::PointerEvent {
                         x: self.pointer_unitless[0],
@@ -439,10 +495,12 @@ impl EmbeddedViewer {
                         modifiers: self.mods_mask,
                         kind: PointerEventKind::Up,
                         scroll: [0.0, 0.0],
+                        fingers: None,
                     });
                 }
             }
         }
+        self.update_hovering();
     }
 
     /// A scroll of `dx` and `dy` steps. Positive steps move the content right and down, as GLFW
@@ -462,6 +520,7 @@ impl EmbeddedViewer {
                 modifiers,
                 kind: PointerEventKind::Scroll,
                 scroll: [dx, clamped_dy],
+                fingers: Some(Fingers { points: dy * PIXELS_PER_STEP, phase: None }),
             });
         }
     }
@@ -486,141 +545,57 @@ impl EmbeddedViewer {
         });
     }
 
-    /// Update the hover tooltip using GPU picking on native targets (noop on WASM where sync readback is skipped).
-    pub fn update_hover_pick(
+    /// While the inspector is on, show the values of the plot element under the mouse in a tooltip, and
+    /// select the element that the user clicked. The graphics card looks for the element, one search
+    /// at a time, and answers a frame or two later. Call this at each frame, before
+    /// [`EmbeddedViewer::show_ui`], with the size of the surface in pixels: it takes the answer that
+    /// has arrived and starts the next search. Gives whether an answer is still to come, so that the
+    /// host draws another frame for it.
+    pub fn update_inspector(
         &mut self,
-        #[allow(unused)] device: &wgpu::Device,
-        #[allow(unused)] queue: &wgpu::Queue,
-        #[allow(unused)] fb_width: u32,
-        #[allow(unused)] fb_height: u32,
-    ) {
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        fb_width: u32,
+        fb_height: u32,
+    ) -> bool {
         if !self.editor.show_inspector_dock {
-            self.hover_tooltip = None;
+            self.search = None;
+            self.clicked_at = None;
             self.editor.hovered_sample = None;
-            return;
+            return false;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let x = self.pointer_unitless[0].round() as i32;
-            let y = self.pointer_unitless[1].round() as i32;
-            let Ok(hits) = self.renderer.pick_region(
-                device,
-                queue,
-                &mut self.graph,
-                fb_width,
-                fb_height,
-                x,
-                y,
-                5,
-            ) else {
-                self.hover_tooltip = None;
-                self.editor.hovered_sample = None;
-                return;
+        if !self.hovering {
+            self.editor.hovered_sample = None;
+        }
+        if let Some(search) = &self.search {
+            let Some(hits) = search.pick.hits() else {
+                return true;
             };
-            let Some(&(plot_id, raw_elem_idx)) = hits.first() else {
-                self.hover_tooltip = None;
-                self.editor.hovered_sample = None;
-                return;
-            };
-            let resolved =
-                resolve_picked_sample(&self.graph, plot_id, raw_elem_idx, self.pointer_unitless);
-            let Some(entry) = self.graph.plots.get(&plot_id) else {
-                self.hover_tooltip = None;
-                self.editor.hovered_sample = None;
-                return;
-            };
-            let is_3d = self.graph.is_3d_scene(entry.payload.scene_id);
-            let (elem_idx, pos) = if let Some((idx, dpos, _)) = resolved {
-                self.editor.hovered_sample = Some((plot_id, idx, dpos));
-                (idx, dpos)
-            } else {
-                self.editor.hovered_sample = None;
-                (
-                    raw_elem_idx,
-                    [self.pointer_unitless[0], self.pointer_unitless[1], 0.0],
-                )
-            };
-            if let Some(custom) = self.editor.custom_tooltips.get(&(plot_id, elem_idx)) {
-                self.hover_tooltip = Some(custom.clone());
-            } else {
-                self.hover_tooltip = Some(format_tooltip(
-                    entry.payload.inspector.as_ref(),
-                    pos,
-                    elem_idx,
-                    is_3d,
-                ));
-                if self.editor.has_custom_inspector_callback() {
-                    self.outbound.push(ClientMessage::EditorCommand {
-                        command: EditorCommand::RequestCustomTooltip {
-                            plot_id,
-                            element_index: elem_idx,
-                            pos,
-                        },
-                    });
-                }
+            // Julia can have removed the plot since the search started.
+            let hit = hits
+                .ok()
+                .and_then(|hits| hits.first().copied())
+                .filter(|(plot_id, _)| self.graph.plots.contains_key(plot_id));
+            if self.hovering {
+                self.outbound.extend(self.editor.hover(&self.graph, hit, search.at));
             }
-        }
-    }
-
-    /// Execute click picking and record selection in `EditorModel` and outbound queue.
-    pub fn pick_and_select(
-        &mut self,
-        #[allow(unused)] device: &wgpu::Device,
-        #[allow(unused)] queue: &wgpu::Queue,
-        #[allow(unused)] fb_width: u32,
-        #[allow(unused)] fb_height: u32,
-    ) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let x = self.pointer_unitless[0].round() as i32;
-            let y = self.pointer_unitless[1].round() as i32;
-            if let Ok(hits) = self.renderer.pick_region(
-                device,
-                queue,
-                &mut self.graph,
-                fb_width,
-                fb_height,
-                x,
-                y,
-                5,
-            ) {
-                let (sel, pos) = match hits.first().copied() {
-                    Some((p, raw_i)) => {
-                        if let Some((ri, rpos, _)) =
-                            resolve_picked_sample(&self.graph, p, raw_i, self.pointer_unitless)
-                        {
-                            (Some((p, ri)), Some(rpos))
-                        } else {
-                            let fallback_pos = element_data_pos(&self.graph, p, raw_i);
-                            (Some((p, raw_i)), fallback_pos)
-                        }
-                    }
-                    None => (None, None),
-                };
-                self.editor.set_selection(sel, pos);
-                let (pid, idx) = match sel {
-                    Some((p, i)) => (Some(p), Some(i)),
-                    None => (None, None),
-                };
-                self.outbound.push(ClientMessage::SelectionChanged {
-                    plot_id: pid,
-                    element_index: idx,
-                });
-                if let (Some((p, i)), Some(ppos)) =
-                    (self.editor.selected_elem, self.editor.selected_pos)
-                {
-                    if self.editor.has_custom_inspector_callback() {
-                        self.outbound.push(ClientMessage::EditorCommand {
-                            command: EditorCommand::RequestCustomTooltip {
-                                plot_id: p,
-                                element_index: i,
-                                pos: ppos,
-                            },
-                        });
-                    }
-                }
+            if search.clicked {
+                self.outbound.extend(self.editor.click(&self.graph, hit, search.at));
             }
+            self.search = None;
         }
+        let clicked_at = self.clicked_at.take();
+        if clicked_at.is_none() && !(self.hovering && self.search_due) {
+            return false;
+        }
+        let at = clicked_at.unwrap_or(self.pointer_unitless);
+        self.search_due = at != self.pointer_unitless;
+        let [x, y] = at.map(|v| v.round() as i32);
+        let pick = self
+            .renderer
+            .start_pick(device, queue, &mut self.graph, fb_width, fb_height, x, y, 5);
+        self.search = Some(Search { pick, at, clicked: clicked_at.is_some() });
+        true
     }
 }
 
@@ -660,6 +635,8 @@ mod tests {
                     background: [1.0, 1.0, 1.0, 1.0],
                     clear: true,
                     visible: true,
+                    z: 0.0,
+                    scroll: [0.0; 2],
                     camera: CameraState {
                         view: glam::Mat4::IDENTITY.to_cols_array(),
                         projection: proj.to_cols_array(),
@@ -810,7 +787,12 @@ mod tests {
 
         ev.editor.show_inspector_dock = true;
         ev.on_pointer_move(100.0, 100.0);
-        ev.pick_and_select(&hr.device, &hr.queue, 200, 200);
+        ev.on_pointer_down(0, 0);
+        ev.on_pointer_up(0);
+        assert!(ev.update_inspector(&hr.device, &hr.queue, 200, 200));
+        hr.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert!(!ev.update_inspector(&hr.device, &hr.queue, 200, 200));
+        assert_eq!(ev.editor.hovered_sample.map(|(p, _, _)| p), Some(77));
         assert_eq!(ev.editor.selected_elem.map(|(p, _)| p), Some(77));
         let out_raw = ev.drain_outbound_raw().unwrap();
         assert!(!out_raw.is_empty());
@@ -818,7 +800,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut ui_out = ctx.run_ui(egui::RawInput::default(), |ui| {
             egui::Panel::top("tb").show(ui, |ui| {
-                let _ = ev.draw_toolbar_ui(ui, 120.0, 8.3);
+                let _ = ev.draw_toolbar_ui(ui, 120);
             });
             egui::Panel::right("ed").show(ui, |ui| {
                 let _ = ev.draw_editor_ui(ui);

@@ -1,87 +1,91 @@
 # Reactive Scene, Axis, and Plot synchronization from Julia to the Rust viewer.
 
-function _extract_scene_state(scene::Scene, parent_id::Union{Nothing, UInt64})
-    sid = UInt64(objectid(scene))
+function scene_message!(batch::Batch, scene::Scene)
+    camera, controls = scene.camera, Makie.cameracontrols(scene)
     area = Makie.viewport(scene)[]
-    orig = minimum(area)
-    w = widths(area)
-    cam = scene.camera
-    cc = Makie.cameracontrols(scene)
-    is_3d = cc isa Makie.Camera3D
-    lookat = is_3d ? Float32[cc.lookat[]...] : Float32[0.0f0, 0.0f0, 0.0f0]
-    upvec = is_3d ? Float32[cc.upvector[]...] : Float32[0.0f0, 1.0f0, 0.0f0]
-    fov = is_3d ? Float32(cc.fov[]) : 45.0f0
-    near = is_3d ? Float32(cc.near[]) : 0.1f0
-    far = is_3d ? Float32(cc.far[]) : 100.0f0
+    message = open_message!(batch, "upsert_scene")
+    state = open!(batch, "scene")
+    field!(batch, "id", UInt64(objectid(scene)))
+    field!(batch, "parent", isnothing(scene.parent) ? nothing : UInt64(objectid(scene.parent)))
+    floats!(batch, "viewport", (minimum(area)..., widths(area)...), 4)
+    color!(batch, "background", scene.backgroundcolor[])
+    field!(batch, "clear", Bool(Makie.to_value(scene.clear)))
+    field!(batch, "visible", Bool(Makie.to_value(scene.visible)))
+    field!(batch, "z", Float32(scene.transformation.model[][3, 4]))
+    floats!(batch, "scroll", scene_offset(scene), 2)
+    view = open!(batch, "camera")
+    floats!(batch, "view", camera.view[], 16)
+    floats!(batch, "projection", camera.projection[], 16)
+    floats!(batch, "projectionview", camera.projectionview[], 16)
+    floats!(batch, "eyeposition", camera.eyeposition[], 3)
+    floats!(batch, "resolution", camera.resolution[], 2)
+    camera_controls!(batch, controls)
+    close!(batch, view)
+    lights!(batch, scene)
+    close!(batch, state)
+    close!(batch, message)
+    return
+end
 
-    bg = Makie.to_color(scene.backgroundcolor[])
-    amb = haskey(scene.compute, :ambient_color) ? scene.compute[:ambient_color][] : RGBf(0.3, 0.3, 0.3)
-    dcol = haskey(scene.compute, :dirlight_color) ? scene.compute[:dirlight_color][] : RGBf(0.8, 0.8, 0.8)
-    ddir = haskey(scene.compute, :dirlight_direction) ? scene.compute[:dirlight_direction][] : Vec3f(1, 1, 1)
-    cam_rel = haskey(scene.compute, :dirlight_cam_relative) ? Bool(scene.compute[:dirlight_cam_relative][]) : false
+function camera_controls!(batch, controls::Makie.Camera3D)
+    field!(batch, "is_3d", true)
+    floats!(batch, "lookat", controls.lookat[], 3)
+    floats!(batch, "upvector", controls.upvector[], 3)
+    field!(batch, "fov", Float32(controls.fov[]))
+    field!(batch, "near", Float32(controls.near[]))
+    field!(batch, "far", Float32(controls.far[]))
+    return
+end
+function camera_controls!(batch, controls)
+    field!(batch, "is_3d", false)
+    floats!(batch, "lookat", (0, 0, 0), 3)
+    floats!(batch, "upvector", (0, 1, 0), 3)
+    field!(batch, "fov", 45.0f0)
+    field!(batch, "near", 0.1f0)
+    field!(batch, "far", 100.0f0)
+    return
+end
 
-    dir_lights = Dict{String, Any}[]
-    point_lights = Dict{String, Any}[]
-    raw_lights = if isdefined(Makie, :get_lights)
-        try
-            Makie.get_lights(scene)
-        catch
-            Any[]
-        end
-    else
-        Any[]
+function lights!(batch, scene)
+    given(name, default) = haskey(scene.compute, name) ? scene.compute[name][] : default
+    all_lights = try
+        Makie.get_lights(scene)
+    catch
+        Makie.AbstractLight[]
     end
-    for l in raw_lights
-        if l isa Makie.DirectionalLight
-            push!(dir_lights, Dict{String, Any}(
-                "color" => pack_rgb(l.color),
-                "direction" => pack_vec3(l.direction),
-                "camera_relative" => Bool(l.camera_relative),
-            ))
-        elseif l isa Makie.PointLight
-            push!(point_lights, Dict{String, Any}(
-                "color" => pack_rgb(l.color),
-                "position" => pack_vec3(l.position),
-                "attenuation" => Float32[Float32(l.attenuation[1]), Float32(l.attenuation[2])],
-            ))
-        elseif l isa Makie.SpotLight
-            push!(point_lights, Dict{String, Any}(
-                "color" => pack_rgb(l.color),
-                "position" => pack_vec3(l.position),
-                "attenuation" => Float32[1.0f0, 0.0f0],
-            ))
+    is_point(light) = light isa Union{Makie.PointLight, Makie.SpotLight}
+    is_directional(light) = light isa Makie.DirectionalLight
+    lights = open!(batch, "lights")
+    color!(batch, "ambient", given(:ambient_color, RGBf(0.3, 0.3, 0.3)), 3)
+    color!(batch, "dir_color", given(:dirlight_color, RGBf(0.8, 0.8, 0.8)), 3)
+    floats!(batch, "dir_direction", given(:dirlight_direction, Vec3f(1, 1, 1)), 3)
+    field!(batch, "camera_relative", Bool(given(:dirlight_cam_relative, false)))
+    for (name, belongs) in (("dir_lights", is_directional), ("point_lights", is_point))
+        name!(batch, name)
+        list!(batch, count(belongs, all_lights))
+        for light in all_lights
+            belongs(light) && light!(batch, light)
         end
     end
+    close!(batch, lights)
+    return
+end
 
-    return Dict{String, Any}(
-        "id" => sid,
-        "parent" => parent_id,
-        "viewport" => Float32[Float32(orig[1]), Float32(orig[2]), Float32(w[1]), Float32(w[2])],
-        "background" => pack_rgba(bg),
-        "clear" => Bool(Makie.to_value(scene.clear)),
-        "visible" => Bool(Makie.to_value(scene.visible)),
-        "camera" => Dict{String, Any}(
-            "view" => pack_mat4(cam.view[]),
-            "projection" => pack_mat4(cam.projection[]),
-            "projectionview" => pack_mat4(cam.projectionview[]),
-            "eyeposition" => pack_vec3(cam.eyeposition[]),
-            "resolution" => pack_vec2(cam.resolution[]),
-            "is_3d" => is_3d,
-            "lookat" => lookat,
-            "upvector" => upvec,
-            "fov" => fov,
-            "near" => near,
-            "far" => far,
-        ),
-        "lights" => Dict{String, Any}(
-            "ambient" => pack_rgb(amb),
-            "dir_color" => pack_rgb(dcol),
-            "dir_direction" => pack_vec3(ddir),
-            "camera_relative" => cam_rel,
-            "dir_lights" => dir_lights,
-            "point_lights" => point_lights,
-        ),
-    )
+function light!(batch::Batch, light::Makie.DirectionalLight)
+    fields = open!(batch)
+    color!(batch, "color", light.color, 3)
+    floats!(batch, "direction", light.direction, 3)
+    field!(batch, "camera_relative", Bool(light.camera_relative))
+    close!(batch, fields)
+    return
+end
+function light!(batch::Batch, light::Union{Makie.PointLight, Makie.SpotLight})
+    fields = open!(batch)
+    color!(batch, "color", light.color, 3)
+    floats!(batch, "position", light.position, 3)
+    floats!(batch, "attenuation", light isa Makie.PointLight ? light.attenuation : (1, 0), 2)
+    close!(batch, fields)
+    return
 end
 
 function _expand_auto_limits(lo_raw::Float64, hi_raw::Float64, scale, margins)::Tuple{Float64, Float64}
@@ -140,58 +144,60 @@ function _axis_dim_reset_limits(ax::Makie.Axis, dim::Int, fb_lo::Float64, fb_hi:
     )
 end
 
-function _extract_axis_meta(ax::Makie.Axis)
-    aid = UInt64(objectid(ax))
+function axis_message!(batch::Batch, ax::Makie.Axis)
+    limits = ax.finallimits[]
+    (x0, y0), (x1, y1) = minimum(limits), maximum(limits)
+    rx0, rx1 = _axis_dim_reset_limits(ax, 1, Float64(x0), Float64(x1))
+    ry0, ry1 = _axis_dim_reset_limits(ax, 2, Float64(y0), Float64(y1))
+    message = open_message!(batch, "upsert_axis_meta")
+    axis = open!(batch, "axis")
+    field!(batch, "axis_id", UInt64(objectid(ax)))
+    field!(batch, "data_scene_id", UInt64(objectid(ax.scene)))
+    field!(batch, "block_scene_id", UInt64(objectid(ax.blockscene)))
+    field!(batch, "limits", map(Float64, (x0, y0, x1, y1)))
+    field!(batch, "reset_limits", (rx0, ry0, rx1, ry1))
+    field!(batch, "xscale", pack_axis_scale(ax.xscale[]))
+    field!(batch, "yscale", pack_axis_scale(ax.yscale[]))
+    field!(batch, "xreversed", Bool(ax.xreversed[]))
+    field!(batch, "yreversed", Bool(ax.yreversed[]))
     rescaling = ax.scene.float32convert.scaling[]
-    lims = ax.finallimits[]
-    mn = minimum(lims)
-    mx = maximum(lims)
-    rx0, rx1 = _axis_dim_reset_limits(ax, 1, Float64(mn[1]), Float64(mx[1]))
-    ry0, ry1 = _axis_dim_reset_limits(ax, 2, Float64(mn[2]), Float64(mx[2]))
-    prot = ax.layoutobservables.protrusions[]
-    linked_x = UInt64[UInt64(objectid(a)) for a in ax.xaxislinks]
-    linked_y = UInt64[UInt64(objectid(a)) for a in ax.yaxislinks]
-
-    return Dict{String, Any}(
-        "axis_id" => aid,
-        "data_scene_id" => UInt64(objectid(ax.scene)),
-        "block_scene_id" => UInt64(objectid(ax.blockscene)),
-        "limits" => Float64[mn[1], mn[2], mx[1], mx[2]],
-        "reset_limits" => Float64[rx0, ry0, rx1, ry1],
-        "xscale" => pack_axis_scale(ax.xscale[]),
-        "yscale" => pack_axis_scale(ax.yscale[]),
-        "xreversed" => Bool(ax.xreversed[]),
-        "yreversed" => Bool(ax.yreversed[]),
-        "rescaling" => Dict{String, Any}(
-            "scale" => Float64[rescaling.scale[1], rescaling.scale[2]],
-            "offset" => Float64[rescaling.offset[1], rescaling.offset[2]],
-        ),
-        "protrusions" => Float32[Float32(prot.left), Float32(prot.right), Float32(prot.bottom), Float32(prot.top)],
-        "xaxis_top" => (ax.xaxisposition[] === :top),
-        "yaxis_right" => (ax.yaxisposition[] === :right),
-        "linked_x" => linked_x,
-        "linked_y" => linked_y,
-        "makie_tick_plot_ids" => UInt64[],
-        "custom_xticks" => (ax.xticks[] !== Makie.automatic),
-        "custom_yticks" => (ax.yticks[] !== Makie.automatic),
-        "xlabel" => string(ax.xlabel[]),
-        "ylabel" => string(ax.ylabel[]),
-        "title" => string(ax.title[]),
-        "decorations" => Dict{String, Any}(
-            "xgridvisible" => Bool(ax.xgridvisible[]),
-            "ygridvisible" => Bool(ax.ygridvisible[]),
-            "xminorgridvisible" => Bool(ax.xminorgridvisible[]),
-            "yminorgridvisible" => Bool(ax.yminorgridvisible[]),
-            "xticksvisible" => Bool(ax.xticksvisible[]),
-            "yticksvisible" => Bool(ax.yticksvisible[]),
-            "xminorticksvisible" => Bool(ax.xminorticksvisible[]),
-            "yminorticksvisible" => Bool(ax.yminorticksvisible[]),
-            "topspinevisible" => Bool(ax.topspinevisible[]),
-            "rightspinevisible" => Bool(ax.rightspinevisible[]),
-            "bottomspinevisible" => Bool(ax.bottomspinevisible[]),
-            "leftspinevisible" => Bool(ax.leftspinevisible[]),
-        ),
-    )
+    scaling = open!(batch, "rescaling")
+    field!(batch, "scale", (Float64(rescaling.scale[1]), Float64(rescaling.scale[2])))
+    field!(batch, "offset", (Float64(rescaling.offset[1]), Float64(rescaling.offset[2])))
+    close!(batch, scaling)
+    outside = ax.layoutobservables.protrusions[]
+    floats!(batch, "protrusions", (outside.left, outside.right, outside.bottom, outside.top), 4)
+    field!(batch, "xaxis_top", ax.xaxisposition[] === :top)
+    field!(batch, "yaxis_right", ax.yaxisposition[] === :right)
+    for (name, linked) in (("linked_x", ax.xaxislinks), ("linked_y", ax.yaxislinks))
+        name!(batch, name)
+        list!(batch, length(linked))
+        foreach(other -> value!(batch, UInt64(objectid(other))), linked)
+    end
+    name!(batch, "makie_tick_plot_ids")
+    list!(batch, 0)
+    field!(batch, "custom_xticks", ax.xticks[] !== Makie.automatic)
+    field!(batch, "custom_yticks", ax.yticks[] !== Makie.automatic)
+    field!(batch, "xlabel", string(ax.xlabel[]))
+    field!(batch, "ylabel", string(ax.ylabel[]))
+    field!(batch, "title", string(ax.title[]))
+    decorations = open!(batch, "decorations")
+    field!(batch, "xgridvisible", Bool(ax.xgridvisible[]))
+    field!(batch, "ygridvisible", Bool(ax.ygridvisible[]))
+    field!(batch, "xminorgridvisible", Bool(ax.xminorgridvisible[]))
+    field!(batch, "yminorgridvisible", Bool(ax.yminorgridvisible[]))
+    field!(batch, "xticksvisible", Bool(ax.xticksvisible[]))
+    field!(batch, "yticksvisible", Bool(ax.yticksvisible[]))
+    field!(batch, "xminorticksvisible", Bool(ax.xminorticksvisible[]))
+    field!(batch, "yminorticksvisible", Bool(ax.yminorticksvisible[]))
+    field!(batch, "topspinevisible", Bool(ax.topspinevisible[]))
+    field!(batch, "rightspinevisible", Bool(ax.rightspinevisible[]))
+    field!(batch, "bottomspinevisible", Bool(ax.bottomspinevisible[]))
+    field!(batch, "leftspinevisible", Bool(ax.leftspinevisible[]))
+    close!(batch, decorations)
+    close!(batch, axis)
+    close!(batch, message)
+    return
 end
 
 function _schedule_flush!(screen)
@@ -210,13 +216,21 @@ function _schedule_flush!(screen)
     return nothing
 end
 
-struct _PlotDirtyHook
-    screen::Any
-    scene::Scene
-    plot::AbstractPlot
+# Notes which attributes of a plot Makie changed since the last update. An update takes `names` and
+# leaves its own empty set, `taken`, in their place.
+mutable struct _PlotDirtyHook
+    const screen::Any
+    const scene::Scene
+    const plot::AbstractPlot
+    names::Set{Symbol}
+    taken::Set{Symbol}
 end
-function (h::_PlotDirtyHook)(_)
-    @lock h.screen.sync_lock push!(h.screen.dirty_plots, (h.scene, h.plot))
+_PlotDirtyHook(screen, scene, plot) = _PlotDirtyHook(screen, scene, plot, Set{Symbol}(), Set{Symbol}())
+function (h::_PlotDirtyHook)(names)
+    @lock h.screen.sync_lock begin
+        isempty(h.names) && !isempty(names) && push!(h.screen.changed_plots, h)
+        union!(h.names, names)
+    end
     _schedule_flush!(h.screen)
     return nothing
 end
@@ -248,7 +262,8 @@ function _register_plot_observers!(screen, scene::Scene, plot::AbstractPlot)
         pid = UInt64(objectid(plot))
         screen.id_to_plot[pid] = plot
         if !haskey(screen.plot_observers, pid)
-            obs_fn = on(_PlotDirtyHook(screen, scene, plot), plot.attributes.onchange)
+            ## Before the listener of Makie, which removes most of the names.
+            obs_fn = on(_PlotDirtyHook(screen, scene, plot), plot.attributes.onchange; priority = 1000)
             screen.plot_observers[pid] = (plot, obs_fn)
         end
     end
@@ -258,7 +273,7 @@ function _register_plot_observers!(screen, scene::Scene, plot::AbstractPlot)
     return nothing
 end
 
-function _collect_scene_plots!(screen, scene::Scene, plots::Vector{Plot}, msgs::Vector{Dict{String, Any}}, z_counter::Ref{Int32}, parent_inspectable::Bool = true)
+function _collect_scene_plots!(screen, scene::Scene, plots::Vector{Plot}, msgs::Batch, z_counter::Ref{Int32}, parent_inspectable::Bool = true)
     sid = UInt64(objectid(scene))
     for plot in plots
         eff_inspectable = parent_inspectable && (!haskey(plot, :inspectable) || Bool(plot.inspectable[]))
@@ -269,9 +284,7 @@ function _collect_scene_plots!(screen, scene::Scene, plots::Vector{Plot}, msgs::
             z_counter[] += Int32(1)
             z = z_counter[]
             screen.plot_zorder[pid] = z
-            msg, extras = _build_plot_payload(screen, scene, plot, pid, sid, z; inspectable_override = eff_inspectable)
-            append!(msgs, extras)
-            !isnothing(msg) && push!(msgs, msg)
+            plot_message!(msgs, screen, scene, plot, pid, z; inspectable_override = eff_inspectable)
             _register_plot_observers!(screen, scene, plot)
         end
         if !isempty(plot.plots)
@@ -290,10 +303,13 @@ function _register_scene_observers!(screen, scene::Scene, parent_id::Union{Nothi
         on(_SceneDirtyHook(screen, scene, parent_id, true), Makie.viewport(scene)),
         on(_SceneDirtyHook(screen, scene, parent_id, true), scene.backgroundcolor),
         on(_SceneDirtyHook(screen, scene, parent_id, true), scene.visible),
+        on(_SceneDirtyHook(screen, scene, parent_id, true), scene.transformation.model),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.camera.projectionview),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.camera.eyeposition),
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.compute.onchange),
     ]
+    camera = Makie.cameracontrols(scene)
+    camera isa ScrollCamera && push!(obs_list, on(_SceneDirtyHook(screen, scene, parent_id, true), camera.offset))
     screen.scene_observers[sid] = obs_list
     return nothing
 end
@@ -305,15 +321,12 @@ function _mark_scene_dirty!(screen, scene::Scene, parent_id::Union{Nothing, UInt
     return
 end
 
-function _collect_subtree_msgs!(screen, scene::Scene, parent_id::Union{Nothing, UInt64}, msgs::Vector{Dict{String, Any}}, z_counter::Ref{Int32} = Ref(Int32(0)))
+function _collect_subtree_msgs!(screen, scene::Scene, parent_id::Union{Nothing, UInt64}, msgs::Batch, z_counter::Ref{Int32} = Ref(Int32(0)))
     sid = UInt64(objectid(scene))
     screen.id_to_scene[sid] = scene
     _register_scene_observers!(screen, scene, parent_id)
 
-    push!(msgs, Dict{String, Any}(
-        "op" => "upsert_scene",
-        "scene" => _extract_scene_state(scene, parent_id),
-    ))
+    scene_message!(msgs, scene)
     _collect_scene_plots!(screen, scene, scene.plots, msgs, z_counter)
 
     for child in scene.children
@@ -323,7 +336,7 @@ function _collect_subtree_msgs!(screen, scene::Scene, parent_id::Union{Nothing, 
 end
 
 function _sync_subtree!(screen, scene::Scene, parent_id::Union{Nothing, UInt64}, z_counter::Ref{Int32} = Ref(Int32(0)))
-    msgs = Dict{String, Any}[]
+    msgs = Batch(screen)
     _collect_subtree_msgs!(screen, scene, parent_id, msgs, z_counter)
 
     if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
@@ -333,15 +346,13 @@ function _sync_subtree!(screen, scene::Scene, parent_id::Union{Nothing, UInt64},
 end
 
 # Send `msgs`, which can draw or remove plots, and then note the points that the viewer has.
-function _send_batch!(screen, msgs)
+function _send_batch!(screen, msgs::Batch)
     @lock FIGURE_LOCK begin
-        send_msg!(screen.viewer, Dict{String, Any}("op" => "batch", "messages" => msgs))
-        for msg in msgs
-            if msg["op"] == "remove_plot"
-                delete!(screen.sent_points, msg["id"])
-            elseif msg["op"] == "upsert_plot" && msg["plot"]["primitive"]["kind"] in ("lines", "scatter")
-                screen.sent_points[msg["plot"]["id"]] = get(msg["plot"]["primitive"]["positions"], "id", UInt64(0))
-            end
+        send_msg!(screen.viewer, msgs)
+        foreach(((plot, points),) -> screen.sent_points[plot] = points, msgs.points)
+        for plot in msgs.removed
+            delete!(screen.sent_points, plot)
+            delete!(screen.sent_values, plot)
         end
     end
     return nothing
@@ -367,7 +378,7 @@ function _sync_new_axes!(screen)
     figure = screen.figure
     isnothing(figure) && return nothing
     any(blk -> blk isa Makie.Axis && !haskey(screen.id_to_axis, UInt64(objectid(blk))), figure.content) || return nothing
-    msgs = Dict{String, Any}[]
+    msgs = Batch(screen)
     _collect_figure_axes_msgs!(screen, figure, msgs)
     _collect_layout_meta_msg!(screen, figure, msgs)
     _send_batch!(screen, msgs)
@@ -377,7 +388,7 @@ end
 function _collect_figure_axes_msgs!(
     screen,
     figure::Union{Nothing, Makie.Figure},
-    msgs::Vector{Dict{String, Any}},
+    msgs::Batch,
     emitted_axes::Union{Nothing, Set{UInt64}} = nothing,
 )
     isnothing(figure) && return nothing
@@ -387,10 +398,7 @@ function _collect_figure_axes_msgs!(
             aid = UInt64(objectid(blk))
             push!(live_axes, aid)
             _track_axis!(screen, blk)
-            push!(msgs, Dict{String, Any}(
-                "op" => "upsert_axis_meta",
-                "axis" => _extract_axis_meta(blk),
-            ))
+            axis_message!(msgs, blk)
             !isnothing(emitted_axes) && push!(emitted_axes, aid)
         elseif blk isa Makie.Axis3
             aid = UInt64(objectid(blk))
@@ -405,7 +413,9 @@ function _collect_figure_axes_msgs!(
             pop!(screen.id_to_axis, aid, nothing)
             o = pop!(screen.axis_observers, aid, nothing)
             if !isnothing(o)
-                foreach(Observables.off, o)
+                for observer in o
+                    Observables.off(observer)
+                end
             end
         end
     end
@@ -415,7 +425,7 @@ end
 function _collect_layout_meta_msg!(
     screen,
     figure::Union{Nothing, Makie.Figure},
-    msgs::Vector{Dict{String, Any}},
+    msgs::Batch,
 )
     isnothing(figure) && return nothing
     push!(msgs, Dict{String, Any}(
@@ -430,7 +440,7 @@ function _walk_live_plots!(
     scene::Scene,
     plots::Vector{Plot},
     live_plots::Set{UInt64},
-    msgs::Vector{Dict{String, Any}},
+    msgs::Batch,
     emitted_plots::Set{UInt64},
     z_counter::Ref{Int32},
     parent_inspectable::Bool = true,
@@ -441,16 +451,17 @@ function _walk_live_plots!(
         if plot isa Makie.ComputePlots
             pid = UInt64(objectid(plot))
             push!(live_plots, pid)
-            z_counter[] += Int32(1)
-            z = z_counter[]
+            ## The viewer draws the plots of a scene from the lowest `z_order` to the highest. A plot keeps
+            ## the one that the viewer has, unless a plot now stands before it with the same or a higher one.
             is_new = !haskey(screen.id_to_plot, pid)
+            drawn_z = get(screen.plot_zorder, pid, Int32(0))
+            z = z_counter[] = max(z_counter[] + Int32(1), drawn_z)
+            is_new || z == drawn_z || @lock screen.sync_lock push!(screen.dirty_plots, (scene, plot))
             screen.id_to_plot[pid] = plot
             screen.plot_effective_inspectable[pid] = eff_inspectable
             screen.plot_zorder[pid] = z
             if is_new
-                msg, extras = _build_plot_payload(screen, scene, plot, pid, sid, z; inspectable_override = eff_inspectable)
-                append!(msgs, extras)
-                !isnothing(msg) && push!(msgs, msg)
+                plot_message!(msgs, screen, scene, plot, pid, z; inspectable_override = eff_inspectable)
                 _register_plot_observers!(screen, scene, plot)
                 push!(emitted_plots, pid)
             end
@@ -468,10 +479,9 @@ function _walk_live_scenes!(
     parent_id::Union{Nothing, UInt64},
     live_scenes::Set{UInt64},
     live_plots::Set{UInt64},
-    msgs::Vector{Dict{String, Any}},
+    msgs::Batch,
     emitted_scenes::Set{UInt64},
     emitted_plots::Set{UInt64},
-    z_counter::Ref{Int32},
 )
     sid = UInt64(objectid(scene))
     push!(live_scenes, sid)
@@ -479,29 +489,26 @@ function _walk_live_scenes!(
     screen.id_to_scene[sid] = scene
     if is_new
         _register_scene_observers!(screen, scene, parent_id)
-        push!(msgs, Dict{String, Any}(
-            "op" => "upsert_scene",
-            "scene" => _extract_scene_state(scene, parent_id),
-        ))
+        scene_message!(msgs, scene)
         push!(emitted_scenes, sid)
     end
-    _walk_live_plots!(screen, scene, scene.plots, live_plots, msgs, emitted_plots, z_counter)
+    _walk_live_plots!(screen, scene, scene.plots, live_plots, msgs, emitted_plots, Ref(Int32(0)))
     for child in scene.children
-        _walk_live_scenes!(screen, child, sid, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots, z_counter)
+        _walk_live_scenes!(screen, child, sid, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots)
     end
     return nothing
 end
 
 function _reconcile_live_tree!(
     screen,
-    msgs::Vector{Dict{String, Any}},
+    msgs::Batch,
     emitted_plots::Set{UInt64},
     emitted_scenes::Set{UInt64},
 )
     isnothing(screen.scene) && return nothing
     live_scenes = Set{UInt64}()
     live_plots = Set{UInt64}()
-    _walk_live_scenes!(screen, screen.scene, nothing, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots, Ref(Int32(0)))
+    _walk_live_scenes!(screen, screen.scene, nothing, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots)
 
     for pid in collect(keys(screen.id_to_plot))
         if !(pid in live_plots)
@@ -515,7 +522,7 @@ function _reconcile_live_tree!(
                 catch
                 end
             end
-            push!(msgs, Dict{String, Any}("op" => "remove_plot", "id" => pid))
+            push_removed_plot!(msgs, pid)
         end
     end
 
@@ -537,23 +544,23 @@ function _reconcile_live_tree!(
     return nothing
 end
 
+# Write the changes since the last update into `msgs`.
 function _collect_flush_msgs!(
-    screen;
+    screen,
+    msgs::Batch;
     ack_seq::UInt64 = UInt64(0),
     include_layout::Bool = false,
     include_axes::Bool = false,
     update_layout::Bool = true,
     reconcile_tree::Bool = (include_axes || include_layout),
-)::Vector{Dict{String, Any}}
-    isnothing(screen.scene) && return Dict{String, Any}[]
+)
+    isnothing(screen.scene) && return msgs
     @lock FIGURE_LOCK begin
         prev_defer = screen.defer_flush[]
         screen.defer_flush[] = true
         try
-            msgs = Dict{String, Any}[]
-            emitted_plots = Set{UInt64}()
-            emitted_scenes = Set{UInt64}()
-            emitted_axes = Set{UInt64}()
+            ## The messages that `msgs` already holds may be older than the changes.
+            foreach(empty!, (msgs.scenes_sent, msgs.axes_sent, msgs.plots_sent))
 
             if ack_seq > 0
                 push!(msgs, Dict{String, Any}("op" => "ack_interaction", "seq" => ack_seq))
@@ -561,61 +568,37 @@ function _collect_flush_msgs!(
 
             if screen.tree_dirty[] || reconcile_tree
                 screen.tree_dirty[] = false
-                _reconcile_live_tree!(screen, msgs, emitted_plots, emitted_scenes)
+                _reconcile_live_tree!(screen, msgs, msgs.plots_sent, msgs.scenes_sent)
             end
 
-            # Ensure lazy ComputePipeline outputs are resolved so `onchange` fires before draining
-            for (pid, plot) in collect(screen.id_to_plot)
-                (pid in emitted_plots) && continue
-                if plot isa Makie.ComputePlots
-                    sc = Makie.parent_scene(plot)
-                    sc === nothing && continue
-                    for key in (:positions_transformed_f32c, :per_char_positions_transformed_f32c, :scaled_color, :text_color, :font_per_char, :uniform_linewidth, :quad_scale, :visible)
-                        if haskey(plot.attributes, key)
-                            try
-                                plot.attributes[key][]
-                            catch
-                            end
-                        end
-                    end
+            taken = screen.taken
+            @lock screen.sync_lock begin
+                take_all!(taken.scenes, screen.dirty_scenes)
+                take_all!(taken.axes, screen.dirty_axes)
+                take_all!(taken.plots, screen.dirty_plots)
+                take_all!(taken.changed, screen.changed_plots)
+                for hook in taken.changed
+                    hook.names, hook.taken = empty!(hook.taken), hook.names
                 end
             end
 
-            dirty_sc, dirty_ax, dirty_pl = @lock screen.sync_lock begin
-                sc = collect(screen.dirty_scenes)
-                empty!(screen.dirty_scenes)
-                ax = collect(screen.dirty_axes)
-                empty!(screen.dirty_axes)
-                pl = collect(screen.dirty_plots)
-                empty!(screen.dirty_plots)
-                (sc, ax, pl)
-            end
-
-            for sc in dirty_sc
+            for sc in taken.scenes
                 sid = UInt64(objectid(sc))
-                sid in emitted_scenes && continue
-                push!(emitted_scenes, sid)
-                haskey(screen.id_to_scene, sid) || continue
-                pid = isnothing(sc.parent) ? nothing : UInt64(objectid(sc.parent))
-                push!(msgs, Dict{String, Any}(
-                    "op" => "upsert_scene",
-                    "scene" => _extract_scene_state(sc, pid),
-                ))
+                sid in msgs.scenes_sent && continue
+                push!(msgs.scenes_sent, sid)
+                haskey(screen.id_to_scene, sid) && scene_message!(msgs, sc)
             end
 
             if include_axes && !isnothing(screen.figure)
-                _collect_figure_axes_msgs!(screen, screen.figure, msgs, emitted_axes)
+                _collect_figure_axes_msgs!(screen, screen.figure, msgs, msgs.axes_sent)
             end
 
-            for ax in dirty_ax
+            for ax in taken.axes
                 aid = UInt64(objectid(ax))
-                aid in emitted_axes && continue
-                push!(emitted_axes, aid)
+                aid in msgs.axes_sent && continue
+                push!(msgs.axes_sent, aid)
                 _track_axis!(screen, ax)
-                push!(msgs, Dict{String, Any}(
-                    "op" => "upsert_axis_meta",
-                    "axis" => _extract_axis_meta(ax),
-                ))
+                axis_message!(msgs, ax)
             end
 
             if include_layout && !isnothing(screen.figure)
@@ -628,19 +611,11 @@ function _collect_flush_msgs!(
                 _collect_layout_meta_msg!(screen, screen.figure, msgs)
             end
 
-            if !isempty(dirty_pl)
-                for (sc, plot) in dirty_pl
-                    pid = UInt64(objectid(plot))
-                    pid in emitted_plots && continue
-                    push!(emitted_plots, pid)
-                    haskey(screen.id_to_plot, pid) || continue
-                    z = get(screen.plot_zorder, pid, Int32(0))
-                    insp_ov = get(screen.plot_effective_inspectable, pid, nothing)
-                    msg, extras = _build_plot_payload(screen, sc, plot, pid, UInt64(objectid(sc)), z;
-                        inspectable_override = insp_ov, sent_points = get(screen.sent_points, pid, UInt64(0)))
-                    append!(msgs, extras)
-                    !isnothing(msg) && push!(msgs, msg)
-                end
+            for (sc, plot) in taken.plots
+                changed_plot_message!(msgs, screen, sc, plot)
+            end
+            for hook in taken.changed
+                payload_changed(screen, hook.plot, hook.taken) && changed_plot_message!(msgs, screen, hook.scene, hook.plot)
             end
 
             return msgs
@@ -648,6 +623,23 @@ function _collect_flush_msgs!(
             screen.defer_flush[] = prev_defer
         end
     end
+end
+
+# Move what `from` holds into the list `to`, which keeps its memory from the last update.
+function take_all!(to::Vector, from)
+    append!(empty!(to), from)
+    empty!(from)
+    return to
+end
+
+function changed_plot_message!(msgs, screen, scene, @nospecialize(plot))
+    id = UInt64(objectid(plot))
+    (id in msgs.plots_sent || !haskey(screen.id_to_plot, id)) && return
+    push!(msgs.plots_sent, id)
+    plot isa Makie.ComputePlots || return
+    plot_message!(msgs, screen, scene, plot, id, get(screen.plot_zorder, id, Int32(0));
+        inspectable_override = get(screen.plot_effective_inspectable, id, nothing), sent_points = get(screen.sent_points, id, UInt64(0)))
+    return
 end
 
 """
@@ -678,9 +670,10 @@ function flush_updates!(
             return nothing
         end
         screen.held_update = nothing
-        msgs = _collect_flush_msgs!(screen; options...)
+        msgs = _collect_flush_msgs!(screen, empty!(screen.batch); options...)
         if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
             _send_batch!(screen, msgs)
+            isempty(Observables.listeners(screen.updated)) || notify(screen.updated)
         end
     end
     return nothing

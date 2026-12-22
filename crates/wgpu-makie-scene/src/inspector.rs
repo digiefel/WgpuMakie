@@ -1,19 +1,20 @@
 //! Declarative hover tooltip formatting and picked sample projection from `InspectorMeta` and `SceneGraph`.
 
 use crate::camera::point_to_value;
-use crate::manipulate::data_to_pixel;
+use crate::manipulate::{data_to_pixel, pixel_to_data};
 use crate::scene::SceneGraph;
 use crate::ticks::format_tick_number;
-use wgpu_makie_proto::{InspectorMeta, PrimitiveKind};
+use wgpu_makie_proto::{ColorSource, InspectorMeta, PrimitiveKind};
 
 /// The finite `[x, y, z]` of element `idx` of a plot made of points: its values on the axis, or the
 /// coordinates of its point for a plot in no axis, as in 3D.
-pub fn element_data_pos(graph: &SceneGraph, plot_id: u64, idx: u32) -> Option<[f64; 3]> {
+fn element_data_pos(graph: &SceneGraph, plot_id: u64, idx: u32) -> Option<[f64; 3]> {
     let payload = &graph.plots.get(&plot_id)?.payload;
     let buf = match &payload.primitive {
         PrimitiveKind::Lines(l) => &l.positions,
         PrimitiveKind::Scatter(s) => &s.positions,
-        PrimitiveKind::Mesh(m) => &m.positions,
+        // The renderer finds the pixel of an image rather than a vertex.
+        PrimitiveKind::Mesh(m) if !matches!(m.colors, ColorSource::Texture2D { .. }) => &m.positions,
         PrimitiveKind::MeshScatter(ms) => &ms.instance_positions,
         _ => return None,
     };
@@ -83,7 +84,8 @@ pub fn project_plot_point_px(
 /// Resolve a raw GPU pick `(plot_id, elem_idx)` at `pointer_px` to the nearest real sample vertex.
 ///
 /// On `Lines`, picking returns the segment start vertex; this picks the closer endpoint of the hit
-/// segment (or adjacent polyline vertex) in screen space.
+/// segment (or adjacent polyline vertex) in screen space. An element without a point, such as a cell
+/// of a heatmap, takes the values of its axis under the pointer; in no axis, the result is `None`.
 pub fn resolve_picked_sample(
     graph: &SceneGraph,
     plot_id: u64,
@@ -128,7 +130,13 @@ pub fn resolve_picked_sample(
         }
     }
 
-    let pos = element_data_pos(graph, plot_id, elem_idx)?;
+    let under_pointer = || {
+        let scene_id = entry.payload.scene_id;
+        let axis = graph.axes.values().find(|a| a.data_scene_id == scene_id)?;
+        let viewport = graph.scenes.get(&scene_id)?.state.viewport;
+        pixel_to_data(axis, viewport, pointer_px).map(|[x, y]| [x, y, 0.0])
+    };
+    let pos = element_data_pos(graph, plot_id, elem_idx).or_else(under_pointer)?;
     let (px, _, _) = project_plot_point_px(graph, plot_id, pos)?;
     Some((elem_idx, pos, px))
 }
@@ -232,6 +240,8 @@ mod tests {
                 background: [1.0; 4],
                 clear: true,
                 visible: true,
+                z: 0.0,
+                scroll: [0.0; 2],
                 camera: CameraState {
                     view: glam::Mat4::IDENTITY.to_cols_array(),
                     projection: glam::Mat4::IDENTITY.to_cols_array(),

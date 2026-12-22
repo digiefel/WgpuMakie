@@ -1,4 +1,4 @@
-# Extract Makie 0.24 ComputePipeline attributes into wire protocol plot payloads.
+# The message about each plot, written from the attributes that Makie computes for it.
 
 function _to_mat3(m::GeometryBasics.Mat{3, 3})
     return Makie.Mat3f(m)
@@ -12,53 +12,38 @@ function _to_mat3(m)
     return Makie.Mat3f(m)
 end
 
-function _extract_clip_planes(attr)
-    n = haskey(attr, :uniform_num_clip_planes) ? Int(attr[:uniform_num_clip_planes][]) : 0
-    n <= 0 && return Vector{Float32}[]
-    raw = attr[:uniform_clip_planes][]
-    out = Vector{Float32}[]
-    for i in 1:min(n, length(raw), 8)
-        p = raw[i]
-        push!(out, Float32[Float32(p[1]), Float32(p[2]), Float32(p[3]), Float32(p[4])])
+function clip_planes!(batch, attr)
+    count = haskey(attr, :uniform_num_clip_planes) ? Int(attr[:uniform_num_clip_planes][]) : 0
+    name!(batch, "clip_planes")
+    count <= 0 && return list!(batch, 0)
+    planes = attr[:uniform_clip_planes][]
+    count = min(count, length(planes), 8)
+    list!(batch, count)
+    for plane in 1:count
+        list!(batch, 4)
+        foreach(i -> value!(batch, part(planes[plane], i)), 1:4)
     end
-    return out
+    return
 end
 
-function _extract_colormap(attr)
-    haskey(attr, :alpha_colormap) || return nothing
-    haskey(attr, :scaled_colorrange) || return nothing
-    crange = attr[:scaled_colorrange][]
-    isnothing(crange) && return nothing
+function colormap!(batch, attr)
+    colors = haskey(attr, :alpha_colormap) && haskey(attr, :scaled_colorrange) ? attr[:alpha_colormap][] : nothing
+    range = isnothing(colors) ? nothing : attr[:scaled_colorrange][]
+    (isnothing(range) || isempty(colors)) && return field!(batch, "colormap", nothing)
 
-    cmap = attr[:alpha_colormap][]
-    n = length(cmap)
-    n == 0 && return nothing
-    rgba_bytes = Vector{UInt8}(undef, n * 4)
-    @inbounds for i in 1:n
-        c = Colors.RGBA{Float32}(cmap[i])
-        base = (i - 1) * 4
-        rgba_bytes[base + 1] = round(UInt8, clamp(c.r, 0.0f0, 1.0f0) * 255.0f0)
-        rgba_bytes[base + 2] = round(UInt8, clamp(c.g, 0.0f0, 1.0f0) * 255.0f0)
-        rgba_bytes[base + 3] = round(UInt8, clamp(c.b, 0.0f0, 1.0f0) * 255.0f0)
-        rgba_bytes[base + 4] = round(UInt8, clamp(c.alpha, 0.0f0, 1.0f0) * 255.0f0)
+    map = open!(batch, "colormap")
+    name = haskey(attr, :colormap) ? attr[:colormap][] : nothing
+    field!(batch, "name", name isa Symbol ? string(":", name) : name isa AbstractString ? String(name) : nothing)
+    array_of!(batch, "rgba", UInt8, colors isa AbstractVector{<:Colorant} ? colors : RGBAf[rgbaf(color) for color in colors], 4)
+    floats!(batch, "range", range, 2)
+    for (field, attribute) in (("lowclip", :lowclip_color), ("highclip", :highclip_color), ("nan_color", :nan_color))
+        color = haskey(attr, attribute) ? attr[attribute][] : nothing
+        color!(batch, field, color isa Colorant ? color : RGBAf(0, 0, 0, 0))
     end
-
-    lowc = haskey(attr, :lowclip_color) ? attr[:lowclip_color][] : RGBAf(0, 0, 0, 0)
-    highc = haskey(attr, :highclip_color) ? attr[:highclip_color][] : RGBAf(0, 0, 0, 0)
-    nanc = haskey(attr, :nan_color) ? attr[:nan_color][] : RGBAf(0, 0, 0, 0)
-    ctype = haskey(attr, :color_mapping_type) ? attr[:color_mapping_type][] : Makie.continuous
-    raw_cm = haskey(attr, :colormap) ? attr[:colormap][] : nothing
-    cm_name = raw_cm isa Symbol ? ":$(raw_cm)" : (raw_cm isa AbstractString ? string(raw_cm) : nothing)
-
-    return Dict{String, Any}(
-        "name" => cm_name,
-        "rgba" => pack_u8_buf(rgba_bytes),
-        "range" => Float32[Float32(crange[1]), Float32(crange[2])],
-        "lowclip" => lowc isa Colorant ? pack_rgba(lowc) : Float32[0, 0, 0, 0],
-        "highclip" => highc isa Colorant ? pack_rgba(highc) : Float32[0, 0, 0, 0],
-        "nan_color" => nanc isa Colorant ? pack_rgba(nanc) : Float32[0, 0, 0, 0],
-        "nearest" => (ctype !== Makie.continuous),
-    )
+    kind = haskey(attr, :color_mapping_type) ? attr[:color_mapping_type][] : Makie.continuous
+    field!(batch, "nearest", kind !== Makie.continuous)
+    close!(batch, map)
+    return
 end
 
 function _linecap_code(x)::UInt8
@@ -77,129 +62,104 @@ function _scalar_width_value(x)::Float32
     return 0.0f0
 end
 
-function _pack_color_source(color; interpolate::Bool = true)
-    if color isa ShaderAbstractions.AbstractSampler
-        color = color.data
-    end
-    if color isa AbstractMatrix{<:Colorant}
-        w, h = size(color)
-        bytes = Vector{UInt8}(undef, w * h * 4)
-        idx = 1
-        @inbounds for j in 1:h, i in 1:w
-            c = Colors.RGBA{Float32}(color[i, j])
-            bytes[idx] = round(UInt8, clamp(c.r, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 1] = round(UInt8, clamp(c.g, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 2] = round(UInt8, clamp(c.b, 0.0f0, 1.0f0) * 255.0f0)
-            bytes[idx + 3] = round(UInt8, clamp(c.alpha, 0.0f0, 1.0f0) * 255.0f0)
-            idx += 4
-        end
-        return Dict{String, Any}(
-            "kind" => "texture_2d",
-            "width" => UInt32(w),
-            "height" => UInt32(h),
-            "format" => "rgba8",
-            "interpolate" => interpolate,
-            "data" => pack_u8_buf(bytes),
-        )
-    elseif color isa AbstractMatrix{<:Real}
-        w, h = size(color)
-        flat = Vector{Float32}(undef, w * h)
-        idx = 1
-        @inbounds for j in 1:h, i in 1:w
-            flat[idx] = Float32(color[i, j])
-            idx += 1
-        end
-        return Dict{String, Any}(
-            "kind" => "texture_2d",
-            "width" => UInt32(w),
-            "height" => UInt32(h),
-            "format" => "r32f",
-            "interpolate" => interpolate,
-            "data" => Dict{String, Any}(
-                "dtype" => "f32",
-                "len" => UInt32(length(flat)),
-                "bytes" => _raw_bytes(flat),
-            ),
-        )
-    elseif color isa AbstractVector{<:Colorant}
-        return Dict{String, Any}(
-            "kind" => "per_vertex_rgba",
-            "data" => pack_f32_buf(color),
-        )
-    elseif color isa AbstractVector{<:Real}
-        return Dict{String, Any}(
-            "kind" => "per_vertex_scalar",
-            "data" => pack_f32_buf(color),
-        )
-    elseif color isa Colorant
-        return Dict{String, Any}(
-            "kind" => "uniform",
-            "rgba" => pack_rgba(color),
-        )
-    else
-        c = try
-            Makie.to_color(color)
-        catch
-            RGBAf(0, 0, 0, 1)
-        end
-        return Dict{String, Any}(
-            "kind" => "uniform",
-            "rgba" => pack_rgba(c),
-        )
-    end
+# The colors of a plot: one, one for each point, or a picture.
+function colors!(batch, name, color; interpolate = true)
+    source = open!(batch, name)
+    color_source!(batch, color, interpolate)
+    close!(batch, source)
+    return
+end
+color_source!(batch, sampler::ShaderAbstractions.AbstractSampler, interpolate) = color_source!(batch, sampler.data, interpolate)
+color_source!(batch, color, interpolate) = one_color!(batch, color)
+color_source!(batch, colors::AbstractVector{<:Colorant}, interpolate) = colors_of_points!(batch, "per_vertex_rgba", colors, 4)
+color_source!(batch, values::AbstractVector{<:Real}, interpolate) = colors_of_points!(batch, "per_vertex_scalar", values, 1)
+color_source!(batch, colors::AbstractMatrix{<:Colorant}, interpolate) = picture!(batch, colors, "rgba8", UInt8, 4, interpolate)
+color_source!(batch, values::AbstractMatrix{<:Real}, interpolate) = picture!(batch, values, "r32f", Float32, 1, interpolate)
+
+function one_color!(batch, color)
+    field!(batch, "kind", "uniform")
+    color!(batch, "rgba", color isa Colorant ? color : try
+        Makie.to_color(color)
+    catch
+        RGBAf(0, 0, 0, 1)
+    end)
+    return
 end
 
-function _extract_inspector_meta(plot::AbstractPlot)
-    if haskey(plot, :inspectable) && plot.inspectable[] === false
-        return Dict{String, Any}(
-            "label" => "",
-            "xlabel" => "x",
-            "ylabel" => "y",
-            "zlabel" => "z",
-            "fields" => Any[],
-        )
-    end
-    insp = nothing
-    if haskey(plot.attributes, :inspector_label)
-        inp = get(plot.attributes.inputs, :inspector_label, nothing)
-        raw = inp !== nothing ? Makie.to_value(inp.value) : Makie.automatic
-        if raw !== Makie.automatic
-            insp = plot.inspector_label[]
-        end
-    end
-    if insp !== nothing && hasproperty(insp, :fields) && hasproperty(insp, :xlabel) && hasproperty(insp, :ylabel)
-        lbl = hasproperty(insp, :label) && !isempty(string(insp.label)) ?
-            string(insp.label) :
-            (haskey(plot, :label) ? string(something(plot.label[], "")) : string(Makie.plotkey(plot)))
-        xlabel = string(insp.xlabel)
-        ylabel = string(insp.ylabel)
-        zlabel = hasproperty(insp, :zlabel) ? string(insp.zlabel) : "z"
-        fields = Any[]
-        for (name, vals) in insp.fields
-            push!(fields, Any[string(name), String[string(v) for v in vals]])
-        end
-        return Dict{String, Any}(
-            "label" => lbl,
-            "xlabel" => xlabel,
-            "ylabel" => ylabel,
-            "zlabel" => zlabel,
-            "fields" => fields,
-        )
-    end
-    lbl = haskey(plot, :label) ? string(something(plot.label[], "")) : string(Makie.plotkey(plot))
-    return Dict{String, Any}(
-        "label" => lbl,
-        "xlabel" => "x",
-        "ylabel" => "y",
-        "zlabel" => "z",
-        "fields" => Any[],
-    )
+# The colors of the plot whose computed attributes are `attr`. If its color is one number, the whole plot
+# has one color, the one that the number has in the colormap.
+plot_color(attr) = plot_color(attr, attr[:scaled_color][])
+plot_color(attr, color) = color
+plot_color(attr, color::Real) = Makie.sample_color(
+    attr[:alpha_colormap][], color, attr[:scaled_colorrange][],
+    attr[:lowclip_color][], attr[:highclip_color][], attr[:nan_color][], attr[:color_mapping_type][],
+)
+
+function colors_of_points!(batch, kind, values, width)
+    field!(batch, "kind", kind)
+    array!(batch, "data", values, width)
+    return
 end
 
-function _zero_based_faces(faces)
-    raw = reinterpret(UInt32, GeometryBasics.decompose(GeometryBasics.GLTriangleFace, faces))
-    return pack_u32_buf(collect(UInt32, raw))
+function picture!(batch, values, format, T, width, interpolate)
+    field!(batch, "kind", "texture_2d")
+    field!(batch, "width", UInt32(size(values, 1)))
+    field!(batch, "height", UInt32(size(values, 2)))
+    field!(batch, "format", format)
+    field!(batch, "interpolate", interpolate)
+    array_of!(batch, "data", T, values, width)
+    return
 end
+
+# What a tooltip shows about a point of the plot: the names of the axes, and the values of more fields.
+function inspector!(batch, plot::AbstractPlot)
+    (; label, xlabel, ylabel, zlabel, fields) = point_labels(plot)
+    inspector = open!(batch, "inspector")
+    field!(batch, "label", label)
+    field!(batch, "xlabel", xlabel)
+    field!(batch, "ylabel", ylabel)
+    field!(batch, "zlabel", zlabel)
+    name!(batch, "fields")
+    list!(batch, length(fields))
+    for (name, values) in fields
+        list!(batch, 2)
+        value!(batch, string(name))
+        list!(batch, length(values))
+        foreach(value -> value!(batch, string(value)), values)
+    end
+    close!(batch, inspector)
+    return
+end
+
+# What the plot editor and the tooltips show about a point of `plot`: the label of the plot, the
+# labels of the coordinates, and `fields`, pairs of a column's name and its values.
+function point_labels(plot::AbstractPlot)
+    hidden = haskey(plot, :inspectable) && plot.inspectable[] === false
+    given = hidden ? nothing : inspector_label(plot)
+    label = hidden ? "" : plot_label(plot, given)
+    isnothing(given) && return (; label, xlabel = "x", ylabel = "y", zlabel = "z", fields = ())
+    zlabel = hasproperty(given, :zlabel) ? string(given.zlabel) : "z"
+    return (; label, xlabel = string(given.xlabel), ylabel = string(given.ylabel), zlabel, given.fields)
+end
+
+# The names and fields that the user gave the plot for its tooltip, or `nothing`. Makie computes the value
+# of an attribute when something reads it, and keeps the type of the first value. So reading `automatic`
+# from the plot would make Makie fail when the plot gets a label later, as each new plot of Grafico does.
+function inspector_label(plot)
+    haskey(plot.attributes, :inspector_label) || return nothing
+    input = get(plot.attributes.inputs, :inspector_label, nothing)
+    (isnothing(input) || Makie.to_value(input.value) === Makie.automatic) && return nothing
+    label = plot.inspector_label[]
+    return all(name -> hasproperty(label, name), (:fields, :xlabel, :ylabel)) ? label : nothing
+end
+
+function plot_label(plot, given)
+    hasproperty(given, :label) && !isempty(string(given.label)) && return string(given.label)
+    return haskey(plot, :label) ? string(something(plot.label[], "")) : string(Makie.plotkey(plot))
+end
+
+triangles(faces::Vector{GeometryBasics.GLTriangleFace}) = faces
+triangles(faces) = GeometryBasics.decompose(GeometryBasics.GLTriangleFace, faces)
 
 """
     sync_atlas_glyphs!(screen, glyphs, fonts)
@@ -208,6 +168,7 @@ Collect SDF glyph patches that have not yet been uploaded to the Rust viewer
 and return `UploadGlyphAtlas` message(s) for them.
 """
 function _collect_atlas_patches!(tracker::Set{UInt32}, atlas::Makie.TextureAtlas, glyphs, fonts)
+    insert_drawn_letters!(atlas, glyphs, fonts)
     _, new_glyphs = Makie.get_glyph_data(atlas, tracker, glyphs, fonts)
     isempty(new_glyphs) && return nothing
 
@@ -280,10 +241,9 @@ end
 
 function _atlas_outline(atlas::Makie.TextureAtlas, glyph::UInt64, font::Makie.NativeFont)
     # Makie pads the ink box of the glyph by `glyph_padding` pixels of the atlas, as in `text.jl`.
-    size, lo = Makie.glyph_boundingbox(glyph, font)
-    pad = atlas.glyph_padding / atlas.pix_per_glyph
-    lo = lo .- pad
-    size = size .+ 2pad
+    ink_size, ink_lo = map(Vec2f, Makie.glyph_boundingbox(glyph, font))::Tuple{Vec2f, Vec2f}
+    pad = Float32(atlas.glyph_padding / atlas.pix_per_glyph)
+    lo, size = ink_lo .- pad, ink_size .+ 2pad
     uv(p) = Float32[(p[1] - lo[1]) / size[1], 1 - (p[2] - lo[2]) / size[2]]
     segments = Any[]
     for (kind, points) in _glyph_outline(font, glyph)
@@ -346,454 +306,430 @@ function _glyph_outline(font::Makie.NativeFont, glyph::UInt64)
     return segments
 end
 
-function _ensure_clip_planes!(attr, clip_sym = nothing)
-    if !haskey(attr, :uniform_clip_planes)
-        if isnothing(clip_sym)
-            Makie.add_computation!(attr, Val(:uniform_clip_planes))
-        else
-            Makie.add_computation!(attr, Val(:uniform_clip_planes), clip_sym)
-        end
-    end
+# The clip planes of a plot in world space, where the shaders of every primitive test them.
+function _ensure_clip_planes!(attr)
+    haskey(attr, :uniform_clip_planes) || Makie.add_computation!(attr, Val(:uniform_clip_planes))
 end
+
+# The attributes of a plot, which keep the value of each one that a message reads. `payload_changed` uses
+# these values to leave out the message when they are still the same.
+struct ReadAttributes
+    graph::Makie.ComputePipeline.ComputeGraph
+    values::Dict{Symbol, Any}
+end
+Base.haskey(attr::ReadAttributes, name::Symbol) = haskey(attr.graph, name)
+function Base.getindex(attr::ReadAttributes, name::Symbol)
+    computed = attr.graph[name]
+    ## The id of the points changes with the points, which are compared themselves.
+    name === :wgpu_points_id || keep!(attr.values, name, computed[])
+    return computed
+end
+
+# Whether the viewer needs a new message about `plot`, after Makie changed the attributes `names`. A new
+# size of the window or new limits of an axis change the camera of every plot, but the viewer gets the
+# camera with the scene. So a plot in the units of its data, such as an image, stays as it is.
+function payload_changed(screen, plot, names)
+    values = get(screen.sent_values, UInt64(objectid(plot)), nothing)
+    isnothing(values) && return true
+    for name in names
+        haskey(values, name) && !same_value(values[name], plot.attributes[name][]) && return true
+    end
+    return false
+end
+
+# Keep a value to compare it with later. An array can be the same object as before and still have other
+# contents, so a small one is copied, over the last copy if that has the same size. A large one counts
+# as changed: comparing it would take as long as sending it.
+keep!(values, name, @nospecialize(value)) = (values[name] = value; nothing)
+function keep!(values, name, value::Array{T, N}) where {T, N}
+    (isbitstype(T) || T === Makie.NativeFont) && sizeof(value) <= LARGEST_KEPT || return (values[name] = TooLarge(); nothing)
+    last = get(values, name, nothing)
+    if last isa Array{T, N} && size(last) == size(value)
+        copyto!(last, value)
+    else
+        values[name] = copy(value)
+    end
+    return
+end
+const LARGEST_KEPT = 2^16 # bytes
+struct TooLarge end
+
+same_value(old, new) = isbits(old) && old === new
+same_value(old::Array{T, N}, new::Array{T, N}) where {T, N} = isequal(old, new)
 
 const POINTS_ID = Threads.Atomic{UInt64}(0)
 
 # The points of a line or scatter plot, with an id that changes whenever they do. The viewer keeps
 # the points that it has when a message gives their id without them, so points whose id is
 # `sent_id` are left out.
-function _pack_points(attr, sent_id::UInt64)
+function points!(batch, plot_id::UInt64, attr::ReadAttributes, sent_id::UInt64)
     if !haskey(attr, :wgpu_points_id)
         # Makie runs this only when the points change.
-        Makie.ComputePipeline.register_computation!(attr, [:positions_transformed_f32c], [:wgpu_points_id]) do _, _, _
+        Makie.ComputePipeline.register_computation!(attr.graph, [:positions_transformed_f32c], [:wgpu_points_id]) do _, _, _
             return (Threads.atomic_add!(POINTS_ID, UInt64(1)) + UInt64(1),)
         end
     end
     # The id is read first: if the points change in between, they are sent again with the next id.
     id = attr[:wgpu_points_id][]::UInt64
     points = attr[:positions_transformed_f32c][]
-    buffer = id == sent_id ? Dict{String, Any}("dtype" => "f32", "len" => UInt32(3 * length(points)), "bytes" => Binary(UInt8[])) :
-             pack_vec3_buf(points)
-    buffer["id"] = id
-    return buffer
+    array!(batch, "positions", points, 3; id, has = id == sent_id)
+    push!(batch.points, plot_id => id)
+    return
 end
 
-# With `sent_points`, the id of the points that the viewer has for `plot`, the message leaves out
-# those points. Only an update of a plot that the viewer already shows can use it.
-function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plot_id::UInt64, scene_id::UInt64, z_order::Int32; inspectable_override::Union{Nothing, Bool} = nothing, sent_points::UInt64 = UInt64(0))
-    attr = plot.attributes
-    extra_msgs = Dict{String, Any}[]
+# Add the message about `plot` to `batch`. With `sent_points`, the id of the points that the viewer has
+# for the plot, the message leaves out those points. Only an update of a plot that the viewer already
+# shows can use it.
+function plot_message!(batch::Batch, screen, scene::Scene, @nospecialize(plot::Makie.ComputePlots), plot_id::UInt64, z_order::Int32; inspectable_override::Union{Nothing, Bool} = nothing, sent_points::UInt64 = UInt64(0))
+    drawn_by_viewer(plot) || return
+    attr = ReadAttributes(plot.attributes, get!(Dict{Symbol, Any}, screen.sent_values, plot_id))
+    try
+        prepare!(batch, screen, scene, plot, attr)
 
-    if plot isa Union{Lines, LineSegments}
-        haskey(attr, :uniform_pattern) || Makie.add_computation!(attr, :uniform_pattern, :uniform_pattern_length)
-        _ensure_clip_planes!(attr, :clip)
-        if plot isa Lines && !haskey(attr, :gl_miter_limit)
-            Makie.add_computation!(attr, :gl_miter_limit)
-        end
-        points = _pack_points(attr, sent_points)
-        scolor = attr[:scaled_color][]
-        cmap = _extract_colormap(attr)
-        lw = attr[:uniform_linewidth][]
-        pat = attr[:uniform_pattern][]
-        pat_arr = if isnothing(pat) || pat === false
-            nothing
-        elseif pat isa ShaderAbstractions.AbstractSampler
-            Float32.(vec(pat.data))
-        else
-            Float32.(collect(pat))
-        end
-        pat_len = Float32(attr[:uniform_pattern_length][])
-        prim = Dict{String, Any}(
-            "kind" => "lines",
-            "is_segments" => (plot isa LineSegments),
-            "positions" => points,
-            "colors" => _pack_color_source(scolor),
-            "linewidth" => pack_scalar_or_f32_buf(lw),
-            "linecap" => _linecap_code(attr[:linecap][]),
-            "joinstyle" => plot isa Lines ? _joinstyle_code(attr[:joinstyle][]) : UInt8(0),
-            "miter_limit" => Float32(plot isa Lines ? attr[:gl_miter_limit][] : 4.0f0),
-            "pattern" => pat_arr,
-            "pattern_length" => pat_len,
-            "colormap" => cmap,
-        )
-        nm = Float32[1, 0, 0, 0, 1, 0, 0, 0, 1]
-    elseif plot isa Scatter
-        markersym = :marker
-        if attr[:marker][] isa Makie.FastPixel
-            if !haskey(attr, :fast_pixel_marker)
-                map!(attr, :marker, :fast_pixel_marker) do _
-                    return Rect
-                end
-            end
-            markersym = :fast_pixel_marker
-        end
-        haskey(attr, :sdf_marker_shape) || Makie.all_marker_computations!(attr, markersym)
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        _ensure_clip_planes!(attr)
-
-        shape = UInt32(attr[:sdf_marker_shape][])
-        if shape == 3
-            atlas = attr[:atlas][]
-            atlas_msg = _collect_atlas_patches!(screen.atlas_tracker, atlas, attr[markersym][], attr[:font][])
-            !isnothing(atlas_msg) && push!(extra_msgs, atlas_msg)
-        end
-
-        points = _pack_points(attr, sent_points)
-        m = attr[:marker][]
-        scolor = m isa AbstractMatrix ? Makie.to_color(m) : attr[:scaled_color][]
-        cmap = _extract_colormap(attr)
-        strokecol = attr[:strokecolor][]
-        rot = haskey(attr, :converted_rotation) ? attr[:converted_rotation][] : attr[:rotation][]
-
-        prim = Dict{String, Any}(
-            "kind" => "scatter",
-            "positions" => points,
-            "colors" => _pack_color_source(scolor),
-            "quad_scale" => pack_scalar_or_vec2_buf(attr[:quad_scale][]),
-            "quad_offset" => pack_scalar_or_vec2_buf(attr[:quad_offset][]),
-            "marker_offset" => pack_scalar_or_vec3_buf(attr[:marker_offset][]),
-            "rotation" => pack_scalar_or_quat_buf(rot),
-            "sdf_uv" => pack_scalar_or_vec4_buf(attr[:sdf_uv][]),
-            "sdf_shape" => shape,
-            "strokewidth" => Float32(attr[:strokewidth][]),
-            "strokecolor" => _pack_color_source(strokecol),
-            "glowwidth" => Float32(attr[:glowwidth][]),
-            "glowcolor" => pack_rgba(attr[:glowcolor][]),
-            "billboard" => Bool(attr[:billboard][]),
-            "transform_marker" => Bool(attr[:transform_marker][]),
-            "f32c_scale" => pack_vec3(attr[:f32c_scale][]),
-            "colormap" => cmap,
-        )
-        nm = Float32[1, 0, 0, 0, 1, 0, 0, 0, 1]
-    elseif plot isa Makie.Text
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        _ensure_clip_planes!(attr)
-
-        glyphs = attr[:glyphindices][]
-        fonts = attr[:font_per_char][]
-        atlas = attr[:atlas][]
-        if !isempty(glyphs)
-            atlas_msg = _collect_atlas_patches!(screen.atlas_tracker, atlas, glyphs, fonts)
-            !isnothing(atlas_msg) && push!(extra_msgs, atlas_msg)
-        end
-
-        positions = attr[:per_char_positions_transformed_f32c][]
-        if isempty(positions) || isempty(glyphs)
-            prim = Dict{String, Any}(
-                "kind" => "text",
-                "positions" => pack_vec3_buf(Point3f[]),
-                "colors" => _pack_color_source(RGBAf(0, 0, 0, 1)),
-                "quad_scale" => pack_scalar_or_vec2_buf(Vec2f(1, 1)),
-                "quad_offset" => pack_scalar_or_vec2_buf(Vec2f(0, 0)),
-                "marker_offset" => pack_scalar_or_vec3_buf(Vec3f(0, 0, 0)),
-                "rotation" => pack_scalar_or_quat_buf(Makie.Quaternionf(0, 0, 0, 1)),
-                "sdf_uv" => pack_scalar_or_vec4_buf(Vec4f(0, 0, 1, 1)),
-                "strokewidth" => Float32(0.0f0),
-                "strokecolor" => _pack_color_source(RGBAf(0, 0, 0, 0)),
-                "glowwidth" => Float32(0.0f0),
-                "glowcolor" => Float32[0, 0, 0, 0],
-                "transform_marker" => false,
-                "f32c_scale" => Float32[1, 1, 1],
-                "colormap" => nothing,
-            )
-        else
-            prim = Dict{String, Any}(
-                "kind" => "text",
-                "positions" => pack_vec3_buf(positions),
-                "colors" => _pack_color_source(attr[:text_color][]),
-                "quad_scale" => pack_scalar_or_vec2_buf(attr[:quad_scale][]),
-                "quad_offset" => pack_scalar_or_vec2_buf(attr[:quad_offset][]),
-                "marker_offset" => pack_scalar_or_vec3_buf(attr[:marker_offset][]),
-                "rotation" => pack_scalar_or_quat_buf(attr[:text_rotation][]),
-                "sdf_uv" => pack_scalar_or_vec4_buf(attr[:sdf_uv][]),
-                "strokewidth" => _scalar_width_value(attr[:strokewidth][]),
-                "strokecolor" => _pack_color_source(attr[:text_strokecolor][]),
-                "glowwidth" => _scalar_width_value(attr[:glowwidth][]),
-                "glowcolor" => pack_rgba(attr[:glowcolor][]),
-                "transform_marker" => Bool(attr[:transform_marker][]),
-                "f32c_scale" => pack_vec3(attr[:f32c_scale][]),
-                "colormap" => _extract_colormap(attr),
-            )
-        end
-        nm = Float32[1, 0, 0, 0, 1, 0, 0, 0, 1]
-    elseif plot isa Makie.Surface
-        haskey(attr, :positions_transformed_f32c) || Makie.add_computation!(attr, Val(:surface_as_mesh))
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
-        haskey(attr, :pattern_uv_transform) || Makie.add_computation!(attr, scene, Val(:pattern_uv_transform))
-        _ensure_clip_planes!(attr)
-
-        positions = attr[:positions_transformed_f32c][]
-        faces = attr[:faces][]
-        normals = attr[:normals][]
-        uvs = attr[:texturecoordinates][]
-        scolor = attr[:scaled_color][]
-        zs = attr[:z][]
-        uvt = _to_mat3(attr[:pattern_uv_transform][])
-        is_pat = Bool(attr[:fetch_pixel][])
-        if !is_pat
-            sz = size(zs)
-            sc = Vec2f((sz .- 1) ./ sz)
-            tr = Vec2f(0.5 ./ sz)
-            uvt = uvt * Makie.uv_transform(tr, sc)
-        end
-        interp = haskey(attr, :interpolate) ? Bool(attr[:interpolate][]) : true
-        prim = Dict{String, Any}(
-            "kind" => "mesh",
-            "positions" => pack_vec3_buf(positions),
-            "faces" => _zero_based_faces(faces),
-            "normals" => isnothing(normals) ? nothing : pack_vec3_buf(normals),
-            "uvs" => isnothing(uvs) ? nothing : pack_vec2_buf(uvs),
-            "colors" => _pack_color_source(scolor; interpolate = interp),
-            "colormap" => _extract_colormap(attr),
-            "uv_transform" => pack_mat3(uvt),
-            "shading" => Bool(attr[:use_shading][]),
-            "diffuse" => pack_vec3(attr[:diffuse][]),
-            "specular" => pack_vec3(attr[:specular][]),
-            "shininess" => Float32(attr[:shininess][]),
-            "backlight" => Float32(attr[:backlight][]),
-            "interpolate_in_fragment" => true,
-        )
-        nm = pack_mat3(attr[:world_normalmatrix][])
-    elseif plot isa Union{Heatmap, Image}
-        _ensure_clip_planes!(attr)
-        haskey(attr, :model_f32c) || Makie.register_model_f32c!(attr)
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
-        interp = haskey(attr, :interpolate) ? Bool(attr[:interpolate][]) : false
-        scolor = attr[:scaled_color][]
-
-        if plot isa Image
-            uvt = haskey(attr, :uv_transform) ? _to_mat3(attr[:uv_transform][]) : Makie.Mat3f(Makie.I)
-            positions = attr[:positions_transformed_f32c][]
-            rect_uv = GeometryBasics.Rect2f(0, 0, 1, 1)
-            faces = GeometryBasics.decompose(GeometryBasics.GLTriangleFace, rect_uv)
-            uvs = GeometryBasics.decompose_uv(rect_uv)
-        else
-            uvt = Makie.uv_transform(:flip_y)
-            rect = attr[:data_limits][]
-            xs = attr[:x][]
-            ys = attr[:y][]
-            t = attr[:transform_func][]
-            z_img = attr[:image][]
-            if xs isa Makie.EndPoints && ys isa Makie.EndPoints && Makie.is_identity_transform(t)
-                faces = GeometryBasics.decompose(GeometryBasics.GLTriangleFace, GeometryBasics.Rect2f(rect))
-                uvs = GeometryBasics.decompose_uv(GeometryBasics.Rect2f(rect))
-                if haskey(attr, :positions_transformed_f32c)
-                    positions = attr[:positions_transformed_f32c][]
-                else
-                    pts = GeometryBasics.decompose(GeometryBasics.Point2d, GeometryBasics.Rect2d(rect))
-                    pts_t = Makie.apply_transform(t, pts)
-                    positions = isnothing(scene.float32convert) ? Point3f.(Makie.to_ndim.(Point3f, pts_t, 0)) : Makie.f32_convert(scene.float32convert, pts_t)
-                end
-            else
-                px = xs isa Makie.EndPoints ? collect(LinRange(xs..., size(z_img, 1) + 1)) : xs
-                py = ys isa Makie.EndPoints ? collect(LinRange(ys..., size(z_img, 2) + 1)) : ys
-                nx, ny = length(px), length(py)
-                grid_ps = Makie.matrix_grid(px, py, zeros(Float64, nx, ny))
-                pts_t = Makie.apply_transform(t, grid_ps)
-                positions = isnothing(scene.float32convert) ? Point3f.(Makie.to_ndim.(Point3f, pts_t, 0)) : Makie.f32_convert(scene.float32convert, pts_t)
-                idx_lin = LinearIndices((nx, ny))
-                faces = Vector{GeometryBasics.GLTriangleFace}(undef, 2 * (nx - 1) * (ny - 1))
-                fi = 1
-                @inbounds for j in 1:(ny - 1), i in 1:(nx - 1)
-                    a, b, c, d = idx_lin[i, j], idx_lin[i + 1, j], idx_lin[i + 1, j + 1], idx_lin[i, j + 1]
-                    faces[fi] = GeometryBasics.GLTriangleFace(a, b, c)
-                    faces[fi + 1] = GeometryBasics.GLTriangleFace(a, c, d)
-                    fi += 2
-                end
-                xr = LinRange(0.0f0, 1.0f0, nx)
-                yr = LinRange(1.0f0, 0.0f0, ny)
-                uvs = [Vec2f(u, v) for v in yr for u in xr]
-            end
-        end
-
-        prim = Dict{String, Any}(
-            "kind" => "mesh",
-            "positions" => pack_vec3_buf(positions),
-            "faces" => _zero_based_faces(faces),
-            "normals" => nothing,
-            "uvs" => pack_vec2_buf(uvs),
-            "colors" => _pack_color_source(scolor; interpolate = interp),
-            "colormap" => _extract_colormap(attr),
-            "uv_transform" => pack_mat3(uvt),
-            "shading" => false,
-            "diffuse" => Float32[0, 0, 0],
-            "specular" => Float32[0, 0, 0],
-            "shininess" => Float32(0),
-            "backlight" => Float32(0),
-            "interpolate_in_fragment" => true,
-        )
-        nm = pack_mat3(attr[:world_normalmatrix][])
-    elseif plot isa Makie.Mesh
-        _ensure_clip_planes!(attr)
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
-        uvt = haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I)
-        positions = attr[:positions_transformed_f32c][]
-        faces = attr[:faces][]
-        normals = haskey(attr, :normals) ? attr[:normals][] : nothing
-        uvs = haskey(attr, :texturecoordinates) ? attr[:texturecoordinates][] : nothing
-        interp = haskey(attr, :interpolate) ? Bool(attr[:interpolate][]) : false
-        scolor = attr[:scaled_color][]
-        prim = Dict{String, Any}(
-            "kind" => "mesh",
-            "positions" => pack_vec3_buf(positions),
-            "faces" => _zero_based_faces(faces),
-            "normals" => isnothing(normals) ? nothing : pack_vec3_buf(normals),
-            "uvs" => isnothing(uvs) ? nothing : pack_vec2_buf(uvs),
-            "colors" => _pack_color_source(scolor; interpolate = interp),
-            "colormap" => _extract_colormap(attr),
-            "uv_transform" => pack_mat3(uvt),
-            "shading" => Bool(attr[:use_shading][]),
-            "diffuse" => pack_vec3(attr[:diffuse][]),
-            "specular" => pack_vec3(attr[:specular][]),
-            "shininess" => Float32(attr[:shininess][]),
-            "backlight" => Float32(attr[:backlight][]),
-            "interpolate_in_fragment" => true,
-        )
-        nm = pack_mat3(attr[:world_normalmatrix][])
-    elseif plot isa MeshScatter
-        _ensure_clip_planes!(attr)
-        haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
-        haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr)
-
-        mpos = attr[:vertex_position][]
-        mfaces = attr[:faces][]
-        mnormals = haskey(attr, :normal) ? attr[:normal][] : nothing
-        muvs = haskey(attr, :uv) ? attr[:uv][] : nothing
-        ipos = attr[:positions_transformed_f32c][]
-        rot = haskey(attr, :converted_rotation) ? attr[:converted_rotation][] : attr[:rotation][]
-
-        prim = Dict{String, Any}(
-            "kind" => "mesh_scatter",
-            "mesh_positions" => pack_vec3_buf(mpos),
-            "mesh_faces" => _zero_based_faces(mfaces),
-            "mesh_normals" => isnothing(mnormals) ? nothing : pack_vec3_buf(mnormals),
-            "mesh_uvs" => isnothing(muvs) ? nothing : pack_vec2_buf(muvs),
-            "instance_positions" => pack_vec3_buf(ipos),
-            "instance_scales" => pack_scalar_or_vec3_buf(attr[:markersize][]),
-            "instance_rotations" => pack_scalar_or_quat_buf(rot),
-            "colors" => _pack_color_source(attr[:scaled_color][]),
-            "colormap" => _extract_colormap(attr),
-            "shading" => Bool(attr[:use_shading][]),
-            "diffuse" => pack_vec3(attr[:diffuse][]),
-            "specular" => pack_vec3(attr[:specular][]),
-            "shininess" => Float32(attr[:shininess][]),
-            "backlight" => Float32(attr[:backlight][]),
-            "transform_marker" => Bool(attr[:transform_marker][]),
-            "f32c_scale" => pack_vec3(attr[:f32c_scale][]),
-        )
-        nm = pack_mat3(attr[:world_normalmatrix][])
-    elseif plot isa Makie.Volume
-        _ensure_clip_planes!(attr)
-        xs = attr[:x][]
-        ys = attr[:y][]
-        zs = attr[:z][]
-        vol = Array{Float32, 3}(attr[:volume][])
-        nx, ny, nz = size(vol)
-        flat = vec(vol)
-        cmap = _extract_colormap(attr)
-        if isnothing(cmap)
-            gray_bytes = UInt8[255 * i for i in 0:1 for _ in 1:4]
-            cmap = Dict{String, Any}(
-                "rgba" => pack_u8_buf(gray_bytes),
-                "range" => Float32[0.0f0, 1.0f0],
-                "lowclip" => Float32[0, 0, 0, 0],
-                "highclip" => Float32[1, 1, 1, 1],
-                "nan_color" => Float32[0, 0, 0, 0],
-                "nearest" => false,
-            )
-        end
-        nsamples = haskey(attr, :samples) ? clamp(Int(attr[:samples][]), 16, 512) : 128
-        prim = Dict{String, Any}(
-            "kind" => "volume",
-            "bounds_min" => Float32[Float32(xs[1]), Float32(ys[1]), Float32(zs[1])],
-            "bounds_max" => Float32[Float32(xs[2]), Float32(ys[2]), Float32(zs[2])],
-            "dims" => UInt32[UInt32(nx), UInt32(ny), UInt32(nz)],
-            "data" => Dict{String, Any}(
-                "dtype" => "f32",
-                "len" => UInt32(length(flat)),
-                "bytes" => _raw_bytes(flat),
-            ),
-            "algorithm" => UInt32(max(0, Int(attr[:algorithm][]))),
-            "colormap" => cmap,
-            "isovalue" => Float32(attr[:isovalue][]),
-            "isorange" => Float32(attr[:isorange][]),
-            "absorption" => Float32(attr[:absorption][]),
-            "shading" => Bool(attr[:use_shading][]),
-            "diffuse" => pack_vec3(attr[:diffuse][]),
-            "specular" => pack_vec3(attr[:specular][]),
-            "shininess" => Float32(attr[:shininess][]),
-            "backlight" => Float32(attr[:backlight][]),
-            "samples" => UInt32(nsamples),
-        )
-        nm = pack_mat3(Makie.Mat3f(Makie.I))
-    elseif plot isa Makie.Voxels
-        _ensure_clip_planes!(attr)
-        xs = attr[:x][]
-        ys = attr[:y][]
-        zs = attr[:z][]
-        chunk = Array{UInt8, 3}(haskey(attr, :chunk_u8) ? attr[:chunk_u8][] : attr[:chunk][])
-        nx, ny, nz = size(chunk)
-        is_air_fn = haskey(attr, :is_air) ? attr[:is_air][] : (x -> x == 0x00)
-        vcols = if haskey(attr, :voxel_color)
-            attr[:voxel_color][]
-        elseif haskey(attr, :voxel_colormap)
-            attr[:voxel_colormap][]
-        else
-            RGBAf[]
-        end
-        palette = Vector{Vector{Float32}}(undef, 256)
-        palette[1] = Float32[0.0f0, 0.0f0, 0.0f0, 0.0f0]
-        for idx in 1:255
-            id = UInt8(idx)
-            air = try
-                Bool(is_air_fn(id))
-            catch
-                false
-            end
-            if air || idx > length(vcols)
-                palette[idx + 1] = Float32[0.0f0, 0.0f0, 0.0f0, 0.0f0]
-            else
-                palette[idx + 1] = pack_rgba(vcols[idx])
-            end
-        end
-        prim = Dict{String, Any}(
-            "kind" => "voxels",
-            "bounds_min" => Float32[Float32(xs[1]), Float32(ys[1]), Float32(zs[1])],
-            "bounds_max" => Float32[Float32(xs[2]), Float32(ys[2]), Float32(zs[2])],
-            "dims" => UInt32[UInt32(nx), UInt32(ny), UInt32(nz)],
-            "data" => pack_u8_buf(vec(chunk)),
-            "gap" => Float32(haskey(attr, :gap) ? attr[:gap][] : 0.0f0),
-            "palette_rgba" => palette,
-            "colormap" => nothing,
-            "shading" => Bool(attr[:use_shading][]),
-            "diffuse" => pack_vec3(attr[:diffuse][]),
-            "specular" => pack_vec3(attr[:specular][]),
-            "shininess" => Float32(attr[:shininess][]),
-            "backlight" => Float32(attr[:backlight][]),
-        )
-        nm = pack_mat3(Makie.Mat3f(Makie.I))
-    else
-        return nothing, extra_msgs
+        message = open_message!(batch, "upsert_plot")
+        payload = open!(batch, "plot")
+        field!(batch, "id", plot_id)
+        field!(batch, "scene_id", UInt64(objectid(scene)))
+        field!(batch, "z_order", z_order)
+        field!(batch, "visible", Bool(attr[:visible][]))
+        field!(batch, "inspectable", isnothing(inspectable_override) ? Bool(attr[:inspectable][]) : inspectable_override)
+        field!(batch, "overdraw", Bool(attr[:overdraw][]))
+        field!(batch, "transparency", Bool(attr[:transparency][]))
+        field!(batch, "depth_shift", Float32(attr[:depth_shift][]))
+        field!(batch, "space", pack_coord_space(attr[:space][]))
+        field!(batch, "markerspace", pack_coord_space(attr[haskey(attr, :markerspace) ? :markerspace : :space][]))
+        floats!(batch, "model", attr[haskey(attr, :model_f32c) ? :model_f32c : :model][], 16)
+        floats!(batch, "world_normal_matrix", haskey(attr, :world_normalmatrix) && has_normals(plot) ? attr[:world_normalmatrix][] : Makie.Mat3f(Makie.I), 9)
+        clip_planes!(batch, attr)
+        primitive = open!(batch, "primitive")
+        primitive!(batch, scene, plot, plot_id, attr, sent_points)
+        close!(batch, primitive)
+        inspector!(batch, plot)
+        ## The inspector reads these from the plot itself.
+        foreach(name -> haskey(attr, name) && attr[name], (:label, :inspectable))
+        attr.values[:inspector_label] = inspector_label(plot)
+        close!(batch, payload)
+        close!(batch, message)
+    catch
+        ## The next update tries again.
+        delete!(screen.sent_values, plot_id)
+        rethrow()
     end
+    return
+end
 
-    mspace = haskey(attr, :markerspace) ? attr[:markerspace][] : attr[:space][]
-    model_mat = haskey(attr, :model_f32c) ? attr[:model_f32c][] : attr[:model][]
-    payload = Dict{String, Any}(
-        "id" => plot_id,
-        "scene_id" => scene_id,
-        "z_order" => z_order,
-        "visible" => Bool(attr[:visible][]),
-        "inspectable" => isnothing(inspectable_override) ? Bool(attr[:inspectable][]) : inspectable_override,
-        "overdraw" => Bool(attr[:overdraw][]),
-        "transparency" => Bool(attr[:transparency][]),
-        "depth_shift" => Float32(attr[:depth_shift][]),
-        "space" => pack_coord_space(attr[:space][]),
-        "markerspace" => pack_coord_space(mspace),
-        "model" => pack_mat4(model_mat),
-        "world_normal_matrix" => nm,
-        "clip_planes" => _extract_clip_planes(attr),
-        "primitive" => prim,
-        "inspector" => _extract_inspector_meta(plot),
-    )
-    msg = Dict{String, Any}("op" => "upsert_plot", "plot" => payload)
-    return msg, extra_msgs
+const MeshPlots = Union{Makie.Surface, Heatmap, Image, Makie.Mesh}
+drawn_by_viewer(@nospecialize(plot)) = plot isa Union{Lines, LineSegments, Scatter, Makie.Text, MeshPlots, MeshScatter, Makie.Volume, Makie.Voxels}
+has_normals(@nospecialize(plot)) = plot isa Union{MeshPlots, MeshScatter}
+
+# Before the message of a plot, add the computations that it reads to the attributes of the plot, and
+# send the letters and markers that it draws for the first time.
+prepare!(batch, screen, scene, @nospecialize(plot::Union{Makie.Volume, Makie.Voxels}), attr) = _ensure_clip_planes!(attr.graph)
+
+function prepare!(batch, screen, scene, @nospecialize(plot::Union{Lines, LineSegments}), attr)
+    graph = attr.graph
+    haskey(attr, :uniform_pattern) || Makie.add_computation!(graph, :uniform_pattern, :uniform_pattern_length)
+    _ensure_clip_planes!(graph)
+    plot isa Lines && !haskey(attr, :gl_miter_limit) && Makie.add_computation!(graph, :gl_miter_limit)
+    return
+end
+
+function primitive!(batch, scene, @nospecialize(plot::Union{Lines, LineSegments}), plot_id, attr, sent_points)
+    field!(batch, "kind", "lines")
+    field!(batch, "is_segments", plot isa LineSegments)
+    points!(batch, plot_id, attr, sent_points)
+    colors!(batch, "colors", plot_color(attr))
+    each_or_all!(batch, "linewidth", attr[:uniform_linewidth][], 1)
+    field!(batch, "linecap", _linecap_code(attr[:linecap][]))
+    field!(batch, "joinstyle", plot isa Lines ? _joinstyle_code(attr[:joinstyle][]) : UInt8(0))
+    field!(batch, "miter_limit", plot isa Lines ? Float32(attr[:gl_miter_limit][]) : 4.0f0)
+    pattern!(batch, attr[:uniform_pattern][])
+    field!(batch, "pattern_length", Float32(attr[:uniform_pattern_length][]))
+    colormap!(batch, attr)
+    return
+end
+
+pattern!(batch, pattern::ShaderAbstractions.AbstractSampler) = pattern!(batch, pattern.data)
+pattern!(batch, pattern) = floats!(batch, "pattern", vec(pattern), length(pattern))
+pattern!(batch, ::Union{Nothing, Bool}) = field!(batch, "pattern", nothing)
+
+function marker_name(attr)
+    attr[:marker][] isa Makie.FastPixel || return :marker
+    haskey(attr, :fast_pixel_marker) || map!(_ -> Rect, attr.graph, :marker, :fast_pixel_marker)
+    return :fast_pixel_marker
+end
+
+function prepare!(batch, screen, scene, @nospecialize(plot::Scatter), attr)
+    marker = marker_name(attr)
+    haskey(attr, :sdf_marker_shape) || Makie.all_marker_computations!(attr.graph, marker)
+    haskey(attr, :f32c_scale) || Makie.add_computation!(attr.graph, scene, Val(:meshscatter_f32c_scale))
+    _ensure_clip_planes!(attr.graph)
+    if UInt32(attr[:sdf_marker_shape][]) == 3
+        letters = _collect_atlas_patches!(screen.atlas_tracker, attr[:atlas][], attr[marker][], attr[:font][])
+        isnothing(letters) || push!(batch, letters)
+    end
+    return
+end
+
+# The fields that a scatter plot and a text have in common: each letter is a marker too.
+function markers!(batch, attr, rotation)
+    each_or_all!(batch, "quad_scale", attr[:quad_scale][], 2)
+    each_or_all!(batch, "quad_offset", attr[:quad_offset][], 2)
+    each_or_all!(batch, "marker_offset", attr[:marker_offset][], 3)
+    each_or_all!(batch, "rotation", rotation isa Number ? Makie.to_rotation(Float32(rotation)) : rotation, 4)
+    each_or_all!(batch, "sdf_uv", attr[:sdf_uv][], 4)
+    color!(batch, "glowcolor", attr[:glowcolor][])
+    field!(batch, "transform_marker", Bool(attr[:transform_marker][]))
+    floats!(batch, "f32c_scale", attr[:f32c_scale][], 3)
+    colormap!(batch, attr)
+    return
+end
+
+rotation_name(attr) = haskey(attr, :converted_rotation) ? :converted_rotation : :rotation
+
+function primitive!(batch, scene, @nospecialize(plot::Scatter), plot_id, attr, sent_points)
+    field!(batch, "kind", "scatter")
+    points!(batch, plot_id, attr, sent_points)
+    ## The picture that the markers show, or several in one, if their marker is a picture.
+    image = attr[:image][]
+    colors!(batch, "colors", isnothing(image) ? plot_color(attr) : image)
+    markers!(batch, attr, attr[rotation_name(attr)][])
+    field!(batch, "sdf_shape", UInt32(attr[:sdf_marker_shape][]))
+    field!(batch, "strokewidth", Float32(attr[:strokewidth][]))
+    colors!(batch, "strokecolor", attr[:strokecolor][])
+    field!(batch, "glowwidth", Float32(attr[:glowwidth][]))
+    field!(batch, "billboard", Bool(attr[:billboard][]))
+    return
+end
+
+function prepare!(batch, screen, scene, @nospecialize(plot::Makie.Text), attr)
+    haskey(attr, :f32c_scale) || Makie.add_computation!(attr.graph, scene, Val(:meshscatter_f32c_scale))
+    _ensure_clip_planes!(attr.graph)
+    glyphs = attr[:glyphindices][]
+    isempty(glyphs) && return
+    letters = _collect_atlas_patches!(screen.atlas_tracker, attr[:atlas][], glyphs, attr[:font_per_char][])
+    isnothing(letters) || push!(batch, letters)
+    return
+end
+
+function primitive!(batch, scene, @nospecialize(plot::Makie.Text), plot_id, attr, sent_points)
+    field!(batch, "kind", "text")
+    array!(batch, "positions", attr[:per_char_positions_transformed_f32c][], 3)
+    colors!(batch, "colors", attr[:text_color][])
+    markers!(batch, attr, attr[:text_rotation][])
+    field!(batch, "strokewidth", _scalar_width_value(attr[:strokewidth][]))
+    colors!(batch, "strokecolor", attr[:text_strokecolor][])
+    field!(batch, "glowwidth", _scalar_width_value(attr[:glowwidth][]))
+    return
+end
+
+function add_mesh_computations!(attr)
+    haskey(attr, :world_normalmatrix) || Makie.register_world_normalmatrix!(attr.graph)
+    _ensure_clip_planes!(attr.graph)
+    return
+end
+
+function prepare!(batch, screen, scene, @nospecialize(plot::Makie.Surface), attr)
+    haskey(attr, :positions_transformed_f32c) || Makie.add_computation!(attr.graph, Val(:surface_as_mesh))
+    haskey(attr, :pattern_uv_transform) || Makie.add_computation!(attr.graph, scene, Val(:pattern_uv_transform))
+    return add_mesh_computations!(attr)
+end
+
+function prepare!(batch, screen, scene, @nospecialize(plot::Union{Heatmap, Image}), attr)
+    haskey(attr, :model_f32c) || Makie.register_model_f32c!(attr.graph)
+    return add_mesh_computations!(attr)
+end
+
+prepare!(batch, screen, scene, @nospecialize(plot::Makie.Mesh), attr) = add_mesh_computations!(attr)
+
+value_or(attr, name, default) = haskey(attr, name) ? attr[name][] : default
+
+# The corners and triangles of a mesh. The names of the fields of a mesh scatter begin with `prefix`.
+function write_mesh!(batch, positions, faces, normals, uvs, prefix = "")
+    array!(batch, prefix * "positions", positions, 3)
+    array_of!(batch, prefix * "faces", UInt32, triangles(faces), 3)
+    isnothing(normals) ? field!(batch, prefix * "normals", nothing) : array!(batch, prefix * "normals", normals, 3)
+    isnothing(uvs) ? field!(batch, prefix * "uvs", nothing) : array!(batch, prefix * "uvs", uvs, 2)
+    return
+end
+
+function light!(batch, attr)
+    field!(batch, "shading", Bool(attr[:use_shading][]))
+    floats!(batch, "diffuse", attr[:diffuse][], 3)
+    floats!(batch, "specular", attr[:specular][], 3)
+    field!(batch, "shininess", Float32(attr[:shininess][]))
+    field!(batch, "backlight", Float32(attr[:backlight][]))
+    return
+end
+
+function primitive!(batch, scene, @nospecialize(plot::Makie.Surface), plot_id, attr, sent_points)
+    uvt = _to_mat3(attr[:pattern_uv_transform][])
+    if !Bool(attr[:fetch_pixel][])
+        sz = size(attr[:z][])
+        uvt = uvt * Makie.uv_transform(Vec2f(0.5 ./ sz), Vec2f((sz .- 1) ./ sz))
+    end
+    field!(batch, "kind", "mesh")
+    write_mesh!(batch, attr[:positions_transformed_f32c][], attr[:faces][], attr[:normals][], attr[:texturecoordinates][])
+    colors!(batch, "colors", plot_color(attr); interpolate = Bool(value_or(attr, :interpolate, true)))
+    colormap!(batch, attr)
+    floats!(batch, "uv_transform", uvt, 9)
+    light!(batch, attr)
+    field!(batch, "interpolate_in_fragment", true)
+    return
+end
+
+function primitive!(batch, scene, @nospecialize(plot::Makie.Mesh), plot_id, attr, sent_points)
+    field!(batch, "kind", "mesh")
+    write_mesh!(batch, attr[:positions_transformed_f32c][], attr[:faces][], value_or(attr, :normals, nothing), value_or(attr, :texturecoordinates, nothing))
+    colors!(batch, "colors", plot_color(attr); interpolate = Bool(value_or(attr, :interpolate, false)))
+    colormap!(batch, attr)
+    floats!(batch, "uv_transform", haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I), 9)
+    light!(batch, attr)
+    field!(batch, "interpolate_in_fragment", true)
+    return
+end
+
+function primitive!(batch, scene, @nospecialize(plot::Union{Heatmap, Image}), plot_id, attr, sent_points)
+    positions, faces, uvs, uvt = picture_mesh(scene, plot, attr)
+    field!(batch, "kind", "mesh")
+    write_mesh!(batch, positions, faces, nothing, uvs)
+    colors!(batch, "colors", plot_color(attr); interpolate = Bool(value_or(attr, :interpolate, false)))
+    colormap!(batch, attr)
+    floats!(batch, "uv_transform", uvt, 9)
+    field!(batch, "shading", false)
+    floats!(batch, "diffuse", 0, 3)
+    floats!(batch, "specular", 0, 3)
+    field!(batch, "shininess", 0.0f0)
+    field!(batch, "backlight", 0.0f0)
+    field!(batch, "interpolate_in_fragment", true)
+    return
+end
+
+function picture_mesh(scene, @nospecialize(plot::Image), attr)
+    rect = GeometryBasics.Rect2f(0, 0, 1, 1)
+    uvt = haskey(attr, :uv_transform) ? _to_mat3(attr[:uv_transform][]) : Makie.Mat3f(Makie.I)
+    return attr[:positions_transformed_f32c][], GeometryBasics.decompose(GeometryBasics.GLTriangleFace, rect), GeometryBasics.decompose_uv(rect), uvt
+end
+
+function picture_mesh(scene, @nospecialize(plot::Heatmap), attr)
+    uvt = Makie.uv_transform(:flip_y)
+    rect = attr[:data_limits][]
+    xs = attr[:x][]
+    ys = attr[:y][]
+    t = attr[:transform_func][]
+    z_img = attr[:image][]
+    if xs isa Makie.EndPoints && ys isa Makie.EndPoints && Makie.is_identity_transform(t)
+        faces = GeometryBasics.decompose(GeometryBasics.GLTriangleFace, GeometryBasics.Rect2f(rect))
+        uvs = GeometryBasics.decompose_uv(GeometryBasics.Rect2f(rect))
+        if haskey(attr, :positions_transformed_f32c)
+            positions = attr[:positions_transformed_f32c][]
+        else
+            pts = GeometryBasics.decompose(GeometryBasics.Point2d, GeometryBasics.Rect2d(rect))
+            pts_t = Makie.apply_transform(t, pts)
+            positions = isnothing(scene.float32convert) ? Point3f.(Makie.to_ndim.(Point3f, pts_t, 0)) : Makie.f32_convert(scene.float32convert, pts_t)
+        end
+    else
+        px = xs isa Makie.EndPoints ? collect(LinRange(xs..., size(z_img, 1) + 1)) : xs
+        py = ys isa Makie.EndPoints ? collect(LinRange(ys..., size(z_img, 2) + 1)) : ys
+        nx, ny = length(px), length(py)
+        grid_ps = Makie.matrix_grid(px, py, zeros(Float64, nx, ny))
+        pts_t = Makie.apply_transform(t, grid_ps)
+        positions = isnothing(scene.float32convert) ? Point3f.(Makie.to_ndim.(Point3f, pts_t, 0)) : Makie.f32_convert(scene.float32convert, pts_t)
+        idx_lin = LinearIndices((nx, ny))
+        faces = Vector{GeometryBasics.GLTriangleFace}(undef, 2 * (nx - 1) * (ny - 1))
+        fi = 1
+        @inbounds for j in 1:(ny - 1), i in 1:(nx - 1)
+            a, b, c, d = idx_lin[i, j], idx_lin[i + 1, j], idx_lin[i + 1, j + 1], idx_lin[i, j + 1]
+            faces[fi] = GeometryBasics.GLTriangleFace(a, b, c)
+            faces[fi + 1] = GeometryBasics.GLTriangleFace(a, c, d)
+            fi += 2
+        end
+        xr = LinRange(0.0f0, 1.0f0, nx)
+        yr = LinRange(1.0f0, 0.0f0, ny)
+        uvs = [Vec2f(u, v) for v in yr for u in xr]
+    end
+    return positions, faces, uvs, _to_mat3(uvt)
+end
+
+function prepare!(batch, screen, scene, @nospecialize(plot::MeshScatter), attr)
+    haskey(attr, :f32c_scale) || Makie.add_computation!(attr.graph, scene, Val(:meshscatter_f32c_scale))
+    return add_mesh_computations!(attr)
+end
+
+function primitive!(batch, scene, @nospecialize(plot::MeshScatter), plot_id, attr, sent_points)
+    field!(batch, "kind", "mesh_scatter")
+    write_mesh!(batch, attr[:vertex_position][], attr[:faces][], value_or(attr, :normal, nothing), value_or(attr, :uv, nothing), "mesh_")
+    array!(batch, "instance_positions", attr[:positions_transformed_f32c][], 3)
+    each_or_all!(batch, "instance_scales", attr[:markersize][], 3)
+    rotation = attr[rotation_name(attr)][]
+    each_or_all!(batch, "instance_rotations", rotation isa Number ? Makie.to_rotation(Float32(rotation)) : rotation, 4)
+    colors!(batch, "colors", plot_color(attr))
+    colormap!(batch, attr)
+    light!(batch, attr)
+    field!(batch, "transform_marker", Bool(attr[:transform_marker][]))
+    floats!(batch, "f32c_scale", attr[:f32c_scale][], 3)
+    return
+end
+
+# The box of a volume, and the number of its values along each side.
+function box!(batch, attr, values)
+    sides = (attr[:x][], attr[:y][], attr[:z][])
+    floats!(batch, "bounds_min", map(first, sides), 3)
+    floats!(batch, "bounds_max", map(last, sides), 3)
+    name!(batch, "dims")
+    list!(batch, 3)
+    foreach(count -> value!(batch, UInt32(count)), size(values))
+    return
+end
+
+function primitive!(batch, scene, @nospecialize(plot::Makie.Volume), plot_id, attr, sent_points)
+    values = attr[:volume][]
+    field!(batch, "kind", "volume")
+    box!(batch, attr, values)
+    array!(batch, "data", values, 1)
+    field!(batch, "algorithm", UInt32(max(0, Int(attr[:algorithm][]))))
+    if haskey(attr, :alpha_colormap) && !isnothing(value_or(attr, :scaled_colorrange, nothing)) && !isempty(attr[:alpha_colormap][])
+        colormap!(batch, attr)
+    else
+        map = open!(batch, "colormap")
+        array_of!(batch, "rgba", UInt8, RGBAf[RGBAf(0, 0, 0, 0), RGBAf(1, 1, 1, 1)], 4)
+        floats!(batch, "range", (0, 1), 2)
+        color!(batch, "lowclip", RGBAf(0, 0, 0, 0))
+        color!(batch, "highclip", RGBAf(1, 1, 1, 1))
+        color!(batch, "nan_color", RGBAf(0, 0, 0, 0))
+        field!(batch, "nearest", false)
+        close!(batch, map)
+    end
+    field!(batch, "isovalue", Float32(attr[:isovalue][]))
+    field!(batch, "isorange", Float32(attr[:isorange][]))
+    field!(batch, "absorption", Float32(attr[:absorption][]))
+    light!(batch, attr)
+    field!(batch, "samples", UInt32(haskey(attr, :samples) ? clamp(Int(attr[:samples][]), 16, 512) : 128))
+    return
+end
+
+function primitive!(batch, scene, @nospecialize(plot::Makie.Voxels), plot_id, attr, sent_points)
+    chunk = attr[haskey(attr, :chunk_u8) ? :chunk_u8 : :chunk][]
+    colors = haskey(attr, :voxel_color) ? attr[:voxel_color][] : value_or(attr, :voxel_colormap, RGBAf[])
+    is_air = value_or(attr, :is_air, id -> id == 0x00)
+    field!(batch, "kind", "voxels")
+    box!(batch, attr, chunk)
+    array_of!(batch, "data", UInt8, Array{UInt8, 3}(chunk), 1)
+    field!(batch, "gap", Float32(value_or(attr, :gap, 0.0f0)))
+    ## The colors of the ids from 0 to 255. Air has none.
+    name!(batch, "palette_rgba")
+    list!(batch, 256)
+    for id in 0x00:0xff
+        air = id == 0 || id > length(colors) || try
+            Bool(is_air(id))
+        catch
+            false
+        end
+        color = air ? RGBAf(0, 0, 0, 0) : rgbaf(colors[id])
+        list!(batch, 4)
+        foreach(i -> value!(batch, part(color, i)), 1:4)
+    end
+    field!(batch, "colormap", nothing)
+    light!(batch, attr)
+    return
 end

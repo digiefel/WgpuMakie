@@ -40,9 +40,19 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = "0.3"
 
+# By default Cargo strips the debug symbols from the libraries, and on macOS that can leave a file that
+# doesn't load, with the error "mis-aligned LINKEDIT string pool".
+[profile.release]
+strip = false
+
+# On macOS, the event loop runs again and again after its launch, which winit's debug assertions refuse.
+[profile.dev.package.winit]
+debug-assertions = false
+
 # The WebAssembly viewer, built by web/build.sh: link-time optimization removes the code that
 # nothing calls, which makes the download smaller. Native builds keep the faster release profile.
 [profile.web]
 inherits = "release"
+strip = "debuginfo"
 lto = true
 codegen-units = 1

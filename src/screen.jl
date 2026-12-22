@@ -1,7 +1,7 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate, toolbar, fps)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -31,6 +31,9 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   colors then change smoothly between frames, so fewer frames are enough. With `false`, the SVG
   shows each frame unchanged until the next one, as for a counter. Text and changes in the shape of
   a path always switch from frame to frame.
+- `toolbar::Bool = true`: Show the bar with the tools above the figure in a window.
+- `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
+  when something changes, so the number is the speed of a zoom or a scroll while it goes on.
 """
 mutable struct ScreenConfig
     title::String
@@ -41,6 +44,8 @@ mutable struct ScreenConfig
     duration::Float64
     framerate::Float64
     interpolate::Bool
+    toolbar::Bool
+    fps::Bool
 
     function ScreenConfig(
         title::AbstractString,
@@ -51,6 +56,8 @@ mutable struct ScreenConfig
         duration::Real = 0,
         framerate::Real = 30,
         interpolate::Bool = true,
+        toolbar::Bool = true,
+        fps::Bool = false,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         framerate > 0 || throw(ArgumentError("framerate must be positive, not $framerate"))
@@ -63,6 +70,8 @@ mutable struct ScreenConfig
             Float64(duration),
             Float64(framerate),
             interpolate,
+            toolbar,
+            fps,
         )
     end
 end
@@ -111,6 +120,14 @@ mutable struct Screen <: Makie.MakieScreen
     dirty_scenes::Set{Scene}
     dirty_axes::Set{Makie.Axis}
     dirty_plots::Set{Tuple{Scene, AbstractPlot}}
+    # The `_PlotDirtyHook` of each plot whose attributes Makie changed since the last update.
+    changed_plots::Vector{_PlotDirtyHook}
+    # What the update in progress took from the four fields above.
+    taken::@NamedTuple{scenes::Vector{Scene}, axes::Vector{Makie.Axis}, plots::Vector{Tuple{Scene, AbstractPlot}}, changed::Vector{_PlotDirtyHook}}
+    # The messages of the last update, whose memory the next one uses again.
+    batch::Batch
+    # The values from which the last message about each plot was made, by the name of the attribute.
+    sent_values::Dict{UInt64, Dict{Symbol, Any}}
     defer_flush::Ref{Bool}
     tree_dirty::Ref{Bool}
     flush_scheduled::Threads.Atomic{Bool}
@@ -123,6 +140,9 @@ mutable struct Screen <: Makie.MakieScreen
     pending_events::Vector{Dict{String, Any}}
     event_wake::Channel{Nothing}
     event_worker::Union{Nothing, Task}
+    # When the screen was made, by `time_ns()`, and the timer that waits for a rest after a scroll or a drag.
+    opened::UInt64
+    rest::Timer
     syncing_from_viewer::Ref{Bool}
     syncing_editor::Ref{Bool}
     selection::Observable{Any}
@@ -131,12 +151,17 @@ mutable struct Screen <: Makie.MakieScreen
     # What undo and redo exchange with the current layout, by the undo id of each change of the
     # layout: an `Arrangement`, or the plot of a figure made by `@plot`.
     saved_layouts::Dict{UInt64, Any}
+    history::EditHistory
     annotations::Vector{AnnotationLine}
     editor_include_imports::Bool
     editor_include_figure::Bool
     last_editor_error::Union{Nothing, String}
     editor_observers::Vector{Any}
+    # The last state sent to the editor, which the editor panels made of Makie blocks show.
+    editor_state::Observable{Any}
     editor_visible::Observable{Bool}
+    # Notified after each update of the window.
+    updated::Observable{Nothing}
     closed_event::Base.Event
     open::Bool
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
@@ -164,6 +189,10 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Set{Scene}(),
         Set{Makie.Axis}(),
         Set{Tuple{Scene, AbstractPlot}}(),
+        [],
+        (scenes = Scene[], axes = Makie.Axis[], plots = Tuple{Scene, AbstractPlot}[], changed = _PlotDirtyHook[]),
+        Batch(),
+        Dict{UInt64, Dict{Symbol, Any}}(),
         Ref(false),
         Ref(false),
         Threads.Atomic{Bool}(false),
@@ -175,18 +204,23 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Dict{String, Any}[],
         Channel{Nothing}(1),
         nothing,
+        time_ns(),
+        Timer(0),
         Ref(false),
         Ref(false),
         Observable{Any}(nothing),
         Observable{Any}(nothing),
         Dict{UInt64, Any}(),
         Dict{UInt64, Any}(),
+        EditHistory(),
         AnnotationLine[],
         false,
         false,
         nothing,
         Any[],
+        Observable{Any}(nothing),
         Observable(false),
+        Observable(nothing),
         Base.Event(),
         true,
         shares_window,
@@ -207,6 +241,8 @@ function Screen(; config...)
     cfg = Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(config))
     return Screen(nothing, cfg; shares_window = false)
 end
+
+Batch(screen::Screen) = Batch(; shares_arrays = screen.viewer isa NativeViewer)
 
 Makie.isvisible(screen::Screen) = screen.config.visible
 # The fields refer back to the screen, so Julia's default printing never ends.
@@ -235,16 +271,15 @@ function _ensure_viewer!(screen::Screen, scene::Scene)
     if !isnothing(screen.viewer) && screen.viewer.open[]
         return screen.viewer
     end
-    on_event = msg -> _enqueue_viewer_event!(screen, msg)
-    screen.config.visible || return _connect!(screen, scene, start_viewer!(on_event; headless = true))
-    screen.shares_window || return _connect!(screen, scene, start_viewer!(on_event))
+    screen.config.visible || return _connect!(screen, scene, start_viewer!(screen; headless = true))
+    screen.shares_window || return _connect!(screen, scene, start_viewer!(screen))
     owner = SHARED_WINDOW[]
     viewer = isnothing(owner) ? nothing : owner.viewer
     if viewer isa NativeViewer && viewer.open[]
         _release!(owner)
-        viewer.on_event = on_event
+        viewer.screen = screen
     else
-        viewer = start_viewer!(on_event)
+        viewer = start_viewer!(screen)
     end
     SHARED_WINDOW[] = screen
     return _connect!(screen, scene, viewer)
@@ -253,6 +288,7 @@ end
 # Make `vp` the viewer of `screen`, and send it the messages that come before the figure.
 function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     screen.viewer = vp
+    screen.batch = Batch(screen)
     @lock FIGURE_LOCK begin
         empty!(screen.sent_points)
         screen.held_update = nothing
@@ -272,6 +308,9 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     ))
     ## A window that showed another figure can have its editor open.
     send_msg!(vp, Dict{String, Any}("op" => "set_editor_visible", "visible" => screen.editor_visible[]))
+    send_msg!(vp, Dict{String, Any}("op" => "set_toolbar_visible", "visible" => screen.config.toolbar))
+    ## The user can also turn it on in the plot editor, so the default leaves it as it is.
+    screen.config.fps && send_msg!(vp, Dict{String, Any}("op" => "set_fps_visible", "visible" => true))
     return vp
 end
 
@@ -322,7 +361,8 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         end
         # A new viewer has no glyphs yet.
         (isnothing(screen.viewer) || !screen.viewer.open[]) && empty!(screen.atlas_tracker)
-        init_msgs = Dict{String, Any}[]
+        empty!(screen.sent_values)
+        init_msgs = Batch(; shares_arrays = !(screen.viewer isa ClientViewer))
         screen.defer_flush[] = true
         try
             _collect_figure_axes_msgs!(screen, screen.figure, init_msgs)
@@ -356,8 +396,9 @@ function Base.insert!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
             parent_id = isnothing(scene.parent) ? nothing : UInt64(objectid(scene.parent))
             _sync_subtree!(screen, scene, parent_id)
         else
-            z = Ref(Int32(length(screen.id_to_plot)))
-            msgs = Dict{String, Any}[]
+            ## The new plot is drawn after all others.
+            z = Ref(maximum(values(screen.plot_zorder); init = Int32(0)))
+            msgs = Batch(screen)
             _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
             !isempty(msgs) && _send_batch!(screen, msgs)
         end
@@ -388,7 +429,8 @@ function Base.delete!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
             end
         end
         if !isnothing(screen.viewer) && screen.viewer.open[]
-            _send_batch!(screen, [Dict{String, Any}("op" => "remove_plot", "id" => pid)])
+            push_removed_plot!(empty!(screen.batch), pid)
+            _send_batch!(screen, screen.batch)
         end
         return nothing
     end
@@ -442,7 +484,9 @@ function _clear_observers!(screen::Screen)
     end
     empty!(screen.plot_observers)
     for (_, o) in screen.axis_observers
-        foreach(Observables.off, o)
+        for observer in o
+            Observables.off(observer)
+        end
     end
     empty!(screen.axis_observers)
     for o in screen.editor_observers
@@ -458,10 +502,12 @@ function _clear_observers!(screen::Screen)
     empty!(screen.id_to_axis)
     empty!(screen.id_to_block)
     empty!(screen.saved_layouts)
+    empty!(screen.history)
     empty!(screen.annotations)
     empty!(screen.dirty_scenes)
     empty!(screen.dirty_axes)
     empty!(screen.dirty_plots)
+    empty!(screen.changed_plots)
     screen.tree_dirty[] = false
     @lock screen.event_lock begin
         screen.pending_resize[] = nothing
@@ -556,6 +602,7 @@ function _release!(screen::Screen)
     catch
     end
     screen.event_worker = nothing
+    close(screen.rest)
     if !isnothing(screen.scene)
         scene = screen.scene
         filter!(x -> x !== screen, scene.current_screens)

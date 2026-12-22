@@ -2,10 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 use wgpu_makie_proto::{
-    ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorLayerSpec, ServerMessage,
-    TimelineState,
+    ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorEntryValue, EditorInspectorSpec,
+    EditorLayerSpec, EditorMappingEntry, EditorThemeSpec, ServerMessage, TimelineState,
 };
-use wgpu_makie_scene::{BrushSummary, ToolMode};
+use wgpu_makie_scene::{resolve_picked_sample, BrushSummary, SceneGraph, ToolMode};
 
 /// Active tab inside the right-hand plot editor sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +74,8 @@ pub struct EditorModel {
     pub selected_pos: Option<[f64; 3]>,
     /// The layer of the Grafico plot that drew `selected_elem`.
     pub clicked_layer: Option<u32>,
+    /// The plot element under the mouse while the inspector is on: its plot, its index and its
+    /// values. [`draw_canvas_overlays`](crate::draw_canvas_overlays) marks it and shows its tooltip.
     pub hovered_sample: Option<(u64, u32, [f64; 3])>,
     pub custom_tooltips: HashMap<(u64, u32), String>,
     pub expr_mode: HashSet<String>,
@@ -90,9 +92,9 @@ pub struct EditorModel {
     pub pending_edit_newest_text: bool,
     pub add_attr_key: String,
     pub add_attr_expr: String,
-    pub add_mapping_role: String,
-    pub add_mapping_col: String,
-    pub add_argument_col: String,
+    /// The role that the user just added to the mapping of the header (`None`) or of a layer, and that
+    /// has no column yet.
+    pub new_mapping: Option<(Option<u32>, String)>,
     pub add_scale_role: String,
     pub add_scale_key: String,
     pub add_scale_expr: String,
@@ -117,8 +119,6 @@ impl EditorModel {
             show_inspector_dock: false,
             add_attr_key: String::new(),
             add_attr_expr: String::new(),
-            // Empty until the user picks the role of the next named mapping.
-            add_mapping_role: String::new(),
             add_scale_role: "color".into(),
             add_scale_key: "colormap".into(),
             add_scale_expr: ":viridis".into(),
@@ -145,6 +145,10 @@ impl EditorModel {
     /// Apply an incoming server message if it targets editor, code export, or custom tooltip state.
     pub fn apply_server_message(&mut self, msg: &ServerMessage) -> bool {
         match msg {
+            ServerMessage::SetFpsVisible { visible } => {
+                self.show_fps = *visible;
+                true
+            }
             ServerMessage::SyncEditorState { state } => {
                 self.exported_code = state.code.clone();
                 if let Some(insp) = &state.inspector {
@@ -172,13 +176,6 @@ impl EditorModel {
                     self.selected_layer = added;
                 } else if !state.layers.iter().filter(drawn).any(|l| Some(l.id) == self.selected_layer) {
                     self.selected_layer = None;
-                }
-                if let Some(first_col) = state.available_columns.first() {
-                    for col in [&mut self.add_mapping_col, &mut self.add_argument_col] {
-                        if col.is_empty() {
-                            *col = format!(":{first_col}");
-                        }
-                    }
                 }
                 // Drop drafts for properties whose server values settled so fresh snapshots display cleanly.
                 self.drafts.clear();
@@ -288,6 +285,51 @@ impl EditorModel {
         if let Some((plot_id, _)) = sel {
             self.expanded_plots = HashSet::from([plot_id]);
         }
+    }
+
+    /// Show the tooltip of the plot element `hit` that the renderer found at `pointer_px`, or none.
+    /// Gives the request for its text, if a Julia function writes the tooltips.
+    pub fn hover(
+        &mut self,
+        graph: &SceneGraph,
+        hit: Option<(u64, u32)>,
+        pointer_px: [f64; 2],
+    ) -> Option<ClientMessage> {
+        let before = self.hovered_sample.take();
+        let (plot_id, raw_idx) = hit?;
+        let (idx, pos, _) = resolve_picked_sample(graph, plot_id, raw_idx, pointer_px)?;
+        self.hovered_sample = Some((plot_id, idx, pos));
+        if self.hovered_sample == before || self.custom_tooltips.contains_key(&(plot_id, idx)) {
+            return None;
+        }
+        self.request_custom_tooltip(plot_id, idx, pos)
+    }
+
+    /// Select the plot element `hit` that the renderer found where the user clicked, at `pointer_px`,
+    /// or none. Gives the messages that tell Julia.
+    pub fn click(
+        &mut self,
+        graph: &SceneGraph,
+        hit: Option<(u64, u32)>,
+        pointer_px: [f64; 2],
+    ) -> Vec<ClientMessage> {
+        let sample = hit.and_then(|(plot_id, idx)| resolve_picked_sample(graph, plot_id, idx, pointer_px));
+        let hit = hit.map(|(plot_id, raw_idx)| (plot_id, sample.map_or(raw_idx, |(idx, _, _)| idx)));
+        self.set_selection(hit, sample.map(|(_, pos, _)| pos));
+        let mut messages = vec![ClientMessage::SelectionChanged {
+            plot_id: hit.map(|(plot_id, _)| plot_id),
+            element_index: hit.map(|(_, idx)| idx),
+        }];
+        if let (Some((plot_id, idx)), Some(pos)) = (self.selected_elem, self.selected_pos) {
+            messages.extend(self.request_custom_tooltip(plot_id, idx, pos));
+        }
+        messages
+    }
+
+    fn request_custom_tooltip(&self, plot_id: u64, element_index: u32, pos: [f64; 3]) -> Option<ClientMessage> {
+        self.has_custom_inspector_callback().then_some(ClientMessage::EditorCommand {
+            command: EditorCommand::RequestCustomTooltip { plot_id, element_index, pos },
+        })
     }
 
     /// Return `true` when the active Grafico inspector uses a custom Julia callback function.
@@ -411,7 +453,15 @@ impl EditorModel {
         if let Some(inv) = inverse {
             self.push_undo_pair(forward.clone(), inv);
         }
-        actions.push(EditorAction::Send(forward));
+        self.send(actions, forward);
+    }
+
+    /// Send a message to Julia, and show its edit in the panel at once.
+    fn send(&mut self, actions: &mut Vec<EditorAction>, message: ClientMessage) {
+        if let (Some(doc), ClientMessage::EditorCommand { command }) = (&mut self.doc, &message) {
+            show_edit(doc, command);
+        }
+        actions.push(EditorAction::Send(message));
     }
 
     /// Emit an editor command, optionally pushing a matching `(forward, inverse)` pair onto undo history.
@@ -471,7 +521,7 @@ impl EditorModel {
 
     pub fn undo(&mut self, actions: &mut Vec<EditorAction>) {
         if let Some((fwd, inv)) = self.undo_stack.pop() {
-            actions.push(EditorAction::Send(inv.clone()));
+            self.send(actions, inv.clone());
             match &inv {
                 ClientMessage::EditorCommand {
                     command: cmd @ EditorCommand::AddMark { .. },
@@ -496,7 +546,7 @@ impl EditorModel {
 
     pub fn redo(&mut self, actions: &mut Vec<EditorAction>) {
         if let Some((fwd, inv)) = self.redo_stack.pop() {
-            actions.push(EditorAction::Send(fwd.clone()));
+            self.send(actions, fwd.clone());
             match &fwd {
                 ClientMessage::EditorCommand {
                     command: cmd @ EditorCommand::AddMark { .. },
@@ -525,6 +575,118 @@ impl EditorModel {
     }
 }
 
+/// Change in `doc` the value that `command` sets, such as the checkmark of a layer, so that the panel
+/// shows it before Julia has drawn it. After each command, Julia sends the state of the plot, which
+/// replaces `doc`: an edit that Julia rejects goes back. An edit that adds, removes or moves a layer,
+/// a mark or an inset shows only then, because Julia gives them their ids.
+// TODO: the scales, directions, labels and decorations of the axes come from the scene graph, so
+// their controls still wait for Julia.
+fn show_edit(doc: &mut EditorDocumentSnapshot, command: &EditorCommand) {
+    match command {
+        EditorCommand::SetLayerVisible { layer_id, visible } => {
+            if let Some(l) = layer_mut(doc, *layer_id) {
+                l.visible = *visible;
+            }
+            doc.marks.iter_mut().filter(|m| m.id == *layer_id).for_each(|m| m.visible = *visible);
+        }
+        EditorCommand::SetLayerPlottype { layer_id, plottype_expr } => {
+            if let Some(l) = layer_mut(doc, *layer_id) {
+                l.plottype_expr = plottype_expr.clone();
+            }
+        }
+        EditorCommand::SetAnalysis { layer_id, analysis_expr } => {
+            if let Some(l) = layer_mut(doc, *layer_id) {
+                l.analysis_expr = analysis_expr.clone();
+            }
+        }
+        EditorCommand::SetVisual { layer_id, key, expr } => {
+            if let Some(l) = layer_mut(doc, *layer_id) {
+                set_entry(&mut l.visual_kwargs, key, Some(expr));
+            }
+        }
+        EditorCommand::RemoveVisual { layer_id, key } => {
+            if let Some(l) = layer_mut(doc, *layer_id) {
+                set_entry(&mut l.visual_kwargs, key, None);
+            }
+        }
+        EditorCommand::SetMapping { layer_id, role, value_expr, label, transform_expr } => {
+            let entry = EditorMappingEntry {
+                role: role.clone(),
+                value_expr: value_expr.clone(),
+                label: label.clone(),
+                transform_expr: transform_expr.clone(),
+            };
+            if let Some(mapping) = mapping_mut(doc, *layer_id) {
+                match mapping.iter_mut().find(|e| &e.role == role) {
+                    Some(e) => *e = entry,
+                    None => mapping.push(entry),
+                }
+            }
+        }
+        EditorCommand::RemoveMapping { layer_id, role } => {
+            if let Some(mapping) = mapping_mut(doc, *layer_id) {
+                mapping.retain(|e| &e.role != role);
+            }
+        }
+        EditorCommand::SetScale { role, key, expr } => {
+            if let Some((_, entries)) = doc.scales.iter_mut().find(|(r, _)| r == role) {
+                set_entry(entries, key, Some(expr));
+            }
+        }
+        EditorCommand::RemoveScale { role, key: Some(key) } => {
+            if let Some((_, entries)) = doc.scales.iter_mut().find(|(r, _)| r == role) {
+                set_entry(entries, key, None);
+            }
+        }
+        EditorCommand::SetCoord { key, expr } => set_entry(&mut doc.coords, key, Some(expr)),
+        EditorCommand::SetLegend { key, expr } => set_entry(&mut doc.legend, key, Some(expr)),
+        EditorCommand::RemoveLegend { key } => set_entry(&mut doc.legend, key, None),
+        EditorCommand::SetColorbarAttr { key, expr } => set_entry(&mut doc.colorbar, key, Some(expr)),
+        EditorCommand::SetLayoutAttr { key, expr } => set_entry(&mut doc.layout_settings, key, Some(expr)),
+        EditorCommand::SetTheme { base, key, expr } => {
+            let theme = doc.theme.get_or_insert(EditorThemeSpec { base: None, settings: vec![] });
+            theme.base = base.clone();
+            if let Some(key) = key {
+                set_entry(&mut theme.settings, key, expr.as_ref());
+            }
+        }
+        EditorCommand::SetInspector { show, title, fields, show_coords, digits } => {
+            doc.inspector = Some(EditorInspectorSpec {
+                show: *show,
+                title: title.clone(),
+                fields: fields.clone(),
+                show_coords: *show_coords,
+                digits: *digits,
+                has_callback: false,
+            });
+        }
+        _ => {}
+    }
+}
+
+fn layer_mut(doc: &mut EditorDocumentSnapshot, id: u32) -> Option<&mut EditorLayerSpec> {
+    doc.layers.iter_mut().find(|l| l.id == id)
+}
+
+/// The mapping of a layer, or of the header, which is the layer `None` or 0.
+fn mapping_mut(doc: &mut EditorDocumentSnapshot, layer_id: Option<u32>) -> Option<&mut Vec<EditorMappingEntry>> {
+    match layer_id {
+        None | Some(0) => Some(&mut doc.header_mapping),
+        Some(id) => layer_mut(doc, id).map(|l| &mut l.mapping),
+    }
+}
+
+/// Give the setting `key` of `entries` the code `expr`, or remove it without one.
+fn set_entry(entries: &mut Vec<(String, EditorEntryValue)>, key: &str, expr: Option<&String>) {
+    let Some(expr) = expr else {
+        return entries.retain(|(k, _)| k != key);
+    };
+    match entries.iter_mut().find(|(k, _)| k == key) {
+        Some((_, value)) => value.expr = expr.clone(),
+        None => entries.push((key.to_string(), EditorEntryValue { expr: expr.clone(), is_literal: true })),
+    }
+}
+
 fn undo_coalesce_key(msg: &ClientMessage) -> Option<String> {
     let ClientMessage::EditorCommand { command } = msg else {
         return None;
@@ -550,16 +712,12 @@ mod tests {
     #[test]
     fn next_figure_keeps_the_choices_of_the_user() {
         let mut model = EditorModel::new();
-        assert!(model.add_mapping_role.is_empty());
         model.apply_server_message(&ServerMessage::SyncEditorState { state: sample_doc() });
         model.active_tab = EditorTab::Style;
-        model.add_mapping_role = "y".into();
-        model.add_mapping_col = ":data.V".into();
+        model.new_mapping = Some((None, "color".into()));
         let next = model.for_next_figure();
         assert_eq!(next.active_tab, EditorTab::Style);
-        assert!(next.add_mapping_role.is_empty());
-        assert!(next.add_mapping_col.is_empty());
-        assert!(next.add_argument_col.is_empty());
+        assert!(next.new_mapping.is_none());
         assert!(next.doc.is_none());
         assert!(next.selected_layer.is_none());
     }
@@ -625,7 +783,7 @@ mod tests {
             );
         }
 
-        // Snapshot stays authoritative until Julia sends an updated snapshot.
+        // The panel shows the last edit before Julia sends its state.
         let ms = model
             .doc
             .as_ref()
@@ -638,7 +796,7 @@ mod tests {
             .1
             .expr
             .as_str();
-        assert_eq!(ms, "8");
+        assert_eq!(ms, "14");
         assert_eq!(actions.len(), 3);
 
         // All 3 consecutive slider ticks coalesce into one undo step whose inverse restores "8".

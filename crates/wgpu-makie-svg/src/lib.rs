@@ -109,7 +109,7 @@ impl Frame {
             .map(|g| (g.uv_rect.map(f32::to_bits), g.outline.as_slice()))
             .collect();
         let svg = Svg { height, glyphs };
-        let nodes = graph.scene_order.iter().flat_map(|&sid| svg.scene(graph, sid)).collect();
+        let nodes = graph.scene_render_groups().concat().iter().flat_map(|&sid| svg.scene(graph, sid)).collect();
         Frame { width, height, nodes }
     }
 }
@@ -250,7 +250,7 @@ struct Svg<'g> {
 }
 
 impl Svg<'_> {
-    /// Draw the background of a scene and its plots, clipped to its viewport: a clip path and a
+    /// Draw the background of a scene and its plots, clipped to the part of its viewport that shows: a clip path and a
     /// group that uses it.
     fn scene(&self, graph: &SceneGraph, sid: u64) -> Vec<Node> {
         let Some(node) = graph.scenes.get(&sid) else { return Vec::new() };
@@ -258,7 +258,7 @@ impl Svg<'_> {
         if !scene.visible {
             return Vec::new();
         }
-        let [x, y, w, h] = scene.viewport;
+        let [x, y, w, h] = node.shown;
         let rect = vec![
             ("x", num(x)),
             ("y", num(self.height - y - h)),
@@ -644,11 +644,11 @@ impl UvMap {
 }
 
 /// The outline of a marker shape of the sprite shader, in texture coordinates: 0 is a circle,
-/// 1 a rectangle, 2 a rounded rectangle and 4 a triangle. Shape 3 comes from the glyph atlas.
+/// 1 a rectangle, 2 a rounded rectangle, 4 a triangle and 5 an ellipse. Shape 3 comes from the glyph atlas.
 fn marker_shape(sdf_shape: u32) -> Option<Vec<PathSegment>> {
     use PathSegment::*;
     match sdf_shape {
-        0 => Some(rounded_box(0.0, 1.0, 0.5)),
+        0 | 5 => Some(rounded_box(0.0, 1.0, 0.5)),
         1 => Some(vec![
             Move { to: [0.0, 0.0] },
             Line { to: [1.0, 0.0] },

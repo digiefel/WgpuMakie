@@ -41,9 +41,9 @@ function _apply_camera3d!(screen, updates::Dict{UInt64, Tuple{Dict{String, Any},
             isnothing(sc) && continue
             cc = Makie.cameracontrols(sc)
             if cc isa Makie.Camera3D
-                cc.eyeposition[] = Makie.Vec3f(Float32.(msg["eyeposition"])...)
-                cc.lookat[] = Makie.Vec3f(Float32.(msg["lookat"])...)
-                cc.upvector[] = Makie.Vec3f(Float32.(msg["upvector"])...)
+                cc.eyeposition[] = Makie.Vec3f(msg["eyeposition"]...)
+                cc.lookat[] = Makie.Vec3f(msg["lookat"]...)
+                cc.upvector[] = Makie.Vec3f(msg["upvector"]...)
                 cc.fov[] = Float32(msg["fov"])
                 Makie.update_cam!(sc, cc)
                 @lock screen.sync_lock push!(screen.dirty_scenes, sc)
@@ -54,6 +54,67 @@ function _apply_camera3d!(screen, updates::Dict{UInt64, Tuple{Dict{String, Any},
         screen.defer_flush[] = prev_defer
     end
     flush_updates!(screen; ack_seq = max_seq)
+    return nothing
+end
+
+# How long after the last scroll or drag the clock of the figure moves, in seconds: longer than the
+# 0.2 s of rest after which Makie lets go of the space of the tick labels.
+const REST_AFTER_DRAG = 0.25
+
+# Whether an event of the viewer can zoom or pan an axis: a scroll, or a move with a button held.
+_drags(event::AbstractDict)::Bool = get(event, "op", "") == "pointer_event" &&
+    (get(event, "kind", "move") == "scroll" || get(event, "buttons", 0) != 0)
+
+# Move the clock of the figure, `events(fig).tick`, by the time since `last`, the last scroll or
+# drag. While the user zooms or pans an axis, Makie keeps the space of its tick labels, so that the
+# plot stays in place, and it fits the space to the labels again at a tick after a rest. The viewer
+# draws the frames, so no other tick comes from Julia.
+function _tick_after_rest!(screen, last::UInt64)
+    @lock FIGURE_LOCK begin
+        scene = screen.scene
+        isnothing(scene) || Makie.next_tick!(Makie.events(scene).tick, Makie.RegularRenderTick, screen.opened, last)
+    end
+    return nothing
+end
+
+# Handle the events that wait, then send the update that waits for the viewer, if there is one.
+function _handle_events!(screen)
+    while screen.open
+        rsz, cam3d, ev_list = @lock screen.event_lock begin
+            r = screen.pending_resize[]
+            screen.pending_resize[] = nothing
+            c = copy(screen.pending_camera3d)
+            empty!(screen.pending_camera3d)
+            e = copy(screen.pending_events)
+            empty!(screen.pending_events)
+            (r, c, e)
+        end
+        isnothing(rsz) && isempty(cam3d) && isempty(ev_list) && break
+        try
+            @lock FIGURE_LOCK begin
+                isnothing(rsz) || _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
+                isempty(cam3d) || _apply_camera3d!(screen, cam3d)
+                for ev in ev_list
+                    _handle_viewer_event!(screen, ev)
+                end
+            end
+        catch err
+            @warn "Error processing viewer event" exception = (err, catch_backtrace())
+        end
+        if any(_drags, ev_list)
+            last = time_ns()
+            @lock screen.event_lock begin
+                close(screen.rest)
+                screen.rest = Timer(_ -> _tick_after_rest!(screen, last), REST_AFTER_DRAG)
+            end
+        end
+    end
+    ## A confirmation also wakes this task. After the events, so that one update has both.
+    try
+        @lock FIGURE_LOCK isnothing(screen.held_update) || flush_updates!(screen)
+    catch err
+        @warn "Failed to send the held update" exception = (err, catch_backtrace())
+    end
     return nothing
 end
 
@@ -68,42 +129,7 @@ function _ensure_event_worker!(screen)
             catch
                 break
             end
-            while screen.open
-                rsz, cam3d, ev_list = @lock screen.event_lock begin
-                    r = screen.pending_resize[]
-                    screen.pending_resize[] = nothing
-                    c = copy(screen.pending_camera3d)
-                    empty!(screen.pending_camera3d)
-                    e = copy(screen.pending_events)
-                    empty!(screen.pending_events)
-                    (r, c, e)
-                end
-                if isnothing(rsz) && isempty(cam3d) && isempty(ev_list)
-                    break
-                end
-                screen.open || break
-                try
-                    @lock FIGURE_LOCK begin
-                        if !isnothing(rsz)
-                            _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
-                        end
-                        if !isempty(cam3d)
-                            _apply_camera3d!(screen, cam3d)
-                        end
-                        for ev in ev_list
-                            _handle_viewer_event!(screen, ev)
-                        end
-                    end
-                catch err
-                    @warn "Error processing viewer event" exception = (err, catch_backtrace())
-                end
-            end
-            ## A confirmation also wakes this task. After the events, so that one update has both.
-            try
-                @lock FIGURE_LOCK isnothing(screen.held_update) || flush_updates!(screen)
-            catch err
-                @warn "Failed to send the held update" exception = (err, catch_backtrace())
-            end
+            _handle_events!(screen)
         end
     end
     return nothing
@@ -294,7 +320,9 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
             screen.defer_flush[] || flush_updates!(screen)
         elseif kind == "scroll"
             sc = msg["scroll"]
-            evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
+            Base.ScopedValues.with(FINGERS => finger_scroll(get(msg, "fingers", nothing))) do
+                evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
+            end
         end
     end
     return nothing
@@ -344,7 +372,11 @@ function _apply_key_event!(evs::Makie.Events, msg::AbstractDict)
         evs.keyboardbutton[] = Makie.KeyEvent(key, action)
     end
     text = get(msg, "text", nothing)
-    if pressed && text isa AbstractString
+    ## Ctrl + A and Cmd + A are commands, and Ctrl + Alt is the AltGr of Windows, which types letters.
+    held(a, b) = a in evs.keyboardstate || b in evs.keyboardstate
+    command = held(Keyboard.left_super, Keyboard.right_super) ||
+        held(Keyboard.left_control, Keyboard.right_control) && !held(Keyboard.left_alt, Keyboard.right_alt)
+    if pressed && !command && text isa AbstractString
         foreach(c -> isprint(c) && (evs.unicode_input[] = c), text)
     end
     return nothing

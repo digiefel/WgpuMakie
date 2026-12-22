@@ -110,7 +110,7 @@ fn inside_rect(px: [f64; 2], rect: [f32; 4]) -> bool {
 /// The topmost visible 3D scene under `pos_px`.
 fn scene_3d_at(graph: &SceneGraph, pos_px: [f64; 2]) -> Option<u64> {
     let mut hit = None;
-    for &sid in &graph.scene_order {
+    for sid in graph.scene_render_groups().concat() {
         if let Some(s) = graph.scenes.get(&sid) {
             if s.state.visible && s.state.camera.is_3d && inside_rect(pos_px, s.state.viewport) {
                 hit = Some(sid);
@@ -310,6 +310,8 @@ mod tests {
             background: [1.0; 4],
             clear: true,
             visible: true,
+            z: 0.0,
+            scroll: [0.0; 2],
             camera: CameraState {
                 view: Mat4::IDENTITY.to_cols_array(),
                 projection: Mat4::IDENTITY.to_cols_array(),
