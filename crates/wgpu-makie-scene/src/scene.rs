@@ -112,8 +112,15 @@ impl SceneGraph {
                 self.revision = rev;
                 let sent_viewport = scene.viewport;
                 let (parent, scroll) = (scene.parent, scene.scroll);
+                // Julia can send the scenes of a resized window in any order, so the scenes inside
+                // this one may be there already.
                 let moved = match self.scenes.get(&id) {
-                    Some(node) => node.state.scroll != scroll || node.state.parent != parent,
+                    Some(node) => {
+                        node.state.scroll != scroll
+                            || node.state.parent != parent
+                            || node.sent_viewport != sent_viewport
+                                && self.scenes.values().any(|s| s.state.parent == Some(id))
+                    }
                     None => scroll != [0.0; 2],
                 };
                 if let Some(node) = self.scenes.get_mut(&id) {
@@ -754,6 +761,10 @@ mod tests {
         // The window, 300 points high, cuts the top of the list.
         assert_eq!(graph.scenes[&50].shown, [0.0, 25.0, 400.0, 275.0]);
         assert_eq!(graph.scenes[&51].shown, [10.0, 45.0, 80.0, 30.0]);
+        // The user makes the window higher, so it shows all of the list.
+        let window = SceneState { viewport: [0.0, 0.0, 400.0, 400.0], ..dummy_scene(100, 0.2) };
+        graph.apply(ServerMessage::UpsertScene { scene: window });
+        assert_eq!(graph.scenes[&50].shown, [0.0, 25.0, 400.0, 300.0]);
         graph.apply(ServerMessage::UpsertScene { scene: SceneState { scroll: [0.0; 2], ..list } });
         assert_eq!([y(&graph, 50), y(&graph, 51), y(&graph, 60)], [0.0, 20.0, 0.0]);
     }
