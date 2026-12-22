@@ -172,25 +172,37 @@ const MELTED = CHANGE + `
   let left = min(area.a.x, area.b.x); let right = max(area.a.z, area.b.z); let late = clamp((in.p.x - left) / (right - left), 0, 1);
   let t = clamp(u.time * 1.3 - 0.3 * late, 0, 1);
   let heat = smoothstep(0, 0.42, t) * (1 - smoothstep(0.58, 1, t)); let mixed = smoothstep(0.36, 0.64, t);
-  // The liquid flows from the width of one text to that of the other.
-  let ends = mix(area.a.xz, area.b.xz, mixed);
-  let size_a = max(area.a.z - area.a.x, 1e-3); let size_b = max(area.b.z - area.b.x, 1e-3); let size = ends.y - ends.x;
-  let round = area.height * heat * 0.14; let wide = pixel + round;
   // How much ink makes a liquid: half of what lies around the middle of a stroke, or around the middle of the text.
-  let level = mix(0.5, 0.6, heat) * max(clamp(area.inks.xz / (1.5 * round + 1e-6), vec2f(0), vec2f(1)), area.inks.yw);
+  let round = area.height * heat * 0.14; let wide = pixel + round;
+  let level = mix(0.5, 0.6, heat) * max(clamp(0.8 * area.inks.xz / (1.5 * round + 1e-6), vec2f(0), vec2f(1)), area.inks.yw);
+  let ink = ink_at(area, in.p, round, wide, mixed, level);
+  // From one pixel to the next, the ink can't change by more than this.
+  let most = max(pixel.x / wide.x, pixel.y / wide.y) / min(level.x, level.y);
+  var edge = f32(ink > 1);
+  if (round <= 0) { edge = clamp(0.5 * ink, 0, 1); }
+  else if (abs(ink - 1) < most) {
+    // Near the edge of the liquid, how fast the ink changes gives an edge that is one pixel wide. (The differences
+    // between neighbouring pixels, dpdx and dpdy, are wrong where two rectangles meet.)
+    let change = vec2f(ink_at(area, in.p + vec2f(pixel.x, 0), round, wide, mixed, level), ink_at(area, in.p + vec2f(0, pixel.y), round, wide, mixed, level)) - ink;
+    let liquid = clamp((ink - 1) / max(length(change), 0.1 * most) + 0.5, 0, 1);
+    edge = mix(clamp(0.5 * ink, 0, 1), liquid, smoothstep(0, 0.1, heat));
+  }
+  return painted(mix(area.color_a, area.color_b, mixed), edge * color_of(in.i).a);
+}
+// The ink around the point p, where 1 is just enough for a liquid.
+fn ink_at(area: Area, p: vec2f, round: f32, wide: vec2f, mixed: f32, level: vec2f) -> f32 {
+  // The liquid flows from the width of one text to that of the other.
+  let ends = mix(area.a.xz, area.b.xz, mixed); let size = ends.y - ends.x;
+  let size_a = max(area.a.z - area.a.x, 1e-3); let size_b = max(area.b.z - area.b.x, 1e-3);
   // Nine overlapping rectangles, those in the middle counting more, make smooth drops.
-  var ink = 0.0;
-  let taps = select(9, 1, heat == 0);
+  var ink = 0.0; let taps = select(9, 1, round <= 0);
   for (var k = 0; k < taps; k++) {
-    let o = select(vec2f(f32(k % 3), f32(k / 3)) - 1, vec2f(0), heat == 0); let q = in.p + 0.5 * round * o; let weight = select((2 - abs(o.x)) * (2 - abs(o.y)) / 16, 1, heat == 0);
-    let along = (q.x - ends.x) / size; 
+    let o = select(vec2f(f32(k % 3), f32(k / 3)) - 1, vec2f(0), taps == 1); let weight = select((2 - abs(o.x)) * (2 - abs(o.y)) / 16, 1, taps == 1);
+    let q = p + 0.5 * round * o; let along = (q.x - ends.x) / size;
     if (mixed < 1) { let s = wide * vec2f(size_a / size, 1); ink += weight * (1 - mixed) / level.x * covered_box(u32(area.ink_a.x), u32(area.ink_a.y), vec2f(area.a.x + along * size_a, q.y) - 0.5 * s, s); }
     if (mixed > 0) { let s = wide * vec2f(size_b / size, 1); ink += weight * mixed / level.y * covered_box(u32(area.ink_b.x), u32(area.ink_b.y), vec2f(area.b.x + along * size_b, q.y) - 0.5 * s, s); }
   }
-  // The edge stays one pixel wide.
-  let slope = mix(0.5 , 1 / max(length(vec2f(dpdx(ink), dpdy(ink))), 1e-3), smoothstep(0, 0.1, heat));
-  let edge = clamp((ink - 1) * slope + 0.5, 0, 1);
-  return painted(mix(area.color_a, area.color_b, mixed), edge * color_of(in.i).a);
+  return ink;
 }
 `
 // The outline of each letter is drawn, and then filled. The old text goes the same way back.

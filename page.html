@@ -26,19 +26,19 @@ const start = async (salt, stream = false) => {
   const mark = name => { const now = performance.now(); steps.push([name, now - last]); last = now }
   const changed = async draw => { if (stream) { draw(+$('t').value); if ($('slow').checked) await new Promise(r => setTimeout(r, 500)) } }
   const v = await open(fresh, wasm, files, { points: [600, 400], mark, salt, changed, effect: +$('effect').value, fail: m => { failures.push(m); status('Failed: ' + failures[0]) } })
-  v.draw(+$('t').value); await v.done(); mark('Draw the first picture'); steps.push(['All', performance.now() - from])
+  v.draw(+$('t').value); await v.done(); mark('Draw the first picture'); steps.push(['All', performance.now() - from]); const finished = steps.slice()
   viewer = v
   if (!stream) { await new Promise(r => { requestAnimationFrame(r); setTimeout(r, 100) }); v.draw(+$('t').value); fresh.style.opacity = 1; old.remove(); document.querySelector('#plot img').hidden = true }
-  return steps
+  return finished
 }
-const table = () => { $('result').innerHTML = '<table><tr><th>Step</th>' + runs.map((_, i) => '<th>' + (i ? 'Median of 5, ms' : 'First, ms') + '</th>').join('') + '</tr>' + runs[0].map(([name]) => '<tr><td>' + name + '</td>' + runs.map(r => '<td>' + (r.find(s => s[0] === name)?.[1] ?? NaN).toFixed(0) + '</td>').join('') + '</tr>').join('') + '</table>' }
+const table = () => { $('result').innerHTML = '<table><tr><th>Step</th>' + runs.map((_, i) => '<th>' + (i ? 'Median of 5, ms' : 'Once, ms') + '</th>').join('') + '</tr>' + runs[0].map(([name]) => '<tr><td>' + name + '</td>' + runs.map(r => '<td>' + (r.find(s => s[0] === name)?.[1].toFixed(0) ?? '') + '</td>').join('') + '</tr>').join('') + '</table>' }
 try {
   if (!navigator.gpu) throw Error('this browser has no WebGPU')
   figures = [[await unpack('FIG1'), await unpack('FIG2')], [await unpack('TEXT1'), await unpack('TEXT2')]]; files = figures[0]; wasm = await unpack('WASM')
   runs = [await start(1)]; status('Ready after ' + Math.round(performance.now() - begun) + ' ms'); table()
   for (const b of document.querySelectorAll('button,select')) b.disabled = false
   $('effect').onchange = async () => { await viewer.use(+$('effect').value); viewer.draw(+$('t').value) }
-  $('figure').onchange = async () => { $('figure').disabled = true; files = figures[+$('figure').value]; await start(1); $('figure').disabled = false; status('Ready') }
+  $('figure').onchange = async () => { $('figure').disabled = true; files = figures[+$('figure').value]; runs = [await start(1)]; table(); $('figure').disabled = false; status('Ready') }
   $('t').oninput = () => viewer.draw(+$('t').value)
   let playing = 0
   $('play').onclick = () => {
@@ -52,6 +52,6 @@ try {
     requestAnimationFrame(step)
   }
   $('stream').onclick = async () => { $('stream').disabled = true; const s = await start(1 + Math.random(), true); status('All parts after ' + Math.round(s.at(-1)[1]) + ' ms' + ($('slow').checked ? ', with the pauses' : '')); $('stream').disabled = false }
-  $('measure').onclick = async () => { $('measure').disabled = true; status('Compiling'); const n = 5, all = []; for (let i = 0; i < n; i++) all.push(await start(1 + Math.random())); runs = [runs[0], all[0].map(([name], k) => [name, all.map(r => r.find(s => s[0] === name)[1]).sort((a, b) => a - b)[n >> 1]])]; table(); status('Done'); $('measure').disabled = false }
+  $('measure').onclick = async () => { $('measure').disabled = true; status('Compiling'); const n = 5, all = []; for (let i = 0; i < n; i++) all.push(await start(1 + Math.random())); runs = [all[0], all[0].map(([name], k) => [name, all.map(r => r.find(s => s[0] === name)[1]).sort((a, b) => a - b)[n >> 1]])]; table(); status('Done'); $('measure').disabled = false }
 } catch (e) { status('Failed: ' + e.message) }
 </script></body></html>
