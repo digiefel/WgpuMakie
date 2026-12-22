@@ -1,7 +1,9 @@
 //! GPU buffer/texture helpers and cached per-plot GPU upload state.
 
 use crate::uniforms::{MeshScatterVertex, MeshVertex, SpriteAttrs};
+use crate::cull::{FEWEST_GROUPS, GROUP_TRIANGLES};
 use std::collections::HashMap;
+use std::sync::Arc;
 use wgpu_makie_proto::{
     BufferDType, ColorSource, ColormapData, LinesData, MeshData, MeshScatterData, PrimitiveKind,
     ScalarOrBuffer, ScatterData, TextData, TextureFormatKind, TypedBuffer, VolumeData, VoxelsData,
@@ -283,16 +285,12 @@ pub enum CachedPlotGpu {
         col_rgba_buf: wgpu::Buffer,
         col_scalar_buf: wgpu::Buffer,
         attrs_buf: wgpu::Buffer,
-        orig_idx_buf: wgpu::Buffer,
         cmap_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
         cmap_nearest: bool,
         bind_group: Option<wgpu::BindGroup>,
         instance_count: u32,
         is_text: bool,
         raw_point_count: usize,
-        // The positions of the points, as the scene holds them: a clone shares their bytes.
-        raw_positions: TypedBuffer,
-        last_lod_key: (u64, u32),
     },
     Mesh {
         uniform_buf: wgpu::Buffer,
@@ -305,6 +303,9 @@ pub enum CachedPlotGpu {
         cmap_nearest: bool,
         bind_group: Option<wgpu::BindGroup>,
         pick_from_uv: bool,
+        /// The boxes around the groups of triangles, for `cull.rs`, and all corners again if there are enough groups.
+        boxes_buf: wgpu::Buffer,
+        corners: Arc<[u32]>,
     },
     MeshScatter {
         uniform_buf: wgpu::Buffer,
@@ -320,6 +321,8 @@ pub enum CachedPlotGpu {
         cmap_nearest: bool,
         bind_group: Option<wgpu::BindGroup>,
         instance_count: u32,
+        /// The lowest and highest corner of the box around the mesh.
+        mesh_box: [[f32; 3]; 2],
     },
     Volume {
         uniform_buf: wgpu::Buffer,
@@ -348,14 +351,14 @@ impl CachedPlotGpu {
                 }
                 destroy_texture(cmap_tex);
             }
-            CachedPlotGpu::Sprites { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, orig_idx_buf, cmap_tex, .. } => {
-                for b in [uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, orig_idx_buf] {
+            CachedPlotGpu::Sprites { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, cmap_tex, .. } => {
+                for b in [uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf] {
                     b.destroy();
                 }
                 destroy_texture(cmap_tex);
             }
-            CachedPlotGpu::Mesh { uniform_buf, vertex_buf, index_buf, color_tex, cmap_tex, .. } => {
-                for b in [uniform_buf, vertex_buf, index_buf] {
+            CachedPlotGpu::Mesh { uniform_buf, vertex_buf, index_buf, boxes_buf, color_tex, cmap_tex, .. } => {
+                for b in [uniform_buf, vertex_buf, index_buf, boxes_buf] {
                     b.destroy();
                 }
                 destroy_texture(color_tex);
@@ -392,6 +395,31 @@ impl Default for GpuResourceCache {
             plots: HashMap::new(),
         }
     }
+}
+
+/// Whether a mesh has enough triangles to leave out the hidden ones.
+fn in_groups(corners: &[u32]) -> bool {
+    corners.len() as u32 >= 3 * GROUP_TRIANGLES * FEWEST_GROUPS
+}
+
+/// The box around each group of triangles, as its lowest and then its highest corner.
+fn group_boxes(device: &wgpu::Device, queue: &wgpu::Queue, verts: &[MeshVertex], corners: &[u32]) -> wgpu::Buffer {
+    let mut boxes: Vec<[f32; 4]> = vec![[0.0; 4]; 2];
+    if in_groups(corners) {
+        boxes.clear();
+        for group in corners.chunks(3 * GROUP_TRIANGLES as usize) {
+            let (mut low, mut high) = ([f32::INFINITY; 4], [f32::NEG_INFINITY; 4]);
+            for vertex in group.iter().filter_map(|&corner| verts.get(corner as usize)) {
+                // `mesh.wgsl` draws a missing height at 0.
+                let [x, y, z] = vertex.position;
+                for (axis, value) in [x, y, if z.is_nan() { 0.0 } else { z }].into_iter().enumerate() {
+                    (low[axis], high[axis]) = (low[axis].min(value), high[axis].max(value));
+                }
+            }
+            boxes.extend([low, high]);
+        }
+    }
+    create_buffer_with_data(device, queue, "mesh_boxes", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&boxes))
 }
 
 pub fn build_lines_gpu(
@@ -506,7 +534,11 @@ fn pack_sprite_attrs(
     sdf_uv: &ScalarOrBuffer,
     strokecolor: &ColorSource,
 ) -> wgpu::Buffer {
-    let n = count.max(1);
+    // A plot whose points all look the same needs one record, which the shader reads for every point.
+    let buffer = |value: &ScalarOrBuffer| matches!(value, ScalarOrBuffer::Buffer { .. });
+    let varies = [quad_scale, quad_offset, marker_offset, rotation, sdf_uv].into_iter().any(buffer)
+        || matches!(strokecolor, ColorSource::PerVertexRgba { .. });
+    let n = if varies { count.max(1) } else { 1 };
     let qs_vec = match quad_scale {
         ScalarOrBuffer::Buffer { stride, data } => {
             pad_stride_to_vec2(&data.as_f32().unwrap_or_default(), *stride)
@@ -598,42 +630,22 @@ pub fn build_scatter_gpu(
     linear_samp: &wgpu::Sampler,
     nearest_samp: &wgpu::Sampler,
     data: &ScatterData,
-    has_lod: bool,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.clone();
-    let positions = raw_positions.as_f32().unwrap_or_default();
+    let positions = data.positions.as_f32().unwrap_or_default();
     let count = positions.len() / 3;
-    let (pos_buf, orig_idx_buf, instance_count) = if has_lod {
-        (
-            create_dummy_storage(device, queue, "scatter_lod_placeholder_pos"),
-            create_dummy_storage(device, queue, "scatter_lod_placeholder_idx"),
-            0u32,
-        )
-    } else {
-        let pos4 = pad_vec3_to_vec4(&positions);
-        let pbuf = create_buffer_with_data(
-            device,
-            queue,
-            "scatter_pos",
-            wgpu::BufferUsages::STORAGE,
-            bytemuck::cast_slice(&pos4),
-        );
-        let orig_indices: Vec<u32> = (0..count as u32).collect();
-        let ibuf = create_buffer_with_data(
-            device,
-            queue,
-            "scatter_orig_idx",
-            wgpu::BufferUsages::STORAGE,
-            bytemuck::cast_slice(&orig_indices),
-        );
-        (pbuf, ibuf, count as u32)
-    };
+    let pos_buf = create_buffer_with_data(
+        device,
+        queue,
+        "scatter_pos",
+        wgpu::BufferUsages::STORAGE,
+        bytemuck::cast_slice(&pad_vec3_to_vec4(&positions)),
+    );
     let (_, _, col_rgba_buf, col_scalar_buf) =
         color_source_buffers(device, queue, dummy, &data.colors);
     let attrs_buf = pack_sprite_attrs(
         device,
         queue,
-        if has_lod { 1 } else { count },
+        count,
         &data.quad_scale,
         &data.quad_offset,
         &data.marker_offset,
@@ -661,15 +673,12 @@ pub fn build_scatter_gpu(
         col_rgba_buf,
         col_scalar_buf,
         attrs_buf,
-        orig_idx_buf,
         cmap_tex,
         cmap_nearest,
         bind_group: None,
-        instance_count,
+        instance_count: count as u32,
         is_text: false,
         raw_point_count: count,
-        raw_positions,
-        last_lod_key: (0, 0),
     }
 }
 
@@ -682,8 +691,7 @@ pub fn build_text_gpu(
     nearest_samp: &wgpu::Sampler,
     data: &TextData,
 ) -> CachedPlotGpu {
-    let raw_positions = data.positions.clone();
-    let positions = raw_positions.as_f32().unwrap_or_default();
+    let positions = data.positions.as_f32().unwrap_or_default();
     let count = positions.len() / 3;
     let pos4 = pad_vec3_to_vec4(&positions);
     let pos_buf = create_buffer_with_data(
@@ -706,14 +714,6 @@ pub fn build_text_gpu(
         &data.sdf_uv,
         &data.strokecolor,
     );
-    let orig_indices: Vec<u32> = (0..count as u32).collect();
-    let orig_idx_buf = create_buffer_with_data(
-        device,
-        queue,
-        "text_orig_idx",
-        wgpu::BufferUsages::STORAGE,
-        bytemuck::cast_slice(&orig_indices),
-    );
     let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
         device,
         queue,
@@ -734,15 +734,12 @@ pub fn build_text_gpu(
         col_rgba_buf,
         col_scalar_buf,
         attrs_buf,
-        orig_idx_buf,
         cmap_tex,
         cmap_nearest,
         bind_group: None,
         instance_count: count as u32,
         is_text: true,
         raw_point_count: count,
-        raw_positions,
-        last_lod_key: (0, 0),
     }
 }
 
@@ -820,7 +817,7 @@ pub fn build_mesh_gpu(
         device,
         queue,
         "mesh_indices",
-        wgpu::BufferUsages::INDEX,
+        wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         bytemuck::cast_slice(&faces),
     );
 
@@ -901,6 +898,8 @@ pub fn build_mesh_gpu(
         cmap_nearest,
         bind_group: None,
         pick_from_uv,
+        boxes_buf: group_boxes(device, queue, &verts, &faces),
+        corners: if in_groups(&faces) { faces.into() } else { Arc::default() },
     }
 }
 
@@ -1001,6 +1000,10 @@ pub fn build_meshscatter_gpu(
         cmap_nearest,
         bind_group: None,
         instance_count,
+        mesh_box: [f32::min as fn(f32, f32) -> f32, f32::max].map(|pick| {
+            let corner = |axis: usize| verts.iter().map(|vertex| vertex.position[axis]).reduce(pick).unwrap_or(0.0);
+            [corner(0), corner(1), corner(2)]
+        }),
     }
 }
 
@@ -1031,7 +1034,6 @@ pub fn build_plot_gpu(
             linear_samp,
             nearest_samp,
             d,
-            entry.scatter_lod.is_some(),
         ),
         PrimitiveKind::Text(d) => build_text_gpu(
             device,
@@ -1276,7 +1278,7 @@ pub fn build_voxels_gpu(
         device,
         queue,
         "voxels_indices",
-        wgpu::BufferUsages::INDEX,
+        wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         bytemuck::cast_slice(&indices),
     );
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1297,6 +1299,8 @@ pub fn build_voxels_gpu(
         cmap_nearest: false,
         bind_group: None,
         pick_from_uv: false,
+        boxes_buf: group_boxes(device, queue, &verts, &indices),
+        corners: if in_groups(&indices) { indices.into() } else { Arc::default() },
     }
 }
 

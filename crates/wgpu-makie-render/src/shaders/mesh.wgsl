@@ -56,8 +56,6 @@ struct VsOut {
     @location(2) world_pos: vec3<f32>,
     @location(3) color: vec4<f32>,
     @location(4) @interpolate(flat) vertex_id: u32,
-    @location(5) clip_d0: vec4<f32>,
-    @location(6) clip_d1: vec4<f32>,
 };
 
 struct OitOut {
@@ -83,6 +81,12 @@ fn eval_cmap(val: f32) -> vec4<f32> {
     return textureSampleLevel(cmap_tex, cmap_samp, vec2<f32>(i01, 0.5), 0.0);
 }
 
+fn clip_of(world: vec4<f32>) -> vec4<f32> {
+    var clip = u.proj_view * world;
+    clip.z = clip.z * 0.5 + clip.w * 0.5 + clip.w * u.depth_shift;
+    return clip;
+}
+
 @vertex
 fn vs_main(in: VsIn, @builtin(vertex_index) vid: u32) -> VsOut {
     var out: VsOut;
@@ -91,9 +95,7 @@ fn vs_main(in: VsIn, @builtin(vertex_index) vid: u32) -> VsOut {
         p.z = 0.0;
     }
     let pos_world = u.model * vec4<f32>(p, 1.0);
-    var clip = u.proj_view * pos_world;
-    clip.z = clip.z * 0.5 + clip.w * 0.5 + clip.w * u.depth_shift;
-    out.clip_pos = clip;
+    out.clip_pos = clip_of(pos_world);
 
     let uv3 = (u.uv_transform * vec4<f32>(in.uv, 1.0, 0.0)).xy;
     out.uv = uv3;
@@ -118,18 +120,6 @@ fn vs_main(in: VsIn, @builtin(vertex_index) vid: u32) -> VsOut {
         out.color = u.uniform_color;
     }
 
-    var cd0 = vec4<f32>(1.0);
-    var cd1 = vec4<f32>(1.0);
-    if (u.num_clip_planes > 0u) { cd0.x = dot(pos_world.xyz, u.clip_planes[0].xyz) - u.clip_planes[0].w; }
-    if (u.num_clip_planes > 1u) { cd0.y = dot(pos_world.xyz, u.clip_planes[1].xyz) - u.clip_planes[1].w; }
-    if (u.num_clip_planes > 2u) { cd0.z = dot(pos_world.xyz, u.clip_planes[2].xyz) - u.clip_planes[2].w; }
-    if (u.num_clip_planes > 3u) { cd0.w = dot(pos_world.xyz, u.clip_planes[3].xyz) - u.clip_planes[3].w; }
-    if (u.num_clip_planes > 4u) { cd1.x = dot(pos_world.xyz, u.clip_planes[4].xyz) - u.clip_planes[4].w; }
-    if (u.num_clip_planes > 5u) { cd1.y = dot(pos_world.xyz, u.clip_planes[5].xyz) - u.clip_planes[5].w; }
-    if (u.num_clip_planes > 6u) { cd1.z = dot(pos_world.xyz, u.clip_planes[6].xyz) - u.clip_planes[6].w; }
-    if (u.num_clip_planes > 7u) { cd1.w = dot(pos_world.xyz, u.clip_planes[7].xyz) - u.clip_planes[7].w; }
-    out.clip_d0 = cd0;
-    out.clip_d1 = cd1;
     return out;
 }
 
@@ -216,18 +206,17 @@ fn sample_color(in: VsOut) -> vec4<f32> {
     return in.color;
 }
 
-fn check_clip(in: VsOut) {
-    if (u.num_clip_planes > 0u) {
-        if (in.clip_d0.x < 0.0 || in.clip_d0.y < 0.0 || in.clip_d0.z < 0.0 || in.clip_d0.w < 0.0 ||
-            in.clip_d1.x < 0.0 || in.clip_d1.y < 0.0 || in.clip_d1.z < 0.0 || in.clip_d1.w < 0.0) {
-            discard;
-        }
+// Leave out the pixel if a clip plane cuts off its point of the mesh. The point comes from `world_pos`,
+// because each value more that a triangle passes to its pixels costs time.
+fn check_clip(world_pos: vec3<f32>) {
+    for (var k = 0u; k < u.num_clip_planes; k++) {
+        if (dot(world_pos, u.clip_planes[k].xyz) < u.clip_planes[k].w) { discard; }
     }
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    check_clip(in);
+    check_clip(in.world_pos);
     let real_color = sample_color(in);
     if (real_color.a <= 0.0) {
         discard;
@@ -236,9 +225,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb, real_color.a);
 }
 
+// For opaque plots without clip planes. This shader never leaves out a pixel, so the graphics card can
+// find the nearest triangle of each pixel first and shade only that one.
+@fragment
+fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(shade_color(sample_color(in).rgb, in.world_pos, in.normal), 1.0);
+}
+
 @fragment
 fn fs_oit(in: VsOut) -> OitOut {
-    check_clip(in);
+    check_clip(in.world_pos);
     let real_color = sample_color(in);
     if (real_color.a <= 0.001) {
         discard;
@@ -255,7 +251,7 @@ fn fs_oit(in: VsOut) -> OitOut {
 
 @fragment
 fn fs_pick(in: VsOut) -> @location(0) vec2<u32> {
-    check_clip(in);
+    check_clip(in.world_pos);
     let real_color = sample_color(in);
     if (real_color.a <= 0.1) {
         discard;
