@@ -34,5 +34,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: website
+      # GitHub can take a few seconds to list a new artifact, and `deploy-pages` fails if it finds none.
+      - name: Wait until GitHub lists the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" \
+              --jq '.artifacts[].name' | grep -qx github-pages && exit 0
+            sleep 5
+          done
+          echo "GitHub did not list the artifact github-pages within a minute" >&2
+          exit 1
       - id: deploy
         uses: actions/deploy-pages@v5
