@@ -202,8 +202,6 @@ pub struct MeshVertex {
     pub uv: [f32; 2],
     pub color: [f32; 4],
     pub scalar: f32,
-    /// The place of the triangle in the order of drawing, for a flat mesh: see `layers.rs`.
-    pub layer: u32,
 }
 
 #[repr(C)]

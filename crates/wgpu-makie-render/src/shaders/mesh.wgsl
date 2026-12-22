@@ -48,7 +48,6 @@ struct VsIn {
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
     @location(4) scalar: f32,
-    @location(5) layer: u32,
 };
 
 struct VsOut {
@@ -100,7 +99,7 @@ fn vs_main(in: VsIn, @builtin(vertex_index) vid: u32) -> VsOut {
     let pos_world = u.model * vec4<f32>(p, 1.0);
     out.clip_pos = clip_of(pos_world);
     if (u.first_layer != NO_LAYER) {
-        out.clip_pos.z = layer_depth(u.first_layer + in.layer) * out.clip_pos.w;
+        out.clip_pos.z = layer_depth(u.first_layer) * out.clip_pos.w;
     }
 
     let uv3 = (u.uv_transform * vec4<f32>(in.uv, 1.0, 0.0)).xy;

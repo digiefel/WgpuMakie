@@ -19,7 +19,7 @@
 # and their pictures have to be equal.
 #
 # The renderer leaves out hidden pieces of a plot that has at least 50,000 markers, line segments or
-# meshes, or at least 128,000 triangles. With `split = true`, `draw` cuts such a plot into several
+# meshes, because run.jl sets that limit. With `split = true`, `draw` cuts such a plot into several
 # smaller plots, for which the renderer draws every piece.
 
 using Makie, Random

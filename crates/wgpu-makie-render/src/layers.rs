@@ -18,7 +18,7 @@
 //! flat. A mesh scatter plot in a 2D axis is not, because its meshes have a height. Such an axis still looks right,
 //! but takes longer, as `cull.rs` explains.
 
-use crate::cull::pieces_of;
+use crate::cull::is_large;
 use crate::gpu_resources::CachedPlotGpu;
 use crate::renderer::{segment_count, WgpuRenderer};
 use crate::uniforms::{LinesUniforms, MeshUniforms, SpritesUniforms};
@@ -52,10 +52,10 @@ impl WgpuRenderer {
                 plots.extend(entries.filter(|(_, entry)| entry.payload.scene_id == scene.id && entry.payload.visible).map(|(pid, entry)| (pid, entry, scene)));
             }
         }
-        let is_large = |entry: &PlotEntry| {
-            pieces_of(&entry.payload.primitive).is_some_and(|(kind, count)| count >= kind.fewest()) && (entry.is_opaque() || entry.payload.transparency)
+        let hides_parts = |entry: &PlotEntry| {
+            is_large(&entry.payload.primitive, true) && (entry.is_opaque() || entry.payload.transparency)
         };
-        if !plots.iter().any(|(_, entry, _)| is_large(entry)) {
+        if !plots.iter().any(|(_, entry, _)| hides_parts(entry)) {
             return None;
         }
         let mut flat = Vec::with_capacity(plots.len());
@@ -65,8 +65,8 @@ impl WgpuRenderer {
                 CachedPlotGpu::Lines { uploaded_idx_count, .. } => {
                     segment_count(*uploaded_idx_count, matches!(&entry.payload.primitive, PrimitiveKind::Lines(line) if line.is_segments))
                 }
-                // Without an order of its own, the whole mesh is one piece.
-                CachedPlotGpu::Mesh { layers, .. } => layers.unwrap_or(1),
+                // A mesh is drawn whole, so its triangles keep their order without layers of their own.
+                CachedPlotGpu::Mesh { .. } => 1,
                 _ => return None,
             };
             flat.push((pid, count, entry.flat_depth(scene)?, entry.payload.transparency));

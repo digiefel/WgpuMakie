@@ -985,45 +985,11 @@ mod tests {
                 let different = picture.chunks_exact(4).zip(expected.chunks_exact(4)).filter(|(p, q)| p.iter().zip(*q).any(|(p, q)| p.abs_diff(*q) > 1)).count();
                 assert_eq!(different, 0, "{name}, transparent: {transparency}, at {x}");
             }
-            if !transparency {
+            // Polygons and meshes are drawn whole.
+            if !transparency && matches!(primitive, PrimitiveKind::Scatter(_) | PrimitiveKind::Lines(_)) {
                 let [drawn, all] = renderer.renderer.count_drawn(&renderer.device, &renderer.queue, 2).expect("hidden pieces are left out");
                 assert!(4 * drawn < 3 * all, "{name}: {drawn} of {all} pieces are drawn");
             }
-        }
-    }
-
-    /// A mesh of 2,145 pieces, close to the fewest that a mesh is cut into.
-    #[test]
-    fn a_mesh_of_few_pieces_stays_in_the_picture() {
-        let Some((_, PrimitiveKind::Mesh(mesh), _)) = crowded_plots(1.0).pop() else { panic!("the last plot is a mesh") };
-        let faces = mesh.faces.as_u8_slice()[..12 * 137_280].to_vec();
-        let mesh = MeshData { faces: TypedBuffer::from_u32(&bytemuck::pod_collect_to_vec::<u8, u32>(&faces)), ..mesh };
-        let mut graph = SceneGraph::default();
-        graph.apply(ServerMessage::Hello { protocol_version: 1, title: "".into(), size: [160, 160], px_per_unit: 1.0 });
-        graph.apply(ServerMessage::UpsertScene { scene: make_3d_scene(vec![]) });
-        let plot = PlotPayload {
-            id: 7,
-            scene_id: 1,
-            z_order: 1,
-            visible: true,
-            inspectable: true,
-            overdraw: false,
-            transparency: false,
-            depth_shift: 0.0,
-            space: CoordSpace::Data,
-            markerspace: CoordSpace::Pixel,
-            model: Mat4::IDENTITY.to_cols_array(),
-            world_normal_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-            clip_planes: vec![],
-            primitive: PrimitiveKind::Mesh(mesh),
-            inspector: None,
-        };
-        graph.apply(ServerMessage::UpsertPlot { plot });
-        let mut renderer = HeadlessRenderer::new().expect("headless wgpu init");
-        let first = renderer.render_rgba8(&mut graph, 160, 160).unwrap();
-        assert!(first.chunks_exact(4).filter(|pixel| pixel[..3] != [255; 3]).count() > 2_000);
-        for _ in 0..2 {
-            assert!(renderer.render_rgba8(&mut graph, 160, 160).unwrap() == first, "the picture changes from one frame to the next");
         }
     }
 

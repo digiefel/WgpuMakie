@@ -1,8 +1,6 @@
 //! GPU buffer/texture helpers and cached per-plot GPU upload state.
 
 use crate::uniforms::{MeshScatterVertex, MeshVertex, SpriteAttrs};
-use crate::cull::{MeshPieces, FEWEST_TRIANGLES, PIECE_TRIANGLES};
-use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 use wgpu_makie_proto::{
     BufferDType, ColorSource, ColormapData, LinesData, MeshData, MeshScatterData, PrimitiveKind,
@@ -354,11 +352,6 @@ pub enum CachedPlotGpu {
         cmap_nearest: bool,
         bind_group: Option<wgpu::BindGroup>,
         pick_from_uv: bool,
-        /// The pieces for `cull.rs`, if there are enough triangles, and the same as in `mesh_piece.wgsl`.
-        pieces: MeshPieces,
-        pieces_buf: wgpu::Buffer,
-        /// How many layers the triangles have, if their order allows layers: see `mesh_layers`.
-        layers: Option<u32>,
     },
     MeshScatter {
         uniform_buf: wgpu::Buffer,
@@ -410,8 +403,8 @@ impl CachedPlotGpu {
                 }
                 destroy_texture(cmap_tex);
             }
-            CachedPlotGpu::Mesh { uniform_buf, vertex_buf, index_buf, pieces_buf, color_tex, cmap_tex, .. } => {
-                for b in [uniform_buf, vertex_buf, index_buf, pieces_buf] {
+            CachedPlotGpu::Mesh { uniform_buf, vertex_buf, index_buf, color_tex, cmap_tex, .. } => {
+                for b in [uniform_buf, vertex_buf, index_buf] {
                     b.destroy();
                 }
                 destroy_texture(color_tex);
@@ -448,90 +441,6 @@ impl Default for GpuResourceCache {
             plots: HashMap::new(),
         }
     }
-}
-
-/// The layer of each vertex of a mesh, as in `layers.rs`, and the number of layers. Triangles that share
-/// vertices, such as those of one polygon, get the same layer. The result is `None` if later triangles use
-/// vertices of an earlier layer, so that no such numbers follow the order of drawing.
-fn mesh_layers(faces: &[u32], vertices: usize) -> Option<(Vec<u32>, u32)> {
-    let mut layers = vec![0; vertices];
-    let (mut count, mut first, mut last) = (0, 0, 0);
-    for triangle in faces.chunks_exact(3) {
-        let (low, high) = (*triangle.iter().min()?, *triangle.iter().max()?);
-        if count == 0 || low > last {
-            (count, first, last) = (count + 1, low, high);
-        } else if low < first {
-            return None;
-        }
-        last = last.max(high);
-        for &vertex in triangle {
-            *layers.get_mut(vertex as usize)? = count - 1;
-        }
-    }
-    Some((layers, count))
-}
-
-/// The box around some triangles, with the largest layer among them, and where their corners begin: `MeshPiece`
-/// in `mesh_piece.wgsl`.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct PieceBox {
-    low: [f32; 3],
-    first: u32,
-    high: [f32; 3],
-    layer: u32,
-}
-
-impl PieceBox {
-    fn around(verts: &[MeshVertex], triangle: &[u32], first: u32) -> Self {
-        let mut piece = Self { low: [f32::INFINITY; 3], first, high: [f32::NEG_INFINITY; 3], layer: 0 };
-        for vertex in triangle.iter().filter_map(|&corner| verts.get(corner as usize)) {
-            // `mesh.wgsl` draws a missing height at 0.
-            let [x, y, z] = vertex.position;
-            let at = [x, y, if z.is_nan() { 0.0 } else { z }];
-            piece = piece.with(&Self { low: at, first, high: at, layer: vertex.layer });
-        }
-        piece
-    }
-
-    fn with(&self, other: &Self) -> Self {
-        Self {
-            low: std::array::from_fn(|axis| self.low[axis].min(other.low[axis])),
-            first: self.first,
-            high: std::array::from_fn(|axis| self.high[axis].max(other.high[axis])),
-            layer: self.layer.max(other.layer),
-        }
-    }
-
-    /// The sum of the sides of the box.
-    fn size(&self) -> f32 {
-        (0..3).map(|axis| self.high[axis] - self.low[axis]).sum()
-    }
-}
-
-/// Cut a mesh into pieces for `cull.rs`, if it has enough triangles. A small box around a piece is hidden more
-/// often, so a triangle joins the piece before it only if the box stays at most twice as large as the larger of
-/// the two. That keeps neighbours in a surface together, and separates polygons that lie far from each other.
-fn mesh_pieces(verts: &[MeshVertex], corners: &[u32]) -> (MeshPieces, Vec<PieceBox>) {
-    if corners.len() < 3 * FEWEST_TRIANGLES as usize {
-        return (MeshPieces::default(), vec![PieceBox::zeroed()]);
-    }
-    let mut pieces: Vec<PieceBox> = Vec::new();
-    for (k, triangle) in corners.chunks(3).enumerate() {
-        let first = 3 * k as u32;
-        let next = PieceBox::around(verts, triangle, first);
-        if let Some(piece) = pieces.last_mut().filter(|piece| first - piece.first < 3 * PIECE_TRIANGLES) {
-            let both = piece.with(&next);
-            if both.size() <= 2.0 * piece.size().max(next.size()) {
-                *piece = both;
-                continue;
-            }
-        }
-        pieces.push(next);
-    }
-    pieces.push(PieceBox { first: corners.len() as u32, ..PieceBox::zeroed() });
-    let firsts = pieces.iter().map(|piece| piece.first).collect();
-    (MeshPieces { corners: corners.into(), firsts }, pieces)
 }
 
 pub fn build_lines_gpu(
@@ -890,8 +799,6 @@ pub fn build_mesh_gpu(
     };
 
     let faces = data.faces.as_u32_vec().unwrap_or_default();
-    let (layer_of, layers) = mesh_layers(&faces, vcount).unzip();
-    let layer_of: Vec<u32> = layer_of.unwrap_or_default();
     let mut verts = Vec::with_capacity(vcount);
     for i in 0..vcount {
         let p = [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
@@ -922,11 +829,9 @@ pub fn build_mesh_gpu(
             uv,
             color: c,
             scalar: s,
-            layer: layer_of.get(i).copied().unwrap_or(0),
         });
     }
 
-    let (pieces, boxes) = mesh_pieces(&verts, &faces);
     let vertex_buf = create_buffer_with_data(
         device,
         queue,
@@ -938,7 +843,7 @@ pub fn build_mesh_gpu(
         device,
         queue,
         "mesh_indices",
-        wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
+        wgpu::BufferUsages::INDEX,
         bytemuck::cast_slice(&faces),
     );
 
@@ -980,9 +885,6 @@ pub fn build_mesh_gpu(
         cmap_nearest,
         bind_group: None,
         pick_from_uv,
-        pieces_buf: create_buffer_with_data(device, queue, "mesh_pieces", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&boxes)),
-        pieces,
-        layers,
     }
 }
 
@@ -1341,7 +1243,6 @@ pub fn build_voxels_gpu(
                                 uv: [0.5, 0.5],
                                 color: col,
                                 scalar: 0.0,
-                                layer: 0,
                             });
                         }
                         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -1351,7 +1252,6 @@ pub fn build_voxels_gpu(
         }
     }
 
-    let (pieces, boxes) = mesh_pieces(&verts, &indices);
     let vertex_buf = create_buffer_with_data(
         device,
         queue,
@@ -1363,7 +1263,7 @@ pub fn build_voxels_gpu(
         device,
         queue,
         "voxels_indices",
-        wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
+        wgpu::BufferUsages::INDEX,
         bytemuck::cast_slice(&indices),
     );
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1384,9 +1284,6 @@ pub fn build_voxels_gpu(
         cmap_nearest: false,
         bind_group: None,
         pick_from_uv: false,
-        pieces_buf: create_buffer_with_data(device, queue, "mesh_pieces", wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&boxes)),
-        pieces,
-        layers: None,
     }
 }
 

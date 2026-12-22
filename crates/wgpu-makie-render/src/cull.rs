@@ -1,5 +1,5 @@
-//! Leave out what is hidden. A plot of many pieces, such as markers, line segments, the meshes of a mesh
-//! scatter plot or the triangles of a mesh, often hides most of them behind the others. So each frame
+//! Leave out what is hidden. A plot of many pieces, such as markers, line segments or the meshes of a mesh
+//! scatter plot, often hides most of them behind the others. So each frame
 //! draws such plots in two parts:
 //!
 //! ```text
@@ -24,21 +24,38 @@
 //! The plots of a 2D axis usually all have the same depth. There, `layers.rs` turns the order of drawing into
 //! depths if it can, so that a marker hides the ones drawn before it and the faster way works.
 //!
-//! A piece of a mesh is up to 64 triangles that follow each other in its list of faces, because a test of each
-//! triangle would take longer than drawing it. A triangle that lies far from the ones before it starts a new
-//! piece, so a small polygon is a piece of its own. Polygons and surfaces are meshes too.
+//! Meshes, surfaces and polygons are drawn whole. A graphics card draws their small triangles faster than it can
+//! test them.
 
 use crate::gpu_resources::create_buffer_with_data;
 use bytemuck::{Pod, Zeroable};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use wgpu_makie_proto::PrimitiveKind;
 
-/// A plot with fewer pieces is drawn whole, because the test would take longer than drawing them.
-pub const FEWEST_PIECES: u32 = 50_000;
-/// The largest number of triangles in a piece of a mesh.
-pub const PIECE_TRIANGLES: u32 = 64;
-/// A mesh with fewer triangles is drawn whole.
-pub const FEWEST_TRIANGLES: u32 = 128_000;
+/// Whether a plot is drawn in parts. A smaller one is drawn whole, because the test takes longer than drawing its hidden
+/// pieces. `has_layers`: whether `layers.rs` gives its pieces layers, as in a 2D axis, where more of them are
+/// usually hidden.
+///
+/// The limits are where drawing in parts got faster on an M1 Pro. The environment variable
+/// `WGPUMAKIE_FEWEST_PIECES` sets another limit for all plots, so that tests can use small ones.
+pub fn is_large(primitive: &PrimitiveKind, has_layers: bool) -> bool {
+    static LIMIT: OnceLock<Option<u64>> = OnceLock::new();
+    let limit = if cfg!(test) { Some(50_000) } else { *LIMIT.get_or_init(|| std::env::var("WGPUMAKIE_FEWEST_PIECES").ok()?.parse().ok()) };
+    let limit_or = |measured| limit.unwrap_or(measured);
+    let points = |count: u64| count / 3 >= limit_or(if has_layers { 250_000 } else { 800_000 });
+    match primitive {
+        PrimitiveKind::Scatter(d) => points(d.positions.len.into()),
+        PrimitiveKind::Text(d) => points(d.positions.len.into()),
+        PrimitiveKind::Lines(d) => points(d.positions.len.into()),
+        // 200,000 spheres of 96 triangles.
+        PrimitiveKind::MeshScatter(d) => {
+            let triangles = u64::from(d.mesh_faces.len / 3).max(1);
+            u64::from(d.instance_positions.len / 3) >= limit_or(19_200_000 / triangles)
+        }
+        PrimitiveKind::Mesh(_) | PrimitiveKind::Voxels(_) | PrimitiveKind::Volume(_) => false,
+    }
+}
+
 /// The number of pieces that a workgroup of `cull.wgsl` tests.
 const GROUP: u32 = 1024;
 /// The bytes of the arguments of one draw call.
@@ -63,52 +80,18 @@ pub enum PieceKind {
     Sprites,
     Lines,
     MeshScatter,
-    Mesh,
-}
-
-/// How many pieces a plot has, or triangles if it is a mesh. A volume has none, and `None` also stands for voxels, whose triangles are
-/// known only once they are made.
-pub fn pieces_of(primitive: &PrimitiveKind) -> Option<(PieceKind, u32)> {
-    Some(match primitive {
-        PrimitiveKind::Scatter(d) => (PieceKind::Sprites, d.positions.len / 3),
-        PrimitiveKind::Text(d) => (PieceKind::Sprites, d.positions.len / 3),
-        PrimitiveKind::Lines(d) => (PieceKind::Lines, d.positions.len / 3),
-        PrimitiveKind::MeshScatter(d) => (PieceKind::MeshScatter, d.instance_positions.len / 3),
-        PrimitiveKind::Mesh(d) => (PieceKind::Mesh, d.faces.len / 3),
-        PrimitiveKind::Voxels(_) | PrimitiveKind::Volume(_) => return None,
-    })
-}
-
-impl PieceKind {
-    /// A plot for which `pieces_of` gives a smaller number is drawn whole.
-    pub fn fewest(self) -> u32 {
-        match self {
-            PieceKind::Sprites | PieceKind::Lines | PieceKind::MeshScatter => FEWEST_PIECES,
-            PieceKind::Mesh => FEWEST_TRIANGLES,
-        }
-    }
 }
 
 /// The pieces of a plot, and the viewport `[x, y, width, height]` that they appear in, in pixels.
-pub struct Pieces<'a> {
+pub struct Pieces {
     pub kind: PieceKind,
     pub count: u32,
     /// How many vertices or indices the graphics card draws for each piece.
     pub vertices: u32,
-    pub mesh: Option<&'a MeshPieces>,
     pub transparent: bool,
     /// The lowest and highest corner of the box around the mesh of a mesh scatter plot.
     pub mesh_box: [[f32; 3]; 2],
     pub viewport: [f32; 4],
-}
-
-/// The triangles of a mesh, cut into pieces.
-#[derive(Clone, PartialEq, Default)]
-pub struct MeshPieces {
-    /// The corners of all triangles.
-    pub corners: Arc<[u32]>,
-    /// Where the corners of each piece begin, and then their number.
-    pub firsts: Arc<[u32]>,
 }
 
 /// A compute pipeline that is made at its first use, because compiling one can take a second.
@@ -153,16 +136,13 @@ pub struct CullPipelines {
     sprites: Lazy,
     lines: Lazy,
     meshscatter: Lazy,
-    mesh: Lazy,
     places: Lazy,
     lists: Lazy,
-    mesh_places: Lazy,
-    mesh_lists: Lazy,
     farthest: [Lazy; 2],
 }
 
 impl CullPipelines {
-    pub fn new(device: &wgpu::Device, [sprites, lines, meshscatter, mesh]: [PlotShaders<'_>; 4]) -> Self {
+    pub fn new(device: &wgpu::Device, [sprites, lines, meshscatter]: [PlotShaders<'_>; 3]) -> Self {
         let layout = |entries: &[(u32, wgpu::BindingType)]| {
             let entries: Vec<_> = entries
                 .iter()
@@ -185,17 +165,13 @@ impl CullPipelines {
         let farthest_bgl = [layout(&[(0, texture(wgpu::TextureSampleType::Depth, true)), (1, to)]), layout(&[(1, to), (2, level)])];
         let test = |(code, bounds, bgl): PlotShaders<'_>| Lazy::new("cs_test", &[code, bounds, include_str!("shaders/cull.wgsl")], &[bgl, &test_bgl]);
         let (lists_code, farthest_code) = (include_str!("shaders/lists.wgsl"), include_str!("shaders/farthest.wgsl"));
-        let mesh_lists = [lists_code, "const PLOT = 1;\n", include_str!("shaders/mesh_piece.wgsl"), include_str!("shaders/mesh_lists.wgsl")];
         Self {
             device: device.clone(),
             sprites: test(sprites),
             lines: test(lines),
             meshscatter: test(meshscatter),
-            mesh: test(mesh),
             places: Lazy::new("cs_places", &[lists_code], &[&lists_bgl]),
             lists: Lazy::new("cs_lists", &[lists_code], &[&lists_bgl]),
-            mesh_places: Lazy::new("cs_mesh_places", &mesh_lists, &[&lists_bgl]),
-            mesh_lists: Lazy::new("cs_mesh_lists", &mesh_lists, &[&lists_bgl, mesh.2]),
             farthest: [Lazy::new("cs_first", &[farthest_code], &[&farthest_bgl[0]]), Lazy::new("cs_next", &[farthest_code], &[&farthest_bgl[1]])],
             test_bgl,
             lists_bgl,
@@ -209,14 +185,17 @@ impl CullPipelines {
             PieceKind::Sprites => [&self.sprites, &self.places, &self.lists],
             PieceKind::Lines => [&self.lines, &self.places, &self.lists],
             PieceKind::MeshScatter => [&self.meshscatter, &self.places, &self.lists],
-            PieceKind::Mesh => [&self.mesh, &self.mesh_places, &self.mesh_lists],
         };
         pipelines.map(|pipeline| pipeline.get(&self.device))
     }
 
     /// Make the pipelines for a kind of plot.
-    pub fn make_for(&self, kind: PieceKind) {
-        self.of(kind);
+    pub fn make_for(&self, primitive: &PrimitiveKind) {
+        self.of(match primitive {
+            PrimitiveKind::Lines(_) => PieceKind::Lines,
+            PrimitiveKind::MeshScatter(_) => PieceKind::MeshScatter,
+            _ => PieceKind::Sprites,
+        });
         for pipeline in &self.farthest {
             pipeline.get(&self.device);
         }
@@ -224,7 +203,7 @@ impl CullPipelines {
 
     /// The number of pipelines made so far.
     pub fn count(&self) -> usize {
-        let plots = [&self.sprites, &self.lines, &self.meshscatter, &self.mesh, &self.places, &self.lists, &self.mesh_places, &self.mesh_lists];
+        let plots = [&self.sprites, &self.lines, &self.meshscatter, &self.places, &self.lists];
         plots.into_iter().chain(&self.farthest).filter(|pipeline| pipeline.made.get().is_some()).count()
     }
 }
@@ -289,7 +268,6 @@ impl Farthest {
 pub struct Culled {
     kind: PieceKind,
     count: u32,
-    mesh: Option<MeshPieces>,
     transparent: bool,
     uniform_buf: wgpu::Buffer,
     bits: [wgpu::Buffer; 3],
@@ -301,10 +279,9 @@ pub struct Culled {
 }
 
 impl Culled {
-    /// What is known from the last frame, `old`, stays if the plot still has the same number of pieces and,
-    /// for a mesh, the same triangles in each piece.
+    /// What is known from the last frame, `old`, stays if the plot still has the same number of pieces.
     /// Otherwise all pieces count as visible, so the first frame draws them all.
-    pub fn update(old: Option<Culled>, device: &wgpu::Device, queue: &wgpu::Queue, pipelines: &CullPipelines, farthest: &Farthest, pieces: &Pieces<'_>) -> Self {
+    pub fn update(old: Option<Culled>, device: &wgpu::Device, queue: &wgpu::Queue, pipelines: &CullPipelines, farthest: &Farthest, pieces: &Pieces) -> Self {
         let [x, y, width, height] = pieces.viewport;
         let uniforms = CullUniforms {
             origin: [x, y],
@@ -317,12 +294,7 @@ impl Culled {
             _pad: [0; 3],
         };
         if let Some(old) = old {
-            // The lists of a mesh hold corners, so they are of no use to a mesh with other triangles.
-            let same_mesh = match (&old.mesh, pieces.mesh) {
-                (Some(old), Some(new)) => old == new,
-                (old, new) => old.is_none() && new.is_none(),
-            };
-            if same_mesh && (old.kind, old.count, old.transparent) == (pieces.kind, pieces.count, pieces.transparent) {
+            if (old.kind, old.count, old.transparent) == (pieces.kind, pieces.count, pieces.transparent) {
                 queue.write_buffer(&old.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
                 return old;
             }
@@ -335,12 +307,9 @@ impl Culled {
         let numbers = |label, usage, values: &[u32]| create_buffer_with_data(device, queue, label, usage, bytemuck::cast_slice(values));
         let ones = vec![u32::MAX; words as usize];
         let bits = [numbers("cull_visible", storage, &ones), numbers("cull_missing", storage, &ones), numbers("cull_counts", storage, &vec![0; 2 * count.div_ceil(GROUP) as usize])];
-        // For a mesh, a list holds the corners of the triangles and is an index buffer.
-        let (all, usage, draw) = match pieces.mesh {
-            Some(mesh) => (mesh.corners.to_vec(), wgpu::BufferUsages::INDEX, [mesh.corners.len() as u32, 1, 0, 0, 0]),
-            None => ((0..count).collect::<Vec<u32>>(), wgpu::BufferUsages::VERTEX, [pieces.vertices, count, 0, 0, 0]),
-        };
-        let lists = ["cull_visible_list", "cull_missing_list"].map(|label| numbers(label, storage | usage, &all));
+        let all: Vec<u32> = (0..count).collect();
+        let lists = ["cull_visible_list", "cull_missing_list"].map(|label| numbers(label, storage | wgpu::BufferUsages::VERTEX, &all));
+        let draw = [pieces.vertices, count, 0, 0, 0];
         let draws = numbers("cull_draws", storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC, &[draw, draw].concat());
         let test = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cull_test"),
@@ -356,7 +325,7 @@ impl Culled {
         let buffers = [&bits[0], &bits[1], &bits[2], &lists[0], &lists[1], &draws];
         let entries: Vec<_> = buffers.iter().zip(0..).map(|(buffer, binding)| wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }).collect();
         let make_lists = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("cull_lists"), layout: &pipelines.lists_bgl, entries: &entries });
-        Self { kind: pieces.kind, count, mesh: pieces.mesh.cloned(), transparent: pieces.transparent, uniform_buf, bits, lists, draws, test, make_lists }
+        Self { kind: pieces.kind, count, transparent: pieces.transparent, uniform_buf, bits, lists, draws, test, make_lists }
     }
 
     /// Test the pieces against the picture so far. `plot` holds the buffers of the plot.
@@ -370,10 +339,6 @@ impl Culled {
         pass.set_pipeline(places);
         pass.set_bind_group(0, &self.make_lists, &[]);
         pass.dispatch_workgroups(1, 1, 1);
-        // Only the lists of a mesh read the plot: they copy the corners of its triangles.
-        if self.kind == PieceKind::Mesh {
-            pass.set_bind_group(1, plot, &[]);
-        }
         pass.set_pipeline(lists);
         pass.dispatch_workgroups(groups, 1, 1);
     }
@@ -388,7 +353,7 @@ impl Culled {
         (&self.lists[which], &self.draws, which as u64 * DRAW)
     }
 
-    /// How many pieces count as visible after the last frame, and how many there are. For a mesh, their corners.
+    /// How many pieces count as visible after the last frame, and how many there are.
     #[cfg(test)]
     pub fn count_drawn(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> [u32; 2] {
         let copy = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: DRAW, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -398,7 +363,7 @@ impl Culled {
         copy.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let draw: Vec<u32> = bytemuck::pod_collect_to_vec(&copy.get_mapped_range(..).unwrap());
-        self.mesh.as_ref().map_or([draw[1], self.count], |mesh| [draw[0], mesh.corners.len() as u32])
+        [draw[1], self.count]
     }
 
     pub fn destroy(&self) {

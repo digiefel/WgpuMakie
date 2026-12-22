@@ -18,6 +18,10 @@
 #   cairo   CairoMakie draws the same figure.
 #   check   A test of the picture that belongs to the plot.
 
+# The renderer leaves out hidden pieces only in larger plots. The stress plots have about 60,000 pieces, so that a run
+# takes minutes. The renderer reads this limit when it draws for the first time.
+get!(ENV, "WGPUMAKIE_FEWEST_PIECES", "50000")
+
 using WgpuMakie, CairoMakie, Makie
 isdefined(@__MODULE__, :STRESS_PLOTS) || include("plots.jl")
 
