@@ -58,6 +58,7 @@ include("offline.jl")
 include("editor_sync.jl")
 include("editor_panel/EditorPanel.jl")
 using .EditorPanel: layers_panel
+include("letters.jl")
 
 const LAST_INLINE = Ref{Union{Makie.Automatic, Bool}}(false)
 
@@ -183,19 +184,30 @@ export Screen, ScreenConfig
         end
         _collect_flush_msgs!(scr; include_axes = true, include_layout = false)
 
-        ## The Layers panel, for a plot with a setting for each kind of control, and a click that changes one.
+        ## The Layers panel, for a plot of two layers with a setting for each kind of control.
         entry(expr) = Dict{String, Any}("expr" => expr, "is_literal" => true)
-        settings = ["markersize" => "9", "marker" => ":circle", "color" => ":red", "colormap" => ":viridis", "cycle" => "1"]
-        layer(id) = Dict{String, Any}("id" => UInt32(id), "name" => nothing, "visible" => true, "data_expr" => nothing,
+        layer(id, settings...) = Dict{String, Any}("id" => UInt32(id), "name" => nothing, "visible" => true, "data_expr" => nothing,
             "mapping" => Any[], "analysis_expr" => nothing, "plottype_expr" => "Scatter", "is_statement_only" => false,
             "visual_kwargs" => Any[Any[key, entry(code)] for (key, code) in settings])
+        layers = Any[
+            layer(1, "markersize" => "9", "marker" => ":circle", "color" => ":red", "colormap" => ":viridis", "cycle" => "1"),
+            layer(2, "markersize" => "8", "marker" => ":rect", "color" => ":blue", "colormap" => ":plasma", "cycle" => "2"),
+            layer(3)]
         state = _build_editor_snapshot(scr)
-        merge!(state, Dict{String, Any}("layers" => Any[layer(1), layer(2)], "error" => "No such name",
+        merge!(state, Dict{String, Any}("layers" => layers, "error" => "No such name",
             "columns" => Any[Dict{String, Any}("name" => "V", "kind" => "number", "samples" => ["1", "2"])],
             "header_mapping" => Any[Dict{String, Any}("role" => "x", "value_expr" => ":V", "label" => nothing, "transform_expr" => nothing)]))
         panel = EditorPanel.LayersPanel(scr, state)
-        _collect_subtree_msgs!(scr, panel.figure.scene, nothing, msgs)
-        EditorPanel.click_through!(panel)
+        window = Screen(nothing, ScreenConfig("Layers", false, 1.0f0, (300, 760), :zoom))
+        window.scene, window.figure, window.open = panel.figure.scene, panel.figure, true
+        ## There is no viewer, so the window only notes which plots come and go.
+        window.defer_flush[] = true
+        Makie.push_screen!(window.scene, window)
+        EditorPanel.click_through!(panel) do
+            MsgPack.pack(Dict{String, Any}("op" => "batch", "messages" => _collect_flush_msgs!(window; reconcile_tree = true)))
+        end
+        _clear_observers!(window)
+        window.open = false
         _clear_observers!(scr)
         scr.open = false
     end

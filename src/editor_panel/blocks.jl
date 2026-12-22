@@ -83,7 +83,7 @@ Makie.@Block Plate begin
         color_hover = Makie.automatic
         strokecolor = :transparent
         strokecolor_hover = Makie.automatic
-        "The text, cut off where the block ends."
+        "The text, cut off where the block ends. A block made with an empty text never shows one."
         label = ""
         labelcolor = VALUE_TEXT
         font = TEXT_FONT
@@ -92,7 +92,7 @@ Makie.@Block Plate begin
         align = :center
         "The distance between the text and the side of the block."
         padding = 4
-        "The drawing: polygons, with points measured from the center of the block."
+        "The drawing: polygons, with points measured from the center of the block. A block made with no polygons never shows any."
         drawing = Vector{Point2f}[]
         "One color for each polygon of the drawing."
         drawingcolor = RGBAf[]
@@ -115,15 +115,18 @@ function Makie.initialize_block!(plate::Plate)
     poly!(scene, shape; color = lift(pick, scene, hovered, plate.color, plate.color_hover),
         strokecolor = stroke, strokewidth = 1, inspectable = false)
 
-    position = lift(scene, bbox, plate.align, plate.padding) do bbox, align, padding
-        x = align === :left ? minimum(bbox)[1] + padding : minimum(bbox)[1] + widths(bbox)[1] / 2
-        Point2f(x, minimum(bbox)[2] + widths(bbox)[2] / 2)
+    ## Each plot takes time at every change of the window, so a block has only those that it needs.
+    if !isempty(plate.label[])
+        position = lift(scene, bbox, plate.align, plate.padding) do bbox, align, padding
+            x = align === :left ? minimum(bbox)[1] + padding : minimum(bbox)[1] + widths(bbox)[1] / 2
+            Point2f(x, minimum(bbox)[2] + widths(bbox)[2] / 2)
+        end
+        label = lift(scene, bbox, plate.label, plate.font, plate.fontsize, plate.padding) do bbox, label, font, fontsize, padding
+            shorten(label, font, fontsize, widths(bbox)[1] - padding)
+        end
+        text!(scene, position; text = label, color = plate.labelcolor, font = plate.font,
+            fontsize = plate.fontsize, align = lift(align -> (align, :center), scene, plate.align), inspectable = false)
     end
-    label = lift(scene, bbox, plate.label, plate.font, plate.fontsize, plate.padding) do bbox, label, font, fontsize, padding
-        shorten(label, font, fontsize, widths(bbox)[1] - padding)
-    end
-    text!(scene, position; text = label, color = plate.labelcolor, font = plate.font,
-        fontsize = plate.fontsize, align = lift(align -> (align, :center), scene, plate.align), inspectable = false)
 
     if !isempty(plate.drawing[])
         polygons = lift(scene, bbox, plate.drawing) do bbox, drawing
@@ -221,31 +224,41 @@ function Makie.initialize_block!(dropdown::Dropdown)
         y = y - height < 0 && maximum(bbox)[2] + height < maximum(scene.viewport[])[2] ? maximum(bbox)[2] : y - height
         Rect2f(x, y, widths(bbox)[1], height)
     end
-    left(list, i) = Point2f(minimum(list)[1] + 14, maximum(list)[2] - LIST_PADDING - ROW_HEIGHT * (i - 0.5f0))
-    right(list, i) = left(list, i) + Point2f(widths(list)[1] - 22, 0)
-    ## A menu's list is at z = 200 in Makie too, so it covers the other blocks.
-    raise!(plot, z) = (translate!(plot, 0, 0, z); plot)
-    raise!(poly!(scene, lift(l -> rounded(l, (5, 5, 5, 5)), scene, list); color = PANEL_COLOR,
-        strokecolor = rgb(60, 60, 60), strokewidth = 1, visible = is_open, inspectable = false), 200)
-    names = lift(scene, dropdown.options, shown, list) do options, shown, list
-        [shorten(options[i], TEXT_FONT, 13, widths(list)[1] - 22) for i in shown]
+    ## Most lists of a panel never open, so the plots of a list are made when it first opens.
+    function draw_list!()
+        left(list, i) = Point2f(minimum(list)[1] + 14, maximum(list)[2] - LIST_PADDING - ROW_HEIGHT * (i - 0.5f0))
+        right(list, i) = left(list, i) + Point2f(widths(list)[1] - 22, 0)
+        ## A menu's list is at z = 200 in Makie too, so it covers the other blocks.
+        raise!(plot, z) = (translate!(plot, 0, 0, z); plot)
+        raise!(poly!(scene, lift(l -> rounded(l, (5, 5, 5, 5)), scene, list); color = PANEL_COLOR,
+            strokecolor = rgb(60, 60, 60), strokewidth = 1, visible = is_open, inspectable = false), 200)
+        names = lift(scene, dropdown.options, shown, list) do options, shown, list
+            [shorten(options[i], TEXT_FONT, 13, widths(list)[1] - 22) for i in shown]
+        end
+        pill(list, name, i) = rounded(Rect2f(left(list, i) - Point2f(8, 10), Vec2f(text_width(name, TEXT_FONT, 13) + 16, 20)), (4, 4, 4, 4))
+        pill_at(list, names, i) = i in eachindex(names) ? pill(list, names[i], i) : fill(minimum(list), 4)
+        chosen = lift((options, shown, label) -> something(findfirst(i -> options[i] == label, shown), 0),
+            scene, dropdown.options, shown, dropdown.label)
+        raise!(poly!(scene, lift(pill_at, scene, list, names, row); color = HOVER_COLOR, strokewidth = 0,
+            visible = is_open, inspectable = false), 205)
+        raise!(poly!(scene, lift(pill_at, scene, list, names, chosen); color = CHOSEN_COLOR, strokewidth = 0,
+            visible = is_open, inspectable = false), 210)
+        raise!(text!(scene, lift((l, n) -> [left(l, i) for i in eachindex(n)], scene, list, names); text = names,
+            color = VALUE_TEXT, font = TEXT_FONT, fontsize = 13, align = (:left, :center), visible = is_open, inspectable = false), 220)
+        remarks = lift(scene, dropdown.notes, shown, names, list) do notes, shown, names, list
+            [i in eachindex(notes) ? shorten(notes[i], TEXT_FONT, 10, widths(list)[1] - 34 - text_width(name, TEXT_FONT, 13)) : ""
+             for (i, name) in zip(shown, names)]
+        end
+        raise!(text!(scene, lift((l, r) -> [right(l, i) for i in eachindex(r)], scene, list, remarks); text = remarks,
+            color = MUTED_TEXT, font = TEXT_FONT, fontsize = 10, align = (:right, :center), visible = is_open, inspectable = false), 220)
+        return
     end
-    pill(list, name, i) = rounded(Rect2f(left(list, i) - Point2f(8, 10), Vec2f(text_width(name, TEXT_FONT, 13) + 16, 20)), (4, 4, 4, 4))
-    pill_at(list, names, i) = i in eachindex(names) ? pill(list, names[i], i) : fill(minimum(list), 4)
-    chosen = lift((options, shown, label) -> something(findfirst(i -> options[i] == label, shown), 0),
-        scene, dropdown.options, shown, dropdown.label)
-    raise!(poly!(scene, lift(pill_at, scene, list, names, row); color = HOVER_COLOR, strokewidth = 0,
-        visible = is_open, inspectable = false), 205)
-    raise!(poly!(scene, lift(pill_at, scene, list, names, chosen); color = CHOSEN_COLOR, strokewidth = 0,
-        visible = is_open, inspectable = false), 210)
-    raise!(text!(scene, lift((l, n) -> [left(l, i) for i in eachindex(n)], scene, list, names); text = names,
-        color = VALUE_TEXT, font = TEXT_FONT, fontsize = 13, align = (:left, :center), visible = is_open, inspectable = false), 220)
-    remarks = lift(scene, dropdown.notes, shown, names, list) do notes, shown, names, list
-        [i in eachindex(notes) ? shorten(notes[i], TEXT_FONT, 10, widths(list)[1] - 34 - text_width(name, TEXT_FONT, 13)) : ""
-         for (i, name) in zip(shown, names)]
+    drawn = Ref(false)
+    on(scene, is_open) do open
+        (open && !drawn[]) || return
+        drawn[] = true
+        draw_list!()
     end
-    raise!(text!(scene, lift((l, r) -> [right(l, i) for i in eachindex(r)], scene, list, remarks); text = remarks,
-        color = MUTED_TEXT, font = TEXT_FONT, fontsize = 10, align = (:right, :center), visible = is_open, inspectable = false), 220)
 
     row_at(p) = p in list[] ? clamp(1 + floor(Int, (maximum(list[])[2] - LIST_PADDING - p[2]) / ROW_HEIGHT), 1, max(length(shown[]), 1)) : 0
     function search!(text)

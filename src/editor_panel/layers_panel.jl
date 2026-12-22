@@ -10,8 +10,9 @@
 #     └───────────────────────────────┘  "layer_id" => 1, "key" => "alpha", …)          └──────────────┘
 #
 # The panel describes the state as *lines*, one for each row of controls, and compares them with the
-# lines that it shows. A line that is still there keeps its controls, which take the new values, so the
-# panel makes blocks only for new lines.
+# lines that it shows. Making the blocks of a line takes far longer than showing other values in them,
+# so a new line takes over the blocks of a line that has gone, if they fit. For example, when the user
+# opens the second layer, the controls of the first layer move there.
 
 const PLOTTYPES = ["Scatter", "Lines", "BarPlot", "LineSegments", "Heatmap", "Surface", "Image", "Mesh",
     "MeshScatter", "Hist", "Density", "Violin", "BoxPlot", "Band", "Stairs", "Stem", "Errorbars", "Rangebars",
@@ -168,15 +169,25 @@ end
 
 "Whether the blocks that show the line `a` can show `b`, once `show!` gives them its values."
 same_blocks(a, b) = false
-same_blocks(a::T, b::T) where {T <: Union{Heading, Rule, NewVisual, NewLayer}} = a == b
-same_blocks(a::Failure, b::Failure) = a.text == b.text
+same_blocks(a::T, b::T) where {T <: Union{Rule, NewVisual, NewLayer, Failure}} = true
+same_blocks(a::Heading, b::Heading) = a.accent == b.accent
+same_blocks(a::LayerTitle, b::LayerTitle) = (a.drawn, a.removable) == (b.drawn, b.removable)
 same_blocks(a::NewMapping, b::NewMapping) =
-    (a.layer, a.role, a.roles) == (b.layer, b.role, b.roles) && a.columns == b.columns
-same_blocks(a::LayerTitle, b::LayerTitle) = (a.layer, a.open, a.drawn, a.removable) == (b.layer, b.open, b.drawn, b.removable)
-same_blocks(a::Property, b::Property) =
-    (name(a.property), a.control, a.typed) == (name(b.property), b.control, b.typed)
+    (a.role === nothing, isempty(a.columns.options)) == (b.role === nothing, isempty(b.columns.options))
+same_blocks(a::Property, b::Property) = typeof(a.control) == typeof(b.control) && a.typed == b.typed &&
+    (removal(a.property) === nothing) == (removal(b.property) === nothing)
 
-"A line in the panel: its blocks in a grid of one row, and the function that shows other values in them."
+"What a line is about, which stays the same when its values change."
+subject(line::Union{Heading, Rule}) = line.text
+subject(line::Property) = name(line.property)
+subject(line::NewMapping) = (line.layer, line.role === nothing)
+subject(line::Union{LayerTitle, NewVisual}) = line.layer
+subject(::Union{NewLayer, Failure}) = nothing
+
+"""
+A line in the panel: its blocks in a grid of one row, and the function that shows another line in them.
+The functions that react to the user read `line`, because the blocks can move to another line.
+"""
 mutable struct Row
     line::Any
     const grid::GridLayout
@@ -364,11 +375,17 @@ end
 
 function change_blocks!(panel::LayersPanel)
     cards = card_lines(panel)
+    rows = [row for card in panel.cards for row in card.rows]
     if first.(cards) != [card.key for card in panel.cards]
         place_cards!(panel, cards)
     end
-    changed = [change_rows!(panel, card, lines) for (card, (_, lines)) in zip(panel.cards, cards)]
-    if any(changed)
+    before = [card.rows for card in panel.cards]
+    take_rows!(panel, last.(cards), rows)
+    changed = [card for (card, rows) in zip(panel.cards, before) if card.rows != rows]
+    if !isempty(changed)
+        suspend!(panel.grid)
+        foreach(card -> empty_grid!(card.grid), changed)
+        foreach(place_rows!, changed)
         ## Without a message, the row for it takes no space.
         failed = !isempty(first(panel.cards).rows)
         rowsize!(panel.grid, 1, failed ? Makie.Auto() : Fixed(0))
@@ -376,46 +393,83 @@ function change_blocks!(panel::LayersPanel)
         arrange!(panel.grid)
         scroll!(panel, panel.scrolled[])
     end
+    ## The user has turned on `ƒ`, and types the code next.
+    if panel.focus !== nothing
+        for card in panel.cards, row in card.rows
+            row.line isa Property && subject(row.line) == panel.focus && foreach(focus!, row.blocks)
+        end
+        panel.focus = nothing
+    end
     return
 end
 
-# Show `lines` in `card`. Returns whether the card has other rows now, and so needs a new layout.
-function change_rows!(panel::LayersPanel, card::Card, lines)
-    before = copy(card.rows)
-    unused = copy(card.rows)
-    card.rows = map(lines) do line
-        i = findfirst(row -> same_blocks(row.line, line), unused)
-        i === nothing && return Row(panel, line)
-        row = popat!(unused, i)
-        same_values(row.line, line) || row.show!(line)
-        row.line = line
-        return row
+focus!(field::Textbox) = Makie.focus!(field)
+focus!(block) = nothing
+
+# Give each card a row for each of its lines. A line keeps its row of `rows`, a new line takes one
+# that no line needs any more, and only the lines that find none get new blocks.
+function take_rows!(panel::LayersPanel, cards, rows)
+    unused = copy(rows)
+    function take!(fits, line)
+        i = findfirst(row -> same_blocks(row.line, line) && fits(row.line), unused)
+        return i === nothing ? nothing : popat!(unused, i)
     end
-    card.rows == before && return false
-    suspend!(panel.grid)
+    kept = [[take!(old -> subject(old) == subject(line), line) for line in lines] for lines in cards]
+    for (card, lines, kept) in zip(panel.cards, cards, kept)
+        card.rows = map(lines, kept) do line, row
+            row === nothing || return show!(row, line)
+            row = take!(Returns(true), line)
+            row === nothing && return Row(panel, line)
+            show!(row, line)
+            foreach(leave!, row.blocks)
+            return row
+        end
+    end
     foreach(delete!, unused)
-    empty_grid!(card.grid)
+    return
+end
+
+function show!(row::Row, line)
+    before, row.line = row.line, line
+    same_values(before, line) || row.show!(line)
+    return row
+end
+
+# End what the user was doing in a block that now belongs to another line.
+leave!(field::Textbox) = Makie.defocus!(field)
+leave!(dropdown::Dropdown) = set!(dropdown.is_open, false)
+leave!(block) = nothing
+
+# Put the rows of `card` in its grid.
+function place_rows!(card::Card)
     Makie.trim!(card.grid)
     for (i, row) in enumerate(card.rows)
         card.grid[i, 1] = row.grid
     end
     ## Titles and rules stand a little apart from the lines around them.
+    lines = [row.line for row in card.rows]
     for i in 1:(length(lines) - 1)
         rowgap!(card.grid, i, lines[i + 1] isa Rule ? 11 : lines[i] isa Union{Heading, LayerTitle} ? 9 : 5)
     end
-    return true
+    return
 end
 
 function Row(panel::LayersPanel, line)
     row = Row(line, quiet_grid(1, 4), [], identity)
-    row.show! = draw!(LinePlace(panel, row.blocks, row.grid), line)
+    row.show! = draw!(LinePlace(panel, row, row.grid), line)
     return row
 end
+
+# Give an observable a value, if it has another one: each change makes the viewer draw again.
+set!(observable, value) = isequal(observable[], value) || (observable[] = value; true)
 
 Base.delete!(row::Row) = foreach(delete!, row.blocks)
 
 # Use each kind of control once, so that Julia compiles this code when it precompiles WgpuMakie.
-function click_through!(panel::LayersPanel)
+# `collect!` collects the changes that the window of the panel would send to the viewer.
+function click_through!(collect!, panel::LayersPanel)
+    show!(state = panel.state) = (update!(panel, state); collect!())
+    collect!()
     events = Makie.events(panel.figure)
     for block in blocks(panel)
         block isa Union{Dropdown, Textbox} || continue
@@ -423,16 +477,25 @@ function click_through!(panel::LayersPanel)
         events.mouseposition[] = Tuple(Float64.(minimum(box) .+ widths(box) ./ 2))
         for action in (Mouse.press, Mouse.release), _ in 1:(block isa Dropdown ? 2 : 1)
             events.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, action)
+            collect!()
         end
     end
-    for property in (Visual(1, "markersize"), Visual(1, "color"))
-        push!(panel.typed, name(property))
-        update!(panel)
+    first_layer = panel.open_layer
+    push!(panel.typed, (:visual, first_layer, "markersize"), (:visual, first_layer, "color"))
+    show!()
+    empty!(panel.typed)
+    show!()
+    for layer in panel.state["layers"]
+        panel.open_layer = layer["id"]
+        show!()
     end
-    panel.open_layer = 2
-    update!(panel)
+    show!(merge(panel.state, Dict("columns" => [], "error" => nothing)))
+    panel.open_layer = first_layer
+    show!()
+    scroll!(panel, 40)
+    collect!()
     push!(panel.folded, "Layers")
-    update!(panel)
+    show!()
     return
 end
 
@@ -486,7 +549,7 @@ Make the empty cards of the panel. The layers and the button that adds one lie i
 """
 function place_cards!(panel::LayersPanel, cards)
     suspend!(panel.grid)
-    foreach(card -> foreach(delete!, card.rows), panel.cards)
+    foreach(card -> empty_grid!(card.grid), panel.cards)
     foreach(delete!, panel.backgrounds)
     empty!(panel.backgrounds)
     empty_grid!(panel.grid)
@@ -516,20 +579,21 @@ function place_cards!(panel::LayersPanel, cards)
     return
 end
 
-## Drawing: `draw!(place, line)` makes the blocks of a line, and returns the function that shows the
-## values of another line with the same blocks.
+## Drawing: `draw!(place, line)` makes the blocks of a line, and returns the function that shows
+## another line in the same blocks. A function that runs later, such as after a click, reads
+## `place.row.line`, the line that the blocks show then.
 
-"The place of a line: the grid with one row that holds its blocks, and the list that they join."
+"The place of a line: its row, and the grid in it that takes the blocks."
 struct LinePlace
     panel::LayersPanel
-    blocks::Vector{Any}
+    row::Row
     grid::GridLayout
 end
 
 # Make a block of the type `B` in the given columns of the line.
 function add!(place::LinePlace, B, columns; kw...)
     block = B(place.panel.scene; kw...)
-    push!(place.blocks, block)
+    push!(place.row.blocks, block)
     place.grid[1, columns] = block
     return block
 end
@@ -582,8 +646,13 @@ function field!(commit, place, columns, text; hint = "", font = CODE_FONT, corne
             (field.displayed_string[] = shown[])
         return Consume(false)
     end
-    show!(text) = (shown[] = text; field.displayed_string[] = text)
-    return field, show!
+    function show_text!(text)
+        shown[] = text
+        ## Makie's own Escape brings back the stored text. Only the user's Enter should reach its listeners.
+        field.stored_string.val = isempty(text) ? nothing : text
+        set!(field.displayed_string, text)
+    end
+    return field, show_text!
 end
 
 function dropdown!(pick, place, columns, options::Choice, label; corners = (4, 4, 4, 4), labelcolor = VALUE_TEXT)
@@ -592,41 +661,53 @@ function dropdown!(pick, place, columns, options::Choice, label; corners = (4, 4
     return dropdown
 end
 
+function show_options!(dropdown, options::Choice)
+    set!(dropdown.options, options.options)
+    set!(dropdown.notes, options.notes)
+    return
+end
+
 function draw!(place::LinePlace, line::Failure)
     width = widths(place.panel.scene.viewport[])[1] - 17
-    add!(place, Label, 1:4; text = wrap(line.text, TEXT_FONT, 13, width; lines = 5), color = CORAL, font = TEXT_FONT,
+    message(line) = wrap(line.text, TEXT_FONT, 13, width; lines = 5)
+    label = add!(place, Label, 1:4; text = message(line), color = CORAL, font = TEXT_FONT,
         fontsize = 13, justification = :left, halign = :left, tellwidth = false)
-    return identity
+    return line -> label.text[] = message(line)
 end
 
 const DOWN_ARROW = [Point2f[(-4.5, 4), (4.5, 4), (0, -4)]]
 const SIDE_ARROW = [Point2f[(-4, 4.5), (-4, -4.5), (4, 0)]]
+arrow(open) = open ? DOWN_ARROW : SIDE_ARROW
 arrow!(place, column, open) = add!(place, Plate, column; width = 10, height = 18, tellwidth = true,
-    drawing = open ? DOWN_ARROW : SIDE_ARROW, drawingcolor = VALUE_TEXT)
+    drawing = arrow(open), drawingcolor = VALUE_TEXT)
 
 function draw!(place::LinePlace, line::Heading)
     (; panel, grid) = place
     add!(place, Box, 1; width = 3, height = 13, color = line.accent, strokewidth = 0, cornerradius = 1.5)
-    arrow = arrow!(place, 2, line.open)
+    fold = arrow!(place, 2, line.open)
     text = add!(place, Plate, 3:4; label = line.text, labelcolor = :white, align = :left, padding = 0, height = 18)
     colgap!(grid, 4)
-    for plate in (arrow, text)
+    for plate in (fold, text)
         on_click(plate) do
+            (; line) = place.row
             after_event(panel) do
                 line.open ? push!(panel.folded, line.text) : delete!(panel.folded, line.text)
             end
         end
     end
-    return identity
+    return function (line)
+        set!(fold.drawing, arrow(line.open))
+        set!(text.label, line.text)
+    end
 end
 
 function draw!(place::LinePlace, line::Rule)
-    add!(place, Label, 1; text = line.text, color = :white, font = TEXT_FONT, fontsize = 13)
+    label = add!(place, Label, 1; text = line.text, color = :white, font = TEXT_FONT, fontsize = 13)
     add!(place, Box, 2:4; height = 1, color = BORDER_COLOR, strokewidth = 0)
     colgap!(place.grid, 1, 5)
     colgap!(place.grid, 2, 0)
     colgap!(place.grid, 3, 0)
-    return identity
+    return line -> set!(label.text, line.text)
 end
 
 const CHECK_MARK = [Point2f[(-4, 0.6), (-3.2, 1.4), (-1, -1.8), (3.6, 4), (4.4, 3.3), (-1, -3.6)]]
@@ -634,44 +715,47 @@ const GRIP_DOTS = [Point2f[(x - 1, y - 1), (x + 1, y - 1), (x + 1, y + 1), (x - 
 
 function draw!(place::LinePlace, line::LayerTitle)
     (; panel, grid) = place
-    shown = Ref(line)
-    fold() = after_event(() -> panel.open_layer = line.open ? nothing : line.layer, panel)
+    function fold()
+        (; line) = place.row
+        after_event(() -> panel.open_layer = line.open ? nothing : line.layer, panel)
+    end
     colsize!(grid, 3, Makie.Auto())
     checkcolor(visible) = visible ? VALUE_TEXT : rgb(0, 0, 0, 0)
     if line.drawn
         layers = quiet_grid(1, 2)
         grid[1, 1] = layers
-        inner = LinePlace(panel, place.blocks, layers)
-        grip!(inner, line.layer)
+        inner = LinePlace(panel, place.row, layers)
+        grip!(inner)
         check = add!(inner, Plate, 2; width = 14, height = 14, tellwidth = true, corners = (3, 3, 3, 3),
             color = rgb(60, 60, 60), color_hover = rgb(75, 75, 75), drawing = CHECK_MARK, drawingcolor = checkcolor(line.visible))
         colgap!(layers, 7)
         on_click(check) do
-            send!(panel, command("set_layer_visible"; layer_id = line.layer, visible = !shown[].visible))
+            (; line) = place.row
+            send!(panel, command("set_layer_visible"; layer_id = line.layer, visible = !line.visible))
         end
     end
     title = add!(place, Plate, 2; label = line.text, align = :left, height = 20)
-    arrow = arrow!(place, 3, line.open)
+    side = arrow!(place, 3, line.open)
     on_click(fold, title)
-    on_click(fold, arrow)
+    on_click(fold, side)
     if line.removable
-        on_click(() -> send!(panel, command("remove_layer"; layer_id = line.layer)), remove!(place, 4))
+        on_click(() -> send!(panel, command("remove_layer"; layer_id = place.row.line.layer)), remove!(place, 4))
     end
     colsize!(grid, 1, line.drawn ? Fixed(29) : Fixed(0))
     colsize!(grid, 3, Fixed(10))
     colsize!(grid, 4, Fixed(line.removable ? 22 : 0))
     colgap!(grid, 6)
     return function (line)
-        shown[] = line
-        title.label[] = line.text
-        line.drawn && (check.drawingcolor[] = checkcolor(line.visible))
+        set!(title.label, line.text)
+        set!(side.drawing, arrow(line.open))
+        line.drawn && set!(check.drawingcolor, checkcolor(line.visible))
     end
 end
 
 # The dots at the start of a layer's title, which the user drags to another layer to move the layer
 # there. A line shows where the layer will land.
-function grip!(place::LinePlace, layer)
-    (; panel) = place
+function grip!(place::LinePlace)
+    (; panel, row) = place
     grip = add!(place, Plate, 1; width = 8, height = 18, tellwidth = true, drawing = GRIP_DOTS, drawingcolor = MUTED_TEXT)
     target = Observable{Any}(nothing)      # the card of the layer under the pointer
     cards() = [card for card in panel.cards if card.key isa Integer && first(card.rows).line.drawn]
@@ -679,7 +763,7 @@ function grip!(place::LinePlace, layer)
     landing = lift(grip.blockscene, target) do target
         target === nothing && return fill(Point2f(0), 2)
         box = target.grid.layoutobservables.computedbbox[]
-        y = place_of(target.key) < place_of(layer) ? maximum(box)[2] : minimum(box)[2]
+        y = place_of(target.key) < place_of(row.line.layer) ? maximum(box)[2] : minimum(box)[2]
         [Point2f(minimum(box)[1], y), Point2f(maximum(box)[1], y)]
     end
     translate!(lines!(grip.blockscene, landing; color = TEAL, linewidth = 2, inspectable = false,
@@ -688,11 +772,12 @@ function grip!(place::LinePlace, layer)
     Makie.onmouseleftdrag(mouse) do event
         found = findfirst(card -> Point2f(minimum(card.grid.layoutobservables.computedbbox[])[1] + 1, event.px[2]) in
             card.grid.layoutobservables.computedbbox[], cards())
-        target[] = found === nothing || cards()[found].key == layer ? nothing : cards()[found]
+        target[] = found === nothing || cards()[found].key == row.line.layer ? nothing : cards()[found]
         return Consume(true)
     end
     Makie.onmouseleftdragstop(mouse) do _
         if target[] !== nothing
+            (; layer) = row.line
             order = [entry["id"] for entry in panel.state["layers"]]
             delta = findfirst(==(target[].key), order) - findfirst(==(layer), order)
             target[] = nothing
@@ -705,26 +790,21 @@ end
 
 function draw!(place::LinePlace, line::Property)
     (; panel, grid) = place
-    shown = Ref(line)
     align_columns!(grid)
-    name!(place, title(line.property))
-    edit(code) = code == shown[].code || send!(panel, change(shown[].property, code))
-    key = name(line.property)
+    label = name!(place, title(line.property))
+    edit(code) = code == place.row.line.code || send!(panel, change(place.row.line.property, code))
     ## A click on `ƒ` changes between the control and a field with the code of the value.
     function type_code(typed)
+        key = subject(place.row.line)
         after_event(panel) do
             typed ? push!(panel.typed, key) : delete!(panel.typed, key)
             typed && (panel.focus = key)
         end
     end
-    show_code! = if line.typed || line.control isa CodeField
-        field, show_field! = field!(edit, place, line.control isa CodeField ? (2:3) : 2, line.code;
+    show_value! = if line.typed || line.control isa CodeField
+        _, show_code! = field!(edit, place, line.control isa CodeField ? (2:3) : 2, line.code;
             corners = line.control isa CodeField ? (4, 4, 4, 4) : LEFT_CORNERS)
-        if panel.focus == key
-            panel.focus = nothing
-            Makie.focus!(field)
-        end
-        show_field!
+        (_, code) -> show_code!(code)
     else
         control!(edit, () -> type_code(true), place, line.control, line.code)
     end
@@ -734,21 +814,25 @@ function draw!(place::LinePlace, line::Property)
         on_click(() -> type_code(!line.typed), toggle)
     end
     if removal(line.property) !== nothing
-        on_click(() -> send!(panel, removal(shown[].property)), remove!(place, 4))
+        on_click(() -> send!(panel, removal(place.row.line.property)), remove!(place, 4))
     end
     return function (line)
-        shown[] = line
-        show_code!(line.code)
+        set!(label.text, title(line.property))
+        show_value!(line.control, line.code)
     end
 end
 
 """
 Make the control of a property with the value `code`. It calls `edit(code)` with each new value, and
-`type_code()` when the user wants to type the value. Returns the function that shows another value.
+`type_code()` when the user wants to type the value. Returns the function that shows a value of another
+control of the same type, such as another list of options.
 """
 function control!(edit, type_code, place, control::Choice, code)
     dropdown = dropdown!(edit, place, 2, control, code; corners = LEFT_CORNERS)
-    return code -> dropdown.label[] = code
+    return function (control, code)
+        show_options!(dropdown, control)
+        set!(dropdown.label, code)
+    end
 end
 
 function control!(edit, type_code, place, ::ColormapChoice, code)
@@ -756,29 +840,29 @@ function control!(edit, type_code, place, ::ColormapChoice, code)
     strip = [Point2f[(x, -5), (x + 4.4, -5), (x + 4.4, 5), (x, 5)] for x in range(-11; step = 4.4, length = 5)]
     inner = quiet_grid(1, 2)
     place.grid[1, 2] = inner
-    inside = LinePlace(place.panel, place.blocks, inner)
+    inside = LinePlace(place.panel, place.row, inner)
     preview = add!(inside, Plate, 1; width = 22, height = 20, tellwidth = true, drawing = strip, drawingcolor = colors(code))
     dropdown = dropdown!(edit, inside, 2, Choice(COLORMAPS), code; corners = LEFT_CORNERS)
     colgap!(inner, 4)
-    return function (code)
-        preview.drawingcolor[] = colors(code)
-        dropdown.label[] = code
+    return function (_, code)
+        set!(preview.drawingcolor, colors(code))
+        set!(dropdown.label, code)
     end
 end
 
 function control!(edit, type_code, place, ::Swatch, code)
     inner = quiet_grid(1, 2)
     place.grid[1, 2] = inner
-    inside = LinePlace(place.panel, place.blocks, inner)
+    inside = LinePlace(place.panel, place.row, inner)
     swatch = add!(inside, Plate, 1; width = 40, height = 20, tellwidth = true, corners = (2, 2, 2, 2),
         color = _color(code), strokecolor = rgb(60, 60, 60))
     text = add!(inside, Plate, 2; label = code, labelcolor = MUTED_TEXT, align = :left, padding = 0, height = 20)
     colgap!(inner, 6)
     on_click(type_code, swatch)
     on_click(type_code, text)
-    return function (code)
-        swatch.color[] = _color(code)
-        text.label[] = code
+    return function (_, code)
+        set!(swatch.color, _color(code))
+        set!(text.label, code)
     end
 end
 
@@ -793,6 +877,7 @@ function control!(edit, type_code, place, control::Drag, code)
     end
     Makie.onmouseleftdrag(mouse) do event
         x, value = start[]
+        (; control) = place.row.line
         code = number_code(clamp(value + (event.px[1] - x) * control.step, control.low, control.high), control.step)
         if code != plate.label[]
             plate.label[] = code
@@ -801,7 +886,7 @@ function control!(edit, type_code, place, control::Drag, code)
         return Consume(true)
     end
     on_click(type_code, plate)
-    return code -> plate.label[] = code
+    return (_, code) -> set!(plate.label, code)
 end
 
 # The number as code, at a multiple of `step`: `9`, `9.5` or `0.82`.
@@ -813,43 +898,62 @@ end
 function draw!(place::LinePlace, line::NewMapping)
     (; panel, grid) = place
     align_columns!(grid)
-    role = Ref(line.role)
-    if line.role === nothing
+    role, column = Ref(line.role), Ref("")
+    show_roles! = if line.role === nothing
         roles = dropdown!(place, 1, Choice(line.roles), "role"; labelcolor = HINT_TEXT) do picked
             role[] = picked
             roles.label[] = picked
             roles.labelcolor[] = VALUE_TEXT
         end
+        function (line)
+            show_options!(roles, Choice(line.roles))
+            set!(roles.label, "role")
+            set!(roles.labelcolor, HINT_TEXT)
+        end
+    else
+        identity
     end
-    column = Ref("")
-    if isempty(line.columns.options)
-        field, _ = field!(identity, place, 2:3, ""; hint = ":column")
+    show_columns! = if isempty(line.columns.options)
+        field, show_code! = field!(identity, place, 2:3, ""; hint = ":column")
         on(text -> column[] = strip(text), field.blockscene, field.displayed_string)
+        _ -> show_code!("")
     else
         column[] = first(line.columns.options)
         columns = dropdown!(place, 2:3, line.columns, column[]) do picked
             column[] = picked
             columns.label[] = picked
         end
+        function (line)
+            column[] = first(line.columns.options)
+            show_options!(columns, line.columns)
+            set!(columns.label, column[])
+        end
     end
     on_click(plus!(place, 4)) do
         (role[] === nothing || isempty(column[])) && return
-        send!(panel, change(Mapped(line.layer, role[], nothing, nothing), column[]))
+        send!(panel, change(Mapped(place.row.line.layer, role[], nothing, nothing), column[]))
     end
-    return identity
+    return function (line)
+        role[] = line.role
+        show_roles!(line)
+        show_columns!(line)
+    end
 end
 
 function draw!(place::LinePlace, line::NewVisual)
     (; panel, grid) = place
     align_columns!(grid)
-    key, _ = field!(identity, place, 1, ""; hint = "attribute", font = TEXT_FONT)
-    value, _ = field!(identity, place, 2:3, ""; hint = "value")
+    key, show_key! = field!(identity, place, 1, ""; hint = "attribute", font = TEXT_FONT)
+    value, show_code! = field!(identity, place, 2:3, ""; hint = "value")
     on_click(plus!(place, 4)) do
         name, code = strip(key.displayed_string[]), strip(value.displayed_string[])
         (isempty(name) || isempty(code)) && return
-        send!(panel, change(Visual(line.layer, name), String(code)))
+        send!(panel, change(Visual(place.row.line.layer, name), String(code)))
     end
-    return identity
+    return function (_)
+        show_key!("")
+        show_code!("")
+    end
 end
 
 function draw!(place::LinePlace, ::NewLayer)

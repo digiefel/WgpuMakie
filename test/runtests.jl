@@ -332,18 +332,18 @@ end
         take!(states)
         @test occursin("marker = :rect", code())
 
-        function type_rotation(shown, text)
+        function type_code(shown, text)
             field = only(b for b in blocks() if b isa Makie.Textbox && b.displayed_string[] == shown)
             click(field)
             field.displayed_string[] = text
             ev.keyboardbutton[] = Makie.KeyEvent(Keyboard.enter, Keyboard.press)
             return take!(states)
         end
-        type_rotation("0.1", "1 / 4")
+        type_code("0.1", "1 / 4")
         @test occursin("rotation = 0.25", code())
 
         ## Code that fails leaves the plot as it is.
-        @test type_rotation("0.25", "no_such_name")["error"] !== nothing
+        @test type_code("0.25", "no_such_name")["error"] !== nothing
         @test occursin("rotation = 0.25", code())
 
         ## A change from the code shows in the panel.
@@ -351,6 +351,18 @@ end
         source[] = Grafico.set_visual(source[], 1, :markersize, 21)
         take!(states)
         @test control("21") isa WgpuMakie.EditorPanel.Plate
+
+        ## The controls of the first layer move to the second one when it opens, and edit that layer.
+        ## `update!` stands for the task that opens a layer after a click on its title.
+        source[] = Grafico.set_visual(source[], 2, :overdraw, false)
+        take!(states)
+        before = blocks()
+        panel.open_layer = panel.state["layers"][2]["id"]
+        WgpuMakie.EditorPanel.update!(panel)
+        @test issubset(blocks(), before)
+        type_code("false", "1 > 0")
+        @test occursin("rotation = 0.25", code())
+        @test occursin("overdraw = true", code())
 
         click(control("+ Add Layer"))
         take!(states)
