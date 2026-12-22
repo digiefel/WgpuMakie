@@ -1621,6 +1621,8 @@ pub struct Hub {
     shown: HashMap<u64, Shown>,
     gpu: Option<Gpu>,
     windows: HashMap<WindowId, u64>,
+    /// How many events the hub has handled, which tells whether the user or Julia is active.
+    pub handled: u64,
 }
 
 impl Default for Hub {
@@ -1631,7 +1633,7 @@ impl Default for Hub {
 
 impl Hub {
     pub fn new() -> Self {
-        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new() }
+        Hub { shown: HashMap::new(), gpu: None, windows: HashMap::new(), handled: 0 }
     }
 
     fn close(&mut self, id: u64) {
@@ -1654,6 +1656,7 @@ impl ApplicationHandler<HubEvent> for Hub {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HubEvent) {
+        self.handled += 1;
         match event {
             HubEvent::Open { id, draw } => {
                 let (window, egui_state, ws, adapter_info) = open_window(event_loop, &mut self.gpu);
@@ -1683,6 +1686,7 @@ impl ApplicationHandler<HubEvent> for Hub {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+        self.handled += 1;
         let Some(shown) = self.windows.get(&window_id).and_then(|id| self.shown.get_mut(id)) else {
             return;
         };

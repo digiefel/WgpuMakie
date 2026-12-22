@@ -62,6 +62,11 @@ end
 # than a second ago.
 _pump_idle() = OPEN_WINDOWS[] == 0 && time() - LAST_WINDOW_CLOSED[] > 1.0
 
+# Asking macOS for events takes more than a millisecond, even when there are none. So once the user has
+# done nothing for a second, the task asks only after each pause of this many seconds. The first event
+# after that waits for the pause to end, which is about one frame of the screen.
+const IDLE_PAUSE = 0.02
+
 # macOS allows windows only on the main thread: there the event loop starts on it, and a task on it
 # hands the waiting events to the viewer every few milliseconds while a window is open, as GLMakie
 # does for GLFW. Elsewhere the event loop runs on a thread of the viewer.
@@ -82,14 +87,16 @@ function _start_viewer_library(lib::ViewerLibrary)
     started = Channel{Cint}(1)
     task = @task begin
         put!(started, @ccall $(lib.start)()::Cint)
+        last_event = time()
         while true
-            _hold_main_thread() do
+            handled = _hold_main_thread() do
                 @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
             end
+            handled == 1 && (last_event = time())
             if _pump_idle()
                 @lock PUMP_WAKE (_pump_idle() && wait(PUMP_WAKE))
             else
-                sleep(0.002)
+                sleep(time() - last_event < 1 ? 0.002 : IDLE_PAUSE)
             end
         end
     end
