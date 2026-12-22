@@ -1,7 +1,7 @@
 # Plots that try to break the renderer of WgpuMakie. Each one looks like a plot from a laboratory or
 # a company, but has more data, harder numbers or faster changes than most.
 #
-#     include("test/stress/plots.jl")
+#     include("test/stress/run.jl")   # loads this file and WgpuMakie
 #     stress_plots()                  # print the name of each plot, what it shows and what it attacks
 #     show_plot("rolling_signal")     # open it in a window; a plot with steps moves through them
 #     show_plot("star_catalogue"; size = 10)      # with 10 times as much data

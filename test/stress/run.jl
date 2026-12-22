@@ -1,8 +1,8 @@
 # Draw the plots of `plots.jl` with WgpuMakie, compare the pictures, and print one line for each plot.
 #
-#     julia --project=<environment> test/stress/run.jl                       # all plots
-#     julia --project=<environment> test/stress/run.jl terrain swarm         # some of them
-#     julia --project=<environment> test/stress/run.jl --size=10 --folder=/tmp/pictures
+#     include("test/stress/run.jl")
+#     stress_test()                       # all plots
+#     stress_test("terrain", "swarm")     # some of them
 #
 # README.md explains the environment, the options and the output.
 #
@@ -24,6 +24,9 @@ get!(ENV, "WGPUMAKIE_FEWEST_PIECES", "50000")
 
 using WgpuMakie, CairoMakie, Makie
 isdefined(@__MODULE__, :STRESS_PLOTS) || include("plots.jl")
+
+# CairoMakie makes itself the active backend when it loads after WgpuMakie. `show_plot` needs WgpuMakie.
+WgpuMakie.activate!()
 
 const Picture = Matrix{Makie.Colors.RGB{Makie.Colors.FixedPointNumbers.N0f8}}
 
@@ -141,7 +144,12 @@ function stress_test(names...; size = 1, pixels = 1, folder = joinpath(tempdir()
     PIXELS[] = pixels
     mkpath(folder)
     chosen = isempty(names) ? STRESS_PLOTS : find_plot.(names)
-    results = [run_plot(p; size, folder, keep) for p in chosen]
+    results = try
+        [run_plot(p; size, folder, keep) for p in chosen]
+    finally
+        ## `run_plot` draws without a window, and `show_plot` needs one again.
+        WgpuMakie.activate!(; visible = true, px_per_unit = Makie.automatic)
+    end
     failed = count(!, results)
     println("\n$(length(chosen) - failed) of $(length(chosen)) plots passed.", failed == 0 ? "" : " Pictures of the failures: $folder")
     return failed
@@ -202,12 +210,4 @@ function run_plot(p::StressPlot; size, folder, keep)
     foreach(f -> println("    ", f), faults)
     flush(stdout)
     return isempty(faults)
-end
-
-if abspath(PROGRAM_FILE) == @__FILE__
-    options = filter(startswith("--"), ARGS)
-    option(name, default) = (i = findfirst(startswith("--$name="), options); isnothing(i) ? default : split(options[i], "="; limit = 2)[2])
-    failed = stress_test(filter(!startswith("--"), ARGS)...; size = parse(Float64, option("size", "1")), pixels = parse(Float64, option("pixels", "1")),
-        folder = option("folder", joinpath(tempdir(), "wgpumakie-stress")), keep = "--keep" in options)
-    exit(failed == 0 ? 0 : 1)
 end

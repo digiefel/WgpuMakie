@@ -6,64 +6,101 @@ but it has more data, harder numbers or faster changes than most. The tests of t
 - `plots.jl` holds the plots. For each one, it says what the plot shows and what it attacks.
 - `run.jl` draws them without a window, compares the pictures, and prints one line for each plot.
 
-## Set up
+Run all blocks from the root of this repository, in this order.
 
-Make an environment with this checkout, Makie and CairoMakie, and build the viewer, the Rust library that draws
-the figures:
+## 1. Only on Linux: install what is missing
+
+On a computer without a screen, such as a server, install a display server, the program that gives the viewer
+a screen to connect to. The viewer is the Rust library that draws the figures.
 
 ```bash
-julia --project=/tmp/stress -e 'using Pkg; Pkg.develop(path = pwd()); Pkg.add(["Makie", "CairoMakie"])'
+sudo apt-get update && sudo apt-get install -y xvfb libxkbcommon-x11-0
+```
+
+On a computer without a graphics card, install *lavapipe*, a graphics driver that does the work of a graphics card
+on the processor. It is part of Mesa, the usual collection of graphics drivers on Linux.
+
+```bash
+sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+```
+
+## 2. Build the viewer
+
+This needs [Rust](https://rustup.rs). Build again after each change to the Rust code.
+
+```bash
 (cd crates && cargo build --release -p wgpu-makie-library)
 ```
 
-On Linux, the viewer needs a display server even when it draws without a window. `xvfb-run` provides one. A computer
-without a graphics card also needs Mesa's software driver, lavapipe:
+## 3. Start Julia
+
+`@temp` is an environment that Julia deletes when it exits.
 
 ```bash
-sudo apt-get install -y xvfb libxkbcommon-x11-0 mesa-vulkan-drivers
-export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
-xvfb-run -a julia --project=/tmp/stress test/stress/run.jl
+julia --project=@temp
 ```
 
-If a computer has a graphics card, leave out the `export` line. SwiftShader, another software driver, draws wrong pixels at the
-edges of thin 3D boxes, so `crystal_grains` and `orbiting_cells` fail with it.
-
-## Compare the pictures
+On a computer without a screen, use this line instead:
 
 ```bash
-julia --project=/tmp/stress test/stress/run.jl                        # all plots, about 10 minutes with lavapipe
-julia --project=/tmp/stress test/stress/run.jl terrain swarm          # some of them
-julia --project=/tmp/stress test/stress/run.jl --size=10 --pixels=2   # for a graphics card
+xvfb-run -a julia --project=@temp
+```
+
+Then paste this into Julia:
+
+```julia
+using Pkg
+Pkg.develop(path = ".")
+Pkg.add(["Makie", "CairoMakie"])
+include("test/stress/run.jl")
+```
+
+## 4. Compare the pictures
+
+```julia
+stress_test()                                   # all plots, about 10 minutes with lavapipe
+```
+
+```julia
+stress_test("terrain", "swarm")                 # some of them
+```
+
+```julia
+stress_test("terrain"; size = 10, pixels = 2)   # more points and pixels, for a graphics card
 ```
 
 | Option | What it does |
 |---|---|
-| `--size=10` | uses 10 times as many points |
-| `--pixels=2` | draws 2 x 2 pixels for each unit of the figure |
-| `--folder=/tmp/pictures` | saves the pictures of failures there |
-| `--keep` | also saves a picture of each step |
+| `size = 10` | uses 10 times as many points |
+| `pixels = 2` | draws 2 x 2 pixels for each unit of the figure |
+| `folder = "/tmp/pictures"` | saves the pictures of failures there |
+| `keep = true` | also saves a picture of each step |
 
 A plot moves in steps, and its data, settings or view change from one step to the next. After each step, `run.jl`
 compares its picture with one or more others:
 
 - `fresh`: a new figure in a new screen, with the same data
 - `split`: the same figure with each large plot cut into several small ones, for which the renderer doesn't leave out hidden pieces
-- `cairo`: the same figure drawn by CairoMakie
+- `cairo`: the same figure drawn by CairoMakie. The other comparisons set WgpuMakie against itself, so they miss a
+  fault that is in every picture, such as a wrong colour.
 - `check`: a test of the picture written for that plot
 
 In a line about a failure, `fresh` and `split` stand for the first frame after a step, and `fresh2` and `split2` for the
 second one. The saved picture shows from left to right what the figure shows, what it should show, and
-where they differ. The exit code is 1 if a plot fails.
+where they differ. `stress_test` returns the number of plots that failed.
 
-## Look at a plot in a window
+## 5. Look at a plot in a window
 
-A plot with steps moves through them while the window is open.
+This works in the same Julia session. A plot with steps moves through them while the window is open.
 
 ```julia
-using WgpuMakie
-WgpuMakie.activate!()
-include("test/stress/plots.jl")
 stress_plots()                               # print all names
+```
+
+```julia
 show_plot("rolling_signal"; seconds = 0.1)
+```
+
+```julia
 show_plot("star_catalogue"; size = 10)
 ```
