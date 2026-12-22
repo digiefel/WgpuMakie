@@ -671,6 +671,7 @@ function flush_updates!(
         msgs = _collect_flush_msgs!(screen; options...)
         if !isempty(msgs) && !isnothing(screen.viewer) && screen.open
             _send_batch!(screen, msgs)
+            isempty(Observables.listeners(screen.updated)) || notify(screen.updated)
         end
     end
     return nothing

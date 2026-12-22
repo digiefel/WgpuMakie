@@ -135,6 +135,7 @@ mutable struct Screen <: Makie.MakieScreen
     # What undo and redo exchange with the current layout, by the undo id of each change of the
     # layout: an `Arrangement`, or the plot of a figure made by `@plot`.
     saved_layouts::Dict{UInt64, Any}
+    history::EditHistory
     annotations::Vector{AnnotationLine}
     editor_include_imports::Bool
     editor_include_figure::Bool
@@ -143,6 +144,8 @@ mutable struct Screen <: Makie.MakieScreen
     # The last state sent to the editor, which the editor panels made of Makie blocks show.
     editor_state::Observable{Any}
     editor_visible::Observable{Bool}
+    # Notified after each update of the window.
+    updated::Observable{Nothing}
     closed_event::Base.Event
     open::Bool
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
@@ -187,6 +190,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Observable{Any}(nothing),
         Dict{UInt64, Any}(),
         Dict{UInt64, Any}(),
+        EditHistory(),
         AnnotationLine[],
         false,
         false,
@@ -194,6 +198,7 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Any[],
         Observable{Any}(nothing),
         Observable(false),
+        Observable(nothing),
         Base.Event(),
         true,
         shares_window,
@@ -466,6 +471,7 @@ function _clear_observers!(screen::Screen)
     empty!(screen.id_to_axis)
     empty!(screen.id_to_block)
     empty!(screen.saved_layouts)
+    empty!(screen.history)
     empty!(screen.annotations)
     empty!(screen.dirty_scenes)
     empty!(screen.dirty_axes)

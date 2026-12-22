@@ -66,6 +66,18 @@ function _find_annotation(screen, id)
     return screen.annotations[i]
 end
 
+# Give the figure the annotations `saved`: each one with its code and whether it shows.
+function _restore_annotations!(screen, saved)
+    for line in screen.annotations
+        any(entry -> entry[1] === line, saved) || _redraw_annotation!(line, line.code; visible = false)
+    end
+    for (line, code, visible) in saved
+        (line.code == code && visible == !isnothing(line.plot)) || _redraw_annotation!(line, code; visible)
+    end
+    copy!(screen.annotations, first.(saved))
+    return nothing
+end
+
 # Apply an editor command to the annotations of a figure.
 function _edit_annotations!(screen, kind::String, cmd)
     if kind == "add_mark"

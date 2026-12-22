@@ -393,6 +393,60 @@ end
         close(screen)
     end
 
+    @testset "Undo and redo edits" begin
+        edit(screen, cmd; settings...) = WgpuMakie._handle_editor_command!(screen,
+            Dict{String, Any}("cmd" => cmd, (string(k) => v for (k, v) in settings)...))
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1]; title = "Wind")
+        dots = scatter!(ax, 1:3; color = :red)
+        @test_throws ArgumentError WgpuMakie.undo!(fig)
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        @test !WgpuMakie.undo!(fig)
+        edit(screen, "set_axis_attr"; axis_id = objectid(ax), key = "title", expr = "\"Rain\"")
+        ## A drag sends many edits of one setting, and they are undone together.
+        for color in (":blue", ":green")
+            edit(screen, "set_plot_attr"; plot_id = objectid(dots), key = "color", expr = color)
+        end
+        edit(screen, "add_mark"; axis_id = objectid(ax), code = "hlines!(ax, 2)")
+        edit(screen, "set_layout_attr"; key = "colgaps", expr = "3")
+        ## An edit that fails is not in the history.
+        edit(screen, "set_plot_attr"; plot_id = objectid(dots), key = "color", expr = "no_such_name")
+        shown() = (ax.title[], dots.color[] == Makie.to_color(:red), length(ax.scene.plots))
+        @test shown() == ("Rain", false, 2)
+        foreach(_ -> @test(WgpuMakie.undo!(fig)), 1:2)
+        @test shown() == ("Rain", false, 1)
+        @test WgpuMakie.undo!(fig)
+        @test shown() == ("Rain", true, 1)
+        @test WgpuMakie.undo!(fig)
+        @test shown() == ("Wind", true, 1)
+        @test !WgpuMakie.undo!(fig)
+        foreach(_ -> WgpuMakie.redo!(fig), 1:4)
+        @test shown() == ("Rain", false, 2)
+        WgpuMakie.undo!(fig)
+        ## After a new edit, there is nothing to redo.
+        edit(screen, "set_axis_attr"; axis_id = objectid(ax), key = "title", expr = "\"Sun\"")
+        @test !WgpuMakie.redo!(fig)
+        close(screen)
+
+        fig = Grafico.figure(@plot data((; x = 1:3, y = 1:3)) * mapping(:x, :y) * visual(Scatter; markersize = 9))
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        source = Grafico.graphic(fig)
+        first_plot = source[]
+        edit(screen, "set_visual"; layer_id = 1, key = "markersize", expr = "20")
+        edit(screen, "add_layer"; plottype_expr = "Lines")
+        second_plot = source[]
+        WgpuMakie.undo!(fig); WgpuMakie.undo!(fig)
+        @test source[] === first_plot
+        WgpuMakie.redo!(fig); WgpuMakie.redo!(fig)
+        @test source[] === second_plot
+        ## The code changes the plot, which undo would take back without a trace.
+        source[] = first_plot
+        @test !WgpuMakie.undo!(fig)
+        close(screen)
+    end
+
     @testset "A scroll area moves its contents, and the pointer finds them there" begin
         ## The area is the lower part of the window, and nothing of its contents shows above it.
         window = Scene(size = (200, 130), camera = campixel!)
