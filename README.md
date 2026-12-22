@@ -40,6 +40,8 @@ points, live streaming at 60 Hz, annotations and the editor.
 The editor is also being written in Julia, as a figure made of Makie blocks. Its first panel edits
 the mappings and the layers of a Grafico plot, in a window of its own: `display(WgpuMakie.layers_panel(fig))`.
 
+<img src="docs/pictures/panel.png" alt="A Grafico plot, and the panel that edits its mappings and layers" width="700">
+
 ## How it runs
 
 Julia keeps the figure, and the viewer draws it. The viewer is a Rust library, `wgpu_makie_viewer`,
