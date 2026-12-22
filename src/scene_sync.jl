@@ -446,9 +446,12 @@ function _walk_live_plots!(
         if plot isa Makie.ComputePlots
             pid = UInt64(objectid(plot))
             push!(live_plots, pid)
-            z_counter[] += Int32(1)
-            z = z_counter[]
+            ## The viewer draws the plots of a scene from the lowest `z_order` to the highest. A plot keeps
+            ## the one that the viewer has, unless a plot now stands before it with the same or a higher one.
             is_new = !haskey(screen.id_to_plot, pid)
+            drawn_z = get(screen.plot_zorder, pid, Int32(0))
+            z = z_counter[] = max(z_counter[] + Int32(1), drawn_z)
+            is_new || z == drawn_z || @lock screen.sync_lock push!(screen.dirty_plots, (scene, plot))
             screen.id_to_plot[pid] = plot
             screen.plot_effective_inspectable[pid] = eff_inspectable
             screen.plot_zorder[pid] = z
@@ -476,7 +479,6 @@ function _walk_live_scenes!(
     msgs::Vector{Dict{String, Any}},
     emitted_scenes::Set{UInt64},
     emitted_plots::Set{UInt64},
-    z_counter::Ref{Int32},
 )
     sid = UInt64(objectid(scene))
     push!(live_scenes, sid)
@@ -490,9 +492,9 @@ function _walk_live_scenes!(
         ))
         push!(emitted_scenes, sid)
     end
-    _walk_live_plots!(screen, scene, scene.plots, live_plots, msgs, emitted_plots, z_counter)
+    _walk_live_plots!(screen, scene, scene.plots, live_plots, msgs, emitted_plots, Ref(Int32(0)))
     for child in scene.children
-        _walk_live_scenes!(screen, child, sid, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots, z_counter)
+        _walk_live_scenes!(screen, child, sid, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots)
     end
     return nothing
 end
@@ -506,7 +508,7 @@ function _reconcile_live_tree!(
     isnothing(screen.scene) && return nothing
     live_scenes = Set{UInt64}()
     live_plots = Set{UInt64}()
-    _walk_live_scenes!(screen, screen.scene, nothing, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots, Ref(Int32(0)))
+    _walk_live_scenes!(screen, screen.scene, nothing, live_scenes, live_plots, msgs, emitted_scenes, emitted_plots)
 
     for pid in collect(keys(screen.id_to_plot))
         if !(pid in live_plots)

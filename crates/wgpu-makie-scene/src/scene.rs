@@ -182,8 +182,8 @@ impl SceneGraph {
                     .get_mut(&id)
                     .and_then(|old| take_points(&mut plot.primitive, old))
                     .unwrap_or_else(|| build_lods(&plot.primitive));
-                let is_new = !self.plots.contains_key(&id);
-                self.plots.insert(
+                let z_order = plot.z_order;
+                let old = self.plots.insert(
                     id,
                     PlotEntry {
                         payload: plot,
@@ -192,7 +192,7 @@ impl SceneGraph {
                         revision: rev,
                     },
                 );
-                if is_new {
+                if old.is_none_or(|old| old.payload.z_order != z_order) {
                     self.rebuild_plot_order();
                 }
             }

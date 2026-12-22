@@ -74,6 +74,28 @@ end
         !isnothing(scr) && close(scr)
     end
 
+    @testset "A plot keeps its place in the draw order after another scene gains plots" begin
+        fig = Figure(size = (200, 200))
+        before, after = Scene(fig.scene; camera = campixel!), Scene(fig.scene; camera = campixel!)
+        background = poly!(after, Rect2f(50, 50, 100, 100); color = :blue)
+        scatter!(after, Point2f(100, 100); color = :red, markersize = 40)
+        Makie.colorbuffer(fig)
+        ## The same screen draws both pictures, so the second one has only the plots that changed.
+        screen = Makie.getscreen(fig.scene)
+        reds() = count(c -> red(c) > 0.9 && blue(c) < 0.1, Makie.colorbuffer(screen))
+        shown = reds()
+        @test shown > 100
+        foreach(x -> scatter!(before, Point2f(x, 10)), 10:20)
+        WgpuMakie.flush_updates!(screen; reconcile_tree = true)
+        background.color = :green
+        Makie.colorbuffer(screen)
+        ## The viewer sorts the plots again when one arrives.
+        scatter!(after, Point2f(10, 10); markersize = 1)
+        WgpuMakie.flush_updates!(screen; reconcile_tree = true)
+        @test reds() == shown
+        close(screen)
+    end
+
     @testset "3D Axis3 + Surface + Mesh + MeshScatter" begin
         fig = Figure(size = (360, 320))
         ax = Axis3(fig[1, 1])
