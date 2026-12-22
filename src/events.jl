@@ -57,11 +57,33 @@ function _apply_camera3d!(screen, updates::Dict{UInt64, Tuple{Dict{String, Any},
     return nothing
 end
 
+# How long after the last scroll or drag the clock of the figure moves, in seconds: longer than the
+# 0.2 s of rest after which Makie lets go of the space of the tick labels.
+const REST_AFTER_DRAG = 0.25
+
+# Whether an event of the viewer can zoom or pan an axis: a scroll, or a move with a button held.
+_drags(event::AbstractDict)::Bool = get(event, "op", "") == "pointer_event" &&
+    (get(event, "kind", "move") == "scroll" || get(event, "buttons", 0) != 0)
+
+# Move the clock of the figure, `events(fig).tick`, by the time since `last`, the last scroll or
+# drag. While the user zooms or pans an axis, Makie keeps the space of its tick labels, so that the
+# plot stays in place, and it fits the space to the labels again at a tick after a rest. The viewer
+# draws the frames, so no other tick comes from Julia.
+function _tick_after_rest!(screen, start::UInt64, last::UInt64)
+    @lock FIGURE_LOCK begin
+        scene = screen.scene
+        isnothing(scene) || Makie.next_tick!(Makie.events(scene).tick, Makie.RegularRenderTick, start, last)
+    end
+    return nothing
+end
+
 function _ensure_event_worker!(screen)
     if !isnothing(screen.event_worker) && !istaskdone(screen.event_worker)
         return nothing
     end
     screen.event_worker = @async begin
+        start = time_ns()
+        rest = Timer(0)
         while screen.open && isopen(screen.event_wake)
             try
                 take!(screen.event_wake)
@@ -96,6 +118,11 @@ function _ensure_event_worker!(screen)
                     end
                 catch err
                     @warn "Error processing viewer event" exception = (err, catch_backtrace())
+                end
+                if any(_drags, ev_list)
+                    close(rest)
+                    last = time_ns()
+                    rest = Timer(_ -> _tick_after_rest!(screen, start, last), REST_AFTER_DRAG)
                 end
             end
             ## A confirmation also wakes this task. After the events, so that one update has both.

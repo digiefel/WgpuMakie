@@ -114,7 +114,7 @@ name(p::Visual) = (:visual, p.layer, p.key)
 name(p::PlotType) = (:plottype, p.layer)
 name(p::Analysis) = (:analysis, p.layer)
 
-title(p::Mapped) = (i = findfirst(==(p.role), POSITIONAL_ROLES); i === nothing ? p.role : string(i))
+title(p::Mapped) = p.role
 title(p::Visual) = p.key
 title(::PlotType) = "Plot Type"
 title(::Analysis) = "Analysis"
@@ -286,9 +286,9 @@ function mapping_lines(panel, layer, entries, columns)
     for role in POSITIONAL_ROLES, entry in entries
         entry["role"] == role && push!(lines, property(entry))
     end
-    ## The argument after the last one: `mapping(:x)` can gain a second argument.
-    next = something(findlast(in(roles), POSITIONAL_ROLES), 0) + 1
-    next <= length(POSITIONAL_ROLES) && push!(lines, NewMapping(layer, POSITIONAL_ROLES[next], String[], columns))
+    ## The first position without a column. The only argument of `mapping(:V)` is y, so that is x.
+    next = findfirst(!in(roles), POSITIONAL_ROLES)
+    next === nothing || push!(lines, NewMapping(layer, POSITIONAL_ROLES[next], String[], columns))
     append!(lines, [property(entry) for entry in entries if !(entry["role"] in POSITIONAL_ROLES)])
     push!(lines, NewMapping(layer, nothing, setdiff(NAMED_ROLES, roles), columns))
     return lines
