@@ -569,23 +569,6 @@ function _collect_flush_msgs!(
                 _reconcile_live_tree!(screen, msgs, emitted_plots, emitted_scenes)
             end
 
-            # Ensure lazy ComputePipeline outputs are resolved so `onchange` fires before draining
-            for (pid, plot) in collect(screen.id_to_plot)
-                (pid in emitted_plots) && continue
-                if plot isa Makie.ComputePlots
-                    sc = Makie.parent_scene(plot)
-                    sc === nothing && continue
-                    for key in (:positions_transformed_f32c, :per_char_positions_transformed_f32c, :scaled_color, :text_color, :font_per_char, :uniform_linewidth, :quad_scale, :visible)
-                        if haskey(plot.attributes, key)
-                            try
-                                plot.attributes[key][]
-                            catch
-                            end
-                        end
-                    end
-                end
-            end
-
             dirty_sc, dirty_ax, dirty_pl = @lock screen.sync_lock begin
                 sc = collect(screen.dirty_scenes)
                 empty!(screen.dirty_scenes)

@@ -353,7 +353,7 @@ function update!(panel::LayersPanel, state = panel.state)
     finally
         window.defer_flush[] = deferred
     end
-    flush_updates!(window; reconcile_tree = true)
+    flush_updates!(window)
     return
 end
 
