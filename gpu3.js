@@ -1,6 +1,6 @@
 // What the viewer in Julia needs of the page: the bytes of the messages, the objects of WebGPU, and the shaders.
 const COMMON = `
-struct Uniforms { clip: mat4x4f, place: mat4x4f, strokecolor: vec4f, view: vec4f, scale: vec3f, alpha: f32, px: f32, strokewidth: f32, cap: u32, segments: u32 }
+struct Uniforms { clip: mat4x4f, place: mat4x4f, strokecolor: vec4f, view: vec4f, scale: vec3f, alpha: f32, px: f32, strokewidth: f32, cap: u32, segments: u32, time: f32, effect: f32 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> positions: array<vec4f>;
 @group(0) @binding(2) var<storage, read> colors: array<vec4f>;
@@ -93,13 +93,7 @@ fn soft(d: f32) -> f32 { return smoothstep(-0.7071, 0.7071, d); }
   return painted(in.color, inner) + painted(u.strokecolor, outer - inner);
 }
 `
-// The share of a pixel that a letter covers. For each piece of the outline, the shader computes the part of the
-// pixel to the right of the piece, counted positive if the piece goes down and negative if it goes up. The sum is
-// the part inside the letter.
-const LETTERS = BOX + `
-struct Piece { a: vec2f, c: vec2f, b: vec2f }
-@group(0) @binding(4) var<storage, read> letters: array<vec2u>;
-@group(0) @binding(5) var<storage, read> pieces: array<Piece>;
+const COVERED = `
 // Where a piece that goes one way reaches the height y.
 fn x_at(a: vec2f, c: vec2f, b: vec2f, y: f32) -> f32 {
   let k = a.y - 2 * c.y + b.y; let h = c.y - a.y; let r = sqrt(max(h * h - k * (a.y - y), 0));
@@ -109,17 +103,29 @@ fn x_at(a: vec2f, c: vec2f, b: vec2f, y: f32) -> f32 {
 }
 // The integral of clamp(x, 0, 1).
 fn area(x: f32) -> f32 { let c = clamp(x, 0, 1); return 0.5 * c * c + max(x - 1, 0); }
-fn covered(in: Out) -> f32 {
-  let pixel = max(fwidth(in.uv), vec2f(1e-6)); let low = in.uv - 0.5 * pixel; let letter = letters[in.piece];
+// The share of the rectangle with the corner low and the sides size that the pieces from first to last enclose.
+fn covered_box(first: u32, last: u32, low: vec2f, size: vec2f) -> f32 {
   var sum = 0.0;
-  for (var i = letter.x; i < letter.x + letter.y; i++) {
-    let p = pieces[i]; let a = (p.a - low) / pixel; let c = (p.c - low) / pixel; let b = (p.b - low) / pixel;
+  for (var i = first; i < last; i++) {
+    let p = pieces[i]; let a = (p.a - low) / size; let c = (p.c - low) / size; let b = (p.b - low) / size;
     let y0 = clamp(a.y, 0, 1); let y1 = clamp(b.y, 0, 1);
     if (y0 == y1 || min(min(a.x, b.x), c.x) >= 1) { continue; }
     let left = 1 - x_at(a, c, b, y0); let right = 1 - x_at(a, c, b, y1); let d = right - left;
     sum += (y1 - y0) * select((area(right) - area(left)) / d, clamp(0.5 * (left + right), 0, 1), abs(d) < 1e-3);
   }
   return min(abs(sum), 1);
+}
+`
+// The share of a pixel that a letter covers. For each piece of the outline, the shader computes the part of the
+// pixel to the right of the piece, counted positive if the piece goes down and negative if it goes up. The sum is
+// the part inside the letter.
+const LETTERS = BOX + `
+struct Piece { a: vec2f, c: vec2f, b: vec2f }
+@group(0) @binding(4) var<storage, read> letters: array<vec2u>;
+@group(0) @binding(5) var<storage, read> pieces: array<Piece>;
+` + COVERED + `
+fn covered(in: Out) -> f32 {
+  let pixel = max(fwidth(in.uv), vec2f(1e-6)); let letter = letters[in.piece]; return covered_box(letter.x, letter.x + letter.y, in.uv - 0.5 * pixel, pixel);
 }
 `
 const PLAIN = LETTERS + `
@@ -136,6 +142,77 @@ fn to_segment(p: vec2f, a: vec2f, b: vec2f) -> f32 { let d = b - a; return dista
   }
   let outer = max(fill, 1 - smoothstep(-0.7071, 0.7071, away - u.strokewidth * u.px));
   return painted(in.color, fill) + painted(u.strokecolor, outer - fill);
+}
+`
+// A text that changes. `Area` is one rectangle of it, in the units of the text and around its anchor.
+const CHANGE = COMMON + `
+struct Area { box: vec4f, a: vec4f, b: vec4f, rotation: vec4f, color_a: vec4f, color_b: vec4f, height: f32, _unused: f32, ink_a: vec2f, ink_b: vec2f, _pad: vec2f, inks: vec4f }
+struct Piece { a: vec2f, c: vec2f, b: vec2f, share: vec2f }
+@group(0) @binding(3) var<storage, read> areas: array<Area>;
+@group(0) @binding(5) var<storage, read> pieces: array<Piece>;
+` + COVERED + `
+struct Out { @builtin(position) at: vec4f, @location(0) p: vec2f, @location(1) @interpolate(flat) i: u32 }
+fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Out {
+  var out: Out; let area = areas[i]; let p = u.place * vec4f(positions[i].xyz, 1);
+  out.p = select(area.box.xy, area.box.zw, vec2<bool>((corner >> 1) != 0, (corner & 1) != 0)); out.i = i;
+  let c = u.clip * vec4f(p.xyz / p.w + turn(area.rotation, vec3f(out.p, 0)), 1);
+  out.at = vec4f(c.xy, 0.5 * c.w, c.w); return out;
+}
+`
+// The text melts, flows and hardens. The shader computes which share of a rectangle around each point is ink. For a
+// rectangle of one pixel, that is the letter with its soft edge. For a larger one, the share changes slowly
+// from place to place, and the line where it passes level is the edge of a liquid: corners become round, and
+// letters that are near run together. Halfway, when no letter can be recognized, the ink of the old text
+// gives way to that of the new one.
+const MELTED = CHANGE + `
+@fragment fn fs(in: Out) -> @location(0) vec4f {
+  let area = areas[in.i]; let pixel = max(fwidth(in.p), vec2f(1e-6));
+  // The left end of the text melts first.
+  let left = min(area.a.x, area.b.x); let right = max(area.a.z, area.b.z); let late = clamp((in.p.x - left) / (right - left), 0, 1);
+  let t = clamp(u.time * 1.3 - 0.3 * late, 0, 1);
+  let heat = smoothstep(0, 0.42, t) * (1 - smoothstep(0.58, 1, t)); let mixed = smoothstep(0.36, 0.64, t);
+  // The liquid flows from the width of one text to that of the other.
+  let ends = mix(area.a.xz, area.b.xz, mixed);
+  let size_a = max(area.a.z - area.a.x, 1e-3); let size_b = max(area.b.z - area.b.x, 1e-3); let size = ends.y - ends.x;
+  let round = area.height * heat * 0.14; let wide = pixel + round;
+  // How much ink makes a liquid: half of what lies around the middle of a stroke, or around the middle of the text.
+  let level = mix(0.5, 0.6, heat) * max(clamp(area.inks.xz / (1.5 * round + 1e-6), vec2f(0), vec2f(1)), area.inks.yw);
+  // Nine overlapping rectangles, those in the middle counting more, make smooth drops.
+  var ink = 0.0;
+  let taps = select(9, 1, heat == 0);
+  for (var k = 0; k < taps; k++) {
+    let o = select(vec2f(f32(k % 3), f32(k / 3)) - 1, vec2f(0), heat == 0); let q = in.p + 0.5 * round * o; let weight = select((2 - abs(o.x)) * (2 - abs(o.y)) / 16, 1, heat == 0);
+    let along = (q.x - ends.x) / size; 
+    if (mixed < 1) { let s = wide * vec2f(size_a / size, 1); ink += weight * (1 - mixed) / level.x * covered_box(u32(area.ink_a.x), u32(area.ink_a.y), vec2f(area.a.x + along * size_a, q.y) - 0.5 * s, s); }
+    if (mixed > 0) { let s = wide * vec2f(size_b / size, 1); ink += weight * mixed / level.y * covered_box(u32(area.ink_b.x), u32(area.ink_b.y), vec2f(area.b.x + along * size_b, q.y) - 0.5 * s, s); }
+  }
+  // The edge stays one pixel wide.
+  let slope = mix(0.5 , 1 / max(length(vec2f(dpdx(ink), dpdy(ink))), 1e-3), smoothstep(0, 0.1, heat));
+  let edge = clamp((ink - 1) * slope + 0.5, 0, 1);
+  return painted(mix(area.color_a, area.color_b, mixed), edge * color_of(in.i).a);
+}
+`
+// The outline of each letter is drawn, and then filled. The old text goes the same way back.
+const WRITTEN = CHANGE + `
+fn to_segment(p: vec2f, a: vec2f, b: vec2f) -> f32 { let d = b - a; return distance(p, a + d * clamp(dot(p - a, d) / max(dot(d, d), 1e-8), 0, 1)); }
+@fragment fn fs(in: Out) -> @location(0) vec4f {
+  let area = areas[in.i]; let pixel = max(fwidth(in.p), vec2f(1e-6)); let old = area.ink_a.y > area.ink_a.x;
+  let own = select(area.b, area.a, old); let late = clamp((0.5 * (area.box.x + area.box.z) - own.x) / (own.z - own.x), 0, 1);
+  let t = select(clamp((u.time - 0.35 - 0.3 * late) / 0.35, 0, 1), 1 - clamp((u.time - 0.2 * late) / 0.3, 0, 1), old);
+  let range = vec2u(select(area.ink_b, area.ink_a, old)); let drawn = smoothstep(0, 0.65, t); let filled = smoothstep(0.55, 1, t);
+  if (t == 0) { discard; }
+  let fill = filled * covered_box(range.x, range.y, in.p - 0.5 * pixel, pixel);
+  var away = 1e9;
+  if (filled < 1) { for (var i = range.x; i < range.y; i++) {
+    let p = pieces[i]; let part = (drawn - p.share.x) / (p.share.y - p.share.x); if (part <= 0) { continue; }
+    var begin = p.a; for (var k = 1; k <= 4; k++) {
+      let s = min(part, f32(k) / 4); let to = mix(mix(p.a, p.c, s), mix(p.c, p.b, s), s); away = min(away, to_segment(in.p, begin, to)); begin = to; if (s == part) { break; }
+    }
+  } }
+  // A line of one point, which gets thinner while the letter fills.
+  let line = clamp(0.5 * (1 - filled) * max(1.2, area.height * 0.03) / pixel.x - away / pixel.x + 0.5, 0, 1) * min(1, 4 * (1 - filled));
+  return painted(select(area.color_b, area.color_a, old), max(fill, line) * color_of(in.i).a);
 }
 `
 const BLEND = `
@@ -155,16 +232,16 @@ struct Blend { all_a: vec4f, all_b: vec4f, stride_a: u32, stride_b: u32, width: 
   }
 }`
 // `mark` is called with a sentence after each step, and `changed` with the function that draws when a shader is ready, so that the page can show the parts that it draws.
-export async function open(canvas, wasm, files, { points, mark = () => {}, changed = () => {}, fail = console.error, salt = 1 }) {
+export async function open(canvas, wasm, files, { points, mark = () => {}, changed = () => {}, fail = console.error, salt = 1, effect = 0 }) {
   const adapter = await navigator.gpu.requestAdapter()
   const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } })
   device.onuncapturederror = e => fail(e.error.message)
   mark('Connect to the graphics card')
   const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu'); context.configure({ device, format })
-  const U = GPUBufferUsage, S = GPUShaderStage, NAMES = ['rectangles', 'lines', 'markers', 'letters', 'outlined markers']
+  const U = GPUBufferUsage, S = GPUShaderStage, NAMES = ['rectangles', 'lines', 'markers', 'letters', 'outlined markers', '', 'melting text', 'written text']
   const attach = () => device.createTexture({ size: [canvas.width, canvas.height], format, sampleCount: 4, usage: GPUTextureUsage.RENDER_ATTACHMENT }).createView()
   const color = attach()
-  const layouts = [2, 3, 3, 5, 5].map(n => device.createBindGroupLayout({ entries: Array.from({ length: n + 1 }, (_, binding) => ({ binding, visibility: S.VERTEX | S.FRAGMENT, buffer: { type: binding ? 'read-only-storage' : 'uniform' } })) }))
+  const layouts = [2, 3, 3, 5, 5, 5, 5, 5].map(n => device.createBindGroupLayout({ entries: Array.from({ length: n + 1 }, (_, binding) => ({ binding, visibility: S.VERTEX | S.FRAGMENT, buffer: { type: binding ? 'read-only-storage' : 'uniform' } })) }))
   const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, pipelines = new Map(), waiting = []; let queue = Promise.resolve()
   const module = code => device.createShaderModule({ code: code.replace('SALT', salt) })
   const pipeline = (kind, shape) => {
@@ -174,7 +251,7 @@ export async function open(canvas, wasm, files, { points, mark = () => {}, chang
       if (kind === 2 && !SHAPES[shape]) return fail('marker shape ' + shape)
       // One after another, so that each one can draw as soon as it is ready: Safari reports shaders that it got together only when all are done.
       waiting.push(queue = queue.then(async () => {
-        const m = module([FLAT, LINES, null, PLAIN, OUTLINED][kind] ?? MARKERS(shape))
+        const m = module([FLAT, LINES, null, PLAIN, OUTLINED, null, MELTED, WRITTEN][kind] ?? MARKERS(shape))
         pipelines.set(key, await device.createRenderPipelineAsync({
           layout: device.createPipelineLayout({ bindGroupLayouts: [layouts[kind]] }), multisample: { count: 4 }, primitive: { topology: kind ? 'triangle-strip' : 'triangle-list' },
           vertex: { module: m, entryPoint: 'vs' }, fragment: { module: m, entryPoint: 'fs', targets: [{ format, blend: { color: over, alpha: over } }] },
@@ -213,7 +290,7 @@ export async function open(canvas, wasm, files, { points, mark = () => {}, chang
       const p = pipeline(kind, shape); if (!p) return
       x /= 64; y /= 64; w = Math.min(w / 64, canvas.width - x); h = Math.min(h / 64, canvas.height - y)  // Safari refuses a frame that reaches past the canvas, even by a rounding error
       pass ??= (blending.end(), blending = null, render())
-      if (!groups.has(plot)) groups.set(plot, group(layouts[kind], [0, 1, 2, 3, 4].slice(0, [3, 4, 4, 5, 5][kind]).map(k => buffers.get(plot * 8 + k)).concat(kind >= 3 ? buffers.get(1) : [])))
+      if (!groups.has(plot)) groups.set(plot, group(layouts[kind], [0, 1, 2, 3, 4].slice(0, [3, 4, 4, 5, 5, 5, 5, 5][kind]).map(k => buffers.get(plot * 8 + k)).concat(kind >= 3 ? buffers.get(plot * 8 + 5) ?? buffers.get(1) : [])))
       pass.setPipeline(p); pass.setBindGroup(0, groups.get(plot)); pass.setViewport(x, y, w, h, 0, 1)
       const l = Math.max(0, Math.round(x)), t = Math.max(0, Math.round(y)); pass.setScissorRect(l, t, Math.min(canvas.width, Math.round(x + w)) - l, Math.min(canvas.height, Math.round(y + h)) - t)
       if (kind) pass.draw(4, count); else { pass.setIndexBuffer(input(faces, 4 * count, U.INDEX), 'uint32'); pass.drawIndexed(count) }
@@ -226,7 +303,7 @@ export async function open(canvas, wasm, files, { points, mark = () => {}, chang
   ranges.forEach(([from, to], i) => e.receive(i + 1, from, to)); e.send_letters()
   mark('Read the two figures')
   blender = await blenderMade; mark('Compile the computation between the figures')
-  const draw = t => e.draw(t, canvas.width / points[0], points[1])
+  const draw = t => e.draw(t, canvas.width / points[0], points[1], effect)
   draw(0); await Promise.all(waiting)
-  return { draw, done: () => device.queue.onSubmittedWorkDone() }
+  return { draw, use: async n => { pipeline(n ? 7 : 6); await Promise.all(waiting); effect = n }, done: () => device.queue.onSubmittedWorkDone() }
 }

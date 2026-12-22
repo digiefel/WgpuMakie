@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><body style="margin:0"><canvas id=c width=1200 height=800 style="width:600px;height:400px;display:block"></canvas><script type=module>
+c.width = 600 * devicePixelRatio; c.height = 400 * devicePixelRatio
+import { open } from './gpu3.js'
+const get = async f => new Uint8Array(await (await fetch(f)).arrayBuffer()), q = new URLSearchParams(location.search)
+try { let v; v = window.v = await open(document.getElementById('c'), await get('viewer4.wasm'), [await get(`${q.get("f")??"plot"}_1.bin`), await get(`${q.get("f")??"plot"}_2.bin`)], { points: [600, 400], mark: m => console.log(Math.round(performance.now()), m), fail: m => console.log('GPU', m) })
+await v.use(+(q.get('e') ?? 0)); v.draw(+q.get('t')); await v.done() } catch (e) { console.log(e.stack) } setTimeout(() => window.ready = true, 300)
+</script>

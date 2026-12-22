@@ -13,6 +13,16 @@ for (const t of [0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1, 0]) {
   const p = x.getImageData(0, 0, d.width, d.height).data; let sum = [0, 0, 0, 0]; for (let i = 0; i < p.length; i++) sum[i % 4] += p[i]
   out.push(t + ' ' + sum.map(v => Math.round(v / p.length * 4)).join(',') + ' ' + d.toDataURL('image/png')); await new Promise(r => setTimeout(r, 100))
 }
+// Every figure with every way of changing the text.
+for (const f of ['0', '1']) for (const e of ['0', '1']) {
+  const figure = document.getElementById('figure'), effect = document.getElementById('effect')
+  if (figure.value !== f) { figure.value = f; figure.onchange(); for (let i = 0; i < 300 && figure.disabled; i++) await new Promise(r => setTimeout(r, 50)) }
+  effect.value = e; await effect.onchange()
+  for (const t of [0.3, 0.5, 0.7]) {
+    const all = [...document.querySelectorAll('canvas')], c = all[all.length - 1], d = document.createElement('canvas'); d.width = c.width; d.height = c.height
+    const x = d.getContext('2d'); s.value = t; s.oninput(); x.drawImage(c, 0, 0); out.push('figure' + f + 'effect' + e + 'at' + t + ' - ' + d.toDataURL('image/png')); await new Promise(r => setTimeout(r, 60))
+  }
+}
 // The page has to draw after each of its buttons too.
 const shot = name => { const all = [...document.querySelectorAll('canvas')], c = all[all.length - 1], d = document.createElement('canvas'); d.width = c.width; d.height = c.height
   const x = d.getContext('2d'); s.value = 0.6; s.oninput(); x.drawImage(c, 0, 0); out.push(name + ' canvases:' + all.length + ' ' + d.toDataURL('image/png')) }

@@ -327,14 +327,22 @@ end
 
 const P2 = NTuple{2, Float32}
 const PIECES = Float32[]           # six numbers for each piece
+const CONTOURS = Float32[]         # the same pieces with the horizontal ones too, so that each contour is closed
+const OUTLINES = Int[]             # the first piece of each letter in `CONTOURS`, counted from 0
 const PLACES = UInt64[]            # the place of each letter in WgpuMakie's atlas, which tells the letters apart
 const RANGES = UInt32[]            # the first piece and the number of pieces of each letter
 
 between(a::P2, b::P2, t) = mix(a, b, t)
 function piece!(a::P2, c::P2, b::P2)
-    a[2] == b[2] && return nothing  # a horizontal line changes nothing for the points beside the letter
+    a == b && return nothing
     y = clamp(c[2], min(a[2], b[2]), max(a[2], b[2]))
-    push!(PIECES, a[1]); push!(PIECES, a[2]); push!(PIECES, c[1]); push!(PIECES, y); push!(PIECES, b[1]); push!(PIECES, b[2])
+    six!(CONTOURS, a, (c[1], y), b)
+    # A horizontal line changes nothing for the points beside the letter.
+    a[2] == b[2] || six!(PIECES, a, (c[1], y), b)
+    return nothing
+end
+function six!(list, a::P2, c::P2, b::P2)
+    push!(list, a[1]); push!(list, a[2]); push!(list, c[1]); push!(list, c[2]); push!(list, b[1]); push!(list, b[2])
     return nothing
 end
 line!(a::P2, b::P2) = piece!(a, between(a, b, 0.5f0), b)
@@ -398,7 +406,7 @@ end
 place(x::Float32, y::Float32) = UInt64(reinterpret(UInt32, x)) << 32 | reinterpret(UInt32, y)
 function outlines!(r)
     for _ in 1:list!(r)
-        first = length(PIECES) ÷ 6
+        first, full = length(PIECES) ÷ 6, length(CONTOURS)
         uv = Ref((0f0, 0f0, 0f0, 0f0))
         entries!(r) do name
             is(r, name, "uv_rect") && (uv[] = floats!(r, Val(4)); return true)
@@ -406,16 +414,21 @@ function outlines!(r)
             false
         end
         # Both figures use one atlas, so the same place is the same letter.
-        place(uv[][1], uv[][2]) in PLACES && (resize!(PIECES, 6first); continue)
+        if place(uv[][1], uv[][2]) in PLACES
+            resize!(PIECES, 6first); resize!(CONTOURS, full)
+            continue
+        end
+        push!(OUTLINES, full ÷ 6)
         push!(PLACES, place(uv[][1], uv[][2]))
         push!(RANGES, UInt32(first)); push!(RANGES, UInt32(length(PIECES) ÷ 6 - first))
     end
 end
 word_at(at) = UInt32(byte(at)) | UInt32(byte(at + 1)) << 8 | UInt32(byte(at + 2)) << 16 | UInt32(byte(at + 3)) << 24
+letter_key(p, i) = p.uv.stride == 0 ? place(p.uv.all[1], p.uv.all[2]) : UInt64(word_at(p.uv.each.at + 16 * (i - 1))) << 32 | word_at(p.uv.each.at + 16 * (i - 1) + 4)
 # Find the outline of each letter of `p`.
 function letters!(p)
     for i in 0:(p.positions.count ÷ 12 - 1)
-        key = p.uv.stride == 0 ? place(p.uv.all[1], p.uv.all[2]) : UInt64(word_at(p.uv.each.at + 16i)) << 32 | word_at(p.uv.each.at + 16i + 4)
+        key = letter_key(p, i + 1)
         first, count = 0x00000000, 0x00000000
         for k in length(PLACES):-1:1
             PLACES[k] == key && (first = RANGES[2k - 1]; count = RANGES[2k]; break)
@@ -449,30 +462,33 @@ ease(t) = t < 0.5f0 ? 4t^3 : 1 - (2 - 2t)^3 / 2
 
 # ### Letters and ticks
 #
-# Two texts share letters, and two axes share ticks, although the texts and axes differ. So these plots move part
-# by part, a part being a letter or an end of a line segment:
+# Two axes share ticks, although the axes differ. So a text or a tick changes by itself, as one or more parts:
 #
-#     Free  pendulum      "Free" fades out
-#       |   ||||||||      "pendulum" moves to its new place
-#     Damped pendulum     "Damped" fades in
+#     tick of both figures           moves with its value, while the limits of the axis change
+#     tick of one figure             shrinks into the axis, or grows out of it, and so does its label
+#     text that both figures have    its letters move
+#     text that changes              melts into the new one, or is erased while the new one is written
 #
-# A tick stays at its value: while the limits of an axis change, the ticks, their grid lines and their labels move
-# with the data.
-
-# A part in one of the figures.
+# A part in one of the figures: where the text or the end of the segment is, and its colour.
 struct Side
-    anchor::V4    # where the text or the end of the segment is
+    anchor::V4
     color::V4
-    offset::V4
-    size::V4      # and the corner
-    rotation::V4
 end
 mutable struct Part
     a::Side
     b::Side
-    letter::NTuple{2, UInt32}
-    dim::Int      # 1 if the part belongs to a value on the x axis, 2 on the y axis, and else 0
-    fade::Int     # as in `Pair`
+    dim::Int            # 1 if the part belongs to a value on the x axis, 2 on the y axis, and else 0
+    fade::Int           # as in `Pair`
+    root::Float32       # for the end of a segment that shrinks: where on the axis it goes
+    letter::NTuple{2, UInt32}       # the first piece of a letter's outline and the number of pieces
+    from::NTuple{12, Float32}       # the box of a letter in both figures: size, corner, offset, 0, rotation
+    to::NTuple{12, Float32}
+end
+const NO_BOX = ntuple(_ -> 0f0, Val(12))
+tick(a, b, dim, fade, root) = Part(a, b, dim, fade, root, (0x00000000, 0x00000000), NO_BOX, NO_BOX)
+function letter_box(p::Plot, i)
+    s, c, o, q = value_of(p.size, i), value_of(p.corner, i), value_of(p.offset, i), value_of(p.rotation, i)
+    return (s[1], s[2], c[1], c[2], o[1], o[2], o[3], 0f0, q[1], q[2], q[3], q[4])
 end
 
 float_at(at) = reinterpret(Float32, word_at(at))
@@ -481,11 +497,7 @@ function value_of(v::Value, i)
     at = v.each.at + 4 * v.stride * (i - 1)
     return ntuple(k -> k <= v.stride ? float_at(at + 4 * (k - 1)) : k == 4 ? 1f0 : 0f0, Val(4))
 end
-function side(p::Plot, i)
-    size, corner = value_of(p.size, i), value_of(p.corner, i)
-    return Side(value_of(points(p), i), value_of(p.color, i), value_of(p.offset, i), (size[1], size[2], corner[1], corner[2]), value_of(p.rotation, i))
-end
-at_anchor(s::Side, anchor) = Side(anchor, s.color, s.offset, s.size, s.rotation)
+side(p::Plot, i) = Side(value_of(points(p), i), value_of(p.color, i))
 
 # The scene that shows the data of the axis whose ticks and labels are in the scene `scene`, or 0.
 function data_scene(figure, scene)
@@ -533,54 +545,192 @@ function starts(p::Plot)
     push!(out, n + 1)
     return out
 end
-letter(p::Plot, i) = p.kind == LETTERS ? (p.letters[2i - 1], p.letters[2i]) : (0x00000000, 0x00000000)
 
-# How far a letter moves within its text.
-function shift(a::Side, b::Side)
-    return ntuple(k -> b.offset[k] - a.offset[k], Val(4))
+# #### A text that changes
+
+# The turn around the z axis that a rotation stands for, as cosine and sine. TODO: texts that turn in 3D.
+turn_of(q::V4) = (q[4]^2 - q[3]^2, 2 * q[3] * q[4])
+
+# The outlines of the letters `range` of a text, around its anchor and before its rotation. `pieces` gets eight
+# numbers for each piece: its start, control point and end, and where along the outline of its letter it starts and
+# ends, as shares of the length.
+struct Outlines
+    boxes::Vector{V4}               # of each letter: left, bottom, right, top
+    ranges::Vector{NTuple{2, Int}}  # of each letter: its first piece, counted from 0, and the number of pieces
 end
-moved_by(s::Side, anchor, by) = Side(anchor, s.color, ntuple(k -> s.offset[k] + by[k], Val(4)), s.size, s.rotation)
+function outlines!(pieces, p::Plot, range)
+    out = Outlines(V4[], NTuple{2, Int}[])
+    for i in range
+        key, n = letter_key(p, i), 0
+        for k in 1:length(PLACES)
+            PLACES[k] == key && (n = k; break)
+        end
+        (n == 0 || p.letters[2i] == 0) && continue
+        s, c, o, q = value_of(p.size, i), value_of(p.corner, i), value_of(p.offset, i), value_of(p.rotation, i)
+        co, si = turn_of(q)
+        x0, y0 = co * o[1] + si * o[2] + c[1], co * o[2] - si * o[1] + c[2] + s[2]
+        first, last = OUTLINES[n], n < length(OUTLINES) ? OUTLINES[n + 1] : length(CONTOURS) ÷ 6
+        l, b, r, t, sum = Inf32, Inf32, -Inf32, -Inf32, 0f0
+        begins = length(pieces)
+        for k in first:(last - 1)
+            from = sum
+            for j in 1:2:5
+                x, y = x0 + s[1] * CONTOURS[6k + j], y0 - s[2] * CONTOURS[6k + j + 1]
+                push!(pieces, x); push!(pieces, y)
+                l = min(l, x); r = max(r, x); b = min(b, y); t = max(t, y)
+            end
+            e = length(pieces)
+            sum += hypot(pieces[e - 1] - pieces[e - 5], pieces[e] - pieces[e - 4])
+            push!(pieces, from); push!(pieces, sum)
+        end
+        for k in (begins + 7):8:length(pieces)
+            pieces[k] /= sum; pieces[k + 1] /= sum
+        end
+        push!(out.boxes, (l, b, r, t)); push!(out.ranges, (begins ÷ 8, last - first))
+    end
+    return out
+end
+function box(list::Vector{V4})
+    l, b, r, t = Inf32, Inf32, -Inf32, -Inf32
+    for x in list
+        l = min(l, x[1]); b = min(b, x[2]); r = max(r, x[3]); t = max(t, x[4])
+    end
+    return (l, b, r, t)
+end
 
-# Match the letters `i1:i2` of `a` with the letters `j1:j2` of `b`: the longest piece that both have, then the
-# same on each side of it. Of two pieces of the same length, take the one that moves less. A piece shorter than
-# `least` letters would look like letters flying around. `by` is how far the matched piece beside these letters moves.
-# `from` and `to` are where the two texts are.
-function letters_between!(parts, a, i1, i2, b, j1, j2, dim, least, by, from, to)
-    best, bi, bj, far = 0, 0, 0, 0f0
-    for i in i1:i2, j in j1:j2
-        n = 0
-        while i + n <= i2 && j + n <= j2 && letter(a, i + n) == letter(b, j + n)
-            n += 1
-        end
-        n >= max(best, 1) || continue
-        d = shift(side(a, i), side(b, j))
-        away = abs(d[1]) + abs(d[2])
-        (n > best || away < far) && ((best, bi, bj, far) = (n, i, j, away))
+# The rectangles that draw a text of figure A while it becomes a text of figure B. All numbers are in the units of
+# the text and around its anchor.
+struct Change
+    parts::Vector{Part}         # where the anchor is, for each rectangle
+    numbers::Vector{Float32}    # `Area` in the shader, 36 numbers for each rectangle
+    pieces::Vector{Float32}
+end
+Change() = Change(Part[], Float32[], Float32[])
+
+function area!(change::Change, part, area::V4, a::V4, b::V4, height, q, ca, cb, from, to, inks)
+    push!(change.parts, part)
+    for x in (area, a, b, q, ca, cb), v in x
+        push!(change.numbers, v)
     end
-    if best < least
-        # A letter that only one text has moves with the letters beside it, so the words keep their distance.
-        for i in i1:i2
-            s = side(a, i); push!(parts, Part(s, moved_by(s, to, by), letter(a, i), dim, -1))
-        end
-        for j in j1:j2
-            s = side(b, j); push!(parts, Part(moved_by(s, from, map(-, by)), s, letter(b, j), dim, 1))
-        end
-        return nothing
+    push!(change.numbers, height); push!(change.numbers, 0f0)
+    # The page takes floats, so the numbers of the pieces go as floats too.
+    push!(change.numbers, from[1]); push!(change.numbers, from[2]); push!(change.numbers, to[1]); push!(change.numbers, to[2])
+    push!(change.numbers, 0f0); push!(change.numbers, 0f0)
+    for v in (inks[1], inks[2], inks[3], inks[4])
+        push!(change.numbers, v)
     end
-    for k in 0:(best - 1)
-        push!(parts, Part(side(a, bi + k), side(b, bj + k), letter(a, bi + k), dim, 0))
-    end
-    letters_between!(parts, a, i1, bi - 1, b, j1, bj - 1, dim, least, shift(side(a, bi), side(b, bj)), from, to)
-    letters_between!(parts, a, bi + best, i2, b, bj + best, j2, dim, least, shift(side(a, bi + best - 1), side(b, bj + best - 1)), from, to)
     return nothing
 end
-function alone!(parts, p, range, dim, fade)
-    for i in range
-        s = side(p, i); push!(parts, Part(s, s, letter(p, i), dim, fade))
+# How thick the strokes of a text are, and which share of the box around it is ink.
+function ink(pieces, o::Outlines)
+    isempty(o.ranges) && return (1f0, 1f0)
+    area, long = 0f0, 0f0
+    for k in o.ranges[1][1]:(o.ranges[end][1] + o.ranges[end][2] - 1)
+        x(j) = pieces[8k + j]
+        # Twice the area between each side of the two lines start-control-end and the origin; the curve lies between them.
+        area += (x(1) * x(6) - x(5) * x(2)) / 3 + 2 * (x(1) * x(4) - x(3) * x(2) + x(3) * x(6) - x(5) * x(4)) / 3
+        long += hypot(x(5) - x(1), x(6) - x(2))
     end
+    area = abs(area) / 2
+    b = box(o.boxes)
+    return (2 * area / long, area / max((b[3] - b[1]) * (b[4] - b[2]), 1f-6))
 end
 
-function parts(a::Plot, b::Plot, sa::Union{SceneState, Nothing}, sb::Union{SceneState, Nothing})
+# Add the text `is` of `a`, which becomes the text `js` of `b`, to both ways of changing it.
+#
+# For `melted`, the text is cut into upright strips. Liquid flows between letters, so a strip needs every letter
+# that comes near it, and only those, which keeps the shader fast:
+#
+#     strip      |  1  |  2  |  3  |  4  |
+#     text       Free  pendulum
+#     letters    "Fre" "ree " …
+#
+# For `written`, each letter has its own rectangle.
+function change!(melted::Change, written::Change, a::Plot, is, b::Plot, js, dim)
+    old, new = outlines!(melted.pieces, a, is), outlines!(melted.pieces, b, js)
+    A, B = box(old.boxes), box(new.boxes)
+    isempty(old.boxes) && (A = B)
+    isempty(new.boxes) && (B = A)
+    isempty(old.boxes) && isempty(new.boxes) && return nothing
+    q = value_of(b.rotation, js[1])
+    height = max(A[4] - A[2], B[4] - B[2])
+    sa, sb = side(a, is[1]), side(b, js[1])
+    part() = tick(Side(sa.anchor, (1f0, 1f0, 1f0, 1f0)), Side(sb.anchor, (1f0, 1f0, 1f0, 1f0)), dim, 0, 0f0)
+    room = 0.6f0 * height
+    ia, ib = ink(melted.pieces, old), ink(melted.pieces, new)
+    inks = (ia[1], ia[2], ib[1], ib[2])
+    l, d, r, u = min(A[1], B[1]) - room, min(A[2], B[2]) - room, max(A[3], B[3]) + room, max(A[4], B[4]) + room
+    n = max(1, ceil(Int, (r - l) / (0.8f0 * height)))
+    for k in 1:n
+        x, y = l + (r - l) * (k - 1) / n, l + (r - l) * k / n
+        near(o, own, other) = begin
+            first, last = 0, -1
+            for i in 1:length(o.boxes)
+                # The liquid also flows sideways, from the width of one text to that of the other.
+                f(v) = other[1] + (v - own[1]) / max(own[3] - own[1], 1f-3) * (other[3] - other[1])
+                e = o.boxes[i]
+                min(e[1], f(e[1])) - room > y || max(e[3], f(e[3])) + room < x && continue
+                min(e[1], f(e[1])) - room > y && continue
+                last < 0 && (first = o.ranges[i][1])
+                last = o.ranges[i][1] + o.ranges[i][2]
+            end
+            last < 0 ? (0f0, 0f0) : (Float32(first), Float32(last))
+        end
+        area!(melted, part(), (Float32(x), d, Float32(y), u), A, B, height, q, sa.color, sb.color, near(old, A, B), near(new, B, A), inks)
+    end
+    shift = length(written.pieces) ÷ 8 - (isempty(old.ranges) ? new.ranges[1][1] : old.ranges[1][1])
+    for k in (8 * (isempty(old.ranges) ? new.ranges[1][1] : old.ranges[1][1]) + 1):length(melted.pieces)
+        push!(written.pieces, melted.pieces[k])
+    end
+    for (o, first) in ((old, true), (new, false)), i in 1:length(o.boxes)
+        e, m = o.boxes[i], 0.1f0 * height
+        range = (Float32(o.ranges[i][1] + shift), Float32(o.ranges[i][1] + shift + o.ranges[i][2]))
+        area!(written, part(), (e[1] - m, e[2] - m, e[3] + m, e[4] + m), A, B, height, q, sa.color, sb.color, first ? range : (0f0, 0f0), first ? (0f0, 0f0) : range, inks)
+    end
+    return nothing
+end
+
+# Whether a text is the same in both figures, so that its letters only have to move.
+function same_text(a::Plot, is, b::Plot, js)
+    length(is) == length(js) || return false
+    for k in 0:(length(is) - 1)
+        a.letters[2 * (is[1] + k) - 1] == b.letters[2 * (js[1] + k) - 1] && a.letters[2 * (is[1] + k)] == b.letters[2 * (js[1] + k)] || return false
+    end
+    return true
+end
+function text!(out, melted, written, a, is, b, js, dim)
+    same_text(a, is, b, js) || return change!(melted, written, a, is, b, js, dim)
+    for k in 0:(length(is) - 1)
+        i, j = is[1] + k, js[1] + k
+        push!(out, Part(side(a, i), side(b, j), dim, 0, 0f0, (a.letters[2i - 1], a.letters[2i]), letter_box(a, i), letter_box(b, j)))
+    end
+    return nothing
+end
+# A group that only one figure has. A segment shrinks towards the axis, and a text towards its middle.
+function alone!(parts, p, range, dim, fade, s::Union{SceneState, Nothing})
+    if p.kind == LINES
+        one, two = side(p, range[1]), side(p, range[2])
+        c = 3 - dim
+        root = s === nothing || abs(one.anchor[c] - low(s, c)) < abs(two.anchor[c] - low(s, c)) ? one.anchor[c] : two.anchor[c]
+        push!(parts, tick(one, one, dim, fade, root)); push!(parts, tick(two, two, dim, fade, root))
+        return nothing
+    end
+    # The middle of the text, around its anchor.
+    l, b, r, t = Inf32, Inf32, -Inf32, -Inf32
+    for i in range, u in 0:1, v in 0:1
+        e = letter_box(p, i); co, si = turn_of((e[9], e[10], e[11], e[12]))
+        x, y = e[3] + u * e[1], e[4] + v * e[2]
+        x, y = e[5] + co * x - si * y, e[6] + si * x + co * y
+        l = min(l, x); r = max(r, x); b = min(b, y); t = max(t, y)
+    end
+    for i in range
+        e = letter_box(p, i)
+        push!(parts, Part(side(p, i), side(p, i), dim, fade, 0f0, (p.letters[2i - 1], p.letters[2i]), e, (0f0, 0f0, 0f0, 0f0, (l + r) / 2, (b + t) / 2, e[7], 0f0, e[9], e[10], e[11], e[12])))
+    end
+    return nothing
+end
+
+function parts(melted, written, a::Plot, b::Plot, sa::Union{SceneState, Nothing}, sb::Union{SceneState, Nothing})
     out = Part[]
     dim = 0
     if sa !== nothing && sb !== nothing
@@ -593,11 +743,11 @@ function parts(a::Plot, b::Plot, sa::Union{SceneState, Nothing}, sb::Union{Scene
         # Texts, by their order.
         for k in 1:max(length(from), length(to)) - 1
             if k < length(from) && k < length(to)
-                fixed!(out, a, from[k], from[k + 1] - 1, b, to[k], to[k + 1] - 1)
+                text!(out, melted, written, a, from[k]:(from[k + 1] - 1), b, to[k]:(to[k + 1] - 1), 0)
             elseif k < length(from)
-                alone!(out, a, from[k]:(from[k + 1] - 1), 0, -1)
+                alone!(out, a, from[k]:(from[k + 1] - 1), 0, -1, sa)
             else
-                alone!(out, b, to[k]:(to[k + 1] - 1), 0, 1)
+                alone!(out, b, to[k]:(to[k + 1] - 1), 0, 1, sb)
             end
         end
         return out
@@ -611,29 +761,37 @@ function parts(a::Plot, b::Plot, sa::Union{SceneState, Nothing}, sb::Union{Scene
             abs(value_at(sb, dim, side(b, to[j]).anchor[dim]) - v) < near && (same = j)
         end
         if same == 0
-            alone!(out, a, from[k]:(from[k + 1] - 1), dim, -1)
+            alone!(out, a, from[k]:(from[k + 1] - 1), dim, -1, sa)
         else
             used[same] = true
             if a.kind == LINES
                 for i in 0:1
-                    push!(out, Part(side(a, from[k] + i), side(b, to[same] + i), letter(a, 1), dim, 0))
+                    push!(out, tick(side(a, from[k] + i), side(b, to[same] + i), dim, 0, 0f0))
                 end
             else
-                letters_between!(out, a, from[k], from[k + 1] - 1, b, to[same], to[same + 1] - 1, dim, 1, (0f0, 0f0, 0f0, 0f0), side(a, from[k]).anchor, side(b, to[same]).anchor)
+                old, new = from[k]:(from[k + 1] - 1), to[same]:(to[same + 1] - 1)
+                if same_text(a, old, b, new)
+                    text!(out, melted, written, a, old, b, new, dim)
+                else
+                    # The same value, written with more or fewer digits.
+                    alone!(out, a, old, dim, -1, sa); alone!(out, b, new, dim, 1, sb)
+                end
             end
         end
     end
     for j in 1:(length(to) - 1)
-        used[j] || alone!(out, b, to[j]:(to[j + 1] - 1), dim, 1)
+        used[j] || alone!(out, b, to[j]:(to[j + 1] - 1), dim, 1, sb)
     end
     return out
 end
-# Two texts that stand for each other: their common words move.
-fixed!(out, a, i1, i2, b, j1, j2) = letters_between!(out, a, i1, i2, b, j1, j2, 0, min(3, i2 - i1 + 1, j2 - j1 + 1), (0f0, 0f0, 0f0, 0f0), side(a, i1).anchor, side(b, j1).anchor)
 
-# Where the anchor of a part is at the moment `t`, and how much of its colour it keeps.
-function moved(p::Part, sa::SceneState, sb::SceneState, now::SceneState, t)
-    alpha = p.fade == 0 ? 1f0 : p.fade < 0 ? max(1 - 2t, 0f0) : max(2t - 1, 0f0)
+# How much of its size a part has at the moment `time`. The old ones are gone before the new ones are half there.
+size_at(p::Part, time) = p.fade == 0 ? 1f0 : p.fade < 0 ? 1 - ease(clamp(time / 0.6f0, 0f0, 1f0)) : ease(clamp((time - 0.4f0) / 0.6f0, 0f0, 1f0))
+# Where the anchor of a part is at that moment, and how much of its colour it keeps.
+function moved(p::Part, sa::SceneState, sb::SceneState, now::SceneState, time)
+    t = ease(time)
+    size = size_at(p, time)
+    alpha = min(3 * size, 1f0)
     p.dim == 0 && return mix(p.a.anchor, p.b.anchor, t), alpha
     d, c = p.dim, 3 - p.dim
     from, s = p.fade > 0 ? (sb, p.b) : (sa, p.a)
@@ -641,17 +799,17 @@ function moved(p::Part, sa::SceneState, sb::SceneState, now::SceneState, t)
     across = s.anchor[c]
     if p.fade == 0
         across = mix(p.a.anchor[c], p.b.anchor[c], t)
-        t == 1 && (along = p.b.anchor[d])
-    elseif 2across < low(from, c) + high(from, c)
-        across += low(now, c) - low(from, c)
+        time == 1 && (along = p.b.anchor[d])
     else
-        across += high(now, c) - high(from, c)
+        with_axis(x) = 2x < low(from, c) + high(from, c) ? x + low(now, c) - low(from, c) : x + high(now, c) - high(from, c)
+        across = with_axis(across)
+        p.letter[2] == 0 && (across = mix(with_axis(p.root), across, size))
     end
     outside = max(low(now, d) - along, along - high(now, d), 0f0)
     alpha *= max(1 - outside / 8, 0f0)
     return (d == 1 ? (along, across, s.anchor[3], 1f0) : (across, along, s.anchor[3], 1f0)), alpha
 end
-
+const NOTHING = Change()
 # A plot of figure A and the plot of figure B that it becomes. If a plot has no such partner, it is both `a`
 # and `b`, and `fade` says whether it disappears (-1) or appears (1).
 struct Pair
@@ -660,8 +818,12 @@ struct Pair
     scene::Int
     fade::Int
     parts::Vector{Part}  # if not empty, the plot is drawn from these
+    kind::UInt8          # which shader draws it
+    change::Change       # the texts that change, for the kinds MELTED and WRITTEN
 end
 Pair(a, b, scene, fade) = Pair(a, b, scene, fade, Part[])
+Pair(a, b, scene, fade, parts) = Pair(a, b, scene, fade, parts, UInt8(a.kind), NOTHING)
+const MELTED, WRITTEN = 0x06, 0x07
 const PAIRS = Pair[]
 
 function scene_index(figure, id)
@@ -681,7 +843,7 @@ function alike(a::Plot, b::Plot)
     return true
 end
 # Whether to move the plot part by part. Julia computes the parts, so they must be few.
-by_parts(p::Plot) = (p.kind == LETTERS || p.kind == LINES && p.segments && p.width.stride == 0) && p.color.stride in (0, 4) && 0 < p.positions.count ÷ 12 <= 2000
+by_parts(p::Plot) = (p.kind == LETTERS || p.kind == LINES && p.segments && p.width.stride == 0) && p.color.stride in (0, 4) && 0 < p.positions.count ÷ 12 <= 500
 # Pair the plots of the two figures by their order: the third line of a scene in A with the third line there in B.
 function pair!()
     A, B = FIGURES[1], FIGURES[2]
@@ -705,8 +867,13 @@ function pair!()
             b = B.plots[found]
             i = data_scene(A, scene)
             same = i != 0 && data_scene(B, scene) == i
-            list = parts(a, b, same ? A.scenes[i] : nothing, same ? B.scenes[i] : nothing)
-            isempty(list) || (push!(PAIRS, Pair(a, b, scene, 0, list)); continue)
+            melted, written = Change(), Change()
+            list = parts(melted, written, a, b, same ? A.scenes[i] : nothing, same ? B.scenes[i] : nothing)
+            isempty(list) || push!(PAIRS, Pair(a, b, scene, 0, list))
+            if !isempty(melted.parts)
+                push!(PAIRS, Pair(a, b, scene, 0, melted.parts, MELTED, melted)); push!(PAIRS, Pair(a, b, scene, 0, written.parts, WRITTEN, written))
+            end
+            isempty(list) && isempty(melted.parts) || continue
         end
         if found != 0 && alike(a, B.plots[found]) && a.visible == B.plots[found].visible
             a.visible && push!(PAIRS, Pair(a, B.plots[found], scene, 0))
@@ -812,7 +979,7 @@ function word!(w, x::NTuple{N, Float32}) where {N}
 end
 
 # The uniforms, which are the same for each shader.
-function uniforms!(bytes, p::Pair, scene, viewport, t, px)
+function uniforms!(bytes, p::Pair, scene, viewport, t, px, time, effect)
     resize!(bytes, 208)
     w = Words(bytes, 1)
     a, b = p.a, p.b
@@ -827,7 +994,7 @@ function uniforms!(bytes, p::Pair, scene, viewport, t, px)
     word!(w, viewport)
     word!(w, (a.scale[1], a.scale[2], a.scale[3], p.fade == 0 ? 1f0 : p.fade > 0 ? t : 1 - t))
     word!(w, px); word!(w, mix(a.strokewidth, b.strokewidth, t)); word!(w, a.cap); word!(w, a.segments)
-    word!(w, (0f0, 0f0, 0f0, 0f0))
+    word!(w, (clamp(time, 0f0, 1f0), Float32(effect), 0f0, 0f0))
     return nothing
 end
 
@@ -835,27 +1002,38 @@ function scene_at(i, t)
     s, e = FIGURES[1].scenes[i], FIGURES[2].scenes[i]
     return SceneState(s.id, s.parent, mix(s.viewport, e.viewport, t), s.background, mix(s.projectionview, e.projectionview, t))
 end
-# The buffers of a plot that is drawn from its parts.
-function send_parts(plot, p::Pair, t)
+# Whether a plot is drawn with this effect: 0 melts a text, 1 writes it.
+shown(p::Pair, effect) = p.kind == MELTED ? effect == 0 : p.kind == WRITTEN ? effect == 1 : true
+# The buffers of a plot that is drawn from its parts, at the moment `time`.
+function send_parts(plot, p::Pair, time)
     n = length(p.parts)
     i = max(data_scene(FIGURES[1], p.scene), 1)
-    sa, sb, now = FIGURES[1].scenes[i], FIGURES[2].scenes[i], scene_at(i, t)
+    sa, sb, now = FIGURES[1].scenes[i], FIGURES[2].scenes[i], scene_at(i, ease(time))
     resize!(BYTES, 16n); w = Words(BYTES, 1)
     for part in p.parts
-        word!(w, moved(part, sa, sb, now, t)[1])
+        word!(w, moved(part, sa, sb, now, time)[1])
     end
     send(plot, Int32(1), BYTES); w.at = 1
     for part in p.parts
-        c, alpha = mix(part.a.color, part.b.color, t), moved(part, sa, sb, now, t)[2]
+        c, alpha = mix(part.a.color, part.b.color, ease(time)), moved(part, sa, sb, now, time)[2]
         word!(w, (c[1], c[2], c[3], c[4] * alpha))
     end
     send(plot, Int32(2), BYTES)
-    p.a.kind == LETTERS || return nothing
+    p.kind == UInt8(LETTERS) || return nothing
     resize!(BYTES, 48n); w.at = 1
     for part in p.parts
-        word!(w, mix(part.a.size, part.b.size, t)); word!(w, mix(part.a.offset, part.b.offset, t)); word!(w, mix(part.a.rotation, part.b.rotation, t))
+        size = size_at(part, time)
+        word!(w, part.fade == 0 ? mix(part.from, part.to, ease(time)) : mix(part.to, part.from, size))
     end
     send(plot, Int32(3), BYTES)
+    return nothing
+end
+function send_words(plot, slot, list, count)
+    resize!(BYTES, 4count); w = Words(BYTES, 1)
+    for x in list
+        word!(w, x)
+    end
+    send(plot, slot, BYTES)
     return nothing
 end
 
@@ -863,7 +1041,7 @@ end
 Draw the figure at the moment `time`, from 0 (figure A) to 1 (figure B). `px` is the pixels of the screen in a
 point, and `height` the height of the picture in points.
 """
-function draw(time::Float32, px::Float32, height::Float32)
+function draw(time::Float32, px::Float32, height::Float32, effect::Int32)
     A, B = FIGURES[1], FIGURES[2]
     t = ease(clamp(time, 0f0, 1f0))
     c = mix(A.scenes[1].background, B.scenes[1].background, t)
@@ -871,9 +1049,10 @@ function draw(time::Float32, px::Float32, height::Float32)
     ccall((:start, "gpu"), Cvoid, (Int32, Int32, Int32), whole(c[1], 255), whole(c[2], 255), whole(c[3], 255))
     for i in 1:length(PAIRS)
         a, b, plot = PAIRS[i].a, PAIRS[i].b, Int32(i)
+        shown(PAIRS[i], effect) || continue
         n = a.positions.count ÷ 12
         if !isempty(PAIRS[i].parts)
-            send_parts(plot, PAIRS[i], t)
+            send_parts(plot, PAIRS[i], clamp(time, 0f0, 1f0))
             a.kind == LINES && blend(plot, 3, 0, 1, 1, a.width, b.width, 1, t)
             continue
         end
@@ -894,38 +1073,41 @@ function draw(time::Float32, px::Float32, height::Float32)
     for i in 1:length(PAIRS)
         p, plot = PAIRS[i], Int32(i)
         a = p.a
+        shown(p, effect) || continue
         n = isempty(p.parts) ? a.positions.count ÷ 12 : length(p.parts)
         n == 0 && continue
         scene = scene_at(p.scene, t)
         x, y, w, h = scene.viewport
         viewport = (px * x, px * (height - y - h), px * w, px * h)
-        uniforms!(BYTES, p, scene, viewport, t, px); send(plot, Int32(0), BYTES)
+        uniforms!(BYTES, p, scene, viewport, t, px, time, effect); send(plot, Int32(0), BYTES)
         count = a.kind == FLAT ? a.faces.count ÷ 4 : a.kind == LINES ? (a.segments ? n ÷ 2 : n - 1) : n
-        count > 0 && ccall((:draw, "gpu"), Cvoid, (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32), plot, Int32(a.kind), a.shape, count, a.faces.at,
+        count > 0 && ccall((:draw, "gpu"), Cvoid, (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32), plot, Int32(p.kind), a.shape, count, a.faces.at,
             whole(viewport[1], 64), whole(viewport[2], 64), whole(viewport[3], 64), whole(viewport[4], 64))
     end
     ccall((:finish, "gpu"), Cvoid, ())
     return nothing
 end
 
-# Give the page the outlines, and the letters of each plot. Called once, after the figures.
+# Give the page the outlines, and the letters of each plot that shows text. Called once, after the figures.
 function send_letters()
-    words = Words(BYTES, 1)
-    resize!(BYTES, max(4length(PIECES), 24))
-    for x in PIECES
-        word!(words, x)
-    end
-    send(Int32(0), Int32(1), BYTES)
+    send_words(Int32(0), Int32(1), PIECES, max(length(PIECES), 6))
     for i in 1:length(PAIRS)
-        letters = isempty(PAIRS[i].parts) ? PAIRS[i].a.letters : UInt32[p.letter[k] for p in PAIRS[i].parts for k in 1:2]
-        isempty(letters) && continue
-        resize!(BYTES, 4length(letters)); words.at = 1
-        for x in letters
-            word!(words, x)
+        p = PAIRS[i]
+        if p.kind == MELTED || p.kind == WRITTEN
+            send_words(Int32(i), Int32(3), p.change.numbers, length(p.change.numbers))
+            send_words(Int32(i), Int32(4), UInt32[0, 0], 2)  # not used, but every letter shader has it
+            send_words(Int32(i), Int32(5), p.change.pieces, length(p.change.pieces))
+        elseif p.kind == UInt8(LETTERS) && !isempty(p.parts)
+            list = UInt32[]
+            for part in p.parts
+                push!(list, part.letter[1]); push!(list, part.letter[2])
+            end
+            send_words(Int32(i), Int32(4), list, length(list))
+        elseif !isempty(p.a.letters)
+            send_words(Int32(i), Int32(4), p.a.letters, length(p.a.letters))
         end
-        send(Int32(i), Int32(4), BYTES)
     end
     return Int32(length(PIECES) ÷ 6)
 end
 
-const ENTRIES = [(receive, (Int32, Int32, Int32)), (send_letters, ()), (draw, (Float32, Float32, Float32))]
+const ENTRIES = [(receive, (Int32, Int32, Int32)), (send_letters, ()), (draw, (Float32, Float32, Float32, Int32))]

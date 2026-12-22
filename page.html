@@ -1,21 +1,22 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>A plot with axes, drawn by Julia in the browser</title><meta name="claude:search" content="A test page with a WebGPU canvas that moves between two Makie plots with axes, a free and a damped pendulum. The viewer is Julia code compiled to WebAssembly. A button times the shaders.">
-<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:32px auto;padding:0 16px}h1{font-size:22px;line-height:1.25}#plot{position:relative;aspect-ratio:3/2;background:#fff}#plot>*{position:absolute;inset:0;width:100%;height:100%;display:block}canvas{opacity:0}label{display:flex;gap:12px;align-items:center;margin:16px 0}#t{flex:1;min-width:0}.inline{display:inline-flex;margin:0 8px;gap:8px;min-height:44px}[hidden]{display:none!important}button{font:inherit;padding:4px 16px;min-height:44px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:4px 8px;text-align:right;border-bottom:1px solid #8886}td:first-child,th:first-child{text-align:left;padding-left:0}#status,#note{font-size:14px;opacity:.8}</style></head><body>
+<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:32px auto;padding:0 16px}h1{font-size:22px;line-height:1.25}#plot{position:relative;aspect-ratio:3/2;background:#fff}#plot>*{position:absolute;inset:0;width:100%;height:100%;display:block}canvas{opacity:0}label{display:flex;gap:12px;align-items:center;margin:16px 0}#t{flex:1;min-width:0}.row .inline{margin:0 16px 0 0}.inline{display:inline-flex;margin:0 8px;gap:8px;min-height:44px}[hidden]{display:none!important}button,select{font:inherit;padding:4px 16px;min-height:44px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:4px 8px;text-align:right;border-bottom:1px solid #8886}td:first-child,th:first-child{text-align:left;padding-left:0}#status,#note{font-size:14px;opacity:.8}</style></head><body>
 <h1>A Makie plot with axes, drawn by Julia in the browser</h1>
 <p>Makie made two figures. This page holds their messages and a viewer written in Julia, which draws every moment between them.</p>
 <div id="plot"><img alt="The plot of a free pendulum: angle against time" src="data:image/webp;base64,PIC"><canvas id="c"></canvas></div>
+<p class="row"><label class="inline">Figure <select id="figure" disabled><option value="0">Two plots</option><option value="1">Only text</option></select></label> <label class="inline">Text <select id="effect" disabled><option value="0">melts</option><option value="1">is written, as in Manim</option></select></label></p>
 <label>A <input id="t" type="range" min="0" max="1" step="0.001" value="0" aria-label="Moment between figure A and figure B"> B <button id="play" disabled>Play</button></label>
 <p id="status" aria-live="polite">Starting the viewer</p>
 <p><button id="stream" disabled>Start without the picture</button> <label class="inline"><input type="checkbox" id="slow"> pause half a second after each part</label></p>
 <p><button id="measure" disabled>Time the start again</button></p>
 <div id="result"></div>
-<p id="note">Until the viewer is ready, you see a saved picture of figure A. The first button starts the viewer without that picture, and draws each part as soon as its shader is ready. Browsers keep compiled shaders, so a second visit starts faster. Both buttons change a number in each shader, so that the browser has to compile them again. The second one starts the viewer five times. The shaders compile one after another, so each has its own time.</p>
+<p id="note">A text of only one figure, and a tick, shrinks away or grows. A text that changes does what you choose above, and it needs no letters in common with the new text. Until the viewer is ready, you see a saved picture of figure A. The first button starts the viewer without that picture, and draws each part as soon as its shader is ready. Browsers keep compiled shaders, so a second visit starts faster. Both buttons change a number in each shader, so that the browser has to compile them again. The second one starts the viewer five times. The shaders compile one after another, so each has its own time.</p>
 <script type="module">
 GPUJS
 const $ = id => document.getElementById(id), status = m => { $('status').textContent = m }, begun = performance.now(), dpr = Math.min(devicePixelRatio, 3)
 const unpack = async s => new Uint8Array(await new Response(new Blob([Uint8Array.from(atob(s), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
 let current = $('c')
 const failures = window.failures = []
-let viewer, files, wasm, runs = []
+let figures, viewer, files, wasm, runs = []
 const start = async (salt, stream = false) => {
   const fresh = document.createElement('canvas'), old = current
   fresh.width = 3 * Math.round($('plot').clientWidth * dpr / 3); fresh.height = fresh.width * 2 / 3
@@ -24,7 +25,7 @@ const start = async (salt, stream = false) => {
   const from = performance.now(); let last = from; const steps = []
   const mark = name => { const now = performance.now(); steps.push([name, now - last]); last = now }
   const changed = async draw => { if (stream) { draw(+$('t').value); if ($('slow').checked) await new Promise(r => setTimeout(r, 500)) } }
-  const v = await open(fresh, wasm, files, { points: [600, 400], mark, salt, changed, fail: m => { failures.push(m); status('Failed: ' + failures[0]) } })
+  const v = await open(fresh, wasm, files, { points: [600, 400], mark, salt, changed, effect: +$('effect').value, fail: m => { failures.push(m); status('Failed: ' + failures[0]) } })
   v.draw(+$('t').value); await v.done(); mark('Draw the first picture'); steps.push(['All', performance.now() - from])
   viewer = v
   if (!stream) { await new Promise(r => { requestAnimationFrame(r); setTimeout(r, 100) }); v.draw(+$('t').value); fresh.style.opacity = 1; old.remove(); document.querySelector('#plot img').hidden = true }
@@ -33,16 +34,18 @@ const start = async (salt, stream = false) => {
 const table = () => { $('result').innerHTML = '<table><tr><th>Step</th>' + runs.map((_, i) => '<th>' + (i ? 'Median of 5, ms' : 'First, ms') + '</th>').join('') + '</tr>' + runs[0].map(([name]) => '<tr><td>' + name + '</td>' + runs.map(r => '<td>' + (r.find(s => s[0] === name)?.[1] ?? NaN).toFixed(0) + '</td>').join('') + '</tr>').join('') + '</table>' }
 try {
   if (!navigator.gpu) throw Error('this browser has no WebGPU')
-  files = [await unpack('FIG1'), await unpack('FIG2')]; wasm = await unpack('WASM')
+  figures = [[await unpack('FIG1'), await unpack('FIG2')], [await unpack('TEXT1'), await unpack('TEXT2')]]; files = figures[0]; wasm = await unpack('WASM')
   runs = [await start(1)]; status('Ready after ' + Math.round(performance.now() - begun) + ' ms'); table()
-  for (const b of document.querySelectorAll('button')) b.disabled = false
+  for (const b of document.querySelectorAll('button,select')) b.disabled = false
+  $('effect').onchange = async () => { await viewer.use(+$('effect').value); viewer.draw(+$('t').value) }
+  $('figure').onchange = async () => { $('figure').disabled = true; files = figures[+$('figure').value]; await start(1); $('figure').disabled = false; status('Ready') }
   $('t').oninput = () => viewer.draw(+$('t').value)
   let playing = 0
   $('play').onclick = () => {
     const id = ++playing, from = +$('t').value, to = from < 0.5 ? 1 : 0; let begin, frames = 0
     const step = now => {
       if (id !== playing) return
-      begin ??= now; const s = Math.min(1, (now - begin) / 1500), t = from + (to - from) * s
+      begin ??= now; const s = Math.min(1, (now - begin) / 2000), t = from + (to - from) * s
       $('t').value = t; viewer.draw(t); frames++
       if (s < 1) requestAnimationFrame(step); else status(Math.round(1000 * (frames - 1) / (now - begin)) + ' pictures a second')
     }
