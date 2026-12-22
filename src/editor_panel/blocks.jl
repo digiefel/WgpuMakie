@@ -1,5 +1,5 @@
 # The controls of the editor panel that Makie has no block for, made as Makie blocks: `Plate`, a
-# shape with a text, and `Dropdown`, a list that opens. The panel uses Makie's own `Textbox` and
+# shape with a text, and `Dropdown`, a list that opens. `ColorButton` is in color_picker.jl. The panel uses Makie's own `Textbox` and
 # `Label` for the rest. The colors are those of the panel that the viewer draws with egui, a Rust
 # library for user interfaces.
 
@@ -19,6 +19,9 @@ const HINT_TEXT = rgb(128, 130, 133)
 const TEAL = rgb(64, 190, 178)
 const INDIGO = rgb(112, 146, 245)
 const CORAL = rgb(230, 118, 96)
+const STEEL = rgb(110, 165, 220)
+const VIOLET = rgb(170, 128, 232)
+const AMBER = rgb(232, 168, 66)
 
 font_path(name) = joinpath(@__DIR__, "..", "..", "assets", "fonts", name)
 const TEXT_FONT = font_path("Ubuntu-Light.ttf")
@@ -145,9 +148,12 @@ function Makie.initialize_block!(plate::Plate)
         hovered[] = false
         return Consume(false)
     end
-    Makie.onmouseleftclick(mouse) do _
-        plate.clicks[] += 1
-        return Consume(false)
+    ## The second of two fast clicks counts too, such as on the undo button.
+    for on_click in (Makie.onmouseleftclick, Makie.onmouseleftdoubleclick)
+        on_click(mouse) do _
+            plate.clicks[] += 1
+            return Consume(false)
+        end
     end
     return plate
 end

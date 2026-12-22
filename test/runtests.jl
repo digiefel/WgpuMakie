@@ -323,75 +323,7 @@ end
         close(pscr)
     end
 
-    @testset "The Layers panel edits the plot and shows its changes" begin
-        rows = [(x = Float64(i), y = Float64(i)^2) for i in 1:5]
-        fig = Grafico.figure(@plot data(rows) * mapping(:x, :y) begin
-            visual(Scatter; marker = :circle, markersize = 9, rotation = 0.1)
-            visual(Lines)
-        end)
-        Makie.colorbuffer(fig)
-        screen = Makie.getscreen(fig.scene)
-        panel = WgpuMakie.layers_panel(fig)
-        code() = repr(Grafico.graphic(fig)[])
-        blocks() = WgpuMakie.EditorPanel.blocks(panel)
-        control(label) = first(b for b in blocks() if !(b isa Makie.Textbox) && hasproperty(b, :label) && b.label[] == label)
-        ev = Makie.events(panel.area.scene)
-        function click(block; below = nothing)
-            box = block.layoutobservables.computedbbox[]
-            y = below === nothing ? sum(extrema(box)[i][2] for i in 1:2) / 2 : minimum(box)[2] - below
-            ev.mouseposition[] = (minimum(box)[1] + 20, y)
-            for action in (Mouse.press, Mouse.release)
-                ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, action)
-            end
-        end
-        ## The panel sends each edit to the task of the figure's screen, which then sends the new state.
-        states = Channel{Any}(Inf)
-        on(state -> put!(states, state), screen.editor_state)
-
-        ## The second option of the open list is `:rect`.
-        click(control(":circle"))
-        click(control(":circle"); below = 40)
-        take!(states)
-        @test occursin("marker = :rect", code())
-
-        function type_code(shown, text)
-            field = only(b for b in blocks() if b isa Makie.Textbox && b.displayed_string[] == shown)
-            click(field)
-            field.displayed_string[] = text
-            ev.keyboardbutton[] = Makie.KeyEvent(Keyboard.enter, Keyboard.press)
-            return take!(states)
-        end
-        type_code("0.1", "1 / 4")
-        @test occursin("rotation = 0.25", code())
-
-        ## Code that fails leaves the plot as it is.
-        @test type_code("0.25", "no_such_name")["error"] !== nothing
-        @test occursin("rotation = 0.25", code())
-
-        ## A change from the code shows in the panel.
-        source = Grafico.graphic(fig)
-        source[] = Grafico.set_visual(source[], 1, :markersize, 21)
-        take!(states)
-        @test control("21") isa WgpuMakie.EditorPanel.Plate
-
-        ## The controls of the first layer move to the second one when it opens, and edit that layer.
-        ## `update!` stands for the task that opens a layer after a click on its title.
-        source[] = Grafico.set_visual(source[], 2, :overdraw, false)
-        take!(states)
-        before = blocks()
-        panel.open_layer = panel.state["layers"][2]["id"]
-        WgpuMakie.EditorPanel.update!(panel)
-        @test issubset(blocks(), before)
-        type_code("false", "1 > 0")
-        @test occursin("rotation = 0.25", code())
-        @test occursin("overdraw = true", code())
-
-        click(control("+ Add Layer"))
-        take!(states)
-        @test length(source[].lines) == 3
-        @test count(card -> card.key isa Integer, panel.cards) == 3
-        close(screen)
-    end
+    include("editor_panel.jl")
 
     @testset "Undo and redo edits" begin
         edit(screen, cmd; settings...) = WgpuMakie._handle_editor_command!(screen,

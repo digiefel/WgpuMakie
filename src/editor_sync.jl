@@ -112,6 +112,7 @@ function _layer_entry(G::Module, id::Int, name, line, visible::Bool, header)
         "plottype_expr" => visual === nothing || found[visual].plottype === Makie.Plot{Makie.plot} ? "" : G.code(found[visual].plottype),
         "visual_kwargs" => visual === nothing ? Any[] : _entries(G, found[visual].attributes),
         "is_statement_only" => name !== nothing,
+        "code" => G.code(line),
     )
 end
 
@@ -291,7 +292,7 @@ end
     sync_editor_state!(screen; error = screen.last_editor_error)
 
 Send the parts of the Grafico plot drawn by the screen, and its code, to the editor panel of the Rust
-viewer and to the panels that [`layers_panel`](@ref) made.
+viewer and to the panels that [`plot_editor`](@ref) made.
 """
 function sync_editor_state!(screen::Screen; error::Union{Nothing, String} = screen.last_editor_error)
     (isnothing(screen.viewer) || !screen.open) && return nothing
