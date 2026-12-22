@@ -217,6 +217,7 @@ Plot() = Plot(OTHER, 0, 0, 0x64, 0x64, true, ntuple(i -> 0f0, 16), 0, NOWHERE, N
 
 mutable struct SceneState
     id::UInt64
+    parent::UInt64
     viewport::V4
     background::V4
     projectionview::M4
@@ -275,9 +276,10 @@ function primitive!(p, r)
 end
 function scene!(figure, r)
     zero4 = (0f0, 0f0, 0f0, 0f0)
-    s = SceneState(0, zero4, zero4, ntuple(i -> 0f0, 16))
+    s = SceneState(0, 0, zero4, zero4, ntuple(i -> 0f0, 16))
     entries!(r) do name
         is(r, name, "id") && (s.id = id!(r); return true)
+        is(r, name, "parent") && (s.parent = id!(r); return true)
         is(r, name, "viewport") && (s.viewport = floats!(r, Val(4)); return true)
         is(r, name, "background") && (s.background = floats!(r, Val(4)); return true)
         is(r, name, "camera") || return false
@@ -445,6 +447,200 @@ mix(a::Float32, b::Float32, t) = a + (b - a) * t
 # Slow at both ends.
 ease(t) = t < 0.5f0 ? 4t^3 : 1 - (2 - 2t)^3 / 2
 
+# ### Letters and ticks
+#
+# Two texts share letters, and two axes share ticks, although the texts and axes differ. So these plots move part
+# by part, a part being a letter or an end of a line segment:
+#
+#     Free  pendulum      "Free" fades out
+#       |   ||||||||      "pendulum" moves to its new place
+#     Damped pendulum     "Damped" fades in
+#
+# A tick stays at its value: while the limits of an axis change, the ticks, their grid lines and their labels move
+# with the data.
+
+# A part in one of the figures.
+struct Side
+    anchor::V4    # where the text or the end of the segment is
+    color::V4
+    offset::V4
+    size::V4      # and the corner
+    rotation::V4
+end
+mutable struct Part
+    a::Side
+    b::Side
+    letter::NTuple{2, UInt32}
+    dim::Int      # 1 if the part belongs to a value on the x axis, 2 on the y axis, and else 0
+    fade::Int     # as in `Pair`
+end
+
+float_at(at) = reinterpret(Float32, word_at(at))
+function value_of(v::Value, i)
+    v.stride == 0 && return v.all
+    at = v.each.at + 4 * v.stride * (i - 1)
+    return ntuple(k -> k <= v.stride ? float_at(at + 4 * (k - 1)) : k == 4 ? 1f0 : 0f0, Val(4))
+end
+function side(p::Plot, i)
+    size, corner = value_of(p.size, i), value_of(p.corner, i)
+    return Side(value_of(points(p), i), value_of(p.color, i), value_of(p.offset, i), (size[1], size[2], corner[1], corner[2]), value_of(p.rotation, i))
+end
+at_anchor(s::Side, anchor) = Side(anchor, s.color, s.offset, s.size, s.rotation)
+
+# The scene that shows the data of the axis whose ticks and labels are in the scene `scene`, or 0.
+function data_scene(figure, scene)
+    for i in 1:length(figure.scenes)
+        figure.scenes[i].parent == figure.scenes[scene].id && scene != 1 && return i
+    end
+    return 0
+end
+low(s::SceneState, dim) = s.viewport[dim]
+high(s::SceneState, dim) = s.viewport[dim] + s.viewport[dim + 2]
+# From a place in the figure to the value at that place on an axis, and back.
+value_at(s::SceneState, dim, x) = (2 * (x - s.viewport[dim]) / s.viewport[dim + 2] - 1 - s.projectionview[12 + dim]) / s.projectionview[5dim - 4]
+place_of(s::SceneState, dim, v) = s.viewport[dim] + s.viewport[dim + 2] * (s.projectionview[5dim - 4] * v + s.projectionview[12 + dim] + 1) / 2
+
+# The dimension of the values that `p` marks, or 0 if it marks none. Ticks, grid lines and tick labels have one
+# coordinate in common with the side of the axis, and differ in the other.
+# TODO: WgpuMakie could say this in its message about the axis.
+function marked(p::Plot, s::SceneState)
+    n = p.positions.count ÷ 12
+    n < 2 && return 0
+    first, last = value_of(points(p), 1), value_of(points(p), n)
+    if p.kind == LINES
+        next = value_of(points(p), 2)
+        dim = first[1] == next[1] ? 1 : first[2] == next[2] ? 2 : 0
+        # One line at the edge is the frame.
+        dim != 0 && n == 2 && (abs(first[dim] - low(s, dim)) < 1 || abs(first[dim] - high(s, dim)) < 1) && return 0
+        return dim
+    end
+    first[2] == last[2] && first[1] != last[1] && !(low(s, 2) < first[2] < high(s, 2)) && return 1
+    first[1] == last[1] && first[2] != last[2] && !(low(s, 1) < first[1] < high(s, 1)) && return 2
+    return 0
+end
+# The groups of a plot that move together: a text, or the two ends of a segment. Returns the first of each group,
+# and one after the last.
+function starts(p::Plot)
+    n = p.positions.count ÷ 12
+    out = Int[]
+    for i in 1:n
+        if p.kind == LINES
+            isodd(i) && push!(out, i)
+        elseif i == 1 || value_of(points(p), i) != value_of(points(p), i - 1)
+            push!(out, i)
+        end
+    end
+    push!(out, n + 1)
+    return out
+end
+letter(p::Plot, i) = p.kind == LETTERS ? (p.letters[2i - 1], p.letters[2i]) : (0x00000000, 0x00000000)
+
+# Match the letters `i1:i2` of `a` with the letters `j1:j2` of `b`: the longest piece that both have, then the
+# same on each side of it. A piece shorter than `least` letters would look like letters flying around.
+function letters_between!(parts, a, i1, i2, b, j1, j2, dim, least)
+    best, bi, bj = 0, 0, 0
+    for i in i1:i2, j in j1:j2
+        n = 0
+        while i + n <= i2 && j + n <= j2 && letter(a, i + n) == letter(b, j + n)
+            n += 1
+        end
+        n > best && ((best, bi, bj) = (n, i, j))
+    end
+    if best < least
+        # The letters that only one text has keep their place in it while the text moves.
+        for i in i1:i2
+            s = side(a, i); push!(parts, Part(s, at_anchor(s, side(b, j1 > 1 ? j1 - 1 : j1).anchor), letter(a, i), dim, -1))
+        end
+        for j in j1:j2
+            s = side(b, j); push!(parts, Part(at_anchor(s, side(a, i1 > 1 ? i1 - 1 : i1).anchor), s, letter(b, j), dim, 1))
+        end
+        return nothing
+    end
+    for k in 0:(best - 1)
+        push!(parts, Part(side(a, bi + k), side(b, bj + k), letter(a, bi + k), dim, 0))
+    end
+    letters_between!(parts, a, i1, bi - 1, b, j1, bj - 1, dim, least)
+    letters_between!(parts, a, bi + best, i2, b, bj + best, j2, dim, least)
+    return nothing
+end
+function alone!(parts, p, range, dim, fade)
+    for i in range
+        s = side(p, i); push!(parts, Part(s, s, letter(p, i), dim, fade))
+    end
+end
+
+function parts(a::Plot, b::Plot, sa::Union{SceneState, Nothing}, sb::Union{SceneState, Nothing})
+    out = Part[]
+    dim = 0
+    if sa !== nothing && sb !== nothing
+        dim = marked(a, sa)
+        dim == marked(b, sb) || (dim = 0)
+    end
+    a.kind == LINES && dim == 0 && return out
+    from, to = starts(a), starts(b)
+    if dim == 0
+        # Texts, by their order.
+        for k in 1:max(length(from), length(to)) - 1
+            if k < length(from) && k < length(to)
+                fixed!(out, a, from[k], from[k + 1] - 1, b, to[k], to[k + 1] - 1)
+            elseif k < length(from)
+                alone!(out, a, from[k]:(from[k + 1] - 1), 0, -1)
+            else
+                alone!(out, b, to[k]:(to[k + 1] - 1), 0, 1)
+            end
+        end
+        return out
+    end
+    # Ticks, by their values.
+    used = fill(false, length(to))
+    near = 1f-3 * abs(value_at(sa, dim, high(sa, dim)) - value_at(sa, dim, low(sa, dim)))
+    for k in 1:(length(from) - 1)
+        v, same = value_at(sa, dim, side(a, from[k]).anchor[dim]), 0
+        for j in 1:(length(to) - 1)
+            abs(value_at(sb, dim, side(b, to[j]).anchor[dim]) - v) < near && (same = j)
+        end
+        if same == 0
+            alone!(out, a, from[k]:(from[k + 1] - 1), dim, -1)
+        else
+            used[same] = true
+            if a.kind == LINES
+                for i in 0:1
+                    push!(out, Part(side(a, from[k] + i), side(b, to[same] + i), letter(a, 1), dim, 0))
+                end
+            else
+                letters_between!(out, a, from[k], from[k + 1] - 1, b, to[same], to[same + 1] - 1, dim, 1)
+            end
+        end
+    end
+    for j in 1:(length(to) - 1)
+        used[j] || alone!(out, b, to[j]:(to[j + 1] - 1), dim, 1)
+    end
+    return out
+end
+# Two texts that stand for each other: their common words move.
+fixed!(out, a, i1, i2, b, j1, j2) = letters_between!(out, a, i1, i2, b, j1, j2, 0, min(3, i2 - i1 + 1, j2 - j1 + 1))
+
+# Where the anchor of a part is at the moment `t`, and how much of its colour it keeps.
+function moved(p::Part, sa::SceneState, sb::SceneState, now::SceneState, t)
+    alpha = p.fade == 0 ? 1f0 : p.fade < 0 ? max(1 - 2t, 0f0) : max(2t - 1, 0f0)
+    p.dim == 0 && return mix(p.a.anchor, p.b.anchor, t), alpha
+    d, c = p.dim, 3 - p.dim
+    from, s = p.fade > 0 ? (sb, p.b) : (sa, p.a)
+    along = place_of(now, d, value_at(from, d, s.anchor[d]))
+    across = s.anchor[c]
+    if p.fade == 0
+        across = mix(p.a.anchor[c], p.b.anchor[c], t)
+        t == 1 && (along = p.b.anchor[d])
+    elseif 2across < low(from, c) + high(from, c)
+        across += low(now, c) - low(from, c)
+    else
+        across += high(now, c) - high(from, c)
+    end
+    outside = max(low(now, d) - along, along - high(now, d), 0f0)
+    alpha *= max(1 - outside / 8, 0f0)
+    return (d == 1 ? (along, across, s.anchor[3], 1f0) : (across, along, s.anchor[3], 1f0)), alpha
+end
+
 # A plot of figure A and the plot of figure B that it becomes. If a plot has no such partner, it is both `a`
 # and `b`, and `fade` says whether it disappears (-1) or appears (1).
 struct Pair
@@ -452,7 +648,9 @@ struct Pair
     b::Plot
     scene::Int
     fade::Int
+    parts::Vector{Part}  # if not empty, the plot is drawn from these
 end
+Pair(a, b, scene, fade) = Pair(a, b, scene, fade, Part[])
 const PAIRS = Pair[]
 
 function scene_index(figure, id)
@@ -471,6 +669,8 @@ function alike(a::Plot, b::Plot)
     end
     return true
 end
+# Whether to move the plot part by part. Julia computes the parts, so they must be few.
+by_parts(p::Plot) = (p.kind == LETTERS || p.kind == LINES && p.segments && p.width.stride == 0) && p.color.stride in (0, 4) && 0 < p.positions.count ÷ 12 <= 2000
 # Pair the plots of the two figures by their order: the third line of a scene in A with the third line there in B.
 function pair!()
     A, B = FIGURES[1], FIGURES[2]
@@ -490,6 +690,13 @@ function pair!()
             nth == 0 && (found = i; break)
         end
         found != 0 && (used[found] = true)
+        if found != 0 && a.visible && B.plots[found].visible && by_parts(a) && by_parts(B.plots[found])
+            b = B.plots[found]
+            i = data_scene(A, scene)
+            same = i != 0 && data_scene(B, scene) == i
+            list = parts(a, b, same ? A.scenes[i] : nothing, same ? B.scenes[i] : nothing)
+            isempty(list) || (push!(PAIRS, Pair(a, b, scene, 0, list)); continue)
+        end
         if found != 0 && alike(a, B.plots[found]) && a.visible == B.plots[found].visible
             a.visible && push!(PAIRS, Pair(a, B.plots[found], scene, 0))
         else
@@ -613,6 +820,34 @@ function uniforms!(bytes, p::Pair, scene, viewport, t, px)
     return nothing
 end
 
+function scene_at(i, t)
+    s, e = FIGURES[1].scenes[i], FIGURES[2].scenes[i]
+    return SceneState(s.id, s.parent, mix(s.viewport, e.viewport, t), s.background, mix(s.projectionview, e.projectionview, t))
+end
+# The buffers of a plot that is drawn from its parts.
+function send_parts(plot, p::Pair, t)
+    n = length(p.parts)
+    i = max(data_scene(FIGURES[1], p.scene), 1)
+    sa, sb, now = FIGURES[1].scenes[i], FIGURES[2].scenes[i], scene_at(i, t)
+    resize!(BYTES, 16n); w = Words(BYTES, 1)
+    for part in p.parts
+        word!(w, moved(part, sa, sb, now, t)[1])
+    end
+    send(plot, Int32(1), BYTES); w.at = 1
+    for part in p.parts
+        c, alpha = mix(part.a.color, part.b.color, t), moved(part, sa, sb, now, t)[2]
+        word!(w, (c[1], c[2], c[3], c[4] * alpha))
+    end
+    send(plot, Int32(2), BYTES)
+    p.a.kind == LETTERS || return nothing
+    resize!(BYTES, 48n); w.at = 1
+    for part in p.parts
+        word!(w, mix(part.a.size, part.b.size, t)); word!(w, mix(part.a.offset, part.b.offset, t)); word!(w, mix(part.a.rotation, part.b.rotation, t))
+    end
+    send(plot, Int32(3), BYTES)
+    return nothing
+end
+
 """
 Draw the figure at the moment `time`, from 0 (figure A) to 1 (figure B). `px` is the pixels of the screen in a
 point, and `height` the height of the picture in points.
@@ -626,6 +861,11 @@ function draw(time::Float32, px::Float32, height::Float32)
     for i in 1:length(PAIRS)
         a, b, plot = PAIRS[i].a, PAIRS[i].b, Int32(i)
         n = a.positions.count ÷ 12
+        if !isempty(PAIRS[i].parts)
+            send_parts(plot, PAIRS[i], t)
+            a.kind == LINES && blend(plot, 3, 0, 1, 1, a.width, b.width, 1, t)
+            continue
+        end
         n == 0 && continue
         blend(plot, 1, 0, 3, 4, points(a), points(b), n, t)
         blend(plot, 2, 0, 4, 4, a.color, b.color, varies(a.color, b.color) ? n : 1, t)
@@ -643,10 +883,9 @@ function draw(time::Float32, px::Float32, height::Float32)
     for i in 1:length(PAIRS)
         p, plot = PAIRS[i], Int32(i)
         a = p.a
-        n = a.positions.count ÷ 12
+        n = isempty(p.parts) ? a.positions.count ÷ 12 : length(p.parts)
         n == 0 && continue
-        s, e = A.scenes[p.scene], B.scenes[p.scene]
-        scene = SceneState(s.id, mix(s.viewport, e.viewport, t), s.background, mix(s.projectionview, e.projectionview, t))
+        scene = scene_at(p.scene, t)
         x, y, w, h = scene.viewport
         viewport = (px * x, px * (height - y - h), px * w, px * h)
         uniforms!(BYTES, p, scene, viewport, t, px); send(plot, Int32(0), BYTES)
@@ -667,7 +906,7 @@ function send_letters()
     end
     send(Int32(0), Int32(1), BYTES)
     for i in 1:length(PAIRS)
-        letters = PAIRS[i].a.letters
+        letters = isempty(PAIRS[i].parts) ? PAIRS[i].a.letters : UInt32[p.letter[k] for p in PAIRS[i].parts for k in 1:2]
         isempty(letters) && continue
         resize!(BYTES, 4length(letters)); words.at = 1
         for x in letters

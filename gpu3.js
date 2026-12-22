@@ -154,7 +154,7 @@ struct Blend { all_a: vec4f, all_b: vec4f, stride_a: u32, stride_b: u32, width: 
     out[i * u.to + u.first + k] = mix(x, y, u.t);
   }
 }`
-// `mark` is called with a sentence after each step, and `changed` when a shader is ready, so that the page can draw again.
+// `mark` is called with a sentence after each step, and `changed` with the function that draws when a shader is ready, so that the page can show the parts that it draws.
 export async function open(canvas, wasm, files, { points, mark = () => {}, changed = () => {}, fail = console.error, salt = 1 }) {
   const adapter = await navigator.gpu.requestAdapter()
   const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } })
@@ -179,7 +179,7 @@ export async function open(canvas, wasm, files, { points, mark = () => {}, chang
           layout: device.createPipelineLayout({ bindGroupLayouts: [layouts[kind]] }), multisample: { count: 4 }, primitive: { topology: kind ? 'triangle-strip' : 'triangle-list' },
           vertex: { module: m, entryPoint: 'vs' }, fragment: { module: m, entryPoint: 'fs', targets: [{ format, blend: { color: over, alpha: over } }] },
         }))
-        mark('Compile the shader for ' + NAMES[kind]); changed()
+        mark('Compile the shader for ' + NAMES[kind]); await changed(t => draw(t))
       }))
     }
     return pipelines.get(key)

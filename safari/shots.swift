@@ -13,6 +13,10 @@ for (const t of [0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1, 0]) {
   const p = x.getImageData(0, 0, d.width, d.height).data; let sum = [0, 0, 0, 0]; for (let i = 0; i < p.length; i++) sum[i % 4] += p[i]
   out.push(t + ' ' + sum.map(v => Math.round(v / p.length * 4)).join(',') + ' ' + d.toDataURL('image/png')); await new Promise(r => setTimeout(r, 100))
 }
+// The page has to draw after each of its buttons too.
+const shot = name => { const all = [...document.querySelectorAll('canvas')], c = all[all.length - 1], d = document.createElement('canvas'); d.width = c.width; d.height = c.height
+  const x = d.getContext('2d'); s.value = 0.6; s.oninput(); x.drawImage(c, 0, 0); out.push(name + ' canvases:' + all.length + ' ' + d.toDataURL('image/png')) }
+for (const id of ['measure', 'stream']) { const b = document.getElementById(id); b.click(); for (let i = 0; i < 300 && b.disabled; i++) await new Promise(r => setTimeout(r, 50)); shot(id); out[0] += ' | ' + document.getElementById('status').textContent + ' ' + document.querySelector('table').innerText.replace(/\\s+/g, ' ') }
 out.push('end 0 -,' + [...new Set(window.failures)].join(' ## ')); return out
 """
 class D: NSObject, WKNavigationDelegate { var done: (() -> Void)?; func webView(_ w: WKWebView, didFinish n: WKNavigation!) { done?() } }
