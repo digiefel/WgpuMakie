@@ -1,0 +1,25 @@
+# The licenses that a crate of the viewers may have. `cargo about` collects their texts for the
+# releases, and fails if a crate has none of these licenses. For a crate with a choice of licenses, it
+# takes the first one in this list.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Zlib",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+# The platforms that the releases are built for, and the web viewer.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }

@@ -104,3 +104,9 @@ needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the ver
 and checks the size of the viewer and how fast the page shows the figure against target limits.
 You can also run it alone with
 `julia --project=. test/web.jl`.
+
+## License
+
+WgpuMakie is released under the [MIT license](LICENSE).
+The released viewers also contain other software and fonts, whose licenses are in the files next to
+them.

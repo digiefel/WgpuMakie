@@ -6,8 +6,9 @@
 #                                                                 ──▶ tag v0.1.1 on that commit
 #                                                                 ──▶ release v0.1.1 with the files
 #
-# Pkg downloads the files that Artifacts.toml names when it installs the package. Run the
-# workflow by hand to try again after a failed run.
+# Each file also holds the licenses of the software and fonts that the viewer contains, which
+# crates/licenses.sh collects. Pkg downloads the files that Artifacts.toml names when it installs the
+# package. Run the workflow by hand to try again after a failed run.
 name: build
 
 on:
@@ -39,8 +40,24 @@ jobs:
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
-  native:
+  licenses:
     needs: version
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: cargo install cargo-about --version 0.9.3 --features cli --locked
+      - run: sh crates/licenses.sh licenses
+      - uses: actions/upload-artifact@v4
+        with:
+          name: licenses
+          path: licenses
+
+  native:
+    needs: [version, licenses]
     if: needs.version.outputs.new == 'true'
     strategy:
       matrix:
@@ -65,14 +82,20 @@ jobs:
           workspaces: crates
       - run: cargo build --release --locked -p wgpu-makie-library
         working-directory: crates
-      - run: tar -czf wgpu-makie-viewer-${{ matrix.platform }}.tar.gz -C crates/target/release ${{ matrix.library }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: licenses
+          path: licenses
+      - run: |
+          cp crates/target/release/${{ matrix.library }} licenses/
+          tar -czf wgpu-makie-viewer-${{ matrix.platform }}.tar.gz -C licenses .
       - uses: actions/upload-artifact@v4
         with:
           name: viewer-${{ matrix.platform }}
           path: wgpu-makie-viewer-${{ matrix.platform }}.tar.gz
 
   web:
-    needs: version
+    needs: [version, licenses]
     if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-22.04
     steps:
@@ -86,6 +109,10 @@ jobs:
           version=$(grep -A1 '^name = "wasm-bindgen"$' crates/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
           cargo install wasm-bindgen-cli --version "$version" --locked
       - run: sh web/build.sh web-viewer
+      - uses: actions/download-artifact@v4
+        with:
+          name: licenses
+          path: web-viewer
       - run: tar -czf wgpu-makie-web.tar.gz -C web-viewer .
       - uses: actions/upload-artifact@v4
         with:
@@ -102,6 +129,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: files
+          pattern: "{viewer-*,web}"
           merge-multiple: true
       - uses: julia-actions/setup-julia@v2
         with:
