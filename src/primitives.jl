@@ -149,6 +149,16 @@ function _pack_color_source(color; interpolate::Bool = true)
     end
 end
 
+# The colors of the plot whose computed attributes are `attr`: `color` is its `:scaled_color`. When
+# that is one number, the whole plot has one color, the one that the number has in the colormap.
+_pack_plot_color(attr, color; interpolate::Bool = true) = _pack_color_source(color; interpolate)
+function _pack_plot_color(attr, color::Real; interpolate::Bool = true)
+    return _pack_color_source(Makie.sample_color(
+        attr[:alpha_colormap][], color, attr[:scaled_colorrange][],
+        attr[:lowclip_color][], attr[:highclip_color][], attr[:nan_color][], attr[:color_mapping_type][],
+    ))
+end
+
 function _extract_inspector_meta(plot::AbstractPlot)
     if haskey(plot, :inspectable) && plot.inspectable[] === false
         return Dict{String, Any}(
@@ -406,7 +416,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
             "kind" => "lines",
             "is_segments" => (plot isa LineSegments),
             "positions" => points,
-            "colors" => _pack_color_source(scolor),
+            "colors" => _pack_plot_color(attr, scolor),
             "linewidth" => pack_scalar_or_f32_buf(lw),
             "linecap" => _linecap_code(attr[:linecap][]),
             "joinstyle" => plot isa Lines ? _joinstyle_code(attr[:joinstyle][]) : UInt8(0),
@@ -447,7 +457,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
         prim = Dict{String, Any}(
             "kind" => "scatter",
             "positions" => points,
-            "colors" => _pack_color_source(scolor),
+            "colors" => _pack_plot_color(attr, scolor),
             "quad_scale" => pack_scalar_or_vec2_buf(attr[:quad_scale][]),
             "quad_offset" => pack_scalar_or_vec2_buf(attr[:quad_offset][]),
             "marker_offset" => pack_scalar_or_vec3_buf(attr[:marker_offset][]),
@@ -542,7 +552,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
             "faces" => _zero_based_faces(faces),
             "normals" => isnothing(normals) ? nothing : pack_vec3_buf(normals),
             "uvs" => isnothing(uvs) ? nothing : pack_vec2_buf(uvs),
-            "colors" => _pack_color_source(scolor; interpolate = interp),
+            "colors" => _pack_plot_color(attr, scolor; interpolate = interp),
             "colormap" => _extract_colormap(attr),
             "uv_transform" => pack_mat3(uvt),
             "shading" => Bool(attr[:use_shading][]),
@@ -611,7 +621,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
             "faces" => _zero_based_faces(faces),
             "normals" => nothing,
             "uvs" => pack_vec2_buf(uvs),
-            "colors" => _pack_color_source(scolor; interpolate = interp),
+            "colors" => _pack_plot_color(attr, scolor; interpolate = interp),
             "colormap" => _extract_colormap(attr),
             "uv_transform" => pack_mat3(uvt),
             "shading" => false,
@@ -638,7 +648,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
             "faces" => _zero_based_faces(faces),
             "normals" => isnothing(normals) ? nothing : pack_vec3_buf(normals),
             "uvs" => isnothing(uvs) ? nothing : pack_vec2_buf(uvs),
-            "colors" => _pack_color_source(scolor; interpolate = interp),
+            "colors" => _pack_plot_color(attr, scolor; interpolate = interp),
             "colormap" => _extract_colormap(attr),
             "uv_transform" => pack_mat3(uvt),
             "shading" => Bool(attr[:use_shading][]),
@@ -670,7 +680,7 @@ function _build_plot_payload(screen, scene::Scene, plot::Makie.ComputePlots, plo
             "instance_positions" => pack_vec3_buf(ipos),
             "instance_scales" => pack_scalar_or_vec3_buf(attr[:markersize][]),
             "instance_rotations" => pack_scalar_or_quat_buf(rot),
-            "colors" => _pack_color_source(attr[:scaled_color][]),
+            "colors" => _pack_plot_color(attr, attr[:scaled_color][]),
             "colormap" => _extract_colormap(attr),
             "shading" => Bool(attr[:use_shading][]),
             "diffuse" => pack_vec3(attr[:diffuse][]),
