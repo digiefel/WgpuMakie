@@ -16,7 +16,7 @@ struct Failure
 end
 same_blocks(::Failure, ::Failure) = true
 
-content_width(place) = widths(place.panel.area.scene.viewport[])[1] - 17
+content_width(place) = widths(place.page.area.parent.viewport[])[1] - 17
 
 function draw!(place::LinePlace, line::Failure)
     message(line) = wrap(line.text, TEXT_FONT, 13, content_width(place); lines = 5)
@@ -230,7 +230,7 @@ function grip!(place::LinePlace)
     (; panel, row) = place
     grip = add!(place, Plate, 1; width = 8, height = 18, tellwidth = true, drawing = GRIP_DOTS, drawingcolor = fill(MUTED_TEXT, length(GRIP_DOTS)))
     target = Observable{Any}(nothing)      # the card of the layer under the pointer
-    cards() = [card for card in panel.cards if card.key isa LayerItem && first(card.rows).line.movable]
+    cards() = [card for card in panel.page.cards if card.key isa LayerItem && first(card.rows).line.movable]
     place_of(key) = findfirst(card -> card.key == key, cards())
     landing = lift(grip.blockscene, target) do target
         target === nothing && return fill(Point2f(0), 2)

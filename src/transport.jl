@@ -65,13 +65,27 @@ _pump_idle() = OPEN_WINDOWS[] == 0 && time() - LAST_WINDOW_CLOSED[] > 1.0
 # macOS allows windows only on the main thread: there the event loop starts on it, and a task on it
 # hands the waiting events to the viewer every few milliseconds while a window is open, as GLMakie
 # does for GLFW. Elsewhere the event loop runs on a thread of the viewer.
+#
+# While the user drags the edge of a window, macOS keeps the main thread until the user lets go. The
+# tasks of the main thread wait for all that time, so another thread answers the viewer:
+#
+#     main thread    │ pump │ pump: the user drags the edge ─────────────────────────│ pump │
+#     other thread   │      │      │ new size: compute the layout, send it │ new size │      │
+#
+# See `_answer_during_drag!`. Julia needs a thread besides the main one for it, which it has unless the
+# user starts it with `-t 1`.
 function _start_viewer_library(lib::ViewerLibrary)
     Sys.isapple() || return @ccall $(lib.start)()::Cint
+    ## By default the main thread also runs Julia's event loop, which wakes the tasks that wait for
+    ## the viewer.
+    Threads.nthreads(:default) + Threads.nthreads(:interactive) > 1 && Base.Experimental.make_io_thread()
     started = Channel{Cint}(1)
     task = @task begin
         put!(started, @ccall $(lib.start)()::Cint)
         while true
-            @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
+            _hold_main_thread() do
+                @ccall gc_safe = true $(lib.pump)(0::UInt32)::Cint
+            end
             if _pump_idle()
                 @lock PUMP_WAKE (_pump_idle() && wait(PUMP_WAKE))
             else
@@ -84,6 +98,47 @@ function _start_viewer_library(lib::ViewerLibrary)
     schedule(task)
     lib.pump_task = task
     return take!(started)
+end
+
+# When the main thread went into the viewer, by `time()`, or `Inf` while it runs Julia code.
+const MAIN_THREAD_HELD = Threads.Atomic{Float64}(Inf)
+# Another thread holds this lock while it answers the viewer in place of the main thread. The task that
+# hands the main thread to the viewer takes the lock before it goes on, because Makie doesn't allow two
+# threads to change a figure at the same time.
+const IN_PLACE_OF_MAIN = ReentrantLock()
+
+# Run `f`, which keeps the main thread without running Julia code.
+function _hold_main_thread(f)
+    MAIN_THREAD_HELD[] = time()
+    try
+        f()
+    finally
+        @lock IN_PLACE_OF_MAIN MAIN_THREAD_HELD[] = Inf
+    end
+end
+
+# How long the main thread stays in the viewer, in seconds, before another thread answers for it. When
+# the user drags nothing, the main thread is back sooner.
+const DRAG_AFTER = 0.01
+
+# Handle the messages of `vp` that arrive while a drag keeps the main thread.
+function _answer_during_drag!(vp)
+    while vp.open[]
+        try
+            wait(vp.wake)
+        catch e
+            e isa EOFError && return
+            rethrow()
+        end
+        MAIN_THREAD_HELD[] < Inf || continue
+        time() - MAIN_THREAD_HELD[] < DRAG_AFTER && sleep(DRAG_AFTER)
+        @lock IN_PLACE_OF_MAIN begin
+            if time() - MAIN_THREAD_HELD[] >= DRAG_AFTER
+                _handle_messages!(vp)
+                _handle_events!(vp.screen)
+            end
+        end
+    end
 end
 
 # The viewer calls `wake` each time it stops reading arrays that Julia shares; the task then takes
@@ -116,14 +171,15 @@ mutable struct NativeViewer <: Viewer
     ready::Channel{Any}
     reader_task::Union{Nothing, Task}
     open::Threads.Atomic{Bool}
-    on_event::Function
+    # The `Screen` of the figure, which gets the events of the user.
+    screen::Any
     # The pixels per point of the screen of the viewer: of its window, or of the main monitor.
     px_per_unit::Float32
     # Whether the figure has a window, which `OPEN_WINDOWS` counts, or draws offscreen.
     window::Bool
 end
 
-function start_viewer!(on_event::Function; headless::Bool = false)
+function start_viewer!(screen; headless::Bool = false)
     lib = viewer_library()
     wake = Base.AsyncCondition()
     headless || _window_opens()
@@ -144,11 +200,12 @@ function start_viewer!(on_event::Function; headless::Bool = false)
         Channel{Any}(1),
         nothing,
         Threads.Atomic{Bool}(true),
-        on_event,
+        screen,
         1.0f0,
         !headless,
     )
     vp.reader_task = @async _viewer_reader_loop!(vp)
+    !headless && Sys.isapple() && errormonitor(Threads.@spawn _answer_during_drag!(vp))
     timer = Timer(_ -> close(vp.ready, ErrorException("Timed out waiting for the viewer to be ready")), 15.0)
     ready = try
         take!(vp.ready)
@@ -172,30 +229,35 @@ function _take_frame(vp::NativeViewer)
     return read_frame(IOBuffer(frame))
 end
 
+# Handle the messages of the viewer that wait. Returns whether the figure still has its viewer.
+function _handle_messages!(vp::NativeViewer)
+    while vp.open[]
+        msg = _take_frame(vp)
+        isnothing(msg) && return true
+        op = get(msg, "op", "")
+        if op == "ready"
+            isopen(vp.ready) && !isready(vp.ready) && put!(vp.ready, msg)
+        elseif haskey(msg, "request_id")
+            rid = UInt64(msg["request_id"])
+            ch = @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
+            !isnothing(ch) && put!(ch, msg)
+        else
+            try
+                _enqueue_viewer_event!(vp.screen, msg)
+            catch e
+                @warn "Error handling viewer event $op" exception = (e, catch_backtrace())
+            end
+            ## The user closed the window: the viewer has forgotten the figure.
+            op == "window_closed" && return false
+        end
+    end
+    return false
+end
+
 function _viewer_reader_loop!(vp::NativeViewer)
     try
-        while vp.open[]
-            msg = _take_frame(vp)
-            if isnothing(msg)
-                wait(vp.wake)
-                continue
-            end
-            op = get(msg, "op", "")
-            if op == "ready"
-                isopen(vp.ready) && !isready(vp.ready) && put!(vp.ready, msg)
-            elseif haskey(msg, "request_id")
-                rid = UInt64(msg["request_id"])
-                ch = @lock vp.req_lock pop!(vp.pending_replies, rid, nothing)
-                !isnothing(ch) && put!(ch, msg)
-            else
-                try
-                    vp.on_event(msg)
-                catch e
-                    @warn "Error handling viewer event $op" exception = (e, catch_backtrace())
-                end
-                ## The user closed the window: the viewer has forgotten the figure.
-                op == "window_closed" && break
-            end
+        while _handle_messages!(vp)
+            wait(vp.wake)
         end
     catch e
         vp.open[] && !(e isa EOFError) && @warn "The viewer reader stopped" exception = (e, catch_backtrace())

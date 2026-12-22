@@ -32,12 +32,12 @@ use wgpu_makie_proto::{
 use wgpu_makie_render::{HeadlessRenderer, WgpuRenderer};
 use wgpu_makie_scene::{
     element_data_pos, format_tooltip, point_inside_legend, resolve_picked_sample, text_mark_literal,
-    CameraController, DirectManipController, InteractionUpdate, SceneGraph, ToolMode, PIXELS_PER_STEP,
+    CameraController, DirectManipController, FingerPhase, InteractionUpdate, SceneGraph, Scroller, ToolMode, PIXELS_PER_STEP,
     ZOOM_PER_STEP,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
@@ -315,6 +315,9 @@ pub struct ViewerApp {
     graph: SceneGraph,
     svg_recording: wgpu_makie_svg::Recording,
     camera_ctrl: CameraController,
+    scroller: Scroller,
+    /// The start of the times that `scroller` gets.
+    started: Instant,
     manip: DirectManipController,
     editor: EditorModel,
     pointer_unitless: [f64; 2],
@@ -350,6 +353,8 @@ impl ViewerApp {
             },
             svg_recording: Default::default(),
             camera_ctrl: CameraController::default(),
+            scroller: Scroller::default(),
+            started: Instant::now(),
             manip: DirectManipController::default(),
             editor: EditorModel::new(),
             pointer_unitless: [0.0, 0.0],
@@ -510,6 +515,8 @@ impl ViewerApp {
             (self.out)(msg);
         }
         let mut needs_redraw = self.editor.is_timeline_playing();
+        needs_redraw |= self.scroller.advance(&mut self.graph, self.started.elapsed().as_secs_f64());
+        let scrolled = self.scroller.take_moved(&self.graph);
 
         let frame = match ws.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(tex)
@@ -610,7 +617,9 @@ impl ViewerApp {
             .max(0.0);
         let clip_w_px = (central_rect.width() * pixels_per_point).round().max(0.0);
         let clip_h_px = (central_rect.height() * pixels_per_point).round().max(0.0);
-        ws.renderer.set_plot_offset_px([ox, oy_bottom]);
+        // Until Julia has laid out the figure in a new size, the old layout hangs from the top left.
+        let above = self.graph.root_height().map_or(0.0, |height| central_rect.height().round() - height);
+        ws.renderer.set_plot_offset_px([ox, oy_bottom + (above * pixels_per_point).round()]);
         ws.renderer
             .set_plot_clip_rect_px(Some([ox, oy_top, clip_w_px, clip_h_px]));
 
@@ -619,7 +628,8 @@ impl ViewerApp {
         let mut pending_resize = None;
         if self.window_shown && self.last_sent_plot_size != [cw, ch] {
             let elapsed_ms = self.last_resize_send.elapsed().as_millis();
-            let ready = (!self.resize_in_flight && elapsed_ms >= 33) || elapsed_ms >= 180;
+            // Julia answers each size before it gets the next one, at its own speed.
+            let ready = !self.resize_in_flight || elapsed_ms >= 180;
             if ready {
                 self.last_sent_plot_size = [cw, ch];
                 self.last_resize_send = Instant::now();
@@ -632,9 +642,7 @@ impl ViewerApp {
                     px_per_unit: scale,
                 });
             } else {
-                let wait_ms = if self.resize_in_flight { 180 } else { 35 };
-                self.pending_resize_deadline =
-                    Some(self.last_resize_send + std::time::Duration::from_millis(wait_ms));
+                self.pending_resize_deadline = Some(self.last_resize_send + Duration::from_millis(180));
             }
         } else {
             self.pending_resize_deadline = None;
@@ -716,7 +724,6 @@ impl ViewerApp {
                     }
                     self.resize_in_flight = false;
                     self.pending_resize_deadline = None;
-                    self.last_resize_send = Instant::now() - std::time::Duration::from_millis(100);
                     needs_redraw = true;
                     self.send(ClientMessage::EditorVisibilityChanged {
                         visible: self.graph.editor_visible,
@@ -739,6 +746,10 @@ impl ViewerApp {
             if let Some(ws) = &self.win {
                 ws.egui_ctx.copy_text(text);
             }
+        }
+        // Julia moves the pointer among the contents to where the scroll has brought it.
+        if let Some((scene_id, scrolled, version)) = scrolled {
+            self.send(ClientMessage::SceneScrolled { scene_id, scrolled, version });
         }
         if let Some(msg) = pending_resize {
             self.send(msg);
@@ -934,7 +945,6 @@ impl ViewerApp {
                 if matches!(&msg, ServerMessage::SetEditorVisible { .. }) {
                     self.resize_in_flight = false;
                     self.pending_resize_deadline = None;
-                    self.last_resize_send = Instant::now() - std::time::Duration::from_millis(100);
                 }
                 if matches!(
                     &msg,
@@ -1458,6 +1468,9 @@ impl ViewerApp {
                     request_redraw = true;
                 }
             }
+            WindowEvent::MouseWheel { delta, phase, .. } if !consumed && self.scroll(delta, phase, scale) => {
+                request_redraw = true;
+            }
             WindowEvent::MouseWheel { delta, .. } if !consumed => {
                 let (sx, mut sy) = match delta {
                     MouseScrollDelta::LineDelta(dx, dy) => (dx as f64, dy as f64),
@@ -1506,6 +1519,26 @@ impl ViewerApp {
 
         if request_redraw {
             self.redraw = true;
+        }
+    }
+
+    // Scroll the scene under the pointer. Returns whether there is one that the user can scroll.
+    fn scroll(&mut self, delta: MouseScrollDelta, phase: TouchPhase, scale: f32) -> bool {
+        let now = self.started.elapsed().as_secs_f64();
+        match delta {
+            MouseScrollDelta::LineDelta(_, lines) => {
+                self.scroller.on_wheel(&mut self.graph, self.pointer_unitless, lines as f64, now)
+            }
+            MouseScrollDelta::PixelDelta(pixels) => {
+                let phase = match phase {
+                    TouchPhase::Started => FingerPhase::Started,
+                    TouchPhase::Moved => FingerPhase::Moved,
+                    TouchPhase::Ended | TouchPhase::Cancelled => FingerPhase::Ended,
+                };
+                let points = pixels.y / scale as f64;
+                let coasts = cfg!(target_os = "macos");
+                self.scroller.on_fingers(&mut self.graph, self.pointer_unitless, points, phase, coasts, now)
+            }
         }
     }
 
@@ -1767,6 +1800,7 @@ mod tests {
                 visible: true,
                 z: 0.0,
                 scroll: [0.0; 2],
+                scroll_area: None,
                 camera: CameraState {
                     view: glam::Mat4::IDENTITY.to_cols_array(),
                     projection: proj,

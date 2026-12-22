@@ -28,15 +28,15 @@ function new_state(user)
     return take!(user.states)
 end
 
-lines(user) = [row.line for card in user.panel.cards for row in card.rows]
-rows(user) = [row for card in user.panel.cards for row in card.rows]
+lines(user) = [row.line for card in user.panel.page.cards for row in card.rows]
+rows(user) = [row for card in user.panel.page.cards for row in card.rows]
 controls(user) = WgpuMakie.EditorPanel.blocks(user.panel)
 "The blocks of the setting with the given name in the panel, such as `X Label`."
 setting(user, name) = only(row for row in rows(user) if any(b -> b isa Makie.Label && b.text[] == name, row.blocks)).blocks
 control(user, label) = first(b for b in controls(user) if b isa Union{Plate, WgpuMakie.EditorPanel.Dropdown} && b.label[] == label)
 shows(user, label) = any(b -> b isa Union{Plate, WgpuMakie.EditorPanel.Dropdown} && b.label[] == label, controls(user))
 
-events(user) = Makie.events(user.panel.area.scene)
+events(user) = Makie.events(user.panel.page.area.scene)
 box(block) = block.layoutobservables.computedbbox[]
 button(user, action) = events(user).mousebutton[] = Makie.MouseButtonEvent(Mouse.left, action)
 function click_at(user, position)
@@ -97,7 +97,7 @@ field(blocks) = only(b for b in blocks if b isa Makie.Textbox)
     click(user, control(user, "+ Add Layer"))
     new_state(user)
     @test length(source[].lines) == 3
-    @test count(card -> card.key isa WgpuMakie.EditorPanel.LayerItem, panel.cards) == 3
+    @test count(card -> card.key isa WgpuMakie.EditorPanel.LayerItem, panel.page.cards) == 3
     close(panel.screen)
 end
 
@@ -186,7 +186,24 @@ end
     show_tab!(panel, AxesTab())
     @test field(setting(user, "Title")).displayed_string[] == "Rain"
     @test all(block -> minimum(box(block))[1] >= 0, controls(user))
-    @test all(row -> all(block -> maximum(box(block))[1] < 0, row.blocks), panel.spare)
+    @test all(row -> all(block -> maximum(box(block))[1] < 0, row.blocks), panel.page.spare)
+    ## They are the same ones, and the user finds the tab scrolled as before. The controls of the other
+    ## tab do not react meanwhile.
+    before = controls(user)
+    resize!(panel.figure, 300, 200)
+    WgpuMakie.scroll!(panel.page.area, 20)
+    show_tab!(panel, StyleTab())
+    @test panel.page.area.camera.scrolled == 0
+    @test !any(block -> events(user).mouseposition[] in box(block), before)
+    show_tab!(panel, AxesTab())
+    @test controls(user) == before
+    @test panel.page.area.camera.scrolled == 20
+
+    ## The panel makes the tabs that the user has not opened when it has nothing else to do.
+    other = WgpuMakie.plot_editor(user.panel.screen.figure)
+    WgpuMakie.EditorPanel.make_pages!(() -> true, other)
+    @test length(other.pages) == length(WgpuMakie.EditorPanel.available_tabs(other.state))
+    @test all(page -> !isempty(WgpuMakie.EditorPanel.rows(page)), values(other.pages))
     close(panel.screen)
 end
 

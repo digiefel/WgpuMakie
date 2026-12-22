@@ -40,6 +40,20 @@ mutable struct Card
     rows::Vector{Row}
 end
 
+# What the panel shows for one tab. Making the controls of a tab takes far longer than showing them
+# again, so each tab keeps its own, in an area that the panel hides while another tab shows.
+mutable struct Page
+    const area::ScrollArea
+    # The grid of the cards, and its place, which follows the window while the page shows.
+    const grid::GridLayout
+    const bbox::Observable{Rect2f}
+    cards::Vector{Card}
+    # The rows that no line needs now. They wait outside the window for the next line that they fit.
+    spare::Vector{Row}
+    # The rounded shapes behind the cards.
+    backgrounds::Vector{Plate}
+end
+
 "A tab of the panel. `cards(panel, tab)` returns the `CardLines` that it shows."
 abstract type Tab end
 
@@ -50,19 +64,16 @@ controls. Make one with [`plot_editor`](@ref).
 mutable struct PlotEditor
     const screen::Screen
     const figure::Figure
-    const area::ScrollArea
-    const grid::GridLayout
+    # The part of the window below the bar, which the pages share.
+    const below::Scene
     # The bar above the cards: a button for each tab, and those of undo and redo.
     const bar::Dict{Any, Plate}
     const tab_title::Label
     state::Dict{String, Any}
     tab::Tab
-    cards::Vector{Card}
-    # The rows that no line needs now. They wait outside the window for the next line that they fit,
-    # so the user comes back to a tab without waiting for new blocks.
-    spare::Vector{Row}
-    # The rounded shapes behind the cards.
-    backgrounds::Vector{Plate}
+    # The page of each tab that the user has opened, and the one that shows.
+    const pages::Dict{Tab, Page}
+    page::Page
     # The layer or the plot whose controls show.
     open_item::Union{Nothing, LayerItem, PlotItem}
     # The keys of the headings that the user folded, or unfolded if they start folded.
@@ -113,22 +124,89 @@ const PANEL_SIZE = (300, 760)
 function PlotEditor(screen::Screen, state)
     window = Figure(; size = PANEL_SIZE, backgroundcolor = PANEL_COLOR)
     below = lift(v -> Rect2i(0, 0, widths(v)[1], max(widths(v)[2] - BAR_HEIGHT, 1)), window.scene, window.scene.viewport)
-    ## All the cards are in one scene, so WgpuMakie sorts them by height, and an open list covers them.
-    area = ScrollArea(Scene(window.scene; viewport = below, camera = campixel!))
-    bbox = lift(room -> Rect2f(9, 0, widths(room)[1] - 17, widths(room)[2] - 4), area.scene, area.scene.viewport)
-    grid = GridLayout(; bbox, valign = :top, tellheight = false, parent = nothing)
+    below = Scene(window.scene; viewport = below, camera = campixel!)
     tabs = available_tabs(state)
     bar, tab_title = draw_bar!(window.scene, tabs)
-    panel = PlotEditor(screen, window, area, grid, bar, tab_title, state, first(tabs), Card[], Row[], Plate[],
+    page = Page(below)
+    panel = PlotEditor(screen, window, below, bar, tab_title, state, first(tabs), Dict{Tab, Page}(first(tabs) => page), page,
         nothing, Set{Any}(), Set{Any}(), nothing, Threads.Atomic{Bool}(false))
     panel.open_item = first_item(panel)
     listen_to_bar!(panel, tabs)
+    on(_ -> fit!(panel.page), below, below.viewport)
     @lock FIGURE_LOCK update!(panel)
     return panel
 end
 
-Base.display(panel::PlotEditor) =
-    display(Screen(; title = "Plot editor", visible = true, toolbar = false), panel.figure)
+function Page(below::Scene)
+    ## All the cards are in one scene, so WgpuMakie sorts them by height, and an open list covers them.
+    area = ScrollArea(below)
+    bbox = Observable(Rect2f(0, 0, 1, 1); ignore_equal_values = true)
+    grid = GridLayout(; bbox, valign = :top, tellheight = false, parent = nothing)
+    page = Page(area, grid, bbox, Card[], Row[], Plate[])
+    fit!(page)
+    on(_ -> page.area.camera.visible && fit!(page), area.scene, area.scene.viewport)
+    return page
+end
+
+# Give the cards the width of the window.
+function fit!(page::Page)
+    window, room = page.area.parent.viewport[], page.area.scene.viewport[]
+    page.bbox[] = Rect2f(9, 0, widths(window)[1] - 17, widths(room)[2] - 4)
+    return
+end
+
+# Show the page of the present tab, and hide the one before.
+function turn_page!(panel::PlotEditor)
+    page = get!(() -> Page(panel.below), panel.pages, panel.tab)
+    page === panel.page && return page
+    foreach(row -> foreach(leave!, row.blocks), rows(panel.page))
+    set_visible!(panel.page.area, false)
+    panel.page = page
+    fit!(page)
+    set_visible!(page.area, true)
+    return page
+end
+
+rows(page::Page) = [row for card in page.cards for row in card.rows]
+
+function Base.display(panel::PlotEditor)
+    screen = display(Screen(; title = "Plot editor", visible = true, toolbar = false), panel.figure)
+    errormonitor(@async make_pages!(() -> isopen(screen), panel))
+    return screen
+end
+
+# Make the pages that the user has not opened yet, so that a click on their tab shows them at once. The
+# task makes one row at a time and lets others run in between, so it never delays the user for long. It
+# stops once `goes_on()` is false, such as after the user closes the window.
+function make_pages!(goes_on, panel::PlotEditor)
+    for tab in available_tabs(panel.state)
+        page = @lock FIGURE_LOCK begin
+            haskey(panel.pages, tab) && continue
+            page = Page(panel.below)
+            set_visible!(page.area, false)
+            panel.pages[tab] = page
+        end
+        lines = [line for card in cards(panel, tab)::Vector{CardLines} for line in card.lines]
+        for step in 1:(length(lines) + 1)
+            sleep(0.005)
+            @lock FIGURE_LOCK begin
+                goes_on() || return
+                ## The user has opened the tab, which made the rest.
+                page === panel.page && break
+                in_one_update(panel) do
+                    if step <= length(lines)
+                        row = Row(panel, page, lines[step])
+                        put_aside!(row)
+                        push!(page.spare, row)
+                    else
+                        fill_page!(panel, page, tab)
+                    end
+                end
+            end
+        end
+    end
+    return
+end
 Base.show(io::IO, panel::PlotEditor) = print(io, "PlotEditor(", title(panel.tab), ")")
 
 # Send a command to the screen of the figure, as the editor in the viewer does. The task of that
@@ -159,7 +237,6 @@ end
 "Show the tab `tab`, such as `StyleTab()`."
 function show_tab!(panel::PlotEditor, tab::Tab)
     panel.tab = tab
-    scroll!(panel.area, 0)
     update!(panel)
     return
 end
@@ -177,12 +254,17 @@ example, the user has opened another layer.
 """
 function update!(panel::PlotEditor, state = panel.state)
     panel.state = state
-    ## The window of the panel shows the change once it is complete.
+    in_one_update(() -> change_blocks!(panel), panel)
+    return
+end
+
+# Run `change!`, after which the window of the panel shows all of its changes at once.
+function in_one_update(change!, panel::PlotEditor)
     window = Makie.getscreen(panel.figure.scene)
-    window isa Screen || return change_blocks!(panel)
+    window isa Screen || return change!()
     deferred, window.defer_flush[] = window.defer_flush[], true
     try
-        change_blocks!(panel)
+        change!()
     finally
         window.defer_flush[] = deferred
     end
@@ -192,35 +274,42 @@ end
 
 function change_blocks!(panel::PlotEditor)
     show_bar!(panel)
-    failure = panel.state["error"] === nothing ? [] : [Failure(panel.state["error"])]
-    lines = [CardLines(:error, failure; color = nothing); cards(panel, panel.tab)::Vector{CardLines}]
-    rows = [row for card in panel.cards for row in card.rows]
-    if [card.key for card in lines] != [card.key for card in panel.cards]
-        place_cards!(panel, lines)
-    end
-    before = [card.rows for card in panel.cards]
-    spare = copy(panel.spare)
-    take_rows!(panel, [card.lines for card in lines], [rows; spare])
-    changed = [card for (card, rows) in zip(panel.cards, before) if card.rows != rows]
-    if !isempty(changed)
-        suspend!(panel.grid)
-        foreach(card -> empty_grid!(card.grid), changed)
-        foreach(put_aside!, setdiff(panel.spare, spare))
-        foreach(place_rows!, changed)
-        ## Without a message, the row for it takes no space.
-        failed = !isempty(first(panel.cards).rows)
-        rowsize!(panel.grid, 1, failed ? Makie.Auto() : Fixed(0))
-        Makie.nrows(panel.grid) > 1 && rowgap!(panel.grid, 1, failed ? 10 : 0)
-        arrange!(panel.grid)
-        height = something(Makie.GridLayoutBase.determinedirsize(panel.grid, Makie.GridLayoutBase.Row()), 0.0f0)
-        content_height!(panel.area, height + 13)
-    end
+    page = turn_page!(panel)
+    fill_page!(panel, page, panel.tab)
     ## The user has turned on `ƒ`, and types the code next.
     if panel.focus !== nothing
-        for card in panel.cards, row in card.rows
+        for row in rows(page)
             row.line isa Property && subject(row.line) == panel.focus && foreach(focus!, row.blocks)
         end
         panel.focus = nothing
+    end
+    return
+end
+
+# Show the lines of `tab` in `page`.
+function fill_page!(panel::PlotEditor, page::Page, tab::Tab)
+    failure = panel.state["error"] === nothing ? [] : [Failure(panel.state["error"])]
+    lines = [CardLines(:error, failure; color = nothing); cards(panel, tab)::Vector{CardLines}]
+    present = rows(page)
+    if [card.key for card in lines] != [card.key for card in page.cards]
+        place_cards!(page, lines)
+    end
+    before = [card.rows for card in page.cards]
+    spare = copy(page.spare)
+    take_rows!(panel, page, [card.lines for card in lines], [present; spare])
+    changed = [card for (card, rows) in zip(page.cards, before) if card.rows != rows]
+    if !isempty(changed)
+        suspend!(page.grid)
+        foreach(card -> empty_grid!(card.grid), changed)
+        foreach(put_aside!, setdiff(page.spare, spare))
+        foreach(place_rows!, changed)
+        ## Without a message, the row for it takes no space.
+        failed = !isempty(first(page.cards).rows)
+        rowsize!(page.grid, 1, failed ? Makie.Auto() : Fixed(0))
+        Makie.nrows(page.grid) > 1 && rowgap!(page.grid, 1, failed ? 10 : 0)
+        arrange!(page.grid)
+        height = something(Makie.GridLayoutBase.determinedirsize(page.grid, Makie.GridLayoutBase.Row()), 0.0f0)
+        content_height!(page.area, height + 13)
     end
     return
 end
@@ -230,24 +319,24 @@ focus!(block) = nothing
 
 # Give each card a row for each of its lines. A line keeps its row of `rows`, a new line takes one
 # that no line needs any more, and only the lines that find none get new blocks.
-function take_rows!(panel::PlotEditor, cards, rows)
+function take_rows!(panel::PlotEditor, page::Page, cards, rows)
     unused = copy(rows)
     function take!(fits, line)
         i = findfirst(row -> same_blocks(row.line, line) && fits(row.line), unused)
         return i === nothing ? nothing : popat!(unused, i)
     end
     kept = [[take!(old -> subject(old) == subject(line), line) for line in lines] for lines in cards]
-    for (card, lines, kept) in zip(panel.cards, cards, kept)
+    for (card, lines, kept) in zip(page.cards, cards, kept)
         card.rows = map(lines, kept) do line, row
             row === nothing || return show!(row, line)
             row = take!(Returns(true), line)
-            row === nothing && return Row(panel, line)
+            row === nothing && return Row(panel, page, line)
             show!(row, line)
             foreach(leave!, row.blocks)
             return row
         end
     end
-    panel.spare = unused
+    page.spare = unused
     return
 end
 
@@ -286,9 +375,9 @@ function place_rows!(card::Card)
     return
 end
 
-function Row(panel::PlotEditor, line)
+function Row(panel::PlotEditor, page::Page, line)
     row = Row(line, quiet_grid(1, 4), [], identity)
-    row.show! = draw!(LinePlace(panel, row, row.grid), line)
+    row.show! = draw!(LinePlace(panel, page, row, row.grid), line)
     return row
 end
 
@@ -298,7 +387,7 @@ end
 set!(observable, value) =
     Base.inferencebarrier(isequal)(observable[], value)::Bool || (Base.inferencebarrier(setindex!)(observable, value); true)
 
-blocks(panel::PlotEditor) = [block for card in panel.cards for row in card.rows for block in row.blocks]
+blocks(panel::PlotEditor) = [block for row in rows(panel.page) for block in row.blocks]
 
 ## Placing blocks. Makie computes the layout again after each block that joins it, so the grids of the
 ## panel wait while it adds blocks, and `arrange!` computes the layout once at the end.
@@ -351,22 +440,22 @@ example, the layers of a plot and the button that adds one lie in the card `:lay
     │ :add                 │
     └──────────────────────┘
 """
-function place_cards!(panel::PlotEditor, lines)
-    suspend!(panel.grid)
-    foreach(card -> empty_grid!(card.grid), panel.cards)
-    foreach(delete!, panel.backgrounds)
-    empty!(panel.backgrounds)
-    empty_grid!(panel.grid)
-    Makie.trim!(panel.grid)
+function place_cards!(page::Page, lines)
+    suspend!(page.grid)
+    foreach(card -> empty_grid!(card.grid), page.cards)
+    foreach(delete!, page.backgrounds)
+    empty!(page.backgrounds)
+    empty_grid!(page.grid)
+    Makie.trim!(page.grid)
     padded(sides...) = quiet_grid(; alignmode = Outside(sides...), default_rowgap = 5)
     ## Put a grid in the next row of `outer`, with the background of `card` behind it.
     function add_row!(outer, card, grid)
         row = isempty(outer.content) ? 1 : Makie.nrows(outer) + 1
         if card.color !== nothing
-            background = Plate(panel.area.scene; card.color, strokecolor = BORDER_COLOR, corners = (5, 5, 5, 5), tellheight = false)
-            ## Rows that the panel made before, for another tab, lie above it too.
+            background = Plate(page.area.scene; card.color, strokecolor = BORDER_COLOR, corners = (5, 5, 5, 5), tellheight = false)
+            ## Rows that the page made before lie above it too.
             translate!(background.blockscene, 0, 0, -50)
-            push!(panel.backgrounds, background)
+            push!(page.backgrounds, background)
             outer[row, 1] = background
         end
         outer[row, 1] = grid
@@ -374,8 +463,8 @@ function place_cards!(panel::PlotEditor, lines)
     end
     around = Dict{Any, GridLayout}(card.outer => quiet_grid(; alignmode = Outside(8, 8, 6, 7), default_rowgap = 6)
         for card in lines if card.outer !== nothing)
-    panel.cards = map(lines) do card
-        outer = card.outer === nothing ? panel.grid : around[card.outer]
+    page.cards = map(lines) do card
+        outer = card.outer === nothing ? page.grid : around[card.outer]
         if haskey(around, card.key)
             grid = padded(0, 0, 0, 0)
             around[card.key][1, 1] = grid
@@ -386,7 +475,7 @@ function place_cards!(panel::PlotEditor, lines)
         end
         return Card(card.key, card.outer, grid, Row[])
     end
-    rowgap!(panel.grid, 10)
+    rowgap!(page.grid, 10)
     foreach(grid -> rowgap!(grid, 6), values(around))
     return
 end

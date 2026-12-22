@@ -5,7 +5,7 @@ use glam::{Mat3, Mat4, Vec3};
 use std::collections::HashMap;
 use wgpu_makie_proto::{
     AxisMeta, CameraState, CoordSpace, GlyphAtlasPatch, GlyphMetric, LayoutBlockKind, LayoutMeta,
-    PlotPayload, PrimitiveKind, SceneState, ServerMessage, TypedBuffer,
+    PlotPayload, PrimitiveKind, SceneState, ScrollState, ServerMessage, TypedBuffer,
 };
 
 #[derive(Debug, Clone)]
@@ -15,6 +15,10 @@ pub struct SceneNode {
     pub state: SceneState,
     /// The viewport that Julia sent.
     sent_viewport: [f32; 4],
+    /// How far up Julia sent the scene scrolled.
+    sent_scroll: f32,
+    /// How far the user has scrolled the scene down, in points, if they can scroll it.
+    scrolled: f64,
     /// The part of the viewport that shows. The contents of a scene that scrolls show only inside
     /// the scene that contains it.
     pub shown: [f32; 4],
@@ -55,6 +59,12 @@ pub struct SceneGraph {
     pub pending_atlas_patches: Vec<GlyphAtlasPatch>,
     pub glyph_metrics: HashMap<u32, GlyphMetric>,
     pub revision: u64,
+}
+
+/// `points` rounded to whole pixels, which keeps a text sharp while it moves.
+fn to_pixel(points: f64, px_per_unit: f32) -> f32 {
+    let scale = if px_per_unit > 0.0 { px_per_unit as f64 } else { 1.0 };
+    ((points * scale).round() / scale) as f32
 }
 
 impl SceneGraph {
@@ -111,6 +121,8 @@ impl SceneGraph {
                 let rev = self.revision + 1;
                 self.revision = rev;
                 let sent_viewport = scene.viewport;
+                let sent_scroll = scene.scroll[1];
+                let scrolled = self.keep_scroll(&mut scene);
                 let (parent, scroll) = (scene.parent, scene.scroll);
                 // Julia can send the scenes of a resized window in any order, so the scenes inside
                 // this one may be there already.
@@ -133,6 +145,8 @@ impl SceneGraph {
                     }
                     node.state = scene;
                     node.sent_viewport = sent_viewport;
+                    node.sent_scroll = sent_scroll;
+                    node.scrolled = scrolled;
                     node.revision = rev;
                 } else {
                     let initial_camera = scene.camera.clone();
@@ -143,6 +157,8 @@ impl SceneGraph {
                         SceneNode {
                             state: scene,
                             sent_viewport,
+                            sent_scroll,
+                            scrolled,
                             shown: sent_viewport,
                             initial_camera,
                             revision: rev,
@@ -152,10 +168,7 @@ impl SceneGraph {
                     self.rebuild_scene_order();
                 }
                 if moved {
-                    // The scenes inside this one move with it.
-                    for id in self.scenes.keys().copied().collect::<Vec<_>>() {
-                        self.place_scene(id);
-                    }
+                    self.place_scenes();
                 } else {
                     self.place_scene(id);
                 }
@@ -265,6 +278,71 @@ impl SceneGraph {
         }
     }
 
+    /// The height of the figure, in points, as Julia laid it out last.
+    pub fn root_height(&self) -> Option<f32> {
+        let root = self.scenes.get(self.scene_order.first()?)?;
+        Some(root.sent_viewport[3])
+    }
+
+    /// How far the user can scroll the scene `id` and how far they have, if they can scroll it.
+    pub(crate) fn scroll_place(&self, id: u64) -> Option<(f64, ScrollState)> {
+        let node = self.scenes.get(&id)?;
+        node.state.scroll_area.map(|area| (node.scrolled, area))
+    }
+
+    /// The scene that the user scrolls with the pointer at `pos`: the one drawn last.
+    pub(crate) fn scroll_scene_at(&self, pos: [f64; 2]) -> Option<u64> {
+        self.scene_order.iter().rev().copied().find(|id| {
+            self.scenes.get(id).is_some_and(|node| {
+                let [x, y, w, h] = node.shown.map(f64::from);
+                node.state.scroll_area.is_some_and(|area| !area.held)
+                    && (x..x + w).contains(&pos[0])
+                    && (y..y + h).contains(&pos[1])
+            })
+        })
+    }
+
+    /// The height of the window through which the user sees the contents of the scene `id`.
+    pub(crate) fn scroll_height(&self, id: u64) -> f64 {
+        let around = self.scenes.get(&id).and_then(|node| self.scenes.get(&node.state.parent?));
+        around.map_or(1.0, |node| node.sent_viewport[3].max(1.0) as f64)
+    }
+
+    /// Scroll the scene `id` down to `scrolled` points. Returns whether it moved.
+    pub(crate) fn scroll_to(&mut self, id: u64, scrolled: f64) -> bool {
+        let Some(node) = self.scenes.get_mut(&id).filter(|node| node.scrolled != scrolled) else {
+            return false;
+        };
+        let area = node.state.scroll_area.map_or(0.0, |area| area.scrolled as f64);
+        node.state.scroll[1] = to_pixel(node.sent_scroll as f64 - area + scrolled, self.px_per_unit);
+        node.scrolled = scrolled;
+        self.revision += 1;
+        self.place_scenes();
+        true
+    }
+
+    /// Give a scene from Julia the place to which the user has scrolled it, unless the program has
+    /// scrolled it since. Returns how far down that is.
+    fn keep_scroll(&self, scene: &mut SceneState) -> f64 {
+        let Some(new) = scene.scroll_area else {
+            return 0.0;
+        };
+        let sent = new.scrolled as f64;
+        let Some((scrolled, old)) = self.scroll_place(scene.id).filter(|(_, old)| old.version == new.version) else {
+            return sent;
+        };
+        // Contents that became shorter end at the bottom of the window.
+        let kept = if scrolled <= old.length as f64 { scrolled.min(new.length as f64) } else { scrolled };
+        scene.scroll[1] = to_pixel(scene.scroll[1] as f64 - sent + kept, self.px_per_unit);
+        kept
+    }
+
+    fn place_scenes(&mut self) {
+        for id in self.scenes.keys().copied().collect::<Vec<_>>() {
+            self.place_scene(id);
+        }
+    }
+
     /// Move the viewport of a scene by its `scroll` and by that of each scene that contains it, and
     /// cut the part that shows where a scene that scrolls ends.
     fn place_scene(&mut self, id: u64) {
@@ -279,7 +357,7 @@ impl SceneGraph {
         let mut around: Option<[f32; 4]> = None;
         let mut area = None;
         for node in path.into_iter().rev() {
-            if node.state.scroll != [0.0; 2] {
+            if node.state.scroll != [0.0; 2] || node.state.scroll_area.is_some() {
                 area = match (area, around) {
                     (Some(a), Some(b)) => Some(intersection(a, b)),
                     (a, b) => a.or(b),
@@ -575,7 +653,7 @@ pub fn resolve_scene_lights(scene: &SceneState) -> ResolvedLights {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use wgpu_makie_proto::{AxisScale, CameraState, GlyphMetric, LightState};
 
@@ -610,7 +688,7 @@ mod tests {
         assert!(graph.revision > revision);
     }
 
-    fn dummy_scene(id: u64, proj_00: f32) -> SceneState {
+    pub(crate) fn dummy_scene(id: u64, proj_00: f32) -> SceneState {
         let mut proj = Mat4::IDENTITY.to_cols_array();
         proj[0] = proj_00;
         SceneState {
@@ -622,6 +700,7 @@ mod tests {
             visible: true,
             z: 0.0,
             scroll: [0.0; 2],
+            scroll_area: None,
             camera: CameraState {
                 view: Mat4::IDENTITY.to_cols_array(),
                 projection: proj,

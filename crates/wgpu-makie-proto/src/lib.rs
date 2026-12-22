@@ -302,6 +302,23 @@ pub struct LightState {
     pub point_lights: Vec<PointLightState>,
 }
 
+/// How the user scrolls a scene up and down. The viewer moves the scene, and tells Julia with
+/// `ClientMessage::SceneScrolled`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ScrollState {
+    /// How far down the scene is scrolled in `SceneState::scroll`, in points.
+    pub scrolled: f32,
+    /// How far the user can scroll down, in points.
+    pub length: f32,
+    /// How many points one step of a mouse wheel scrolls.
+    pub step: f32,
+    /// Julia raises the version when the program scrolls the scene. As long as the version stays the
+    /// same, the scene stays where the viewer has it: `scrolled` can be older.
+    pub version: u32,
+    /// Whether the scene stays where it is, and its contents take the scroll, such as an open list.
+    pub held: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneState {
     pub id: u64,
@@ -319,6 +336,9 @@ pub struct SceneState {
     /// right and up. A program scrolls by this value alone, so the plots stay as they are.
     #[serde(default)]
     pub scroll: [f32; 2],
+    /// How the user scrolls the scene, if they can.
+    #[serde(default)]
+    pub scroll_area: Option<ScrollState>,
     pub camera: CameraState,
     pub lights: LightState,
 }
@@ -1234,6 +1254,13 @@ pub enum ClientMessage {
         fov: f32,
         #[serde(default)]
         seq: u64,
+    },
+    /// The user has scrolled a scene down by `scrolled` points since `version` of its
+    /// `ScrollState`. Past the ends of the contents, `scrolled` is below 0 or above the length.
+    SceneScrolled {
+        scene_id: u64,
+        scrolled: f32,
+        version: u32,
     },
     SelectionChanged {
         plot_id: Option<u64>,

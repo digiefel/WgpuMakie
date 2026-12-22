@@ -83,13 +83,19 @@ end
 "The place of a line: its row, and the grid in it that takes the blocks."
 struct LinePlace
     panel::PlotEditor
+    page::Page
     row::Row
     grid::GridLayout
 end
 
 # Make a block of the type `B` in the given columns of the line.
 function add!(place::LinePlace, B, columns; kw...)
-    block = B(place.panel.area.scene; kw...)
+    block = B(place.page.area.scene; kw...)
+    ## The layout sets the place of every block again at each change. A block that stays in its place
+    ## then needs no new plots.
+    block.layoutobservables.computedbbox.ignore_equal_values = true
+    block isa Union{Dropdown, ColorButton} &&
+        on(open -> take_scroll!(place.page.area, block, open), block.blockscene, block.is_open)
     push!(place.row.blocks, block)
     place.grid[1, columns] = block
     return block
@@ -100,7 +106,7 @@ function inside(place::LinePlace, columns, count; gap = 4)
     inner = quiet_grid(1, count)
     place.grid[1, columns] = inner
     count > 1 && colgap!(inner, gap)
-    return LinePlace(place.panel, place.row, inner)
+    return LinePlace(place.panel, place.page, place.row, inner)
 end
 
 const LEFT_CORNERS = (4, 0, 0, 4)
@@ -152,7 +158,7 @@ function field!(commit, place, columns, text; hint = "", font = CODE_FONT, corne
         textcolor_placeholder = HINT_TEXT, boxcolor = :transparent, boxcolor_hover = :transparent,
         boxcolor_focused = :transparent, bordercolor = :transparent, bordercolor_hover = :transparent,
         bordercolor_focused = INDIGO, borderwidth = 1, cornerradius = 4, textpadding = (4, 4, 2, 2), cursorcolor = :white)
-    scene = place.panel.area.scene
+    scene = place.page.area.scene
     shown = Ref(text)
     on(field.blockscene, field.focused) do focused
         typed = strip(field.displayed_string[])
@@ -174,7 +180,7 @@ end
 
 function dropdown!(pick, place, columns, options::Choice, label; corners = (4, 4, 4, 4), labelcolor = VALUE_TEXT, settings...)
     dropdown = add!(place, Dropdown, columns; options = options.options, notes = options.notes, label, corners, labelcolor,
-        visible_area = () -> visible_area(place.panel.area), settings...)
+        visible_area = () -> visible_area(place.page.area), settings...)
     on(pick, dropdown.blockscene, dropdown.picked)
     return dropdown
 end
@@ -252,7 +258,7 @@ end
 function control!(edit, type_code, place, ::Swatch, code)
     inner = inside(place, 2, 2; gap = 6)
     swatch = add!(inner, ColorButton, 1; width = 40, tellwidth = true, color = _color(code),
-        visible_area = () -> visible_area(place.panel.area))
+        visible_area = () -> visible_area(place.page.area))
     text = add!(inner, Plate, 2; label = code, labelcolor = MUTED_TEXT, align = :left, padding = 0, height = 20)
     on(color -> edit(color_code(color)), swatch.blockscene, swatch.picked)
     on_click(type_code, text)

@@ -402,6 +402,23 @@ end
         @test red_rows() == 0
         ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, Mouse.press)
         @test field.focused[]
+        ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, Mouse.release)
+
+        ## The viewer tells how far the user has scrolled, and its number is too old once the program
+        ## has scrolled the area.
+        camera = area.camera
+        version = camera.version
+        WgpuMakie.scrolled!(camera, 50.0f0, version)
+        @test camera.scrolled == 50 && camera.version == version
+        @test red_rows() == 0
+        WgpuMakie.scroll!(area, 0)
+        @test red_rows() == 50
+        WgpuMakie.scrolled!(camera, 60.0f0, version)
+        @test camera.scrolled == 0
+        WgpuMakie.set_visible!(area, false)
+        @test red_rows() == 0
+        WgpuMakie.set_visible!(area, true)
+        @test red_rows() == 50
     end
 
     @testset "High-throughput streaming & large-N LOD rendering" begin
@@ -1277,6 +1294,28 @@ end
             @test isopen(third_screen) && third_screen.viewer !== viewer
             close(third_screen)
         end
+
+        # macOS keeps the main thread while the user drags the edge of a window. The call to `uv_sleep`
+        # keeps it here.
+        Threads.nthreads(:default) + Threads.nthreads(:interactive) > 1 &&
+            @testset "The figure follows the window while the user drags its edge" begin
+                Base.Experimental.make_io_thread()
+                fig = Figure(size = (300, 200))
+                screen = display(WgpuMakie.Screen(; visible = true), fig)
+                Sys.isapple() || errormonitor(Threads.@spawn WgpuMakie._answer_during_drag!(screen.viewer))
+                sleep(0.5)
+                size_during_drag = Threads.@spawn begin
+                    sleep(0.2)
+                    WgpuMakie._enqueue_viewer_event!(screen, Dict{String, Any}(
+                        "op" => "resize_event", "width" => 340, "height" => 220, "px_per_unit" => 1.0))
+                    @ccall uv_async_send(screen.viewer.wake.handle::Ptr{Cvoid})::Cint
+                    sleep(0.8)
+                    size(fig.scene)
+                end
+                WgpuMakie._hold_main_thread(() -> @ccall gc_safe = true uv_sleep(1500::Cuint)::Cvoid)
+                @test fetch(size_during_drag) == (340, 220)
+                close(screen)
+            end
     end
 end
 

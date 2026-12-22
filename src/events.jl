@@ -57,6 +57,40 @@ function _apply_camera3d!(screen, updates::Dict{UInt64, Tuple{Dict{String, Any},
     return nothing
 end
 
+# Handle the events that wait, then send the update that waits for the viewer, if there is one.
+function _handle_events!(screen)
+    while screen.open
+        rsz, cam3d, ev_list = @lock screen.event_lock begin
+            r = screen.pending_resize[]
+            screen.pending_resize[] = nothing
+            c = copy(screen.pending_camera3d)
+            empty!(screen.pending_camera3d)
+            e = copy(screen.pending_events)
+            empty!(screen.pending_events)
+            (r, c, e)
+        end
+        isnothing(rsz) && isempty(cam3d) && isempty(ev_list) && break
+        try
+            @lock FIGURE_LOCK begin
+                isnothing(rsz) || _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
+                isempty(cam3d) || _apply_camera3d!(screen, cam3d)
+                for ev in ev_list
+                    _handle_viewer_event!(screen, ev)
+                end
+            end
+        catch err
+            @warn "Error processing viewer event" exception = (err, catch_backtrace())
+        end
+    end
+    ## A confirmation also wakes this task. After the events, so that one update has both.
+    try
+        @lock FIGURE_LOCK isnothing(screen.held_update) || flush_updates!(screen)
+    catch err
+        @warn "Failed to send the held update" exception = (err, catch_backtrace())
+    end
+    return nothing
+end
+
 function _ensure_event_worker!(screen)
     if !isnothing(screen.event_worker) && !istaskdone(screen.event_worker)
         return nothing
@@ -68,42 +102,7 @@ function _ensure_event_worker!(screen)
             catch
                 break
             end
-            while screen.open
-                rsz, cam3d, ev_list = @lock screen.event_lock begin
-                    r = screen.pending_resize[]
-                    screen.pending_resize[] = nothing
-                    c = copy(screen.pending_camera3d)
-                    empty!(screen.pending_camera3d)
-                    e = copy(screen.pending_events)
-                    empty!(screen.pending_events)
-                    (r, c, e)
-                end
-                if isnothing(rsz) && isempty(cam3d) && isempty(ev_list)
-                    break
-                end
-                screen.open || break
-                try
-                    @lock FIGURE_LOCK begin
-                        if !isnothing(rsz)
-                            _apply_resize!(screen, rsz[1], rsz[2], rsz[3])
-                        end
-                        if !isempty(cam3d)
-                            _apply_camera3d!(screen, cam3d)
-                        end
-                        for ev in ev_list
-                            _handle_viewer_event!(screen, ev)
-                        end
-                    end
-                catch err
-                    @warn "Error processing viewer event" exception = (err, catch_backtrace())
-                end
-            end
-            ## A confirmation also wakes this task. After the events, so that one update has both.
-            try
-                @lock FIGURE_LOCK isnothing(screen.held_update) || flush_updates!(screen)
-            catch err
-                @warn "Failed to send the held update" exception = (err, catch_backtrace())
-            end
+            _handle_events!(screen)
         end
     end
     return nothing
@@ -152,6 +151,12 @@ function _enqueue_viewer_event!(screen, msg::AbstractDict)
             sid = UInt64(msg["scene_id"])
             seq = UInt64(get(msg, "seq", 0))
             screen.pending_camera3d[sid] = (Dict{String, Any}(string(k) => v for (k, v) in pairs(msg)), seq)
+        elseif op == "scene_scrolled"
+            ## Only the last place of a scene that scrolls matters.
+            last_ev = isempty(screen.pending_events) ? nothing : last(screen.pending_events)
+            replaces = !isnothing(last_ev) && last_ev["op"] == op && last_ev["scene_id"] == msg["scene_id"]
+            replaces && pop!(screen.pending_events)
+            push!(screen.pending_events, Dict{String, Any}(string(k) => v for (k, v) in pairs(msg)))
         elseif op == "pointer_event" && get(msg, "kind", "move") == "move"
             ev_dict = Dict{String, Any}(string(k) => v for (k, v) in pairs(msg))
             if !isempty(screen.pending_events)
@@ -274,6 +279,9 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
         h = Int(msg["height"])
         ppu = Float64(msg["px_per_unit"])
         _apply_resize!(screen, w, h, ppu)
+    elseif op == "scene_scrolled"
+        scrolled = get(screen.id_to_scene, UInt64(msg["scene_id"]), nothing)
+        isnothing(scrolled) || scrolled!(Makie.cameracontrols(scrolled), Float32(msg["scrolled"]), UInt32(msg["version"]))
     elseif op == "key_event"
         _apply_key_event!(evs, msg)
     elseif op == "pointer_event"

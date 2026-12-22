@@ -247,16 +247,15 @@ function _ensure_viewer!(screen::Screen, scene::Scene)
     if !isnothing(screen.viewer) && screen.viewer.open[]
         return screen.viewer
     end
-    on_event = msg -> _enqueue_viewer_event!(screen, msg)
-    screen.config.visible || return _connect!(screen, scene, start_viewer!(on_event; headless = true))
-    screen.shares_window || return _connect!(screen, scene, start_viewer!(on_event))
+    screen.config.visible || return _connect!(screen, scene, start_viewer!(screen; headless = true))
+    screen.shares_window || return _connect!(screen, scene, start_viewer!(screen))
     owner = SHARED_WINDOW[]
     viewer = isnothing(owner) ? nothing : owner.viewer
     if viewer isa NativeViewer && viewer.open[]
         _release!(owner)
-        viewer.on_event = on_event
+        viewer.screen = screen
     else
-        viewer = start_viewer!(on_event)
+        viewer = start_viewer!(screen)
     end
     SHARED_WINDOW[] = screen
     return _connect!(screen, scene, viewer)

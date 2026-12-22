@@ -89,9 +89,9 @@ function draw!(place::LinePlace, line::ThemeTiles)
         drawing, drawingcolor = theme_drawing(theme)
         cell = quiet_grid(2, 1)
         inner.grid[1, i] = cell
-        tile = Plate(place.panel.area.scene; color = LAYER_COLOR, strokecolor = border(theme, line), strokecolor_hover = MUTED_TEXT)
-        picture = Plate(place.panel.area.scene; drawing, drawingcolor, height = 18)
-        label = Plate(place.panel.area.scene; label = theme === nothing ? "none" : theme, labelcolor = MUTED_TEXT, fontsize = 10, height = 15)
+        tile = Plate(place.page.area.scene; color = LAYER_COLOR, strokecolor = border(theme, line), strokecolor_hover = MUTED_TEXT)
+        picture = Plate(place.page.area.scene; drawing, drawingcolor, height = 18)
+        label = Plate(place.page.area.scene; label = theme === nothing ? "none" : theme, labelcolor = MUTED_TEXT, fontsize = 10, height = 15)
         cell[1:2, 1], cell[1, 1], cell[2, 1] = tile, picture, label
         rowgap!(cell, 1)
         append!(place.row.blocks, (tile, picture, label))

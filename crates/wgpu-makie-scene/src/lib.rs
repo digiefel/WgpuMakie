@@ -4,6 +4,7 @@ pub mod inspector;
 pub mod manipulate;
 pub mod place;
 pub mod scene;
+pub mod scroll;
 pub mod ticks;
 
 pub use camera::{
@@ -22,4 +23,5 @@ pub use scene::{
     effective_light_dir, resolve_scene_lights, space_matrices, PlotEntry, ResolvedLights,
     SceneGraph, SceneNode, SpaceMatrices,
 };
+pub use scroll::{FingerPhase, Scroller};
 pub use ticks::{format_tick_number, generate_ticks, GeneratedTicks};
