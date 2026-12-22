@@ -6,7 +6,7 @@ use crate::gpu_resources::{
     CachedPlotGpu, GpuPlotRecord, GpuResourceCache,
 };
 use crate::oit::{self, OitPipelines, OitTargets};
-use crate::cull::{CullPipelines, Culled, Farthest, PieceKind, Pieces, GROUP_TRIANGLES, pieces_of};
+use crate::cull::{CullPipelines, Culled, Farthest, PieceKind, Pieces, pieces_of};
 use crate::layers::Layers;
 use crate::uniforms::{
     NO_LAYER,
@@ -127,7 +127,7 @@ impl RenderPipelines {
             bgl_sampler(2, false),
             bgl_tex2d(3, true),
             bgl_sampler(4, true),
-            // The boxes around groups of triangles, and the corners, for `cull.rs`.
+            // The pieces, and the corners, for `cull.rs`.
             only_compute(5),
             only_compute(6),
         ]);
@@ -153,7 +153,7 @@ impl RenderPipelines {
                 (SPRITES_WGSL, include_str!("shaders/sprites_bounds.wgsl"), &sprites.bgl),
                 (LINES_WGSL, include_str!("shaders/lines_bounds.wgsl"), &lines.bgl),
                 (MESHSCATTER_WGSL, include_str!("shaders/meshscatter_bounds.wgsl"), &meshscatter.bgl),
-                (MESH_WGSL, include_str!("shaders/mesh_bounds.wgsl"), &mesh.bgl),
+                (MESH_WGSL, concat!("const PLOT = 0;\n", include_str!("shaders/mesh_piece.wgsl"), include_str!("shaders/mesh_bounds.wgsl")), &mesh.bgl),
             ],
         );
         let oit = OitPipelines::new(device, color_format, MSAA_SAMPLES);
@@ -572,7 +572,7 @@ impl WgpuRenderer {
         for (&pid, entry) in &graph.plots {
             let Some(rec) = self.cache.plots.get(&pid) else { continue };
             let transparent = entry.payload.transparency;
-            let whole = |kind, count, vertices| Pieces { kind, count, vertices, corners: None, transparent, mesh_box: [[0.0; 3]; 2], viewport: [0.0; 4] };
+            let whole = |kind, count, vertices| Pieces { kind, count, vertices, mesh: None, transparent, mesh_box: [[0.0; 3]; 2], viewport: [0.0; 4] };
             let pieces = match &rec.gpu {
                 CachedPlotGpu::Sprites { instance_count, .. } => whole(PieceKind::Sprites, *instance_count, 4),
                 CachedPlotGpu::Lines { uploaded_idx_count, .. } => {
@@ -582,13 +582,14 @@ impl WgpuRenderer {
                 CachedPlotGpu::MeshScatter { instance_count, index_count, mesh_box, .. } => {
                     Pieces { mesh_box: *mesh_box, ..whole(PieceKind::MeshScatter, *instance_count, *index_count) }
                 }
-                CachedPlotGpu::Mesh { corners, .. } => {
-                    let count = (corners.len() as u32).div_ceil(3 * GROUP_TRIANGLES);
-                    Pieces { corners: Some(corners), ..whole(PieceKind::Mesh, count, 0) }
-                }
+                CachedPlotGpu::Mesh { pieces, .. } => Pieces { mesh: Some(pieces), ..whole(PieceKind::Mesh, pieces.firsts.len().saturating_sub(1) as u32, 0) },
                 _ => continue,
             };
-            most_pieces = most_pieces.max(pieces.count);
+            // A mesh is cut into pieces only if it has enough triangles.
+            let enough = if pieces.kind == PieceKind::Mesh { pieces.count > 0 } else { pieces.count >= pieces.kind.fewest() };
+            if pieces.kind != PieceKind::Mesh {
+                most_pieces = most_pieces.max(pieces.count);
+            }
             let scene = graph.scenes.get(&entry.payload.scene_id).map(|node| &node.state);
             let Some(scene) = scene.filter(|scene| scene.visible && entry.payload.visible) else { continue };
             let Some((viewport, _)) = self.scene_viewport_and_scissor(graph, scene, w, h) else { continue };
@@ -596,7 +597,7 @@ impl WgpuRenderer {
             // change which one that is. So a flat plot needs layers.
             let has_layers = self.layers.contains_key(&pid) && !matches!(&rec.gpu, CachedPlotGpu::Mesh { layers: None, .. });
             let has_order = || has_layers || entry.flat_depth(scene).is_none();
-            if (entry.is_opaque() || transparent) && pieces.count >= pieces.kind.fewest() && has_order() {
+            if (entry.is_opaque() || transparent) && enough && has_order() {
                 found.push((pid, Pieces { viewport, ..pieces }));
             }
         }
@@ -1949,7 +1950,7 @@ fn update_one_plot(
             PrimitiveKind::Mesh(d),
             CachedPlotGpu::Mesh {
                 index_buf,
-                boxes_buf,
+                pieces_buf,
                 uniform_buf,
                 color_tex,
                 color_tex_nearest,
@@ -2048,7 +2049,7 @@ fn update_one_plot(
                             binding: 4,
                             resource: wgpu::BindingResource::Sampler(cm_samp),
                         },
-                        wgpu::BindGroupEntry { binding: 5, resource: boxes_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 5, resource: pieces_buf.as_entire_binding() },
                         wgpu::BindGroupEntry { binding: 6, resource: index_buf.as_entire_binding() },
                     ],
                 }));
@@ -2058,7 +2059,7 @@ fn update_one_plot(
             PrimitiveKind::Voxels(d),
             CachedPlotGpu::Mesh {
                 index_buf,
-                boxes_buf,
+                pieces_buf,
                 uniform_buf,
                 color_tex,
                 color_tex_nearest,
@@ -2146,7 +2147,7 @@ fn update_one_plot(
                             binding: 4,
                             resource: wgpu::BindingResource::Sampler(cm_samp),
                         },
-                        wgpu::BindGroupEntry { binding: 5, resource: boxes_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 5, resource: pieces_buf.as_entire_binding() },
                         wgpu::BindGroupEntry { binding: 6, resource: index_buf.as_entire_binding() },
                     ],
                 }));

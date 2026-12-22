@@ -18,7 +18,7 @@
 //! such as text, mix with what is behind them, so they are drawn after all opaque plots, from the back to
 //! the front.
 //!
-//! The triangles of one polygon share a layer. If a polygon of more than 64 triangles overlaps itself, and only
+//! The triangles of one polygon share a layer. If a polygon that `cull.rs` cuts into pieces overlaps itself, and only
 //! part of it was visible in the last frame, the wrong part can be on top for one frame.
 //!
 //! This is done only for an axis with a plot of enough pieces for `cull.rs`, and only if all of its plots are

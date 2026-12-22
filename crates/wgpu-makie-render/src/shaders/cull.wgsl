@@ -1,7 +1,10 @@
 // Find the pieces of a plot that something nearer hides completely. A piece is what a plot draws many of:
-// a marker, a segment of a line, a mesh of a mesh scatter plot, or a group of triangles of a mesh. This file
-// continues sprites.wgsl, lines.wgsl, meshscatter.wgsl or mesh.wgsl, and a file for each of them with the function `piece_bounds`, which says
-// where a piece can appear. cull.rs explains when this shader runs.
+// a marker, a segment of a line, a mesh of a mesh scatter plot, or a few triangles of a mesh. cull.rs explains
+// when this shader runs.
+//
+// This file continues sprites.wgsl, lines.wgsl, meshscatter.wgsl or mesh.wgsl, and a file for each of them with
+// two functions. `piece_bounds` says where a piece can appear. `size_of` says how many numbers the pieces of a
+// word of 32 bits take in a list of lists.wgsl, for the bits that are set.
 
 // The rectangle that holds a piece on the screen, in pixels from the top left corner of the viewport, and
 // the depth of its nearest point.
@@ -34,7 +37,7 @@ struct Cull {
 @group(1) @binding(2) var<storage, read_write> visible: array<u32>;
 // A bit for each piece that still has to be drawn in this frame.
 @group(1) @binding(3) var<storage, read_write> missing: array<u32>;
-// The number of bits that are set in `visible` and in `missing`, for each group of 1024 pieces.
+// How much each group of 1024 pieces adds to the two lists of lists.wgsl, as `size_of` says.
 @group(1) @binding(4) var<storage, read_write> counts: array<vec2<u32>>;
 
 var<workgroup> visible_count: atomic<u32>;
@@ -95,8 +98,8 @@ fn cs_test(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
         let draw = select(now & ~visible[word], now, cull.transparent != 0u);
         visible[word] = now;
         missing[word] = draw;
-        atomicAdd(&visible_count, countOneBits(now));
-        atomicAdd(&missing_count, countOneBits(draw));
+        atomicAdd(&visible_count, size_of(word, now));
+        atomicAdd(&missing_count, size_of(word, draw));
     }
     workgroupBarrier();
     if (local == 0u) {

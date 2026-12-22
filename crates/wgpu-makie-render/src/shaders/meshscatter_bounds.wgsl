@@ -7,3 +7,7 @@ fn piece_bounds(piece: u32) -> Bounds {
     }
     return bounds;
 }
+
+fn size_of(word: u32, bits: u32) -> u32 {
+    return countOneBits(bits);
+}

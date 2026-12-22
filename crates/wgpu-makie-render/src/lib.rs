@@ -833,12 +833,12 @@ mod tests {
         }
         // Waves that follow each other have very different colours, so a hole in one of them shows.
         let shades: Vec<f32> = (0..corners.len() / 3).map(|k| k / (81 * 81)).flat_map(|wave| [(wave % 2) as f32, (wave / 2 % 2) as f32, wave as f32 / 40.0, 1.0]).collect();
-        let mesh = |faces: &[u32]| PrimitiveKind::Mesh(MeshData {
-            positions: TypedBuffer::from_f32(&corners),
+        let mesh = |corners: &[f32], faces: &[u32], shades: &[f32]| PrimitiveKind::Mesh(MeshData {
+            positions: TypedBuffer::from_f32(corners),
             faces: TypedBuffer::from_u32(faces),
             normals: None,
             uvs: None,
-            colors: ColorSource::PerVertexRgba { data: TypedBuffer::from_f32(&shades) },
+            colors: ColorSource::PerVertexRgba { data: TypedBuffer::from_f32(shades) },
             colormap: None,
             uv_transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
             shading: false,
@@ -850,8 +850,19 @@ mod tests {
         });
         // At the end, the lower waves of the mesh go away, and it still has as many triangles.
         let upper: Vec<u32> = faces.iter().map(|&k| if k < 20 * 81 * 81 { k + 20 * 81 * 81 } else { k }).collect();
-        let (mesh, upper) = (mesh(&faces), mesh(&upper));
-        vec![("markers", markers.clone(), markers), ("a line", line.clone(), line), ("meshes", meshes.clone(), meshes), ("a mesh", mesh, upper)]
+        let (mut hexagons, mut parts, mut paints) = (vec![], vec![], vec![]);
+        for k in 0..40_000u32 {
+            let (at, paint) = ([(); 3].map(|_| 1.2 * random() - 0.6), [(); 3].map(|_| random()));
+            for corner in 0..6 {
+                let turn = std::f32::consts::FRAC_PI_3 * corner as f32;
+                hexagons.extend_from_slice(&[at[0] + 0.03 * turn.cos(), at[1] + 0.03 * turn.sin(), height * at[2]]);
+                paints.extend_from_slice(&[paint[0], paint[1], paint[2], 1.0]);
+            }
+            parts.extend((1..5).flat_map(|corner| [6 * k, 6 * k + corner, 6 * k + corner + 1]));
+        }
+        let polygons = mesh(&hexagons, &parts, &paints);
+        let (mesh, upper) = (mesh(&corners, &faces, &shades), mesh(&corners, &upper, &shades));
+        vec![("markers", markers.clone(), markers), ("polygons", polygons.clone(), polygons), ("a line", line.clone(), line), ("meshes", meshes.clone(), meshes), ("a mesh", mesh, upper)]
     }
 
     #[test]
