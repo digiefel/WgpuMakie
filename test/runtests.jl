@@ -12,6 +12,13 @@ function count_non_white(img)
     return count(c -> (red(c) < 0.96 || green(c) < 0.96 || blue(c) < 0.96), img)
 end
 
+# What the viewer gets about the tooltips of a plot.
+inspector_meta(plot) = (batch = WgpuMakie.Batch(); batch.messages = 1; map = WgpuMakie.open!(batch);
+    WgpuMakie.inspector!(batch, plot); WgpuMakie.close!(batch, map); only(WgpuMakie.messages(batch))["inspector"])
+
+# What the viewer gets about an axis.
+axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); only(WgpuMakie.messages(batch))["axis"])
+
 @testset "WgpuMakie Phase 1A" begin
     @test Makie.current_backend() === WgpuMakie
     # The sizes below are in pixels, so one pixel for each unit of the figure.
@@ -216,7 +223,7 @@ end
         end
         foreach(find_scatter, ax.scene.plots)
         @test leaf_scatter !== nothing
-        meta = WgpuMakie._extract_inspector_meta(leaf_scatter)
+        meta = inspector_meta(leaf_scatter)
         @test meta["label"] == "Run 1"
         @test meta["xlabel"] == "X val"
         @test meta["ylabel"] == "Y val"
@@ -456,7 +463,7 @@ end
         display(screen, fig)
         ## The ids of the plots in the next update.
         function sent_plots()
-            msgs = WgpuMakie._collect_flush_msgs!(screen)
+            msgs = WgpuMakie.messages(WgpuMakie._collect_flush_msgs!(screen, empty!(screen.batch)))
             return Set(msg["plot"]["id"] for msg in msgs if msg["op"] == "upsert_plot")
         end
         id(plot) = UInt64(objectid(plot))
@@ -788,9 +795,9 @@ end
         @test mscr.editor_visible[] == false
 
         # Zooming does not overwrite reset_limits
-        orig_reset = copy(WgpuMakie._extract_axis_meta(ax_l)["reset_limits"])
+        orig_reset = copy(axis_meta(ax_l)["reset_limits"])
         ax_l.targetlimits[] = GeometryBasics.Rect2d(1.5, 2.5, 1.0, 2.0)
-        zoomed_meta = WgpuMakie._extract_axis_meta(ax_l)
+        zoomed_meta = axis_meta(ax_l)
         @test zoomed_meta["reset_limits"] ≈ orig_reset
 
         # wait(screen) unblocks when window_closed arrives
@@ -810,7 +817,7 @@ end
         display(scr_i, fig_i.scene; figure = fig_i)
 
         # Decorations metadata reports Axis defaults and updates via set_axis_attr
-        ameta = WgpuMakie._extract_axis_meta(ax_i)
+        ameta = axis_meta(ax_i)
         @test ameta["decorations"]["xgridvisible"] == true
         @test ameta["decorations"]["xminorticksvisible"] == false
         @test ameta["decorations"]["topspinevisible"] == true
@@ -901,14 +908,16 @@ end
         display(scr3, fig3.scene; figure = fig3)
 
         # Child backdrop LineSegments inside ax3.blockscene inherit inspectable == false
-        bs_msgs = Dict{String, Any}[]
-        WgpuMakie._collect_scene_plots!(scr3, ax3.blockscene, ax3.blockscene.plots, bs_msgs, Ref(Int32(0)))
+        blockscene_plots = WgpuMakie.Batch()
+        WgpuMakie._collect_scene_plots!(scr3, ax3.blockscene, ax3.blockscene.plots, blockscene_plots, Ref(Int32(0)))
+        bs_msgs = WgpuMakie.messages(blockscene_plots)
         @test !isempty(bs_msgs)
         @test all(m -> !m["plot"]["inspectable"], bs_msgs)
 
         # Surface and MeshScatter report true colormap names, while layout reports Axis3 scene_id
-        data_msgs = Dict{String, Any}[]
-        WgpuMakie._collect_scene_plots!(scr3, ax3.scene, ax3.scene.plots, data_msgs, Ref(Int32(0)))
+        data_plots = WgpuMakie.Batch()
+        WgpuMakie._collect_scene_plots!(scr3, ax3.scene, ax3.scene.plots, data_plots, Ref(Int32(0)))
+        data_msgs = WgpuMakie.messages(data_plots)
         cmap_names = [m["plot"]["primitive"]["colormap"]["name"] for m in data_msgs if haskey(m["plot"]["primitive"], "colormap") && !isnothing(m["plot"]["primitive"]["colormap"])]
         @test ":plasma" in cmap_names
         @test ":turbo" in cmap_names

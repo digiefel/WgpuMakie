@@ -47,6 +47,7 @@ const FIGURE_LOCK = ReentrantLock()
 
 include("viewers.jl")
 include("protocol.jl")
+include("batch.jl")
 include("transport.jl")
 include("primitives.jl")
 include("scroll_area.jl")
@@ -126,13 +127,11 @@ public ScrollArea, content_height!, scroll!, set_visible!
         scr.scene = fig.scene
         scr.figure = fig
         scr.open = true
-        msgs = Dict{String, Any}[]
+        msgs = Batch(scr)
         _collect_figure_axes_msgs!(scr, fig, msgs)
         _collect_layout_meta_msg!(scr, fig, msgs)
         _collect_subtree_msgs!(scr, fig.scene, nothing, msgs)
-        append!(msgs, _collect_flush_msgs!(scr; include_axes = true, include_layout = true))
-        packed = MsgPack.pack(Dict{String, Any}("op" => "batch", "messages" => msgs))
-        MsgPack.unpack(packed)
+        messages(_collect_flush_msgs!(scr, msgs; include_axes = true, include_layout = true))
         _build_editor_snapshot(scr)
         _enqueue_viewer_event!(scr, Dict{String, Any}(
             "op" => "pointer_event",
@@ -143,13 +142,13 @@ public ScrollArea, content_height!, scroll!, set_visible!
             "modifiers" => 0x00,
         ))
         _apply_resize!(scr, 440, 320, 1.0)
-        resize_msgs = _collect_flush_msgs!(
-            scr;
+        _collect_flush_msgs!(
+            scr,
+            empty!(msgs);
             include_layout = true,
             update_layout = false,
             reconcile_tree = false,
         )
-        MsgPack.pack(Dict{String, Any}("op" => "batch", "messages" => resize_msgs))
         _handle_editor_command!(scr, Dict{String, Any}(
             "cmd" => "set_axis_attr",
             "axis_id" => UInt64(objectid(ax)),
@@ -189,7 +188,7 @@ public ScrollArea, content_height!, scroll!, set_visible!
                 "expr" => "10",
             ))
         end
-        _collect_flush_msgs!(scr; include_axes = true, include_layout = false)
+        _collect_flush_msgs!(scr, empty!(msgs); include_axes = true, include_layout = false)
 
         ## The panel of the plot editor, for a plot of two layers with a setting for each kind of control.
         entry(expr) = Dict{String, Any}("expr" => expr, "is_literal" => true)
@@ -211,7 +210,7 @@ public ScrollArea, content_height!, scroll!, set_visible!
         window.defer_flush[] = true
         Makie.push_screen!(window.scene, window)
         EditorPanel.click_through!(panel) do
-            MsgPack.pack(Dict{String, Any}("op" => "batch", "messages" => _collect_flush_msgs!(window; reconcile_tree = true)))
+            _collect_flush_msgs!(window, empty!(window.batch); reconcile_tree = true)
         end
         _clear_observers!(window)
         window.open = false

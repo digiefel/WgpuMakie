@@ -120,8 +120,12 @@ mutable struct Screen <: Makie.MakieScreen
     dirty_scenes::Set{Scene}
     dirty_axes::Set{Makie.Axis}
     dirty_plots::Set{Tuple{Scene, AbstractPlot}}
-    # The attributes of each plot that Makie changed since the last update.
-    changed_plots::Dict{Tuple{Scene, AbstractPlot}, Set{Symbol}}
+    # The `_PlotDirtyHook` of each plot whose attributes Makie changed since the last update.
+    changed_plots::Vector{Any}
+    # What the update in progress took from the four fields above.
+    taken::@NamedTuple{scenes::Vector{Scene}, axes::Vector{Makie.Axis}, plots::Vector{Tuple{Scene, AbstractPlot}}, changed::Vector{Any}}
+    # The messages of the last update, whose memory the next one uses again.
+    batch::Batch
     # The values from which the last message about each plot was made, by the name of the attribute.
     sent_values::Dict{UInt64, Dict{Symbol, Any}}
     defer_flush::Ref{Bool}
@@ -185,7 +189,9 @@ function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; sha
         Set{Scene}(),
         Set{Makie.Axis}(),
         Set{Tuple{Scene, AbstractPlot}}(),
-        Dict{Tuple{Scene, AbstractPlot}, Set{Symbol}}(),
+        [],
+        (scenes = Scene[], axes = Makie.Axis[], plots = Tuple{Scene, AbstractPlot}[], changed = []),
+        Batch(),
         Dict{UInt64, Dict{Symbol, Any}}(),
         Ref(false),
         Ref(false),
@@ -236,6 +242,8 @@ function Screen(; config...)
     return Screen(nothing, cfg; shares_window = false)
 end
 
+Batch(screen::Screen) = Batch(; shares_arrays = screen.viewer isa NativeViewer)
+
 Makie.isvisible(screen::Screen) = screen.config.visible
 # The fields refer back to the screen, so Julia's default printing never ends.
 Base.show(io::IO, screen::Screen) = print(io, "WgpuMakie.Screen(", isopen(screen) ? "open" : "closed", ")")
@@ -280,6 +288,7 @@ end
 # Make `vp` the viewer of `screen`, and send it the messages that come before the figure.
 function _connect!(screen::Screen, scene::Scene, vp::Viewer)
     screen.viewer = vp
+    screen.batch = Batch(screen)
     @lock FIGURE_LOCK begin
         empty!(screen.sent_points)
         screen.held_update = nothing
@@ -353,7 +362,7 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         # A new viewer has no glyphs yet.
         (isnothing(screen.viewer) || !screen.viewer.open[]) && empty!(screen.atlas_tracker)
         empty!(screen.sent_values)
-        init_msgs = Dict{String, Any}[]
+        init_msgs = Batch(; shares_arrays = !(screen.viewer isa ClientViewer))
         screen.defer_flush[] = true
         try
             _collect_figure_axes_msgs!(screen, screen.figure, init_msgs)
@@ -389,7 +398,7 @@ function Base.insert!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
         else
             ## The new plot is drawn after all others.
             z = Ref(maximum(values(screen.plot_zorder); init = Int32(0)))
-            msgs = Dict{String, Any}[]
+            msgs = Batch(screen)
             _collect_scene_plots!(screen, scene, Makie.Plot[plot], msgs, z)
             !isempty(msgs) && _send_batch!(screen, msgs)
         end
@@ -420,7 +429,8 @@ function Base.delete!(screen::Screen, scene::Scene, @nospecialize(plot::Abstract
             end
         end
         if !isnothing(screen.viewer) && screen.viewer.open[]
-            _send_batch!(screen, [Dict{String, Any}("op" => "remove_plot", "id" => pid)])
+            push_removed_plot!(empty!(screen.batch), pid)
+            _send_batch!(screen, screen.batch)
         end
         return nothing
     end

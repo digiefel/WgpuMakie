@@ -30,7 +30,7 @@ using Makie
 using Makie: Fixed, Keyboard, Mouse, Outside, campixel!, make_block_docstring
 using Observables
 using ..WgpuMakie: FIGURE_LOCK, Screen, ScrollArea, _active_gridlayout, _build_editor_snapshot, _enqueue_viewer_event!,
-    _eval_wgpu_expr, _extract_inspector_meta, content_height!, flush_updates!, rgbaf, scroll!, set_visible!, undo!,
+    _eval_wgpu_expr, content_height!, flush_updates!, point_labels, rgbaf, scroll!, set_visible!, undo!,
     visible_area, written_value
 
 export plot_editor

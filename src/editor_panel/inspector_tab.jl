@@ -25,16 +25,16 @@ end
 
 # The names and the values of a point of a plot: its coordinates, and the columns that the plot shows.
 function point_facts(plot, index)
-    meta = _extract_inspector_meta(plot)
+    (; xlabel, ylabel, zlabel, fields) = point_labels(plot)
     facts = Fact[]
     positions = haskey(plot, :positions) ? plot.positions[] : []
     if index in eachindex(positions)
-        names = (meta["xlabel"], meta["ylabel"], meta["zlabel"])
+        names = (xlabel, ylabel, zlabel)
         append!(facts, [Fact(name, number_text(value)) for (name, value) in zip(names, positions[index])])
     end
-    for (name, values) in meta["fields"]
+    for (name, values) in fields
         value = length(values) == 1 ? first(values) : get(values, index, nothing)
-        value === nothing || push!(facts, Fact(name, value))
+        value === nothing || push!(facts, Fact(string(name), string(value)))
     end
     return facts
 end
@@ -44,7 +44,7 @@ function point_lines(panel)
     (selection === nothing || selection[2] === nothing) &&
         return [Note("Click a point in the figure to see its values. With the brush of the figure, draw a rectangle to select several points.")]
     plot, index = selection
-    label = _extract_inspector_meta(plot)["label"]
+    label = point_labels(plot).label
     isempty(label) && (label = plot_name(plot))
     facts = point_facts(plot, index)
     copied = join(("$(fact.name): $(fact.value)" for fact in facts), '\n')
