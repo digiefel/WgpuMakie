@@ -3,9 +3,9 @@
 use crate::icons::{draw_icon, icon_button, icon_button_colored, tab_icon_button, IconKind};
 use crate::model::{EditorAction, EditorModel, EditorTab};
 use crate::widgets::{
-    add_slot_button, bool_or_expr_row, clear_slot_button, color_or_expr_row, colormap_or_expr_row, column_or_expr_row,
+    add_slot_button, bool_or_expr_row, clear_slot_button, color_or_expr_row, colormap_or_expr_row,
     expr_text_input,
-    combo_or_expr_row, fuzzy_pick, PickItem, FIELD_FILL, VALUE_TEXT,
+    combo_or_expr_row, fuzzy_popup, mapping_field, Pick, PickItem, FIELD_FILL, VALUE_TEXT,
     format_rgba_expr, parse_makie_color_expr, prop_row, section_card, segmented_choice,
     slider_or_expr_row, text_or_expr_row, ACCENT_AMBER, ACCENT_INDIGO,
     ACCENT_CORAL, ACCENT_STEEL, ACCENT_TEAL, ACCENT_VIOLET, CARD_STROKE, CLEAR_SLOT_WIDTH, LABEL_COL_WIDTH,
@@ -592,7 +592,7 @@ fn draw_layers_tab(
         return;
     }
 
-    section_card(ui, "Header Mappings", ACCENT_INDIGO, "mapping_header", true, |ui| {
+    section_card(ui, "Mapping", ACCENT_INDIGO, "mapping_header", true, |ui| {
         draw_mapping_rows(ui, model, &doc, None, &doc.header_mapping, actions);
     });
     ui.add_space(5.0);
@@ -739,7 +739,16 @@ fn draw_layers_tab(
     });
 }
 
-/// Draw the mapping rows of the header (`layer_id` is `None`) or of one layer.
+/// The list of columns of the field of `role` in the header (`layer_id` is `None`) or in a layer.
+fn mapping_popup_id(layer_id: Option<u32>, role: &str) -> egui::Id {
+    egui::Id::unique(("mapping", layer_id, role))
+}
+
+/// Draw the mapping of the header (`layer_id` is `None`) or of one layer, two fields to a line: the
+/// arguments first, then the named roles, such as `color`. The header always shows `x` and `y`. A
+/// layer shows only what it maps itself, on top of what the header gives it.
+// TODO: show the arguments of the plot type of the layer, such as `lower` and `upper` of `Band`, which
+// `argument_names` of Grafico gives.
 fn draw_mapping_rows(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
@@ -748,7 +757,7 @@ fn draw_mapping_rows(
     entries: &[wgpu_makie_proto::EditorMappingEntry],
     actions: &mut Vec<EditorAction>,
 ) {
-    // The column picker lists each column as `:name`, with a few of its values beside it.
+    // The list shows each column as `:name`, with a few of its values beside it.
     let labels: Vec<String> = doc.available_columns.iter().map(|c| format!(":{c}")).collect();
     let notes: Vec<String> = doc
         .available_columns
@@ -760,153 +769,100 @@ fn draw_mapping_rows(
     let columns: Vec<PickItem> =
         labels.iter().zip(&notes).map(|(label, note)| PickItem { label, note }).collect();
 
-    // The arguments of the mapping, numbered as in `mapping(a, b)`: what each one means depends on
-    // the plot type, such as the first of `Lines`, which is y when it is the only one. The protocol
-    // and Grafico call the first three `x`, `y` and `z`.
-    for (i, role) in POSITIONAL_ROLES.iter().enumerate() {
-        if let Some(entry) = entries.iter().find(|e| e.role == *role) {
-            draw_mapping_entry(ui, model, layer_id, entry, &(i + 1).to_string(), &columns, actions);
-        }
+    let mapped = |role: &str| entries.iter().find(|e| e.role == role);
+    // The role that the user just added keeps an empty field until it has a column.
+    let new_role = model.new_mapping.clone().filter(|(at, role)| *at == layer_id && mapped(role).is_none());
+    let new_role = new_role.as_ref().map(|(_, role)| role.as_str());
+    let arguments: Vec<&str> = POSITIONAL_ROLES
+        .iter()
+        .copied()
+        .filter(|r| mapped(r).is_some() || new_role == Some(*r) || layer_id.is_none() && *r != "z")
+        .collect();
+    let named: Vec<&str> = entries
+        .iter()
+        .map(|e| e.role.as_str())
+        .chain(new_role)
+        .filter(|r| !POSITIONAL_ROLES.contains(r))
+        .collect();
+    let mut lines = vec![arguments];
+    lines.extend(named.chunks(2).map(|roles| roles.to_vec()));
+    // The `+` of the header follows its last named role. That of a layer is in its heading.
+    if layer_id.is_none() && named.len() % 2 == 0 {
+        lines.push(vec![]);
     }
-    // `+` adds the column as the argument after the last one.
-    if let Some(role) = next_argument(entries) {
+    let last = lines.len() - 1;
+    for (i, roles) in lines.iter().enumerate() {
+        if roles.is_empty() && !(layer_id.is_none() && i == last) {
+            continue;
+        }
         ui.horizontal(|ui| {
-            ui.add_space(LABEL_COL_WIDTH + ui.spacing().item_spacing.x);
-            let clicked = column_pick(ui, &mut model.add_argument_col, &format!("add_arg_col_{layer_id:?}"), &columns);
-            if clicked && !model.add_argument_col.trim().is_empty() {
-                add_mapping(model, actions, layer_id, role, model.add_argument_col.trim().to_string());
+            let fields = roles.len().max(2) as f32;
+            let width = (ui.available_width() - ui.spacing().item_spacing.x * (fields - 1.0)) / fields;
+            for role in roles {
+                draw_mapping_field(ui, model, layer_id, role, mapped(role), &columns, width, actions);
+            }
+            if layer_id.is_none() && i == last {
+                add_role_button(ui, model, layer_id, entries);
             }
         });
     }
-
-    // The named roles, such as `color`, as in `mapping(a, b; color = c)`.
-    for entry in entries.iter().filter(|e| !POSITIONAL_ROLES.contains(&e.role.as_str())) {
-        draw_mapping_entry(ui, model, layer_id, entry, &entry.role, &columns, actions);
-    }
-    let unmapped: Vec<&str> = MAPPING_ROLES
-        .iter()
-        .copied()
-        .filter(|r| !POSITIONAL_ROLES.contains(r) && !entries.iter().any(|e| e.role == *r))
-        .collect();
-    if !unmapped.contains(&model.add_mapping_role.as_str()) {
-        model.add_mapping_role.clear();
-    }
-    ui.horizontal(|ui| {
-        let role = if model.add_mapping_role.is_empty() {
-            egui::RichText::new("role").weak()
-        } else {
-            egui::RichText::new(&model.add_mapping_role)
-        };
-        egui::ComboBox::from_id_salt(format!("add_map_role_{layer_id:?}"))
-            .selected_text(role)
-            .width(LABEL_COL_WIDTH)
-            .show_ui(ui, |ui| {
-                for &r in &unmapped {
-                    ui.selectable_value(&mut model.add_mapping_role, r.to_string(), r);
-                }
-            });
-        let clicked = column_pick(ui, &mut model.add_mapping_col, &format!("add_map_col_{layer_id:?}"), &columns);
-        if clicked && !model.add_mapping_role.is_empty() && !model.add_mapping_col.trim().is_empty() {
-            let role = model.add_mapping_role.clone();
-            add_mapping(model, actions, layer_id, &role, model.add_mapping_col.trim().to_string());
-        }
-    });
 }
 
-/// Draw the column picker of a row that adds a mapping, and its `+` in the column of the `×`
-/// buttons. Returns whether the user clicked `+`.
-fn column_pick(ui: &mut egui::Ui, column: &mut String, id: &str, columns: &[PickItem]) -> bool {
-    let val_w = (ui.available_width() - CLEAR_SLOT_WIDTH).max(36.0);
-    if !columns.is_empty() {
-        if column.trim().is_empty() {
-            *column = columns[0].label.to_string();
-        }
-        let current = column.trim().to_string();
-        if let (Some(i), _) = fuzzy_pick(ui, id, &current, columns, val_w) {
-            *column = columns[i].label.to_string();
-        }
-    } else {
-        ui.add(egui::TextEdit::singleline(column).hint_text(":column").desired_width(val_w));
-    }
-    add_slot_button(ui, "Add").clicked()
-}
-
-/// Add the mapping of `role` to `value_expr`, which undo removes.
-fn add_mapping(
-    model: &mut EditorModel,
-    actions: &mut Vec<EditorAction>,
-    layer_id: Option<u32>,
-    role: &str,
-    value_expr: String,
-) {
-    model.push_command(
-        actions,
-        EditorCommand::SetMapping { layer_id, role: role.to_string(), value_expr, label: None, transform_expr: None },
-        Some(EditorCommand::RemoveMapping { layer_id, role: role.to_string() }),
-    );
-}
-
-/// Draw the row of one mapping, with `label` before its value: its number for an argument, or its
-/// role, such as `color`.
-fn draw_mapping_entry(
+/// Draw the field of `role`, whose mapping is `entry` if it has one.
+#[allow(clippy::too_many_arguments)]
+fn draw_mapping_field(
     ui: &mut egui::Ui,
     model: &mut EditorModel,
     layer_id: Option<u32>,
-    entry: &wgpu_makie_proto::EditorMappingEntry,
-    label: &str,
+    role: &str,
+    entry: Option<&wgpu_makie_proto::EditorMappingEntry>,
     columns: &[PickItem],
+    width: f32,
     actions: &mut Vec<EditorAction>,
 ) {
-    let row_key = format!("map_{layer_id:?}_{}", entry.role);
-    let mut next_val: Option<String> = None;
-    let cleared = with_clear_button(ui, true, |ui| {
-        next_val = if !columns.is_empty() && !model.expr_mode.contains(&row_key) {
-            column_or_expr_row(ui, model, &row_key, label, &entry.value_expr, columns)
-        } else {
-            text_or_expr_row(ui, model, &row_key, label, &entry.value_expr)
-        };
-    });
-    if let Some(new_val) = next_val {
-        let prev_val = entry.value_expr.clone();
-        let next_label = if new_val == prev_val { entry.label.clone() } else { None };
-        model.push_command(
-            actions,
-            EditorCommand::SetMapping {
-                layer_id,
-                role: entry.role.clone(),
-                value_expr: new_val,
-                label: next_label,
-                transform_expr: entry.transform_expr.clone(),
-            },
-            Some(EditorCommand::SetMapping {
-                layer_id,
-                role: entry.role.clone(),
-                value_expr: prev_val,
-                label: entry.label.clone(),
-                transform_expr: entry.transform_expr.clone(),
-            }),
-        );
-    }
-    if cleared {
-        model.push_command(
-            actions,
-            EditorCommand::RemoveMapping { layer_id, role: entry.role.clone() },
-            Some(EditorCommand::SetMapping {
-                layer_id,
-                role: entry.role.clone(),
-                value_expr: entry.value_expr.clone(),
-                label: entry.label.clone(),
-                transform_expr: entry.transform_expr.clone(),
-            }),
-        );
+    let is_new = entry.is_none() && model.new_mapping == Some((layer_id, role.to_string()));
+    let value = entry.map_or("", |e| e.value_expr.as_str());
+    let popup_id = mapping_popup_id(layer_id, role);
+    let Some(changed) = mapping_field(ui, popup_id, role, value, columns, width, entry.is_some() || is_new) else {
+        return;
+    };
+    let set = |value_expr: String, label: Option<String>, transform_expr: Option<String>| {
+        EditorCommand::SetMapping { layer_id, role: role.to_string(), value_expr, label, transform_expr }
+    };
+    let remove = EditorCommand::RemoveMapping { layer_id, role: role.to_string() };
+    let before = entry.map(|e| set(e.value_expr.clone(), e.label.clone(), e.transform_expr.clone()));
+    if !changed.is_empty() {
+        // Another column keeps the function of the mapping, unless the user typed the whole of it.
+        let transform = entry.and_then(|e| e.transform_expr.clone()).filter(|_| !changed.contains("=>"));
+        model.push_command(actions, set(changed, None, transform), Some(before.unwrap_or(remove)));
+    } else if before.is_some() {
+        model.push_command(actions, remove, before);
+    } else {
+        model.new_mapping = None;
     }
 }
 
-/// The role, in the protocol, of the argument after the last one that has a value, such as `y`
-/// for a mapping of one argument; `None` once the mapping has three.
-fn next_argument(entries: &[wgpu_makie_proto::EditorMappingEntry]) -> Option<&'static str> {
-    let last = POSITIONAL_ROLES.iter().rposition(|r| entries.iter().any(|e| e.role == *r));
-    POSITIONAL_ROLES.get(last.map_or(0, |i| i + 1)).copied()
+/// Draw the `+` that adds a role to a mapping: the user picks the role, and then its column in the
+/// list of the new field.
+fn add_role_button(
+    ui: &mut egui::Ui,
+    model: &mut EditorModel,
+    layer_id: Option<u32>,
+    entries: &[wgpu_makie_proto::EditorMappingEntry],
+) {
+    let roles: Vec<PickItem> = MAPPING_ROLES
+        .iter()
+        .filter(|r| !entries.iter().any(|e| e.role == **r) && !(layer_id.is_none() && ["x", "y"].contains(*r)))
+        .map(|r| PickItem { label: r, note: "" })
+        .collect();
+    let button = add_slot_button(ui, "Map color, marker, row, …");
+    let role = match fuzzy_popup(ui, &button, mapping_popup_id(layer_id, "+"), &roles, Some("")) {
+        Some(Pick::Item(i)) => roles[i].label.to_string(),
+        Some(Pick::Code(typed)) if typed.chars().all(|c| c.is_alphanumeric() || c == '_') => typed,
+        _ => return,
+    };
+    egui::Popup::open_id(ui.ctx(), mapping_popup_id(layer_id, &role));
+    model.new_mapping = Some((layer_id, role));
 }
 
 fn draw_visual_attr_row(
@@ -1052,7 +1008,7 @@ fn draw_layer_properties(
         );
     }
 
-    // Sub-headings carry the code's names, `mapping` and `visual`, with a rule to the right edge.
+    // Sub-headings carry the code's names, `mapping` and `visual`, with a rule to the right.
     let sub_heading = |ui: &mut egui::Ui, name: &str| {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -1061,7 +1017,14 @@ fn draw_layer_properties(
             ui.painter().hline(r.x_range(), r.center().y, egui::Stroke::new(1.0, CARD_STROKE));
         });
     };
-    sub_heading(ui, "mapping");
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("mapping").strong());
+        let rule = egui::vec2(ui.available_width() - CLEAR_SLOT_WIDTH, 18.0);
+        let (r, _) = ui.allocate_exact_size(rule, egui::Sense::hover());
+        ui.painter().hline(r.x_range(), r.center().y, egui::Stroke::new(1.0, CARD_STROKE));
+        add_role_button(ui, model, Some(layer.id), &layer.mapping);
+    });
     draw_mapping_rows(ui, model, doc, Some(layer.id), &layer.mapping, actions);
 
     if named {
@@ -3360,7 +3323,7 @@ pub fn draw_canvas_overlays(
                 6.2,
             );
         }
-        if let Some((pid, _, pos)) = model.hovered_sample {
+        if let Some((pid, idx, pos)) = model.hovered_sample {
             draw_sample_indicator(
                 &painter,
                 graph,
@@ -3372,8 +3335,56 @@ pub fn draw_canvas_overlays(
                 135,
                 5.5,
             );
+            draw_hover_tooltip(ctx, graph, model, (pid, idx, pos), plot_rect_pts, &to_egui_pt);
         }
     }
+}
+
+// Draw the values of a plot element beside it, inside the plot.
+fn draw_hover_tooltip(
+    ctx: &egui::Context,
+    graph: &SceneGraph,
+    model: &EditorModel,
+    (plot_id, idx, pos): (u64, u32, [f64; 3]),
+    plot_rect_pts: egui::Rect,
+    to_egui_pt: &impl Fn([f32; 2]) -> egui::Pos2,
+) {
+    let (Some(entry), Some((point_px, _, is_3d))) = (
+        graph.plots.get(&plot_id),
+        wgpu_makie_scene::project_plot_point_px(graph, plot_id, pos),
+    ) else {
+        return;
+    };
+    let text = model
+        .custom_tooltips
+        .get(&(plot_id, idx))
+        .cloned()
+        .unwrap_or_else(|| format_tooltip(entry.payload.inspector.as_ref(), pos, idx, is_3d));
+    // On the side of the point with more space, so that the tooltip does not cover the point.
+    let point = to_egui_pt(point_px);
+    let (corner, dx) = if point.x < plot_rect_pts.center().x {
+        (egui::Align2::LEFT_TOP, 14.0)
+    } else {
+        (egui::Align2::RIGHT_TOP, -14.0)
+    };
+    egui::Area::new(egui::Id::unique("wgpu_makie_hover_tooltip"))
+        .pivot(corner)
+        .fixed_pos(point + egui::vec2(dx, -14.0))
+        .constrain_to(plot_rect_pts.shrink(4.0))
+        .interactable(false)
+        .order(egui::Order::Tooltip)
+        .show(ctx, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                for (i, line) in text.lines().enumerate() {
+                    if i == 0 {
+                        ui.strong(line);
+                    } else {
+                        ui.monospace(line);
+                    }
+                }
+            });
+        });
 }
 
 fn draw_dashed_line(
@@ -3519,29 +3530,4 @@ pub fn draw_inline_text_editor(
     }
 
     actions
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entry(role: &str) -> wgpu_makie_proto::EditorMappingEntry {
-        wgpu_makie_proto::EditorMappingEntry {
-            role: role.into(),
-            value_expr: ":data.V".into(),
-            label: None,
-            transform_expr: None,
-        }
-    }
-
-    // `+` under the arguments adds the one after the last that has a value, whatever named roles
-    // the mapping has, and nothing once the mapping has three.
-    #[test]
-    fn plus_adds_the_next_argument() {
-        assert_eq!(next_argument(&[]), Some("x"));
-        assert_eq!(next_argument(&[entry("color")]), Some("x"));
-        assert_eq!(next_argument(&[entry("x"), entry("color")]), Some("y"));
-        assert_eq!(next_argument(&[entry("y")]), Some("z"));
-        assert_eq!(next_argument(&[entry("x"), entry("y"), entry("z")]), None);
-    }
 }

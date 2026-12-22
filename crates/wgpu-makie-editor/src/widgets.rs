@@ -657,47 +657,33 @@ struct PickState {
     cursor: usize,
 }
 
-/// Draw a button that shows `current`. A click on it opens a search field over a scrolling list
-/// of `items`: typing filters the list with [`fuzzy_match`], the arrow keys move, and Enter or a
-/// click picks. Returns the index in `items` of the picked item.
-pub fn fuzzy_pick(
-    ui: &mut egui::Ui,
-    id_salt: &str,
-    current: &str,
-    items: &[PickItem],
-    width: f32,
-) -> (Option<usize>, egui::Response) {
-    let height = ui.spacing().interact_size.y;
-    let (rect, button) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    let popup_id = ui.make_persistent_id(id_salt).with("pick");
-    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-    // Painted like egui's ComboBox, so both kinds of dropdown look the same.
-    let wv = if open { ui.visuals().widgets.open } else { *ui.style().interact(&button) };
-    ui.painter().rect(rect, wv.corner_radius, wv.weak_bg_fill, wv.bg_stroke, egui::StrokeKind::Inside);
-    let text_rect = rect.shrink2(egui::vec2(6.0, 0.0));
-    ui.painter().with_clip_rect(text_rect.with_max_x(rect.right() - 18.0)).text(
-        text_rect.left_center(),
-        egui::Align2::LEFT_CENTER,
-        current,
-        egui::TextStyle::Body.resolve(ui.style()),
-        wv.text_color(),
-    );
-    let c = egui::pos2(rect.right() - 10.0, rect.center().y);
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![c + egui::vec2(-4.5, -2.5), c + egui::vec2(4.5, -2.5), c + egui::vec2(0.0, 3.0)],
-        wv.fg_stroke.color,
-        egui::Stroke::NONE,
-    ));
-    let button = button.on_hover_cursor(egui::CursorIcon::PointingHand);
+/// What the user picked in a [`fuzzy_popup`]: an item, by its index, or the text they typed.
+pub enum Pick {
+    Item(usize),
+    Code(String),
+}
 
+/// Open a search field over a scrolling list of `items` at a click on `button`: typing filters the
+/// list with [`fuzzy_match`], the arrow keys move, and Enter or a click picks. With `code`, the
+/// search field starts with that text, and the user can also pick a text that matches no item, such
+/// as Julia code. `egui::Popup::open_id` opens the list `popup_id` without a click.
+pub fn fuzzy_popup(
+    ui: &mut egui::Ui,
+    button: &egui::Response,
+    popup_id: egui::Id,
+    items: &[PickItem],
+    code: Option<&str>,
+) -> Option<Pick> {
     let mut picked = None;
-    egui::Popup::from_toggle_button_response(&button)
+    let shown = egui::Popup::from_toggle_button_response(button)
         .id(popup_id)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .width(width.max(200.0))
+        .width(220.0)
         .show(|ui| {
             ui.visuals_mut().extreme_bg_color = FIELD_FILL;
-            let mut state: PickState = ui.data(|d| d.get_temp(popup_id)).unwrap_or_default();
+            let mut state: PickState = ui
+                .data(|d| d.get_temp(popup_id))
+                .unwrap_or_else(|| PickState { query: code.unwrap_or_default().to_string(), cursor: 0 });
             let mut shown: Vec<(usize, Vec<usize>)> = items
                 .iter()
                 .enumerate()
@@ -742,8 +728,12 @@ pub fn fuzzy_pick(
                     );
                 });
             });
-            if enter {
-                picked = shown.get(state.cursor).map(|(i, _)| *i);
+            let typed = state.query.trim().to_string();
+            let use_typed = code.is_some() && shown.is_empty() && !typed.is_empty();
+            if use_typed && (ui.button("Use as code").clicked() || enter) {
+                picked = Some(Pick::Code(typed));
+            } else if enter {
+                picked = shown.get(state.cursor).map(|(i, _)| Pick::Item(*i));
             }
 
             let font = egui::TextStyle::Body.resolve(ui.style());
@@ -777,7 +767,7 @@ pub fn fuzzy_pick(
                         resp.scroll_to_me(None);
                     }
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        picked = Some(*i);
+                        picked = Some(Pick::Item(*i));
                     }
                 }
             });
@@ -785,38 +775,82 @@ pub fn fuzzy_pick(
         });
     if picked.is_some() {
         egui::Popup::close_id(ui.ctx(), popup_id);
+    }
+    // The next opening starts with an empty search field, or with `code`.
+    if picked.is_some() || shown.is_none() {
         ui.data_mut(|d| d.remove::<PickState>(popup_id));
     }
-    (picked, button)
+    picked
 }
 
-/// Property row for a data column, picked with [`fuzzy_pick`], or Julia code when `ƒ` is on.
-/// `columns` holds one item per column, labeled `:name`.
-pub fn column_or_expr_row(
+/// Draw the field of one role of a mapping, such as `x`: the role, then the column or the Julia code
+/// that it maps, or an empty `value`. A click opens the list of `columns`, and the `×` of a field that
+/// is `removable` removes it. Returns the new value, which is empty for a removed one.
+pub fn mapping_field(
     ui: &mut egui::Ui,
-    model: &mut EditorModel,
-    key: &str,
-    label: &str,
-    current_expr: &str,
+    popup_id: egui::Id,
+    role: &str,
+    value: &str,
     columns: &[PickItem],
+    width: f32,
+    removable: bool,
 ) -> Option<String> {
-    let trimmed = current_expr.trim();
-    if !columns.iter().any(|c| c.label == trimmed) {
-        model.expr_mode.insert(key.to_string());
+    let height = ui.spacing().interact_size.y;
+    let (rect, button) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    // Painted like egui's ComboBox, so both kinds of dropdown look the same.
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let wv = if open { ui.visuals().widgets.open } else { *ui.style().interact(&button) };
+    ui.painter().rect(rect, wv.corner_radius, wv.weak_bg_fill, wv.bg_stroke, egui::StrokeKind::Inside);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let left = rect.left_center() + egui::vec2(6.0, 0.0);
+    let role_rect = ui.painter().text(left, egui::Align2::LEFT_CENTER, role, font.clone(), MUTED_LABEL);
+    let start = egui::pos2(role_rect.right() + 6.0, rect.center().y);
+    let end = rect.right() - 18.0;
+    let is_column = columns.iter().any(|c| c.label == value);
+    // A long value loses its start: the end tells `:data.Voltage_V`, shown as `…Voltage_V`, from
+    // `:data.Current_A`.
+    let name_start = value.rfind('.').filter(|_| is_column).map_or(0, |i| value[..i].chars().count());
+    let mut shown = value.to_string();
+    let mut cut = 0;
+    let text_width = |ui: &egui::Ui, text: &str| {
+        ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font.clone(), VALUE_TEXT).size().x)
+    };
+    while text_width(ui, &shown) > end - start.x && cut < value.chars().count() {
+        cut = (cut + 1).max(name_start + 1);
+        shown = format!("…{}", value.chars().skip(cut).collect::<String>());
     }
-    let mut out = None;
-    prop_row(ui, label, LABEL_COL_WIDTH, |ui| {
-        with_expr_toggle(ui, model, key, |ui, model, w| {
-            if model.expr_mode.contains(key) {
-                let (o, resp) = expr_text_input(ui, model, key, current_expr, w);
-                out = o;
-                resp
-            } else {
-                let (pick, resp) = fuzzy_pick(ui, key, trimmed, columns, w);
-                out = pick.map(|i| columns[i].label.to_string()).filter(|c| c != trimmed);
-                resp
-            }
-        });
-    });
-    out
+    ui.painter().text(start, egui::Align2::LEFT_CENTER, shown, font.clone(), wv.text_color());
+
+    let mut changed = None;
+    let mark = egui::Rect::from_center_size(egui::pos2(rect.right() - 10.0, rect.center().y), egui::vec2(16.0, height));
+    if removable {
+        let remove = ui
+            .interact(mark, popup_id.with("remove"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Remove");
+        let color = if remove.hovered() { ACCENT_CORAL } else { MUTED_LABEL };
+        ui.painter().text(mark.center(), egui::Align2::CENTER_CENTER, "×", font, color);
+        if remove.clicked() {
+            changed = Some(String::new());
+        }
+    } else {
+        let c = mark.center();
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![c + egui::vec2(-4.5, -2.5), c + egui::vec2(4.5, -2.5), c + egui::vec2(0.0, 3.0)],
+            wv.fg_stroke.color,
+            egui::Stroke::NONE,
+        ));
+    }
+    let mut button = button.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if cut > 0 {
+        button = button.on_hover_text(value);
+    }
+    // The search field of a column starts empty, and that of Julia code with the code, to edit it.
+    let code = if is_column { "" } else { value };
+    match fuzzy_popup(ui, &button, popup_id, columns, Some(code)) {
+        Some(Pick::Item(i)) => changed = Some(columns[i].label.to_string()),
+        Some(Pick::Code(typed)) => changed = Some(typed),
+        None => {}
+    }
+    changed.filter(|new| new != value || new.is_empty())
 }
