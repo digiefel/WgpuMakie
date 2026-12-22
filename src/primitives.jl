@@ -340,7 +340,7 @@ end
 # Keep a value to compare it with later. An array can be the same object as before and still have other
 # contents, so a small one is copied, over the last copy if that has the same size. A large one counts
 # as changed: comparing it would take as long as sending it.
-keep!(values, name, value) = (values[name] = value; nothing)
+keep!(values, name, @nospecialize(value)) = (values[name] = value; nothing)
 function keep!(values, name, value::Array{T, N}) where {T, N}
     (isbitstype(T) || T === Makie.NativeFont) && sizeof(value) <= LARGEST_KEPT || return (values[name] = TooLarge(); nothing)
     last = get(values, name, nothing)

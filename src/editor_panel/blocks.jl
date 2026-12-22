@@ -54,15 +54,24 @@ function wrap(text, font, fontsize, width; lines)
     return join((shorten(line, font, fontsize, width) for line in first(broken, lines)), '\n')
 end
 
+# The number of points that draw one rounded corner
+const ARC_POINTS = 8
+
 # The outline of `rect` with a radius for each corner: top left, top right, bottom right, bottom left.
 function rounded(rect, (tl, tr, br, bl))
     (x0, y0), (x1, y1) = minimum(rect), maximum(rect)
-    arc(x, y, r, start) = r == 0 ? [Point2f(x, y)] :
-        [Point2f(x + r * cos(t), y + r * sin(t)) for t in range(start, start + pi / 2; length = 8)]
-    return [
-        arc(x1 - tr, y1 - tr, tr, 0); arc(x0 + tl, y1 - tl, tl, pi / 2)
-        arc(x0 + bl, y0 + bl, bl, pi); arc(x1 - br, y0 + br, br, 3pi / 2)
-    ]
+    outline = sizehint!(Point2f[], 4 * ARC_POINTS)
+    corners = (
+        (x1 - tr, y1 - tr, tr, 0), (x0 + tl, y1 - tl, tl, pi / 2),
+        (x0 + bl, y0 + bl, bl, pi), (x1 - br, y0 + br, br, 3pi / 2),
+    )
+    for (x, y, r, start) in corners
+        for i in 1:(r == 0 ? 1 : ARC_POINTS)
+            t = start + (i - 1) / (ARC_POINTS - 1) * pi / 2
+            push!(outline, Point2f(x + r * cos(t), y + r * sin(t)))
+        end
+    end
+    return outline
 end
 
 """
