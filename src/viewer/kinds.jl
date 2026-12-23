@@ -24,9 +24,9 @@ end
 Attribute(name, width, value::Tuple, stages = 0x0) = Attribute(name, width, ntuple(i -> i <= length(value) ? Float32(value[i]) : 0.0f0, 4), stages)
 Attribute(name, width, value::Real, stages = 0x0) = Attribute(name, width, (value,), stages)
 
-# How many pieces a plot has: a rectangle for each point, a rectangle for each segment between two points, or triangles
-# between the points whose numbers are in the array `faces`.
-@enum Pieces::UInt8 EACH_POINT EACH_SEGMENT EACH_FACE
+# How many pieces a plot has: a rectangle for each point, a rectangle for each segment between two points, triangles between
+# the points whose numbers are in the array `faces`, or a rectangle for each string of a text.
+@enum Pieces::UInt8 EACH_POINT EACH_SEGMENT EACH_FACE EACH_STRING
 
 # The numbers of the attributes that the core itself looks at, or 0 for those that a kind lacks.
 struct Roles
@@ -34,6 +34,7 @@ struct Roles
     color::Int
     colormap::Int
     clip_planes::Int
+    strings::Int
     faces::Int
     segments::Int
     pattern::Int
@@ -41,6 +42,16 @@ struct Roles
     outlines::Int
     strokewidth::Int
     glowwidth::Int
+    presence::Int
+    model::Int
+    space::Int
+    transform_marker::Int
+    outline::Int
+    width::Int
+    scale::Int
+    written::Int
+    share_of_width::Int
+    moment::Int
 end
 
 """
@@ -53,6 +64,8 @@ struct Kind
     attributes::Vector{Attribute}
     places::Vector{Int}
     rows::Int
+    # Whether an attribute only has whole numbers, which can't be mixed between two figures.
+    steps::Vector{Bool}
     shader::Vector{ShaderPart}
     roles::Roles
 end
@@ -61,8 +74,11 @@ function Kind(name, pieces, attributes, shader)
     all = Attribute[EVERY_PLOT; attributes]
     places = Int[sum(rows, all[1:(i - 1)]; init = 0) for i in eachindex(all)]
     roles = Roles((something(findfirst(attribute -> attribute.name == string(role), all), 0) for role in fieldnames(Roles))...)
-    return Kind(name, pieces, all, places, sum(rows, all), shader, roles)
+    steps = Bool[attribute.name in STEPS for attribute in all]
+    return Kind(name, pieces, all, places, sum(rows, all), steps, shader, roles)
 end
+
+const STEPS = ("space", "nearest", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape")
 
 # The attributes of all kinds. `space` says in which units the points are: 0 for those of the data, 1 for pixels, 2 for a
 # share of the scene from 0 to 1, 3 for the space of the picture itself, and 4 for the data as the camera has turned them.
@@ -83,6 +99,8 @@ const EVERY_PLOT = [
     Attribute("nearest", 1, 0),
     # Whether a picture is smooth between its places: 1 or 0.
     Attribute("interpolate", 1, 0),
+    # How much of its opacity the plot or a piece of it has while it appears or disappears between two figures.
+    Attribute("presence", 1, 1, FRAGMENT),
 ]
 
 # `cap` is the shape of the ends: 0 for a cut at the point, 1 for a cut half a width behind it, 2 for round. With `segments`,
@@ -95,6 +113,8 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("segments", 1, 0),
     Attribute("pattern", 1, 0, FRAGMENT),
     Attribute("pattern_length", 1, 1),
+    # How much of its width a line has while it shrinks or grows.
+    Attribute("share_of_width", 1, 1),
 ], shader_parts("lines.wgsl"))
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
@@ -121,7 +141,11 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("strokecolor", 4, (0, 0, 0, 1), FRAGMENT),
     Attribute("glowwidth", 1, 0),
     Attribute("glowcolor", 4, 0),
-], shader_parts("shapes.wgsl"))
+    # 1 for a text that is written while it appears, instead of fading in.
+    Attribute("written", 1, 0),
+    # The strings of a text, for `melting.wgsl`.
+    Attribute("strings", 1, 0),
+], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")])
 
 # Meshes, polygons, bands and images. `uv` is the place of each point in the picture, which `uv_transform` changes first.
 const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
@@ -132,7 +156,24 @@ const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
     Attribute("uv_transform", 16, 0),
 ], shader_parts("triangles.wgsl"))
 
-const KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN]
+# A text that turns into another one, between two figures: `next_` stands before what belongs to the second text. The strings
+# are in the arrays `strings`: see `melting.wgsl`.
+const MELTING = Kind("melting", EACH_STRING, [
+    Attribute("position", 3, 0, VERTEX),
+    Attribute("next_position", 3, 0, VERTEX),
+    Attribute("rotation", 4, (0, 0, 0, 1), VERTEX),
+    Attribute("next_rotation", 4, (0, 0, 0, 1), VERTEX),
+    Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
+    Attribute("next_color", 4, (0, 0, 0, 1), FRAGMENT),
+    Attribute("strings", 1, 0, VERTEX | FRAGMENT),
+    Attribute("next_strings", 1, 0, VERTEX | FRAGMENT),
+    Attribute("outlines", 1, 0, FRAGMENT),
+    Attribute("next_outlines", 1, 0, FRAGMENT),
+    Attribute("markerspace", 1, 1),
+    Attribute("moment", 1, 0),
+], [shader_parts("curves.wgsl"); shader_parts("melting.wgsl")])
+
+const KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MELTING]
 
 # ## The lines that read the attributes
 

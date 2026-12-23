@@ -10,15 +10,17 @@
 
 """
 Write the commands that draw the figure on the screen, `width` x `height` pixels with `px` pixels for each unit of the
-figure, and return them. The next call of `read!` or `draw!` starts a new list.
+figure, and return them. `state` says which figure, if the core holds several. The next call of `read!` or `draw!` starts a new list.
 """
-function draw!(core::Core, width::Int, height::Int, px::Float32)
-    list, figure = open_list!(core), core.figure
+draw!(core::Core, width::Int, height::Int, px::Float32, state::Int = 1) = draw_figure!(core, core.states[state], width, height, px)
+function draw_figure!(core::Core, figure::Figure, width::Int, height::Int, px::Float32)
+    list = open_list!(core)
+    core.figure = figure
     if core.size != (width, height) || core.px != px
         core.size, core.px = (width, height), px
-        texture!(list, COLORS, width, height, SCREEN_FORMAT; samples = 4)
-        texture!(list, DEPTHS, width, height, DEPTH32; samples = 4)
-        for scene in figure.scenes
+        texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4)
+        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4)
+        for state in core.states, scene in state.scenes
             scene.changed = true
         end
     end
@@ -59,7 +61,7 @@ function sort_parts!(figure::Figure)
         plot.exists && push!(figure.scenes[plot.scene].plots, i)
     end
     ## `translate!` lifts a plot, and then the order in which the plots were added decides, as in the other backends.
-    height(i) = figure.plots[i].values[15]
+    height(i) = figure.plots[i].height
     for scene in figure.scenes
         sort!(scene.plots; lt = (a, b) -> (height(a), figure.plots[a].order) < (height(b), figure.plots[b].order))
     end
@@ -112,22 +114,12 @@ function update!(core::Core, scene::Scene)
     scene.changed && is_shown(core, scene) || return nothing
     whole_place = place(core, scene.area)
     seen = on_screen(core, whole_place)
-    width, height = max(scene.area[3], 1.0f0), max(scene.area[4], 1.0f0)
-    turned = scene.projection
-    ## The cameras of the spaces, in the order of `space` in `kinds.jl`.
-    cameras = (
-        scene.projectionview,
-        (2 / width, 0, 0, 0, 0, 2 / height, 0, 0, 0, 0, -1.0f-4, 0, -1, -1, 0, 1),
-        (2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, -1, -1, 0, 1),
-        (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
-        turned,
-    )
     numbers = empty!(core.numbers)
     for i in 1:5
-        append_matrix!(numbers, cut(map(Float64, cameras[i]), whole_place, seen))
+        append_matrix!(numbers, cut(camera(scene, i - 1), whole_place, seen))
     end
     for i in 1:5
-        append_matrix!(numbers, inverse(cut(map(Float64, cameras[i]), whole_place, seen)))
+        append_matrix!(numbers, inverse(cut(camera(scene, i - 1), whole_place, seen)))
     end
     push!(numbers, Float32(seen[3]))
     push!(numbers, Float32(seen[4]))
@@ -137,6 +129,17 @@ function update!(core::Core, scene::Scene)
     scene.made = true
     return nothing
 end
+
+# The camera of a space, with the numbers of `space` in `kinds.jl`: from its units to the picture.
+function camera(scene::Scene, space::Int)
+    width, height = Float64(max(scene.area[3], 1.0f0)), Float64(max(scene.area[4], 1.0f0))
+    space == 0 && return map(Float64, scene.projectionview)
+    space == 1 && return (2 / width, 0.0, 0.0, 0.0, 0.0, 2 / height, 0.0, 0.0, 0.0, 0.0, -1.0e-4, 0.0, -1.0, -1.0, 0.0, 1.0)
+    space == 2 && return (2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -1.0, 0.0, 1.0)
+    space == 3 && return NO_CHANGE
+    return map(Float64, scene.projection)
+end
+const NO_CHANGE = ntuple(i -> i % 5 == 1 ? 1.0 : 0.0, 16)
 
 # Send the shared values of a scene or a plot to its buffer, which is made before the first time.
 function send!(core::Core, uniform::UInt32, numbers::Vector{Float32}, is_new::Bool)
@@ -197,6 +200,7 @@ value_of(plot::Plot, kind::Kind, i::Int) = i == 0 ? 0.0f0 : plot.values[4 * kind
 function count_pieces(core::Core, plot::Plot)
     kind = KINDS[plot.kind]
     kind.pieces == EACH_FACE && return has_array(plot, kind.roles.faces) ? length(array_of(core, plot, kind.roles.faces)) : 0
+    kind.pieces == EACH_STRING && return plot.strings
     points = has_array(plot, kind.roles.position) ? length(array_of(core, plot, kind.roles.position)) : 1
     kind.pieces == EACH_POINT && return points
     return value_of(plot, kind, kind.roles.segments) > 0 ? points ÷ 2 : max(points - 1, 0)
@@ -215,10 +219,15 @@ function features_of(core::Core, plot::Plot)
         color.source.width == 1 && has_array(plot, roles.colormap) && (features |= VALUES)
     end
     has_array(plot, roles.pattern) && (features |= DASHES)
+    (has_array(plot, roles.presence) || value_of(plot, kind, roles.presence) < 1) && (features |= PRESENCE)
     if kind.pieces == EACH_POINT
         has_array(plot, roles.outlines) && value_of(plot, kind, roles.shape) == 3 && (features |= CURVES)
         value_of(plot, kind, roles.strokewidth) != 0 && (features |= RIM)
         value_of(plot, kind, roles.glowwidth) > 0 && (features |= RIM)
+    end
+    kind.pieces == EACH_STRING && return CURVES
+    if value_of(plot, kind, roles.written) > 0
+        features = features & ~(PRESENCE | RIM) | WRITTEN
     end
     kind.pieces != EACH_FACE && plot.opaque && !plot.overdraw && !is_picture && (features |= HARD)
     return features
@@ -354,12 +363,12 @@ function draw_groups!(core::Core)
     for group in figure.groups
         groups += has_plots(core, group)
     end
-    groups == 0 && return render!(list, Attachment(COLORS, SCREEN, true, clear); depth = DEPTHS, far = 1.0f0)
+    groups == 0 && return render!(list, Attachment(PICTURE_COLORS, SCREEN, true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
     drawn = 0
     for group in figure.groups
         has_plots(core, group) || continue
         drawn += 1
-        render!(list, Attachment(COLORS, drawn == groups ? UInt32(SCREEN) : NOTHING, drawn == 1, clear); depth = DEPTHS, far = 1.0f0)
+        render!(list, Attachment(PICTURE_COLORS, drawn == groups ? UInt32(SCREEN) : NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
         for i in figure.order
             figure.scenes[i].group == group && is_shown(core, figure.scenes[i]) && draw!(core, figure.scenes[i])
         end

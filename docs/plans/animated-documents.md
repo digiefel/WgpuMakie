@@ -4,8 +4,8 @@ This plan keeps three kinds of statement apart:
 
 - **Intent**: what the author of these programs wants. Only the author changes it.
 - **Today**: what the code and the prototypes do now, with the file that shows it.
-- **Proposal**: how the pieces could fit, as inferred while writing this plan. Nothing here is
-  decided.
+- **Proposal**: how the pieces could fit, as inferred while writing this plan. What the author has
+  decided says so.
 
 ## Intent
 
@@ -104,40 +104,69 @@ state on each slide:
 From the first slide to the second, the dots stay, the line `f` enters, and the equation enters with
 the new heading. From the second to the third, the dots keep their places and change color.
 
-**WgpuMakie** saves a figure as an SVG, still or animated: `save("wave.svg", fig; duration,
-framerate)` sets the figure's time, `events(fig).tick`, at each frame, and writes the frames as SMIL
-animation that blends from frame to frame. Its WebGPU viewer shows a figure in a web page.
+**WgpuMakie's web viewer** draws figures and the moments between them. `WgpuMakie.describe(figure)` gives the *description*
+of a figure, the bytes from which the viewer draws it without Julia. A page reads two of them and shows any
+moment between the figures:
+
+```js
+import { openFigure } from './core.js'
+
+const figure = await openFigure(canvas)
+figure.read(points, 1)
+figure.read(fitted, 2)
+figure.move(1, 2, 0.5)   // halfway from the points to the fit
+figure.draw(devicePixelRatio)
+```
+
+Each part of a figure has a name, such as `axis 1/x axis/ticklabels`, and parts with the same name in both figures are the
+same thing. They move and change their colors, ticks stay at their values while the axis changes its limits, a text
+that changes melts and becomes solid again, a new text is written, and all other new parts fade in.
 
 ## Proposal
 
-Inferred while writing this plan from the intent; none of it is decided. The prototypes are a
-reference, not a constraint.
+Inferred while writing this plan from the intent, except where it says who decided. The prototypes are a reference,
+and may be replaced.
 
-- **The meeting point is a figure file with named parts.** Each part of a figure has a name, and a
-  part with the same name in two states is the same object. The file holds the figure for each state
-  the author names, and for sampled values of a slider or of `time`. A document moves between them;
-  the Tanim prototype's `states` already does this for named states.
-- **Only Julia knows which mark shows which data.** Where a transition needs that, such as dots that
-  fly from a scatter plot into the bars of a histogram, Grafico writes it into the names, so a
-  document matches the marks by name.
-- **WgpuMakie draws the states**, instead of CairoMakie, so one renderer draws every figure.
-- **A slider joins Typst and Julia by its name**: a value `k` in Julia and a slider `k` in Typst
-  are the same value, the way two parts with the same name are the same object.
-- **A figure plays through a small JavaScript player, with CSS where CSS fits.** The file holds data:
-  the named parts, and the value of each attribute at the sampled values of `time`, of sliders and
-  of states. On each frame, the player sets those attributes, including the shape of a path, which
-  only a script can change in every browser. Moves, turns and fading go through CSS, which the
-  browser runs on the graphics card. The player is the one way to drive the figure, for Tanim and
-  for any other page.
-- **No SMIL.** Documents put figures inline, where the player runs. A page that shows the file with
-  `<img>`, as Markdown does, runs no script, so it shows the figure still.
-- **A 2D figure is an SVG, and a 3D figure is the WebGPU viewer; a document asks both the same
-  things**: show the figure at given values, name its parts, and give the outline of a part as the
-  reader sees it. The SVG's player answers from the figure's data; the viewer answers by drawing
-  the frame and projecting the part onto the screen. So Typst text can morph into a part of a 3D scene: it lands
-  on the part as the camera sees it at that moment, and the live 3D view takes over.
-- TODO: the light description of a transition (how a new part enters, how long it takes) belongs
-  to Tanim, written in Typst next to the slide.
+```text
+┌──────────────────────┐   ┌──────────────────────┐
+│ Julia: Grafico plots │   │ Typst: the document  │
+│ points, fitted       │   │ readings("fitted")   │
+└──────────┬───────────┘   └──────────┬───────────┘
+           │ WgpuMakie saves          │ Tanim compiles
+           ▼                          ▼
+┌──────────────────────┐   ┌──────────────────────┐
+│ figure file          │   │ page: headings, text,│
+│ "points", "fitted"   │   │ an empty canvas      │
+└──────────┬───────────┘   └──────────┬───────────┘
+           └────────────┬─────────────┘
+                        ▼
+       ┌─────────────────────────────────┐
+       │ browser: on each frame, Tanim   │
+       │ asks the web viewer for the     │
+       │ moment between two states       │
+       └─────────────────────────────────┘
+```
+
+- **The meeting point is a figure file with named states and named parts.** The file holds the description of the figure for
+  each state that the author names, and for sampled values of a slider or of `time`. States share the arrays that
+  are equal in them, so a figure whose colors change is saved with its data once.
+- **The web viewer draws every figure, in 2D and in 3D.** The author decided this, so no figure is an SVG. Tanim loads
+  the viewer next to the figure files, once for each page. The page needs WebGPU, and shows a saved picture of the figure
+  until the viewer is ready.
+- **Tanim keeps the time, and the viewer draws a moment.** The document says which two states a figure is between and how
+  far it has come. A transition can therefore run forward and backward, stop at any point, and follow a scroll bar.
+- **A document asks a figure three things**: show this moment, name your parts, and give the outline of a part as the reader sees
+  it. The last one lets Typst text morph into a part of a figure, also of a 3D scene: it lands on the part where the
+  camera shows it at that moment.
+- **Grafico names the parts, and chooses how one becomes another.** The author decided this. Only Julia knows which mark shows which
+  data. When a transition needs that, such as dots that fly from a scatter plot into the bars of a histogram,
+  Grafico writes it into the description. For parts that can't be mixed, the description also says whether they fade,
+  shrink, melt or are written.
+- **A slider joins Typst and Julia by its name**: a value `k` in Julia and a slider `k` in Typst are the same value, the way
+  two parts with the same name are the same object.
+- TODO: the light description of a transition (how a new part enters, how long it takes) belongs to Tanim, written in
+  Typst next to the slide. To settle: which of the two wins if Grafico chose another way for the same part.
+- TODO: printing a document, and reading it in a browser without WebGPU. The saved picture could serve both.
 
 ## Examples to write out
 

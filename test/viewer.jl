@@ -160,6 +160,147 @@ end
     end
 end
 
+# The picture of a moment between two figures, for a function that gives it for each moment.
+function transition(first, second; px = 1)
+    core = ViewerCore.Core()
+    host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(first.scene))...))
+    for (state, fig) in enumerate((first, second))
+        bytes = host.arrays[state] = WgpuMakie.describe(fig)
+        ViewerCore.read!(core, bytes, state, 1, length(bytes), state)
+    end
+    return function (moment)
+        Desktop.run!(host, ViewerCore.draw_between!(core, 1, 2, Float32(moment), (px .* size(first.scene))..., Float32(px)))
+        return Desktop.pixels(host.screen)
+    end
+end
+# The middle of all pixels that are not white, and how many there are.
+function middle_of_ink(picture)
+    ink = findall(pixel -> !is_color(pixel, :white), picture)
+    return isempty(ink) ? (NaN, NaN, 0) : (sum(i -> i[1], ink) / length(ink), sum(i -> i[2], ink) / length(ink), length(ink))
+end
+
+# How the plots of the tests change, for those that chose.
+const CHOSEN = IdDict{Any, Symbol}()
+WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = get(CHOSEN, plot, nothing)
+
+@testset "A figure turns into another one" begin
+    @testset "It starts as the first figure and ends as the second" begin
+        first, second = Figure(size = (300, 200)), Figure(size = (300, 200))
+        lines!(Axis(first[1, 1]; title = "Before"), 1:10)
+        scatter!(Axis(second[1, 1]; title = "After", ylabel = "volts"), 1:5, 1:5)
+        at = transition(first, second)
+        at(0.5)
+        @test at(0) == picture(first)
+        @test at(1) == picture(second)
+    end
+
+    @testset "A marker moves, grows and changes its color" begin
+        (first, one), (second, other) = pixels_scene(), pixels_scene()
+        scatter!(one, [20], [50]; color = :red, markersize = 10, marker = :rect)
+        scatter!(other, [80], [50]; color = :blue, markersize = 20, marker = :rect)
+        at = transition(first, second)
+        x, y, ink = middle_of_ink(at(0.5))
+        @test abs(x - 50.5) < 1 && abs(y - 50.5) < 1
+        @test middle_of_ink(at(0))[3] < ink < middle_of_ink(at(1))[3]
+        @test is_color(at(0.5)[50, 50], Makie.RGBf(0.5, 0, 0.5))
+    end
+
+    @testset "Each marker changes its own color" begin
+        (first, one), (second, other) = pixels_scene(), pixels_scene()
+        scatter!(one, [20, 80], [50, 50]; color = [:red, :lime], markersize = 20, marker = :rect)
+        scatter!(other, [20, 80], [50, 50]; color = [:blue, :black], markersize = 20, marker = :rect)
+        seen = transition(first, second)(0.5)
+        @test is_color(seen[20, 50], Makie.RGBf(0.5, 0, 0.5)) && is_color(seen[80, 50], Makie.RGBf(0, 0.5, 0))
+    end
+
+    @testset "A line gets more points on the way" begin
+        (first, one), (second, other) = pixels_scene(), pixels_scene()
+        lines!(one, [0, 100], [20, 20]; linewidth = 4, color = :black)
+        lines!(other, 0:10:100, fill(80, 11); linewidth = 4, color = :black)
+        seen = transition(first, second)(0.5)
+        @test all(is_color(seen[x, 50], :black) for x in 5:10:95)
+        @test count_color(seen, :black) ≈ 400 atol = 20
+    end
+
+    @testset "What only one figure has fades" begin
+        (first, one), (second, other) = pixels_scene(), pixels_scene()
+        poly!(other, Rect2f(20, 20, 60, 60); color = :black)
+        @test is_color(transition(first, second)(0.25)[50, 50], Makie.RGBf(0.75, 0.75, 0.75))
+        @test is_color(transition(second, first)(0.25)[50, 50], Makie.RGBf(0.25, 0.25, 0.25))
+    end
+
+    @testset "The figure chooses how a part appears" begin
+        (empty, _), (full, scene) = pixels_scene(), pixels_scene()
+        changes(plot, change) = (CHOSEN[plot] = change; plot)
+        changes(lines!(scene, [0, 100], [80, 80]; linewidth = 10, color = :black), :shrink)
+        changes(linesegments!(scene, [0, 100], [60, 60]; linewidth = [10, 10], color = :black), :shrink)
+        changes(scatter!(scene, [30], [30]; markersize = 40, marker = :rect, color = :red), :shrink)
+        changes(text!(scene, 80, 30; text = "o", fontsize = 60, align = (:center, :center), color = :blue), :shrink)
+        for (at, share) in ((transition(empty, full), 0.5), (transition(full, empty), 0.5), (transition(empty, full), 1))
+            seen = at(share)
+            @test count_color(seen[50, 1:50], :black) ≈ 20share atol = 2
+            @test count_color(seen[1:60, 70], :red) ≈ 24share atol = 2
+        end
+        letter(share) = count_color(transition(empty, full)(share), :blue)
+        @test 0.1 < letter(0.5) / letter(1) < 0.35
+    end
+
+    @testset "A text that melts by default is written if the figure chose so" begin
+        (first, one), (second, other) = pixels_scene(), pixels_scene()
+        text!(one, 50, 50; text = "on", fontsize = 40, align = (:center, :center), color = :black)
+        plot = text!(other, 50, 50; text = "off", fontsize = 40, align = (:center, :center), color = :black)
+        amount(at) = count_color(at(0.5), :black)
+        melted = amount(transition(first, second))
+        CHOSEN[plot] = :write
+        @test amount(transition(first, second)) < 0.8 * melted
+    end
+
+    @testset "Only a text that can melt is described for it" begin
+        ## Finding how heavy the drops of a string must be takes time, and a figure can have many labels.
+        fig = Figure()
+        ax = Axis(fig[1, 1]; title = "a title")
+        text!(ax, rand(Point2f, 500); text = string.(1:500))
+        description = Description(transitions = true)
+        describe!(description, fig)
+        texts = Makie.collect_atomic_plots(Makie.get_scene(fig))
+        with_strings = [k for k in keys(description.arrays) if k[2] == "strings"]
+        @test count(plot -> plot isa Makie.Text, texts) > 3
+        @test length(with_strings) == 1
+    end
+
+    @testset "A tick keeps its value and moves with the axis" begin
+        figures = map(((0, 10), (0, 5))) do limits
+            fig = Figure(size = (300, 200), figure_padding = 30)
+            ax = Axis(fig[1, 1]; limits = (limits, (0, 1)), xticks = [0, 5], xgridcolor = :red, xgridwidth = 5)
+            hideydecorations!(ax)
+            hidexdecorations!(ax; grid = false)
+            hidespines!(ax)
+            fig
+        end
+        at = transition(figures...)
+        ## The grid line of 5 goes from the middle of the axis to its right end.
+        right_line(moment) = maximum(i -> i[1], findall(pixel -> is_color(pixel, :red), at(moment)))
+        start, half, stop = right_line.((0, 0.5, 1))
+        @test start < stop - 100
+        @test half ≈ (start + stop) / 2 atol = 2
+    end
+
+    @testset "A text melts into another one, and a new one is written" begin
+        (first, one), (second, other), (empty, _) = pixels_scene(), pixels_scene(), pixels_scene()
+        text!(one, 50, 50; text = "on", fontsize = 40, align = (:center, :center), color = :black)
+        text!(other, 50, 50; text = "off", fontsize = 40, align = (:center, :center), color = :black)
+        amount(seen) = count_color(seen, :black)
+        melts, written = transition(first, second), transition(empty, second)
+        ## The drops keep the ink of the letters, so that the text looks as heavy all the way.
+        ink(seen) = sum(pixel -> 1 - Float64(pixel[2]) / 255, seen)
+        rest = ink(melts(0)), ink(melts(1))
+        @test all(0.8 * minimum(rest) .< ink.(melts.(0.1:0.1:0.9)) .< 1.2 * maximum(rest))
+        @test melts(0.5) != melts(0)
+        @test middle_of_ink(written(0.2))[3] > 0
+        @test amount(written(0.4)) < amount(written(0.8)) < amount(written(1))
+    end
+end
+
 @testset "The core works without a graphics card and never reads a large array" begin
     fig, scene = pixels_scene()
     lines!(scene, 1:10, 1:10)

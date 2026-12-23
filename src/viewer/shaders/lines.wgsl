@@ -90,7 +90,7 @@ fn has_point(i: i32) -> bool {
   let length = distance(from_px, to_px);
   let along = select(vec2f(1, 0), (to_px - from_px) / length, length > 1e-4);
   let across = vec2f(-along.y, along.x);
-  let width = scene.px * width_at(select(i, i + 1, at_second));
+  let width = scene.px * plot.share_of_width * width_at(select(i, i + 1, at_second));
   out.weight = clamp(width / 0.8, 0, 1);
   out.half_width = 0.5 * max(width, 0.8);
   let reach = out.half_width + 1;
@@ -186,6 +186,9 @@ fn line_color(in: Corner) -> vec4f {
   if (neighbor_draws(in)) { discard; }
   out.color = line_color(in);
   out.color.a *= coverage(in);
+  //#if PRESENCE
+  out.color.a *= presence_at(in.point);
+  //#end
   if (out.color.a <= 0.001) { discard; }
   out.color = covering(out.color);
   //#end

@@ -8,9 +8,10 @@
 #     //#end
 
 # The features, one bit each: clip planes, colors from a colormap, colors from a picture, dashes, sharp edges for a plot
-# without transparency, shapes from curves, a stroke or a glow around shapes, and the three computations of `lengths.wgsl`.
-const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD")
-const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
+# without transparency, shapes from curves, a stroke or a glow around shapes, the three computations of `lengths.wgsl`, a plot
+# that appears or disappears, what `mix.wgsl` mixes (places of points or colors), and a text that is written.
+const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN")
+const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
 struct ShaderPart
@@ -56,6 +57,7 @@ end
 
 const COMMON = shader_parts("common.wgsl")
 const LENGTHS = shader_parts("lengths.wgsl")
+const MIX = shader_parts("mix.wgsl")
 
 # ## Text as bytes
 

@@ -34,17 +34,44 @@ mutable struct Lengths
     pipelines::NTuple{3, UInt32}
 end
 
+# The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
+struct Ticks
+    limits::NTuple{2, Float64}
+    place::NTuple{2, Float64}
+    across::NTuple{2, Float64}
+    vertical::Bool
+    scale::Int
+    values::Vector{Float64}
+    counts::Vector{Int}
+    keys::Vector{Int}
+end
+const NO_TICKS = Ticks((0, 0), (0, 0), (0, 0), false, 0, Float64[], Int[], Int[])
+
+# How a plot appears, disappears, or turns into one that it can't be mixed with: see `part_change` in WgpuMakie's `names.jl`.
+@enum Change FADES SHRINKS MELTS WRITES
+const CHANGES = ("fade", "shrink", "melt", "write")
+
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` is the sum of `made` of its
 # arrays when `group` was made.
 mutable struct Plot
     exists::Bool
     kind::Int
+    # A number made from its name, or 0.
+    name::UInt64
     scene::Int
     order::Int
     visible::Bool
     overdraw::Bool
     opaque::Bool
+    # How high the plot lies in its scene.
+    height::Float32
+    # A number that changes with the letters or markers of the plot, and its ticks: see `between.jl`.
+    letters::Int
+    # How many strings a text has.
+    strings::Int
+    change::Change
+    ticks::Ticks
     const values::Vector{Float32}
     const arrays::Vector{UInt32}
     changed::Bool
@@ -59,6 +86,7 @@ end
 # that shows, which is smaller for a scene in a `ScrollArea`. `z` is how high it lies.
 mutable struct Scene
     exists::Bool
+    name::UInt64
     parent::Int
     area::NTuple{4, Float32}
     shown::NTuple{4, Float32}
@@ -89,8 +117,50 @@ mutable struct Figure
     size::NTuple{2, Float32}
     # Whether the order of the plots has to be found again.
     sorted::Bool
+    # Changes with each message about the figure.
+    version::Int
 end
-Figure() = Figure(ArrayPart[], Plot[], Scene[], Int[], Int[], (0, 0), false)
+Figure() = Figure(ArrayPart[], Plot[], Scene[], Int[], Int[], (0, 0), false, 0)
+
+# An array that a shader mixes for each moment between two figures: its `uniform`, the numbers of values and the widths of the
+# two arrays and of the mixed one, and the plot whose points it holds, or 0. See `between.jl`.
+struct Mix
+    uniform::UInt32
+    group::UInt32
+    pipeline::UInt32
+    counts::NTuple{3, Int}
+    widths::NTuple{3, Int}
+    plot::Int
+end
+
+# Ticks that move with their axis, and the buffers for their points and for how much of each shows. `alone` tells that the
+# other figure lacks the axis. A tick that `shrinks` gets shorter when it disappears.
+struct MovingTicks
+    points::UInt32
+    presence::UInt32
+    own::Ticks
+    other::Ticks
+    is_first::Bool
+    alone::Bool
+    shrinks::Bool
+end
+
+# The figure between two states. `scenes` and `plots` say which part of the first and of the second state each part of `figure`
+# comes from, with 0 for none. `versions` are those of the two states when it was made.
+mutable struct Between
+    figure::Figure
+    first::Int
+    second::Int
+    versions::NTuple{2, Int}
+    const scenes::Vector{NTuple{2, Int}}
+    const plots::Vector{NTuple{2, Int}}
+    const mixes::Vector{Mix}
+    const ticks::Vector{MovingTicks}
+    # What it has on the graphics card.
+    const buffers::Vector{UInt32}
+    const groups::Vector{UInt32}
+end
+Between() = Between(Figure(), 0, 0, (0, 0), [], [], [], [], [], [])
 
 """
 The core of the viewer. `read!` a figure description, and then write a picture of it with `draw!`:
@@ -100,9 +170,14 @@ core = Core()
 read!(core, bytes, 1)
 draw!(core, width, height, px_per_unit)      # returns the commands for the host
 ```
+
+A core can hold several figures, its *states*, and draw any moment between two of them: see [`draw_between!`](@ref).
 """
 mutable struct Core
-    const figure::Figure
+    # The figure that is drawn, and all that the core was told about.
+    figure::Figure
+    const states::Vector{Figure}
+    between::Between
     const commands::Commands
     # The pipelines that exist, each by the kind, the features and the arrays that its shader is for.
     const pipelines::Dict{UInt64, UInt32}
@@ -119,7 +194,7 @@ mutable struct Core
     const sources::Vector{Source}
     const bindings::Vector{Binding}
 end
-Core() = Core(Figure(), Commands(), Dict{UInt64, UInt32}(), FIRST_FREE, (0, 0), 0, false, UInt8[], Float32[], UInt32[], Source[], Binding[])
+Core() = (figure = Figure(); Core(figure, Figure[figure], Between(), Commands(), Dict{UInt64, UInt32}(), FIRST_FREE, (0, 0), 0, false, UInt8[], Float32[], UInt32[], Source[], Binding[]))
 
 # The list of commands, empty if the last one was complete.
 function open_list!(core::Core)
@@ -129,17 +204,23 @@ function open_list!(core::Core)
 end
 
 # The ids of the textures that the core draws on, and the first id for all else.
-const COLORS, DEPTHS, FIRST_FREE = UInt32(1), UInt32(2), UInt32(3)
+const PICTURE_COLORS, PICTURE_DEPTHS, FIRST_FREE = UInt32(1), UInt32(2), UInt32(3)
 new_id!(core::Core) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
 
 """
 Read the messages in `bytes`, one after the other. `source` is the number by which the host knows these bytes: the
-commands say from where in `source` to fill a buffer.
+commands say from where in `source` to fill a buffer. The messages are about the figure `state`, where a new one is the
+next number.
 """
-function read!(core::Core, bytes, source::Int, first::Int = 1, last::Int = length(bytes))
+function read!(core::Core, bytes, source::Int, first::Int = 1, last::Int = length(bytes), state::Int = 1)
     open_list!(core)
+    while length(core.states) < state
+        push!(core.states, Figure())
+    end
+    core.figure = core.states[state]
+    core.figure.version += 1
     r = Reader(bytes, first)
     while r.at <= last
         ## A frame starts with its length in bytes.
@@ -263,7 +344,7 @@ end
 function new_plot!(core::Core, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     count = length(KINDS[kind].attributes)
-    return Plot(true, kind, 0, 0, true, false, false, zeros(Float32, 4 * KINDS[kind].rows), zeros(UInt32, count),
+    return Plot(true, kind, 0, 0, 0, true, false, false, 0, 0, 0, FADES, NO_TICKS, zeros(Float32, 4 * KINDS[kind].rows), zeros(UInt32, count),
         true, 0, new_id!(core), 0, new_id!(core), lengths)
 end
 
@@ -281,10 +362,23 @@ function read_plot!(core::Core, r::Reader, count::Int)
     plot = figure.plots[number]
     plot.exists && plot.kind == kind || (plot = figure.plots[number] = new_plot!(core, kind))
     order, scene = plot.order, plot.scene
+    plot.ticks = NO_TICKS
+    plot.strings = 0
+    plot.change = FADES
     for _ in 3:count
         field = text!(r)
         if is(r, field, "scene")
             plot.scene = whole!(r)
+        elseif is(r, field, "name")
+            plot.name = name!(r)
+        elseif is(r, field, "letters")
+            plot.letters = whole!(r)
+        elseif is(r, field, "change")
+            plot.change = change!(r)
+        elseif is(r, field, "strings")
+            plot.strings = whole!(r)
+        elseif is(r, field, "ticks")
+            plot.ticks = read_ticks!(r)
         elseif is(r, field, "order")
             plot.order = whole!(r)
         elseif is(r, field, "visible")
@@ -299,10 +393,55 @@ function read_plot!(core::Core, r::Reader, count::Int)
             skip!(r)
         end
     end
+    plot.height = plot.values[4 * KINDS[kind].places[KINDS[kind].roles.model] + 15]
     plot.changed = true
     figure.sorted = false
     return nothing
 end
+
+function change!(r::Reader)
+    name = text!(r)
+    for i in 1:length(CHANGES)
+        is(r, name, CHANGES[i]) && return Change(i - 1)
+    end
+    return FADES
+end
+
+# A number made from a text, which other texts practically never give.
+function name!(r::Reader)
+    text = text!(r)
+    name = 0xcbf29ce484222325
+    for i in 1:text.count
+        name = (name ⊻ byte(r.source, text.first + i - 1)) * 0x00000100000001b3
+    end
+    return name
+end
+
+# The fields of the ticks come in the order of `Ticks`.
+function read_ticks!(r::Reader)
+    map!(r)
+    limits, place, across = pair!(r), pair!(r), pair!(r)
+    text!(r)
+    vertical = is_true!(r)
+    text!(r)
+    scale = whole!(r)
+    text!(r)
+    values = Float64[]
+    for _ in 1:list!(r)
+        push!(values, number!(r))
+    end
+    counts, keys = Int[], Int[]
+    text!(r)
+    for _ in 1:list!(r)
+        push!(counts, whole!(r))
+    end
+    text!(r)
+    for _ in 1:list!(r)
+        push!(keys, whole!(r))
+    end
+    return Ticks(limits, place, across, vertical, scale, values, counts, keys)
+end
+pair!(r::Reader) = (text!(r); list!(r); (number!(r), number!(r)))
 
 function read_attributes!(plot::Plot, kind::Kind, r::Reader)
     for i in 1:length(kind.attributes)
@@ -352,7 +491,7 @@ function floats!(r::Reader, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::Core) =
-    Scene(false, 0, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), false, true, 0, NO_MATRIX, NO_MATRIX, 0, true, false, new_id!(core), Int[])
+    Scene(false, 0, 0, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), false, true, 0, NO_MATRIX, NO_MATRIX, 0, true, false, new_id!(core), Int[])
 
 function read_scene!(core::Core, r::Reader, count::Int)
     figure = core.figure
@@ -365,7 +504,9 @@ function read_scene!(core::Core, r::Reader, count::Int)
     scene.exists = true
     for _ in 2:count
         field = text!(r)
-        if is(r, field, "parent")
+        if is(r, field, "name")
+            scene.name = name!(r)
+        elseif is(r, field, "parent")
             scene.parent = whole!(r)
         elseif is(r, field, "area")
             scene.area = floats!(r, Val(4))

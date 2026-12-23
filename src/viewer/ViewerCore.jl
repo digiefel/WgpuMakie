@@ -21,5 +21,6 @@ include("kinds.jl")
 include("reader.jl")
 include("figure.jl")
 include("frame.jl")
+include("between.jl")
 
 end

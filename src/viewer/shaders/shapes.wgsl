@@ -9,6 +9,10 @@ struct Corner {
   @location(1) @interpolate(flat) piece: u32,
   // The size of the rectangle in pixels.
   @location(2) @interpolate(flat) pixels: vec2f,
+  //#if WRITTEN
+  // Where the letter comes in its text, from 0 to 1.
+  @location(3) @interpolate(flat) late: f32,
+  //#end
 }
 
 fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
@@ -22,6 +26,9 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   var out: Corner;
   out.at = NOWHERE;
   out.piece = i;
+  //#if WRITTEN
+  out.late = f32(i) / f32(position_count());
+  //#end
   let point = position_at(i);
   if (!is_point(point)) { return out; }
   //#if CUT
@@ -41,7 +48,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   let shift = plot.scale * marker_offset_at(i);
   let moved = select(shift, (plot.model * vec4f(shift, 0)).xyz, plot.transform_marker > 0);
   let base = markerspace * vec4f(place.xyz / place.w + moved, 1);
-  let q = rotation_at(i);
+  let q = normalize(rotation_at(i));
   let right = markerspace * vec4f(turned(q, vec3f(1, 0, 0)), 0);
   let up = markerspace * vec4f(turned(q, vec3f(0, 1, 0)), 0);
   let middle = plot.scale.xy * (offset_at(i) + 0.5 * size_at(i));
@@ -62,115 +69,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 }
 
 //#if CURVES
-// The outline of a letter or marker is a list of parabolas, each with a start, a control point and an end. Each goes only
-// up or only down. `outlines` holds all outlines of the figure one after the other, and `outline_at(i)` is where that of
-// marker `i` begins:
-//
-//     ┌─────────┬─────────┬──────────────────────────┬─────────────────────┬────────────────────┐
-//     │ pieces  │ bands   │ for each band: its first │ all pieces, 6 values│ the pieces of band │
-//     │         │         │ value and its pieces     │ for each            │ 1, of band 2, …    │
-//     └─────────┴─────────┴──────────────────────────┴─────────────────────┴────────────────────┘
-//
-// A *band* is a horizontal strip of the rectangle. A pixel reads only the pieces of the band that it lies in, so that a
-// large letter with many curves stays fast. A band also has the pieces that lie up to half its height beyond it, which
-// covers the whole pixel, if that is not higher than the band.
-struct Pieces { first: u32, count: u32 }
-fn pieces_near(outline: u32, y: f32, height: f32) -> Pieces {
-  let bands = outlines_at(outline + 1);
-  if (bands * height > 1) { return all_pieces(outline); }
-  let band = u32(clamp(y * bands, 0, bands - 1));
-  let at = outline + 2 + 2 * band;
-  return Pieces(outline + u32(outlines_at(at)), u32(outlines_at(at + 1)));
-}
-fn all_pieces(outline: u32) -> Pieces {
-  return Pieces(outline + 2 + 2 * u32(outlines_at(outline + 1)), u32(outlines_at(outline)));
-}
-struct Piece { a: vec2f, c: vec2f, b: vec2f }
-fn piece_at(i: u32) -> Piece {
-  return Piece(
-    vec2f(outlines_at(i), outlines_at(i + 1)),
-    vec2f(outlines_at(i + 2), outlines_at(i + 3)),
-    vec2f(outlines_at(i + 4), outlines_at(i + 5)),
-  );
-}
-
-// Where a piece reaches the height `y`.
-fn x_at(a: vec2f, c: vec2f, b: vec2f, y: f32) -> f32 {
-  let k = a.y - 2 * c.y + b.y;
-  let h = c.y - a.y;
-  let root = sqrt(max(h * h - k * (a.y - y), 0));
-  let q = h + select(-root, root, b.y > a.y);
-  let t = select(clamp((y - a.y) / q, 0, 1), 0, q == 0);
-  return mix(mix(a.x, c.x, t), mix(c.x, b.x, t), t);
-}
-// The integral of clamp(x, 0, 1).
-fn area(x: f32) -> f32 {
-  let c = clamp(x, 0, 1);
-  return 0.5 * c * c + max(x - 1, 0);
-}
-// The share of a rectangle that the outline encloses. `low` is the corner of the rectangle with the smallest `uv`.
-fn covered_share(outline: u32, low: vec2f, size: vec2f) -> f32 {
-  let near = pieces_near(outline, low.y + 0.5 * size.y, size.y);
-  var sum = 0.0;
-  for (var k = 0u; k < near.count; k++) {
-    let p = piece_at(near.first + 6 * k);
-    let a = (p.a - low) / size;
-    let c = (p.c - low) / size;
-    let b = (p.b - low) / size;
-    let start = clamp(a.y, 0, 1);
-    let stop = clamp(b.y, 0, 1);
-    if (start == stop || min(min(a.x, b.x), c.x) >= 1) { continue; }
-    let left = 1 - x_at(a, c, b, start);
-    let right = 1 - x_at(a, c, b, stop);
-    let d = right - left;
-    sum += (stop - start) * select((area(right) - area(left)) / d, clamp(0.5 * (left + right), 0, 1), abs(d) < 1e-3);
-  }
-  return min(abs(sum), 1);
-}
-
-//#if RIM
-// The distance from `p` to a parabola: to the nearest of the places where the line to `p` is at a right angle to it. Those
-// are the roots of a cubic equation. See https://iquilezles.org/articles/distfunctions2d.
-fn distance_to_piece(p: vec2f, a: vec2f, c: vec2f, b: vec2f) -> f32 {
-  let e = c - a;
-  let f = a - 2 * c + b;
-  let d = a - p;
-  let ff = dot(f, f);
-  let chord = b - a;
-  if (ff < 1e-5 * dot(chord, chord)) {
-    return length(d + chord * clamp(-dot(d, chord) / max(dot(chord, chord), 1e-12), 0, 1));
-  }
-  let kx = dot(e, f) / ff;
-  let ky = (2 * dot(e, e) + dot(d, f)) / (3 * ff);
-  let kz = dot(d, e) / ff;
-  let u = ky - kx * kx;
-  let v = kx * (2 * kx * kx - 3 * ky) + kz;
-  let h = v * v + 4 * u * u * u;
-  if (h >= 0) {
-    let s = sqrt(h);
-    let x = 0.5 * (vec2f(s, -s) - v);
-    let roots = sign(x) * pow(abs(x), vec2f(1.0 / 3.0));
-    let t = clamp(roots.x + roots.y - kx, 0, 1);
-    return length(d + (2 * e + f * t) * t);
-  }
-  let z = sqrt(-u);
-  let w = acos(clamp(v / (2 * u * z), -1, 1)) / 3;
-  let m = cos(w);
-  let n = sin(w) * 1.7320508;
-  let t = clamp(vec2f(m + m, -n - m) * z - kx, vec2f(0), vec2f(1));
-  return min(length(d + (2 * e + f * t.x) * t.x), length(d + (2 * e + f * t.y) * t.y));
-}
-fn distance_to_outline(outline: u32, uv: vec2f, pixels: vec2f) -> f32 {
-  let all = all_pieces(outline);
-  var nearest = 1e30;
-  for (var k = 0u; k < all.count; k++) {
-    let p = piece_at(all.first + 6 * k);
-    nearest = min(nearest, distance_to_piece(uv * pixels, p.a * pixels, p.c * pixels, p.b * pixels));
-  }
-  return nearest;
-}
-//#end
-
+fn curve_at(i: u32) -> f32 { return outlines_at(i); }
 fn filled(in: Corner, uv: vec2f, pixel: vec2f) -> f32 {
   return covered_share(u32(outline_at(in.piece)), uv - 0.5 * pixel, pixel);
 }
@@ -229,6 +128,46 @@ fn inside_shape(in: Corner, uv: vec2f) -> f32 {
 }
 //#end
 
+//#if WRITTEN
+fn distance_to_line(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+  let d = b - a;
+  return distance(p, a + d * clamp(dot(p - a, d) / max(dot(d, d), 1e-8), 0, 1));
+}
+// How much a letter covers of a pixel while the text is written: a pen draws its outline first, and then it fills. The
+// letters follow each other. A text that disappears does the same backwards.
+fn written(in: Corner) -> f32 {
+  // A browser wants this computed for every pixel, so before any `return`.
+  let pixel = pixel_of(in);
+  let time = clamp(1.4 * plot.presence - 0.4 * in.late, 0, 1);
+  if (time <= 0) { return 0; }
+  let drawn = smoothstep(0, 0.65, time);
+  let fills = smoothstep(0.55, 1, time);
+  let fill = fills * filled(in, in.uv, pixel);
+  if (fills >= 1) { return fill; }
+  let all = all_pieces(u32(outline_at(in.piece)));
+  let p = in.uv * in.pixels;
+  var away = 1e9;
+  for (var k = 0u; k < all.count; k++) {
+    // Each piece of the outline takes the pen the same time.
+    let part = min(drawn * f32(all.count) - f32(k), 1);
+    if (part <= 0) { break; }
+    let piece = piece_at(all.first + 6 * k);
+    var from_point = piece.a;
+    for (var step = 1; step <= 4; step++) {
+      let s = min(part, f32(step) / 4);
+      let to_point = mix(mix(piece.a, piece.c, s), mix(piece.c, piece.b, s), s);
+      away = min(away, distance_to_line(p, from_point * in.pixels, to_point * in.pixels));
+      from_point = to_point;
+      if (s == part) { break; }
+    }
+  }
+  // The line of the pen gets thinner while the letter fills.
+  let half_width = 0.5 * (1 - fills) * max(1.2, 0.04 * in.pixels.y);
+  let line = clamp(half_width - away + 0.5, 0, 1) * min(1, 4 * (1 - fills));
+  return max(fill, line);
+}
+//#end
+
 fn pixel_of(in: Corner) -> vec2f { return max(fwidth(in.uv), vec2f(1e-6)); }
 fn soft_step(edge: f32, far: f32) -> f32 { return smoothstep(edge - 0.70710678, edge + 0.70710678, far); }
 
@@ -269,6 +208,9 @@ fn fill_color(in: Corner) -> vec4f {
   out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, dot(on_stroke, vec4f(1)) / dot(covered, vec4f(1))), 1);
   //#else
 
+  //#if WRITTEN
+  var color = vec4f(fill.rgb, fill.a * written(in));
+  //#else
   let inside = inside_shape(in, in.uv);
   //#if CURVES
   let share = filled(in, in.uv, pixel_of(in));
@@ -288,6 +230,10 @@ fn fill_color(in: Corner) -> vec4f {
     let glow = vec4f(plot.glowcolor.rgb, plot.glowcolor.a * clamp(1 - far, 0, 1));
     color = mix(glow, color, soft_step(-stroke, inside));
   }
+  //#end
+  //#if PRESENCE
+  color.a *= presence_at(in.piece);
+  //#end
   //#end
   if (color.a <= 0.001) { discard; }
   out.color = covering(color);

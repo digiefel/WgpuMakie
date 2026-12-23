@@ -12,9 +12,9 @@ include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
 Core.include(ViewerCore, joinpath(ROOT, "src", "viewer", "web.jl"))
 
 entries = [
-    WasmCodegen.Entry(ViewerCore.read, (Int32, Int32)),
+    WasmCodegen.Entry(ViewerCore.read, (Int32, Int32, Int32)),
     WasmCodegen.Entry(ViewerCore.ready, ()),
-    WasmCodegen.Entry(ViewerCore.draw, (Int32, Int32, Float32)),
+    WasmCodegen.Entry(ViewerCore.draw, (Int32, Int32, Float32, Int32, Int32, Float32)),
 ]
 program = WasmCodegen.compile(entries; config = WasmCodegen.Config(import_libraries = ["gpu"]))
 path = joinpath(ROOT, "web", "core.wasm")
