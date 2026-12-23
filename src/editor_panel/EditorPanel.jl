@@ -5,16 +5,17 @@ the same two messages:
 
 ```text
 ┌───────────────────────────────┐  state: Dict("layers" => [Dict("id" => 1,       ┌──────────────┐
-│ Screen of the figure          │  "plottype_expr" => "Scatter", …)], …)          │ PlotEditor   │
-│ sync_editor_state! ───────────┼────────────────────────────────────────────────▶│ update!      │
+│ editor of the figure, Grafico │  "plottype_expr" => "Scatter", …)], …)          │ PlotEditor   │
+│ editor.state ─────────────────┼────────────────────────────────────────────────▶│ update!      │
 │                               │  command: Dict("cmd" => "set_visual",           │              │
-│ _handle_editor_command! ◀─────┼─────────────────────────────────────────────────┤ send!        │
+│ editor(command) ◀─────────────┼─────────────────────────────────────────────────┤ send!        │
 └───────────────────────────────┘  "layer_id" => 1, "key" => "alpha", …)          └──────────────┘
 ```
 
 | file | what it holds |
 |---|---|
 | `blocks.jl`, `color_picker.jl`, `icons.jl` | the blocks that Makie lacks, and the drawings of the buttons |
+| `values.jl` | the values of a figure that Grafico did not draw |
 | `settings.jl` | what the user can set, and the command for each setting |
 | `panel.jl` | the panel: its cards, its lines and its bar |
 | `controls.jl`, `lines.jl` | the controls of a setting, and the kinds of lines |
@@ -29,15 +30,15 @@ using LinearAlgebra: normalize
 using Makie
 using Makie: Fixed, Keyboard, Mouse, Outside, campixel!, make_block_docstring
 using Observables
-using ..WgpuMakie: FIGURE_LOCK, Screen, ScrollArea, _active_gridlayout, _build_editor_snapshot, _enqueue_viewer_event!,
-    _eval_wgpu_expr, content_height!, flush_updates!, point_labels, rgbaf, scroll!, set_visible!, undo!,
-    visible_area, written_value
+using ..WgpuMakie: FIGURE_LOCK, Screen, ScrollArea, _editor, _enqueue_viewer_event!, content_height!, flush_updates!,
+    point_labels, rgbaf, scroll!, set_visible!, visible_area
 
 export plot_editor
 
 include("blocks.jl")
 include("color_picker.jl")
 include("icons.jl")
+include("values.jl")
 include("settings.jl")
 include("panel.jl")
 include("controls.jl")

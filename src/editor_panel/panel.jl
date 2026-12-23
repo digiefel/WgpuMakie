@@ -63,6 +63,8 @@ controls. Make one with [`plot_editor`](@ref).
 """
 mutable struct PlotEditor
     const screen::Screen
+    # Grafico's editor of the figure, which runs the edits and holds what the panel shows.
+    const editor::Any
     const figure::Figure
     # The part of the window below the bar, which the pages share.
     const below::Scene
@@ -94,19 +96,22 @@ of its own. An edit in the panel changes the figure, and a change of the figure 
 the editor inside its own window shows in the panel.
 
 For a figure of a Grafico plot, an edit changes the plot and its code. For any other Makie figure, it
-changes the attributes of the axes and the plots. [`undo!`](@ref) takes back the last edit, and so
+changes the attributes of the axes and the plots, once the figure has an editor, which
+`Grafico.editor(figure)` makes. `Grafico.undo!(figure)` takes back the last edit, and so
 does Ctrl+Z, or Cmd+Z on macOS, in the panel.
 """
 function plot_editor(figure::Figure)
     screen = Makie.getscreen(figure.scene)
     screen isa Screen || throw(ArgumentError("Display the figure with WgpuMakie before you make its editor panel."))
-    panel = PlotEditor(screen, _build_editor_snapshot(screen))
+    editor = _editor(screen)
+    editor === nothing && throw(ArgumentError("The figure has no editor yet. Make it with `Grafico.editor(figure)`."))
+    panel = PlotEditor(screen, editor, editor(Dict{String, Any}("cmd" => "read_state")))
     follows = [
-        on(state -> update!(panel, state), screen.editor_state),
+        on(state -> update!(panel, state), editor.state),
         ## A zoom, or code that changes an axis, sends an update of the window and no new state.
         on(_ -> is_live(panel, panel.tab) && refresh!(panel), screen.updated),
-        on(_ -> refresh!(panel), screen.selection),
-        on(_ -> refresh!(panel), screen.brush_selection),
+        on(_ -> refresh!(panel), editor.selection),
+        on(_ -> refresh!(panel), editor.brush_selection),
     ]
     ## Once the user closes the window of the panel, nothing needs the updates.
     on(open -> open || foreach(off, follows), Makie.events(panel.figure).window_open)
@@ -120,15 +125,15 @@ is_live(panel, ::Tab) = false
 const BAR_HEIGHT = 52
 const PANEL_SIZE = (300, 760)
 
-# The panel that shows `state`, the state of the editor of `screen`.
-function PlotEditor(screen::Screen, state)
+# The panel that shows `state`, the state of `editor`, for the figure of `screen`.
+function PlotEditor(screen::Screen, editor, state)
     window = Figure(; size = PANEL_SIZE, backgroundcolor = PANEL_COLOR)
     below = lift(v -> Rect2i(0, 0, widths(v)[1], max(widths(v)[2] - BAR_HEIGHT, 1)), window.scene, window.scene.viewport)
     below = Scene(window.scene; viewport = below, camera = campixel!)
     tabs = available_tabs(state)
     bar, tab_title = draw_bar!(window.scene, tabs)
     page = Page(below)
-    panel = PlotEditor(screen, window, below, bar, tab_title, state, first(tabs), Dict{Tab, Page}(first(tabs) => page), page,
+    panel = PlotEditor(screen, editor, window, below, bar, tab_title, state, first(tabs), Dict{Tab, Page}(first(tabs) => page), page,
         nothing, Set{Any}(), Set{Any}(), nothing, Threads.Atomic{Bool}(false))
     panel.open_item = first_item(panel)
     listen_to_bar!(panel, tabs)
@@ -518,7 +523,7 @@ function listen_to_bar!(panel::PlotEditor, tabs)
 end
 
 function show_bar!(panel::PlotEditor)
-    (; done, undone) = panel.screen.history
+    (; done, undone) = panel.editor.history
     paint!(plate, color) = set!(plate.drawingcolor, fill(color, length(plate.drawing[])))
     for (key, plate) in panel.bar
         key isa Tab || continue
