@@ -1,4 +1,4 @@
-# Incoming events from the Rust viewer back into Makie `Events`, `Axis`, `Camera3D`, and `Screen.selection`.
+# Incoming events from the Rust viewer back into Makie `Events`, `Axis`, `Camera3D`, and the figure's editor.
 
 function _apply_resize!(screen, w::Int, h::Int, ppu::Float64)
     ## The window may have moved to a monitor with another scale.
@@ -135,32 +135,6 @@ function _ensure_event_worker!(screen)
     return nothing
 end
 
-function _editor_command_coalesce_key(cmd::AbstractDict)
-    kind = get(cmd, "cmd", "")
-    if kind == "set_visual"
-        return ("set_visual", get(cmd, "layer_id", nothing), get(cmd, "key", nothing))
-    elseif kind == "set_plot_attr"
-        return ("set_plot_attr", get(cmd, "plot_id", nothing), get(cmd, "key", nothing))
-    elseif kind == "set_axis_attr"
-        return ("set_axis_attr", get(cmd, "axis_id", nothing), get(cmd, "key", nothing))
-    elseif kind == "set_theme"
-        return ("set_theme", get(cmd, "key", nothing))
-    elseif kind == "set_legend"
-        return ("set_legend", get(cmd, "key", nothing))
-    elseif kind == "set_coord"
-        return ("set_coord", get(cmd, "key", nothing))
-    elseif kind == "set_scale"
-        return ("set_scale", get(cmd, "role", nothing), get(cmd, "key", nothing))
-    elseif kind == "set_mark"
-        return ("set_mark", get(cmd, "id", nothing))
-    elseif kind == "move_mark"
-        return ("move_mark", get(cmd, "id", nothing), get(cmd, "handle", nothing))
-    elseif kind == "set_inspector"
-        return ("set_inspector",)
-    end
-    return nothing
-end
-
 function _enqueue_viewer_event!(screen, msg::AbstractDict)
     op = get(msg, "op", "")
     if op == "window_closed" || op == "editor_visibility_changed"
@@ -192,12 +166,12 @@ function _enqueue_viewer_event!(screen, msg::AbstractDict)
             end
         else
             if op == "editor_command"
-                ckey = _editor_command_coalesce_key(msg["command"])
+                ckey = _edited_setting(screen, msg["command"])
                 if !isnothing(ckey)
                     for i in length(screen.pending_events):-1:1
                         ev = screen.pending_events[i]
                         if get(ev, "op", "") == "editor_command"
-                            ek = _editor_command_coalesce_key(ev["command"])
+                            ek = _edited_setting(screen, ev["command"])
                             if ek == ckey
                                 deleteat!(screen.pending_events, i)
                                 break
@@ -254,38 +228,17 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
         d = Dict{String, Any}(string(k) => v for (k, v) in pairs(msg))
         _apply_camera3d!(screen, Dict{UInt64, Tuple{Dict{String, Any}, UInt64}}(sid => (d, seq)))
     elseif op == "selection_changed"
-        pid_raw = msg["plot_id"]
-        idx_raw = msg["element_index"]
-        if isnothing(pid_raw)
-            screen.selection[] = nothing
-        else
-            plt = get(screen.id_to_plot, UInt64(pid_raw), nothing)
-            idx = isnothing(idx_raw) ? nothing : Int(idx_raw) + 1
-            screen.selection[] = isnothing(plt) ? nothing : (plt, idx)
-            layer = _layer_id(screen, plt)
-            isnothing(layer) || send_msg!(screen.viewer, Dict{String, Any}("op" => "layer_clicked", "layer_id" => UInt32(layer)))
-        end
+        editor = _editor(screen)
+        isnothing(editor) && return nothing
+        ## The viewer counts from 0.
+        index = isnothing(msg["element_index"]) ? nothing : Int(msg["element_index"]) + 1
+        layer = editor(Dict{String, Any}("cmd" => "select", "plot_id" => msg["plot_id"], "index" => index))
+        isnothing(layer) || _reply!(screen, Dict{String, Any}("op" => "layer_clicked", "layer_id" => UInt32(layer)))
     elseif op == "brush_selection_changed"
-        aid = UInt64(msg["axis_id"])
-        ax = get(screen.id_to_axis, aid, nothing)
-        rect_raw = get(msg, "rect", nothing)
-        if isnothing(rect_raw)
-            screen.brush_selection[] = nothing
-        else
-            x0, y0, x1, y1 = Float64(rect_raw[1]), Float64(rect_raw[2]), Float64(rect_raw[3]), Float64(rect_raw[4])
-            pairs_out = Pair{AbstractPlot, Vector{Int}}[]
-            for entry in get(msg, "plot_indices", Any[])
-                pid = UInt64(entry[1])
-                plt = get(screen.id_to_plot, pid, nothing)
-                isnothing(plt) && continue
-                push!(pairs_out, plt => Int[Int(i) + 1 for i in entry[2]])
-            end
-            screen.brush_selection[] = (;
-                axis = ax,
-                rect = GeometryBasics.Rect2d(x0, y0, x1 - x0, y1 - y0),
-                plots = pairs_out,
-            )
-        end
+        editor = _editor(screen)
+        isnothing(editor) && return nothing
+        plots = [(id, Int[Int(i) + 1 for i in indices]) for (id, indices) in get(msg, "plot_indices", Any[])]
+        editor(Dict{String, Any}("cmd" => "select_brush", "axis_id" => msg["axis_id"], "rect" => get(msg, "rect", nothing), "plots" => plots))
     elseif op == "plot_visibility_changed"
         pid = UInt64(msg["plot_id"])
         vis = Bool(msg["visible"])

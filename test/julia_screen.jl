@@ -121,6 +121,27 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test is_red(seen[size(seen, 1) - at[2], at[1]])
         end
 
+        ## Wayland doesn't let a program place its windows.
+        if !(Sys.islinux() && Desktop.on_viewer_thread(Desktop.GLFW.GetPlatform) == Desktop.GLFW.PLATFORM_WAYLAND)
+            @testset "the window draws nothing while another one covers it" begin
+                move!(window) = Desktop.on_viewer_thread() do
+                    ccall(Desktop.GLFW.address(:glfwSetWindowPos), Cvoid, (Desktop.GLFW.Window, Cint, Cint), window.handle, 100, 100)
+                end
+                ## Whether the viewer has not looked at a change of the plot yet.
+                waits() = screen.description.plots[objectid(plot)].changed
+                move!(screen.window)
+                cover = Desktop.on_viewer_thread(() -> Desktop.Window(Desktop.device(), "WgpuMakie test", 700, 600))
+                move!(cover)
+                @test eventually(() -> !screen.window.seen)
+                sleep(0.2)
+                plot.color = :blue
+                sleep(0.5)
+                @test waits()
+                Desktop.on_viewer_thread(() -> close(cover))
+                @test eventually(() -> screen.window.seen && !waits())
+            end
+        end
+
         @testset "the next figure takes the window" begin
             window = screen.window
             next = display(Figure(size = (200, 200)))

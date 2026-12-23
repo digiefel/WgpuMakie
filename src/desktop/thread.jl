@@ -17,7 +17,7 @@
 # macOS allows windows only on the main thread, so there `on_viewer_thread` means Julia's main thread, and a window stands
 # still while that thread computes.
 
-"Whether the viewer has a thread for its windows. If not, a task on Julia's main thread calls `take_input!` and `draw_windows!`."
+"Whether the viewer has a thread for its windows. If not, a task on Julia's main thread takes the input and draws."
 const HAS_THREAD = !Sys.isapple()
 
 # Print an error of the viewer's thread. Printing can wait for another thread, so a task does it.
@@ -54,6 +54,18 @@ function on_viewer_thread(f)
     return job.result
 end
 
+"""
+    start_on_main_thread(f)
+
+Start `f` as a task on Julia's main thread, where the user's code runs. The task waits while that code computes.
+"""
+function start_on_main_thread(f)
+    task = Task(f)
+    task.sticky = true
+    ccall(:jl_set_task_tid, Cint, (Any, Cint), task, 0) == 1 || error("Julia's main thread takes no task")
+    return schedule(task)
+end
+
 @static if HAS_THREAD
     # The jobs that wait for the thread. It uses no lock that could let it run a task of Julia meanwhile.
     const JOBS = Job[]
@@ -79,9 +91,7 @@ end
                 ## Forget the calls of `wake` that `GLFW.WaitEvents` has answered.
                 while @ccall(uv_sem_trywait(SLEEP::Ptr{UInt8})::Cint) == 0 end
                 try
-                    ## The connections beside GLFW don't end its waiting, so it is short.
-                    GLFW.WaitEvents(1 / pictures_per_second())
-                    read_scrolls!()
+                    GLFW.WaitEvents()
                     draw_windows!()
                 catch error
                     report("The windows of the viewer failed", CapturedException(error, catch_backtrace()))
@@ -126,12 +136,6 @@ end
     end
 else
     is_viewer_thread() = Base.Threads.threadid() == 1
-    function start!(job::Job)
-        task = Task(() -> run!(job))
-        task.sticky = true
-        ccall(:jl_set_task_tid, Cint, (Any, Cint), task, 0) == 1 || error("Julia's main thread takes no task")
-        schedule(task)
-        return
-    end
+    start!(job::Job) = (start_on_main_thread(() -> run!(job)); nothing)
     wake() = nothing
 end

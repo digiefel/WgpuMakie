@@ -16,11 +16,12 @@ struct PanelUser
     states::Channel{Any}
 end
 function PanelUser(figure)
+    Grafico.editor(figure)
     Makie.colorbuffer(figure)
     panel = WgpuMakie.plot_editor(figure)
     states = Channel{Any}(Inf)
     ## The panel sends each edit to the task of the figure's screen, which then sends the new state.
-    on(state -> put!(states, state), panel.screen.editor_state)
+    on(state -> put!(states, state), panel.editor.state)
     return PanelUser(figure, panel, states)
 end
 function new_state(user)
@@ -260,7 +261,7 @@ end
     @test axis.limits[] == ((-1, 9), nothing)
 
     show_tab!(panel, InspectorTab())
-    panel.screen.selection[] = (dots, 3)
+    panel.editor.selection[] = (dots, 3)
     timedwait(() -> shows(user, "Copy Point"), 5)
     @test shows(user, "3")
     close(panel.screen)

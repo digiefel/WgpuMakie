@@ -270,7 +270,7 @@ end
 # ## Plots
 
 function put_plots!(description::Description, scene::Scene, number, @nospecialize(plot::Plot), order, plots)
-    if plot isa Makie.ComputePlots && drawn_by_viewer(plot)
+    if drawn_by_viewer(plot)
         id = UInt64(objectid(plot))
         push!(plots, id)
         known = get!(() -> KnownPlot(plot), description.plots, id)
