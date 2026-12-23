@@ -1,0 +1,25 @@
+# How long the first changes of a figure take in a new Julia: julia --project=. zoom.jl
+using WgpuMakie, WgpuMakie.Makie
+WgpuMakie.activate!(viewer = :julia)
+fig = Figure(size = (400, 300))
+axis = Axis(fig[1, 1])
+curve = scatterlines!(axis, 1.0:10.0, sin.(1:10))
+screen = display(WgpuMakie.Screen(; viewer = :julia), fig)
+WgpuMakie.Desktop.place!(screen.window, 20, 60)
+sleep(4)
+Base.cumulative_compile_timing(true)
+function measure(change!, name)
+    compiled, start = Base.cumulative_compile_time_ns()[1], time_ns()
+    change!()
+    while screen.description.changed && time_ns() - start < 2_000_000_000 sleep(0.0005) end
+    ms(from, to) = round((to - from) / 1e6; digits = 1)
+    println(rpad(name, 14), ms(start, time_ns()), " ms, compiled for ", ms(compiled, Base.cumulative_compile_time_ns()[1]), " ms")
+    sleep(1.5)
+end
+measure(() -> nothing, "nothing")
+measure(() -> limits!(axis, 0, 5, -1, 1), "first zoom")
+measure(() -> limits!(axis, 0, 6, -1, 1), "second zoom")
+measure(() -> axis.title = "Title", "first title")
+measure(() -> curve.arg2 = cos.(1:10), "first data")
+measure(() -> curve.arg2 = sin.(1:10), "second data")
+close(screen)
