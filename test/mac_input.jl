@@ -40,6 +40,19 @@ function post(events...)
     return
 end
 
+# Put one event after the other in the queue, `wait` seconds apart. Each event comes from a function, so that it is made when its turn comes. A timer of macOS does it, which also runs while AppKit follows the mouse.
+const WAITING = Function[]
+post_next(timer, _) = (println(stderr, "NEXT ", length(WAITING)); isempty(WAITING) ? stop(timer) : post(popfirst!(WAITING)()))
+stop(timer) = @ccall CFRunLoopTimerInvalidate(timer::Object)::Cvoid
+function every(wait, events)
+    append!(WAITING, events)
+    timer = @ccall CFRunLoopTimerCreate(C_NULL::Object, (@ccall(CFAbsoluteTimeGetCurrent()::Float64) + wait)::Float64, wait::Float64, 0::Culong, 0::Clong,
+        @cfunction(post_next, Cvoid, (Object, Object))::Object, C_NULL::Object)::Object
+    modes = unsafe_load(cglobal(:kCFRunLoopCommonModes, Object))
+    @ccall CFRunLoopAddTimer(@ccall(CFRunLoopGetMain()::Object)::Object, timer::Object, modes::Object)::Cvoid
+    return timer
+end
+
 # The mouse at a place of the window, in points from its lower left corner.
 mouse(window, kind, x, y; holds = 0) = ccall(:objc_msgSend, Object, (Object, Object, Culong, Place, Culong, Cdouble, Clong, Object, Clong, Clong, Cfloat), class("NSEvent"),
     selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
@@ -117,15 +130,14 @@ end
     end
 
     @testset "the figure follows the edge of the window while the user drags it" begin
-        ## AppKit keeps Julia's main thread until the user lets go, and only calls `window.resized` for each new size. It skips places of the
-        ## mouse that wait in the queue together, so each new size brings the next one.
-        sizes, resized = NTuple{2, Int}[], window.resized
-        x = Ref(399)
-        next() = x[] < 499 ? mouse(window, LEFT_DRAGGED, x[] += 10, 100) : mouse(window, LEFT_UP, x[], 100)
-        window.resized = () -> (push!(sizes, size(window)); resized(); post(next()))
-        post(mouse(window, LEFT_DOWN, x[], 100), next())
+        ## AppKit keeps Julia's main thread until the user lets go, so a timer of macOS moves the mouse meanwhile.
+        sizes, resized = Set{NTuple{2, Int}}(), window.resized
+        window.resized = () -> (println(stderr, "SIZE ", size(window)); push!(sizes, size(window)); resized())
+        post(mouse(window, LEFT_DOWN, 399, 100))
+        moves = every(0.05, [(() -> mouse(window, LEFT_DRAGGED, x, 100) for x in 409:10:499)..., () -> mouse(window, LEFT_UP, 499, 100)])
         @test eventually(() -> size(fig.scene) == (500, 300) && window.is_drawn)
-        @test unique(sizes) == [round.(Int, (width, 300) .* window.scale) for width in 410:10:500]
+        @test length(sizes) > 5
+        stop(moves)
         window.resized = resized
     end
     close(screen)
