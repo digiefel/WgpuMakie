@@ -397,6 +397,9 @@ function draw!(core::Core, scene::Scene)
         pieces = count_pieces(core, plot)
         if kind.pieces == EACH_FACE
             draw_indexed!(core.commands, plot.pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
+        elseif kind.pieces == EACH_STRING
+            ## As many corners as `melting.wgsl` counts.
+            draw!(core.commands, plot.pipeline, plot.group, 22, pieces)
         else
             draw!(core.commands, plot.pipeline, plot.group, 4, pieces)
         end
