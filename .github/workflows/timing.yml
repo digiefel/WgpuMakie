@@ -13,5 +13,11 @@ jobs:
         with:
           version: "1.13"
       - uses: julia-actions/cache@v2
-      - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=. covered.jl
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl library
+      - run: |
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -f native/*.dylib
+          git commit -m "Add the library for macOS"
+          git push

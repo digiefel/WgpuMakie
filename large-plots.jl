@@ -79,6 +79,9 @@ for (label, count) in ("125,000" => 125_000, "250,000" => 250_000, "500,000" => 
     push!(figures, "$label markers in space" => in_space(count), "$label markers in a plane" => in_plane(count), "$label points, line in a plane" => line(count))
     count <= 1_000_000 && push!(figures, "$label points, lines in space" => () -> lines_in_space(count), "$label markers on a sphere" => on_sphere(count))
 end
+for (label, count) in ("25,000" => 25_000, "50,000" => 50_000, "200,000" => 200_000)
+    push!(figures, "$label balls" => balls(count))
+end
 for (label, count) in ("5,000" => 5_000, "20,000" => 20_000, "50,000" => 50_000)
     push!(figures, "$label points, line in a plane" => line(count))
 end
