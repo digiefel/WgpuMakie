@@ -1,7 +1,7 @@
-# Build the viewer library and run the Julia tests on Linux and Windows, with the GPU drivers that
-# the runners have: Mesa's lavapipe on Linux, which draws with the CPU through Vulkan, and WARP on
-# Windows, which draws with the CPU through DirectX 12. The web viewer's test needs its own build
-# and Chrome, so it runs on a developer's computer only.
+# Run the tests of the Julia viewer on macOS. On Linux and Windows, build the Rust viewer library and run all Julia
+# tests with the GPU drivers that the runners have: Mesa's lavapipe on Linux, which draws with the CPU through
+# Vulkan, and WARP on Windows, which draws with the CPU through DirectX 12. The web viewer's test needs its own
+# build and Chrome, so it runs on a developer's computer only.
 name: test
 
 on:
@@ -10,6 +10,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  # The Julia viewer, without the Rust code. The other job runs these tests on Linux and Windows.
+  desktop:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: julia --project=. -e 'using Pkg; Pkg.test(test_args = ["desktop"])'
+
   test:
     strategy:
       fail-fast: false

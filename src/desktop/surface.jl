@@ -1,0 +1,168 @@
+# Where a host draws: into a picture, or on the surface of a window. Each of them has these functions:
+#
+#     format(screen)    how a pixel is saved
+#     view!(screen)     the texture for the next frame
+#     show!(screen)     the frame is ready
+#     close(screen)
+
+# ## Pictures
+
+"""
+    Picture(device, width, height)
+
+A picture in the memory of the graphics card. [`pixels`](@ref) gives its colors.
+"""
+struct Picture
+    device::Device
+    width::Int
+    height::Int
+    texture::Texture
+end
+Picture(device::Device, width, height) = Picture(device, width, height,
+    Texture(device, width, height, C.WGPUTextureFormat_RGBA8Unorm; usage = ViewerCore.ATTACHMENT | COPY_TEXTURE))
+format(::Picture) = C.WGPUTextureFormat_RGBA8Unorm
+view!(picture::Picture) = first(picture.texture.views)
+show!(::Picture) = nothing
+Base.close(picture::Picture) = free(picture.texture)
+
+note_mapped(status, message, mapped::Ptr{Cvoid}, _)::Cvoid = (unsafe_store!(Ptr{Cuint}(mapped), status); nothing)
+
+"The colors of a picture, 8 bits for each of red, green, blue and opacity, by column and row from the upper left corner."
+function pixels(picture::Picture)
+    (; device, width, height) = picture
+    ## wgpu copies rows of a multiple of 256 bytes.
+    row = 256cld(4width, 256)
+    size = row * height
+    buffer = C.wgpuDeviceCreateBuffer(device.handle, Ref(make(C.WGPUBufferDescriptor; usage = COPY_TARGET | MAP_READ, size)))
+    encoder = C.wgpuDeviceCreateCommandEncoder(device.handle, C_NULL)
+    from = make(C.WGPUTexelCopyTextureInfo; texture = picture.texture.handle, aspect = C.WGPUTextureAspect_All)
+    to = C.WGPUTexelCopyBufferInfo(C.WGPUTexelCopyBufferLayout(0, row, height), buffer)
+    C.wgpuCommandEncoderCopyTextureToBuffer(encoder, Ref(from), Ref(to), Ref(C.WGPUExtent3D(width, height, 1)))
+    commands = Ref(C.wgpuCommandEncoderFinish(encoder, C_NULL))
+    C.wgpuQueueSubmit(device.queue, 1, commands)
+    mapped = Ref{Cuint}(0)
+    colors = Matrix{NTuple{4, UInt8}}(undef, width, height)
+    GC.@preserve mapped colors begin
+        info = make(C.WGPUBufferMapCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, userdata1 = Base.unsafe_convert(Ptr{Cuint}, mapped),
+            callback = @cfunction(note_mapped, Cvoid, (Cuint, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid})))
+        C.wgpuBufferMapAsync(buffer, MAP_READ, 0, size, info)
+        C.wgpuDevicePoll(device.handle, true, C_NULL)
+        check_faults()
+        mapped[] == UInt32(C.WGPUMapAsyncStatus_Success) || error("wgpu could not read the picture")
+        bytes = Ptr{UInt8}(C.wgpuBufferGetConstMappedRange(buffer, 0, size))
+        for y in 1:height
+            unsafe_copyto!(Ptr{UInt8}(pointer(colors, 1 + width * (y - 1))), bytes + row * (y - 1), 4width)
+        end
+    end
+    C.wgpuBufferUnmap(buffer)
+    C.wgpuCommandBufferRelease(commands[])
+    C.wgpuCommandEncoderRelease(encoder)
+    free(buffer)
+    return colors
+end
+
+# ## The surface of a window
+
+"""
+    Surface(device, window)
+
+The part of a window of GLFW that a host draws on. `resize!(surface, width, height)` gives it a new size in
+pixels.
+"""
+mutable struct Surface
+    const device::Device
+    const handle::C.WGPUSurface
+    const format::C.WGPUTextureFormat
+    width::Int
+    height::Int
+    texture::C.WGPUTexture
+    view::C.WGPUTextureView
+end
+
+function Surface(device::Device, window::GLFW.Window)
+    source = native_window(window)
+    handle = GC.@preserve source C.wgpuInstanceCreateSurface(device.instance,
+        Ref(make(C.WGPUSurfaceDescriptor; nextInChain = Ptr{C.WGPUChainedStruct}(pointer_from_objref(source)))))
+    check_faults()
+    can = Ref(zeroed(C.WGPUSurfaceCapabilities))
+    C.wgpuSurfaceGetCapabilities(handle, device.adapter, can)
+    formats = unsafe_wrap(Array, can[].formats, can[].formatCount)
+    ## The colors of a figure are those of the screen, so wgpu must not convert them as the formats named sRGB do.
+    plain = filter(in((C.WGPUTextureFormat_BGRA8Unorm, C.WGPUTextureFormat_RGBA8Unorm)), formats)
+    isempty(plain) && error("The window has no format for colors of 8 bits, only ", formats)
+    format = first(plain)
+    C.wgpuSurfaceCapabilitiesFreeMembers(can[])
+    surface = Surface(device, handle, format, 0, 0, C_NULL, C_NULL)
+    size = GLFW.GetFramebufferSize(window)
+    resize!(surface, size.width, size.height)
+    return surface
+end
+
+function Base.resize!(surface::Surface, width::Integer, height::Integer)
+    (surface.width, surface.height) == (width, height) && return surface
+    surface.width, surface.height = width, height
+    configure!(surface)
+    return surface
+end
+function configure!(surface)
+    min(surface.width, surface.height) > 0 || return
+    settings = make(C.WGPUSurfaceConfiguration; device = surface.device.handle, surface.format, usage = DRAW_ON,
+        surface.width, surface.height, alphaMode = C.WGPUCompositeAlphaMode_Auto, presentMode = C.WGPUPresentMode_Fifo)
+    C.wgpuSurfaceConfigure(surface.handle, Ref(settings))
+    check_faults()
+    return
+end
+
+format(surface::Surface) = surface.format
+function view!(surface::Surface)
+    surface.view == C_NULL || return surface.view
+    for _ in 1:2
+        next = Ref(zeroed(C.WGPUSurfaceTexture))
+        C.wgpuSurfaceGetCurrentTexture(surface.handle, next)
+        if next[].status in (C.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, C.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
+            surface.texture = next[].texture
+            surface.view = view_level(surface.texture, 0)
+            return surface.view
+        end
+        ## The window changed since the last frame.
+        next[].texture == C_NULL || C.wgpuTextureRelease(next[].texture)
+        configure!(surface)
+    end
+    error("The window gives no texture to draw on")
+end
+function show!(surface::Surface)
+    surface.view == C_NULL && return
+    C.wgpuSurfacePresent(surface.handle)
+    C.wgpuTextureViewRelease(surface.view)
+    C.wgpuTextureRelease(surface.texture)
+    surface.view, surface.texture = C_NULL, C_NULL
+    return
+end
+Base.close(surface::Surface) = C.wgpuSurfaceRelease(surface.handle)
+
+# What each system calls a window, as wgpu takes it.
+mutable struct NativeWindow{T}
+    source::T
+end
+@static if Sys.isapple()
+    function native_window(window)
+        layer = metal_layer(ccall((:glfwGetCocoaWindow, libglfw), Ptr{Cvoid}, (GLFW.Window,), window))
+        return NativeWindow(C.WGPUSurfaceSourceMetalLayer(C.WGPUChainedStruct(C_NULL, C.WGPUSType_SurfaceSourceMetalLayer), layer))
+    end
+elseif Sys.iswindows()
+    function native_window(window)
+        instance = ccall((:GetModuleHandleW, "kernel32"), stdcall, Ptr{Cvoid}, (Ptr{Cvoid},), C_NULL)
+        return NativeWindow(C.WGPUSurfaceSourceWindowsHWND(C.WGPUChainedStruct(C_NULL, C.WGPUSType_SurfaceSourceWindowsHWND), instance, GLFW.GetWin32Window(window)))
+    end
+else
+    function native_window(window)
+        if GLFW.GetPlatform() == GLFW.PLATFORM_WAYLAND
+            display = ccall((:glfwGetWaylandDisplay, libglfw), Ptr{Cvoid}, ())
+            surface = ccall((:glfwGetWaylandWindow, libglfw), Ptr{Cvoid}, (GLFW.Window,), window)
+            return NativeWindow(C.WGPUSurfaceSourceWaylandSurface(C.WGPUChainedStruct(C_NULL, C.WGPUSType_SurfaceSourceWaylandSurface), display, surface))
+        end
+        display = ccall((:glfwGetX11Display, libglfw), Ptr{Cvoid}, ())
+        id = ccall((:glfwGetX11Window, libglfw), Culong, (GLFW.Window,), window)
+        return NativeWindow(C.WGPUSurfaceSourceXlibWindow(C.WGPUChainedStruct(C_NULL, C.WGPUSType_SurfaceSourceXlibWindow), display, id))
+    end
+end
