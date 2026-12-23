@@ -66,7 +66,7 @@ class Host {
       pipeline = { layout, made: null }
       pipelines.set(key, pipeline)
       pipeline.compiled = compiling = compiling.then(async () => { const started=performance.now(); const t=text(4 * code + 4, 4 * code + 4 + words[code]); pipeline.text=[t.length,...['written','ink_at','covered_share','distance_to_dash','fn main','glow','sample_mask','colormap_at','picture_at','presence_at','EACH_WIDTH','quad'].filter(w=>t.includes(w))].join(' ')
-        const module = this.device.createShaderModule({ code: text(4 * code + 4, 4 * code + 4 + words[code]) })
+        const module = this.device.createShaderModule({ code: t.replace(/NOWHERE = vec4f\(2, /,'NOWHERE = vec4f('+(2+Math.random())+', ') })
         const { messages } = await module.getCompilationInfo(), faults = messages.filter(({ type }) => type === 'error')
         if (faults.length) throw new Error(faults.map(({ lineNum, message }) => `Line ${lineNum} of a shader: ${message}`).join('\n'))
         pipeline.made = await make(this.device.createPipelineLayout({ bindGroupLayouts: [layout] }), module)
