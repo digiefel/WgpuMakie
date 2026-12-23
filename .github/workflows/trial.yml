@@ -1,47 +1,8 @@
-# Build the viewers of WgpuMakie, the libraries `wgpu_makie_viewer` (Rust) and `wgpu_makie_desktop` (Julia) for each platform and the
-# web viewer, and publish them as a release when the version in Project.toml has no tag yet. A push that
-# raises the version starts the run:
-#
-#     version 0.1.1 in Project.toml ──▶ build for each platform ──▶ commit Artifacts.toml
-#                                                                 ──▶ tag v0.1.1 on that commit
-#                                                                 ──▶ release v0.1.1 with the files
-#
-# Pkg downloads the files that Artifacts.toml names when it installs the package. Run the
-# workflow by hand to try again after a failed run.
-name: build
-
-on:
-  push:
-    branches: [main]
-    paths: ["Project.toml"]
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
+# Build and install a release of WgpuMakie as a user would, without publishing it. Only on this branch.
+name: trial
+on: push
 jobs:
-  version:
-    runs-on: ubuntu-22.04
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      new: ${{ steps.version.outputs.new }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="v$(sed -n 's/^version = "\(.*\)"$/\1/p' Project.toml)"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
-            echo "new=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "new=true" >> "$GITHUB_OUTPUT"
-          fi
-
   native:
-    needs: version
-    if: needs.version.outputs.new == 'true'
     strategy:
       matrix:
         include:
@@ -81,8 +42,6 @@ jobs:
           path: wgpu-makie-*-${{ matrix.platform }}.tar.gz
 
   web:
-    needs: version
-    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -107,11 +66,17 @@ jobs:
           name: web
           path: wgpu-makie-web.tar.gz
 
-  release:
-    needs: [version, native, web]
-    runs-on: ubuntu-22.04
-    env:
-      TAG: ${{ needs.version.outputs.tag }}
+  install:
+    needs: [native, web]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -120,19 +85,29 @@ jobs:
           merge-multiple: true
       - uses: julia-actions/setup-julia@v2
         with:
-          version: "1"
-      - name: Commit Artifacts.toml and tag the commit
-        run: |
-          julia --startup-file=no .github/artifacts.jl files "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Artifacts.toml
-          git commit -m "Use the viewers of release $TAG"
-          git pull --rebase origin "$GITHUB_REF_NAME"
-          git push origin "HEAD:$GITHUB_REF_NAME"
-          git tag "$TAG"
-          git push origin "$TAG"
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" files/*.tar.gz --verify-tag --title "WgpuMakie $TAG" --notes "The viewers of WgpuMakie $TAG."
+          version: "1.13"
+      - name: Serve the files of the release
+        run: (cd files && nohup python3 -m http.server 8123 > /dev/null 2>&1 &) ; sleep 2; ls -l files
+      - run: julia --startup-file=no .github/artifacts.jl files "http://127.0.0.1:8123" && cat Artifacts.toml
+      - run: |
+          git config user.name trial
+          git config user.email trial@example.com
+          git checkout -q -B install
+          git add Artifacts.toml && git commit -qm "Use the viewers of the trial"
+      - name: Install a display server and lavapipe
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
+      - run: |
+          (cd files && nohup python3 -m http.server 8123 > /dev/null 2>&1 &) ; sleep 2
+          mkdir ../user
+          JULIA_PKG_SERVER_REGISTRY_PREFERENCE=eager julia --project=../user -e 'using Pkg; Pkg.add(url = pwd(), rev = "install")' 2>&1 | grep -v jlopt | tail -15
+      - run: |
+          run="perl -e 'alarm shift; exec @ARGV' 150"
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
+          if [ "$RUNNER_OS" = Windows ]; then run=""; fi
+          for part in julia "julia rust" rust "rust julia"; do
+            echo "TRIAL == $part"
+            eval "$run julia --project=../user trial.jl $part" 2>&1 | grep "TRIAL\|rror\|ignal" || true
+          done
+      - if: runner.os == 'macOS'
+        run: perl -e 'alarm 200; exec @ARGV' julia --project=../user test/mac_input.jl 2>&1 | grep -v jlopt | tail -40

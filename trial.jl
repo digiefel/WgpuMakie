@@ -1,0 +1,16 @@
+using WgpuMakie
+fig, axis, plot = scatter(1:10, rand(10); markersize = 20, color = :red)
+say(words...) = (println("TRIAL ", words...); flush(stdout))
+say(pkgversion(WgpuMakie), " ", sort(readdir(WgpuMakie.web_viewer_folder())))
+for viewer in Symbol.(ARGS)
+    WgpuMakie.activate!(; viewer)
+    say("save a picture with ", viewer)
+    save("$viewer.png", fig)
+    viewer === :rust && save("$viewer.svg", fig)
+    say("open a window with ", viewer)
+    screen = display(fig)
+    say("read its picture")
+    say(typeof(screen), " ", size(Makie.colorbuffer(screen)))
+    close(screen)
+    say("closed")
+end
