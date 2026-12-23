@@ -53,7 +53,6 @@ function wait_for_refresh(clock::X11Clock)
     ## Ask for the next refresh, whatever its number.
     @ccall XCB_PRESENT.xcb_present_notify_msc(clock.connection::Ptr{Cvoid}, clock.window::UInt32, 0::UInt32, 0::UInt64, 1::UInt64, 0::UInt64)::Cuint
     @ccall XCB.xcb_flush(clock.connection::Ptr{Cvoid})::Cint
-    ## A screen that is switched off may never refresh.
     last = time() + LONGEST_WAIT
     while time() < last
         event = @ccall XCB.xcb_poll_for_special_event(clock.connection::Ptr{Cvoid}, clock.refreshes::Ptr{Cvoid})::Ptr{UInt8}
@@ -62,7 +61,6 @@ function wait_for_refresh(clock::X11Clock)
     end
     return
 end
-const LONGEST_WAIT = 0.1
 
 const VISIBILITY_CHANGED, HIDDEN, COVERED = 15, 18, 2
 function is_seen(clock::X11Clock)
