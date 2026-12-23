@@ -365,7 +365,9 @@ end
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
 function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::UInt32)
     computes = features & COMPUTES != 0
-    key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw))
+    ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
+    covers = !computes && hides(core, plot)
+    key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1)
     sources = empty!(core.sources)
     bindings = empty!(core.bindings)
     push!(bindings, Binding(READS_UNIFORM, computes ? COMPUTING : VERTEX | FRAGMENT))
@@ -394,7 +396,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         elseif features & NUMBERS != 0
             pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth)
         else
-            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, COVER),), topology, samples = 4, depth)
+            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth)
         end
     end
     return id
