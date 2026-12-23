@@ -87,22 +87,37 @@ end
 # Called when the library has news of the window, for a clock that waits for it.
 notify_clock(clock) = nothing
 
+# What `viewer_on_refresh` in `src/host/window.jl` keeps between two refreshes. macOS gives a program the user's input only when its main
+# thread asks. So the library looks at each refresh whether macOS has counted new input, and wakes Julia if this input can be for the window.
+struct InputWatch
+    send::Ptr{Cvoid}
+    signal::Ptr{Cvoid}
+    count::Ptr{Cvoid}
+    event::Ptr{Cvoid}
+    pointer::Ptr{Cvoid}
+    release::Ptr{Cvoid}
+    rate::UInt32
+    rests::UInt32
+    left::Float64
+    top::Float64
+    right::Float64
+    bottom::Float64
+    is_focused::UInt32
+    is_over::UInt32
+    counted::UInt32
+    counted_modifiers::UInt32
+    looks::UInt32
+    quiet::UInt32
+end
+InputWatch(send, signal, functions, rate) = InputWatch(send, signal, functions..., rate, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
 @static if Sys.isapple()
-    # What `viewer_on_refresh` in `src/host/window.jl` keeps between two refreshes. macOS gives a program the user's input only when its main
-    # thread asks. So the library looks at each refresh whether macOS has counted new input, for any program, and only then wakes Julia.
-    struct InputWatch
-        send::Ptr{Cvoid}
-        signal::Ptr{Cvoid}
-        count::Ptr{Cvoid}
-        rate::UInt32
-        rests::UInt32
-        counted::UInt32
-        looks::UInt32
-        quiet::UInt32
-    end
     function InputWatch(signal, rate)
         graphics = Libdl.dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-        return InputWatch(cglobal(:uv_async_send), signal.handle, Libdl.dlsym(graphics, :CGEventSourceCounterForEventType), rate, 0, 0, 0, 0)
+        names = (:CGEventSourceCounterForEventType, :CGEventCreate, :CGEventGetLocation)
+        ## `dlsym` also finds the functions of the libraries that Core Graphics loads, such as `CFRelease`.
+        functions = map(name -> Libdl.dlsym(graphics, name), (names..., :CFRelease))
+        return InputWatch(cglobal(:uv_async_send), signal.handle, functions, rate)
     end
     # The user moves a window to another screen, so the clock looks at each refresh which one it is.
     mutable struct ScreenClock
@@ -117,8 +132,14 @@ notify_clock(clock) = nothing
     wake!(clock::ScreenClock) = (isopen(clock.signal) && @ccall uv_async_send(clock.signal.handle::Ptr{Cvoid})::Cint; nothing)
     # The other thread reads `rests` while Julia writes it. If it sees the old value, it wakes Julia once too often.
     function set_rests!(clock, rests)
-        place = Base.unsafe_convert(Ptr{InputWatch}, clock.watch) + fieldoffset(InputWatch, 5)
+        place = Base.unsafe_convert(Ptr{InputWatch}, clock.watch) + fieldoffset(InputWatch, Base.fieldindex(InputWatch, :rests))
         GC.@preserve clock unsafe_store!(Ptr{UInt32}(place), rests % UInt32)
+        return
+    end
+    # Tell the library where the window is and whether it has the keyboard. Only the main thread may ask macOS for that.
+    function tell_place!(clock, window)
+        address = window.window
+        address == C_NULL || GC.@preserve clock @viewer viewer_place_of(address::Address, clock.watch::Ptr{InputWatch})::Cvoid
         return
     end
     function rest(clock::ScreenClock, window)
@@ -128,11 +149,13 @@ notify_clock(clock) = nothing
             notify(LOOK)
             return
         end
+        tell_place!(clock, window)
         set_rests!(clock, true)
         ## A cover or a minimized window can have stopped the signal.
         start!(clock)
         while (@atomic window.rests) && isopen(window)
             wait(clock.signal)
+            tell_place!(clock, window)
             notify(LOOK)
         end
         set_rests!(clock, false)
