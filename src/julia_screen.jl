@@ -85,7 +85,7 @@ function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unuse
         Makie.events(scene).window_open[] = true
         take_events!(screen)
         tell_library!(screen)
-        ## The window shows the figure when `display` returns.
+        ## The thread of the library draws the figure in the window, just after `display` returns.
         Desktop.show!(screen.window, screen.drawing)
         if isnothing(SHOWING[]) || istaskdone(SHOWING[])
             SHOWING[] = Desktop.start_on_main_thread(show_windows)
