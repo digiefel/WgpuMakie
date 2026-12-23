@@ -160,13 +160,14 @@ const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
 
 # A text that turns into another one, between two figures: `next_` stands before what belongs to the second text. The strings
 # are in the arrays `strings`: see `melting.wgsl`.
+# A browser allows a stage at most 8 arrays, and the vertex shader reads 8 already.
 const MELTING = Kind("melting", EACH_STRING, [
     Attribute("position", 3, 0, VERTEX),
     Attribute("next_position", 3, 0, VERTEX),
     Attribute("rotation", 4, (0, 0, 0, 1), VERTEX),
     Attribute("next_rotation", 4, (0, 0, 0, 1), VERTEX),
-    Attribute("color", 4, (0, 0, 0, 1), VERTEX),
-    Attribute("next_color", 4, (0, 0, 0, 1), VERTEX),
+    Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
+    Attribute("next_color", 4, (0, 0, 0, 1), FRAGMENT),
     Attribute("strings", 1, 0, VERTEX | FRAGMENT),
     Attribute("next_strings", 1, 0, VERTEX | FRAGMENT),
     Attribute("outlines", 1, 0, VERTEX | FRAGMENT),
