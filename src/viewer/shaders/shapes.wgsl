@@ -211,7 +211,11 @@ fn fill_color(in: Corner) -> vec4f {
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   //#if SQUARE
+  //#if NUMBERS
+  out.part = numbered(in.piece);
+  //#else
   out.color = vec4f(in.color.rgb, 1);
+  //#end
   //#else
   let fill = fill_color(in);
   // The stroke lies outside the shape, or inside it if its width is negative.

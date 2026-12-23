@@ -386,7 +386,7 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     description.transitions && put_identity!(description, plot, id)
     field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
-    field!(batch, "opaque", hides_background(Dict(attributes)))
+    field!(batch, "opaque", hides_background(plot, Dict(attributes)))
     field!(batch, "see_through", Bool(attr[:transparency][]))
     plane = plane_of(kind, Dict(attributes))
     isnothing(plane) || field!(batch, "plane", plane)
@@ -543,9 +543,10 @@ end
 
 # Whether each piece of the plot hides what is behind it. A color that shows nothing, such as Makie's default for missing
 # values, leaves no trace, so it counts as well.
-function hides_background(attributes)
+function hides_background(plot, attributes)
     haskey(attributes, "color") || return false
-    haskey(attributes, "outline") && return false
+    ## Letters are small, so they keep soft edges.
+    plot isa Makie.Text && return false
     get(attributes, "glowwidth", 0) > 0 && return false
     get(attributes, "strokewidth", 0) == 0 || is_opaque(attributes["strokecolor"]) || return false
     color = attributes["color"]
