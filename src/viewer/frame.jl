@@ -18,8 +18,8 @@ function draw_figure!(core::Core, figure::Figure, width::Int, height::Int, px::F
     core.figure = figure
     if core.size != (width, height) || core.px != px
         core.size, core.px = (width, height), px
-        texture!(list, COLORS, width, height, SCREEN_FORMAT; samples = 4)
-        texture!(list, DEPTHS, width, height, DEPTH32; samples = 4)
+        texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4)
+        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4)
         for state in core.states, scene in state.scenes
             scene.changed = true
         end
@@ -363,12 +363,12 @@ function draw_groups!(core::Core)
     for group in figure.groups
         groups += has_plots(core, group)
     end
-    groups == 0 && return render!(list, Attachment(COLORS, SCREEN, true, clear); depth = DEPTHS, far = 1.0f0)
+    groups == 0 && return render!(list, Attachment(PICTURE_COLORS, SCREEN, true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
     drawn = 0
     for group in figure.groups
         has_plots(core, group) || continue
         drawn += 1
-        render!(list, Attachment(COLORS, drawn == groups ? UInt32(SCREEN) : NOTHING, drawn == 1, clear); depth = DEPTHS, far = 1.0f0)
+        render!(list, Attachment(PICTURE_COLORS, drawn == groups ? UInt32(SCREEN) : NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
         for i in figure.order
             figure.scenes[i].group == group && is_shown(core, figure.scenes[i]) && draw!(core, figure.scenes[i])
         end

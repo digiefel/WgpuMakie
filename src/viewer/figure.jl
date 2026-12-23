@@ -197,7 +197,7 @@ function open_list!(core::Core)
 end
 
 # The ids of the textures that the core draws on, and the first id for all else.
-const COLORS, DEPTHS, FIRST_FREE = UInt32(1), UInt32(2), UInt32(3)
+const PICTURE_COLORS, PICTURE_DEPTHS, FIRST_FREE = UInt32(1), UInt32(2), UInt32(3)
 new_id!(core::Core) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts

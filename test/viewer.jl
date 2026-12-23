@@ -193,6 +193,14 @@ end
         @test is_color(at(0.5)[50, 50], Makie.RGBf(0.5, 0, 0.5))
     end
 
+    @testset "Each marker changes its own color" begin
+        (first, one), (second, other) = pixels_scene(), pixels_scene()
+        scatter!(one, [20, 80], [50, 50]; color = [:red, :lime], markersize = 20, marker = :rect)
+        scatter!(other, [20, 80], [50, 50]; color = [:blue, :black], markersize = 20, marker = :rect)
+        seen = transition(first, second)(0.5)
+        @test is_color(seen[20, 50], Makie.RGBf(0.5, 0, 0.5)) && is_color(seen[80, 50], Makie.RGBf(0, 0.5, 0))
+    end
+
     @testset "A line gets more points on the way" begin
         (first, one), (second, other) = pixels_scene(), pixels_scene()
         lines!(one, [0, 100], [20, 20]; linewidth = 4, color = :black)
