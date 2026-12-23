@@ -390,6 +390,21 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
         @test half ≈ (start + stop) / 2 atol = 2
     end
 
+    @testset "An entry of a legend stays the same entry when another one comes before it" begin
+        "The names of the markers of a legend with these labels, and those of its texts."
+        function parts(labels)
+            fig = Figure()
+            plots = [scatter!(Axis(fig[1, 1]), 1:2) for _ in labels]
+            legend = Legend(fig[1, 2], plots, labels, "Group")
+            names = WgpuMakie.part_names(fig)
+            texts = [names[objectid(scene)] for scene in legend.scene.children if first(scene.plots) isa Makie.Text]
+            return [names[objectid(plot)] for plot in legend.scene.plots[2:end]], texts
+        end
+        @test parts(["odd"]) == (["legend 1/entry odd/marker"], ["legend 1/title 1", "legend 1/entry odd/label"])
+        @test parts(["even", "odd"]) == (["legend 1/entry even/marker", "legend 1/entry odd/marker"],
+            ["legend 1/title 1", "legend 1/entry even/label", "legend 1/entry odd/label"])
+        @test parts([rich("a", subscript("1")), "a1"])[1] == ["legend 1/entry a1/marker", "legend 1/entry a1 (2)/marker"]
+    end
     @testset "A text melts into another one, and a new one is written" begin
         (first, one), (second, other), (empty, _) = pixels_scene(), pixels_scene(), pixels_scene()
         text!(one, 50, 50; text = "on", fontsize = 40, align = (:center, :center), color = :black)
