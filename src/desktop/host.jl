@@ -133,7 +133,6 @@ end
 # ## Buffers and textures
 
 function make_buffer!(host, id, size, usage)
-    host.device.writes_buffers && usage & ViewerCore.STORAGE != 0 && (usage |= MAP_WRITE)
     ## The size of a buffer is a multiple of 4. A shader can read the number of values of an array from it.
     description = make(C.WGPUBufferDescriptor; usage = usage | COPY_TARGET, size = 4cld(size, 4))
     return replace!(host.buffers, id, C.wgpuDeviceCreateBuffer(host.device.handle, Ref(description)))
@@ -154,14 +153,14 @@ const NO_ARRAYS = Dict{UInt32, Vector{UInt8}}()
 
 # ### The arrays of a figure
 #
-# Makie has an array, and a shader reads it from a buffer. How its bytes get there depends on the memory of the graphics card:
+# Makie has an array in the processor's memory, and a shader reads it from a buffer in the memory of the graphics card. Julia
+# hands the array to wgpu in pieces, so that no second copy of the whole array waits in the processor's memory:
 #
-#     one memory for the processor and the card        Makie's array ──────────────────────────▶ buffer
-#     a card with its own memory, or a buffer that     Makie's array ──▶ a piece in `wgpu` ──▶ buffer
-#     the card is still drawing from
+#     Makie's array ──▶ a piece in wgpu ──▶ buffer
 #
-# In both cases the array is there twice, once for Makie and once for the card. TODO: With one memory, the card could draw from
-# Makie's array itself, but wgpu-native has no function that makes a buffer of memory that is already there.
+# The array is then there twice, once for Makie and once for the card. TODO: In some computers, such as a Mac, the processor and
+# the card share one memory, and the card could draw from Makie's array itself. But wgpu-native has no function that makes a
+# buffer of memory that is already there.
 
 # An array for `fill_buffer!` has these functions. `from` and `count` are whole values, counted in bytes.
 "The number of bytes of an array."
@@ -177,42 +176,22 @@ const PIECE = 3 * 2^18
 function fill_buffer!(host::Host, id, array, count)
     ## The figure can't change between its description and this.
     count == count_bytes(array) || error("An array of the figure has another size than its description")
-    device, buffer = host.device, host.buffers[id]
-    GC.@preserve array if device.writes_buffers && open_buffer!(device, buffer)
-        copy_bytes!(Ptr{UInt8}(C.wgpuBufferGetMappedRange(buffer, 0, C.wgpuBufferGetSize(buffer))), array, 0, count)
-        C.wgpuBufferUnmap(buffer)
-    else
-        start = memory(array)
-        for from in 0:PIECE:(count - 1)
-            size = min(PIECE, count - from)
-            if start == C_NULL
-                resize!(device.piece, 4cld(size, 4))
-                GC.@preserve device copy_bytes!(pointer(device.piece), array, from, size)
-                write_buffer(host, id, from, device.piece)
-            else
-                write_buffer(host, id, from, unsafe_wrap(Array, start + from, size))
-            end
-            ## wgpu keeps each piece until it submits something.
-            size == PIECE && send_pieces(host)
+    piece, start = host.device.piece, memory(array)
+    GC.@preserve array piece for from in 0:PIECE:(count - 1)
+        size = min(PIECE, count - from)
+        if start == C_NULL
+            resize!(piece, 4cld(size, 4))
+            copy_bytes!(pointer(piece), array, from, size)
+            write_buffer(host, id, from, piece)
+        else
+            write_buffer(host, id, from, unsafe_wrap(Array, start + from, size))
         end
+        ## wgpu keeps each piece until it submits something.
+        size == PIECE && send_pieces(host)
     end
     return
 end
 send_pieces(host) = C.wgpuQueueSubmit(host.device.queue, 0, C_NULL)
-
-# Let Julia write into a buffer, if the graphics card is done with it. Returns whether it is.
-function open_buffer!(device::Device, buffer)
-    device.opened[] = WAITING
-    info = make(C.WGPUBufferMapCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, userdata1 = Base.unsafe_convert(Ptr{Cuint}, device.opened),
-        callback = @cfunction(note_mapped, Cvoid, (Cuint, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid})))
-    C.wgpuBufferMapAsync(buffer, MAP_WRITE, 0, C.wgpuBufferGetSize(buffer), info)
-    C.wgpuDevicePoll(device.handle, false, C_NULL)
-    device.opened[] == UInt32(C.WGPUMapAsyncStatus_Success) && return true
-    ## This takes the wish back, and wgpu answers it at once.
-    C.wgpuBufferUnmap(buffer)
-    return false
-end
-const WAITING = typemax(Cuint)
 
 function format(host::Host, format::ViewerCore.Format)
     format == ViewerCore.SCREEN_FORMAT && return Desktop.format(host.screen)

@@ -23,7 +23,7 @@ view_of(bytes::Base.FastContiguousSubArray{UInt8, 1}) = C.WGPUStringView(pointer
 string_of(text::C.WGPUStringView) = text.data == C_NULL ? "" : unsafe_string(Ptr{UInt8}(text.data), text.length)
 
 # The numbers of the C headers that the binding lacks, because the headers make them variables.
-const MAP_READ, MAP_WRITE, COPY_TARGET = 0x0001, 0x0002, 0x0008    # what a buffer is for
+const MAP_READ, COPY_TARGET = 0x0001, 0x0008    # what a buffer is for
 const DRAW_ON = 0x0010                         # what a texture is for
 const EVERY_COLOR = 0x000f
 
@@ -40,10 +40,7 @@ mutable struct Device
     const adapter::C.WGPUAdapter
     const handle::C.WGPUDevice
     const queue::C.WGPUQueue
-    # Whether Julia can write into a buffer that shaders read: see `writes_buffers`.
-    const writes_buffers::Bool
-    # What wgpu answers to `open_buffer!`, and the piece of an array that `fill_buffer!` is about to send.
-    const opened::Base.RefValue{Cuint}
+    # The piece of an array that `fill_buffer!` is about to send.
     const piece::Vector{UInt8}
     # The pipelines by the hash of the command that asked for them, and of the format of the screen.
     const pipelines::Dict{UInt64, Any}
@@ -121,12 +118,9 @@ function Device()
     ## Without this, a buffer could have only the 128 MB that every graphics card allows.
     limits = Ref(zeroed(C.WGPULimits))
     C.wgpuAdapterGetLimits(adapter, limits)
-    direct = writes_buffers(adapter)
-    features = direct ? [WRITES_BUFFERS] : C.WGPUFeatureName[]
-    handle = GC.@preserve limits features begin
+    handle = GC.@preserve limits begin
         faults = make(C.WGPUUncapturedErrorCallbackInfo; callback = @cfunction(report_fault, Cvoid, (Ptr{Cvoid}, Cuint, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid})))
-        description = make(C.WGPUDeviceDescriptor; requiredLimits = Base.unsafe_convert(Ptr{C.WGPULimits}, limits),
-            requiredFeatureCount = length(features), requiredFeatures = pointer(features), uncapturedErrorCallbackInfo = faults)
+        description = make(C.WGPUDeviceDescriptor; requiredLimits = Base.unsafe_convert(Ptr{C.WGPULimits}, limits), uncapturedErrorCallbackInfo = faults)
         ask(instance) do answer
             done = @cfunction(receive_answer, Cvoid, (Cuint, Ptr{Cvoid}, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
             info = make(C.WGPURequestDeviceCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, callback = done, userdata1 = answer)
@@ -135,19 +129,8 @@ function Device()
     end
     isnothing(handle) && error("The graphics card refuses to work with wgpu")
     device = C.WGPUDevice(handle)
-    return Device(instance, adapter, device, C.wgpuDeviceGetQueue(device), direct, Ref{Cuint}(0), UInt8[], Dict{UInt64, Any}())
+    return Device(instance, adapter, device, C.wgpuDeviceGetQueue(device), UInt8[], Dict{UInt64, Any}())
 end
-
-# Whether the processor and the graphics card share one memory, and wgpu lets both use the same buffer. A separate card would have
-# to read such a buffer from the memory of the processor for each frame.
-function writes_buffers(adapter)
-    info = Ref(zeroed(C.WGPUAdapterInfo))
-    C.wgpuAdapterGetInfo(adapter, info)
-    kind = info[].adapterType
-    C.wgpuAdapterInfoFreeMembers(info[])
-    return kind in (C.WGPUAdapterType_IntegratedGPU, C.WGPUAdapterType_CPU) && C.wgpuAdapterHasFeature(adapter, WRITES_BUFFERS) != 0
-end
-const WRITES_BUFFERS = reinterpret(C.WGPUFeatureName, UInt32(C.WGPUNativeFeature_MappablePrimaryBuffers))
 
 const DEVICE = Ref{Union{Nothing, Device}}(nothing)
 # Whoever uses the device, a viewer core or its host holds this lock. The viewer's thread takes it too, so hold it only for a
