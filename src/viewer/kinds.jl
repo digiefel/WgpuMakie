@@ -36,7 +36,7 @@ Attribute(name::String, width, value::Tuple, stages = 0x0) =
     Attribute(name, width, ntuple(i -> i <= length(value) ? Float32(value[i]) : 0.0f0, 4), UInt8(stages), name_of(name), name_of("next_" * name), 0, name in STEPS)
 Attribute(name::String, width, value::Real, stages = 0x0) = Attribute(name, width, (value,), stages)
 pack!(table::Vector{UInt8}, a::Attribute{String}) = Attribute(pack!(table, a.name), a.width, a.value, a.stages, a.key, a.next, a.place, a.steps)
-pack!(table::Vector{UInt8}, part::ShaderPart{String}) = ShaderPart(part.with, part.without, pack!(table, part.text))
+pack!(table::Vector{UInt8}, part::ShaderPart{String}) = ShaderPart(part.with, part.without, pack!(table, shorten(part.text, SHORT_NAMES)))
 
 # How many pieces a plot has: a rectangle for each point, a rectangle for each segment between two points, triangles between
 # the points whose numbers are in the array `faces`, a rectangle for each string of a text, those triangles once at each point,
@@ -258,18 +258,16 @@ const MELTING = Kind("melting", EACH_STRING, [
     Attribute("moment", 1, 0),
 ], [shader_parts("curves.wgsl"); shader_parts("melting.wgsl")])
 
-const TABLE = UInt8[]
-const KINDS = pack!(TABLE, [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING])
-const MELTING_KIND = length(KINDS)
+const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
+# The shaders and parts of shaders that belong to no kind.
+const SHARED_SHADERS = map(shader_parts, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning")])
+const SHORT_NAMES = short_names([part.text for parts in [SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]] for part in parts],
+    [WRITTEN_NAMES; [name * ending for kind in ALL_KINDS for name in getfield.(kind.attributes, :name) for ending in ("", "_at", "_count")]])
 
-const COMMON = pack!(TABLE, shader_parts("common.wgsl"))
-const LENGTHS = pack!(TABLE, shader_parts("lengths.wgsl"))
-const MIX = pack!(TABLE, shader_parts("mix.wgsl"))
-const TOGETHER = pack!(TABLE, shader_parts("together.wgsl"))
-const FARTHEST = pack!(TABLE, shader_parts("farthest.wgsl"))
-const HIDDEN = pack!(TABLE, shader_parts("hidden.wgsl"))
-const LISTS = pack!(TABLE, shader_parts("lists.wgsl"))
-const THINNING = pack!(TABLE, shader_parts("thinning.wgsl"))
+const TABLE = UInt8[]
+const KINDS = pack!(TABLE, ALL_KINDS)
+const MELTING_KIND = length(KINDS)
+const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING = [pack!(TABLE, parts) for parts in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 

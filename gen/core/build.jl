@@ -70,7 +70,8 @@ if ARGS[1] == "web"
         isempty(missing_functions) || error("A page does not have these functions, which the core calls: ", join(missing_functions, ", "))
     end
     exports = ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]
-    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
+    ## Without `--strip-all`, the file has the names of its functions, for a debugger.
+    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --strip-all`), retarget = true)
     folder = joinpath(ROOT, "web")
     path = compile_executable(ViewerCore.LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
 else

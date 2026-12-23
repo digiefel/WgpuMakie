@@ -66,6 +66,45 @@ function shader_parts(name)
     return parts
 end
 
+# ## Short names
+#
+# A page downloads the text of the shaders, and a browser reads it before it draws. So the core has them with short names and without the
+# spaces that a shader doesn't need:
+#
+#     in `common.wgsl`    fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
+#     in the core         fn by(az:vec4f)->vec2f{return(0.5*az.xy/az.w+0.5)*J.size;}
+#
+# A name keeps its letters if something outside of these files uses it too: the language of shaders, or the lines that the core writes. To
+# find out what a name in a message of the graphics card stands for, look it up in `SHORT_NAMES`.
+
+const NAME = r"\b[A-Za-z_]\w*"
+# The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. The last three are the functions that the
+# graphics card starts.
+const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "lengths", "list", "farthest", "bits", "blocks", "Block", "vs", "fs", "main"]
+
+# Give each name that `texts` declare a short one, the shortest to those that come most often. `kept` keep theirs.
+function short_names(texts::Vector{String}, kept)
+    text = join(texts)
+    found(pattern) = Set(String(only(m.captures)) for m in eachmatch(pattern, text))
+    functions = found(r"\bfn\s+(\w+)")
+    declared = functions ∪ found(r"\b(?:let|const|struct|var(?:<[^>]*>)?)\s+(\w+)") ∪ found(r"\b([A-Za-z_]\w*)\s*:")
+    ## A function that is called and not declared belongs to the language, as do the words of `@builtin(position)`, and `.xyz`, the first three
+    ## numbers of a vector.
+    language = setdiff(found(r"\b(\w+)\("), functions) ∪ found(r"@(\w+)") ∪ Set(m.match for given in found(r"@\w+\(([^)]*)") for m in eachmatch(NAME, given)) ∪ filter(contains(r"^([xyzw]+|[rgba]+)$"), declared) ∪ ["default"]
+    counts = Dict{String, Int}()
+    for m in eachmatch(NAME, text)
+        counts[m.match] = get(counts, m.match, 0) + 1
+    end
+    long = filter(name -> length(name) > 2, setdiff(declared, language, kept))
+    letters = ['a':'z'; 'A':'Z']
+    taken = keys(counts) ∪ kept ∪ ["if", "fn", "do", "as", "or", "of"]
+    short = setdiff([string.(letters); vec([string(a, b) for b in letters, a in letters])], taken, ["x", "y", "z", "w", "r", "g", "b", "a"])
+    filter!(name -> !contains(name, r"^([xyzw]+|[rgba]+)$"), short)
+    return Dict(zip(sort!(collect(long); by = name -> (-counts[name], name)), short))
+end
+# Two signs next to each other can mean something else, such as `--`, so the space beside those stays.
+shorten(text::String, names) = replace(replace(text, NAME => name -> get(names, name, name)), r" *([(){}\[\],;:=+*/<>]) *" => s"\1")
+
 # ## Text as bytes
 
 
