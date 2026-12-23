@@ -32,6 +32,9 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         x, y = place(ax, 1, 1)
         @test is_red(seen[200 - round(Int, 2y), round(Int, 2x)])
         @test !is_red(seen[200 - round(Int, 2y), round(Int, 2(x + 20))])
+        ## `scatter` gives the figure together with its axis and its plot.
+        save(file, scatter([1], [1]; figure = (; size = (200, 100))); px_per_unit = 2)
+        @test size(Makie.FileIO.load(file)) == (200, 400)
     end
 
     @testset "A picture shows an open menu" begin
