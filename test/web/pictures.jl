@@ -4,7 +4,7 @@
 #
 #     julia --project=. test/web/pictures.jl <folder>
 using WgpuMakie, Random
-using WgpuMakie: Description, with_arrays, describe!, ViewerCore, Desktop
+using WgpuMakie: Description, with_arrays, describe!, Desktop
 
 const FOLDER = mkpath(ARGS[1])
 const DEVICE = Desktop.device()
@@ -61,15 +61,15 @@ messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
 for figure in (lines_and_letters, pictures_and_points, depths, large_plots)
     fig, change! = figure()
-    description, core, size = Description(), ViewerCore.Viewer(), 2 .* widths(viewport(fig.scene)[])
-    host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, size...))
+    description, picture = Description(), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
+    drawing = Desktop.Figure(DEVICE, picture)
     for step in 0:1
         step == 1 && change!()
         bytes = with_arrays(describe!(description, fig), description)
         write(joinpath(FOLDER, "$figure-$step.description"), bytes)
-        Desktop.run!(host, ViewerCore.read!(core, bytes, 1, 1, messages(bytes)), description.new_arrays)
-        Desktop.run!(host, ViewerCore.draw!(core, size..., 2.0f0))
-        write(joinpath(FOLDER, "$figure-$step.pixels"), Desktop.pixels(host.screen))
+        Desktop.tell!(drawing, bytes, description.new_arrays; last = messages(bytes))
+        Desktop.draw!(drawing, picture, 2)
+        write(joinpath(FOLDER, "$figure-$step.pixels"), Desktop.pixels(picture))
     end
 end
 
@@ -85,17 +85,17 @@ function transition()
     return first, second
 end
 
-let (first, second) = transition(), moments = (0.2, 0.45, 0.8), core = ViewerCore.Viewer(), size = 2 .* widths(viewport(first.scene)[])
-    host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, size...))
+let (first, second) = transition(), moments = (0.2, 0.45, 0.8), picture = Desktop.Picture(DEVICE, 2 .* widths(viewport(first.scene)[])...)
+    drawing = Desktop.Figure(DEVICE, picture)
     for (state, fig) in enumerate((first, second))
         description = Description(; transitions = true)
         bytes = with_arrays(describe!(description, fig), description)
         write(joinpath(FOLDER, "transition-$state.state"), bytes)
-        Desktop.run!(host, ViewerCore.read!(core, bytes, state, 1, messages(bytes)), description.new_arrays)
+        Desktop.tell!(drawing, bytes, description.new_arrays; state, last = messages(bytes))
     end
     write(joinpath(FOLDER, "transition.json"), "[$(join(moments, ", "))]")
     for (step, moment) in enumerate(moments)
-        Desktop.run!(host, ViewerCore.draw_between!(core, 1, 2, Float32(moment), size..., 2.0f0))
-        write(joinpath(FOLDER, "transition-$(step - 1).pixels"), Desktop.pixels(host.screen))
+        Desktop.draw_between!(drawing, picture, 1, 2, moment, 2)
+        write(joinpath(FOLDER, "transition-$(step - 1).pixels"), Desktop.pixels(picture))
     end
 end

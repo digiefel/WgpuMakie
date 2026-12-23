@@ -97,13 +97,15 @@ end
 
 # The scene that starts the group of scene `i`.
 function group_of(figure::At{Figure}, i::Int)
-    while true
+    ## In a damaged message, scenes can be each other's parents.
+    for _ in figure.scenes
         scene = figure.scenes[i]
         scene.parent == 0 && return i
         parent = figure.scenes[scene.parent]
         (parent.parent == 0 || scene.z - parent.z > RAISED) && return i
         i = scene.parent
     end
+    return fault()
 end
 
 # ## Scenes
@@ -111,10 +113,14 @@ end
 # A rectangle of the picture in whole pixels: its left and top edges, its width and its height.
 const Rectangle = NTuple{4, Int}
 whole(x::Float32) = unsafe_trunc(Int, round(x))
+# Makie counts y from the lower edge of the figure. While the user drags the edge of a window, the picture has another size than the one that
+# Makie laid out the figure for. The figure then stays at the upper left, and nothing in it moves until the new layout comes.
 function place(core::At{Core}, area::NTuple{4, Float32})
     x, y, width, height = area .* core.px
     h = max(whole(height), 1)
-    return (whole(x), whole(core.size[2] - (y + h)), max(whole(width), 1), h)
+    laid_out = core.figure.size[2] * core.px
+    bottom = laid_out == 0 || abs(core.size[2] - laid_out) < core.px ? Float32(core.size[2]) : laid_out
+    return (whole(x), whole(bottom - (y + h)), max(whole(width), 1), h)
 end
 on_screen(core::At{Core}, r::Rectangle) = overlap(r, (0, 0, core.size[1], core.size[2]))
 function overlap(a::Rectangle, b::Rectangle)

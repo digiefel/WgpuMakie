@@ -1,14 +1,15 @@
-# The host of the desktop, as `build.jl` compiles it together with wgpu.
+# How the library calls the functions of others, and they call its own.
 
-# ## Calls of wgpu
+# ## Calls of C
 #
-# In a Julia session, the binding looks for wgpu's functions in a library that is already loaded. Here the functions are in the same
-# file. So the binding is read with each `@ccall` turned into a call of the address that the linker gives the function.
+# In a running Julia, `@ccall` looks for a function in a library that is already loaded. Here the functions of wgpu are in the same file, and
+# those of the system in libraries that the linker knows. So the files of the host are read with each `@ccall` turned into a call of the
+# address that the linker gives the function. A call of an address that the code has itself stays as it is.
 function link_calls(code)
     code isa Expr || return code
     code.head == :using && any(==(:wgpu_native_jll), code.args[1].args) && return nothing
     code.head == :export && return nothing
-    if code.head == :macrocall && code.args[1] == Symbol("@ccall")
+    if code.head == :macrocall && code.args[1] == Symbol("@ccall") && code.args[end].args[1].args[1].head == :.
         call, result = code.args[end].args
         name, arguments = call.args[1].args[2].value, call.args[2:end]
         types = Expr(:tuple, (argument.args[2] for argument in arguments)...)
@@ -22,45 +23,21 @@ address_of(name) = :(Base.llvmcall(($("""
     define ptr @entry() #0 { ret ptr @$name }
     attributes #0 = { alwaysinline }"""), "entry"), Ptr{Cvoid}, Tuple{}))
 
-module Desktop
-    using ..Main: link_calls, ROOT, ViewerCore
-    const FOLDER = joinpath(ROOT, "src", "desktop")
-    include(link_calls, joinpath(FOLDER, "C.jl"))
-    using .C
-    include(joinpath(FOLDER, "device.jl"))
-    include(link_calls, joinpath(FOLDER, "surface.jl"))
-    include(joinpath(FOLDER, "host.jl"))
-    include(joinpath(FOLDER, "library.jl"))
+"The address of the function or of the variable `name` of the library, for C code to call it."
+macro exported(name)
+    return address_of(name)
 end
+
+include(joinpath(ROOT, "src", "host", "ViewerHost.jl"))
+
+# The variables of the library: see `the_app` and `escape_fault`.
+const VARIABLES = "@viewer_app_address = hidden global i64 0\n@viewer_drawing_address = hidden global i64 0"
+
+@override @noinline ViewerCore.fault() = (ViewerHost.escape_fault(); end_program())
 
 # `make` takes the fields of a struct as keyword arguments. Julia gives them a type for all their values, which nothing uses, and which
 # it finds only when the function runs.
 @override Base.nteltype(::Type{NamedTuple{names, T}} where names) where {T} = Any
-
-# ## Functions that wgpu calls
-#
-# A compiled function takes only numbers and addresses. C passes the struct `WGPUStringView`, which has two of them, as two arguments,
-# and on Windows as its address.
-@static if Sys.iswindows()
-    viewer_fault(device::Ptr{Cvoid}, type::Cuint, message::Ptr{Desktop.C.WGPUStringView}, card::Ptr{Cvoid}, other::Ptr{Cvoid}) =
-        (Desktop.report_fault(device, type, unsafe_load(message), card, other); nothing)
-    viewer_answer(status::Cuint, handle::Ptr{Cvoid}, message::Ptr{Cvoid}, answer::Ptr{Cvoid}, other::Ptr{Cvoid}) =
-        (Desktop.receive_answer(status, handle, message, answer, other); nothing)
-    viewer_mapped(status::Cuint, message::Ptr{Cvoid}, mapped::Ptr{Cvoid}, other::Ptr{Cvoid}) = (Desktop.note_mapped(status, message, mapped, other); nothing)
-    const CALLBACKS = [(viewer_fault, (Ptr{Cvoid}, Cuint, Ptr{Desktop.C.WGPUStringView}, Ptr{Cvoid}, Ptr{Cvoid})),
-        (viewer_answer, (Cuint, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid})), (viewer_mapped, (Cuint, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}))]
-else
-    viewer_fault(device::Ptr{Cvoid}, type::Cuint, text::Ptr{Cchar}, count::Csize_t, card::Ptr{Cvoid}, other::Ptr{Cvoid}) =
-        (Desktop.report_fault(device, type, Desktop.C.WGPUStringView(text, count), card, other); nothing)
-    viewer_answer(status::Cuint, handle::Ptr{Cvoid}, text::Ptr{Cvoid}, count::Csize_t, answer::Ptr{Cvoid}, other::Ptr{Cvoid}) =
-        (Desktop.receive_answer(status, handle, text, answer, other); nothing)
-    viewer_mapped(status::Cuint, text::Ptr{Cvoid}, count::Csize_t, mapped::Ptr{Cvoid}, other::Ptr{Cvoid}) = (Desktop.note_mapped(status, text, mapped, other); nothing)
-    const CALLBACKS = [(viewer_fault, (Ptr{Cvoid}, Cuint, Ptr{Cchar}, Csize_t, Ptr{Cvoid}, Ptr{Cvoid})),
-        (viewer_answer, (Cuint, Ptr{Cvoid}, Ptr{Cvoid}, Csize_t, Ptr{Cvoid}, Ptr{Cvoid})), (viewer_mapped, (Cuint, Ptr{Cvoid}, Csize_t, Ptr{Cvoid}, Ptr{Cvoid}))]
-end
-@eval @override Desktop.fault_callback() = $(address_of(:viewer_fault))
-@eval @override Desktop.answer_callback() = $(address_of(:viewer_answer))
-@eval @override Desktop.mapped_callback() = $(address_of(:viewer_mapped))
 
 # ## Linking wgpu
 #
@@ -87,5 +64,5 @@ function link_wgpu()
     Sys.isapple() && return `-Wl,-load_hidden,$archive -Wl,-dead_strip $(split("-framework Metal -framework QuartzCore -framework Foundation -framework CoreFoundation -lobjc -liconv"))`
     left_out = `-Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-s`
     Sys.iswindows() && return `$archive $left_out -static-libgcc $(split("-ld3dcompiler -lws2_32 -luserenv -lbcrypt -lntdll -lopengl32 -lgdi32 -lole32 -loleaut32 -lruntimeobject -lpropsys"))`
-    return `$archive $left_out -lm -lpthread -ldl`
+    return `$archive $left_out -Wl,-z,defs -lm -lpthread -ldl -lc`
 end

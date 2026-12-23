@@ -1,5 +1,5 @@
-# Build the viewers of WgpuMakie, the library `wgpu_makie_viewer` for each platform and the web
-# viewer, and publish them as a release when the version in Project.toml has no tag yet. A push that
+# Build the viewers of WgpuMakie, the libraries `wgpu_makie_viewer` (Rust) and `wgpu_makie_desktop` (Julia) for each platform and the
+# web viewer, and publish them as a release when the version in Project.toml has no tag yet. A push that
 # raises the version starts the run:
 #
 #     version 0.1.1 in Project.toml ──▶ build for each platform ──▶ commit Artifacts.toml
@@ -48,12 +48,15 @@ jobs:
           - runner: macos-latest
             platform: aarch64-apple-darwin
             library: libwgpu_makie_viewer.dylib
+            desktop: wgpu_makie_desktop.dylib
           - runner: ubuntu-22.04
             platform: x86_64-linux-gnu
             library: libwgpu_makie_viewer.so
+            desktop: wgpu_makie_desktop.so
           - runner: windows-latest
             platform: x86_64-w64-mingw32
             library: wgpu_makie_viewer.dll
+            desktop: wgpu_makie_desktop.dll
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -66,10 +69,16 @@ jobs:
       - run: cargo build --release --locked -p wgpu-makie-library
         working-directory: crates
       - run: tar -czf wgpu-makie-viewer-${{ matrix.platform }}.tar.gz -C crates/target/release ${{ matrix.library }}
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl library
+      - run: tar -czf wgpu-makie-desktop-${{ matrix.platform }}.tar.gz -C native ${{ matrix.desktop }}
       - uses: actions/upload-artifact@v4
         with:
           name: viewer-${{ matrix.platform }}
-          path: wgpu-makie-viewer-${{ matrix.platform }}.tar.gz
+          path: wgpu-makie-*-${{ matrix.platform }}.tar.gz
 
   web:
     needs: version

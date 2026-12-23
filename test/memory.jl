@@ -1,8 +1,9 @@
 # The core manages its own memory: see `src/viewer/memory.jl`.
 using Test
 using WgpuMakie
-using WgpuMakie: Description, describe!, ViewerCore
-using WgpuMakie.ViewerCore: List, Region, new_list!, new!, give_back!, sort_list!, find, put!, let_go!
+using WgpuMakie: Description, describe!
+include("core.jl")
+using .ViewerCore: List, Region, new_list!, new!, give_back!, sort_list!, find, put!, let_go!
 
 # A region on its own, in memory that Julia keeps for it.
 function with_region(f)
