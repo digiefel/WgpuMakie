@@ -1,0 +1,9 @@
+name: trial
+on: push
+jobs:
+  trial:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers && swiftc cover.swift -o cover && ./cover
