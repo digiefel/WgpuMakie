@@ -1,6 +1,6 @@
 # Time a turning or panning figure with one of the two viewers, without a window:
 #
-#     WGPUMAKIE_FEWEST_PIECES=<limit> julia --project=<environment with WgpuMakie> large-plots.jl <rust or julia> [<part of a figure's name>]
+#     WGPUMAKIE_FEWEST_PIECES=<limit> julia --project=<environment with WgpuMakie> large-plots.jl <rust or julia> [<regular expression for the names of figures>]
 #
 # A limit of 4000000000 draws every plot whole, and 1000 draws every plot in parts. Each line gives the median time of a picture of 3000 x 1726
 # pixels in milliseconds, and in brackets the times below and above which a quarter of the pictures lie. Reading a picture back can take longer than
@@ -109,7 +109,7 @@ foreach(k -> (move_one!(k); draw_one!()), 1:10)
 println("viewer $VIEWER, limit ", get(ENV, "WGPUMAKIE_FEWEST_PIECES", "its own"), ", one marker takes ",
     round(median(milliseconds(draw_one!) for _ in 1:10); digits = 1), " ms")
 for (name, make) in figures
-    name != "one marker" && !occursin(ONLY, name) && continue
+    name != "one marker" && !occursin(Regex(ONLY), name) && continue
     middle, low, high = time_figure(name, make)
     println(rpad(name, 34), lpad(middle, 8), "  (", low, " to ", high, ")")
     flush(stdout)
