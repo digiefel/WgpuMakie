@@ -128,14 +128,15 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         ## Wayland doesn't let a program place its windows.
         if !(Sys.islinux() && Desktop.on_viewer_thread(Desktop.GLFW.GetPlatform) == Desktop.GLFW.PLATFORM_WAYLAND)
             @testset "the window draws nothing while another one covers it" begin
-                move!(window) = Desktop.on_viewer_thread() do
-                    ccall(Desktop.GLFW.address(:glfwSetWindowPos), Cvoid, (Desktop.GLFW.Window, Cint, Cint), window.handle, 100, 100)
+                move!(window, x, y) = Desktop.on_viewer_thread() do
+                    ccall(Desktop.GLFW.address(:glfwSetWindowPos), Cvoid, (Desktop.GLFW.Window, Cint, Cint), window.handle, x, y)
                 end
                 ## Whether the viewer has not looked at a change of the plot yet.
                 waits() = screen.description.plots[objectid(plot)].changed
-                move!(screen.window)
+                move!(screen.window, 100, 100)
                 cover = Desktop.on_viewer_thread(() -> Desktop.Window(Desktop.device(), "WgpuMakie test", 700, 600))
-                move!(cover)
+                ## The corners of a window are round on macOS, so the cover has to reach past those of the window below.
+                move!(cover, 60, 60)
                 @test eventually(() -> !screen.window.seen)
                 sleep(0.2)
                 plot.color = :blue
