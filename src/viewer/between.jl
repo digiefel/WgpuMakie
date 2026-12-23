@@ -13,8 +13,8 @@
 #
 # Two plots with the same name mix if both are of one kind and have the same letters or markers. Lines may have different
 # numbers of points, all else has to have the same number. Two that don't mix pass over into each other: one disappears
-# while the other appears. A text whose letters change melts and becomes solid again (`melting.wgsl`). One that only one of
-# the figures has is written, or the same backwards, and all other plots fade.
+# while the other appears. The `change` of the second one says how: they fade, shrink, melt (`melting.wgsl`), or are written,
+# and what disappears does the same backwards.
 
 """
 Write the commands that draw the moment `moment` between the figures `first` and `second`, from 0 to 1, and return them. The
@@ -113,15 +113,19 @@ function pair_plots!(core::Core, between::Between, a::Figure, b::Figure, places)
         if i != 0 && can_mix(core, a, a.plots[i], b, plot)
             paired[i] = true
             add_plot!(core, between, i, k, places)
-        elseif i != 0 && can_melt(a.plots[i], plot)
+        elseif i != 0 && plot.change == MELTS && can_melt(a.plots[i], plot)
             paired[i] = true
             add_melting!(core, between, i, k, places)
         else
-            add_plot!(core, between, 0, k, places)
+            if i != 0
+                paired[i] = true
+                add_plot!(core, between, i, 0, places, plot.change)
+            end
+            add_plot!(core, between, 0, k, places, plot.change)
         end
     end
     for (i, plot) in enumerate(a.plots)
-        is_visible(a, plot) && !paired[i] && add_plot!(core, between, i, 0, places)
+        is_visible(a, plot) && !paired[i] && add_plot!(core, between, i, 0, places, plot.change)
     end
     ## Each plot of ticks needs the one with the same name in the other figure.
     ticks = Dict{UInt64, Int}()
@@ -137,8 +141,14 @@ function pair_plots!(core::Core, between::Between, a::Figure, b::Figure, places)
         end
         move_ticks!(core, between, n, b.plots[k], a.plots[partner], false)
     end
+    ## The ticks of an axis that only one figure has stay in their places.
+    for (n, (i, k)) in enumerate(between.plots)
+        own = i == 0 ? b.plots[k] : a.plots[i]
+        (i == 0 || k == 0) && has_ticks(own) && !is_moving(core, between, n) && move_ticks!(core, between, n, own, own, k == 0, true)
+    end
     return nothing
 end
+is_moving(core::Core, between::Between, n::Int) = has_array(between.figure.plots[n], KINDS[between.figure.plots[n].kind].roles.presence)
 
 has_ticks(plot::Plot) = !isempty(plot.ticks.values)
 have_one_axis(a::Ticks, b::Ticks) = a.scale == b.scale && a.vertical == b.vertical
@@ -185,8 +195,8 @@ function has_one_place(figure::Figure, plot::Plot)
 end
 
 # Add the plot between plot `i` of the first figure and plot `k` of the second one. One of them is 0 if the plot appears or
-# disappears.
-function add_plot!(core::Core, between::Between, i::Int, k::Int, places)
+# disappears, by `change`.
+function add_plot!(core::Core, between::Between, i::Int, k::Int, places, change::Change = FADES)
     a, b, figure = core.states[between.first], core.states[between.second], between.figure
     from = k == 0 ? a.plots[i] : b.plots[k]
     plot = new_plot!(core, from.kind)
@@ -203,8 +213,9 @@ function add_plot!(core::Core, between::Between, i::Int, k::Int, places)
         for n in 1:length(plot.arrays)
             from.arrays[n] == 0 || (plot.arrays[n] = share!(figure, (k == 0 ? a : b).arrays[from.arrays[n]]))
         end
-        ## A text is written, and a label of a tick fades.
-        from.strings > 0 && !has_ticks(from) && (plot.values[4 * kind.places[kind.roles.written] + 1] = 1)
+        plot.change = change
+        ## The labels of ticks come and go one by one, so the pen can't write them.
+        change in (MELTS, WRITES) && from.strings > 0 && !has_ticks(from) && (plot.values[4 * kind.places[kind.roles.written] + 1] = 1)
         return nothing
     end
     first, roles = a.plots[i], kind.roles
@@ -387,8 +398,14 @@ function mix_plots!(core::Core, between::Between, moment::Float32)
         plot.changed = true
         presence = 4 * kind.places[roles.presence] + 1
         if i == 0 || k == 0
-            plot.height = (k == 0 ? a.plots[i] : b.plots[k]).height
-            plot.values[presence] = k == 0 ? 1 - moment : moment
+            own = k == 0 ? a.plots[i] : b.plots[k]
+            share = k == 0 ? 1 - moment : moment
+            plot.height = own.height
+            if plot.change == SHRINKS && !has_ticks(own) && kind.pieces != EACH_FACE
+                shrink!(plot, own, kind, share)
+            else
+                plot.values[presence] = share
+            end
             continue
         end
         one, other = a.plots[i], b.plots[k]
@@ -414,6 +431,17 @@ function mix_plots!(core::Core, between::Between, moment::Float32)
     return nothing
 end
 
+# Make the lines or markers of `plot` smaller than those of `own`.
+function shrink!(plot::Plot, own::Plot, kind::Kind, share::Float32)
+    for role in (kind.roles.share_of_width, kind.roles.scale, kind.roles.strokewidth, kind.roles.glowwidth)
+        role == 0 && continue
+        for c in 1:4
+            plot.values[4 * kind.places[role] + c] = share * own.values[4 * kind.places[role] + c]
+        end
+    end
+    return nothing
+end
+
 # ## Ticks
 #
 # A tick keeps its value and moves with the axis. When the limits change from 0..10 to 0..5, the tick at 4 goes to where 4
@@ -423,18 +451,19 @@ end
 #               │       │       │
 #     second    0   1   2   3   4   5
 #
-# A value that both figures have shows one tick, that of the second figure. The others appear or disappear.
+# A value that both figures have shows one tick, that of the second figure. The others appear or disappear, by getting longer
+# or shorter if their `change` is to shrink.
 
 # Let plot `number` of the figure between move with its axis. `own` is the plot that it shows, and `other` the one with the
 # same name in the other figure.
-function move_ticks!(core::Core, between::Between, number::Int, own::Plot, other::Plot, is_first::Bool)
+function move_ticks!(core::Core, between::Between, number::Int, own::Plot, other::Plot, is_first::Bool, alone::Bool = false)
     plot, kind = between.figure.plots[number], KINDS[own.kind]
     count = sum(own.ticks.counts)
     points = new_array!(core, between, Source(DECIMAL, 3), (count, 1), 1)
     presence = new_array!(core, between, Source(DECIMAL, 1), (count, 1), 1)
     plot.arrays[kind.roles.position] = share!(between.figure, points)
     plot.arrays[kind.roles.presence] = share!(between.figure, presence)
-    push!(between.ticks, MovingTicks(points.buffer, presence.buffer, own.ticks, other.ticks, is_first))
+    push!(between.ticks, MovingTicks(points.buffer, presence.buffer, own.ticks, other.ticks, is_first, alone, plot.change == SHRINKS && kind.pieces == EACH_SEGMENT))
     return nothing
 end
 
@@ -445,22 +474,22 @@ function move_ticks!(core::Core, between::Between, moving::MovingTicks, moment::
     points, presence = empty!(core.numbers), Float32[]
     for i in 1:length(own.values)
         along = mix(place_on(own, own.values[i]), place_on(other, own.values[i]), away)
-        both = has_tick(other, own, i)
+        both = !moving.alone && has_tick(other, own, i)
         share = both ? Float32(!moving.is_first) : 1 - away
         ## A label such as 1.0 that becomes 1 goes before the other one comes.
-        !both && has_tick(other, own, i, false) && (share = max(1 - 2away, 0.0f0))
+        !both && !moving.alone && has_tick(other, own, i, false) && (share = max(1 - 2away, 0.0f0))
         ## What moves past the end of the axis is gone soon.
         ends = minmax(mix(own.place[1], other.place[1], away), mix(own.place[2], other.place[2], away))
         beyond = max(ends[1] - along, along - ends[2], 0.0)
         share *= Float32(clamp(1.5 - beyond / 10, 0, 1))
         start, stop = mix(own.across, other.across, away)
-        own.shrinks && !both && (stop = mix(start, stop, share))
+        moving.shrinks && !both && (stop = mix(start, stop, share))
         for n in 1:own.counts[i]
             across = own.counts[i] == 2 && start != stop && n == 2 ? stop : start
             push!(points, Float32(own.vertical ? across : along))
             push!(points, Float32(own.vertical ? along : across))
             push!(points, 0.0f0)
-            push!(presence, own.shrinks && !both && share > 0 ? 1.0f0 : share)
+            push!(presence, moving.shrinks && !both && share > 0 ? 1.0f0 : share)
         end
     end
     write!(core.commands, moving.points, 0, points)

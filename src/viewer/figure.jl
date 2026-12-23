@@ -40,13 +40,16 @@ struct Ticks
     place::NTuple{2, Float64}
     across::NTuple{2, Float64}
     vertical::Bool
-    shrinks::Bool
     scale::Int
     values::Vector{Float64}
     counts::Vector{Int}
     keys::Vector{Int}
 end
-const NO_TICKS = Ticks((0, 0), (0, 0), (0, 0), false, false, 0, Float64[], Int[], Int[])
+const NO_TICKS = Ticks((0, 0), (0, 0), (0, 0), false, 0, Float64[], Int[], Int[])
+
+# How a plot appears, disappears, or turns into one that it can't be mixed with: see `part_change` in WgpuMakie's `names.jl`.
+@enum Change FADES SHRINKS MELTS WRITES
+const CHANGES = ("fade", "shrink", "melt", "write")
 
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` is the sum of `made` of its
@@ -67,6 +70,7 @@ mutable struct Plot
     letters::Int
     # How many strings a text has.
     strings::Int
+    change::Change
     ticks::Ticks
     const values::Vector{Float32}
     const arrays::Vector{UInt32}
@@ -136,13 +140,16 @@ struct Mix
     plot::Int
 end
 
-# Ticks that move with their axis, and the buffers for their points and for how much of each shows.
+# Ticks that move with their axis, and the buffers for their points and for how much of each shows. `alone` tells that the
+# other figure lacks the axis. A tick that `shrinks` gets shorter when it disappears.
 struct MovingTicks
     points::UInt32
     presence::UInt32
     own::Ticks
     other::Ticks
     is_first::Bool
+    alone::Bool
+    shrinks::Bool
 end
 
 # The figure between two states. `scenes` and `plots` say which part of the first and of the second state each part of `figure`
@@ -346,7 +353,7 @@ end
 function new_plot!(core::Core, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     count = length(KINDS[kind].attributes)
-    return Plot(true, kind, 0, 0, 0, true, false, false, 0, 0, 0, NO_TICKS, zeros(Float32, 4 * KINDS[kind].rows), zeros(UInt32, count),
+    return Plot(true, kind, 0, 0, 0, true, false, false, 0, 0, 0, FADES, NO_TICKS, zeros(Float32, 4 * KINDS[kind].rows), zeros(UInt32, count),
         true, 0, new_id!(core), 0, new_id!(core), lengths)
 end
 
@@ -366,6 +373,7 @@ function read_plot!(core::Core, r::Reader, count::Int)
     order, scene = plot.order, plot.scene
     plot.ticks = NO_TICKS
     plot.strings = 0
+    plot.change = FADES
     for _ in 3:count
         field = text!(r)
         if is(r, field, "scene")
@@ -374,6 +382,8 @@ function read_plot!(core::Core, r::Reader, count::Int)
             plot.name = name!(r)
         elseif is(r, field, "letters")
             plot.letters = whole!(r)
+        elseif is(r, field, "change")
+            plot.change = change!(r)
         elseif is(r, field, "strings")
             plot.strings = whole!(r)
         elseif is(r, field, "ticks")
@@ -399,6 +409,14 @@ function read_plot!(core::Core, r::Reader, count::Int)
     return nothing
 end
 
+function change!(r::Reader)
+    name = text!(r)
+    for i in 1:length(CHANGES)
+        is(r, name, CHANGES[i]) && return Change(i - 1)
+    end
+    return FADES
+end
+
 # A number made from a text, which other texts practically never give.
 function name!(r::Reader)
     text = text!(r)
@@ -416,8 +434,6 @@ function read_ticks!(r::Reader)
     text!(r)
     vertical = is_true!(r)
     text!(r)
-    shrinks = is_true!(r)
-    text!(r)
     scale = whole!(r)
     text!(r)
     values = Float64[]
@@ -433,7 +449,7 @@ function read_ticks!(r::Reader)
     for _ in 1:list!(r)
         push!(keys, whole!(r))
     end
-    return Ticks(limits, place, across, vertical, shrinks, scale, values, counts, keys)
+    return Ticks(limits, place, across, vertical, scale, values, counts, keys)
 end
 pair!(r::Reader) = (text!(r); list!(r); (number!(r), number!(r)))
 
