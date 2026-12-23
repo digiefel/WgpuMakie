@@ -122,7 +122,12 @@ notify_clock(clock) = nothing
         return
     end
     function rest(clock::ScreenClock, window)
-        clock.link == C_NULL && return wait_for_refresh(clock, window)
+        if clock.link == C_NULL
+            ## Without a signal, nothing tells of an input, so Julia looks for it all the time.
+            wait_for_refresh(clock, window)
+            notify(LOOK)
+            return
+        end
         set_rests!(clock, true)
         ## A cover or a minimized window can have stopped the signal.
         start!(clock)
