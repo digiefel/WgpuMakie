@@ -52,6 +52,7 @@ struct Selection <: Record
     test::UInt32
     block_group::UInt32
     list_group::UInt32
+    sort_group::UInt32
     rest::NTuple{2, UInt32}
 end
 
@@ -312,6 +313,8 @@ struct Core <: Record
     farthest::UInt32
     farthest_group::UInt32
     farthest_size::NTuple{2, Int}
+    # Whether that buffer has room for the nearest marker at each place, which `find_nearest!` needs.
+    has_places::Bool
     # The fewest pieces of a plot that is drawn in parts, or 0 for the limits in `large.jl`. Tests use small plots.
     fewest_pieces::Int
     # Whether `commands` are complete, so that the next ones start a new list.
@@ -340,7 +343,7 @@ function open_core()
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), 0, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, 0, false,
         Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
@@ -524,7 +527,7 @@ end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, selection, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))

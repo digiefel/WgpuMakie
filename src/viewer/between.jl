@@ -60,7 +60,7 @@ function pair_parts!(core::At{Core}, between::At{Between})
         foreach(group -> push!(between.groups, group), plot.lengths.groups)
         selection = plot.selection
         foreach(id -> push!(between.buffers, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
-        foreach(id -> push!(between.groups, id), (selection.test, selection.block_group, selection.list_group, selection.rest...))
+        foreach(id -> push!(between.groups, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.rest...))
     end
     foreach(scene -> push!(between.buffers, scene.uniform), figure.scenes)
     return nothing
@@ -374,7 +374,7 @@ function mix_array!(core::At{Core}, between::At{Between}, one::At{ArrayPart}, ot
     size = length(one) > length(other) ? one.size : other.size
     source = Source(other.source.element, max(one.source.width, other.source.width, plot == 0 ? 0 : 3))
     array = new_array!(core, between, source, size, other.dims)
-    features = source.element == BYTES ? COLORS : plot == 0 ? 0x00000000 : POINTS
+    features = source.element == BYTES ? COLORS : plot == 0 ? Features(0) : POINTS
     mix = Mix(new_id!(core), new_id!(core), mix_pipeline!(core, features), (length(one), length(other), length(array)),
         (one.source.width, other.source.width, source.width), plot, (one, other, array), one.made + other.made)
     push!(between.mixes, mix)
@@ -391,7 +391,7 @@ function group_mix!(core::At{Core}, mix::Mix)
     return nothing
 end
 
-function mix_pipeline!(core::At{Core}, features::UInt32)
+function mix_pipeline!(core::At{Core}, features::Features)
     key = mixed(typemax(UInt64), UInt64(features))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32

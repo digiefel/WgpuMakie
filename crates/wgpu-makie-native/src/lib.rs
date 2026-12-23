@@ -1563,14 +1563,7 @@ impl Gpu {
         .ok()?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("wgpu_makie_window_device"),
-            // A scene that the user scrolls can be far higher than the window.
-            required_limits: wgpu::Limits {
-                max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
-                // A picture is one buffer, and so are the points of a plot.
-                max_buffer_size: adapter.limits().max_buffer_size,
-                max_storage_buffer_binding_size: adapter.limits().max_storage_buffer_binding_size,
-                ..Default::default()
-            },
+            required_limits: wgpu_makie_render::largest_limits(&adapter),
             ..Default::default()
         }))
         .ok()?;

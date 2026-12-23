@@ -6,7 +6,7 @@ mod oit;
 pub mod renderer;
 pub mod uniforms;
 
-pub use renderer::{HeadlessRenderer, PendingPick, RenderError, RenderPipelines, WgpuRenderer};
+pub use renderer::{largest_limits, HeadlessRenderer, PendingPick, RenderError, RenderPipelines, WgpuRenderer};
 
 #[cfg(test)]
 mod tests {
