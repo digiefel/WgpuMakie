@@ -20,7 +20,7 @@ const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRE
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
-# `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `tables.jl`.
+# `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.
 struct ShaderPart{Text} <: Record
     with::UInt32
     without::UInt32

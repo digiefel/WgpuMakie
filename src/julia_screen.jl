@@ -417,8 +417,11 @@ function Makie.colorbuffer(screen::JuliaScreen; update = true, px_per_unit = not
         format = isnothing(screen.host) ? Desktop.RGBA : Desktop.format(screen.host.screen)
         picture = screen.picture
         if isnothing(picture) || (picture.width, picture.height, picture.format) != (width, height, format)
-            isnothing(picture) || close(picture)
+            last_picture = picture
             picture = screen.picture = Desktop.Picture(Desktop.device(), width, height, format)
+            ## The host must not keep the closed picture: `tell_core!` can fail before `draw!` gives it the new one.
+            isnothing(screen.host) || @lock Desktop.DEVICE_LOCK screen.host.screen = picture
+            isnothing(last_picture) || close(last_picture)
         end
         isnothing(screen.host) && start_viewer!(screen, picture)
         tell_core!(screen)
