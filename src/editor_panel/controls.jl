@@ -42,7 +42,7 @@ const MARKERS = [":circle", ":rect", ":diamond", ":utriangle", ":dtriangle", ":c
 const LINESTYLES = [":solid", ":dash", ":dot", ":dashdot"]
 
 _color(code) = try
-    Makie.to_color(_eval_wgpu_expr(code))
+    Makie.to_color(evaluate_attribute(code))
 catch
     nothing
 end

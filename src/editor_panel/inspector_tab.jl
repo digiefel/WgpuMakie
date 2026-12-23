@@ -12,7 +12,7 @@ function cards(panel, ::InspectorTab)
     selection = Any[heading(panel, :selection, "Selection", CORAL)]
     selection[1].open && append!(selection, point_lines(panel))
     shown = [CardLines(:selection, selection)]
-    if panel.screen.brush_selection[] !== nothing
+    if panel.editor.brush_selection[] !== nothing
         brush = Any[heading(panel, :brush, "Brushed Region", AMBER)]
         brush[1].open && append!(brush, brush_lines(panel))
         push!(shown, CardLines(:brush, brush))
@@ -40,7 +40,7 @@ function point_facts(plot, index)
 end
 
 function point_lines(panel)
-    selection = panel.screen.selection[]
+    selection = panel.editor.selection[]
     (selection === nothing || selection[2] === nothing) &&
         return [Note("Click a point in the figure to see its values. With the brush of the figure, draw a rectangle to select several points.")]
     plot, index = selection
@@ -66,7 +66,7 @@ function act!(panel, copy::CopyText)
 end
 
 function brush_lines(panel)
-    (; axis, rect, plots) = panel.screen.brush_selection[]
+    (; axis, rect, plots) = panel.editor.brush_selection[]
     count = sum(length ∘ last, plots; init = 0)
     span(dim) = "$(number_text(minimum(rect)[dim])) to $(number_text(maximum(rect)[dim]))"
     lines = Any[Fact("Points", string(count)), Fact("X", span(1)), Fact("Y", span(2))]
