@@ -173,6 +173,17 @@ export Screen, ScreenConfig
                 isnothing(changes) || (changes.color = color)
                 describe!(viewer.description, figure)
             end
+            ## The user moves the pointer over the figure, zooms and clicks.
+            attach!(viewer, figure.scene, figure)
+            viewer.window = Page(identity, 400, 300)
+            viewer.tools = Tools(viewer)
+            for event in (Desktop.Entered(true), Desktop.Moved(150, 100), Desktop.Scrolled(0, 1, :wheel), Desktop.ButtonPressed(0, true), Desktop.Moved(170, 120), Desktop.ButtonPressed(0, false))
+                use!(viewer.tools, viewer, event) || take_event!(viewer, Makie.events(figure.scene), event)
+                Makie.next_tick!(Makie.events(figure.scene).tick, Makie.RegularRenderTick, time_ns(), time_ns())
+                update_tools!(viewer.tools, viewer)
+                describe!(viewer.description, figure.scene; over = over(viewer))
+            end
+            viewer.tools = viewer.window = nothing
             forget!(viewer.description)
         end
     end
