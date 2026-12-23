@@ -2,6 +2,7 @@
 # tests need a display, such as Xvfb.
 using Test
 using WgpuMakie
+import Grafico
 using WgpuMakie: Desktop, Description, describe!, JuliaScreen
 using WgpuMakie.Makie: Mouse, Keyboard
 
@@ -247,6 +248,87 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         WgpuMakie.confirm!(other, 1)
         @test eventually(() -> length(messages) == 2) && isopen(other)
         close(other)
+    end
+
+    # The events of a page: the pointer at `place` in the figure, and the left button going down or up.
+    moved(fig, place) = [2.0, 0, place[1], size(fig.scene)[2] - place[2]]
+    button(pressed) = [3.0, 0, pressed, 0]
+    do!(screen, events...) = (WgpuMakie.receive!(screen, reinterpret(UInt8, reduce(vcat, events))); WgpuMakie.confirm!(screen, 1_000_000))
+    middle(area) = minimum(area) .+ widths(area) ./ 2
+    # Show the figure in a page, and give the screen and a function that presses a button of the bar.
+    function with_tools(use, fig; options...)
+        screen = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene), viewer = :julia, options...)
+        try
+            do!(screen, moved(fig, (100, 100)))
+            use(screen, i -> do!(screen, moved(fig, middle(WgpuMakie.button_area(screen.tools, i))), button(1), button(0)))
+        finally
+            close(screen)
+            @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+        end
+    end
+    note(screen) = screen.tools.note.visible[] ? only(screen.tools.parts[:text].text[]) : ""
+
+    @testset "The bar comes with the pointer, and no picture has it" begin
+        fig = scatter(1:3; figure = (; size = (300, 200))).figure
+        without = Makie.colorbuffer(fig)
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools) && screen.tools.bar.visible[])
+            @test Makie.colorbuffer(screen; px_per_unit = Makie.px_per_unit(screen)) == Makie.colorbuffer(fig; px_per_unit = Makie.px_per_unit(screen))
+            do!(screen, moved(fig, middle(WgpuMakie.button_area(screen.tools, 2))))
+            @test eventually(() -> note(screen) == "Drag to select points")
+            do!(screen, [6.0, 0, 0, 0])
+            @test eventually(() -> !screen.tools.bar.visible[])
+        end
+        with_tools(fig; toolbar = false) do screen, press
+            @test eventually(() -> events(fig).mouseposition[] == (100, 100)) && isnothing(screen.tools)
+        end
+    end
+
+    @testset "The tooltip says the values of the point under the pointer" begin
+        fig = Figure(size = (600, 400))
+        ax = Axis(fig[1, 1]; yscale = log10)
+        points = scatter!(ax, [1, 2, 3], [1, 10, 1000]; label = "counts")
+        named = lines!(ax, [1, 2, 3], [100, 200, 300]; inspector_label = (plot, index, value) -> "line at $index")
+        heatmap!(Axis(fig[1, 2]), 1:2, 1:2, [1 2; 3 4])
+        balls = meshscatter!(Axis3(fig[1, 3]), [Point3f(0), Point3f(1)]; markersize = 0.1, label = "balls")
+        over(plot, i) = WgpuMakie.place_in_figure(plot, plot[1][][i])
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            do!(screen, moved(fig, over(points, 2)))
+            press(3)
+            @test eventually(() -> screen.tools.tooltips)
+            for (place, text) in (over(points, 2) => "counts\nx: 2\ny: 10", over(named, 3) => "line at 3", over(balls, 2) => "balls\nx: 1\ny: 1\nz: 1", (3, 3) => "")
+                do!(screen, moved(fig, place))
+                @test eventually(() -> note(screen) == text)
+            end
+            do!(screen, moved(fig, middle(viewport(content(fig[1, 2]).scene)[])))
+            @test eventually(() -> startswith(note(screen), "heatmap\nx: 1.5\ny: 1.5"))
+        end
+    end
+
+    @testset "A drag selects the points in a rectangle, and the axis doesn't zoom" begin
+        fig = Figure(Grafico.data((; x = 1:4, y = 1:4)) * Grafico.mapping(:x, :y) * (Grafico.visual(Lines) + Grafico.visual(Scatter)); size = (400, 300))
+        editor, ax = Grafico.editor(fig), only(filter(block -> block isa Axis, fig.content))
+        place(x, y) = WgpuMakie.place_in_figure(ax.scene, Point2f(x, y))
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            limits = ax.finallimits[]
+            press(2)
+            do!(screen, moved(fig, place(1.5, 1.5)), button(1), moved(fig, place(3.5, 3.5)))
+            @test eventually(() -> screen.tools.parts[:area].visible[])
+            do!(screen, button(0))
+            @test eventually(() -> editor.brush_selection[] !== nothing)
+            @test editor.brush_selection[].axis === ax && last.(editor.brush_selection[].plots) == [[2, 3], [2, 3]]
+            @test eventually(() -> note(screen) == "2 points\nx: 2 to 3\ny: 2 to 3") && ax.finallimits[] == limits
+            ## The rings stay on the points while the axis zooms.
+            xlims!(ax, 2.5, 4)
+            @test eventually(() -> length(screen.tools.parts[:rings][1][]) == 1 && screen.tools.parts[:rings][1][][1] ≈ place(3, 3))
+            ## Escape ends it, and the next drag zooms.
+            do!(screen, [4.0, Int(Keyboard.escape), 1, 0], [4.0, Int(Keyboard.escape), 0, 0])
+            @test eventually(() -> isnothing(editor.brush_selection[]) && !screen.tools.parts[:area].visible[])
+            do!(screen, moved(fig, place(2.6, 2)), button(1), moved(fig, place(3.5, 3)), button(0))
+            @test eventually(() -> ax.finallimits[] != limits && widths(ax.finallimits[])[1] < 1.4)
+        end
     end
 
     @testset "A figure without a change needs no bytes, and a changed plot only its own" begin

@@ -21,8 +21,10 @@
 A Makie screen that draws with the viewer written in Julia, for `WgpuMakie.activate!(viewer = :julia)`. It draws figures
 in a window, in a web page ([`display_in_client`](@ref)) and into pictures.
 
-TODO: It lacks what the program in Rust adds to Makie: the toolbar, the plot editor, tooltips and the selection by a
-rectangle.
+While the pointer is over a figure, a bar in its corner has tools to zoom, to select points and to read their values: see
+[`Tools`](@ref).
+
+TODO: It lacks some of what the program in Rust adds to Makie: to drag legends, labels and insets, and to add text and shapes.
 """
 mutable struct JuliaScreen <: Makie.MakieScreen
     config::ScreenConfig
@@ -49,11 +51,13 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     updated::Observable{Nothing}
     # What Grafico's panel of the plot editor asks of a window.
     services::NamedTuple
+    # The tools over the figure, once the user has moved the pointer there.
+    tools::Union{Nothing, Tools}
 end
 
 function make_screen(::Val{:julia}, scene, config; shares_window)
     updated = Observable(nothing)
-    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated))
+    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated), nothing)
 end
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
@@ -178,7 +182,7 @@ function Base.empty!(screen::JuliaScreen)
         isnothing(screen.unseen) || empty!(screen.unseen)
         screen.drawing = screen.unseen = nothing
         forget!(screen.description)
-        screen.scene = screen.figure = nothing
+        screen.scene = screen.figure = screen.tools = nothing
     end
     return
 end
@@ -251,6 +255,12 @@ function show_changes!(screen::JuliaScreen)
     end
     time() < screen.next_try && return
     try
+        isnothing(screen.tools) || update_tools!(screen.tools, screen)
+    catch error
+        @error "The tools over the figure failed" exception = (error, catch_backtrace())
+        screen.tools = nothing
+    end
+    try
         tell_library!(screen)
     catch error
         @error "Failed to describe the figure" exception = (error, catch_backtrace())
@@ -281,7 +291,7 @@ end
 function tell_library!(screen::JuliaScreen)
     try
         batch = screen.description.batch
-        describe!(screen.description, screen.scene)
+        describe!(screen.description, screen.scene; over = isnothing(screen.tools) ? nothing : screen.tools.scene)
         isempty(batch) && return
         Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = batch.used)
         empty!(screen.description.new_arrays)
@@ -299,7 +309,13 @@ end
 # ## What the user does
 
 function take_events!(screen::JuliaScreen)
-    foreach(event -> take_event!(screen, Makie.events(screen.scene), event), Desktop.events!(screen.window))
+    for event in Desktop.events!(screen.window)
+        if isnothing(screen.tools) && screen.config.toolbar && event isa Desktop.Moved
+            screen.tools = Tools(screen)
+        end
+        (!isnothing(screen.tools) && use!(screen.tools, screen, event)) && continue
+        take_event!(screen, Makie.events(screen.scene), event)
+    end
     return
 end
 
@@ -368,8 +384,11 @@ function Makie.colorbuffer(screen::JuliaScreen; update = true, px_per_unit = not
             picture = screen.picture = Desktop.Picture(Desktop.device(), width, height; is_bgra)
         end
         isnothing(screen.drawing) && start_drawing!(screen)
-        tell_library!(screen)
-        Desktop.draw!(screen.drawing, picture, px)
+        ## The window can show one picture without the tools, too.
+        without_tools(screen.tools) do
+            tell_library!(screen)
+            Desktop.draw!(screen.drawing, picture, px)
+        end
         colors = reinterpret(Colors.RGBA{FixedPointNumbers.N0f8}, Desktop.pixels(picture))
         return Colors.RGB{FixedPointNumbers.N0f8}.(permutedims(colors))
     end
@@ -399,7 +418,10 @@ function pieces_near(screen::JuliaScreen, xy, range)
         end
         plots = Dict(known.number => known.plot for known in values(screen.description.plots) if known.shows)
         for (number, piece) in sort!(collect(keys(distances)); by = number -> (distances[number], number))
-            push!(pieces, (plots[number], Int(piece) + 1))
+            plot = get(plots, number, nothing)
+            ## The tools are over the figure, and no part of it.
+            (isnothing(plot) || is_of(screen.tools, plot)) && continue
+            push!(pieces, (plot, Int(piece) + 1))
         end
     end
     return pieces
