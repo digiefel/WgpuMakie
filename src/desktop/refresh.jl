@@ -34,6 +34,8 @@
 const LOOK = Base.Event(true)
 # How often to look whether the user can see a window again, in seconds.
 const UNSEEN_PAUSE = 0.1
+# How long to wait for a refresh, in seconds. A screen that is switched off may never refresh.
+const LONGEST_WAIT = 0.1
 
 # On macOS, only the main thread may ask about a window, and this task runs there.
 function follow_screen(window)
@@ -88,7 +90,12 @@ stop!(clock) = nothing
         screen == clock.screen || follow!(clock, screen)
         clock.link == C_NULL && return sleep(1 / clock.rate)
         @ccall(CORE_VIDEO.CVDisplayLinkIsRunning(clock.link::Ptr{Cvoid})::Bool) || @ccall CORE_VIDEO.CVDisplayLinkStart(clock.link::Ptr{Cvoid})::Cint
-        wait(clock.signal)
+        late = Timer(_ -> refreshed_screen(C_NULL, C_NULL, C_NULL, 0, C_NULL, clock.signal.handle), LONGEST_WAIT)
+        try
+            wait(clock.signal)
+        finally
+            close(late)
+        end
         return
     end
     function follow!(clock, screen)
