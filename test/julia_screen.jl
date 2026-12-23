@@ -371,6 +371,89 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "The user adds text and shapes, moves them and writes in them" begin
+        plain = Figure(size = (600, 400))
+        lines!(Axis(plain[1, 1]), 0:6, sin)
+        columns = (; x = [0:6; 0:6], y = [sin.(0:6); cos.(0:6)], name = repeat(["sin", "cos"]; inner = 7))
+        plot = Grafico.@plot Grafico.data(columns) * Grafico.mapping(:x, :y; color = Grafico.binned(:name)) begin
+            Grafico.visual(Lines)
+        end
+        of_plot = Figure(plot; size = (600, 400))
+        key(key) = [4.0, Int(key), 1, 0, 4.0, Int(key), 0, 0]
+        for (fig, codes) in [
+                plain => [
+                    """text!(ax, 2.0, 0.4; text = "Note")""", """annotation!(ax, 3.0, 0.5, 1.5, 0.8; labelspace = :data, style = Ann.Styles.LineArrow())""",
+                    """annotation!(ax, 3.5, -0.3, 4.5, -0.9; text = "Note", labelspace = :data, style = Ann.Styles.LineArrow())""",
+                    "vspan!(ax, 0.5, 1.0; color = (:gray50, 0.2))", "hspan!(ax, -0.7, -0.5; color = (:gray50, 0.2))",
+                    "poly!(ax, Rect2d(5.0, 0.2, 0.5, 0.3); color = (:gray50, 0.2))", "hlines!(ax, 0.1)", "vlines!(ax, 5.8)",
+                ],
+                of_plot => [
+                    """T(2, 0.4) * visual(Makie.Text, 0, 0; text = "Note")""", "visual(Arrows2D, [3], [0.5], [-1.5], [0.3])",
+                    """T(3.5, -0.3) * (visual(Makie.Text, 0, 0; text = "Note") + visual(Arrows2D, [0], [0], [1], [-0.6]))""",
+                ],
+            ]
+            axis() = first(filter(block -> block isa Axis, fig.content))
+            place(x, y) = WgpuMakie.place_in_figure(axis().scene, Point2f(x, y))
+            with_tools(fig) do screen, press
+                drag(from, to) = do!(screen, moved(fig, from), button(1), moved(fig, to), button(0))
+                known() = [mark["code"] for mark in WgpuMakie.added_marks(screen.tools)]
+                function add(i, from, to)
+                    press(4)
+                    @test eventually(() -> screen.tools.menu_is_open)
+                    do!(screen, moved(fig, middle(WgpuMakie.row_area(WgpuMakie.menu_area(screen.tools, screen), i))), button(1), button(0))
+                    @test eventually(() -> !isnothing(screen.tools.adds))
+                    drag(from, to)
+                    @test eventually(() -> isnothing(screen.tools.adds))
+                    do!(screen, key(Keyboard.enter))
+                end
+                @test eventually(() -> !isnothing(screen.tools))
+                limits = axis().finallimits[]
+                drags = [((2, 0.4), (2, 0.4)), ((3, 0.5), (1.5, 0.8)), ((3.5, -0.3), (4.5, -0.9)), ((0.5, 0), (1, 0.3)), ((3, -0.5), (4, -0.7)), ((5, 0.2), (5.5, 0.5)), ((3, 0.1), (3, 0.1)), ((5.8, 0), (5.8, 0))]
+                for (i, code) in enumerate(codes)
+                    add(i, place(drags[i][1]...), place(drags[i][2]...))
+                    @test eventually(() -> length(known()) == i)
+                    ## A pointer lies on a pixel, so the numbers differ a little.
+                    numbers(code) = [parse(Float64, found.match) for found in eachmatch(r"-?\d+(\.\d+)?", code)]
+                    words(code) = replace(code, r"-?\d+(\.\d+)?" => "")
+                    @test words(known()[i]) == words(code)
+                    @test numbers(known()[i]) ≈ numbers(code) atol = 0.05
+                end
+                @test axis().finallimits[] == limits
+
+                ## A double click opens a text, and a drag moves it.
+                click = (button(1), button(0))
+                do!(screen, moved(fig, place(2, 0.4) .+ (12, 4)), click..., click...)
+                @test eventually(() -> !isnothing(screen.tools.typing))
+                do!(screen, (key(Keyboard.backspace) for _ in 1:4)..., ([5.0, Int(letter), 0, 0] for letter in "a \"b\" \$c")..., key(Keyboard.enter))
+                @test eventually(() -> WgpuMakie.text_of(known()[1]) == "a \"b\" \$c")
+                @test isempty(events(fig).keyboardstate)
+                do!(screen, moved(fig, place(2, 0.4)), click..., click..., key(Keyboard.escape))
+                @test eventually(() -> isnothing(screen.tools.typing))
+                @test WgpuMakie.text_of(known()[1]) == "a \"b\" \$c"
+                drag(place(2, 0.4), place(1, -0.5))
+                handle() = only(handle for handle in WgpuMakie.read_handles(screen.tools, screen) if handle.mark == WgpuMakie.added_marks(screen.tools)[1]["id"])
+                @test eventually(() -> all(abs.(handle().place .- place(1, -0.5)) .< 2))
+                fig === plain && return
+
+                ## In a figure from `@plot`, a text stays in the corner of the plot where the user puts it, also when the axis zooms.
+                area = Rect2f(viewport(axis().scene)[])
+                drag(place(1, -0.5), minimum(area) .+ (0.05, 0.95) .* widths(area))
+                @test eventually(() -> startswith(known()[1], "T(relative(0.03), relative(0.97))"))
+                ## An inset shows what the user drew larger. The user moves it, and its corner changes its size.
+                add(9, place(2.8, -0.2), place(3.4, 0.3))
+                bbox() = only(Grafico.editor(fig).state[]["insets"])["bbox"]
+                @test eventually(() -> length(Grafico.editor(fig).state[]["insets"]) == 1) && bbox() == [0.56, 0.95, 0.56, 0.95]
+                inset() = only(filter(block -> block.kind === :inset, WgpuMakie.read_layout(screen).blocks)).box
+                before = inset()
+                drag(middle(before), middle(before) .- (100, 60))
+                @test eventually(() -> all(abs.(minimum(inset()) .- minimum(before) .+ (100, 60)) .<= 2))
+                before = inset()
+                drag(maximum(before), maximum(before) .- (40, 30))
+                @test eventually(() -> all(abs.(widths(inset()) .- widths(before) .+ (40, 30)) .<= 2))
+            end
+        end
+    end
+
     @testset "A click with Ctrl or Cmd shows an axis as at the start" begin
         fig = Figure(size = (600, 300))
         flat, deep = Axis(fig[1, 1]), Axis3(fig[1, 2]; azimuth = 0.3, elevation = 0.5)

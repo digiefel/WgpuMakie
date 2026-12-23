@@ -42,6 +42,7 @@ mutable struct Tools
     const scene::Scene
     const bar::Scene
     const note::Scene
+    const menu::Scene
     const buttons::Vector{Button}
     # The plots, by what they draw.
     const parts::Dict{Symbol, Any}
@@ -60,6 +61,16 @@ mutable struct Tools
     selection::Union{Nothing, Selection}
     # The part of the figure that the user drags: see `moving.jl`.
     move::Union{Nothing, Move}
+    # What the user adds with the next click or drag, whether the menu to choose it is open, and the text that the user types: see
+    # `marks.jl`.
+    adds::Union{Nothing, NewMark}
+    menu_is_open::Bool
+    typing::Union{Nothing, Typing}
+    # When and where the last click was, to notice a double click.
+    last_click::Tuple{Float64, Point2f}
+    # What Grafico's editor says about the figure, and the observer that hears of it.
+    known::Dict{String, Any}
+    follows::Any
     # What the drawing of the selection was made for: see `place_selection!`.
     placed::Any
     # The screen with the plot editor that the button opened.
@@ -78,12 +89,13 @@ const MOST_RINGS = 2048
 
 function Tools(screen)
     scene = Scene(; size = size(screen.scene), clear = false, camera = Makie.campixel!)
-    bar, note = map(_ -> Scene(scene; clear = false, camera = Makie.campixel!, visible = false), 1:2)
+    bar, note, menu = map(_ -> Scene(scene; clear = false, camera = Makie.campixel!, visible = false), 1:3)
     buttons = [
-        Button(POINTER, "Drag to zoom, drag with the right button to move", (tools, _) -> !tools.selects, (tools, _) -> tools.selects = false),
-        Button(RECTANGLE, "Drag to select points", (tools, _) -> tools.selects, (tools, _) -> tools.selects = true),
+        Button(POINTER, "Drag to zoom, drag with the right button to move", (tools, _) -> !tools.selects && isnothing(tools.adds) && !tools.menu_is_open, (tools, _) -> (tools.selects = false; tools.adds = nothing)),
+        Button(RECTANGLE, "Drag to select points", (tools, _) -> tools.selects, (tools, _) -> (tools.selects = true; tools.adds = nothing)),
         Button(CROSS, "Show the values of the point under the pointer", (tools, _) -> tools.tooltips, (tools, _) -> tools.tooltips = !tools.tooltips),
     ]
+    !isnothing(screen.figure) && can_add(screen.figure) && push!(buttons, Button(PLUS, "Add text or a shape", (tools, _) -> tools.menu_is_open || !isnothing(tools.adds), open_menu!))
     can_edit(screen) && push!(buttons, Button(SLIDERS, "Open the plot editor", (tools, _) -> has_editor(tools), toggle_editor!))
     parts = Dict{Symbol, Any}()
     parts[:area] = poly!(scene, rectangle(Rect2f(0, 0, 1, 1)); color = (ACCENT, 0.12), strokecolor = ACCENT, strokewidth = 1, visible = false)
@@ -97,7 +109,11 @@ function Tools(screen)
     parts[:icons] = [lines!(bar, button.icon; color = INK, linewidth = 1.5) for button in buttons]
     parts[:note] = plate(note)
     parts[:text] = text!(note, [Point2f(0)]; text = [""], fontsize = 12, color = INK, align = (:left, :top), font = :regular)
-    return Tools(scene, bar, note, buttons, parts, false, false, nothing, false, nothing, false, nothing, nothing, nothing, nothing, nothing)
+    parts[:menu] = plate(menu)
+    parts[:row] = poly!(menu, rounded(Rect2f(0, 0, 9, 9)); color = (INK, 0.1), visible = false)
+    parts[:titles] = text!(menu, [Point2f(0)]; text = [""], fontsize = 12, color = INK, align = (:left, :center), font = :regular)
+    parts[:dots] = scatter!(scene, Point2f[]; color = ACCENT, strokecolor = :white, strokewidth = 1.2, markersize = 10)
+    return Tools(scene, bar, note, menu, buttons, parts, false, false, nothing, false, nothing, false, nothing, nothing, nothing, nothing, false, nothing, (0.0, Point2f(0)), Dict{String, Any}(), nothing, nothing, nothing)
 end
 
 # Lines around (0, 0), 14 points wide. NaN separates them.
@@ -107,6 +123,7 @@ const RECTANGLE = reduce(vcat, [Point2f[a .+ t .* (b .- a), a .+ (t + 0.2) .* (b
     [((-7, -5), (7, -5)), ((7, -5), (7, 5)), ((7, 5), (-7, 5)), ((-7, 5), (-7, -5))] for t in (0, 0.4, 0.8)])
 const CROSS = [Point2f[4.5 .* (cos(a), sin(a)) for a in range(0, 2π; length = 25)]; [PEN_UP]
     reduce(vcat, [Point2f[3 .* d, 7 .* d, PEN_UP] for d in ((1, 0), (-1, 0), (0, 1), (0, -1))])]
+const PLUS = Point2f[(-6, 0), (6, 0), PEN_UP, (0, -6), (0, 6)]
 const SLIDERS = reduce(vcat, [Point2f[(-7, y), (x - 1.8, y), PEN_UP, (x + 1.8, y), (7, y), PEN_UP, (x - 1.8, y - 1.8), (x - 1.8, y + 1.8), (x + 1.8, y + 1.8),
     (x + 1.8, y - 1.8), (x - 1.8, y - 1.8), PEN_UP] for (x, y) in ((3, 4.5), (-3, 0), (1, -4.5))])
 
@@ -153,6 +170,41 @@ show!(scene::Scene, visible) = scene.visible[] == visible || (scene.visible[] = 
 change!(plot, points::Vector) = isequal(plot[1][], points) || (plot[1] = points)
 change!(plot; attributes...) = foreach(((name, value),) -> plot[name][] == value || (plot[name] = value), pairs(attributes))
 
+# ## The menu
+
+const ROW_HEIGHT = 22
+const MENU_WIDTH = 124
+function menu_area(tools::Tools, screen)
+    bar, height = bar_area(tools), ROW_HEIGHT * length(new_marks(tools)) + 8
+    return Rect2f(maximum(bar)[1] - MENU_WIDTH, minimum(bar)[2] - BAR_GAP - height, MENU_WIDTH, height)
+end
+row_area(area, i) = Rect2f(minimum(area)[1] + 4, maximum(area)[2] - 4 - i * ROW_HEIGHT, widths(area)[1] - 8, ROW_HEIGHT)
+row_at(tools::Tools, screen, place) = (area = menu_area(tools, screen); findfirst(i -> place in row_area(area, i), eachindex(new_marks(tools))))
+
+function open_menu!(tools::Tools, screen)
+    ## Only a figure with an editor can keep what the user adds.
+    isnothing(_editor(screen)) && Base.invokelatest(start_editor, screen.figure)
+    follow_editor!(tools, screen)
+    tools.menu_is_open = !tools.menu_is_open
+    tools.selects, tools.adds = false, nothing
+    return
+end
+function show_menu!(tools::Tools, screen)
+    is_open = tools.menu_is_open && !isnothing(tools.pointer)
+    show!(tools.menu, is_open)
+    is_open || return
+    area, marks = menu_area(tools, screen), new_marks(tools)
+    change!(tools.parts[:menu], rounded(area))
+    places = [Point2f(minimum(row_area(area, i))[1] + 6, minimum(row_area(area, i))[2] + ROW_HEIGHT / 2) for i in eachindex(marks)]
+    titles = [mark.title for mark in marks]
+    label = tools.parts[:titles]
+    (label.text[] == titles && label[1][] == places) || Makie.update!(label; arg1 = places, text = titles)
+    row = row_at(tools, screen, tools.pointer)
+    change!(tools.parts[:row]; visible = !isnothing(row))
+    isnothing(row) || change!(tools.parts[:row], rounded(row_area(area, row), 4))
+    return
+end
+
 # ## The note
 
 # Write `text` in a box. `find_place` gives its lower left corner for the size of the box and that of the figure.
@@ -177,7 +229,13 @@ function show_note!(tools::Tools, screen)
     (; pointer, selection) = tools
     button = button_at(tools, pointer)
     text, find_place, ring = "", nothing, Point2f[]
-    if !isnothing(button)
+    if !isnothing(tools.typing)
+        text, find_place = tools.typing.text * "|", (size, room) -> tools.typing.place .- (7, 5)
+    elseif tools.menu_is_open
+        ## The menu is where the note would be.
+    elseif !isnothing(tools.adds) && isnothing(button)
+        text, find_place = "$(tools.adds.title): $(tools.adds.shape === :point ? "click" : "drag") in a plot", below(bar_area(tools))
+    elseif !isnothing(button)
         text, find_place = tools.buttons[button].hint, below(bar_area(tools))
     elseif tools.tooltips && !isnothing(pointer) && isnothing(tools.pressed)
         text, place = tooltip_at(screen, pointer)
@@ -317,7 +375,7 @@ area_in_figure(selection::Selection) = Rect2f(between(place_in_figure.(Ref(selec
 # Draw the selection where its axis shows it now, if the axis has changed.
 function place_selection!(tools::Tools)
     area, rings = tools.parts[:area], tools.parts[:rings]
-    dragged = !isnothing(tools.drags_in) && !isnothing(tools.pressed) && !isnothing(tools.pointer)
+    dragged = !isnothing(tools.drags_in) && (tools.selects || tools.adds.shape === :rectangle) && !isnothing(tools.pressed) && !isnothing(tools.pointer)
     if dragged
         place = place_of(tools.drags_in.scene)[2]
         low, high = Point2f(place[1:2]), Point2f(place[1:2]) .+ Point2f(place[3:4])
@@ -349,9 +407,16 @@ function show_move!(tools::Tools, screen)
         move!(move, screen, pointer)
         outlines, dragged = move.boxes, grab_box(move.grab, move.from, pointer)
     elseif !tools.selects && !isnothing(pointer) && isnothing(tools.pressed) && isnothing(button_at(tools, pointer))
-        outlines, handles = marks_of(read_layout(screen), pointer)
+        isnothing(tools.adds) && ((outlines, handles) = marks_of(read_layout(screen), pointer))
     end
-    change!(tools.parts[:outlines], reduce(vcat, [[rectangle(box); [minimum(box), PEN_UP]] for box in outlines]; init = Point2f[]))
+    lines = reduce(vcat, [[rectangle(box); [minimum(box), PEN_UP]] for box in outlines]; init = Point2f[])
+    draws_line = !isnothing(tools.drags_in) && !isnothing(tools.adds) && tools.adds.shape === :line && !isnothing(pointer)
+    draws_line && append!(lines, [tools.pressed, pointer])
+    change!(tools.parts[:outlines], lines)
+    shows_dots = !isnothing(pointer) && !tools.selects && isnothing(tools.typing)
+    ## The dot of a text covers it, so it shows only near the pointer.
+    shows(handle) = handle.name != "place" || isnothing(text_of(handle.code)) || norm(handle.place - pointer) <= 2CORNER_REACH
+    change!(tools.parts[:dots], shows_dots ? [handle.place for handle in read_handles(tools, screen) if shows(handle)] : Point2f[])
     change!(tools.parts[:handles]; visible = !isempty(handles))
     isempty(handles) || change!(tools.parts[:handles], rectangle.(handles))
     change!(tools.parts[:dragged]; visible = !isnothing(dragged))
@@ -364,6 +429,9 @@ end
 "Whether the user can open a plot editor for the figure of `screen`. The extension for Grafico says yes for a figure in a window."
 can_edit(screen) = !isnothing(screen.figure) && screen.window isa Desktop.Window && has_plot_editor(screen.figure)
 has_plot_editor(figure) = false
+can_add(figure) = false
+"Give a figure an editor. The extension for Grafico does it."
+function start_editor end
 "Open the plot editor of a figure in a window of its own. The extension for Grafico does it."
 function open_plot_editor end
 
@@ -418,7 +486,21 @@ function use!(tools::Tools, screen, event::Desktop.ButtonPressed)
     tools.moved = true
     return event.pressed ? press!(tools, screen, tools.pointer) : release!(tools, screen, tools.pointer)
 end
+use!(tools::Tools, screen, event::Desktop.Typed) = !isnothing(tools.typing) && (tools.typing.text *= event.character; tools.moved = true)
 function use!(tools::Tools, screen, event::Desktop.KeyPressed)
+    if !isnothing(tools.typing)
+        ## Makie hears when the user releases a key pressed before.
+        event.action == 0 && return false
+        tools.moved = true
+        event.key == Int(Keyboard.backspace) && (tools.typing.text = chop(tools.typing.text))
+        event.key in Int.((Keyboard.enter, Keyboard.kp_enter)) && finish_typing!(tools, screen)
+        event.key == Int(Keyboard.escape) && (tools.typing = nothing)
+        return true
+    end
+    if event.key == Int(Keyboard.escape) && event.action == 1 && (tools.menu_is_open || !isnothing(tools.adds))
+        tools.menu_is_open, tools.adds, tools.drags_in, tools.pressed, tools.moved = false, nothing, nothing, nothing, true
+        return true
+    end
     is_escape = event.key == Int(Keyboard.escape) && (tools.selects || !isnothing(tools.selection) || !isnothing(tools.move))
     is_escape || return false
     if !isnothing(tools.move)
@@ -431,20 +513,41 @@ function use!(tools::Tools, screen, event::Desktop.KeyPressed)
     return true
 end
 
+function finish_typing!(tools::Tools, screen)
+    typing, tools.typing = tools.typing, nothing
+    isnothing(typing) || finish!(typing, tools, screen)
+    return
+end
+
 function press!(tools::Tools, screen, place)
+    finish_typing!(tools, screen)
     tools.pressed = place
+    if tools.menu_is_open && isnothing(button_at(tools, place))
+        row = row_at(tools, screen, place)
+        tools.menu_is_open, tools.on_bar = false, true
+        isnothing(row) || (tools.adds = new_marks(tools)[row])
+        return true
+    end
     button = button_at(tools, place)
     tools.on_bar = !isnothing(button)
     if tools.on_bar
         tools.buttons[button].press!(tools, screen)
         return true
     end
-    if tools.selects
+    if tools.selects || !isnothing(tools.adds)
         tools.drags_in = axis_at(screen, place)
         return !isnothing(tools.drags_in)
     end
-    layout = read_layout(screen)
-    grab = grab_at(layout, place)
+    layout, handles = read_layout(screen), read_handles(tools, screen)
+    is_double = time() - tools.last_click[1] < 0.4 && norm(tools.last_click[2] - place) < 4
+    ## A third click starts anew.
+    tools.last_click = (is_double ? 0.0 : time(), place)
+    if is_double
+        tools.typing = text_at(handles, place)
+        isnothing(tools.typing) || return tools.on_bar = true
+    end
+    handle = findfirst(handle -> norm(handle.place - place) <= CORNER_REACH, handles)
+    grab = isnothing(handle) ? grab_at(layout, place) : MoveHandle(handles[handle])
     isnothing(grab) || (tools.move = Move(grab, place, layout))
     return !isnothing(grab)
 end
@@ -461,10 +564,17 @@ function release!(tools::Tools, screen, place)
     end
     is_click = norm(place - from) < 4
     if isnothing(axis)
-        is_click && click!(screen, place)
+        is_click || return false
+        click!(screen, place)
+        ## A listener of the figure can take long. The next click then waits, and is still the second one.
+        tools.last_click = (time(), place)
         return false
     end
-    if is_click
+    if !isnothing(tools.adds)
+        mark, tools.adds = tools.adds, nothing
+        added = add!(tools, screen, mark, axis, from, place)
+        isnothing(added) || (tools.typing = start_typing(tools, screen, added))
+    elseif is_click
         select!(tools, screen, nothing)
     else
         select!(tools, screen, axis, between(place_in_axis(axis, from), place_in_axis(axis, place)))
@@ -478,7 +588,9 @@ end
 function update_tools!(tools::Tools, screen)
     area = Makie.Rect2i(0, 0, size(screen.scene)...)
     Makie.viewport(tools.scene)[] == area || (Makie.viewport(tools.scene)[] = area)
+    follow_editor!(tools, screen)
     show_bar!(tools, screen)
+    show_menu!(tools, screen)
     place_selection!(tools)
     if tools.moved || isnothing(tools.pointer) || !isnothing(tools.selection)
         tools.moved = false
@@ -494,7 +606,7 @@ is_of(tools::Tools, plot) = Makie.root(Makie.parent_scene(plot)) === tools.scene
 # Call `draw` while the tools are hidden.
 without_tools(draw, ::Nothing) = draw()
 function without_tools(draw, tools::Tools)
-    scenes = filter(scene -> scene.visible[], (tools.scene, tools.bar, tools.note))
+    scenes = filter(scene -> scene.visible[], (tools.scene, tools.bar, tools.note, tools.menu))
     foreach(scene -> show!(scene, false), scenes)
     try
         return draw()

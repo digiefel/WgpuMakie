@@ -56,8 +56,9 @@ end
 
 # ## What the user drags
 
-# Each kind of drag has `grab_box`, the box under the pointer; and `change_of`, the change of the layout that a drop makes, or
-# nothing. `from` is where the user pressed the button, and `to` where the pointer is.
+# Each kind of drag has `grab_box`, the box under the pointer; `command_of`, the edit that a drop makes, or nothing; and
+# `boxes_after`, the new boxes of the blocks that this edit moves. `from` is where the user pressed the button, and `to` where the
+# pointer is. The text and shapes that the user added move too: see `marks.jl`.
 abstract type Grab end
 struct MoveBlock <: Grab
     block::BlockBox
@@ -127,14 +128,15 @@ function grab_box(grab::MoveDivider, from, to)
     return divider.is_vertical ? Rect2f(across[1], along[1], across[2], along[2]) : Rect2f(along[1], across[1], along[2], across[2])
 end
 
-function change_of(grab::MoveBlock, layout::Layout, from, to)
+function command_of(grab::MoveBlock, layout::Layout, from, to)
     place = place_of_drop(layout, grab.block, to, grab_box(grab, from, to))
     return isnothing(place) ? nothing : move_block(grab.block, place)
 end
-change_of(grab::ResizeInset, layout::Layout, from, to) = move_block(grab.block, inside(grab.parent, grab_box(grab, from, to)))
-change_of(grab::MoveDivider, layout::Layout, from, to) = Dict{String, Any}("kind" => "resize_split", "grid_id" => grab.divider.grid,
+command_of(grab::ResizeInset, layout::Layout, from, to) = move_block(grab.block, inside(grab.parent, grab_box(grab, from, to)))
+command_of(grab::MoveDivider, layout::Layout, from, to) = change_layout("kind" => "resize_split", "grid_id" => grab.divider.grid,
     "is_vertical" => grab.divider.is_vertical, "index" => grab.divider.index, "share" => share_at(grab.divider, to)[1])
-move_block(block, place) = Dict{String, Any}("kind" => "move_block", "block_id" => block.id, "place" => place)
+change_layout(change...) = Dict{String, Any}("cmd" => "change_layout", "change" => Dict{String, Any}(change...))
+move_block(block, place) = change_layout("kind" => "move_block", "block_id" => block.id, "place" => place)
 
 # The part of the two columns or rows that the first one has when the divider is at `place`, and where the divider then is.
 function share_at(divider::Divider, place)
@@ -222,7 +224,7 @@ mutable struct Move
     const from::Point2f
     const layout::Layout
     has_moved::Bool
-    change::Union{Nothing, Dict{String, Any}}
+    command::Union{Nothing, Dict{String, Any}}
     boxes::Vector{Rect2f}
 end
 Move(grab, from, layout) = Move(grab, from, layout, false, nothing, Rect2f[])
@@ -230,22 +232,27 @@ Move(grab, from, layout) = Move(grab, from, layout, false, nothing, Rect2f[])
 function move!(move::Move, screen, to)
     move.has_moved |= norm(to - move.from) >= 4
     move.has_moved || return
-    change = change_of(move.grab, move.layout, move.from, to)
-    change == move.change && return
-    move.change, move.boxes = change, Rect2f[]
-    isnothing(change) && return
-    before = Dict(block.id => block.box for block in move.layout.blocks)
-    for (id, box) in only(Base.invokelatest(_editor(screen), Dict{String, Any}("cmd" => "preview_layout", "changes" => [change])))
+    command = command_of(move.grab, move.layout, move.from, to)
+    command == move.command && return
+    move.command = command
+    move.boxes = isnothing(command) ? Rect2f[] : boxes_after(move.grab, screen, move.layout, command)
+    return
+end
+
+function boxes_after(grab::Grab, screen, layout::Layout, command)
+    before, boxes = Dict(block.id => block.box for block in layout.blocks), Rect2f[]
+    for (id, box) in only(Base.invokelatest(_editor(screen), Dict{String, Any}("cmd" => "preview_layout", "changes" => [command["change"]])))
         after = Rect2f(box...)
         old = get(before, id, after)
         is_same = maximum(abs, [minimum(after) .- minimum(old); maximum(after) .- maximum(old)]) <= 2
-        is_same || push!(move.boxes, after)
+        is_same || push!(boxes, after)
     end
-    ## A drop where every block stays makes no edit.
-    isempty(move.boxes) && (move.change = nothing)
-    return
+    return boxes
 end
-drop!(move::Move, screen) = isnothing(move.change) || Base.invokelatest(_editor(screen), Dict{String, Any}("cmd" => "change_layout", "change" => move.change))
+
+# A drop where every block stays makes no edit.
+changes_figure(move::Move) = !isnothing(move.command) && !(isempty(move.boxes) && move.command["cmd"] == "change_layout")
+drop!(move::Move, screen) = changes_figure(move) && Base.invokelatest(_editor(screen), move.command)
 
 # The outlines and handles to draw for what is under the pointer: the outlines, the handles, and the box of a drag.
 function marks_of(layout::Layout, place)
