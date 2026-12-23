@@ -25,12 +25,12 @@ const Names = Dict{UInt64, String}
 part_names(figure::Makie.Figure) = part_names(figure, Makie.get_scene(figure))
 function part_names(figure::Makie.Figure, root::Scene)
     names = part_names(root)
-    counts = Dict{String, Int}()
+    types, counts = Dict{String, Int}(), Dict{String, Int}()
     for block in figure.content
         block isa Makie.Block || continue
         type = lowercase(string(nameof(typeof(block))))
-        number = counts[type] = get(counts, type, 0) + 1
-        name_parts!(names, block, something(part_name(block), "$type $number"))
+        number = types[type] = get(types, type, 0) + 1
+        name_parts!(names, block, once!(counts, something(part_name(block), "$type $number")))
     end
     return names
 end
@@ -50,8 +50,14 @@ function name_scene!(names::Names, scene::Scene, name)
     return
 end
 function name_plots!(names::Names, plots, name)
-    foreach(((i, plot),) -> name_plot!(names, plot, "$name/$(something(part_name(plot), string(i)))"), enumerate(plots))
+    counts = Dict{String, Int}()
+    foreach(((i, plot),) -> name_plot!(names, plot, "$name/$(once!(counts, something(part_name(plot), string(i))))"), enumerate(plots))
     return
+end
+# `name`, or `name (2)` for the second part around that has it. `counts` holds how often each name came.
+function once!(counts, name)
+    number = counts[name] = get(counts, name, 0) + 1
+    return number == 1 ? name : "$name ($number)"
 end
 function name_plot!(names::Names, @nospecialize(plot), name)
     name!(names, plot, name)
