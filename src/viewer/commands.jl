@@ -100,6 +100,14 @@ buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)
 
 "Write `bytes` into a buffer, from the byte `offset` on, counted from 0."
 write!(list, buffer, offset, bytes) = command!(() -> bytes!(list, bytes), list, WRITE, (buffer, offset))
+function write!(list, buffer, offset, numbers::Vector{Float32})
+    return command!(list, WRITE, (buffer, offset)) do
+        word!(list, 4 * length(numbers))
+        for number in numbers
+            word!(list, number)
+        end
+    end
+end
 
 """
 Write `count` bytes of the array `source` into a buffer, from the byte `offset` on. The host has the array: a
@@ -167,7 +175,7 @@ end
 Make a pipeline that draws with the shader `code`, written in WGSL with the functions `vs` for the corners and
 `fs` for the pixels. A host may take some time to compile it, and leaves out what is drawn with it until then.
 """
-function pipeline!(list, id, code::String, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH)
+function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH)
     return command!(list, RENDER_PIPELINE, (id, topology, samples, depth.format, depth.test, depth.writes)) do
         word!(list, length(targets))
         for target in targets
@@ -175,15 +183,17 @@ function pipeline!(list, id, code::String, bindings; targets, topology = STRIP, 
             word!(list, target.blend)
         end
         bindings!(list, bindings)
-        bytes!(list, codeunits(code))
+        bytes!(list, text_bytes(code))
     end
 end
+text_bytes(code::String) = codeunits(code)
+text_bytes(code::Vector{UInt8}) = code
 
 "Make a pipeline that computes with the function `main` of the shader `code`."
-function compute_pipeline!(list, id, code::String, bindings)
+function compute_pipeline!(list, id, code, bindings)
     return command!(list, COMPUTE_PIPELINE, (id,)) do
         bindings!(list, bindings)
-        bytes!(list, codeunits(code))
+        bytes!(list, text_bytes(code))
     end
 end
 
@@ -199,6 +209,13 @@ resource!(list, level::Level) = word!(list, (1, level.texture, level.level))
 function group!(list, id, pipeline, resources...)
     return command!(list, GROUP, (id, pipeline, length(resources))) do
         foreach(resource -> resource!(list, resource), resources)
+    end
+end
+function group!(list, id, pipeline, buffers::Vector{UInt32})
+    return command!(list, GROUP, (id, pipeline, length(buffers))) do
+        for buffer in buffers
+            resource!(list, buffer)
+        end
     end
 end
 drop_group!(list, id) = command!(list, DROP_GROUP, id)

@@ -1,0 +1,100 @@
+// What the shaders of all kinds of plot share. The core writes the lines before these: the uniform `plot` with the
+// attributes that have one value, and a function such as `size_at(i)` for each attribute that can have many.
+
+struct Scene {
+  // From each space to the picture: that of the data, of pixels, from 0 to 1, of the picture itself, and that of the
+  // data after its camera has turned it, for markers that face the camera.
+  to_clip: array<mat4x4f, 5>,
+  from_clip: array<mat4x4f, 5>,
+  // The size of the scene in pixels, and the pixels of a unit of the figure.
+  size: vec2f,
+  px: f32,
+}
+@group(0) @binding(0) var<uniform> scene: Scene;
+
+fn to_clip(p: vec3f) -> vec4f { return scene.to_clip[u32(plot.space)] * (plot.model * vec4f(p, 1)); }
+fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
+
+// A missing point is NaN or infinite.
+fn is_point(p: vec3f) -> bool { return all(p == p) && all(abs(p) < vec3f(1e30)); }
+
+// The depth in the picture, from 0 to `w`. `z` is the depth of Makie's cameras, from -w to w. A point at the very edge of
+// what the camera shows stays in the picture, whichever way the numbers are rounded: Makie puts labels there.
+fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {
+  let depth = 0.5 * z + 0.5 * w + w * shift;
+  let shown = clamp(depth, 0, max(w, 0));
+  return select(depth, shown, abs(depth - shown) <= 1e-6 * w);
+}
+
+// A corner outside of the picture, for a piece that is not drawn.
+const NOWHERE = vec4f(2, 2, 2, 1);
+
+//#if CUT
+// How far a point of the plot lies inside of a clip plane, negative outside.
+fn inside_plane(p: vec3f, k: u32) -> f32 {
+  let plane = clip_planes_at(k);
+  return dot((plot.model * vec4f(p, 1)).xyz, plane.xyz) - plane.w;
+}
+//#end
+
+//#if VALUES
+// The color of a value: its place in the colormap, or the color for values below, above or missing.
+fn color_of(value: f32) -> vec4f {
+  let low = plot.colorrange.x;
+  let high = plot.colorrange.y;
+  if (value < low) { return plot.lowclip; }
+  if (value > high) { return plot.highclip; }
+  if (!(value >= low && value <= high)) { return plot.nan_color; }
+  let last = arrayLength(&colormap) - 1u;
+  let at = clamp((value - low) / max(high - low, 1e-20), 0, 1) * f32(last);
+  if (plot.nearest > 0) { return colormap_at(min(u32(at + 0.5), last)); }
+  let below = min(u32(at), last);
+  return mix(colormap_at(below), colormap_at(min(below + 1u, last)), at - f32(below));
+}
+fn final_color(value: vec4f) -> vec4f { return color_of(value.x); }
+//#else
+fn final_color(color: vec4f) -> vec4f { return color; }
+//#end
+
+//#if PICTURE
+// The color or the value of the picture at `uv`, from (0, 0) to (1, 1): of the nearest place, or mixed from four.
+fn picture_at(uv: vec2f) -> vec4f {
+  let size = vec2i(picture_size());
+  let p = clamp(uv, vec2f(0), vec2f(1)) * vec2f(size);
+  let last = size - 1;
+  if (plot.interpolate == 0) {
+    let at = clamp(vec2i(p), vec2i(0), last);
+    return color_at(u32(at.y * size.x + at.x));
+  }
+  let low = clamp(vec2i(floor(p - 0.5)), vec2i(0), last);
+  let high = min(low + 1, last);
+  let f = clamp(p - 0.5 - vec2f(low), vec2f(0), vec2f(1));
+  return mix(
+    mix(color_at(u32(low.y * size.x + low.x)), color_at(u32(low.y * size.x + high.x)), f.x),
+    mix(color_at(u32(high.y * size.x + low.x)), color_at(u32(high.y * size.x + high.x)), f.x),
+    f.y,
+  );
+}
+//#end
+
+// The color that a pixel gets is multiplied by its opacity already.
+fn covering(color: vec4f) -> vec4f { return vec4f(color.rgb * color.a, color.a); }
+
+struct Painted {
+  @location(0) color: vec4f,
+  //#if HARD
+  @builtin(sample_mask) samples: u32,
+  //#end
+}
+
+//#if HARD
+// The four places in a pixel where the graphics card keeps a color and a depth, in pixels from its center. A marker or
+// a line without transparency covers some of them and leaves the others. So the background doesn't show between two
+// that overlap, whatever the order they are drawn in.
+const SAMPLES_X = vec4f(-0.125, 0.375, -0.375, 0.125);
+const SAMPLES_Y = vec4f(-0.375, -0.125, 0.125, 0.375);
+fn mask(covers: vec4<bool>) -> u32 {
+  let bits = select(vec4u(0), vec4u(1, 2, 4, 8), covers);
+  return bits.x | bits.y | bits.z | bits.w;
+}
+//#end

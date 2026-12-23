@@ -17,6 +17,9 @@
 #           leave out hidden pieces. This picture has to be the same too.
 #   cairo   CairoMakie draws the same figure.
 #   check   A test of the picture that belongs to the plot.
+#   julia   With the option `julia = true`, the Julia viewer draws the same figure after each step. It keeps what it
+#           knows from step to step, and its picture has to equal that of a Julia viewer that starts anew, and to
+#           look like that of the Rust viewer.
 
 # The renderer leaves out hidden pieces only in larger plots. The stress plots have about 60,000 pieces, so that a run
 # takes minutes. The renderer reads this limit when it draws for the first time.
@@ -64,6 +67,28 @@ end
 function cairo_picture(p, s)::Picture
     fig = p.draw(s).fig
     return copy(Makie.colorbuffer(fig; backend = CairoMakie, px_per_unit = PIXELS[]))
+end
+
+# The Julia viewer as it lives through the steps of a figure: what it was told, its core, and its host.
+struct JuliaViewer
+    description::WgpuMakie.Description
+    core::WgpuMakie.ViewerCore.Core
+    host::WgpuMakie.Desktop.Host
+    size::Tuple{Int, Int}
+end
+function JuliaViewer(fig)
+    pixels = round.(Int, size(fig.scene) .* PIXELS[])
+    screen = WgpuMakie.Desktop.Picture(julia_device(), pixels...)
+    return JuliaViewer(WgpuMakie.Description(), WgpuMakie.ViewerCore.Core(), WgpuMakie.Desktop.Host(julia_device(), screen), pixels)
+end
+const JULIA_DEVICE = Ref{WgpuMakie.Desktop.Device}()
+julia_device() = isassigned(JULIA_DEVICE) ? JULIA_DEVICE[] : (JULIA_DEVICE[] = WgpuMakie.Desktop.device())
+
+function picture(viewer::JuliaViewer, fig)::Picture
+    bytes = viewer.host.arrays[1] = copy(WgpuMakie.describe!(viewer.description, fig))
+    WgpuMakie.ViewerCore.read!(viewer.core, bytes, 1)
+    WgpuMakie.Desktop.run!(viewer.host, WgpuMakie.ViewerCore.draw!(viewer.core, viewer.size..., Float32(PIXELS[])))
+    return permutedims([eltype(Picture)((c[1:3] ./ 255)...) for c in WgpuMakie.Desktop.pixels(viewer.host.screen)])
 end
 
 channels(c) = (Float32(c.r), Float32(c.g), Float32(c.b))
@@ -133,19 +158,19 @@ function save_failure(folder, name, got::Picture, expected::Picture)
 end
 
 """
-    stress_test(names...; size = 1, pixels = 1, folder, keep = false) -> number of plots that failed
+    stress_test(names...; size = 1, pixels = 1, folder, julia = false, keep = false) -> number of plots that failed
 
 Draw and compare the named plots, or all of them. `size` multiplies the number of points, and
 `pixels` is the number of pixels for each unit of a figure. The pictures of
-each failure go to `folder`: what the figure shows, what it should show, and where they differ. With `keep`, a
-picture of each step is saved too.
+each failure go to `folder`: what the figure shows, what it should show, and where they differ. With `julia`, the
+Julia viewer draws each step too. With `keep`, a picture of each step is saved.
 """
-function stress_test(names...; size = 1, pixels = 1, folder = joinpath(tempdir(), "wgpumakie-stress"), keep = false)
+function stress_test(names...; size = 1, pixels = 1, folder = joinpath(tempdir(), "wgpumakie-stress"), julia = false, keep = false)
     PIXELS[] = pixels
     mkpath(folder)
     chosen = isempty(names) ? STRESS_PLOTS : find_plot.(names)
     results = try
-        [run_plot(p; size, folder, keep) for p in chosen]
+        [run_plot(p; size, folder, julia, keep) for p in chosen]
     finally
         ## `run_plot` draws without a window, and `show_plot` needs one again.
         WgpuMakie.activate!(; visible = true, px_per_unit = Makie.automatic)
@@ -155,7 +180,7 @@ function stress_test(names...; size = 1, pixels = 1, folder = joinpath(tempdir()
     return failed
 end
 
-function run_plot(p::StressPlot; size, folder, keep)
+function run_plot(p::StressPlot; size, folder, julia, keep)
     WgpuMakie.activate!(; visible = false, px_per_unit = PIXELS[])
     faults = String[]
     largest = 0.0
@@ -164,6 +189,7 @@ function run_plot(p::StressPlot; size, folder, keep)
         h = p.draw(p.state(0, size))
         screen = wgpu_screen(h.fig)
         viewer = screen.viewer
+        julia_viewer = julia ? JuliaViewer(h.fig) : nothing
         try
             for k in 0:p.steps
                 s = p.state(k, size)
@@ -192,6 +218,13 @@ function run_plot(p::StressPlot; size, folder, keep)
                     patch, what = compare_similar(second_frame, expected)
                     largest = max(largest, patch)
                     isempty(what) || fault!("cairo", k, what, second_frame, expected)
+                end
+                if julia
+                    got = picture(julia_viewer, h.fig)
+                    what = compare_equal(got, picture(JuliaViewer(h.fig), h.fig), 0)
+                    isempty(what) || fault!("julia-fresh", k, what, got, picture(JuliaViewer(h.fig), h.fig))
+                    _, what = compare_similar(got, second_frame)
+                    isempty(what) || fault!("julia", k, what, got, second_frame)
                 end
                 if :check in p.judges
                     what = p.check(second_frame, s)

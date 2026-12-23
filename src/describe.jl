@@ -1,0 +1,547 @@
+# # The figure description
+#
+# The viewer in Julia draws a *figure description*: a tree of parts that says what the figure is. `figure.jl` in the folder
+# `viewer` shows its messages. This file writes them from a Makie figure:
+#
+#     Makie figure ──▶ scenes, plots and their arrays, each with a number ──▶ messages in a `Batch`
+#
+# A second description of the same figure has only what changed: `describe!` leaves out each array that the viewer has.
+
+# An attribute with a value for each point, or a picture. `width` numbers of type `T` make one value. `version` changes
+# with the values.
+struct Many{T, A <: AbstractArray}
+    values::A
+    width::Int
+    version::UInt64
+end
+Many{T}(values::A, width, version) where {T, A} = Many{T, A}(values, width, version)
+
+# The outlines of letters and markers of a figure, one after the other: see `shapes.wgsl`. `places` says where each begins,
+# by the hash that Makie gives a letter or marker.
+struct Outlines
+    values::Vector{Float32}
+    places::Dict{UInt32, Int}
+end
+"""
+    Description()
+
+What the viewer knows of a figure: the number of each scene and plot, and the version of each array. See
+[`describe!`](@ref).
+"""
+mutable struct Description
+    const batch::Batch
+    const scenes::Dict{UInt64, UInt32}
+    const plots::Dict{UInt64, UInt32}
+    # The number and the version of each array, by the id of its plot and the name of its attribute.
+    const arrays::Dict{Tuple{UInt64, String}, Tuple{UInt32, UInt64}}
+    const free::Dict{Symbol, Vector{UInt32}}
+    const outlines::Outlines
+end
+
+Description() = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, UInt32}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Outlines(Float32[], Dict{UInt32, Int}()))
+
+# The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
+const OUTLINES = (UInt64(0), "outlines")
+
+# The next number for a part, or one that is free again. The numbers start at 1 without gaps, because the core keeps the
+# parts in lists.
+function new_number!(description::Description, kind::Symbol, used::Int)
+    free = description.free[kind]
+    return isempty(free) ? UInt32(used + 1) : pop!(free)
+end
+number!(description::Description, kind::Symbol, numbers::Dict, key) = get!(() -> new_number!(description, kind, length(numbers)), numbers, key)
+
+"""
+    describe(figure) -> Vector{UInt8}
+
+The description of `figure` as bytes, from which the viewer draws it without Makie.
+"""
+describe(figure) = copy(describe!(Description(), figure))
+
+"""
+    describe!(description, figure) -> bytes
+
+Write the parts of `figure` that changed since the last call with `description`. The bytes stay valid until the next call.
+"""
+function describe!(description::Description, figure::Union{Makie.Figure, Makie.FigureAxisPlot})
+    figure = Makie.get_figure(figure)
+    Makie.update_state_before_display!(figure)
+    return describe!(description, Makie.get_scene(figure))
+end
+function describe!(description::Description, root::Scene)
+    batch = empty!(description.batch)
+    scenes, plots = UInt32[], Set{UInt64}()
+    @lock FIGURE_LOCK put_scenes!(description, root, 0, scenes, plots)
+    remove_missing!(description, scenes, plots)
+    put_array!(description, OUTLINES, all_outlines(description))
+    message = open_message!(batch, "put_figure")
+    floats!(batch, "size", widths(Makie.viewport(root)[]), 2)
+    name!(batch, "scenes")
+    list!(batch, length(scenes))
+    foreach(number -> value!(batch, number), scenes)
+    close!(batch, message)
+    return frame(batch)
+end
+
+# Remove what the figure no longer has.
+function remove_missing!(description::Description, scenes, plots)
+    gone(numbers, keep) = [key => number for (key, number) in numbers if !keep(key, number)]
+    for (op, kind, numbers, missing) in (
+        ("remove_plot", :plot, description.plots, gone(description.plots, (id, _) -> id in plots)),
+        ("remove_array", :array, description.arrays, gone(description.arrays, (key, _) -> key[1] == 0 || key[1] in plots)),
+        ("remove_scene", :scene, description.scenes, gone(description.scenes, (_, number) -> number in scenes)),
+    )
+        for (key, number) in missing
+            message = open_message!(description.batch, op)
+            field!(description.batch, "number", UInt32(first(number)))
+            close!(description.batch, message)
+            delete!(numbers, key)
+            push!(description.free[kind], first(number))
+        end
+    end
+    return
+end
+
+# ## Scenes
+
+# Put `scene`, its plots, and the scenes in it. `scenes` and `plots` collect what the figure has.
+function put_scenes!(description::Description, scene::Scene, parent, scenes, plots)
+    number = number!(description, :scene, description.scenes, UInt64(objectid(scene)))
+    push!(scenes, number)
+    put_scene!(description.batch, scene, number, parent)
+    order = Ref(0)
+    foreach(plot -> put_plots!(description, scene, number, plot, order, plots), scene.plots)
+    foreach(child -> put_scenes!(description, child, number, scenes, plots), scene.children)
+    return
+end
+
+function put_scene!(batch::Batch, scene::Scene, number, parent)
+    area, shown = place_of(scene)
+    message = open_message!(batch, "put_scene")
+    field!(batch, "number", number)
+    field!(batch, "parent", UInt32(parent))
+    floats!(batch, "area", area, 4)
+    floats!(batch, "shown", shown, 4)
+    color!(batch, "color", scene.backgroundcolor[])
+    field!(batch, "clear", Bool(Makie.to_value(scene.clear)))
+    field!(batch, "visible", Bool(Makie.to_value(scene.visible)))
+    field!(batch, "z", Float32(scene.transformation.model[][3, 4]))
+    floats!(batch, "projection", scene.camera.projection[], 16)
+    floats!(batch, "projectionview", scene.camera.projectionview[], 16)
+    close!(batch, message)
+    return
+end
+
+# Where the scene is in the figure, and the part of it that shows: its left and bottom edge, its width and its height. A
+# `ScrollArea` moves its scene, and shows only what stays in its own place.
+function place_of(scene::Scene)
+    shift, shown = Vec2f(0), nothing
+    path = Scene[scene]
+    while !isnothing(path[end].parent)
+        push!(path, path[end].parent)
+    end
+    around = place = nothing
+    for each in reverse(path)
+        offset = Vec2f(scene_offset(each))
+        if offset != Vec2f(0) && !isnothing(around)
+            shown = isnothing(shown) ? around : intersect(shown, around)
+        end
+        shift += offset
+        area = Rect2f(Makie.viewport(each)[])
+        around = place = Rect2f(minimum(area) + shift, widths(area))
+    end
+    shown = isnothing(shown) ? place : intersect(place, shown)
+    return (minimum(place)..., widths(place)...), (minimum(shown)..., max.(widths(shown), 0)...)
+end
+
+# ## Plots
+
+function put_plots!(description::Description, scene::Scene, number, @nospecialize(plot::Plot), order, plots)
+    if plot isa Makie.ComputePlots && drawn_by_viewer(plot)
+        put_plot!(description, scene, number, plot, order[] += 1) && push!(plots, UInt64(objectid(plot)))
+    end
+    foreach(child -> put_plots!(description, scene, number, child, order, plots), plot.plots)
+    return
+end
+
+# Put `plot`, and return whether there is anything to draw: a text without letters has nothing.
+function put_plot!(description::Description, scene::Scene, scene_number, @nospecialize(plot), order)
+    attr = plot.attributes
+    add_computations!(scene, plot, attr)
+    kind, attributes = plot_attributes(description, scene, plot, attr)
+    isnothing(kind) && return false
+    append!(attributes, every_plot(attr))
+    batch, id = description.batch, UInt64(objectid(plot))
+    ## The outlines go last, when all plots have added theirs.
+    foreach(((name, value),) -> name == "outlines" || put_array!(description, (id, name), value), attributes)
+    message = open_message!(batch, "put_plot")
+    field!(batch, "number", number!(description, :plot, description.plots, id))
+    field!(batch, "kind", kind)
+    field!(batch, "scene", scene_number)
+    field!(batch, "order", UInt32(order))
+    field!(batch, "visible", Bool(attr[:visible][]))
+    field!(batch, "overdraw", Bool(attr[:overdraw][]))
+    field!(batch, "opaque", hides_background(Dict(attributes)))
+    list = open!(batch, "attributes")
+    foreach(((name, value),) -> put_attribute!(description, id, name, value), attributes)
+    close!(batch, list)
+    close!(batch, message)
+    return true
+end
+
+const AttributeList = Vector{Pair{String, Any}}
+
+# An array goes in a message of its own, if the viewer lacks this version of it.
+put_array!(description::Description, key, value) = nothing
+function put_array!(description::Description, key, many::Many)
+    known = get(description.arrays, key, nothing)
+    isnothing(known) || known[2] != many.version || return
+    number = isnothing(known) ? new_number!(description, :array, length(description.arrays)) : known[1]
+    description.arrays[key] = (number, many.version)
+    put_array!(description.batch, number, many)
+    return
+end
+function put_array!(batch::Batch, number::UInt32, many::Many{T}) where {T}
+    message = open_message!(batch, "put_array")
+    field!(batch, "number", number)
+    field!(batch, "width", UInt32(many.width))
+    name!(batch, "size")
+    list!(batch, ndims(many.values))
+    foreach(count -> value!(batch, UInt32(count)), size(many.values))
+    array_of!(batch, "data", T, many.values, many.width)
+    close!(batch, message)
+    return
+end
+
+function put_attribute!(description, plot, name, ::Many)
+    reference = open!(description.batch, name)
+    field!(description.batch, "array", first(description.arrays[name == "outlines" ? OUTLINES : (plot, name)]))
+    close!(description.batch, reference)
+    return
+end
+put_attribute!(description, plot, name, value::Union{Bool, Number}) = field!(description.batch, name, Float32(value))
+put_attribute!(description, plot, name, value) = floats!(description.batch, name, value, count_numbers(value))
+count_numbers(value) = element_width(value)
+count_numbers(::Colorant) = 4
+
+# ## Attributes
+
+const VERSION = Threads.Atomic{UInt64}(0)
+
+# A number that changes whenever Makie computes one of the attributes `names` anew.
+version(attr, names::Symbol...) = sum(name -> version(attr, name), names)
+function version(attr, name::Symbol)
+    node = Symbol(:version_of_, name)
+    haskey(attr, node) || Makie.ComputePipeline.register_computation!(attr, [name], [node]) do _, _, _
+        return (Threads.atomic_add!(VERSION, UInt64(1)),)
+    end
+    return attr[node][]::UInt64
+end
+
+# The attribute `name` of a plot: one value, or many if each point has its own.
+each(attr, name::Symbol, width) = each(attr, name, attr[name][], width)
+function each(attr, name, values::AbstractVector, width)
+    Makie.is_scalar_attribute(values) && return values
+    count = isempty(values) ? width : min(width, element_width(first(values)))
+    return Many{Float32}(values, count, version(attr, name))
+end
+each(attr, name, value, width) = value
+
+# What `EVERY_PLOT` in `kinds.jl` lists.
+function every_plot(attr)
+    attributes = AttributeList([
+        "model" => attr[haskey(attr, :model_f32c) ? :model_f32c : :model][],
+        "space" => space_number(attr[:space][]),
+        "depth_shift" => attr[:depth_shift][],
+    ])
+    count = Int(attr[:uniform_num_clip_planes][])
+    if count > 0
+        push!(attributes, "clip_planes" => Many{Float32}(attr[:uniform_clip_planes][][1:count], 4, version(attr, :uniform_clip_planes, :uniform_num_clip_planes)))
+    end
+    return attributes
+end
+space_number(space) = Float32(findfirst(==(Symbol(space)), (:data, :pixel, :relative, :clip)) - 1)
+
+# The colors of a plot: one, one for each point, or a picture. A value gets its color from the colormap in the viewer.
+colors(attr, name, color::Colorant) = color
+colors(attr, name, colors::AbstractArray{<:Colorant}) = Many{UInt8}(colors, 4, version(attr, name))
+colors(attr, name, values::AbstractArray{<:Real}) = Many{Float32}(values, 1, version(attr, name))
+colors(attr, name, sampler::ShaderAbstractions.AbstractSampler) = colors(attr, name, sampler.data)
+colors(attr, name, color) = rgbaf(color)
+
+function plot_colors(attr)
+    color = colors(attr, :scaled_color, plot_color(attr))
+    attributes = AttributeList(["color" => color])
+    return color isa Many{Float32} ? append!(attributes, colormap(attr)) : attributes
+end
+function colormap(attr)
+    haskey(attr, :alpha_colormap) && !isnothing(attr[:scaled_colorrange][]) || return AttributeList()
+    shown(name) = (color = value_or(attr, name, nothing); color isa Colorant ? color : RGBAf(0, 0, 0, 0))
+    return AttributeList([
+        "colormap" => Many{UInt8}([rgbaf(color) for color in attr[:alpha_colormap][]], 4, version(attr, :alpha_colormap)),
+        "colorrange" => Vec2f(attr[:scaled_colorrange][]),
+        "lowclip" => shown(:lowclip_color),
+        "highclip" => shown(:highclip_color),
+        "nan_color" => shown(:nan_color),
+        "nearest" => value_or(attr, :color_mapping_type, Makie.continuous) !== Makie.continuous,
+    ])
+end
+
+# Whether each piece of the plot hides what is behind it. A color that shows nothing, such as Makie's default for missing
+# values, leaves no trace, so it counts as well.
+function hides_background(attributes)
+    haskey(attributes, "outline") && return false
+    get(attributes, "glowwidth", 0) > 0 && return false
+    get(attributes, "strokewidth", 0) == 0 || is_opaque(attributes["strokecolor"]) || return false
+    color = attributes["color"]
+    color isa Many{Float32} || return is_opaque(color)
+    return haskey(attributes, "colormap") && is_opaque(attributes["colormap"]) &&
+        all(name -> Colors.alpha(attributes[name]) in (0, 1), ("lowclip", "highclip", "nan_color"))
+end
+is_opaque(color::Colorant) = Colors.alpha(color) >= 1
+is_opaque(colors::Many) = all(is_opaque, colors.values)
+
+# ### Lines
+
+add_computations!(scene, @nospecialize(plot), attr) = _ensure_clip_planes!(attr)
+function add_computations!(scene, @nospecialize(plot::Union{Lines, LineSegments}), attr)
+    haskey(attr, :uniform_pattern) || Makie.add_computation!(attr, :uniform_pattern, :uniform_pattern_length)
+    return _ensure_clip_planes!(attr)
+end
+
+function plot_attributes(description, scene, @nospecialize(plot::Union{Lines, LineSegments}), attr)
+    attributes = AttributeList([
+        "position" => each(attr, :positions_transformed_f32c, 3),
+        "width" => each(attr, :uniform_linewidth, 1),
+        "cap" => Float32(_linecap_code(attr[:linecap][])),
+        "segments" => plot isa LineSegments,
+    ])
+    pattern = attr[:uniform_pattern][]
+    pattern isa ShaderAbstractions.AbstractSampler && (pattern = pattern.data)
+    if pattern isa AbstractArray
+        push!(attributes, "pattern" => Many{Float32}(vec(pattern), 1, version(attr, :uniform_pattern)))
+        push!(attributes, "pattern_length" => attr[:uniform_pattern_length][])
+    end
+    return "lines", append!(attributes, plot_colors(attr))
+end
+
+# ### Markers and letters
+
+function add_computations!(scene, @nospecialize(plot::Scatter), attr)
+    haskey(attr, :sdf_marker_shape) || Makie.all_marker_computations!(attr, marker_name(attr))
+    haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
+    return _ensure_clip_planes!(attr)
+end
+function add_computations!(scene, @nospecialize(plot::Makie.Text), attr)
+    haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
+    return _ensure_clip_planes!(attr)
+end
+
+function markers(attr, markerspace, rotation)
+    turned = attr[rotation][]
+    return AttributeList([
+        "size" => each(attr, :quad_scale, 2),
+        "offset" => each(attr, :quad_offset, 2),
+        "marker_offset" => each(attr, :marker_offset, 3),
+        "rotation" => turned isa Number ? Makie.to_rotation(Float32(turned)) : each(attr, rotation, 4),
+        "markerspace" => markerspace,
+        "scale" => Vec3f(attr[:f32c_scale][]),
+        "transform_marker" => attr[:transform_marker][],
+        "strokewidth" => _scalar_width_value(attr[:strokewidth][]),
+        "glowwidth" => _scalar_width_value(attr[:glowwidth][]),
+        "glowcolor" => rgbaf(attr[:glowcolor][]),
+    ])
+end
+
+function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
+    markerspace = space_number(attr[:markerspace][])
+    ## A marker in the space of the data that faces the camera leaves out how the camera turned the data.
+    attr[:billboard][] && markerspace == 0 && (markerspace = 4.0f0)
+    attributes = markers(attr, markerspace, rotation_name(attr))
+    push!(attributes, "position" => each(attr, :positions_transformed_f32c, 3))
+    push!(attributes, "strokecolor" => colors(attr, :strokecolor, attr[:strokecolor][]))
+    image = attr[:image][]
+    if isnothing(image)
+        append!(attributes, plot_colors(attr))
+    else
+        push!(attributes, "color" => colors(attr, :image, image), "interpolate" => 1, "region" => each(attr, :sdf_uv, 4))
+    end
+    marker, shape = attr[marker_name(attr)][], Int(attr[:sdf_marker_shape][])
+    if marker isa Makie.BezierPath && marker == CIRCLE
+        push!(attributes, "shape" => 0, "filled" => share_of_quad(attr[:atlas][], marker))
+    elseif shape == 3
+        push!(attributes, "shape" => 3, "outline" => outlines!(description.outlines, attr, marker_name(attr), :font), "outlines" => all_outlines(description))
+    else
+        push!(attributes, "shape" => shape)
+    end
+    return "shapes", attributes
+end
+const CIRCLE = Makie.to_spritemarker(:circle)
+# Makie leaves room around the path of a marker in its rectangle.
+share_of_quad(atlas, path) = 1 / maximum(Makie.bezierpath_pad_scale_factor(atlas, path))
+
+function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), attr)
+    isempty(attr[:glyphindices][]) && return nothing, AttributeList()
+    attributes = markers(attr, space_number(attr[:markerspace][]), :text_rotation)
+    push!(attributes,
+        "position" => each(attr, :per_char_positions_transformed_f32c, 3),
+        "color" => colors(attr, :text_color, attr[:text_color][]),
+        "strokecolor" => colors(attr, :text_strokecolor, attr[:text_strokecolor][]),
+        "shape" => 3,
+        "outline" => outlines!(description.outlines, attr, :glyphindices, :font_per_char),
+        "outlines" => all_outlines(description),
+    )
+    return "shapes", attributes
+end
+
+# ### Triangles
+
+function add_computations!(scene, @nospecialize(plot::Union{Heatmap, Image}), attr)
+    haskey(attr, :model_f32c) || Makie.register_model_f32c!(attr)
+    return _ensure_clip_planes!(attr)
+end
+function add_computations!(scene, @nospecialize(plot::Makie.Surface), attr)
+    haskey(attr, :positions_transformed_f32c) || Makie.add_computation!(attr, Val(:surface_as_mesh))
+    haskey(attr, :pattern_uv_transform) || Makie.add_computation!(attr, scene, Val(:pattern_uv_transform))
+    return _ensure_clip_planes!(attr)
+end
+
+function triangles_between(attr, positions, faces, uvs, uv_transform, changes, interpolate)
+    attributes = AttributeList([
+        "position" => Many{Float32}(positions, min(3, length(eltype(positions))), changes),
+        "faces" => Many{UInt32}(triangles(faces), 3, changes),
+        "uv_transform" => Makie.Mat4f(uv_transform[1:3, 1]..., 0, uv_transform[1:3, 2]..., 0, uv_transform[1:3, 3]..., 0, 0, 0, 0, 1),
+        "interpolate" => interpolate,
+    ])
+    isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, changes))
+    return "triangles", append!(attributes, plot_colors(attr))
+end
+
+function plot_attributes(description, scene, @nospecialize(plot::Union{Heatmap, Image}), attr)
+    positions, faces, uvs, uv_transform = picture_mesh(scene, plot, attr)
+    names = filter(name -> haskey(attr, name), [:positions_transformed_f32c, :data_limits, :x, :y, :transform_func, :image])
+    return triangles_between(attr, positions, faces, uvs, uv_transform, version(attr, names...), Bool(value_or(attr, :interpolate, false)))
+end
+function plot_attributes(description, scene, @nospecialize(plot::Makie.Mesh), attr)
+    uv_transform = haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I)
+    return triangles_between(attr, attr[:positions_transformed_f32c][], attr[:faces][], value_or(attr, :texturecoordinates, nothing), uv_transform,
+        version(attr, :positions_transformed_f32c, :faces), Bool(value_or(attr, :interpolate, false)))
+end
+# TODO: The viewer in Julia doesn't draw surfaces, volumes, voxels and one mesh at many places yet.
+plot_attributes(description, scene, @nospecialize(plot), attr) = nothing, AttributeList()
+
+# ## Outlines
+
+all_outlines(description) = Many{Float32}(description.outlines.values, 1, UInt64(length(description.outlines.values)))
+
+# Where the outline of each letter or marker of the plot begins in the outlines of the figure, to which new ones are added.
+function outlines!(outlines::Outlines, attr, markers_name, fonts_name)
+    markers, atlas, fonts = attr[markers_name][], attr[:atlas][], attr[fonts_name][]
+    markers isa AbstractVector || return Float32(outline!(outlines, atlas, markers, Makie.sv_getindex(fonts, 1)))
+    places = [UInt32(outline!(outlines, atlas, marker, Makie.sv_getindex(fonts, i))) for (i, marker) in enumerate(markers)]
+    return Many{UInt32}(places, 1, version(attr, markers_name, fonts_name))
+end
+function outline!(outlines::Outlines, atlas, marker, font)
+    hash, marker, font = Makie.get_marker_hash(atlas, marker, font)
+    return get!(outlines.places, hash) do
+        place = length(outlines.values)
+        append!(outlines.values, outline_values(outline_pieces(_atlas_outline(atlas, marker, font))))
+        return place
+    end
+end
+
+# ### Curves as parabolas
+#
+# A font describes a letter by lines and by curves with two control points. The shader takes parabolas that go only up or
+# only down, because each of those crosses a height once:
+#
+#          ___                             __ | __
+#         /   \          cut at the       /   |   \      two parabolas or more
+#        |     |        highest point    |    |    |     for each side
+
+# A parabola: its start, its control point and its end.
+const Piece = NTuple{3, Vec2f}
+
+# The pieces of an outline that `_atlas_outline` describes. Each contour ends where it began.
+function outline_pieces(segments)
+    pieces = Piece[]
+    here = start = Vec2f(0)
+    for segment in segments
+        kind = segment["kind"]
+        if kind == "close"
+            line!(pieces, here, start)
+            here = start
+            continue
+        end
+        to = Vec2f(segment["to"])
+        if kind == "move"
+            line!(pieces, here, start)
+            start = to
+        elseif kind == "line"
+            line!(pieces, here, to)
+        elseif kind == "quad"
+            control = Vec2f(segment["control"])
+            curve!(pieces, here, here + (control - here) * 2 / 3, to + (control - to) * 2 / 3, to)
+        else
+            curve!(pieces, here, Vec2f(segment["control1"]), Vec2f(segment["control2"]), to)
+        end
+        here = to
+    end
+    line!(pieces, here, start)
+    return pieces
+end
+
+line!(pieces, a, b) = piece!(pieces, a, (a + b) / 2, b)
+function piece!(pieces, a, control, b)
+    a == b || push!(pieces, (a, Vec2f(control[1], clamp(control[2], minmax(a[2], b[2])...)), b))
+    return
+end
+
+# Cut a curve with two control points where it turns between up and down, and each part into parabolas.
+function curve!(pieces, a::Vec2f, c::Vec2f, d::Vec2f, b::Vec2f)
+    a == c && d == b && return line!(pieces, a, b)
+    at(t) = (1 - t)^3 * a + 3(1 - t)^2 * t * c + 3(1 - t) * t^2 * d + t^3 * b
+    slope(t) = 3(1 - t)^2 * (c - a) + 6(1 - t) * t * (d - c) + 3t^2 * (b - d)
+    ## The slope in y is `u t^2 + 2 v t + w`, without the factor 3.
+    w = c[2] - a[2]
+    v = d[2] - c[2] - w
+    u = b[2] - d[2] - (d[2] - c[2]) - v
+    turns = if abs(u) < 1.0f-7
+        v == 0 ? () : (-w / 2v,)
+    elseif v^2 > u * w
+        minmax((-v - sqrt(v^2 - u * w)) / u, (-v + sqrt(v^2 - u * w)) / u)
+    else
+        ()
+    end
+    start = 0.0f0
+    for stop in (turns..., 1.0f0)
+        start < stop <= 1 || continue
+        parts = stop - start > 0.6f0 ? 3 : 2
+        step = (stop - start) / parts
+        for i in 1:parts
+            s, t = start + (i - 1) * step, i == parts ? stop : start + i * step
+            piece!(pieces, at(s), (at(s) + at(t)) / 2 + step / 4 * (slope(s) - slope(t)), at(t))
+        end
+        start = stop
+    end
+    return
+end
+
+# The numbers of an outline as `shapes.wgsl` reads them: how many pieces and bands it has, where the pieces of each band
+# are, all pieces, and then the pieces of each band. A flat piece covers nothing, so the bands leave it out.
+function outline_values(pieces)
+    bands = clamp(length(pieces) ÷ 8, 1, 16)
+    table, lists = Float32[], Float32[]
+    start = 2 + 2bands + 6length(pieces)
+    for band in 1:bands
+        low, high = (band - 1.5f0) / bands, (band + 0.5f0) / bands
+        near = filter(((a, _, b),) -> a[2] != b[2] && max(a[2], b[2]) >= low && min(a[2], b[2]) <= high, pieces)
+        push!(table, start + length(lists), length(near))
+        foreach(piece -> foreach(point -> append!(lists, point), piece), near)
+    end
+    values = Float32[length(pieces), bands]
+    append!(values, table)
+    foreach(piece -> foreach(point -> append!(values, point), piece), pieces)
+    return append!(values, lists)
+end
