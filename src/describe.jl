@@ -109,7 +109,7 @@ function with_arrays(messages, description::Description)
         append!(file, reinterpret(UInt8, [htol(number), htol(UInt32(count))]))
         start = length(file)
         resize!(file, start + count)
-        GC.@preserve file Desktop.copy_bytes!(pointer(file, start + 1), many, 0, count)
+        GC.@preserve file Desktop.copy_part!(pointer(file, start + 1), many, 0, count)
     end
     return file
 end
@@ -346,6 +346,8 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     field!(batch, "opaque", hides_background(Dict(attributes)))
     field!(batch, "see_through", Bool(attr[:transparency][]))
+    plane = plane_of(kind, Dict(attributes))
+    isnothing(plane) || field!(batch, "plane", plane)
     list = open!(batch, "attributes")
     foreach(((name, value),) -> put_attribute!(description, id, name, value), attributes)
     close!(batch, list)
@@ -414,7 +416,7 @@ end
 number_type(::Many{T}) where {T} = T
 value_bytes(many::Many{T}) where {T} = sizeof(T) * many.width
 Desktop.count_bytes(many::Many) = value_bytes(many) * length(many.values)
-function Desktop.copy_bytes!(to::Ptr{UInt8}, many::Many{T}, from, count) where {T}
+function Desktop.copy_part!(to::Ptr{UInt8}, many::Many{T}, from, count) where {T}
     size = value_bytes(many)
     copy_parts!(Ptr{T}(to), view(many.values, (from ÷ size + 1):((from + count) ÷ size)), many.width)
     return
@@ -506,6 +508,32 @@ function hides_background(attributes)
     color isa Many{Float32} || return is_opaque(color)
     return haskey(attributes, "colormap") && is_opaque(attributes["colormap"]) &&
         all(name -> Colors.alpha(attributes[name]) in (0, 1), ("lowclip", "highclip", "nan_color"))
+end
+
+# The height of all points of a flat plot, as in a 2D axis, and what its markers add to it. `nothing` if the points have several heights or
+# the markers are tilted. The core then knows that what comes later in such a plot is on top.
+function plane_of(kind, attributes)
+    kind in ("lines", "shapes", "triangles") || return nothing
+    heights = (only_number(attributes["position"], 3), only_number(get(attributes, "marker_offset", 0.0f0), 3))
+    ## A rotation within the plane has no x and y in its quaternion.
+    is_tilted = kind == "shapes" && any(k -> only_number(attributes["rotation"], k) != 0, 1:2)
+    return is_tilted || any(isnothing, heights) ? nothing : heights
+end
+# The `k`-th number of a value if all points have the same, and else `nothing`. One that is missing counts as 0.
+only_number(value::Number, k) = k == 1 ? Float32(value) : 0.0f0
+only_number(value::Union{Makie.VecTypes, Makie.Quaternion}, k) = k <= length(value) ? Float32(value[k]) : 0.0f0
+only_number(value::Many, k) = value.width < k ? 0.0f0 : only_number(value.values, k)
+function only_number(values::AbstractArray, k)
+    ## A missing point may have any height.
+    number(value) = isnan(value[k]) || isnan(value[1]) || isnan(value[2]) ? nothing : Float32(value[k])
+    found = nothing
+    for value in values
+        own = number(value)
+        isnothing(own) && continue
+        isnothing(found) && (found = own)
+        own == found || return nothing
+    end
+    return something(found, 0.0f0)
 end
 is_opaque(color::Colorant) = Colors.alpha(color) >= 1
 is_opaque(colors::Many) = all(is_opaque, colors.values)
@@ -817,6 +845,8 @@ function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), a
         "transform_marker" => attr[:transform_marker][],
         "corner" => Many{Float32}(attr[:vertex_position][], 3, version(attr, :vertex_position)),
         "faces" => Many{UInt32}(triangles(attr[:faces][]), 3, version(attr, :faces)),
+        "low" => reduce((a, b) -> min.(a, b), attr[:vertex_position][]; init = Vec3f(Inf32)),
+        "high" => reduce((a, b) -> max.(a, b), attr[:vertex_position][]; init = Vec3f(-Inf32)),
         "uv_transform" => uv_transform_4x4(_to_mat3(attr[:pattern_uv_transform][])),
         "interpolate" => value_or(attr, :interpolate, false),
     ])
@@ -841,21 +871,34 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Volume), 
     return "volume", eltype(values) <: Real ? append!(attributes, colormap(attr)) : attributes
 end
 
-# TODO: The viewer in Julia draws voxels with a color for each number, but not those with a picture on each side (`uvmap`).
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Voxels), attr)
     chunk = attr[:chunk_u8][]
+    isempty(chunk) && return nothing, AttributeList()
     colored = haskey(attr, :voxel_color) ? :voxel_color : :voxel_colormap
-    colors = attr[colored][]
-    (isempty(chunk) || !(colors isa AbstractVector)) && return nothing, AttributeList()
-    palette = fill(RGBAf(0, 0, 0, 0), 256)
-    foreach(i -> palette[i + 1] = rgbaf(colors[i]), 1:min(length(colors), 255))
     attributes = append!(box(attr, chunk), in_light(attr))
-    return "voxels", push!(attributes,
-        "cells" => Many{UInt8}(four_by_four(chunk), 4, version(attr, :chunk_u8)),
-        "colormap" => Many{UInt8}(palette, 4, version(attr, colored)),
-        "gap" => attr[:gap][],
-    )
+    push!(attributes, "cells" => Many{UInt8}(four_by_four(chunk), 4, version(attr, :chunk_u8)), "gap" => attr[:gap][])
+    append!(attributes, voxel_colors(attr, scene, colored, attr[colored][]))
+    return "voxels", attributes
 end
+# A color for each number.
+voxel_colors(attr, scene, name, colors::AbstractVector) = AttributeList(["colormap" => Many{UInt8}(voxel_palette(i -> rgbaf(colors[i]), length(colors)), 4, version(attr, name))])
+# A picture, of which each side of a voxel shows a part. Without parts, each side shows the whole picture.
+function voxel_colors(attr, scene, name, picture::AbstractMatrix)
+    haskey(attr, :packed_uv_transform) || Makie.add_computation!(attr, scene, Val(:voxel_uv_transform))
+    parts, versions = sides_of(attr[:packed_uv_transform][]), version(attr, :packed_uv_transform)
+    return AttributeList([
+        "color" => colors(attr, name, picture),
+        "interpolate" => attr[:interpolate][],
+        "sides" => Many{Float32}(parts, 2, versions),
+        "colormap" => Many{UInt8}(voxel_palette(_ -> RGBAf(1, 1, 1, 1), length(parts) ÷ 18), 4, versions),
+    ])
+end
+# The colors of the numbers from 0 to 255. Number 0 is empty, and so are those after `count`.
+voxel_palette(color, count) = [i in 1:count ? color(i) : RGBAf(0, 0, 0, 0) for i in 0:255]
+# Three vectors for each of six sides of each number, which `voxels.wgsl` explains. Makie has them once for all sides, or for each side.
+sides_of(::Nothing) = repeat([Vec2f(1, 0), Vec2f(0, 1), Vec2f(0, 0)], 6 * 255)
+sides_of(parts::AbstractMatrix) = vec(repeat(reshape(parts, 3, 1, :), 1, 6, 1))
+sides_of(parts::AbstractArray{<:Any, 3}) = vec(permutedims(parts, (1, 3, 2)))
 # The numbers of the voxels, four in each value.
 four_by_four(chunk) = reinterpret(RGBA{N0f8}, [vec(chunk); zeros(UInt8, mod(-length(chunk), 4))])
 

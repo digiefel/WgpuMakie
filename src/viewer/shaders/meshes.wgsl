@@ -16,17 +16,37 @@ struct Corner {
   //#end
 }
 
-@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) piece: u32) -> Corner {
+// Where the point `p` of the mesh is at the place `piece`, in the units of the scene.
+fn moved_to(piece: u32, p: vec3f) -> vec3f {
+  let center = position_at(piece);
+  let moved = turn(rotation_at(piece), size_at(piece) * p) * plot.scale;
+  if (plot.transform_marker > 0) { return (plot.model * vec4f(center + moved, 1)).xyz; }
+  return (plot.model * vec4f(center, 1)).xyz + moved;
+}
+fn to_picture(place: vec3f) -> vec4f {
+  var at = scene.to_clip[u32(plot.space)] * vec4f(place, 1);
+  at.z = picture_depth(at.z, at.w, plot.depth_shift);
+  return at;
+}
+
+//#if TESTS
+// Where the pieces are, for `hidden.wgsl`: inside the box around the mesh.
+const PIECE_CORNERS = 8u;
+fn piece_count() -> u32 { return position_count(); }
+fn piece_corner(piece: u32, corner: u32) -> vec4f {
+  if (!is_point(position_at(piece))) { return NOWHERE; }
+  let far = vec3<bool>((corner & 1) != 0, (corner & 2) != 0, (corner & 4) != 0);
+  return to_picture(moved_to(piece, select(plot.low, plot.high, far)));
+}
+//#else
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Corner {
+  let piece = listed(instance);
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;
-  let center = position_at(piece);
-  if (!is_point(center)) { return out; }
-  let moved = turn(rotation_at(piece), size_at(piece) * corner_at(i)) * plot.scale;
-  var place = (plot.model * vec4f(center, 1)).xyz + moved;
-  if (plot.transform_marker > 0) { place = (plot.model * vec4f(center + moved, 1)).xyz; }
-  out.at = scene.to_clip[u32(plot.space)] * vec4f(place, 1);
-  out.at.z = picture_depth(out.at.z, out.at.w, plot.depth_shift);
+  if (!is_point(position_at(piece))) { return out; }
+  let place = moved_to(piece, corner_at(i));
+  out.at = to_picture(place);
   //#if PICTURE
   out.uv = (plot.uv_transform * vec4f(uv_at(i), 1, 0)).xy;
   //#end
@@ -66,3 +86,4 @@ struct Corner {
   paint(&out, color, in.at.z);
   return out;
 }
+//#end

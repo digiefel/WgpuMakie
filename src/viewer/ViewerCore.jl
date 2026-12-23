@@ -11,16 +11,28 @@ page.
     └────────────────┘  a pipeline is ready  │ file in a web page       │
                                              └──────────────────────────┘
 
-The code here makes no dynamic calls, because the compiler to WebAssembly refuses them.
+The core manages its own memory (`memory.jl`), so it needs neither Julia's garbage collector nor anything else of a running
+Julia. The same code runs in three places:
+
+- in a Julia session, as a [`Viewer`](@ref)
+- in a library for programs without Julia, together with `Desktop` and wgpu
+- in a web page, as WebAssembly
+
+`gen/core/build.jl` compiles the last two. `library.jl` has the functions by which a program or a page uses the core.
 """
 module ViewerCore
 
+include("memory.jl")
+include("constants.jl")
 include("commands.jl")
 include("shaders.jl")
 include("kinds.jl")
 include("reader.jl")
 include("figure.jl")
 include("frame.jl")
+include("large.jl")
 include("between.jl")
+include("session.jl")
+include("library.jl")
 
 end

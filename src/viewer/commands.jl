@@ -36,76 +36,94 @@
     VIEWPORT
     DRAW
     DRAW_INDEXED
+    DRAW_INDIRECT
+    DRAW_INDEXED_INDIRECT
     FINISH
 end
+
+# The core writes into a list in its own memory, and code in a Julia session, such as a test, into `Commands`.
 
 """
     Commands()
 
-A list of commands for the host. `empty!` it to write the next one over it.
+A list of commands in a Julia session, for the host. `empty!` it to write the next one over it.
 """
 struct Commands
-    bytes::Vector{UInt8}
+    words::Vector{UInt32}
 end
-Commands() = Commands(UInt8[])
-Base.empty!(list::Commands) = (empty!(list.bytes); list)
-Base.isempty(list::Commands) = isempty(list.bytes)
+Commands() = Commands(UInt32[])
+Base.empty!(list::Commands) = (empty!(list.words); list)
+Base.isempty(list::Commands) = isempty(list.words)
+Base.length(list::Commands) = length(list.words)
+Base.push!(list::Commands, word::UInt32) = push!(list.words, word)
+Base.setindex!(list::Commands, word::UInt32, i::Int) = list.words[i] = word
 
-function word!(list::Commands, word::UInt32)
-    for shift in (0, 8, 16, 24)
-        push!(list.bytes, (word >> shift) % UInt8)
+word!(list, word::UInt32) = (push!(list, word); nothing)
+word!(list, value::Float32) = word!(list, reinterpret(UInt32, value))
+word!(list, value::Union{Bool, Integer}) = word!(list, value % UInt32)
+word!(list, value::Enum) = word!(list, reinterpret(UInt32, value))
+word!(list, values::Tuple) = (foreach(value -> word!(list, value), values); nothing)
+
+# Bytes, after their number, filled up to whole words.
+function bytes!(list, bytes)
+    count = length(bytes)
+    word!(list, count)
+    for first in 1:4:count
+        word = 0x00000000
+        for k in 0:min(3, count - first)
+            word |= UInt32(bytes[first + k]) << 8k
+        end
+        word!(list, word)
     end
     return nothing
 end
-word!(list::Commands, value::Float32) = word!(list, reinterpret(UInt32, value))
-word!(list::Commands, value::Union{Bool, Integer}) = word!(list, value % UInt32)
-word!(list::Commands, value::Enum) = word!(list, UInt32(value))
-word!(list::Commands, values::Tuple) = (foreach(value -> word!(list, value), values); nothing)
 
-# Bytes, after their number, filled up to whole words.
-function bytes!(list::Commands, bytes)
-    word!(list, length(bytes))
-    for byte in bytes
-        push!(list.bytes, byte)
-    end
-    while length(list.bytes) % 4 != 0
-        push!(list.bytes, 0x00)
-    end
+function bytes!(list::List{UInt32}, bytes::List{UInt8})
+    count, start = length(bytes), length(list) + 1
+    word!(list, count)
+    set_length!(list, start + cld(count, 4))
+    count == 0 || (list[length(list)] = 0)
+    copy_bytes!(place_of(list, start + 1), place_of(bytes, 1), count)
     return nothing
 end
 
 # Write a command with `arguments`. `rest` writes the arguments of which there can be many.
-@inline function command!(rest, list::Commands, operation::Operation, arguments::Tuple)
+@inline function command!(rest, list, operation::Operation, arguments::Tuple)
     word!(list, operation)
-    at = length(list.bytes)
+    at = length(list) + 1
     word!(list, 0)
     word!(list, arguments)
     rest()
-    count = (length(list.bytes) - at) ÷ 4 - 1
-    for k in 1:4
-        list.bytes[at + k] = (count >> 8(k - 1)) % UInt8
-    end
+    list[at] = (length(list) - at) % UInt32
     return nothing
 end
-@inline command!(list::Commands, operation::Operation, arguments...) = command!(() -> nothing, list, operation, arguments)
+@inline command!(list, operation::Operation, arguments...) = command!(() -> nothing, list, operation, arguments)
 
 # ## Buffers
 
 # What a buffer or a texture is for. The numbers are those of WebGPU.
-const INDEX, UNIFORM, STORAGE, INDIRECT = 0x0010, 0x0040, 0x0080, 0x0100
+# A test reads a buffer back with `READ_BACK`.
+const READ_BACK, INDEX, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0040, 0x0080, 0x0100
 const COPIED, TEXTURE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0010
 
 "Make a buffer of `size` bytes on the graphics card."
 buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)
 
-"Write `bytes` into a buffer, from the byte `offset` on, counted from 0."
-write!(list, buffer, offset, bytes) = command!(() -> bytes!(list, bytes), list, WRITE, (buffer, offset))
-function write!(list, buffer, offset, numbers::Vector{Float32})
+"Write a list of decimal numbers into a buffer, from the byte `offset` on, counted from 0."
+function write!(list, buffer, offset, numbers)
     return command!(list, WRITE, (buffer, offset)) do
         word!(list, 4 * length(numbers))
         for number in numbers
-            word!(list, number)
+            word!(list, Float32(number))
         end
+    end
+end
+
+"Write a list of whole numbers into a buffer, from the byte `offset` on."
+function write_whole!(list, buffer, offset, numbers)
+    return command!(list, WRITE, (buffer, offset)) do
+        word!(list, 4 * length(numbers))
+        word!(list, numbers)
     end
 end
 
@@ -137,7 +155,7 @@ drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 # A *pipeline* is a shader compiled for the graphics card, with the settings to draw with it.
 
 # What a shader reads or writes, in the order of the numbers after `@binding`, and the stage that uses it.
-@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES
+@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES NO_ACCESS
 const VERTEX, FRAGMENT, COMPUTING = 0x1, 0x2, 0x4
 struct Binding
     access::Access
@@ -187,7 +205,7 @@ function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples 
     end
 end
 text_bytes(code::String) = codeunits(code)
-text_bytes(code::Vector{UInt8}) = code
+text_bytes(code) = code
 
 "Make a pipeline that computes with the function `main` of the shader `code`."
 function compute_pipeline!(list, id, code, bindings)
@@ -211,7 +229,7 @@ function group!(list, id, pipeline, resources...)
         foreach(resource -> resource!(list, resource), resources)
     end
 end
-function group!(list, id, pipeline, buffers::Vector{UInt32})
+function group!(list, id, pipeline, buffers::Union{Vector{UInt32}, List{UInt32}})
     return command!(list, GROUP, (id, pipeline, length(buffers))) do
         for buffer in buffers
             resource!(list, buffer)
@@ -264,52 +282,53 @@ draw!(list, pipeline, group, corners, pieces = 1) = command!(list, DRAW, pipelin
 "Draw the corners whose numbers are in the buffer `indices`, `pieces` times."
 draw_indexed!(list, pipeline, group, indices, corners, pieces = 1) = command!(list, DRAW_INDEXED, pipeline, group, indices, corners, pieces)
 
+"""
+Draw as many corners and pieces as five whole numbers in the buffer `counts` say, from the byte `offset` on: the corners, the pieces, and
+three zeros. A shader can write them, so that the graphics card decides how much it draws.
+"""
+draw_indirect!(list, pipeline, group, counts, offset) = command!(list, DRAW_INDIRECT, pipeline, group, counts, offset)
+
+"The same with the numbers of the corners in the buffer `indices`."
+draw_indexed_indirect!(list, pipeline, group, indices, counts, offset) = command!(list, DRAW_INDEXED_INDIRECT, pipeline, group, indices, counts, offset)
+
 "End the picture, and show it."
 finish!(list) = command!(list, FINISH)
 
 # ## Reading the commands
 
-# Where a host is in a list of commands.
-mutable struct Words
-    const bytes::Vector{UInt8}
-    at::Int
+# Where a host is in a list of commands: the addresses of the next word, and of the end.
+struct Words <: Record
+    at::Address
+    stop::Address
 end
-Words(list::Commands) = Words(list.bytes, 1)
-Base.isempty(words::Words) = words.at > length(words.bytes)
-function next!(words::Words, ::Type{UInt32})
-    word = zero(UInt32)
-    for k in 0:3
-        word |= UInt32(words.bytes[words.at + k]) << 8k
-    end
+is_done(words::At{Words}) = words.at >= words.stop
+function next!(words::At{Words}, ::Type{UInt32})
+    is_done(words) && fault()
+    word = load(UInt32, words.at)
     words.at += 4
     return word
 end
-next!(words::Words, ::Type{Int}) = Int(next!(words, UInt32))
-next!(words::Words, ::Type{Bool}) = next!(words, UInt32) != 0
-next!(words::Words, ::Type{Float32}) = reinterpret(Float32, next!(words, UInt32))
-next!(words::Words, ::Type{T}) where {T <: Enum} = T(next!(words, UInt32))
-next!(words::Words, ::Type{NTuple{N, T}}) where {N, T} = ntuple(_ -> next!(words, T), Val(N))
-next!(words::Words, ::Type{Binding}) = Binding(next!(words, Access), next!(words, UInt32))
-next!(words::Words, ::Type{Target}) = Target(next!(words, Format), next!(words, Blend))
-next!(words::Words, ::Type{Vector{T}}) where {T} = [next!(words, T) for _ in 1:next!(words, Int)]
-# The bytes that `bytes!` wrote.
-function next!(words::Words, ::Type{Vector{UInt8}})
+next!(words::At{Words}, ::Type{Int}) = next!(words, UInt32) % Int
+next!(words::At{Words}, ::Type{Bool}) = next!(words, UInt32) != 0
+next!(words::At{Words}, ::Type{Float32}) = reinterpret(Float32, next!(words, UInt32))
+next!(words::At{Words}, ::Type{T}) where {T <: Enum} = reinterpret(T, next!(words, UInt32))
+# The bytes that `bytes!` or `write!` wrote: their address and their number.
+function next_bytes!(words::At{Words})
     count = next!(words, Int)
-    bytes = view(words.bytes, words.at:(words.at + count - 1))
-    words.at += 4cld(count, 4)
-    return bytes
+    first = words.at
+    words.at = after(first, 4 * cld(count, 4))
+    return first, count
 end
 
 function Base.show(io::IO, ::MIME"text/plain", list::Commands)
     print(io, "Commands:")
-    words = Words(list)
-    while !isempty(words)
-        operation = next!(words, Operation)
-        count = next!(words, Int)
-        print(io, "\n  ", operation)
-        foreach(_ -> print(io, " ", next!(words, UInt32) % Int32), 1:min(count, 12))
+    at = 1
+    while at <= length(list)
+        count = Int(list.words[at + 1])
+        print(io, "\n  ", Operation(list.words[at]))
+        foreach(word -> print(io, " ", word % Int32), list.words[at + 2:at + 1 + min(count, 12)])
         count > 12 && print(io, " … ", count, " words")
-        words.at += 4max(count - 12, 0)
+        at += 2 + count
     end
     return
 end

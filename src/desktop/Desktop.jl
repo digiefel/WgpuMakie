@@ -14,6 +14,7 @@ import ..ViewerCore
 include("device.jl")
 include("surface.jl")
 include("host.jl")
+include("session.jl")
 include("refresh.jl")
 include("window.jl")
 include("scrolling.jl")

@@ -25,8 +25,8 @@ jobs:
         with:
           version: "1.13"
       - uses: julia-actions/cache@v2
-      - run: julia --project=gen/web -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=gen/web gen/web/build.jl
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl web
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=. test/web/pictures.jl /tmp/pictures
@@ -45,12 +45,18 @@ jobs:
           version: "1.13"
       - uses: julia-actions/cache@v2
       - run: julia --project=. -e 'using Pkg; Pkg.test(test_args = ["desktop"])'
+      # The viewer as a library for programs without Julia.
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl library library
+      - run: julia --project=. test/library.jl library
 
   test:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-22.04, windows-latest]
+        # The graphics driver of Ubuntu 22.04 (Mesa 23.2) gives a shader for computations the wrong depths of a picture. The viewer then
+        # draws large plots whole, and the tests of the hidden pieces fail.
+        runner: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -76,3 +82,7 @@ jobs:
           run=""
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
           $run julia --project=. -e 'using Pkg; Pkg.test(test_args = ["native"])'
+      # The viewer as a library for programs without Julia.
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl library library
+      - run: julia --project=. test/library.jl library

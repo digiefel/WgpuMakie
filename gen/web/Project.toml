@@ -1,5 +1,0 @@
-[deps]
-WasmCodegen = "5b0f1d7e-3c2a-4e8b-9a61-7d2f4c8e1a93"
-
-[sources]
-WasmCodegen = {rev = "11757379da926406c22a9fe5c6b78c2e097b9190", url = "https://github.com/JuliaWasm/WasmCodegen.jl"}

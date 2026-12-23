@@ -1,0 +1,367 @@
+# # Large plots
+#
+# A plot of a million markers often hides most of them behind the others, and most points of a line of a million points change
+# nothing on the screen. The graphics card finds out which ones count, and draws only those. It does so anew for each picture, so
+# the core never looks at the pieces.
+#
+# ## Hidden pieces
+#
+# A piece is a marker, a segment of a line, or a mesh of a mesh scatter plot. A plot of many pieces is drawn *in parts*:
+#
+#     ┌─────────────────────┐   ┌─────────────────────┐   ┌──────────────────────┐
+#     │ draw the pieces     │   │ test every piece:   │   │ draw the pieces that │
+#     │ that were visible   │──▶│ does the picture so │──▶│ are visible but      │
+#     │ in the last picture │   │ far hide it whole?  │   │ missing              │
+#     └─────────────────────┘   └──────────┬──────────┘   └──────────────────────┘
+#                ▲                         │ the visible pieces,
+#                └─────────────────────────┘ for the next picture
+#
+# A piece is left out only if everything in the rectangle around it is nearer than its nearest corner (`hidden.wgsl`), so the picture is
+# the same as with all pieces.
+#
+# Only a tie can come out differently. Where two meshes cross, a place in a pixel can have the same depth in both, and then the one that
+# is drawn later is on top. That can be the other one for a single picture, in which one of them comes into sight.
+#
+# The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
+# the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
+# soft edges, and at last those with `transparency = true`:
+#
+#     visible in the last picture ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots with transparency
+#
+# ## Layers
+#
+# This changes the order of drawing, which is right only if the depth alone decides what is on top. In a 2D axis, all plots
+# usually have one depth, and what is drawn later is on top. So there the order of drawing becomes the depth. All pieces of the group
+# are numbered from the back to the front, and `piece_depth` in `common.wgsl` turns such a number, the *layer*, into a depth:
+#
+#     drawn first ─────────────────────────────────────────────▶ drawn last
+#     ┌──────────────────┬──────────────────────────────┬──────────────┐
+#     │ grid: 12 lines   │ scatter: 1,000,000 markers   │ text: 9 signs│
+#     │ layers 0 to 11   │ layers 12 to 1,000,011       │ 1,000,012 on │
+#     └──────────────────┴──────────────────────────────┴──────────────┘
+#     farthest ─────────────────────────────────────────────────▶ nearest
+#
+# If neither the depth nor layers can decide it, each plot is drawn whole. An example is a mesh scatter plot in a 2D axis, because its
+# meshes have heights of their own.
+#
+# ## Lines with fewer points
+#
+# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses. For that, the
+# color and the width have to be the same all along the line, and it can't have dashes, because they follow the
+# length through all points.
+
+# The fewest pieces of a plot that is drawn in parts, with layers and without them, and for a mesh scatter plot the triangles of all its
+# meshes. A smaller plot is drawn whole, because the test would take longer than drawing the hidden pieces. The Rust viewer got faster
+# from there on with an M1 Pro. TODO: measure it for this viewer.
+const LARGE_WITH_LAYERS, LARGE, LARGE_TRIANGLES = 250_000, 800_000, 19_200_000
+# The fewest points of a line that is drawn with fewer. TODO: measure where it gets faster.
+const LARGE_LINE = 20_000
+# The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
+const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
+
+# Whether a plot has at least as many pieces as `limit`, or as the limit of a test.
+function is_large(core::At{Core}, plot::At{Plot}, limit::Int)
+    kind, count = KINDS[plot.kind], count_pieces(core, plot)
+    count <= MOST_PIECES || return false
+    core.fewest_pieces > 0 && (limit = core.fewest_pieces)
+    kind.pieces in (EACH_POINT, EACH_SEGMENT) && return count >= limit
+    kind.pieces == EACH_PLACE || return false
+    core.fewest_pieces > 0 && return count >= limit
+    return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
+end
+
+# Whether nothing shows through a piece of the plot, not even at its edges.
+function hides(core::At{Core}, plot::At{Plot})
+    plot.opaque && !plot.overdraw && !plot.see_through || return false
+    features = features_of(core, plot)
+    return features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & PRESENCE == 0
+end
+
+# Decide for each plot how it is drawn.
+function choose_ways!(core::At{Core}, figure::At{Figure})
+    fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
+    is_needed = false
+    for plot in figure.plots
+        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
+    end
+    is_needed || return nothing
+    for group in figure.groups
+        plots = empty!(core.group_plots)
+        for i in figure.order
+            scene = figure.scenes[i]
+            scene.group == group.scene || continue
+            for k in scene.plots
+                is_in(group, scene, figure.plots[k]) && is_drawn(core, scene, figure.plots[k]) && push!(plots, k)
+            end
+        end
+        choose_ways!(core, figure, plots)
+    end
+    return nothing
+end
+
+# Decide it for the plots of a group, which are in the order of drawing.
+function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
+    in_parts = has_large(core, figure, plots, LARGE_WITH_LAYERS)
+    layers = in_parts && find_depths!(core, figure, plots)
+    if in_parts && !layers
+        in_parts = has_large(core, figure, plots, LARGE)
+    end
+    in_parts = in_parts && keeps_order(core, figure, plots, layers)
+    layers &= in_parts
+    in_parts && make_farthest!(core, figure)
+    limit = layers ? LARGE_WITH_LAYERS : LARGE
+    if layers
+        ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
+        sort_list!(plots, core.sorted_plots) do a, b
+            (-figure.plots[a].depth, figure.plots[a].see_through) < (-figure.plots[b].depth, figure.plots[b].see_through)
+        end
+    end
+    next = 0
+    for k in plots
+        plot = figure.plots[k]
+        way = is_thinned(core, figure.scenes[plot.scene], plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot, limit) ? IN_PARTS : ALL_PIECES
+        plot.changed |= way != plot.way || layers != plot.has_layers
+        plot.way, plot.has_layers = way, layers
+        layers || continue
+        first = 4 * place(KINDS[plot.kind], KINDS[plot.kind].roles.layers)
+        numbers = (Float32(next >> 16), Float32(next & 0xffff), Float32(plot.depth))
+        for i in 1:3
+            plot.changed |= plot.values[first + i] != numbers[i]
+            plot.values[first + i] = numbers[i]
+        end
+        next += count_layers(core, plot)
+    end
+    return nothing
+end
+
+is_part(core::At{Core}, plot::At{Plot}, limit::Int) = is_large(core, plot, limit) && (plot.see_through || hides(core, plot))
+function has_large(core::At{Core}, figure::At{Figure}, plots::List{Int}, limit::Int)
+    for k in plots
+        plot = figure.plots[k]
+        is_part(core, plot, limit) && !is_thinned(core, figure.scenes[plot.scene], plot) && return true
+    end
+    return false
+end
+
+# All triangles between points have one layer, because such a plot is drawn whole.
+count_layers(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_FACE ? 1 : count_pieces(core, plot)
+
+# Find the depths of the plots, and return whether all of them are flat, so that they can have layers.
+function find_depths!(core::At{Core}, figure::At{Figure}, plots::List{Int})
+    count = 0
+    for k in plots
+        plot = figure.plots[k]
+        plot.depth = flat_depth(figure.scenes[plot.scene], plot)
+        plot.depth >= 0 || return false
+        count += count_layers(core, plot)
+    end
+    return count <= MOST_LAYERS
+end
+
+# Whether the picture stays the same if the plots that hide something are drawn first, and their missing pieces last of those.
+function keeps_order(core::At{Core}, figure::At{Figure}, plots::List{Int}, layers::Bool)
+    for (n, k) in enumerate(plots)
+        plot = figure.plots[k]
+        hides(core, plot) || continue
+        in_line = !layers && looks_along_axis(figure.scenes[plot.scene], plot)
+        ## Two pieces of it can have one depth, and then the later one has to be on top.
+        in_line && is_large(core, plot, LARGE) && return false
+        for i in 1:(n - 1)
+            before = figure.plots[plots[i]]
+            (hides(core, before) || before.see_through) && continue
+            ## It would now be drawn after this plot, over it.
+            before.overdraw && return false
+            in_line && looks_along_axis(figure.scenes[before.scene], before) && return false
+        end
+    end
+    return true
+end
+
+# Whether the depth of a point of the plot depends on only one of its coordinates x, y and z, as in a 2D axis or in a 3D scene seen from
+# straight above.
+function looks_along_axis(scene::At{Scene}, plot::At{Plot})
+    m = plot_to_picture(scene, plot)
+    changes = ntuple(k -> max(abs(m[4k - 1]), abs(m[4k])), Val(3))
+    smallest = 1.0e-6 * max(changes[1], changes[2], changes[3])
+    return (changes[1] > smallest) + (changes[2] > smallest) + (changes[3] > smallest) <= 1
+end
+
+model_of(plot::At{Plot}) = (before = 4 * place(KINDS[plot.kind], KINDS[plot.kind].roles.model); ntuple(i -> Float64(plot.values[before + i]), Val(16)))
+space_of(plot::At{Plot}, i::Int) = unsafe_trunc(Int, value_of(plot, KINDS[plot.kind], i))
+plot_to_picture(scene::At{Scene}, plot::At{Plot}) = times(camera(scene, space_of(plot, KINDS[plot.kind].roles.space)), model_of(plot))
+
+# Whether the depths that a matrix gives don't depend on x and y, and nothing gets smaller with its distance.
+is_across(m::Matrix4) = m[3] == 0 && m[7] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && abs(m[16] - 1) < 1.0e-5
+
+# The depth of all points of a flat plot, from 0 for the nearest to 1 for the farthest. It is -1 if the points have several depths, or lie
+# outside of what the camera shows. This computes the same as the shaders do.
+function flat_depth(scene::At{Scene}, plot::At{Plot})
+    plot.is_flat || return -1.0
+    kind = KINDS[plot.kind]
+    z, offset = Float64(plot.plane[1]), Float64(plot.plane[2])
+    shift = Float64(value_of(plot, kind, kind.roles.depth_shift))
+    if kind.pieces == EACH_POINT
+        space, own = space_of(plot, kind.roles.space), space_of(plot, kind.roles.markerspace)
+        model = model_of(plot)
+        to_own = space == own ? model : times(inverse(camera(scene, own)), times(camera(scene, space), model))
+        to_clip = camera(scene, own)
+        is_across(to_own) && is_across(to_clip) || return -1.0
+        if value_of(plot, kind, kind.roles.transform_marker) > 0
+            is_across(model) || return -1.0
+            offset *= model[11]
+        end
+        z = to_clip[11] * (to_own[11] * z + to_own[15] + offset) + to_clip[15]
+    else
+        m = plot_to_picture(scene, plot)
+        is_across(m) || return -1.0
+        z = m[11] * z + m[15]
+        kind.pieces == EACH_SEGMENT && (shift /= 2)
+    end
+    depth = 0.5z + 0.5 + shift
+    shown = clamp(depth, 0.0, 1.0)
+    return abs(depth - shown) <= 1.0e-6 ? shown : -1.0
+end
+
+# Whether the plot is a line that the shader draws with fewer points.
+function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    kind = KINDS[plot.kind]
+    roles = kind.roles
+    kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
+    count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE):MOST_PIECES || return false
+    (has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
+    hides(core, plot) || return false
+    m = plot_to_picture(scene, plot)
+    return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
+end
+
+# ## What the computations need
+
+# Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
+const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 32 * 341
+const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
+
+tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
+
+# Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
+function make_farthest!(core::At{Core}, figure::At{Figure})
+    core.farthest_size == core.size && return nothing
+    core.farthest_size = core.size
+    list, (columns, rows) = core.commands, tiles(core)
+    buffer!(list, core.farthest, 4 * (1 + TILE_DEPTHS * columns * rows), STORAGE)
+    pipeline = shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+    group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
+    for state in core.states, plot in state.plots
+        plot.changed |= plot.way == IN_PARTS
+    end
+    for plot in figure.plots
+        plot.changed |= plot.way == IN_PARTS
+    end
+    return nothing
+end
+
+# A pipeline for a computation that knows nothing of the kinds of plots.
+function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::UInt32, bindings::Tuple)
+    key = mixed(code.start % UInt64, UInt64(features))
+    known = find(core.pipelines, key)
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, key, Int(id))
+    text!(empty!(core.shader), code, features)
+    compute_pipeline!(core.commands, id, core.shader, bindings)
+    return id
+end
+const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
+list_pipeline!(core::At{Core}, feature::UInt32) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
+
+# Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
+function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
+    list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
+    count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
+    count == selection.count && is_line == selection.is_line && !selection.is_outdated && return false
+    ## A new buffer is full of zeros. So nothing counts as visible in the last picture, and the next one draws all that is visible.
+    selection.count, selection.is_line, selection.is_outdated = count, is_line, false
+    buffer!(list, selection.bits, 4 * 66 * cld(count, TESTED), STORAGE)
+    buffer!(list, selection.lists[1], 4 * (count + 1), STORAGE)
+    buffer!(list, selection.lists[2], 4 * (is_line ? 1 : count + 1), STORAGE)
+    buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
+    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4, STORAGE)
+    return true
+end
+
+# Bring the groups up to date that decide which of its pieces are drawn.
+function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32)
+    list, selection = core.commands, plot.selection
+    corners = kind.pieces == EACH_PLACE ? 3 * length(array_of(core, plot, kind.roles.faces)) : 4
+    write_whole!(list, selection.draws, 0, (corners,))
+    write_whole!(list, selection.draws, 20, (corners,))
+    group!(list, selection.list_group, list_pipeline!(core, FIRST), selection.bits, selection.lists..., selection.draws)
+    if selection.is_line
+        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
+        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
+    else
+        tests = test_features(features)
+        group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
+        group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
+    end
+    return nothing
+end
+test_features(features::UInt32) = TESTS | features & (CUT | LAYERS | SEE_THROUGH)
+
+function drop_selection!(list, selection::At{Selection})
+    foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
+    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.rest...))
+    selection.count = 0
+    return nothing
+end
+
+# ## The computations
+
+# Turn the bits of a plot into its lists.
+function dispatch_lists!(core::At{Core}, selection::At{Selection})
+    groups = cld(selection.count, TESTED)
+    dispatch!(core.commands, list_pipeline!(core, FIRST), selection.list_group, cld(groups, 64))
+    dispatch!(core.commands, list_pipeline!(core, SECOND), selection.list_group, 1)
+    dispatch!(core.commands, list_pipeline!(core, THIRD), selection.list_group, groups)
+    return nothing
+end
+
+# Choose the points of each large line that changed or moved on the screen.
+function choose_points!(core::At{Core})
+    figure, list, started = core.figure, core.commands, false
+    for i in figure.order, k in figure.scenes[i].plots
+        scene, plot = figure.scenes[i], figure.plots[k]
+        plot.way == WITH_FEWER_POINTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
+        kind, selection = KINDS[plot.kind], plot.selection
+        started || compute!(list)
+        started = true
+        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
+        dispatch_lists!(core, selection)
+    end
+    return nothing
+end
+
+# Find the hidden pieces of the plots of a group in the picture so far.
+function test_pieces!(core::At{Core}, group::Group)
+    figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
+    compute!(list)
+    dispatch!(list, shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
+            kind = KINDS[plot.kind]
+            tests = test_features(features_of(core, plot))
+            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
+            dispatch_lists!(core, plot.selection)
+        end
+    end
+    return nothing
+end
+
+"""
+Draw plots of `pieces` pieces or more in parts, and lines of as many points with fewer of them. This is for tests, which use small plots.
+"""
+set_fewest_pieces!(core::At{Core}, pieces::Int) = (core.fewest_pieces = pieces; nothing)

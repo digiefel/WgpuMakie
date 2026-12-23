@@ -30,11 +30,24 @@ struct Corner {
   @location(10) pixel: vec2f,
 }
 
+// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
+//#if THINNED
+fn point_count() -> u32 { return list[0]; }
+fn point_number(i: u32) -> u32 { return list[1 + i]; }
+//#else
+fn point_count() -> u32 { return position_count(); }
+fn point_number(i: u32) -> u32 { return i; }
+//#end
+fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
-  return i >= 0 && i < i32(position_count()) && is_point(position_at(u32(i)));
+  return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
 }
 
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) piece: u32) -> Corner {
+  return corner_of(listed(piece), corner);
+}
+
+fn corner_of(piece: u32, corner: u32) -> Corner {
   var out: Corner;
   out.at = NOWHERE;
   let segments = plot.segments > 0;
@@ -45,8 +58,8 @@ fn has_point(i: i32) -> bool {
   let has_after = !segments && has_point(i32(i) + 2);
   out.joined = vec2f(f32(has_before), f32(has_after));
 
-  let first = position_at(i);
-  let second = position_at(i + 1);
+  let first = point_at(i);
+  let second = point_at(i + 1);
   // The corners of the rectangle: at the first point and then at the second one, on both sides.
   let at_second = (corner >> 1) == 1;
   let side = f32(corner & 1) * 2 - 1;
@@ -67,8 +80,8 @@ fn has_point(i: i32) -> bool {
 
   var a = to_clip(first);
   var b = to_clip(second);
-  let before = to_clip(position_at(select(i, i - 1, has_before)));
-  let after = to_clip(position_at(select(i + 1, i + 2, has_after)));
+  let before = to_clip(point_at(select(i, i - 1, has_before)));
+  let after = to_clip(point_at(select(i + 1, i + 2, has_after)));
   // Compare with the neighbors, unless a point is behind the camera or each point has its own width.
   let comparable = !EACH_WIDTH && min(a.w, b.w) > 1e-5;
   out.neighbors = select(vec4f(0), vec4f(1), vec4<bool>(
@@ -96,13 +109,19 @@ fn has_point(i: i32) -> bool {
   let reach = out.half_width + 1;
 
   out.pixel = mix(from_px, to_px, share) + along * (2 * share - 1) * reach + across * side * reach;
-  out.at = vec4f(2 * out.pixel / scene.size - 1, picture_depth(mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1);
+  out.at = vec4f(2 * out.pixel / scene.size - 1, piece_depth(piece, picture_depth(mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1), 1);
   out.place = vec2f(mix(-reach, length + reach, share), side * reach);
   out.share = share;
   out.length = length;
   return out;
 }
 
+//#if TESTS
+// Where the pieces are, for `hidden.wgsl`.
+const PIECE_CORNERS = 4u;
+fn piece_count() -> u32 { return select(position_count() - 1, position_count() / 2, plot.segments > 0); }
+fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
+//#else
 // The distance from `p` to the segment between `joint`, where it joins another one, and `other`.
 fn distance_from_joint(p: vec2f, joint: vec2f, other: vec2f, other_joined: bool, half_width: f32) -> f32 {
   let length = distance(joint, other);
@@ -198,3 +217,4 @@ fn line_color(in: Corner) -> vec4f {
   //#end
   return out;
 }
+//#end

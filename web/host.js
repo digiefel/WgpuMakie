@@ -38,8 +38,8 @@ export class Host {
     this.context.configure({ device, format: this.format })
   }
 
-  run(memory, start, count) {
-    const words = new Uint32Array(memory, start, count / 4), floats = new Float32Array(memory, start, count / 4)
+  run(words) {
+    const floats = new Float32Array(words.buffer, words.byteOffset, words.length)
     this.encoder = this.device.createCommandEncoder()
     this.pass = this.computing = null
     for (let at = 0; at < words.length; at += words[at + 1] + 2) {
@@ -90,7 +90,7 @@ const OPERATIONS = [
     this.buffers.set(id, this.device.createBuffer({ size: Math.ceil(size / 4) * 4, usage: usage | U.COPY_DST }))
   },
   function WRITE(words) {
-    this.device.queue.writeBuffer(this.buffers.get(words[0]), words[1], words.slice(3, 3 + Math.ceil(words[2] / 4)))
+    this.device.queue.writeBuffer(this.buffers.get(words[0]), words[1], words.subarray(3, 3 + Math.ceil(words[2] / 4)))
   },
   function FILL([id, array, count]) {
     const bytes = this.arrays.get(array), whole = count & ~3
@@ -150,6 +150,11 @@ const OPERATIONS = [
   function DRAW_INDEXED([pipeline, group, indices, corners, pieces]) {
     if (!this.use(pipeline, group)) return
     this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexed(corners, pieces)
+  },
+  function DRAW_INDIRECT([pipeline, group, counts, offset]) { if (this.use(pipeline, group)) this.pass.drawIndirect(this.buffers.get(counts), offset) },
+  function DRAW_INDEXED_INDIRECT([pipeline, group, indices, counts, offset]) {
+    if (!this.use(pipeline, group)) return
+    this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexedIndirect(this.buffers.get(counts), offset)
   },
   function FINISH() { this.end(); this.device.queue.submit([this.encoder.finish()]) },
 ]

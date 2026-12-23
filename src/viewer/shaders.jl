@@ -10,27 +10,32 @@
 # The features, one bit each: clip planes, colors from a colormap, colors from a picture, dashes, sharp edges for a plot
 # without transparency, shapes from curves, a stroke or a glow around shapes, the three computations of `lengths.wgsl`, a plot
 # that appears or disappears, what `mix.wgsl` mixes (places of points or colors), a text that is written, and the numbers of
-# the pieces in place of their colors: see `draw_numbers!`. The last row has light on surfaces, places in the scene for light
+# the pieces in place of their colors: see `draw_numbers!`. The next row has light on surfaces, places in the scene for light
 # or clip planes, plots that are see-through in any order (`draw_transparent!`), depths that the shader finds itself, voxels, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
-# are places in the colormap, and surfaces inside each other.
+# are places in the colormap, and surfaces inside each other. The last row is for large plots (`large.jl`): depths by the order of
+# drawing, a list of the pieces to draw, a list of the points of a line, and three computations: which pieces are hidden, the blocks of a
+# line, and the choice of its points.
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
-    "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS")
+    "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
+    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
-    LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
+    LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
+    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
-struct ShaderPart
+# `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.
+struct ShaderPart{Text} <: Record
     with::UInt32
     without::UInt32
-    text::String
+    text::Text
 end
 
 # Cut the file `name` into its parts, without comments and indentation. This runs while Julia compiles the package.
 function shader_parts(name)
     path = joinpath(@__DIR__, "shaders", name)
     include_dependency(path)
-    parts, open = ShaderPart[], [(UInt32(0), UInt32(0))]
+    parts, open = ShaderPart{String}[], [(UInt32(0), UInt32(0))]
     text = IOBuffer()
     function cut!()
         size = position(text)
@@ -61,27 +66,48 @@ function shader_parts(name)
     return parts
 end
 
-const COMMON = shader_parts("common.wgsl")
-const LENGTHS = shader_parts("lengths.wgsl")
-const MIX = shader_parts("mix.wgsl")
-const TOGETHER = shader_parts("together.wgsl")
-
 # ## Text as bytes
 
-function text!(bytes::Vector{UInt8}, text::String)
-    for i in 1:ncodeunits(text)
-        push!(bytes, codeunit(text, i))
-    end
+
+# Letters that the code itself writes, such as t"struct Plot".
+struct Letters{N}
+    letters::NTuple{N, UInt8}
+end
+macro t_str(text)
+    text = unescape_string(text)
+    return Letters(NTuple{ncodeunits(text), UInt8}(codeunits(text)))
+end
+
+function text!(bytes::List{UInt8}, text::Letters{N}) where {N}
+    count = length(bytes)
+    set_length!(bytes, count + N)
+    store!(place_of(bytes, count + 1), text.letters)
     return nothing
 end
-function text!(bytes::Vector{UInt8}, number::Int)
+function text!(bytes::List{UInt8}, text::Constants{UInt8})
+    count = length(bytes)
+    set_length!(bytes, count + length(text))
+    copy_bytes!(place_of(bytes, count + 1), place_of(text, 1), length(text))
+    return nothing
+end
+function text!(bytes::List{UInt8}, number::Int)
     number >= 10 && text!(bytes, number ÷ 10)
     push!(bytes, 0x30 + (number % 10) % UInt8)
     return nothing
 end
-text!(bytes::Vector{UInt8}, first, second, rest...) = (text!(bytes, first); text!(bytes, second, rest...))
+# Write several, one after the other. Julia writes a line for each one here, because it would look up the methods of a loop
+# or a recursion over so many types only when it runs.
+@generated function text!(bytes::List{UInt8}, first, second, rest...)
+    lines = [:(text!(bytes, rest[$i])) for i in 1:length(rest)]
+    return quote
+        text!(bytes, first)
+        text!(bytes, second)
+        $(lines...)
+        return nothing
+    end
+end
 
-function text!(bytes::Vector{UInt8}, parts::Vector{ShaderPart}, features::UInt32)
+function text!(bytes::List{UInt8}, parts::Constants{<:ShaderPart}, features::UInt32)
     for part in parts
         part.with & ~features == 0 && part.without & features == 0 && text!(bytes, part.text)
     end
