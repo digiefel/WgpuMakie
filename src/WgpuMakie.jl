@@ -198,6 +198,13 @@ export Screen, ScreenConfig
                 update_tools!(viewer.tools, viewer)
                 describe!(viewer.description, figure.scene; over = over(viewer))
             end
+            ## A transition: see `play!`.
+            name_all!(viewer)
+            viewer.description.play = (1.0, fill(1.0f0, EASE_LENGTH))
+            for i in 1:2
+                change!(i)
+                describe!(viewer.description, figure.scene; over = (), figure)
+            end
             viewer.tools = viewer.window = nothing
             forget!(viewer.description)
         end
