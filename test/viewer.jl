@@ -85,7 +85,7 @@ end
         font = Makie.to_font(Makie.theme(:fonts).regular[])
         upright = WgpuMakie._glyph_outline(font, UInt64(20))
         turn!(matrix) = @lock font.lock FreeType.FT_Set_Transform(font, matrix, C_NULL)
-        quarter = Ref(FreeType.FT_Matrix(0, -0x10000, 0x10000, 0))
+        quarter = Ref(FreeType.FT_Matrix(0, -65536, 65536, 0))
         GC.@preserve quarter turn!(Base.unsafe_convert(Ptr{FreeType.FT_Matrix}, quarter))
         @test WgpuMakie._glyph_outline(font, UInt64(20)) == upright
         turn!(C_NULL)
