@@ -711,7 +711,9 @@ end
             step == ViewerCore.TESTS || kind.pieces == ViewerCore.EACH_POINT || continue
             own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
             attributes = kind.attributes
-            @test own + sum(i -> ViewerCore.is_read(attributes[i], step), 1:length(attributes)) <= 8
+            ## `FINDS` runs only if all markers have the same size and rotation.
+            shared = step & ViewerCore.FINDS != 0 ? (kind.roles.size, kind.roles.rotation) : ()
+            @test own + sum(i -> !(i in shared) && ViewerCore.is_read(attributes[i], step), 1:length(attributes)) <= 8
         end
     end
 
@@ -739,8 +741,8 @@ end
     plane(options) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); scatter!(ax, wave; options...); (fig, k -> limits!(ax, 0.01k, 1 - 0.02k, -1.5, 1.5)))
     space(options) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]; show_axis = false); scatter!(ax, ball; options...); (fig, k -> Makie.rotate_cam!(ax.scene, 0.0, 0.1, 0.0)))
     @testset "$name" for (name, (fig, move!)) in (
-            "sorted by x" => plane((; color = shades, markersize = 8)), "squares with a stroke" => plane((; marker = Rect, strokewidth = 1, markersize = 12)),
-            "on a ball" => space((; color = shades, markersize = 8)),
+            "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
+            "on a ball" => space((; markersize = 8)),
         )
         one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
         for k in 0:2
@@ -757,9 +759,15 @@ end
     @testset "$name keep all that are visible" for (name, options) in (
             "markers of several sizes" => (; markersize = 4 .+ 4 .* shades), "turned markers" => (; marker = Rect, rotation = collect(3 .* shades)),
             "tiny markers" => (; markersize = 1), "tiny squares" => (; marker = Rect, markersize = 0.5),
+            "markers with a stroke" => (; strokewidth = 1, markersize = 12),
         )
         fig, _ = plane((; color = shades, options...))
         @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+    end
+    @testset "colors that are mixed stay so" begin
+        fig, _ = plane((; color = repeat([:red, :blue], count ÷ 2), markersize = 9))
+        seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
+        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 30, zip(seen, expected)) < 0.002 * length(seen)
     end
     @testset "a marker without a color leaves the one under it" begin
         fig = Figure(size = (300, 200))

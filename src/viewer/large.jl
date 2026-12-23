@@ -33,9 +33,14 @@
 #     │         │  ·5     │
 #     └─────────┴─────────┘
 #
-# A marker that is left out would stick out by at most the diagonal of a place, 0.7 pixels, so the picture changes a little at edges. This
-# holds only if all markers have the same size, turn and outline (`keeps_nearest`). Two kinds of markers always stay: those of less than two
-# pixels, because many of them in one pixel cover more of it than one does, and those under a marker that has no color.
+# A marker that is left out would stick out by at most the diagonal of a place, 0.7 pixels, so the picture changes a little at the edges of
+# a cloud of markers. To change nothing else, all these markers are drawn as well:
+#
+#   - those in a place with several colors: red and blue markers in turn look purple only if the rims of all are there
+#   - those with a stroke, for the same reason
+#   - those of less than two pixels, because many of them in one pixel cover more of it than one does
+#   - those under a marker that has no color
+#   - those of a plot whose markers differ in size, turn or outline
 #
 # ## Markers in order
 #
@@ -148,7 +153,6 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     layers = in_parts && find_depths!(core, figure, plots)
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts
-    in_parts && make_farthest!(core, figure, plots)
     if layers
         ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
@@ -172,6 +176,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         end
         next += count_layers(core, plot)
     end
+    in_parts && make_farthest!(core, figure, plots)
     return nothing
 end
 
@@ -347,19 +352,23 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     else
         tests = test_features(core, plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
-        keeps_nearest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, tests | features & VALUES | FINDS), resources!(core, plot, kind, tests | FINDS))
+        keeps_nearest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
         is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | FIRST), resources!(core, plot, kind, tests | SORTS))
         group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
 end
 test_features(core::At{Core}, plot::At{Plot}, features::Features) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (keeps_nearest(core, plot) ? NEAREST : Features(0))
+find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
 
-# Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors.
+# Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
+# all that shows of many markers in a row, so each of them counts. Without layers, the shader can't compare the colors.
 function keeps_nearest(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
-    kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) || return false
-    return !(has_array(plot, kind.roles.size) || has_array(plot, kind.roles.rotation) || has_array(plot, kind.roles.outline))
+    roles = kind.roles
+    kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) && features_of(core, plot) & (RIM | PICTURE) == 0 || return false
+    has_array(plot, roles.color) && !plot.has_layers && return false
+    return !(has_array(plot, roles.size) || has_array(plot, roles.rotation) || has_array(plot, roles.outline))
 end
 
 function drop_selection!(list, selection::At{Selection})
@@ -396,11 +405,13 @@ function choose_points!(core::At{Core})
     return nothing
 end
 
-# Find the nearest marker for each place.
+# Find the nearest marker for each place, and the places with several colors.
 function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, (columns, rows) = core.commands, tiles(core)
     dispatch!(list, shared_pipeline!(core, FARTHEST, NEAREST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
+    has_array(plot, kind.roles.color) &&
+        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
     return nothing
 end
 
@@ -417,7 +428,7 @@ function test_pieces!(core::At{Core}, group::Group)
             plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             kind = KINDS[plot.kind]
             tests = test_features(core, plot, features_of(core, plot))
-            keeps_nearest(core, plot) && find_nearest!(core, plot, kind, tests | features_of(core, plot) & VALUES | FINDS)
+            keeps_nearest(core, plot) && find_nearest!(core, plot, kind, find_features(core, plot, tests))
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
             is_sorted(plot) && sort_visible!(core, plot, kind, tests)

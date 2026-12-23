@@ -365,8 +365,8 @@ function stages_of(attribute::At{Attribute}, features::Features)
     return has_color ? UInt8(VERTEX) : attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
 function is_read(attribute::At{Attribute}, features::Features)
-    ## `FINDS` leaves out the markers that have no color.
-    features & FINDS != 0 && key(attribute) == name"color" && return true
+    ## A marker is left out only if all in its place have the same color.
+    features & FINDS != 0 && key(attribute) in (name"color", name"colormap") && return true
     return attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
 end
 

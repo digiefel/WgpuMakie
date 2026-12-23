@@ -28,6 +28,8 @@ fn center_of(piece: u32) -> Center {
 //#end
 
 //#if FINDS
+// The bits of the depth 2.
+const MIXED = 0x40000000u;
 fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
 
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
@@ -35,7 +37,17 @@ fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
   let first = 16 * (64 * group.x + local);
   for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
     let center = center_of(piece);
-    if (center.at > 0 && !shows_nothing(color_at(piece))) { atomicMin(&farthest[center.at], center.depth); }
+    if (center.at == 0 || shows_nothing(color_at(piece))) { continue; }
+    //#if MIXES
+    // If the colors in a place differ, all of its markers are drawn. So it gets a depth beyond all others. The depth of the nearest marker
+    // is its layer, which says which marker it is.
+    let nearest = atomicLoad(&farthest[center.at]);
+    if (nearest >= MIXED) { continue; }
+    let color = color_at(piece + (center.depth - nearest + 2) / 4);
+    if (any(abs(final_color(color_at(piece)) - final_color(color)) > vec4f(0.03))) { atomicMax(&farthest[center.at], MIXED); }
+    //#else
+    atomicMin(&farthest[center.at], center.depth);
+    //#end
   }
 }
 //#else
