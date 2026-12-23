@@ -19,6 +19,9 @@
 # A piece is left out only if everything in the rectangle around it is nearer than its nearest corner (`hidden.wgsl`), so the picture is
 # the same as with all pieces.
 #
+# Only a tie can come out differently. Where two meshes cross, a place in a pixel can have the same depth in both, and then the one that
+# is drawn later is on top. That can be the other one for a single picture, in which one of them comes into sight.
+#
 # The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
 # the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
 # soft edges, and at last those with `transparency = true`:
