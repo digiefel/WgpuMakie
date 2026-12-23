@@ -1,0 +1,195 @@
+// What the shaders of all kinds of plot share. The core writes the lines before these: the uniform `plot` with the
+// attributes that have one value, and a function such as `size_at(i)` for each attribute that can have many.
+
+struct Scene {
+  // From each space to the picture: that of the data, of pixels, from 0 to 1, of the picture itself, and that of the
+  // data after its camera has turned it, for markers that face the camera.
+  to_clip: array<mat4x4f, 5>,
+  from_clip: array<mat4x4f, 5>,
+  // The size of the scene in pixels, and the pixels of a unit of the figure.
+  size: vec2f,
+  // Where the scene begins in the picture: its left and top edges in pixels.
+  corner: vec2f,
+  px: f32,
+  //#if LIT
+  light_count: f32,
+  ambient: vec3f,
+  lights: array<Light, 64>,
+  //#end
+}
+//#if LIT
+// See `Scene` in `figure.jl`.
+struct Light {
+  color: vec3f,
+  kind: f32,
+  place: vec3f,
+  first: f32,
+  direction: vec3f,
+  second: f32,
+  side: vec3f,
+  other_side: vec3f,
+}
+//#end
+@group(0) @binding(0) var<uniform> scene: Scene;
+
+fn to_clip(p: vec3f) -> vec4f { return scene.to_clip[u32(plot.space)] * (plot.model * vec4f(p, 1)); }
+fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
+
+// A missing point is NaN or infinite.
+fn is_point(p: vec3f) -> bool { return all(p == p) && all(abs(p) < vec3f(1e30)); }
+
+// The depth in the picture, from 0 to `w`. `z` is the depth of Makie's cameras, from -w to w. A point at the very edge of
+// what the camera shows stays in the picture, whichever way the numbers are rounded: Makie puts labels there.
+fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {
+  let depth = 0.5 * z + 0.5 * w + w * shift;
+  let shown = clamp(depth, 0, max(w, 0));
+  return select(depth, shown, abs(depth - shown) <= 1e-6 * w);
+}
+
+// The depth of a corner of a piece, from 0 to `w`: `z`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
+// all at one depth, and draws what comes later over the rest. If a figure has many markers there, each piece gets a *layer*,
+// its number in the order of drawing, and a higher layer is nearer: see `large.jl`.
+//#if LAYERS
+// Decimal numbers next to each other differ by 1 in their bits, so each of 200 million layers has a depth of its own, four
+// such steps nearer than the layer below.
+fn piece_depth(piece: u32, z: f32, w: f32) -> f32 {
+  return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
+}
+// The depth without layers.
+fn depth_without_layers(z: f32) -> f32 { return plot.layers.z; }
+//#else
+fn piece_depth(piece: u32, z: f32, w: f32) -> f32 { return z; }
+fn depth_without_layers(z: f32) -> f32 { return z; }
+//#end
+
+// Which piece to draw. If a large plot leaves out some of its pieces, `list` has the others: their count, and then their numbers.
+//#if LISTED
+fn listed(i: u32) -> u32 { return list[1 + i]; }
+//#else
+fn listed(i: u32) -> u32 { return i; }
+//#end
+
+// A corner outside of the picture, for a piece that is not drawn.
+const NOWHERE = vec4f(2, 2, 2, 1);
+
+//#if CUT
+// How far a point of the plot lies inside of a clip plane, negative outside.
+fn inside_plane(p: vec3f, k: u32) -> f32 { return beyond_plane((plot.model * vec4f(p, 1)).xyz, k); }
+// The same for a point that `model` has moved already.
+fn beyond_plane(p: vec3f, k: u32) -> f32 {
+  let plane = clip_planes_at(k);
+  return dot(p, plane.xyz) - plane.w;
+}
+fn is_cut(p: vec3f) -> bool {
+  for (var k = 0u; k < clip_planes_count(); k++) {
+    if (beyond_plane(p, k) < 0) { return true; }
+  }
+  return false;
+}
+//#end
+
+//#if LIT
+// Turn the normal of a surface as `model` turns the surface. Its length has no meaning.
+fn normal_in_scene(n: vec3f) -> vec3f {
+  let sides = mat3x3f(plot.model[0].xyz, plot.model[1].xyz, plot.model[2].xyz);
+  let x = cross(sides[1], sides[2]);
+  let turned = x * n.x + cross(sides[2], sides[0]) * n.y + cross(sides[0], sides[1]) * n.z;
+  return turned * sign(dot(sides[0], x));
+}
+//#end
+
+//#if VALUES
+// The color of a value: its place in the colormap, or the color for values below, above or missing.
+fn color_of(value: f32) -> vec4f {
+  let low = plot.colorrange.x;
+  let high = plot.colorrange.y;
+  if (value < low) { return plot.lowclip; }
+  if (value > high) { return plot.highclip; }
+  if (!(value >= low && value <= high)) { return plot.nan_color; }
+  let last = arrayLength(&colormap) - 1u;
+  let at = clamp((value - low) / max(high - low, 1e-20), 0, 1) * f32(last);
+  if (plot.nearest > 0) { return colormap_at(min(u32(at + 0.5), last)); }
+  let below = min(u32(at), last);
+  return mix(colormap_at(below), colormap_at(min(below + 1u, last)), at - f32(below));
+}
+fn final_color(value: vec4f) -> vec4f { return color_of(value.x); }
+// Whether the color of a value outside of the range, or of a missing one, has no opacity. The colormap is not needed for this.
+fn shows_nothing(value: vec4f) -> bool {
+  if (value.x < plot.colorrange.x) { return plot.lowclip.a <= 0; }
+  if (value.x > plot.colorrange.y) { return plot.highclip.a <= 0; }
+  return !(value.x >= plot.colorrange.x && value.x <= plot.colorrange.y) && plot.nan_color.a <= 0;
+}
+//#else
+fn final_color(color: vec4f) -> vec4f { return color; }
+fn shows_nothing(color: vec4f) -> bool { return color.a <= 0; }
+//#end
+
+//#if PICTURE
+// The color or the value of the picture at `uv`, from (0, 0) to (1, 1): of the nearest place, or mixed from four.
+fn picture_at(uv: vec2f) -> vec4f {
+  let size = vec2i(picture_size());
+  let p = clamp(uv, vec2f(0), vec2f(1)) * vec2f(size);
+  let last = size - 1;
+  if (plot.interpolate == 0) {
+    let at = clamp(vec2i(p), vec2i(0), last);
+    return color_at(u32(at.y * size.x + at.x));
+  }
+  let low = clamp(vec2i(floor(p - 0.5)), vec2i(0), last);
+  let high = min(low + 1, last);
+  let f = clamp(p - 0.5 - vec2f(low), vec2f(0), vec2f(1));
+  return mix(
+    mix(color_at(u32(low.y * size.x + low.x)), color_at(u32(low.y * size.x + high.x)), f.x),
+    mix(color_at(u32(high.y * size.x + low.x)), color_at(u32(high.y * size.x + high.x)), f.x),
+    f.y,
+  );
+}
+//#end
+
+// Give the pixel a color at a depth from 0 to 1.
+fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
+  // The color is multiplied by its opacity already.
+  (*out).color = vec4f(color.rgb * color.a, color.a);
+  //#if SEE_THROUGH
+  // What is near counts more in the mean of the colors.
+  (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth_without_layers(depth), 0, 1), 3)), 1e-2, 3e3);
+  (*out).hides = vec4f(color.a);
+  //#end
+}
+
+struct Painted {
+  //#if NUMBERS
+  // The number of the plot, and that of the piece, counted from 0. The color goes nowhere.
+  @location(0) part: vec2u,
+  @location(1) color: vec4f,
+  //#else
+  @location(0) color: vec4f,
+  //#if SEE_THROUGH
+  // How much of what lies behind is hidden.
+  @location(1) hides: vec4f,
+  //#end
+  //#end
+  //#if DEPTH
+  @builtin(frag_depth) depth: f32,
+  //#end
+  //#if HARD
+  @builtin(sample_mask) samples: u32,
+  //#end
+}
+
+//#if NUMBERS
+// The picture of numbers says which piece of which plot is at a pixel, if it covers enough of it to be seen.
+fn numbered(piece: u32) -> vec2u { return vec2u(u32(plot.number), piece); }
+const FAINT = 0.1;
+//#end
+
+//#if HARD
+// The four places in a pixel where the graphics card keeps a color and a depth, in pixels from its center. A marker or
+// a line without transparency covers some of them and leaves the others. So the background doesn't show between two
+// that overlap, whatever the order they are drawn in.
+const SAMPLES_X = vec4f(-0.125, 0.375, -0.375, 0.125);
+const SAMPLES_Y = vec4f(-0.375, -0.125, 0.125, 0.375);
+fn mask(covers: vec4<bool>) -> u32 {
+  let bits = select(vec4u(0), vec4u(1, 2, 4, 8), covers);
+  return bits.x | bits.y | bits.z | bits.w;
+}
+//#end
