@@ -235,10 +235,20 @@ function draw_window!(screen::JuliaScreen)
     surface = screen.window.surface
     ## A window that the user put aside has no size.
     min(surface.width, surface.height) > 0 || return
+    ## The last frame could not be shown, and neither can this one.
+    screen.drawn || Desktop.is_ready!(surface) || return
     tell_core!(screen) && (screen.drawn = false)
     screen.drawn && return
-    draw!(screen, surface, surface.width, surface.height, Desktop.scale(screen.window))
-    screen.drawn = true
+    px = Desktop.scale(screen.window)
+    if Desktop.is_ready!(surface)
+        draw!(screen, surface, surface.width, surface.height, px)
+        screen.drawn = true
+    else
+        ## The graphics card has to get the changes now, because the next description leaves them out.
+        picture = Desktop.Picture(Desktop.device(), surface.width, surface.height, Desktop.format(surface))
+        draw!(screen, picture, surface.width, surface.height, px)
+        close(picture)
+    end
     return
 end
 

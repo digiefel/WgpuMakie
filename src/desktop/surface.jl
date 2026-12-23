@@ -137,21 +137,25 @@ function configure!(surface)
 end
 
 format(surface::Surface) = surface.format
-function view!(surface::Surface)
-    surface.view == C_NULL || return surface.view
+view!(surface::Surface) = is_ready!(surface) ? surface.view : error("The window gives no texture to draw on")
+
+"Whether the window has a texture for the next frame. macOS gives none while other windows cover this one."
+function is_ready!(surface::Surface)
+    surface.view == C_NULL || return true
     for _ in 1:2
         next = Ref(zeroed(C.WGPUSurfaceTexture))
         C.wgpuSurfaceGetCurrentTexture(surface.handle, next)
         if next[].status in (C.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, C.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
             surface.texture = next[].texture
             surface.view = view_level(surface.texture, 0)
-            return surface.view
+            return true
         end
-        ## The window changed since the last frame.
         next[].texture == C_NULL || C.wgpuTextureRelease(next[].texture)
+        UInt32(next[].status) in (UInt32(C.WGPUSurfaceGetCurrentTextureStatus_Timeout), UInt32(C.WGPUSurfaceGetCurrentTextureStatus_Occluded)) && return false
+        ## The window changed since the last frame.
         configure!(surface)
     end
-    error("The window gives no texture to draw on")
+    return false
 end
 function show!(surface::Surface)
     surface.view == C_NULL && return
