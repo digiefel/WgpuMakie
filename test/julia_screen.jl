@@ -371,6 +371,30 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "A click with Ctrl or Cmd shows an axis as at the start" begin
+        fig = Figure(size = (600, 300))
+        flat, deep = Axis(fig[1, 1]), Axis3(fig[1, 2]; azimuth = 0.3, elevation = 0.5)
+        lines!(flat, 1:3)
+        meshscatter!(deep, rand(Point3f, 5))
+        center(axis) = middle(viewport(axis.scene)[])
+        key(key, pressed) = [4.0, Int(key), pressed, 0]
+        with_tools(fig) do screen, press
+            view() = [deep.azimuth[], deep.elevation[], widths(deep.finallimits[])...]
+            start, limits = view(), flat.finallimits[]
+            for held in (Keyboard.left_control, Keyboard.left_super)
+                do!(screen, moved(fig, center(deep)), button(1), moved(fig, center(deep) .+ 30), button(0), [9.0, 0, 0, 2])
+                @test eventually(() -> !any(view() .≈ start))
+                do!(screen, moved(fig, center(flat)), [9.0, 0, 0, 2])
+                @test eventually(() -> flat.finallimits[] != limits)
+                for axis in (deep, flat)
+                    do!(screen, moved(fig, center(axis)), key(held, 1), button(1), button(0), key(held, 0))
+                end
+                @test eventually(() -> all(view() .≈ start) && flat.finallimits[] == limits)
+                @test isempty(events(fig).keyboardstate)
+            end
+        end
+    end
+
     @testset "A block goes where the pointer means" begin
         block(id, kind, box) = WgpuMakie.BlockBox(id, kind, Rect2f(box...), nothing, kind === :legend, true)
         ## Two plots, a legend at their right and a color bar below them.
