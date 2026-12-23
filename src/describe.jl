@@ -650,6 +650,8 @@ function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
     marker, shape = attr[marker_name(attr)][], Int(attr[:sdf_marker_shape][])
     if marker isa Makie.BezierPath && marker == CIRCLE
         push!(attributes, "shape" => 0, "filled" => share_of_quad(attr[:atlas][], marker))
+    elseif marker isa Makie.BezierPath && marker == SQUARE
+        push!(attributes, "shape" => 1, "filled" => share_of_quad(attr[:atlas][], marker))
     elseif shape == 3
         push!(attributes, "shape" => 3, "outline" => outlines!(description.outlines, attr, marker_name(attr), :font), "outlines" => all_outlines(description))
     else
@@ -657,7 +659,8 @@ function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
     end
     return "shapes", attributes
 end
-const CIRCLE = Makie.to_spritemarker(:circle)
+# The formulas of these two take the graphics card far less time for each pixel than the curves of their outline.
+const CIRCLE, SQUARE = Makie.to_spritemarker(:circle), Makie.to_spritemarker(:rect)
 # Makie leaves room around the path of a marker in its rectangle.
 share_of_quad(atlas, path) = 1 / maximum(Makie.bezierpath_pad_scale_factor(atlas, path))
 
