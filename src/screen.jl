@@ -156,6 +156,8 @@ mutable struct Screen <: Makie.MakieScreen
     editor_visible::Observable{Bool}
     # Notified after each update of the window.
     updated::Observable{Nothing}
+    # What the panel of Grafico's plot editor asks of the window, beyond what every backend does.
+    services::NamedTuple
     closed_event::Base.Event
     open::Bool
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
@@ -208,10 +210,12 @@ function make_screen(::Val{:rust}, scene, config; shares_window)
         Any[],
         Observable(false),
         Observable(nothing),
+        (;),
         Base.Event(),
         true,
         shares_window,
     )
+    screen.services = window_services(screen)
     Observables.on(screen.editor_visible) do vis
         if !screen.syncing_from_viewer[] && !isnothing(screen.viewer) && screen.viewer.open[]
             send_msg!(screen.viewer, Dict{String, Any}(

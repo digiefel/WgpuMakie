@@ -103,9 +103,9 @@ pub enum DragTarget {
         axis_id: u64,
         x: Option<(f64, bool)>,
         y: Option<(f64, bool)>,
-        /// The code of a label, `T(x, y) * visual(Makie.Text, ...)`: dropped near a corner of the panel it
-        /// snaps there in `rel` units, and elsewhere it takes values on the axes.
-        label_code: Option<String>,
+        /// Whether the mark is a label. Dropped near a corner of the panel, a label snaps there in `rel`
+        /// units, and elsewhere it takes values on the axes.
+        is_label: bool,
         start_px: [f64; 2],
     },
     InsetResize {
@@ -140,7 +140,6 @@ pub enum DragTarget {
 #[derive(Debug, Default)]
 pub struct ManipOutcome {
     pub messages: Vec<ClientMessage>,
-    pub undo_pair: Option<(EditorCommand, EditorCommand)>,
     pub selected_mark: Option<u32>,
     pub brush: Option<BrushSummary>,
     pub clear_brush: bool,
@@ -186,7 +185,6 @@ pub struct DirectManipController {
     pub last_brush: Option<BrushSummary>,
     /// Counts the previews asked from Julia, so that an answer to an earlier drag is left out.
     preview_seq: u64,
-    undo_id: u64,
 }
 
 impl LayoutDrag {
@@ -395,22 +393,20 @@ impl DirectManipController {
                 if dx * dx + dy * dy <= HANDLE_HIT_PX * HANDLE_HIT_PX {
                     out.selected_mark = Some(h.mark_id);
                     let mark = doc_opt.and_then(|d| d.marks.iter().find(|m| m.id == h.mark_id));
-                    let label_code = mark
-                        .filter(|m| {
-                            m.handles.len() == 1
-                                && h.handle == "place"
-                                && m.code.starts_with("T(")
-                                && m.code.contains("visual(Makie.Text,")
-                                && !m.code.contains("Arrows2D")
-                        })
-                        .map(|m| m.code.clone());
+                    let is_label = mark.is_some_and(|m| {
+                        m.handles.len() == 1
+                            && h.handle == "place"
+                            && m.code.starts_with("T(")
+                            && m.code.contains("visual(Makie.Text,")
+                            && !m.code.contains("Arrows2D")
+                    });
                     self.active_drag = Some(DragTarget::MarkHandle {
                         mark_id: h.mark_id,
                         handle: h.handle,
                         axis_id: h.axis_id,
                         x: h.x,
                         y: h.y,
-                        label_code,
+                        is_label,
                         start_px: pos_px,
                     });
                     return out;
@@ -471,7 +467,7 @@ impl DirectManipController {
             return out;
         };
         match drag {
-            DragTarget::MarkHandle { start_px, axis_id, label_code, .. } => {
+            DragTarget::MarkHandle { start_px, axis_id, is_label, .. } => {
                 self.preview_line_px = Some((
                     [start_px[0] as f32, start_px[1] as f32],
                     [pos_px[0] as f32, pos_px[1] as f32],
@@ -481,7 +477,7 @@ impl DirectManipController {
                     .get(axis_id)
                     .and_then(|ax| graph.scenes.get(&ax.data_scene_id))
                     .map(|s| s.state.viewport);
-                self.preview_snap_px = match (label_code.is_some(), vp) {
+                self.preview_snap_px = match (is_label, vp) {
                     (true, Some(vp)) => label_corner(vp, pos_px).map(|c| relative_to_pixel(vp, c)),
                     _ => None,
                 };
@@ -617,7 +613,7 @@ impl DirectManipController {
                 axis_id,
                 x,
                 y,
-                label_code,
+                is_label,
                 start_px,
             } => {
                 self.preview_rect_px = None;
@@ -633,7 +629,7 @@ impl DirectManipController {
                     return out;
                 };
                 let data = pixel_to_data(ax, vp, pos_px);
-                if let Some(code) = label_code {
+                if is_label {
                     let fwd = match label_corner(vp, pos_px) {
                         Some(c) => EditorCommand::MoveMark {
                             id: mark_id,
@@ -655,8 +651,6 @@ impl DirectManipController {
                             }
                         }
                     };
-                    let inv = EditorCommand::SetMark { id: mark_id, code };
-                    out.undo_pair = Some((fwd.clone(), inv));
                     out.messages.push(ClientMessage::EditorCommand { command: fwd });
                     return out;
                 }
@@ -677,24 +671,12 @@ impl DirectManipController {
                     y: new_y,
                     relative: None,
                 };
-                let inv = EditorCommand::MoveMark {
-                    id: mark_id,
-                    handle,
-                    x: x.map(|c| c.0),
-                    y: y.map(|c| c.0),
-                    relative: None,
-                };
-                out.undo_pair = Some((fwd.clone(), inv));
                 out.messages.push(ClientMessage::EditorCommand { command: fwd });
             }
             DragTarget::InsetResize { .. } | DragTarget::BlockMove { .. } | DragTarget::LayoutSplit { .. } => {
                 if let Some(change) = layout_drag.and_then(|d| d.change) {
-                    self.undo_id += 1;
-                    let undo_id = self.undo_id;
-                    let restore = EditorCommand::RestoreLayout { undo_id };
-                    out.undo_pair = Some((restore.clone(), restore));
                     out.messages.push(ClientMessage::EditorCommand {
-                        command: EditorCommand::ChangeLayout { undo_id, change },
+                        command: EditorCommand::ChangeLayout { change },
                     });
                 }
             }
@@ -1471,6 +1453,8 @@ mod tests {
             colorbar: vec![],
             code: String::new(),
             error: None,
+            previous_step: None,
+            next_step: None,
         };
         (g, doc)
     }
@@ -1509,11 +1493,9 @@ mod tests {
                 command: EditorCommand::MoveMark { id: 1, .. }
             })
         ));
-        assert!(up.undo_pair.is_some());
 
         // 2. A legend dragged into the plot: Julia gets one question about all the places beside
-        // blocks, then one question about its place inside the plot at a time, then the change, and
-        // undo restores the layout before it.
+        // blocks, then one question about its place inside the plot at a time, then the change.
         ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Edit, [820.0, 200.0], 0);
         assert_eq!(ctrl.clicked_block([821.0, 200.0]), Some(LayoutBlockKind::Legend));
         let asked = ctrl.on_pointer_move(&g, Some(&doc), [150.0, 280.0]);
@@ -1534,7 +1516,6 @@ mod tests {
             leg_up.messages.first(),
             Some(ClientMessage::EditorCommand {
                 command: EditorCommand::ChangeLayout {
-                    undo_id: 1,
                     change: LayoutChange::MoveBlock {
                         block_id: 99,
                         place: BlockPlace::Inside { target_id: 10, .. },
@@ -1542,8 +1523,6 @@ mod tests {
                 }
             })
         ));
-        let restore = EditorCommand::RestoreLayout { undo_id: 1 };
-        assert_eq!(leg_up.undo_pair, Some((restore.clone(), restore)));
 
         // 3. A drag of the divider, and of a corner of the inset
         ctrl.on_pointer_down(&g, Some(&doc), ToolMode::Navigate, [455.0, 200.0], 0);

@@ -243,8 +243,11 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
         pid = UInt64(msg["plot_id"])
         vis = Bool(msg["visible"])
         plt = get(screen.id_to_plot, pid, nothing)
-        if !isnothing(plt)
-            plt.visible[] = vis
+        if !isnothing(plt) && isnothing(_editor(screen))
+            plt.visible = vis
+        elseif !isnothing(plt)
+            ## An edit, which becomes a step of the timeline.
+            _handle_editor_command!(screen, Dict{String, Any}("cmd" => "set_plot_attr", "plot_id" => pid, "key" => "visible", "expr" => string(vis)))
         end
     elseif op == "editor_command"
         _handle_editor_command!(screen, msg["command"])
@@ -273,7 +276,9 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
             screen.defer_flush[] || flush_updates!(screen)
         elseif kind == "scroll"
             sc = msg["scroll"]
-            Base.ScopedValues.with(FINGERS => finger_scroll(get(msg, "fingers", nothing))) do
+            fingers = get(msg, "fingers", nothing)
+            isnothing(fingers) || (fingers = (; phase = Symbol(something(fingers["phase"], "unknown")), points = Float64(fingers["points"])))
+            Base.ScopedValues.with(FINGERS => fingers) do
                 evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
             end
         end

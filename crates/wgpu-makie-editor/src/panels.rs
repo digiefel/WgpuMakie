@@ -556,11 +556,11 @@ pub fn draw_inspector_dock(
             let [x0, y0, x1, y1] = brush.rect_data;
             if ui.button("Save as Rect").clicked() {
                 let code = NewMark::Rect([x0, y0], [x1, y1]).code(model.has_grafico());
-                model.push_add_mark(&mut actions, EditorCommand::AddMark { axis_id: Some(brush.axis_id), code });
+                model.push_command(&mut actions, EditorCommand::AddMark { axis_id: Some(brush.axis_id), code });
             }
             if ui.button("Save as V-Span").clicked() {
                 let code = NewMark::VSpan(x0, x1).code(model.has_grafico());
-                model.push_add_mark(&mut actions, EditorCommand::AddMark { axis_id: Some(brush.axis_id), code });
+                model.push_command(&mut actions, EditorCommand::AddMark { axis_id: Some(brush.axis_id), code });
             }
             if ui.button("Clear Brush").clicked() {
                 let axis_id = brush.axis_id;
@@ -642,10 +642,6 @@ fn draw_layers_tab(
                                         layer_id: layer.id,
                                         visible: vis,
                                     },
-                                    Some(EditorCommand::SetLayerVisible {
-                                        layer_id: layer.id,
-                                        visible: !vis,
-                                    }),
                                 );
                             }
                             // The layer's name in the code when it has one, else its plot type.
@@ -674,7 +670,6 @@ fn draw_layers_tab(
                                     model.push_command(
                                         actions,
                                         EditorCommand::RemoveLayer { layer_id: layer.id },
-                                        None,
                                     );
                                 }
                                 let (arrow_rect, arrow) =
@@ -719,7 +714,6 @@ fn draw_layers_tab(
                         model.push_command(
                             actions,
                             EditorCommand::MoveLayer { layer_id: src.0, delta: d },
-                            Some(EditorCommand::MoveLayer { layer_id: src.0, delta: -d }),
                         );
                     }
                 }
@@ -732,7 +726,6 @@ fn draw_layers_tab(
                 EditorCommand::AddLayer {
                     plottype_expr: "Scatter".into(),
                 },
-                None,
             );
         }
     });
@@ -833,9 +826,9 @@ fn draw_mapping_field(
     if !changed.is_empty() {
         // Another column keeps the function of the mapping, unless the user typed the whole of it.
         let transform = entry.and_then(|e| e.transform_expr.clone()).filter(|_| !changed.contains("=>"));
-        model.push_command(actions, set(changed, None, transform), Some(before.unwrap_or(remove)));
+        model.push_command(actions, set(changed, None, transform));
     } else if before.is_some() {
-        model.push_command(actions, remove, before);
+        model.push_command(actions, remove);
     } else {
         model.new_mapping = None;
     }
@@ -917,11 +910,6 @@ fn draw_visual_attr_row(
         };
     });
     if let Some(new_expr) = changed {
-        let inv = EditorCommand::SetVisual {
-            layer_id: layer.id,
-            key: k.to_string(),
-            expr: expr.to_string(),
-        };
         model.push_command(
             actions,
             EditorCommand::SetVisual {
@@ -929,7 +917,6 @@ fn draw_visual_attr_row(
                 key: k.to_string(),
                 expr: new_expr,
             },
-            Some(inv),
         );
     }
     if cleared {
@@ -939,11 +926,6 @@ fn draw_visual_attr_row(
                 layer_id: layer.id,
                 key: k.to_string(),
             },
-            Some(EditorCommand::SetVisual {
-                layer_id: layer.id,
-                key: k.to_string(),
-                expr: expr.to_string(),
-            }),
         );
     }
 }
@@ -967,17 +949,12 @@ fn draw_layer_properties(
         });
     }
     if let Some(new_pt) = picked_pt {
-        let prev_pt = layer.plottype_expr.clone();
         model.push_command(
             actions,
             EditorCommand::SetLayerPlottype {
                 layer_id: layer.id,
                 plottype_expr: new_pt,
             },
-            Some(EditorCommand::SetLayerPlottype {
-                layer_id: layer.id,
-                plottype_expr: prev_pt,
-            }),
         );
     }
 
@@ -988,7 +965,6 @@ fn draw_layer_properties(
         picked_an = combo_or_expr_row(ui, model, &analysis_key, "Analysis", analysis_cur, ANALYSES);
     });
     if let Some(new_an) = picked_an {
-        let prev_an = layer.analysis_expr.clone();
         let next = if new_an == "none" {
             None
         } else {
@@ -1000,10 +976,6 @@ fn draw_layer_properties(
                 layer_id: layer.id,
                 analysis_expr: next,
             },
-            Some(EditorCommand::SetAnalysis {
-                layer_id: layer.id,
-                analysis_expr: prev_an,
-            }),
         );
     }
 
@@ -1053,19 +1025,6 @@ fn draw_layer_properties(
             && !model.add_attr_expr.trim().is_empty()
         {
             let key = model.add_attr_key.trim().to_string();
-            let inv = layer
-                .visual_kwargs
-                .iter()
-                .find(|(k, _)| k == &key)
-                .map(|(k, ev)| EditorCommand::SetVisual {
-                    layer_id: layer.id,
-                    key: k.clone(),
-                    expr: ev.expr.clone(),
-                })
-                .unwrap_or_else(|| EditorCommand::RemoveVisual {
-                    layer_id: layer.id,
-                    key: key.clone(),
-                });
             model.push_command(
                 actions,
                 EditorCommand::SetVisual {
@@ -1073,7 +1032,6 @@ fn draw_layer_properties(
                     key,
                     expr: model.add_attr_expr.trim().to_string(),
                 },
-                Some(inv),
             );
             model.add_attr_key.clear();
             model.add_attr_expr.clear();
@@ -1325,10 +1283,6 @@ fn draw_plain_layers_fallback(
                             plot_id: pid,
                             visible: vis,
                         },
-                        Some(ClientMessage::PlotVisibilityChanged {
-                            plot_id: pid,
-                            visible: !vis,
-                        }),
                     );
                 }
                 let (srect, _) = ui.allocate_exact_size(egui::vec2(14.0, 10.0), egui::Sense::hover());
@@ -1370,11 +1324,6 @@ fn draw_plain_layers_fallback(
                                         key: "color".into(),
                                         expr: new_col,
                                     },
-                                    Some(EditorCommand::SetPlotAttr {
-                                        plot_id: pid,
-                                        key: "color".into(),
-                                        expr: cur_color,
-                                    }),
                                 );
                             }
                         }
@@ -1390,11 +1339,6 @@ fn draw_plain_layers_fallback(
                                         key: "colormap".into(),
                                         expr: new_cm,
                                     },
-                                    Some(EditorCommand::SetPlotAttr {
-                                        plot_id: pid,
-                                        key: "colormap".into(),
-                                        expr: cur_cmap,
-                                    }),
                                 );
                             }
                         }
@@ -1444,11 +1388,6 @@ fn draw_plain_layers_fallback(
                                     key: size_attr.into(),
                                     expr: new_sz,
                                 },
-                                Some(EditorCommand::SetPlotAttr {
-                                    plot_id: pid,
-                                    key: size_attr.into(),
-                                    expr: cur_size,
-                                }),
                             );
                         }
                     }
@@ -1498,11 +1437,6 @@ fn draw_axes_scales_tab(
                                 key: "title".into(),
                                 expr: new_title,
                             },
-                            Some(EditorCommand::SetAxisAttr {
-                                axis_id: ax_id,
-                                key: "title".into(),
-                                expr: format!("{:?}", ax.title),
-                            }),
                         );
                     }
                     if let Some(new_xl) = text_or_expr_row(
@@ -1512,7 +1446,6 @@ fn draw_axes_scales_tab(
                         "X Label",
                         &format!("{:?}", ax.xlabel),
                     ) {
-                        let prev_xl = format!("{:?}", ax.xlabel);
                         if has_graf {
                             model.push_command(
                                 actions,
@@ -1521,11 +1454,6 @@ fn draw_axes_scales_tab(
                                     key: "label".into(),
                                     expr: new_xl,
                                 },
-                                Some(EditorCommand::SetScale {
-                                    role: "x".into(),
-                                    key: "label".into(),
-                                    expr: prev_xl,
-                                }),
                             );
                         } else {
                             model.push_command(
@@ -1535,11 +1463,6 @@ fn draw_axes_scales_tab(
                                     key: "xlabel".into(),
                                     expr: new_xl,
                                 },
-                                Some(EditorCommand::SetAxisAttr {
-                                    axis_id: ax_id,
-                                    key: "xlabel".into(),
-                                    expr: prev_xl,
-                                }),
                             );
                         }
                     }
@@ -1550,7 +1473,6 @@ fn draw_axes_scales_tab(
                         "Y Label",
                         &format!("{:?}", ax.ylabel),
                     ) {
-                        let prev_yl = format!("{:?}", ax.ylabel);
                         if has_graf {
                             model.push_command(
                                 actions,
@@ -1559,11 +1481,6 @@ fn draw_axes_scales_tab(
                                     key: "label".into(),
                                     expr: new_yl,
                                 },
-                                Some(EditorCommand::SetScale {
-                                    role: "y".into(),
-                                    key: "label".into(),
-                                    expr: prev_yl,
-                                }),
                             );
                         } else {
                             model.push_command(
@@ -1573,11 +1490,6 @@ fn draw_axes_scales_tab(
                                     key: "ylabel".into(),
                                     expr: new_yl,
                                 },
-                                Some(EditorCommand::SetAxisAttr {
-                                    axis_id: ax_id,
-                                    key: "ylabel".into(),
-                                    expr: prev_yl,
-                                }),
                             );
                         }
                     }
@@ -1591,32 +1503,19 @@ fn draw_axes_scales_tab(
                         xs_str,
                         AXIS_SCALES,
                     ) {
-                        let (fwd, inv) = if has_graf {
-                            (
-                                EditorCommand::SetCoord {
-                                    key: "xscale".into(),
-                                    expr: new_xs,
-                                },
-                                EditorCommand::SetCoord {
-                                    key: "xscale".into(),
-                                    expr: xs_str.to_string(),
-                                },
-                            )
+                        let command = if has_graf {
+                            EditorCommand::SetCoord {
+                                key: "xscale".into(),
+                                expr: new_xs,
+                            }
                         } else {
-                            (
-                                EditorCommand::SetAxisAttr {
-                                    axis_id: ax_id,
-                                    key: "xscale".into(),
-                                    expr: new_xs,
-                                },
-                                EditorCommand::SetAxisAttr {
-                                    axis_id: ax_id,
-                                    key: "xscale".into(),
-                                    expr: xs_str.to_string(),
-                                },
-                            )
+                            EditorCommand::SetAxisAttr {
+                                axis_id: ax_id,
+                                key: "xscale".into(),
+                                expr: new_xs,
+                            }
                         };
-                        model.push_command(actions, fwd, Some(inv));
+                        model.push_command(actions, command);
                     }
 
                     let ys_str = axis_scale_name(ax.yscale);
@@ -1628,68 +1527,41 @@ fn draw_axes_scales_tab(
                         ys_str,
                         AXIS_SCALES,
                     ) {
-                        let (fwd, inv) = if has_graf {
-                            (
-                                EditorCommand::SetCoord {
-                                    key: "yscale".into(),
-                                    expr: new_ys,
-                                },
-                                EditorCommand::SetCoord {
-                                    key: "yscale".into(),
-                                    expr: ys_str.to_string(),
-                                },
-                            )
+                        let command = if has_graf {
+                            EditorCommand::SetCoord {
+                                key: "yscale".into(),
+                                expr: new_ys,
+                            }
                         } else {
-                            (
-                                EditorCommand::SetAxisAttr {
-                                    axis_id: ax_id,
-                                    key: "yscale".into(),
-                                    expr: new_ys,
-                                },
-                                EditorCommand::SetAxisAttr {
-                                    axis_id: ax_id,
-                                    key: "yscale".into(),
-                                    expr: ys_str.to_string(),
-                                },
-                            )
+                            EditorCommand::SetAxisAttr {
+                                axis_id: ax_id,
+                                key: "yscale".into(),
+                                expr: new_ys,
+                            }
                         };
-                        model.push_command(actions, fwd, Some(inv));
+                        model.push_command(actions, command);
                     }
 
                     prop_row(ui, "Reverse", LABEL_COL_WIDTH, |ui| {
                         let mut xr = ax.xreversed;
                         if ui.checkbox(&mut xr, "X").changed() {
                             let expr = if xr { "true" } else { "false" }.to_string();
-                            let prev = if !xr { "true" } else { "false" }.to_string();
-                            let (fwd, inv) = if has_graf {
-                                (
-                                    EditorCommand::SetCoord { key: "xreversed".into(), expr },
-                                    EditorCommand::SetCoord { key: "xreversed".into(), expr: prev },
-                                )
+                            let command = if has_graf {
+                                EditorCommand::SetCoord { key: "xreversed".into(), expr }
                             } else {
-                                (
-                                    EditorCommand::SetAxisAttr { axis_id: ax_id, key: "xreversed".into(), expr },
-                                    EditorCommand::SetAxisAttr { axis_id: ax_id, key: "xreversed".into(), expr: prev },
-                                )
+                                EditorCommand::SetAxisAttr { axis_id: ax_id, key: "xreversed".into(), expr }
                             };
-                            model.push_command(actions, fwd, Some(inv));
+                            model.push_command(actions, command);
                         }
                         let mut yr = ax.yreversed;
                         if ui.checkbox(&mut yr, "Y").changed() {
                             let expr = if yr { "true" } else { "false" }.to_string();
-                            let prev = if !yr { "true" } else { "false" }.to_string();
-                            let (fwd, inv) = if has_graf {
-                                (
-                                    EditorCommand::SetCoord { key: "yreversed".into(), expr },
-                                    EditorCommand::SetCoord { key: "yreversed".into(), expr: prev },
-                                )
+                            let command = if has_graf {
+                                EditorCommand::SetCoord { key: "yreversed".into(), expr }
                             } else {
-                                (
-                                    EditorCommand::SetAxisAttr { axis_id: ax_id, key: "yreversed".into(), expr },
-                                    EditorCommand::SetAxisAttr { axis_id: ax_id, key: "yreversed".into(), expr: prev },
-                                )
+                                EditorCommand::SetAxisAttr { axis_id: ax_id, key: "yreversed".into(), expr }
                             };
-                            model.push_command(actions, fwd, Some(inv));
+                            model.push_command(actions, command);
                         }
                     });
 
@@ -1728,7 +1600,6 @@ fn draw_axes_scales_tab(
                                             let mut val = cur;
                                             if ui.checkbox(&mut val, label).changed() {
                                                 let expr = if val { "true" } else { "false" }.to_string();
-                                                let prev = if !val { "true" } else { "false" }.to_string();
                                                 model.push_command(
                                                     actions,
                                                     EditorCommand::SetAxisAttr {
@@ -1736,11 +1607,6 @@ fn draw_axes_scales_tab(
                                                         key: key.into(),
                                                         expr,
                                                     },
-                                                    Some(EditorCommand::SetAxisAttr {
-                                                        axis_id: ax_id,
-                                                        key: key.into(),
-                                                        expr: prev,
-                                                    }),
                                                 );
                                             }
                                         }
@@ -1783,10 +1649,6 @@ fn draw_axes_scales_tab(
                                 key: "aspect".into(),
                                 expr: new_asp,
                             },
-                            Some(EditorCommand::SetCoord {
-                                key: "aspect".into(),
-                                expr: aspect_cur.to_string(),
-                            }),
                         );
                     }
 
@@ -1815,11 +1677,6 @@ fn draw_axes_scales_tab(
                                         key: k.clone(),
                                         expr: new_expr,
                                     },
-                                    Some(EditorCommand::SetScale {
-                                        role: role.clone(),
-                                        key: k.clone(),
-                                        expr: ev.expr.clone(),
-                                    }),
                                 );
                             }
                             if cleared {
@@ -1829,11 +1686,6 @@ fn draw_axes_scales_tab(
                                         role: role.clone(),
                                         key: Some(k.clone()),
                                     },
-                                    Some(EditorCommand::SetScale {
-                                        role: role.clone(),
-                                        key: k.clone(),
-                                        expr: ev.expr.clone(),
-                                    }),
                                 );
                             }
                         }
@@ -1869,20 +1721,6 @@ fn draw_axes_scales_tab(
                         if add_slot_button(ui, "Add or update scale attribute").clicked()
                             && !model.add_scale_expr.trim().is_empty()
                         {
-                            let inv = doc
-                                .scales
-                                .iter()
-                                .find(|(r, _)| r == &model.add_scale_role)
-                                .and_then(|(_, entries)| entries.iter().find(|(k, _)| k == &model.add_scale_key))
-                                .map(|(_, ev)| EditorCommand::SetScale {
-                                    role: model.add_scale_role.clone(),
-                                    key: model.add_scale_key.clone(),
-                                    expr: ev.expr.clone(),
-                                })
-                                .unwrap_or_else(|| EditorCommand::RemoveScale {
-                                    role: model.add_scale_role.clone(),
-                                    key: Some(model.add_scale_key.clone()),
-                                });
                             model.push_command(
                                 actions,
                                 EditorCommand::SetScale {
@@ -1890,7 +1728,6 @@ fn draw_axes_scales_tab(
                                     key: model.add_scale_key.clone(),
                                     expr: model.add_scale_expr.trim().to_string(),
                                 },
-                                Some(inv),
                             );
                         }
                     });
@@ -2042,7 +1879,6 @@ fn draw_style_tab(
                         if draw_theme_preset_tile(ui, tval, tlbl, base_cur == tval, tile_w)
                             && base_cur != tval
                         {
-                            let prev_base = doc.theme.as_ref().and_then(|t| t.base.clone());
                             let base_opt = if tval == "none" {
                                 None
                             } else {
@@ -2055,11 +1891,6 @@ fn draw_style_tab(
                                     key: None,
                                     expr: None,
                                 },
-                                Some(EditorCommand::SetTheme {
-                                    base: prev_base,
-                                    key: None,
-                                    expr: None,
-                                }),
                             );
                         }
                     }
@@ -2091,11 +1922,6 @@ fn draw_style_tab(
                         key: Some("fontsize".into()),
                         expr: Some(new_fs),
                     },
-                    Some(EditorCommand::SetTheme {
-                        base: base_opt,
-                        key: Some("fontsize".into()),
-                        expr: fs_entry.map(|(_, ev)| ev.expr.clone()),
-                    }),
                 );
             }
 
@@ -2128,11 +1954,6 @@ fn draw_style_tab(
                         key: Some("backgroundcolor".into()),
                         expr: Some(new_bg),
                     },
-                    Some(EditorCommand::SetTheme {
-                        base: base_opt,
-                        key: Some("backgroundcolor".into()),
-                        expr: bg_entry.map(|(_, ev)| ev.expr.clone()),
-                    }),
                 );
             }
 
@@ -2163,11 +1984,6 @@ fn draw_style_tab(
                         key: Some("textcolor".into()),
                         expr: Some(new_tc),
                     },
-                    Some(EditorCommand::SetTheme {
-                        base: base_opt,
-                        key: Some("textcolor".into()),
-                        expr: tc_entry.map(|(_, ev)| ev.expr.clone()),
-                    }),
                 );
             }
         });
@@ -2187,10 +2003,6 @@ fn draw_style_tab(
                         key: "show".into(),
                         expr: new_show,
                     },
-                    Some(EditorCommand::SetLegend {
-                        key: "show".into(),
-                        expr: show_cur.to_string(),
-                    }),
                 );
             }
 
@@ -2219,10 +2031,6 @@ fn draw_style_tab(
                             key: "position".into(),
                             expr: new_pos,
                         },
-                        Some(EditorCommand::SetLegend {
-                            key: "position".into(),
-                            expr: pos_cur.to_string(),
-                        }),
                     );
                 }
             });
@@ -2236,15 +2044,7 @@ fn draw_style_tab(
                     &[("Auto", "auto"), ("V", ":vertical"), ("H", ":horizontal")],
                     ACCENT_TEAL,
                 ) {
-                    let prev_cmd = ori_entry
-                        .map(|(_, ev)| EditorCommand::SetLegend {
-                            key: "orientation".into(),
-                            expr: ev.expr.clone(),
-                        })
-                        .unwrap_or_else(|| EditorCommand::RemoveLegend {
-                            key: "orientation".into(),
-                        });
-                    let fwd = if new_ori == "auto" {
+                    let command = if new_ori == "auto" {
                         EditorCommand::RemoveLegend {
                             key: "orientation".into(),
                         }
@@ -2254,7 +2054,7 @@ fn draw_style_tab(
                             expr: new_ori,
                         }
                     };
-                    model.push_command(actions, fwd, Some(prev_cmd));
+                    model.push_command(actions, command);
                 }
             });
 
@@ -2267,16 +2067,6 @@ fn draw_style_tab(
                         key: "title".into(),
                         expr: new_t,
                     },
-                    Some(
-                        title_entry
-                            .map(|(_, ev)| EditorCommand::SetLegend {
-                                key: "title".into(),
-                                expr: ev.expr.clone(),
-                            })
-                            .unwrap_or_else(|| EditorCommand::RemoveLegend {
-                                key: "title".into(),
-                            }),
-                    ),
                 );
             }
 
@@ -2293,10 +2083,6 @@ fn draw_style_tab(
                         key: "framevisible".into(),
                         expr: new_fv,
                     },
-                    Some(EditorCommand::SetLegend {
-                        key: "framevisible".into(),
-                        expr: frame_cur.to_string(),
-                    }),
                 );
             }
 
@@ -2310,16 +2096,6 @@ fn draw_style_tab(
                         key: "framecolor".into(),
                         expr: new_fc,
                     },
-                    Some(
-                        fc_entry
-                            .map(|(_, ev)| EditorCommand::SetLegend {
-                                key: "framecolor".into(),
-                                expr: ev.expr.clone(),
-                            })
-                            .unwrap_or_else(|| EditorCommand::RemoveLegend {
-                                key: "framecolor".into(),
-                            }),
-                    ),
                 );
             }
 
@@ -2333,16 +2109,6 @@ fn draw_style_tab(
                         key: "backgroundcolor".into(),
                         expr: new_lbg,
                     },
-                    Some(
-                        lbg_entry
-                            .map(|(_, ev)| EditorCommand::SetLegend {
-                                key: "backgroundcolor".into(),
-                                expr: ev.expr.clone(),
-                            })
-                            .unwrap_or_else(|| EditorCommand::RemoveLegend {
-                                key: "backgroundcolor".into(),
-                            }),
-                    ),
                 );
             }
 
@@ -2356,16 +2122,6 @@ fn draw_style_tab(
                         key: "nbanks".into(),
                         expr: new_nb,
                     },
-                    Some(
-                        nb_entry
-                            .map(|(_, ev)| EditorCommand::SetLegend {
-                                key: "nbanks".into(),
-                                expr: ev.expr.clone(),
-                            })
-                            .unwrap_or_else(|| EditorCommand::RemoveLegend {
-                                key: "nbanks".into(),
-                            }),
-                    ),
                 );
             }
 
@@ -2379,16 +2135,6 @@ fn draw_style_tab(
                         key: "labelsize".into(),
                         expr: new_ls,
                     },
-                    Some(
-                        ls_entry
-                            .map(|(_, ev)| EditorCommand::SetLegend {
-                                key: "labelsize".into(),
-                                expr: ev.expr.clone(),
-                            })
-                            .unwrap_or_else(|| EditorCommand::RemoveLegend {
-                                key: "labelsize".into(),
-                            }),
-                    ),
                 );
             }
 
@@ -2405,10 +2151,6 @@ fn draw_style_tab(
                         key: "merge".into(),
                         expr: new_merge,
                     },
-                    Some(EditorCommand::SetLegend {
-                        key: "merge".into(),
-                        expr: merge_cur.to_string(),
-                    }),
                 );
             }
         });
@@ -2428,10 +2170,6 @@ fn draw_style_tab(
                         key: "show".into(),
                         expr: new_s,
                     },
-                    Some(EditorCommand::SetColorbarAttr {
-                        key: "show".into(),
-                        expr: cb_show.to_string(),
-                    }),
                 );
             }
 
@@ -2459,10 +2197,6 @@ fn draw_style_tab(
                             key: "position".into(),
                             expr: new_pos,
                         },
-                        Some(EditorCommand::SetColorbarAttr {
-                            key: "position".into(),
-                            expr: cb_pos.to_string(),
-                        }),
                     );
                 }
             });
@@ -2480,10 +2214,6 @@ fn draw_style_tab(
                         key: "label".into(),
                         expr: new_lbl,
                     },
-                    Some(EditorCommand::SetColorbarAttr {
-                        key: "label".into(),
-                        expr: cb_label.to_string(),
-                    }),
                 );
             }
 
@@ -2515,10 +2245,6 @@ fn draw_style_tab(
                         key: "size".into(),
                         expr: new_sz,
                     },
-                    Some(EditorCommand::SetColorbarAttr {
-                        key: "size".into(),
-                        expr: cb_size.to_string(),
-                    }),
                 );
             }
         });
@@ -2547,10 +2273,6 @@ fn draw_style_tab(
                         key: "colgaps".into(),
                         expr: new_cg,
                     },
-                    Some(EditorCommand::SetLayoutAttr {
-                        key: "colgaps".into(),
-                        expr: colgap_cur.to_string(),
-                    }),
                 );
             }
             let rowgap_cur = doc
@@ -2575,10 +2297,6 @@ fn draw_style_tab(
                         key: "rowgaps".into(),
                         expr: new_rg,
                     },
-                    Some(EditorCommand::SetLayoutAttr {
-                        key: "rowgaps".into(),
-                        expr: rowgap_cur.to_string(),
-                    }),
                 );
             }
             prop_row(ui, "Show FPS", LABEL_COL_WIDTH, |ui| {
@@ -2697,13 +2415,6 @@ fn draw_inspector_config_section(
                     show_coords: cfg.show_coords,
                     digits: cfg.digits,
                 },
-                Some(EditorCommand::SetInspector {
-                    show: prev_cfg.show,
-                    title: prev_cfg.title,
-                    fields: prev_cfg.fields,
-                    show_coords: prev_cfg.show_coords,
-                    digits: prev_cfg.digits,
-                }),
             );
         }
     });
@@ -2720,7 +2431,7 @@ fn draw_code_tab(
         .checkbox(&mut model.include_imports, "Include imports")
         .changed();
     req |= ui
-        .checkbox(&mut model.include_figure, "Include figure(...)")
+        .checkbox(&mut model.include_figure, "Include Figure(...)")
         .changed();
     if req {
         actions.push(EditorAction::Send(ClientMessage::EditorCommand {
@@ -2774,7 +2485,6 @@ fn draw_annotations_tab(
                     model.push_command(
                         actions,
                         EditorCommand::SetLayerVisible { layer_id: mark.id, visible: vis },
-                        Some(EditorCommand::SetLayerVisible { layer_id: mark.id, visible: !vis }),
                     );
                 }
                 let w = ui.available_width() - 28.0;
@@ -2787,11 +2497,10 @@ fn draw_annotations_tab(
                     model.push_command(
                         actions,
                         EditorCommand::SetMark { id: mark.id, code },
-                        Some(EditorCommand::SetMark { id: mark.id, code: mark.code.clone() }),
                     );
                 }
                 if ui.small_button("×").clicked() {
-                    model.push_remove_mark(actions, mark.id);
+                    model.push_command(actions, EditorCommand::RemoveLayer { layer_id: mark.id });
                 }
             });
         }
@@ -2811,7 +2520,7 @@ fn draw_annotations_tab(
                             .small(),
                         );
                         if ui.small_button("×").clicked() {
-                            model.push_remove_inset(actions, ins.id);
+                            model.push_command(actions, EditorCommand::RemoveInset { id: ins.id });
                         }
                     });
                 }
@@ -2835,10 +2544,6 @@ fn draw_annotations_tab(
                         key: "colgaps".into(),
                         expr: new_cg,
                     },
-                    Some(EditorCommand::SetLayoutAttr {
-                        key: "colgaps".into(),
-                        expr: colgap_cur.to_string(),
-                    }),
                 );
             }
             let rowgap_cur = doc
@@ -2856,10 +2561,6 @@ fn draw_annotations_tab(
                         key: "rowgaps".into(),
                         expr: new_rg,
                     },
-                    Some(EditorCommand::SetLayoutAttr {
-                        key: "rowgaps".into(),
-                        expr: rowgap_cur.to_string(),
-                    }),
                 );
             }
             if doc.has_grafico {
@@ -2883,10 +2584,6 @@ fn draw_annotations_tab(
                             key: "position".into(),
                             expr: new_cb,
                         },
-                        Some(EditorCommand::SetColorbarAttr {
-                            key: "position".into(),
-                            expr: cb_pos_cur.to_string(),
-                        }),
                     );
                 }
             }
@@ -3515,12 +3212,11 @@ pub fn draw_inline_text_editor(
             .and_then(|d| d.marks.iter().find(|m| m.id == ed.mark_id))
             .map(|m| m.code.clone());
         let new_code = old_code.as_deref().and_then(|c| replace_text_mark_literal(c, &ed.draft));
-        if let (Some(old), Some(new)) = (old_code, new_code) {
+        if let Some(new) = new_code {
             if ed.draft != ed.orig_text {
                 model.push_command(
                     &mut actions,
                     EditorCommand::SetMark { id: ed.mark_id, code: new },
-                    Some(EditorCommand::SetMark { id: ed.mark_id, code: old }),
                 );
             }
         }

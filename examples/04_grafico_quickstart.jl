@@ -12,7 +12,7 @@ spec = @plot data(rows) * mapping(:x, :y; color = :series) begin
     visual(Scatter; markersize = 8)
 end
 
-fig = Grafico.figure(spec)
+fig = Figure(spec)
 
 screen = display(fig)
 isinteractive() || wait(screen)
