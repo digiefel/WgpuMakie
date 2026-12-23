@@ -596,6 +596,9 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         described() = length(describe!(description, fig)), sum(Desktop.count_bytes, values(description.new_arrays); init = 0)
         @test described()[2] > 80_000
         @test described() == (length(WgpuMakie.frame(empty!(WgpuMakie.Batch()))), 0)
+        ## A new size of the figure moves the axis and its ticks, and the points stay.
+        resize!(fig, 350, 220)
+        @test described()[2] < 10_000
         points.color = :red
         messages, arrays = described()
         @test messages < 3_000 && arrays == 0

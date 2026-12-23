@@ -122,6 +122,16 @@ function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unuse
     return screen
 end
 
+# Makie's own methods leave out the figure, so its editor and the setting `scroll` would not work.
+function Base.display(screen::Union{Screen, JuliaScreen}, figure::Makie.FigureLike; update = true, unused...)
+    update && Makie.update_state_before_display!(figure)
+    return display(screen, Makie.get_scene(figure); figure = Makie.get_figure(figure), unused...)
+end
+function Makie.colorbuffer(screen::JuliaScreen, format::Makie.ImageStorageFormat; settings...)
+    picture = Makie.colorbuffer(screen; settings...)
+    return format == Makie.GLNative ? Makie.jl_to_gl_format(picture) : picture
+end
+
 function attach!(screen::JuliaScreen, scene::Scene, figure)
     ## `save` passes on what the user gave it, for example the result of `scatter(…)`, which contains the figure.
     figure = something(Makie.get_figure(figure), screen.figure, Some(Makie.get_figure(scene)))
@@ -314,8 +324,7 @@ function tell_library!(screen::JuliaScreen)
         start_drawing!(screen)
         rethrow()
     end
-    isnothing(screen.window) && return
-    wake(screen.window)
+    isnothing(screen.window) || wake(screen.window)
     notify(screen.updated)
     return
 end
