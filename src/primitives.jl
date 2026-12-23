@@ -421,7 +421,11 @@ function plot_message!(batch::Batch, screen, scene::Scene, @nospecialize(plot::M
 end
 
 const MeshPlots = Union{Makie.Surface, Heatmap, Image, Makie.Mesh}
-drawn_by_viewer(@nospecialize(plot)) = plot isa Union{Lines, LineSegments, Scatter, Makie.Text, MeshPlots, MeshScatter, Makie.Volume, Makie.Voxels}
+# Each look at a figure asks this for every plot. To compare a type of plot with this union takes Julia a microsecond, so
+# `DRAWN` remembers the answers.
+const DrawnPlots = Union{Lines, LineSegments, Scatter, Makie.Text, MeshPlots, MeshScatter, Makie.Volume, Makie.Voxels}
+const DRAWN = IdDict{DataType, Bool}()
+drawn_by_viewer(@nospecialize(plot)) = get!(() -> plot isa DrawnPlots, DRAWN, typeof(plot))::Bool
 has_normals(@nospecialize(plot)) = plot isa Union{MeshPlots, MeshScatter}
 
 # Before the message of a plot, add the computations that it reads to the attributes of the plot, and

@@ -144,28 +144,54 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         end
     end
 
+    if Sys.islinux()
+        @testset "A touchpad on X11 scrolls by fractions of a step, and an emulated wheel doesn't add to it" begin
+            touchpad, mouse = Cint(6), Cint(7)
+            axes = [Desktop.ScrollAxis(2, false, 120), Desktop.ScrollAxis(3, true, 120)]
+            scrolls = Desktop.X11Scrolls(C_NULL, 0, Dict(touchpad => axes, mouse => Desktop.ScrollAxis[]))
+            mask, values = UInt8[0b1101], [5.0, 30.0, -60.0]
+            event(kind, device, button = 0, flags = 0) = Desktop.XRawEvent(0, 0, 0, C_NULL, 0, kind, 0, device, 0, button, flags, 1, pointer(mask), pointer(values), C_NULL)
+            GC.@preserve mask values begin
+                @test Desktop.steps(scrolls, event(Desktop.RAW_MOTION, touchpad)) == (-0.25, 0.5)
+                @test Desktop.steps(scrolls, event(Desktop.RAW_MOTION, mouse)) == (0, 0)
+                @test Desktop.steps(scrolls, event(Desktop.RAW_BUTTON, touchpad, 4, Desktop.EMULATED)) == (0, 0)
+                @test Desktop.steps(scrolls, event(Desktop.RAW_BUTTON, mouse, 5)) == (0, -1)
+                @test Desktop.steps(scrolls, event(Desktop.RAW_BUTTON, mouse, 1)) == (0, 0)
+            end
+        end
+    end
+
     @testset "A window follows its size" begin
-        window = Desktop.Window(DEVICE, "WgpuMakie test", 200, 100)
+        on_thread(f) = Desktop.on_viewer_thread(f)
+        window = on_thread(() -> Desktop.Window(DEVICE, "WgpuMakie test", 200, 100))
+        size() = (window.surface.width, window.surface.height)
         host = Desktop.Host(DEVICE, window.surface)
-        list = draw_all!(ViewerCore.Commands(), window.surface.width, window.surface.height)
-        Desktop.run!(host, list)
-        Desktop.GLFW.SetWindowSize(window.handle, 300, 150)
-        resized = false
-        for _ in 1:100
-            resized |= any(event -> event isa Desktop.Resized, Desktop.events!(window))
-            ## The size of the last frame must be that of the window, or wgpu reports a fault.
-            size = Desktop.GLFW.GetFramebufferSize(window.handle)
+        list = draw_all!(ViewerCore.Commands(), size()...)
+        ## wgpu reports a fault if the size of the last frame is not that of the window.
+        drawn = NTuple{2, Int}[]
+        function draw()
+            push!(drawn, size())
+            Desktop.is_ready!(window.surface) || return
+            Desktop.run!(host, list)
             empty!(list)
             ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 0.0f0, 0.0f0, 1.0f0)))
             ViewerCore.finish!(list)
-            Desktop.run!(host, list)
-            resized && (window.surface.width, window.surface.height) == (size.width, size.height) && break
-            sleep(0.02)
+            return
         end
-        @test resized
+        on_thread(draw)
+        before = size()
+        on_thread(() -> window.resized = draw)
+        on_thread(() -> Desktop.GLFW.SetWindowSize(window.handle, 300, 150))
+        ## macOS and Windows give the new size at once, and a frame for it has to follow before they show it.
+        Sys.islinux() || @test size() != before && last(drawn) == size()
+        @test timedwait(20; pollint = 0.02) do
+            Desktop.HAS_THREAD || Desktop.take_input!()
+            return size() != before && !isempty(drawn) && last(drawn) == size()
+        end === :ok
+        @test any(event -> event isa Desktop.Resized, Desktop.events!(window))
         @test isopen(window)
         close(host)
-        close(window)
+        on_thread(() -> close(window))
         @test !isopen(window)
     end
 end

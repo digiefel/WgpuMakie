@@ -52,6 +52,7 @@ struct Roles
     written::Int
     share_of_width::Int
     moment::Int
+    number::Int
 end
 
 """
@@ -101,6 +102,8 @@ const EVERY_PLOT = [
     Attribute("interpolate", 1, 0),
     # How much of its opacity the plot or a piece of it has while it appears or disappears between two figures.
     Attribute("presence", 1, 1, FRAGMENT),
+    # The number of the plot, which the core fills in.
+    Attribute("number", 1, 0),
 ]
 
 # `cap` is the shape of the ends: 0 for a cut at the point, 1 for a cut half a width behind it, 2 for round. With `segments`,

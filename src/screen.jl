@@ -1,7 +1,7 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate, toolbar, fps)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate, toolbar, fps, viewer)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -32,6 +32,8 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   shows each frame unchanged until the next one, as for a counter. Text and changes in the shape of
   a path always switch from frame to frame.
 - `toolbar::Bool = true`: Show the bar with the tools above the figure in a window.
+- `viewer::Symbol = :rust`: The program that draws. `:rust` is the complete one, and `:julia` the
+  new one, which is not complete yet: see [`JuliaScreen`](@ref).
 - `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
   when something changes, so the number is the speed of a zoom or a scroll while it goes on.
 """
@@ -46,6 +48,7 @@ mutable struct ScreenConfig
     interpolate::Bool
     toolbar::Bool
     fps::Bool
+    viewer::Symbol
 
     function ScreenConfig(
         title::AbstractString,
@@ -58,7 +61,9 @@ mutable struct ScreenConfig
         interpolate::Bool = true,
         toolbar::Bool = true,
         fps::Bool = false,
+        viewer::Symbol = :rust,
     )
+        viewer in (:rust, :julia) || throw(ArgumentError("viewer must be :rust or :julia, not :$viewer"))
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         framerate > 0 || throw(ArgumentError("framerate must be positive, not $framerate"))
         return new(
@@ -72,6 +77,7 @@ mutable struct ScreenConfig
             interpolate,
             toolbar,
             fps,
+            viewer,
         )
     end
 end
@@ -158,7 +164,10 @@ mutable struct Screen <: Makie.MakieScreen
     shares_window::Bool
 end
 
-function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; shares_window::Bool = true)
+# Makie calls this to show a figure.
+Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; shares_window::Bool = true) =
+    make_screen(Val(config.viewer), scene, config; shares_window)
+function make_screen(::Val{:rust}, scene, config; shares_window)
     screen = Screen(
         config,
         scene,
@@ -297,6 +306,10 @@ function _connect!(screen::Screen, scene::Scene, vp::Viewer)
 end
 
 function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
+    if config.viewer != :rust
+        close(screen)
+        return Screen(scene, config)
+    end
     ## A native viewer opens a window or runs offscreen from its start, so a change of `visible`
     ## needs a new screen and viewer. This happens on `display` after `save`, for example.
     if config.visible != screen.config.visible && screen.viewer isa NativeViewer && screen.viewer.open[]

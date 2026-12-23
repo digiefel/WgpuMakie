@@ -5,7 +5,8 @@
 #
 #     Makie figure ──▶ scenes, plots and their arrays, each with a number ──▶ messages in a `Batch`
 #
-# A second description of the same figure has only what changed: `describe!` leaves out each array that the viewer has.
+# A second description of the same figure has only what changed: `describe!` leaves out each scene, plot and array that the
+# viewer has. Makie tells which plots changed, so an update reads only those.
 
 # An attribute with a value for each point, or a picture. `width` numbers of type `T` make one value. `version` changes
 # with the values.
@@ -22,6 +23,24 @@ struct Outlines
     values::Vector{Float32}
     places::Dict{UInt32, Int}
 end
+# A plot as the viewer has it: its number and its place in the figure. Makie sets `changed` through `listener` when it
+# changes an attribute. `shows` is false for a plot with nothing to draw, which has no number.
+mutable struct KnownPlot
+    const plot::AbstractPlot
+    number::UInt32
+    scene::UInt32
+    order::Int
+    shows::Bool
+    @atomic changed::Bool
+    listener::Any
+end
+function KnownPlot(plot)
+    known = KnownPlot(plot, 0, 0, 0, false, true, nothing)
+    ## Before the listener of Makie, which removes most of the names.
+    known.listener = on(_ -> (@atomic known.changed = true; nothing), plot.attributes.onchange; priority = 1000)
+    return known
+end
+
 """
     Description(; transitions = false)
 
@@ -32,10 +51,14 @@ parts, the values of ticks, and the strings of texts.
 mutable struct Description
     const batch::Batch
     const scenes::Dict{UInt64, UInt32}
-    const plots::Dict{UInt64, UInt32}
+    const plots::Dict{UInt64, KnownPlot}
+    # The last message about each scene, and about the figure itself, which has the number 0.
+    const sent::Dict{UInt32, Vector{UInt8}}
     # The number and the version of each array, by the id of its plot and the name of its attribute.
     const arrays::Dict{Tuple{UInt64, String}, Tuple{UInt32, UInt64}}
+    # The numbers that removed parts had, and the highest number so far, for each kind of part.
     const free::Dict{Symbol, Vector{UInt32}}
+    const highest::Dict{Symbol, UInt32}
     const outlines::Outlines
     # The names of the parts, how they change, and the axis of each plot of ticks. All are found again when a new part comes.
     const names::Names
@@ -44,19 +67,18 @@ mutable struct Description
     const transitions::Bool
 end
 
-Description(; transitions = false) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, UInt32}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions)
+Description(; transitions = false) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions)
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
 
-# The next number for a part, or one that is free again. The numbers start at 1 without gaps, because the core keeps the
-# parts in lists.
-function new_number!(description::Description, kind::Symbol, used::Int)
+# The number of a new part: one that is free again, or the next one. The numbers start at 1 without gaps, because the core
+# keeps the parts in lists.
+function new_number!(description::Description, kind::Symbol)
     free = description.free[kind]
-    return isempty(free) ? UInt32(used + 1) : pop!(free)
+    return isempty(free) ? (description.highest[kind] += UInt32(1)) : pop!(free)
 end
-number!(description::Description, kind::Symbol, numbers::Dict, key) = get!(() -> new_number!(description, kind, length(numbers)), numbers, key)
 
 """
     describe(figure) -> Vector{UInt8}
@@ -107,31 +129,60 @@ function describe_scenes!(description::Description, root::Scene)
     @lock FIGURE_LOCK put_scenes!(description, root, 0, scenes, plots)
     remove_missing!(description, scenes, plots)
     put_array!(description, OUTLINES, all_outlines(description))
-    message = open_message!(batch, "put_figure")
-    floats!(batch, "size", widths(Makie.viewport(root)[]), 2)
-    name!(batch, "scenes")
-    list!(batch, length(scenes))
-    foreach(number -> value!(batch, number), scenes)
-    close!(batch, message)
+    put_if_new!(description, UInt32(0)) do
+        message = open_message!(batch, "put_figure")
+        floats!(batch, "size", widths(Makie.viewport(root)[]), 2)
+        name!(batch, "scenes")
+        list!(batch, length(scenes))
+        foreach(number -> value!(batch, number), scenes)
+        close!(batch, message)
+    end
     return frame(batch)
+end
+
+# Write one message with `put!`, and take it back if the last one about the scene `number` was the same.
+function put_if_new!(put!, description::Description, number::UInt32)
+    batch = description.batch
+    start, messages = batch.used, batch.messages
+    put!()
+    message = view(batch.bytes, (start + 1):batch.used)
+    last = get!(() -> UInt8[], description.sent, number)
+    if message == last
+        batch.used, batch.messages = start, messages
+    else
+        copy!(last, message)
+    end
+    return
 end
 
 # Remove what the figure no longer has.
 function remove_missing!(description::Description, scenes, plots)
-    gone(numbers, keep) = [key => number for (key, number) in numbers if !keep(key, number)]
-    for (op, kind, numbers, missing) in (
-        ("remove_plot", :plot, description.plots, gone(description.plots, (id, _) -> id in plots)),
-        ("remove_array", :array, description.arrays, gone(description.arrays, (key, _) -> key[1] == 0 || key[1] in plots)),
-        ("remove_scene", :scene, description.scenes, gone(description.scenes, (_, number) -> number in scenes)),
-    )
-        for (key, number) in missing
-            message = open_message!(description.batch, op)
-            field!(description.batch, "number", UInt32(first(number)))
-            close!(description.batch, message)
-            delete!(numbers, key)
-            push!(description.free[kind], first(number))
-        end
+    for (id, known) in collect(description.plots)
+        id in plots && continue
+        off(known.listener)
+        delete!(description.plots, id)
+        known.shows && remove_part!(description, "remove_plot", :plot, known.number)
     end
+    ## A plot that has nothing to draw any more has no arrays either.
+    for ((id, name), (number, _)) in collect(description.arrays)
+        (id, name) == OUTLINES && continue
+        haskey(description.plots, id) && description.plots[id].shows && continue
+        delete!(description.arrays, (id, name))
+        remove_part!(description, "remove_array", :array, number)
+    end
+    for (id, number) in collect(description.scenes)
+        number in scenes && continue
+        delete!(description.scenes, id)
+        delete!(description.sent, number)
+        remove_part!(description, "remove_scene", :scene, number)
+    end
+    return
+end
+function remove_part!(description::Description, op, kind, number)
+    message = open_message!(description.batch, op)
+    field!(description.batch, "number", number)
+    close!(description.batch, message)
+    push!(description.free[kind], number)
     return
 end
 
@@ -139,9 +190,10 @@ end
 
 # Put `scene`, its plots, and the scenes in it. `scenes` and `plots` collect what the figure has.
 function put_scenes!(description::Description, scene::Scene, parent, scenes, plots)
-    number = number!(description, :scene, description.scenes, UInt64(objectid(scene)))
+    id = UInt64(objectid(scene))
+    number = get!(() -> new_number!(description, :scene), description.scenes, id)
     push!(scenes, number)
-    put_scene!(description.batch, scene, number, parent, get(description.names, UInt64(objectid(scene)), nothing))
+    put_if_new!(() -> put_scene!(description.batch, scene, number, parent, get(description.names, id, nothing)), description, number)
     order = Ref(0)
     foreach(plot -> put_plots!(description, scene, number, plot, order, plots), scene.plots)
     foreach(child -> put_scenes!(description, child, number, scenes, plots), scene.children)
@@ -191,28 +243,49 @@ end
 # ## Plots
 
 function put_plots!(description::Description, scene::Scene, number, @nospecialize(plot::Plot), order, plots)
-    if plot isa Makie.ComputePlots && drawn_by_viewer(plot)
-        put_plot!(description, scene, number, plot, order[] += 1) && push!(plots, UInt64(objectid(plot)))
+    if drawn_by_viewer(plot)
+        id = UInt64(objectid(plot))
+        push!(plots, id)
+        known = get!(() -> KnownPlot(plot), description.plots, id)
+        order[] += 1
+        changed = @atomicswap known.changed = false
+        ## The ticks of a plot can change without the plot.
+        if changed || description.transitions || (known.scene, known.order) != (number, order[])
+            known.scene, known.order = number, order[]
+            put_plot!(description, scene, known)
+        end
     end
     foreach(child -> put_plots!(description, scene, number, child, order, plots), plot.plots)
     return
 end
 
-# Put `plot`, and return whether there is anything to draw: a text without letters has nothing.
-function put_plot!(description::Description, scene::Scene, scene_number, @nospecialize(plot), order)
+# Stop to listen to the plots.
+forget!(description::Description) = foreach(known -> off(known.listener), values(description.plots))
+
+# Put a plot, or remove it if it has nothing to draw, such as a text without letters.
+function put_plot!(description::Description, scene::Scene, known::KnownPlot)
+    plot = known.plot
     attr = plot.attributes
     add_computations!(scene, plot, attr)
     kind, attributes = plot_attributes(description, scene, plot, attr)
-    isnothing(kind) && return false
+    if isnothing(kind)
+        known.shows && remove_part!(description, "remove_plot", :plot, known.number)
+        known.shows = false
+        return
+    end
+    if !known.shows
+        known.number = new_number!(description, :plot)
+        known.shows = true
+    end
     append!(attributes, every_plot(attr))
     batch, id = description.batch, UInt64(objectid(plot))
     ## The outlines go last, when all plots have added theirs.
     foreach(((name, value),) -> name == "outlines" || put_array!(description, (id, name), value), attributes)
     message = open_message!(batch, "put_plot")
-    field!(batch, "number", number!(description, :plot, description.plots, id))
+    field!(batch, "number", known.number)
     field!(batch, "kind", kind)
-    field!(batch, "scene", scene_number)
-    field!(batch, "order", UInt32(order))
+    field!(batch, "scene", known.scene)
+    field!(batch, "order", UInt32(known.order))
     description.transitions && put_identity!(description, plot, id)
     field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
@@ -221,7 +294,7 @@ function put_plot!(description::Description, scene::Scene, scene_number, @nospec
     foreach(((name, value),) -> put_attribute!(description, id, name, value), attributes)
     close!(batch, list)
     close!(batch, message)
-    return true
+    return
 end
 
 # What says which plot of another figure this one turns into, and how.
@@ -267,7 +340,7 @@ put_array!(description::Description, key, value) = nothing
 function put_array!(description::Description, key, many::Many)
     known = get(description.arrays, key, nothing)
     isnothing(known) || known[2] != many.version || return
-    number = isnothing(known) ? new_number!(description, :array, length(description.arrays)) : known[1]
+    number = isnothing(known) ? new_number!(description, :array) : known[1]
     description.arrays[key] = (number, many.version)
     put_array!(description.batch, number, many)
     return

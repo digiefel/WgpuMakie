@@ -93,7 +93,7 @@ end
 
 # What a buffer or a texture is for. The numbers are those of WebGPU.
 const INDEX, UNIFORM, STORAGE, INDIRECT = 0x0010, 0x0040, 0x0080, 0x0100
-const TEXTURE_BINDING, ATTACHMENT = 0x0004, 0x0010
+const COPIED, TEXTURE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0010
 
 "Make a buffer of `size` bytes on the graphics card."
 buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)

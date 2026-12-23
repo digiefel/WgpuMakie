@@ -27,6 +27,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     interpolate = true,
     toolbar = true,
     fps = false,
+    viewer = :rust,
 )
 
 """
@@ -58,6 +59,7 @@ include("describe.jl")
 include("events.jl")
 include("scroll.jl")
 include("screen.jl")
+include("julia_screen.jl")
 include("offline.jl")
 include("editor.jl")
 
@@ -152,7 +154,28 @@ export Screen, ScreenConfig
 
         _clear_observers!(scr)
         scr.open = false
+
+        ## The Julia viewer, as far as it gets without a graphics card.
+        Makie.heatmap(fig[2, 1], rand(Float32, 3, 3))
+        Makie.poly!(ax, Makie.Rect2f(0, 0, 1, 1); color = :red, strokewidth = 1)
+        Makie.text!(ax, 1, 1; text = "Text")
+        viewer = make_screen(Val(:julia), fig.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
+        core = viewer.core
+        for x in (0.0f0, 1.0f0)
+            sc_plot.color = x == 0 ? :red : :blue
+            bytes = copy(describe!(viewer.description, fig))
+            ViewerCore.read!(core, bytes, 1)
+            ViewerCore.draw!(core, 400, 300, 1.0f0)
+            ViewerCore.draw_numbers!(core, 400, 300, 1.0f0, (0, 0, 10, 10))
+        end
+        forget!(viewer.description)
     end
 end
+# What needs a graphics card or a window.
+precompile(Tuple{typeof(Desktop.run!), Desktop.Host, ViewerCore.Commands})
+precompile(Tuple{typeof(Makie.colorbuffer), JuliaScreen})
+precompile(Tuple{typeof(show_changes!), JuliaScreen})
+precompile(Tuple{typeof(open_window!), JuliaScreen})
+precompile(Tuple{typeof(Desktop.device)})
 
 end # module WgpuMakie

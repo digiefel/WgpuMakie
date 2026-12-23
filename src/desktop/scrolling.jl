@@ -9,10 +9,10 @@
 #                                │
 #                                └──────▶ GLFW, for every other event
 #
-# TODO: On Linux with X11, GLFW reports a touchpad as a wheel with whole steps. On Wayland it reports small steps, but
-# not when the fingers leave the touchpad.
+# On Linux with X11, a second connection to X11 reads the small steps of a touchpad: see `x11.jl`.
+# With Wayland, a second pointer reads when the fingers touch and leave the touchpad: see `wayland.jl`.
 
-# The user scrolled by `x` to the right and `y` up: by points with a touchpad, and by steps with a wheel. `phase` is
+# The user scrolled by `x` to the left and `y` up: by points with a touchpad, and by steps with a wheel. `phase` is
 # `:started`, `:moved` or `:ended` for a touchpad, and `:wheel` for a wheel. macOS goes on sending the movement after
 # a flick, from another `:started` to another `:ended`.
 struct Scrolled <: Event
@@ -51,6 +51,28 @@ end
         send(Cvoid, view, "setWantsLayer:", true)
         return layer
     end
+    # Let `draw()` draw the frame for the new size of the window, and show it together with that size.
+    #
+    # Without this, macOS shows the last frame until the next one is ready, stretched to the new size, so everything in it
+    # moves while the user drags the edge of the window. If a frame comes late, the last one stays at the upper left:
+    #
+    #     last frame    default            here
+    #     ┌──────┐      ┌─────────┐        ┌──────┬──┐
+    #     │ text │      │         │        │ text │  │
+    #     └──────┘      │  text   │        ├──────┘  │
+    #                   └─────────┘        └─────────┘
+    function draw_with_new_size(draw, window)
+        layer = send(Ptr{Cvoid}, send(Ptr{Cvoid}, GLFW.GetCocoaWindow(window), "contentView"), "layer")
+        ## Core Animation calls the edge with the larger y the top, and a flipped layer counts y down.
+        corner = send(Bool, layer, "contentsAreFlipped") ? "kCAGravityBottomLeft" : "kCAGravityTopLeft"
+        send(Cvoid, layer, "setContentsGravity:", unsafe_load(Ptr{Ptr{Cvoid}}(Libdl.dlsym(dlopen_framework("QuartzCore"), corner))))
+        send(Cvoid, layer, "setPresentsWithTransaction:", true)
+        try
+            return draw()
+        finally
+            send(Cvoid, layer, "setPresentsWithTransaction:", false)
+        end
+    end
     dlopen_framework(name) = ccall(:dlopen, Ptr{Cvoid}, (Cstring, Cint), "/System/Library/Frameworks/$name.framework/$name", 1)
 
     # A block, a function of Objective-C as an object. AppKit calls `invoke` for each event.
@@ -75,8 +97,8 @@ end
     function watch_event(_, event::Ptr{Cvoid})::Ptr{Cvoid}
         native = send(Ptr{Cvoid}, event, "window")
         for window in values(WINDOWS)
-            ccall((:glfwGetCocoaWindow, libglfw), Ptr{Cvoid}, (GLFW.Window,), window.handle) == native || continue
-            push!(window.events, touch_event(event))
+            GLFW.GetCocoaWindow(window.handle) == native || continue
+            note!(window, touch_event(event))
             return C_NULL
         end
         return event
@@ -103,7 +125,26 @@ end
             selector("addLocalMonitorForEventsMatchingMask:handler:"), 1 << SCROLL_WHEEL | 1 << MAGNIFY, pointer_from_objref(block))
         return
     end
+elseif Sys.islinux()
+    include("x11.jl")
+    include("wayland.jl")
+    function listen_to_scrolls!(window::Window)
+        if GLFW.GetPlatform() == GLFW.PLATFORM_X11
+            isnothing(X11_SCROLLS[]) && (X11_SCROLLS[] = X11Scrolls())
+            isnothing(X11_SCROLLS[]) || return
+        elseif GLFW.GetPlatform() == GLFW.PLATFORM_WAYLAND
+            return listen_to_wayland!()
+        end
+        return listen_to_wheel!(window)
+    end
+    read_scrolls!() = isnothing(X11_SCROLLS[]) || read_scrolls!(X11_SCROLLS[])
 else
-    listen_to_scrolls!(window::Window) =
-        GLFW.SetScrollCallback(window.handle, (_, x, y) -> push!(window.events, Scrolled(x, y, :wheel)))
+    listen_to_scrolls!(window::Window) = listen_to_wheel!(window)
 end
+
+# GLFW reports steps of a wheel, or fractions of a step on Windows.
+turned_wheel(handle, x, y)::Cvoid = note!(handle, Scrolled(x, y, :wheel))
+listen_to_wheel!(window::Window) = GLFW.listen!(window.handle, :Scroll, @cfunction(turned_wheel, Cvoid, (GLFW.Window, Cdouble, Cdouble)))
+Sys.isapple() || (draw_with_new_size(draw, window) = draw())
+# Take the scrolls that come around GLFW.
+Sys.islinux() || (read_scrolls!() = nothing)

@@ -1,9 +1,5 @@
 # The host runs the commands of the viewer core.
 
-struct Texture
-    handle::C.WGPUTexture
-    views::Vector{C.WGPUTextureView}    # one of each level
-end
 struct Pipeline
     handle::Ptr{Cvoid}
     layout::C.WGPUBindGroupLayout
@@ -13,11 +9,12 @@ end
     Host(device, screen)
 
 What one figure has on the graphics card. `run!(host, commands)` runs the commands of the viewer core, and what
-they draw on the screen goes to `screen`: a [`Picture`](@ref), or a [`Surface`](@ref) of a window.
+they draw on the screen goes to `host.screen`: a [`Picture`](@ref), or a [`Surface`](@ref) of a window. It can change
+from one picture to the next, as long as both have the same format.
 """
-mutable struct Host{S}
+mutable struct Host
     const device::Device
-    const screen::S
+    screen::Union{Picture, Surface}
     const buffers::Dict{UInt32, C.WGPUBuffer}
     const textures::Dict{UInt32, Texture}
     const pipelines::Dict{UInt32, Pipeline}
@@ -44,7 +41,6 @@ function Base.close(host::Host)
     foreach(free, values(host.buffers))
     foreach(free, values(host.textures))
     foreach(empty!, (host.groups, host.buffers, host.textures, host.pipelines, host.arrays))
-    close(host.screen)
     return
 end
 free(buffer::C.WGPUBuffer) = (C.wgpuBufferDestroy(buffer); C.wgpuBufferRelease(buffer))

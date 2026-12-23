@@ -24,7 +24,7 @@ string_of(text::C.WGPUStringView) = text.data == C_NULL ? "" : unsafe_string(Ptr
 
 # The numbers of the C headers that the binding lacks, because the headers make them variables.
 const MAP_READ, COPY_TARGET = 0x0001, 0x0008    # what a buffer is for
-const COPY_TEXTURE, DRAW_ON = 0x0001, 0x0010                         # what a texture is for
+const DRAW_ON = 0x0010                         # what a texture is for
 const EVERY_COLOR = 0x000f
 
 # ## The device
@@ -78,18 +78,39 @@ function ask(request, instance)
         end
     end
     found = answer[]::Answer
-    found.handle == C_NULL && error("No graphics card for wgpu: ", found.message)
-    return found.handle
+    found.handle == C_NULL && @debug "wgpu answers: $(found.message)"
+    return found.handle == C_NULL ? nothing : found.handle
 end
 
-function Device()
-    instance = C.wgpuCreateInstance(C_NULL)
+# Vulkan, Metal and DirectX 12. OpenGL is for computers that have none of them: wgpu makes Julia crash when it looks for OpenGL
+# on a thread where GLMakie uses it.
+const MODERN, EVERY_INTERFACE = 0x2d, 0x00
+
+"The part of wgpu that finds graphics cards, and the best one it finds through the `interfaces` of the system."
+function find_card(interfaces)
+    extras = Ref(zeroed(C.WGPUInstanceExtras))
+    instance = GC.@preserve extras begin
+        chosen = Base.unsafe_convert(Ptr{C.WGPUInstanceExtras}, extras)
+        chosen.chain = C.WGPUChainedStruct(C_NULL, reinterpret(C.WGPUSType, UInt32(C.WGPUSType_InstanceExtras)))
+        chosen.backends = interfaces
+        C.wgpuCreateInstance(Ref(make(C.WGPUInstanceDescriptor; nextInChain = Ptr{C.WGPUChainedStruct}(chosen))))
+    end
     instance == C_NULL && error("wgpu could not start")
     options = make(C.WGPURequestAdapterOptions; featureLevel = C.WGPUFeatureLevel_Core, powerPreference = C.WGPUPowerPreference_HighPerformance)
     adapter = ask(instance) do answer
         done = @cfunction(receive_answer, Cvoid, (Cuint, Ptr{Cvoid}, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
         info = make(C.WGPURequestAdapterCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, callback = done, userdata1 = answer)
         C.wgpuInstanceRequestAdapter(instance, Ref(options), info)
+    end
+    return instance, adapter
+end
+
+function Device()
+    instance, adapter = find_card(MODERN)
+    if isnothing(adapter)
+        C.wgpuInstanceRelease(instance)
+        instance, adapter = find_card(EVERY_INTERFACE)
+        isnothing(adapter) && error("wgpu finds no graphics card")
     end
     adapter = C.WGPUAdapter(adapter)
     ## Without this, a buffer could have only the 128 MB that every graphics card allows.
@@ -104,11 +125,14 @@ function Device()
             C.wgpuAdapterRequestDevice(adapter, Ref(description), info)
         end
     end
+    isnothing(handle) && error("The graphics card refuses to work with wgpu")
     device = C.WGPUDevice(handle)
     return Device(instance, adapter, device, C.wgpuDeviceGetQueue(device), Dict{UInt64, Any}())
 end
 
 const DEVICE = Ref{Union{Nothing, Device}}(nothing)
+# Whoever uses the device, a viewer core or its host holds this lock. The viewer's thread takes it too, so hold it only for a
+# moment, and never while waiting for that thread.
 const DEVICE_LOCK = ReentrantLock()
 
 "The device that every figure of this Julia process draws with."
