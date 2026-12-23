@@ -186,6 +186,10 @@ end
         @test is_color(seen[25, 75], :red) && is_color(seen[75, 75], :blue) && is_color(seen[25, 25], :blue)
         @test is_color(seen[75, 25], :white) && is_color(seen[50, 75], :white)
         @test count_color(seen, :red) ≈ 40^2 atol = 100
+        ## No voxels are nothing to draw.
+        fig, scene = pixels_scene()
+        voxels!(scene, 0 .. 100, 0 .. 100, 0 .. 100, zeros(UInt8, 0, 0, 0); color = [:red])
+        @test !occursin("voxels", String(copy(WgpuMakie.describe(fig))))
     end
 
     @testset "See-through plots look the same in any order" begin

@@ -810,7 +810,7 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Voxels), 
     chunk = attr[:chunk_u8][]
     colored = haskey(attr, :voxel_color) ? :voxel_color : :voxel_colormap
     colors = attr[colored][]
-    isempty(chunk) || !(colors isa AbstractVector) && return nothing, AttributeList()
+    (isempty(chunk) || !(colors isa AbstractVector)) && return nothing, AttributeList()
     palette = fill(RGBAf(0, 0, 0, 0), 256)
     foreach(i -> palette[i + 1] = rgbaf(colors[i]), 1:min(length(colors), 255))
     attributes = append!(box(attr, chunk), in_light(attr))
