@@ -86,8 +86,13 @@ impl EmbeddedViewer {
     }
 
     /// Apply a decoded [`ServerMessage`] to either the editor model or the retained scene graph.
-    pub fn apply_server_message(&mut self, msg: ServerMessage) {
+    pub fn apply_server_message(&mut self, mut msg: ServerMessage) {
         self.search_due = true;
+        // A new figure starts. Julia doesn't know the screen, so the figure takes the pixels per unit that
+        // `on_resize` gave.
+        if let ServerMessage::Hello { px_per_unit, .. } = &mut msg {
+            *px_per_unit = self.graph.px_per_unit;
+        }
         let editor_off = matches!(&msg, ServerMessage::SetEditorVisible { visible: false });
         if let ServerMessage::LayoutPreview { seq, layouts } = msg {
             self.outbound.extend(self.manip.on_layout_preview(seq, layouts));
@@ -604,6 +609,20 @@ mod tests {
         PrimitiveKind, ScalarOrBuffer, SceneState, TypedBuffer,
     };
     use wgpu_makie_render::HeadlessRenderer;
+
+    #[test]
+    fn a_new_figure_keeps_the_pixels_of_the_screen() {
+        let hr = HeadlessRenderer::new().expect("headless wgpu device");
+        let mut ev = EmbeddedViewer::new(&hr.device, &hr.queue, hr.renderer.color_format());
+        ev.on_resize(600, 400, 2.0);
+        ev.apply_server_message(ServerMessage::Hello {
+            protocol_version: 1,
+            title: "".into(),
+            size: [600, 400],
+            px_per_unit: 1.0,
+        });
+        assert_eq!(ev.graph.px_per_unit, 2.0);
+    }
 
     #[test]
     fn embedded_viewer_renders_picks_and_drives_editor_ui() {
