@@ -43,14 +43,14 @@ function follow_screen(window)
     clock = window.clock
     try
         while isopen(window)
-            window.seen = !window.is_minimized && step(() -> is_seen(clock), "is seen")
+            window.seen = !window.is_minimized && is_seen(clock)
             if @atomic window.rests
-                step(() -> rest(clock, window), "rest")
+                rest(clock, window)
                 window.rested = true
                 ## The user may not see the window any more.
                 continue
             elseif window.seen
-                step(() -> wait_for_refresh(clock, window), "wait for refresh")
+                wait_for_refresh(clock, window)
             else
                 sleep(UNSEEN_PAUSE)
             end
@@ -122,7 +122,12 @@ notify_clock(clock) = nothing
         return
     end
     function rest(clock::ScreenClock, window)
-        clock.link == C_NULL && return wait_for_refresh(clock, window)
+        if clock.link == C_NULL
+            ## Without a signal, nothing tells of an input, so Julia looks for it all the time.
+            wait_for_refresh(clock, window)
+            notify(LOOK)
+            return
+        end
         set_rests!(clock, true)
         ## A cover or a minimized window can have stopped the signal.
         start!(clock)
@@ -139,9 +144,9 @@ notify_clock(clock) = nothing
 
     function wait_for_refresh(clock::ScreenClock, _)
         screen = send(Ptr{Cvoid}, clock.window, "screen")
-        screen == clock.screen || step(() -> follow!(clock, screen), "follow another screen")
+        screen == clock.screen || follow!(clock, screen)
         clock.link == C_NULL && return sleep(1 / clock.rate)
-        step(() -> start!(clock), "start the signal")
+        start!(clock)
         ## The timer's function can still run after `close(late)`, and by then the clock may be closed.
         late = Timer(LONGEST_WAIT) do _
             wake!(clock)

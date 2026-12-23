@@ -105,6 +105,7 @@ struct WindowState
     has_events::UInt32
     waits::UInt32
     is_bgra::UInt32
+    pictures::Int
 end
 
 """
@@ -167,6 +168,7 @@ end
 
 function Base.getproperty(window::Window, name::Symbol)
     name in (:width, :height, :scale, :screen, :native) && return getproperty(getfield(window, :state)[], name)
+    name === :pictures && return getfield(window, :state)[].pictures
     name in (:is_minimized, :is_hovered, :is_drawn, :has_failed, :waits, :is_bgra) && return getproperty(getfield(window, :state)[], name) != 0
     return getfield(window, name)
 end
@@ -253,17 +255,14 @@ note!(window::Window, event::Event) = (push!(window.added, event); end_rest!(win
 """
 Take the input that doesn't come through the viewer's thread, for all windows, and look at them. Only Julia's main thread may call it.
 """
-# A trial on this branch alone: what Julia did, from when to when.
-const STEPS = Tuple{String, UInt64, UInt64}[]
-@inline step(f, name) = (start = time_ns(); result = f(); push!(STEPS, (name, start, time_ns())); result)
 function take_input!()
     if !WINDOWS_HAVE_THREAD && !isempty(WINDOWS)
         app = Desktop.app().app
         ## GLFW calls Julia here.
-        step(() -> (@ccall $(Libdl.dlsym(LIBRARY(), :viewer_poll))(app::Address)::Cvoid), "poll")
+        @ccall $(Libdl.dlsym(LIBRARY(), :viewer_poll))(app::Address)::Cvoid
     end
-    step(read_scrolls!, "read scrolls")
-    step(() -> foreach(look_up!, collect(values(WINDOWS))), "look up")
+    read_scrolls!()
+    foreach(look_up!, collect(values(WINDOWS)))
     return
 end
 

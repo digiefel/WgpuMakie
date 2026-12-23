@@ -57,6 +57,8 @@ struct Window <: Record
     resizes::Bool
     # The request to Wayland to tell when the next frame is due, or null: see `wayland.jl`.
     next_frame::Ptr{Cvoid}
+    # How many pictures it has shown.
+    pictures::Int
 end
 
 function note!(window::At{Window}, event::Event)
@@ -116,7 +118,7 @@ function open_window!(app::At{App}, width::Int, height::Int, title::Address, vis
     address(window) == 0 && fault()
     store!(address(window.region), Region())
     hovered = (@glfw app.glfw.glfwGetWindowAttrib(handle::Handle, HOVERED::Cint)::Cint) == Cint(1)
-    store!(address(window), Window(app, handle, screen, At{Figure}(0), Region(), Items{Event}(window.region), window_scale(app, handle), true, false, false, hovered, false, false, C_NULL))
+    store!(address(window), Window(app, handle, screen, At{Figure}(0), Region(), Items{Event}(window.region), window_scale(app, handle), true, false, false, hovered, false, false, C_NULL, 0))
     lock!(app.frames)
     push!(app.windows, address(window))
     unlock!(app.frames)
@@ -216,14 +218,22 @@ end
 
 # ## Drawing in a window
 
+"The time in seconds since the start of GLFW. Any thread can ask."
+now(app::At{App}) = @glfw app.glfw.glfwGetTime()::Cdouble
+
 "Whether the window doesn't show its figure as the core knows it."
 function needs_frame(window::At{Window})
     figure, screen = window.figure, window.screen
     address(figure) == 0 && return false
     (figure.failed || (figure.drawn && !window.uncovered)) && return false
+    ## Wayland tells when the next picture of a transition is due.
+    window.next_frame != C_NULL && plays(window) && return false
     ## A window that the user put aside has no size.
     return min(screen.width, screen.height) > 0
 end
+
+# Whether a transition plays in the window.
+plays(window::At{Window}) = address(window.figure) != 0 && !window.figure.failed && is_playing(window.figure.core)
 
 "Draw the figure of a window if it changed. Returns false if the window has to try again, because it gives no texture to draw on now."
 function draw_window!(window::At{Window})
@@ -234,9 +244,13 @@ function draw_window!(window::At{Window})
     ## The program has told nothing about the figure so far.
     if !isempty(figure.core.states)
         expect_frame!(window)
-        run!(figure, screen, ViewerCore.draw!(figure.core, screen.width, screen.height, Float32(window.scale)).items)
-        figure.drawn, window.uncovered = true, false
-        figure.failed && tell_program(window.app)
+        played = is_playing(figure.core)
+        run!(figure, screen, draw_now!(figure.core, now(window.app), screen.width, screen.height, Float32(window.scale)).items)
+        ## While a transition plays, the next picture is another one.
+        figure.drawn, window.uncovered = !is_playing(figure.core), false
+        window.pictures += 1
+        ## The program may wait until the window shows the figure.
+        (figure.failed || played && figure.drawn) && tell_program(window.app)
     end
     unlock_for!(figure)
     return true

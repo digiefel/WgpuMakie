@@ -73,6 +73,18 @@ const isRed = async (x, y) => {
     return r > 200 && g < 60
   }, png.toString('base64'))
 }
+// Where the middle of the red places is in the column `x` of the page, from the top, or undefined if there is none.
+const redIn = async x => {
+  const png = await page.screenshot({ clip: { x: Math.round(x), y: 0, width: 1, height: 500 } })
+  return page.evaluate(async data => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob())
+    const copy = new OffscreenCanvas(picture.width, picture.height).getContext('2d')
+    copy.drawImage(picture, 0, 0)
+    const { data: colors } = copy.getImageData(0, 0, 1, picture.height), places = []
+    for (let y = 0; y < picture.height; y++) if (colors[4 * y] > 200 && colors[4 * y + 1] < 60) places.push(y)
+    return places.length ? places.reduce((a, b) => a + b) / places.length : undefined
+  }, png.toString('base64'))
+}
 const showsPoint = () => until('the second marker is red', async () => { const { placeX, placeY } = await state(); return isRed(placeX, placeY) })
 
 try {
@@ -147,6 +159,13 @@ try {
   say('Y3 2 1')
   await until('the marker moves away', async () => { const { placeX, placeY } = await state(); return !(await isRed(placeX, placeY)) })
   check('the page follows the data', true)
+  say('Y3 3 1'); await showsPoint()
+  const { placeX: column, y: low, h: high } = await state(), places = [await redIn(column)]
+  say(`T${low + (low + high / 2 < 3 ? 0.2 : 0.8) * high} 4`)
+  for (const end = Date.now() + 12000; Date.now() < end; await wait(100)) places.push(await redIn(column))
+  const moved = places.filter((place, i) => i === 0 || Math.abs(place - places[i - 1]) > 1), way = moved.at(-1) - moved[0]
+  check('the page plays a transition, with the marker in each picture', places.every(place => place !== undefined) && moved.length > 3 &&
+    Math.abs(way) > 20 && moved.every((place, i) => i === 0 || (place - moved[i - 1]) * way > 0), places)
   await page.evaluate(() => { window.viewer.close(); window.viewer.receive([new Uint8Array(4)]) })
   check('no errors in the page', errors.length === 0, errors)
 } catch (error) { failed++; console.log('FAIL ', error.message, errors); await shot('failed') }

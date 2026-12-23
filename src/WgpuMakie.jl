@@ -182,6 +182,7 @@ precompile(Tuple{typeof(tell_library!), JuliaScreen})
 precompile(Tuple{typeof(Makie.colorbuffer), JuliaScreen})
 precompile(Tuple{typeof(show_changes!), JuliaScreen})
 precompile(Tuple{typeof(open_window!), JuliaScreen})
+precompile(Tuple{typeof(name_all!), JuliaScreen})
 precompile(Tuple{typeof(attach!), JuliaScreen, Makie.Scene, Makie.Figure})
 precompile(Tuple{typeof(Desktop.device)})
 
