@@ -19,7 +19,7 @@ struct Picture
     texture::Texture
 end
 Picture(device::Device, width, height) = Picture(device, width, height,
-    Texture(device, width, height, C.WGPUTextureFormat_RGBA8Unorm; usage = Viewer.ATTACHMENT | COPY_TEXTURE))
+    Texture(device, width, height, C.WGPUTextureFormat_RGBA8Unorm; usage = ViewerCore.ATTACHMENT | COPY_TEXTURE))
 format(::Picture) = C.WGPUTextureFormat_RGBA8Unorm
 view!(picture::Picture) = first(picture.texture.views)
 show!(::Picture) = nothing

@@ -1,8 +1,7 @@
-# Run the tests of the Julia viewer on macOS. Build the Rust viewer library and run all Julia tests on
-# Linux and Windows, with the GPU drivers that
-# the runners have: Mesa's lavapipe on Linux, which draws with the CPU through Vulkan, and WARP on
-# Windows, which draws with the CPU through DirectX 12. The web viewer's test needs its own build
-# and Chrome, so it runs on a developer's computer only.
+# Run the tests of the Julia viewer on macOS. On Linux and Windows, build the Rust viewer library and run all Julia
+# tests with the GPU drivers that the runners have: Mesa's lavapipe on Linux, which draws with the CPU through
+# Vulkan, and WARP on Windows, which draws with the CPU through DirectX 12. The web viewer's test needs its own
+# build and Chrome, so it runs on a developer's computer only.
 name: test
 
 on:

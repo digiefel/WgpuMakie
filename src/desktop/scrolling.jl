@@ -32,8 +32,14 @@ end
     # arguments.
     selector(name) = ccall(:sel_registerName, Ptr{Cvoid}, (Cstring,), name)
     class(name) = ccall(:objc_getClass, Ptr{Cvoid}, (Cstring,), name)
-    send(::Type{T}, object, method) where {T} = ccall(:objc_msgSend, T, (Ptr{Cvoid}, Ptr{Cvoid}), object, selector(method))
-    send(::Type{T}, object, method, argument::A) where {T, A} = ccall(:objc_msgSend, T, (Ptr{Cvoid}, Ptr{Cvoid}, A), object, selector(method), argument)
+    # `ccall` needs the types of the result and of the argument when Julia compiles the method.
+    for T in (Cvoid, Ptr{Cvoid}, Culong, Cdouble, Bool)
+        @eval send(::Type{$T}, object, method) = ccall(:objc_msgSend, $T, (Ptr{Cvoid}, Ptr{Cvoid}), object, selector(method))
+        for A in (Ptr{Cvoid}, Cdouble, Bool)
+            @eval send(::Type{$T}, object, method, argument::$A) =
+                ccall(:objc_msgSend, $T, (Ptr{Cvoid}, Ptr{Cvoid}, $A), object, selector(method), argument)
+        end
+    end
 
     # The layer of a window that Metal draws on, the graphics interface of macOS. The view of the window gets one.
     function metal_layer(window)
@@ -65,16 +71,6 @@ end
     const MONITOR = Ref{Union{Nothing, Block}}(nothing)
     const SCROLL_WHEEL, MAGNIFY = Culong(22), Culong(30)
 
-    function listen_to_scrolls!(::Window)
-        isnothing(MONITOR[]) || return
-        isa = cglobal(:_NSConcreteGlobalBlock)
-        invoke = @cfunction(watch_event, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}))
-        block = MONITOR[] = Block(isa, GLOBAL_BLOCK, 0, invoke, Base.unsafe_convert(Ptr{BlockDescription}, DESCRIPTION))
-        ccall(:objc_msgSend, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Culong, Ptr{Cvoid}), class("NSEvent"),
-            selector("addLocalMonitorForEventsMatchingMask:handler:"), 1 << SCROLL_WHEEL | 1 << MAGNIFY, pointer_from_objref(block))
-        return
-    end
-
     # Returns the event for AppKit to pass on, or nothing if it goes no further.
     function watch_event(_, event::Ptr{Cvoid})::Ptr{Cvoid}
         native = send(Ptr{Cvoid}, event, "window")
@@ -96,6 +92,16 @@ end
     function phase(fingers, momentum)
         now = momentum == 0 ? fingers : momentum
         return now & (BEGAN | MAY_BEGIN) != 0 ? :started : now & (ENDED | CANCELLED) != 0 ? :ended : :moved
+    end
+
+    function listen_to_scrolls!(::Window)
+        isnothing(MONITOR[]) || return
+        isa = cglobal(:_NSConcreteGlobalBlock)
+        invoke = @cfunction(watch_event, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}))
+        block = MONITOR[] = Block(isa, GLOBAL_BLOCK, 0, invoke, Base.unsafe_convert(Ptr{BlockDescription}, DESCRIPTION))
+        ccall(:objc_msgSend, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Culong, Ptr{Cvoid}), class("NSEvent"),
+            selector("addLocalMonitorForEventsMatchingMask:handler:"), 1 << SCROLL_WHEEL | 1 << MAGNIFY, pointer_from_objref(block))
+        return
     end
 else
     listen_to_scrolls!(window::Window) =

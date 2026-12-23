@@ -9,7 +9,7 @@ using .C
 using GLFW: GLFW
 using GLFW.GLFW_jll: libglfw
 using wgpu_native_jll: libwgpu_native
-import ..Viewer
+import ..ViewerCore
 
 include("device.jl")
 include("host.jl")

@@ -6,14 +6,14 @@ the core and the graphics card, runs them: `Desktop` in a Julia process, and a s
 page.
 
     ┌────────────────┐  Commands, as bytes   ┌──────────────────────────┐
-    │ Viewer         │ ────────────────────▶ │ host                     │ ──▶ graphics card
+    │ ViewerCore     │ ────────────────────▶ │ host                     │ ──▶ graphics card
     │ what to draw   │ ◀──────────────────── │ Desktop, or a JavaScript │
     └────────────────┘  a pipeline is ready  │ file in a web page       │
                                              └──────────────────────────┘
 
 The code here makes no dynamic calls, because the compiler to WebAssembly refuses them.
 """
-module Viewer
+module ViewerCore
 
 include("commands.jl")
 

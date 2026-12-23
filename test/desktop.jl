@@ -2,7 +2,7 @@
 #
 # The shaders in the folder `desktop` are those of the experiment of 22 December, which draws an axis in a web page.
 using Test
-using WgpuMakie: Desktop, Viewer
+using WgpuMakie: Desktop, ViewerCore
 
 const DEVICE = Desktop.device()
 println(DEVICE)
@@ -24,38 +24,38 @@ end
 # A picture of 400 x 200 pixels: a rectangle, a line with a corner, a circle with a stroke, and a ring from curves, as a
 # letter is.
 function draw_all!(list, width = 400, height = 200)
-    uniform, storage = Viewer.UNIFORM, Viewer.STORAGE
-    reads(count) = (Viewer.Binding(Viewer.READS_UNIFORM, 0x3), ntuple(_ -> Viewer.Binding(Viewer.READS_BUFFER, 0x3), count)...)
-    targets = (Viewer.Target(Viewer.SCREEN_FORMAT, Viewer.COVER),)
+    uniform, storage = ViewerCore.UNIFORM, ViewerCore.STORAGE
+    reads(count) = (ViewerCore.Binding(ViewerCore.READS_UNIFORM, 0x3), ntuple(_ -> ViewerCore.Binding(ViewerCore.READS_BUFFER, 0x3), count)...)
+    targets = (ViewerCore.Target(ViewerCore.SCREEN_FORMAT, ViewerCore.COVER),)
     next = Ref(0)
     function plot!(id, name, topology, shared, arrays...)
-        Viewer.pipeline!(list, id, shader(name), reads(length(arrays)); targets, topology, samples = 4)
+        ViewerCore.pipeline!(list, id, shader(name), reads(length(arrays)); targets, topology, samples = 4)
         buffers = map((shared, arrays...)) do values
-            Viewer.buffer!(list, next[] += 1, length(values), values === shared ? uniform : storage)
-            Viewer.write!(list, next[], 0, values)
+            ViewerCore.buffer!(list, next[] += 1, length(values), values === shared ? uniform : storage)
+            ViewerCore.write!(list, next[], 0, values)
             next[]
         end
-        Viewer.group!(list, id, id, buffers...)
+        ViewerCore.group!(list, id, id, buffers...)
     end
-    plot!(1, "triangles", Viewer.TRIANGLES, uniforms(), bytes((10, 10, 0, 1), (50, 10, 0, 1), (10, 50, 0, 1), (50, 10, 0, 1), (50, 50, 0, 1), (10, 50, 0, 1)), bytes((1, 0, 0, 1)))
-    plot!(2, "lines", Viewer.STRIP, uniforms(), bytes((60, 10, 0, 1), (60, 50, 0, 1), (100, 50, 0, 1)), bytes((0, 0, 1, 1)), bytes(4))
+    plot!(1, "triangles", ViewerCore.TRIANGLES, uniforms(), bytes((10, 10, 0, 1), (50, 10, 0, 1), (10, 50, 0, 1), (50, 10, 0, 1), (50, 50, 0, 1), (10, 50, 0, 1)), bytes((1, 0, 0, 1)))
+    plot!(2, "lines", ViewerCore.STRIP, uniforms(), bytes((60, 10, 0, 1), (60, 50, 0, 1), (100, 50, 0, 1)), bytes((0, 0, 1, 1)), bytes(4))
     circle = bytes((30, 30), (-15, -15), (0, 0, 0), 0, (0, 0, 0, 1))
-    plot!(3, "markers", Viewer.STRIP, uniforms(strokewidth = 2), bytes((130, 30, 0, 1)), bytes((0, 1, 0, 1)), circle)
+    plot!(3, "markers", ViewerCore.STRIP, uniforms(strokewidth = 2), bytes((130, 30, 0, 1)), bytes((0, 1, 0, 1)), circle)
     ## A diamond with bent sides and the hole in it, cut where they turn between up and down. The hole goes the other way.
     side(a, c, b) = (a, c, b)
     diamond(r) = (left = (0.5 - r, 0.5); right = (0.5 + r, 0.5); top = (0.5, 0.5 - r); bottom = (0.5, 0.5 + r); k = 0.5 - r; m = 0.5 + r;
         (side(left, (k, k), top), side(top, (m, k), right), side(right, (m, m), bottom), side(bottom, (k, m), left)))
     turned(sides) = map(((a, c, b),) -> (b, c, a), sides)
     pieces = bytes((number for sides in (diamond(0.5), turned(diamond(0.25))) for side in sides for number in side)...)
-    plot!(4, "letters", Viewer.STRIP, uniforms(), bytes((175, 30, 0, 1)), bytes((0, 0, 0, 1)), circle, collect(reinterpret(UInt8, UInt32[0, 8])), pieces)
-    Viewer.texture!(list, 1, width, height, Viewer.SCREEN_FORMAT; samples = 4)
-    Viewer.render!(list, Viewer.Attachment(1; resolved = Viewer.SCREEN, clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
-    Viewer.viewport!(list, 0, 0, width, height, (0, 0, width, height))
-    Viewer.draw!(list, 1, 1, 6)
-    Viewer.draw!(list, 2, 2, 4, 2)
-    Viewer.draw!(list, 3, 3, 4)
-    Viewer.draw!(list, 4, 4, 4)
-    Viewer.finish!(list)
+    plot!(4, "letters", ViewerCore.STRIP, uniforms(), bytes((175, 30, 0, 1)), bytes((0, 0, 0, 1)), circle, collect(reinterpret(UInt8, UInt32[0, 8])), pieces)
+    ViewerCore.texture!(list, 1, width, height, ViewerCore.SCREEN_FORMAT; samples = 4)
+    ViewerCore.render!(list, ViewerCore.Attachment(1; resolved = ViewerCore.SCREEN, clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
+    ViewerCore.viewport!(list, 0, 0, width, height, (0, 0, width, height))
+    ViewerCore.draw!(list, 1, 1, 6)
+    ViewerCore.draw!(list, 2, 2, 4, 2)
+    ViewerCore.draw!(list, 3, 3, 4)
+    ViewerCore.draw!(list, 4, 4, 4)
+    ViewerCore.finish!(list)
     return list
 end
 
@@ -63,7 +63,7 @@ end
     @testset "Triangles, lines, markers and curves in a picture" begin
         picture = Desktop.Picture(DEVICE, 400, 200)
         host = Desktop.Host(DEVICE, picture)
-        Desktop.run!(host, draw_all!(Viewer.Commands()))
+        Desktop.run!(host, draw_all!(ViewerCore.Commands()))
         colors = Desktop.pixels(picture)
         ## The color at a place in points, with y up.
         at(x, y) = Int.(colors[2x + 1, 200 - 2y][1:3])
@@ -83,27 +83,27 @@ end
         picture = Desktop.Picture(DEVICE, 16, 16)
         host = Desktop.Host(DEVICE, picture)
         host.arrays[7] = bytes(-1, -1, 1, -1, -1, 1, 1, 1)
-        list = Viewer.Commands()
-        Viewer.buffer!(list, 1, 32, Viewer.STORAGE)
-        Viewer.fill!(list, 1, 0, 7, 0, 32)
-        Viewer.buffer!(list, 2, 32, Viewer.STORAGE)
-        Viewer.compute_pipeline!(list, 1, """
+        list = ViewerCore.Commands()
+        ViewerCore.buffer!(list, 1, 32, ViewerCore.STORAGE)
+        ViewerCore.fill!(list, 1, 0, 7, 0, 32)
+        ViewerCore.buffer!(list, 2, 32, ViewerCore.STORAGE)
+        ViewerCore.compute_pipeline!(list, 1, """
             @group(0) @binding(0) var<storage, read> given: array<vec2f>;
             @group(0) @binding(1) var<storage, read_write> made: array<vec2f>;
             @compute @workgroup_size(4) fn main(@builtin(global_invocation_id) id: vec3u) { made[id.x] = min(given[id.x], vec2f(0, 1)); }
-            """, (Viewer.Binding(Viewer.READS_BUFFER, Viewer.COMPUTING), Viewer.Binding(Viewer.WRITES_BUFFER, Viewer.COMPUTING)))
-        Viewer.group!(list, 1, 1, 1, 2)
-        Viewer.pipeline!(list, 2, """
+            """, (ViewerCore.Binding(ViewerCore.READS_BUFFER, ViewerCore.COMPUTING), ViewerCore.Binding(ViewerCore.WRITES_BUFFER, ViewerCore.COMPUTING)))
+        ViewerCore.group!(list, 1, 1, 1, 2)
+        ViewerCore.pipeline!(list, 2, """
             @group(0) @binding(0) var<storage, read> corners: array<vec2f>;
             @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(corners[i], 0, 1); }
             @fragment fn fs() -> @location(0) vec4f { return vec4f(0, 0, 1, 1); }
-            """, (Viewer.Binding(Viewer.READS_BUFFER, Viewer.VERTEX),); targets = (Viewer.Target(Viewer.SCREEN_FORMAT, Viewer.REPLACE),))
-        Viewer.group!(list, 2, 2, 2)
-        Viewer.compute!(list)
-        Viewer.dispatch!(list, 1, 1, 1)
-        Viewer.render!(list, Viewer.Attachment(Viewer.SCREEN; clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
-        Viewer.draw!(list, 2, 2, 4)
-        Viewer.finish!(list)
+            """, (ViewerCore.Binding(ViewerCore.READS_BUFFER, ViewerCore.VERTEX),); targets = (ViewerCore.Target(ViewerCore.SCREEN_FORMAT, ViewerCore.REPLACE),))
+        ViewerCore.group!(list, 2, 2, 2)
+        ViewerCore.compute!(list)
+        ViewerCore.dispatch!(list, 1, 1, 1)
+        ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
+        ViewerCore.draw!(list, 2, 2, 4)
+        ViewerCore.finish!(list)
         Desktop.run!(host, list)
         colors = Desktop.pixels(picture)
         @test all(==((0x00, 0x00, 0xff, 0xff)), colors[1:8, :])
@@ -113,10 +113,10 @@ end
 
     @testset "A fault in a shader is an error, and the host goes on" begin
         host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, 400, 200))
-        faulty = Viewer.Commands()
-        Viewer.pipeline!(faulty, 1, "nonsense", (); targets = ())
+        faulty = ViewerCore.Commands()
+        ViewerCore.pipeline!(faulty, 1, "nonsense", (); targets = ())
         @test_throws ErrorException Desktop.run!(host, faulty)
-        Desktop.run!(host, draw_all!(Viewer.Commands()))
+        Desktop.run!(host, draw_all!(ViewerCore.Commands()))
         @test Desktop.pixels(host.screen)[61, 141][1:3] == (0xff, 0x00, 0x00)
         close(host)
     end
@@ -145,7 +145,7 @@ end
     @testset "A window follows its size" begin
         window = Desktop.Window(DEVICE, "WgpuMakie test", 200, 100)
         host = Desktop.Host(DEVICE, window.surface)
-        list = draw_all!(Viewer.Commands(), window.surface.width, window.surface.height)
+        list = draw_all!(ViewerCore.Commands(), window.surface.width, window.surface.height)
         Desktop.run!(host, list)
         Desktop.GLFW.SetWindowSize(window.handle, 300, 150)
         resized = false
@@ -154,8 +154,8 @@ end
             ## The size of the last frame must be that of the window, or wgpu reports a fault.
             size = Desktop.GLFW.GetFramebufferSize(window.handle)
             empty!(list)
-            Viewer.render!(list, Viewer.Attachment(Viewer.SCREEN; clear = (1.0f0, 0.0f0, 0.0f0, 1.0f0)))
-            Viewer.finish!(list)
+            ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 0.0f0, 0.0f0, 1.0f0)))
+            ViewerCore.finish!(list)
             Desktop.run!(host, list)
             resized && (window.surface.width, window.surface.height) == (size.width, size.height) && break
             sleep(0.02)

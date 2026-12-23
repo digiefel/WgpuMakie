@@ -60,13 +60,13 @@ end
 drop!(things::Dict{UInt32}, id) = haskey(things, id) && free(pop!(things, id))
 
 "Run `commands` in their order. A fault in them throws an error, and the picture that they were drawing is lost."
-function run!(host::Host, commands::Viewer.Commands)
-    words = Viewer.Words(commands)
+function run!(host::Host, commands::ViewerCore.Commands)
+    words = ViewerCore.Words(commands)
     try
         while !isempty(words)
             start = words.at
-            operation = Viewer.next!(words, Viewer.Operation)
-            after = start + 8 + 4Viewer.next!(words, Int)
+            operation = ViewerCore.next!(words, ViewerCore.Operation)
+            after = start + 8 + 4ViewerCore.next!(words, Int)
             run!(host, words, operation, view(commands.bytes, start:(after - 1)))
             words.at = after
         end
@@ -78,53 +78,53 @@ function run!(host::Host, commands::Viewer.Commands)
     return
 end
 
-function run!(host::Host, words, operation::Viewer.Operation, command)
-    number() = Viewer.next!(words, Int)
-    id() = Viewer.next!(words, UInt32)
-    if operation == Viewer.BUFFER
+function run!(host::Host, words, operation::ViewerCore.Operation, command)
+    number() = ViewerCore.next!(words, Int)
+    id() = ViewerCore.next!(words, UInt32)
+    if operation == ViewerCore.BUFFER
         make_buffer!(host, id(), number(), number())
-    elseif operation == Viewer.WRITE
-        buffer, offset, bytes = id(), number(), Viewer.next!(words, Vector{UInt8})
+    elseif operation == ViewerCore.WRITE
+        buffer, offset, bytes = id(), number(), ViewerCore.next!(words, Vector{UInt8})
         write_buffer(host, buffer, offset, bytes)
-    elseif operation == Viewer.FILL
+    elseif operation == ViewerCore.FILL
         buffer, offset, source, first, count = id(), number(), id(), number(), number()
         write_buffer(host, buffer, offset, view(host.arrays[source], (first + 1):(first + count)))
-    elseif operation == Viewer.DROP_BUFFER
+    elseif operation == ViewerCore.DROP_BUFFER
         drop!(host.buffers, id())
-    elseif operation == Viewer.TEXTURE
-        make_texture!(host, id(), number(), number(), Viewer.next!(words, Viewer.Format), number(), number(), number())
-    elseif operation == Viewer.DROP_TEXTURE
+    elseif operation == ViewerCore.TEXTURE
+        make_texture!(host, id(), number(), number(), ViewerCore.next!(words, ViewerCore.Format), number(), number(), number())
+    elseif operation == ViewerCore.DROP_TEXTURE
         drop!(host.textures, id())
-    elseif operation == Viewer.RENDER_PIPELINE
+    elseif operation == ViewerCore.RENDER_PIPELINE
         make_pipeline!(host, id(), make_render_pipeline, words, view(command, 13:length(command)))
-    elseif operation == Viewer.COMPUTE_PIPELINE
+    elseif operation == ViewerCore.COMPUTE_PIPELINE
         make_pipeline!(host, id(), make_compute_pipeline, words, view(command, 13:length(command)))
-    elseif operation == Viewer.GROUP
-        make_group!(host, id(), id(), Viewer.next!(words, Vector{NTuple{3, UInt32}}))
-    elseif operation == Viewer.DROP_GROUP
+    elseif operation == ViewerCore.GROUP
+        make_group!(host, id(), id(), ViewerCore.next!(words, Vector{NTuple{3, UInt32}}))
+    elseif operation == ViewerCore.DROP_GROUP
         drop!(host.groups, id())
-    elseif operation == Viewer.COMPUTE
+    elseif operation == ViewerCore.COMPUTE
         end_pass!(host)
         host.computing = C.wgpuCommandEncoderBeginComputePass(encoder!(host), C_NULL)
-    elseif operation == Viewer.DISPATCH
+    elseif operation == ViewerCore.DISPATCH
         C.wgpuComputePassEncoderSetPipeline(host.computing, C.WGPUComputePipeline(host.pipelines[id()].handle))
         C.wgpuComputePassEncoderSetBindGroup(host.computing, 0, host.groups[id()], 0, C_NULL)
         C.wgpuComputePassEncoderDispatchWorkgroups(host.computing, id(), id(), id())
-    elseif operation == Viewer.RENDER
-        depth, clears, far = id(), Viewer.next!(words, Bool), Viewer.next!(words, Float32)
-        attachments = [Viewer.Attachment(id(), id(), Viewer.next!(words, Bool), Viewer.next!(words, NTuple{4, Float32})) for _ in 1:number()]
+    elseif operation == ViewerCore.RENDER
+        depth, clears, far = id(), ViewerCore.next!(words, Bool), ViewerCore.next!(words, Float32)
+        attachments = [ViewerCore.Attachment(id(), id(), ViewerCore.next!(words, Bool), ViewerCore.next!(words, NTuple{4, Float32})) for _ in 1:number()]
         start_drawing!(host, attachments, depth, clears, far)
-    elseif operation == Viewer.VIEWPORT
-        C.wgpuRenderPassEncoderSetViewport(host.drawing, Viewer.next!(words, NTuple{4, Float32})..., 0.0f0, 1.0f0)
-        C.wgpuRenderPassEncoderSetScissorRect(host.drawing, Viewer.next!(words, NTuple{4, UInt32})...)
-    elseif operation == Viewer.DRAW
+    elseif operation == ViewerCore.VIEWPORT
+        C.wgpuRenderPassEncoderSetViewport(host.drawing, ViewerCore.next!(words, NTuple{4, Float32})..., 0.0f0, 1.0f0)
+        C.wgpuRenderPassEncoderSetScissorRect(host.drawing, ViewerCore.next!(words, NTuple{4, UInt32})...)
+    elseif operation == ViewerCore.DRAW
         set_drawing!(host, id(), id())
         C.wgpuRenderPassEncoderDraw(host.drawing, id(), id(), 0, 0)
-    elseif operation == Viewer.DRAW_INDEXED
+    elseif operation == ViewerCore.DRAW_INDEXED
         set_drawing!(host, id(), id())
         C.wgpuRenderPassEncoderSetIndexBuffer(host.drawing, host.buffers[id()], C.WGPUIndexFormat_Uint32, 0, C.WGPU_WHOLE_SIZE)
         C.wgpuRenderPassEncoderDrawIndexed(host.drawing, id(), id(), 0, 0, 0)
-    elseif operation == Viewer.FINISH
+    elseif operation == ViewerCore.FINISH
         finish!(host)
     end
     return
@@ -149,21 +149,21 @@ function write_buffer(host, id, offset, bytes)
     return
 end
 
-function format(host::Host, format::Viewer.Format)
-    format == Viewer.SCREEN_FORMAT && return Desktop.format(host.screen)
-    format == Viewer.RGBA8 && return C.WGPUTextureFormat_RGBA8Unorm
-    format == Viewer.DEPTH32 && return C.WGPUTextureFormat_Depth32Float
-    format == Viewer.R32 && return C.WGPUTextureFormat_R32Float
-    format == Viewer.R32U && return C.WGPUTextureFormat_R32Uint
-    format == Viewer.RG32U && return C.WGPUTextureFormat_RG32Uint
-    format == Viewer.RGBA16 && return C.WGPUTextureFormat_RGBA16Float
+function format(host::Host, format::ViewerCore.Format)
+    format == ViewerCore.SCREEN_FORMAT && return Desktop.format(host.screen)
+    format == ViewerCore.RGBA8 && return C.WGPUTextureFormat_RGBA8Unorm
+    format == ViewerCore.DEPTH32 && return C.WGPUTextureFormat_Depth32Float
+    format == ViewerCore.R32 && return C.WGPUTextureFormat_R32Float
+    format == ViewerCore.R32U && return C.WGPUTextureFormat_R32Uint
+    format == ViewerCore.RG32U && return C.WGPUTextureFormat_RG32Uint
+    format == ViewerCore.RGBA16 && return C.WGPUTextureFormat_RGBA16Float
     return C.WGPUTextureFormat_R8Unorm
 end
 
 make_texture!(host, id, width, height, kind, samples, usage, levels) =
     replace!(host.textures, id, Texture(host.device, width, height, format(host, kind); samples, usage, levels))
 
-function Texture(device::Device, width, height, format; samples = 1, usage = Viewer.ATTACHMENT, levels = 1)
+function Texture(device::Device, width, height, format; samples = 1, usage = ViewerCore.ATTACHMENT, levels = 1)
     description = make(C.WGPUTextureDescriptor; usage, dimension = C.WGPUTextureDimension_2D, size = C.WGPUExtent3D(width, height, 1),
         format, mipLevelCount = levels, sampleCount = samples)
     handle = C.wgpuDeviceCreateTexture(device.handle, Ref(description))
@@ -200,16 +200,16 @@ function with_shader(f, host, code)
     end
 end
 
-function layout_entry(binding::Viewer.Binding, place)
+function layout_entry(binding::ViewerCore.Binding, place)
     access = binding.access
     buffer(type) = (; buffer = make(C.WGPUBufferBindingLayout; type))
     texture(sampleType, multisampled) = (; texture = make(C.WGPUTextureBindingLayout; sampleType, multisampled, viewDimension = C.WGPUTextureViewDimension_2D))
-    reads = access == Viewer.READS_UNIFORM ? buffer(C.WGPUBufferBindingType_Uniform) :
-        access == Viewer.READS_BUFFER ? buffer(C.WGPUBufferBindingType_ReadOnlyStorage) :
-        access == Viewer.WRITES_BUFFER ? buffer(C.WGPUBufferBindingType_Storage) :
-        access == Viewer.READS_TEXTURE ? texture(C.WGPUTextureSampleType_UnfilterableFloat, false) :
-        access == Viewer.READS_SAMPLES ? texture(C.WGPUTextureSampleType_UnfilterableFloat, true) :
-        texture(C.WGPUTextureSampleType_Depth, access == Viewer.READS_DEPTH_SAMPLES)
+    reads = access == ViewerCore.READS_UNIFORM ? buffer(C.WGPUBufferBindingType_Uniform) :
+        access == ViewerCore.READS_BUFFER ? buffer(C.WGPUBufferBindingType_ReadOnlyStorage) :
+        access == ViewerCore.WRITES_BUFFER ? buffer(C.WGPUBufferBindingType_Storage) :
+        access == ViewerCore.READS_TEXTURE ? texture(C.WGPUTextureSampleType_UnfilterableFloat, false) :
+        access == ViewerCore.READS_SAMPLES ? texture(C.WGPUTextureSampleType_UnfilterableFloat, true) :
+        texture(C.WGPUTextureSampleType_Depth, access == ViewerCore.READS_DEPTH_SAMPLES)
     return make(C.WGPUBindGroupLayoutEntry; binding = place - 1, visibility = binding.stages, reads...)
 end
 
@@ -224,39 +224,39 @@ function make_layouts(host, bindings)
     return group, pipeline
 end
 
-function blend_state(blend::Viewer.Blend)
+function blend_state(blend::ViewerCore.Blend)
     part(source, target) = C.WGPUBlendComponent(C.WGPUBlendOperation_Add, source, target)
-    blend == Viewer.COVER && return (both = part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha); C.WGPUBlendState(both, both))
-    blend == Viewer.ADD && return (both = part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_One); C.WGPUBlendState(both, both))
+    blend == ViewerCore.COVER && return (both = part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha); C.WGPUBlendState(both, both))
+    blend == ViewerCore.ADD && return (both = part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_One); C.WGPUBlendState(both, both))
     both = part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
     return C.WGPUBlendState(both, both)
 end
 
 function make_render_pipeline(host, words)
-    topology, samples = Viewer.next!(words, Viewer.Topology), Viewer.next!(words, Int)
-    depth = Viewer.Depth(Viewer.next!(words, Viewer.Format), Viewer.next!(words, Viewer.DepthTest), Viewer.next!(words, Bool))
-    targets = Viewer.next!(words, Vector{Viewer.Target})
-    layout, pipeline_layout = make_layouts(host, Viewer.next!(words, Vector{Viewer.Binding}))
-    code = Viewer.next!(words, Vector{UInt8})
+    topology, samples = ViewerCore.next!(words, ViewerCore.Topology), ViewerCore.next!(words, Int)
+    depth = ViewerCore.Depth(ViewerCore.next!(words, ViewerCore.Format), ViewerCore.next!(words, ViewerCore.DepthTest), ViewerCore.next!(words, Bool))
+    targets = ViewerCore.next!(words, Vector{ViewerCore.Target})
+    layout, pipeline_layout = make_layouts(host, ViewerCore.next!(words, Vector{ViewerCore.Binding}))
+    code = ViewerCore.next!(words, Vector{UInt8})
     blends = [blend_state(target.blend) for target in targets]
     vs, fs = "vs", "fs"
     handle = with_shader(host, code) do shader
         GC.@preserve blends vs fs begin
             colors = [make(C.WGPUColorTargetState; format = format(host, target.format), writeMask = EVERY_COLOR,
-                          blend = target.blend == Viewer.REPLACE ? Ptr{C.WGPUBlendState}(0) : pointer(blends, k)) for (k, target) in enumerate(targets)]
+                          blend = target.blend == ViewerCore.REPLACE ? Ptr{C.WGPUBlendState}(0) : pointer(blends, k)) for (k, target) in enumerate(targets)]
             GC.@preserve colors begin
                 fragment = Ref(make(C.WGPUFragmentState; _module = shader, entryPoint = view_of(fs), targetCount = length(colors), targets = pointer(colors)))
                 face = make(C.WGPUStencilFaceState; compare = C.WGPUCompareFunction_Always, failOp = C.WGPUStencilOperation_Keep,
                     depthFailOp = C.WGPUStencilOperation_Keep, passOp = C.WGPUStencilOperation_Keep)
-                compare = depth.test == Viewer.ALWAYS ? C.WGPUCompareFunction_Always : depth.test == Viewer.NEARER ? C.WGPUCompareFunction_Less : C.WGPUCompareFunction_LessEqual
+                compare = depth.test == ViewerCore.ALWAYS ? C.WGPUCompareFunction_Always : depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : C.WGPUCompareFunction_LessEqual
                 depths = Ref(make(C.WGPUDepthStencilState; format = format(host, depth.format), depthWriteEnabled = depth.writes ? C.WGPUOptionalBool_True : C.WGPUOptionalBool_False,
                     depthCompare = compare, stencilFront = face, stencilBack = face))
                 GC.@preserve fragment depths begin
                     description = make(C.WGPURenderPipelineDescriptor; layout = pipeline_layout,
                         vertex = make(C.WGPUVertexState; _module = shader, entryPoint = view_of(vs)),
-                        primitive = make(C.WGPUPrimitiveState; topology = topology == Viewer.STRIP ? C.WGPUPrimitiveTopology_TriangleStrip : C.WGPUPrimitiveTopology_TriangleList,
+                        primitive = make(C.WGPUPrimitiveState; topology = topology == ViewerCore.STRIP ? C.WGPUPrimitiveTopology_TriangleStrip : C.WGPUPrimitiveTopology_TriangleList,
                             frontFace = C.WGPUFrontFace_CCW, cullMode = C.WGPUCullMode_None),
-                        depthStencil = depth.format == Viewer.SCREEN_FORMAT ? Ptr{C.WGPUDepthStencilState}(0) : Base.unsafe_convert(Ptr{C.WGPUDepthStencilState}, depths),
+                        depthStencil = depth.format == ViewerCore.SCREEN_FORMAT ? Ptr{C.WGPUDepthStencilState}(0) : Base.unsafe_convert(Ptr{C.WGPUDepthStencilState}, depths),
                         multisample = make(C.WGPUMultisampleState; count = samples, mask = typemax(UInt32)),
                         fragment = isempty(targets) ? Ptr{C.WGPUFragmentState}(0) : Base.unsafe_convert(Ptr{C.WGPUFragmentState}, fragment))
                     C.wgpuDeviceCreateRenderPipeline(host.device.handle, Ref(description))
@@ -270,8 +270,8 @@ function make_render_pipeline(host, words)
 end
 
 function make_compute_pipeline(host, words)
-    layout, pipeline_layout = make_layouts(host, Viewer.next!(words, Vector{Viewer.Binding}))
-    code, main = Viewer.next!(words, Vector{UInt8}), "main"
+    layout, pipeline_layout = make_layouts(host, ViewerCore.next!(words, Vector{ViewerCore.Binding}))
+    code, main = ViewerCore.next!(words, Vector{UInt8}), "main"
     handle = with_shader(host, code) do shader
         GC.@preserve main C.wgpuDeviceCreateComputePipeline(host.device.handle,
             Ref(make(C.WGPUComputePipelineDescriptor; layout = pipeline_layout, compute = make(C.WGPUComputeState; _module = shader, entryPoint = view_of(main)))))
@@ -314,7 +314,7 @@ function end_pass!(host)
     return
 end
 
-target_view(host::Host, texture) = texture == Viewer.NOTHING ? C.WGPUTextureView(0) : texture == Viewer.SCREEN ? view!(host.screen) : first(host.textures[texture].views)
+target_view(host::Host, texture) = texture == ViewerCore.NOTHING ? C.WGPUTextureView(0) : texture == ViewerCore.SCREEN ? view!(host.screen) : first(host.textures[texture].views)
 
 function start_drawing!(host, attachments, depth, clears, far)
     end_pass!(host)
@@ -324,7 +324,7 @@ function start_drawing!(host, attachments, depth, clears, far)
         depthStoreOp = C.WGPUStoreOp_Store, depthClearValue = far))
     GC.@preserve colors depths begin
         description = make(C.WGPURenderPassDescriptor; colorAttachmentCount = length(colors), colorAttachments = pointer(colors),
-            depthStencilAttachment = depth == Viewer.NOTHING ? Ptr{C.WGPURenderPassDepthStencilAttachment}(0) : Base.unsafe_convert(Ptr{C.WGPURenderPassDepthStencilAttachment}, depths))
+            depthStencilAttachment = depth == ViewerCore.NOTHING ? Ptr{C.WGPURenderPassDepthStencilAttachment}(0) : Base.unsafe_convert(Ptr{C.WGPURenderPassDepthStencilAttachment}, depths))
         host.drawing = C.wgpuCommandEncoderBeginRenderPass(encoder!(host), Ref(description))
     end
     return
