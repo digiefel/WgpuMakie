@@ -1,0 +1,29 @@
+name: timing
+on: push
+jobs:
+  timing:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: aa56f406d57f386515b9656be15d350342c2fa89
+          path: package
+      - run: cargo build --release --locked -p wgpu-makie-library
+        working-directory: package/crates
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+        with:
+          cache-name: timing
+      - run: julia --project=package -e 'using Pkg; Pkg.instantiate()'
+      - run: |
+          for round in 1 2; do
+            for viewer in rust julia; do
+              for limit in 4000000000 1000; do
+                WGPUMAKIE_FEWEST_PIECES=$limit julia --project=package large-plots.jl $viewer
+              done
+            done
+          done
