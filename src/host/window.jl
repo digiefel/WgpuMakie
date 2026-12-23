@@ -435,7 +435,8 @@ end
 # Only macOS uses the place of the pointer here, and it counts from the top left corner of the main screen, as GLFW does.
 function is_over_window(watch::At{InputWatch})
     event = ccall(there(watch.event), Address, (Ptr{Cvoid},), C_NULL)
-    event == C_NULL && return true
+    ## Without an event, macOS doesn't tell where the pointer is.
+    event == 0 && return true
     at = ccall(there(watch.pointer), ScreenPoint, (Address,), event)
     ccall(there(watch.release), Cvoid, (Address,), event)
     return watch.left <= at.x && at.x <= watch.right && watch.top <= at.y && at.y <= watch.bottom

@@ -222,12 +222,12 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
 
     @testset "A resting window on macOS wakes Julia only for input that can be for it" begin
         ## Functions in place of those of macOS, with the same arguments. They count the input of a user who works in two programs.
-        global WOKEN, INPUTS, MODIFIERS, POINTER = 0, 1, 0, (900.0, 900.0)
+        global WOKEN, INPUTS, MODIFIERS, POINTER, GIVEN, RELEASED = 0, 1, 0, (900.0, 900.0), Ptr{Cvoid}(1), Ptr{Cvoid}[]
         send = @cfunction(_ -> (global WOKEN += 1; Cint(0)), Cint, (Ptr{Cvoid},))
         count = @cfunction((_, kind) -> UInt32(kind == 12 ? MODIFIERS : INPUTS), UInt32, (Int32, UInt32))
-        event = @cfunction(_ -> Ptr{Cvoid}(1), Ptr{Cvoid}, (Ptr{Cvoid},))
+        event = @cfunction(_ -> GIVEN, Ptr{Cvoid}, (Ptr{Cvoid},))
         place = @cfunction(_ -> ComplexF64(POINTER...), ComplexF64, (Ptr{Cvoid},))
-        release = @cfunction(_ -> nothing, Cvoid, (Ptr{Cvoid},))
+        release = @cfunction(event -> (push!(RELEASED, event); nothing), Cvoid, (Ptr{Cvoid},))
         watch = Ref(Desktop.InputWatch(send, C_NULL, (count, event, place, release), 1000))
         set!(name, value) = GC.@preserve watch unsafe_store!(Ptr{fieldtype(Desktop.InputWatch, name)}(Base.unsafe_convert(Ptr{Desktop.InputWatch}, watch) +
             fieldoffset(Desktop.InputWatch, Base.fieldindex(Desktop.InputWatch, name))), value)
@@ -252,6 +252,10 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         @test use!((900.0, 50.0)) == 4
         @test use!((800.0, 50.0)) == 0
         @test use!(; modifiers = 1) == 4
+        ## If macOS doesn't tell where the pointer is, it may be over the window.
+        global GIVEN = C_NULL
+        @test use!() == 4
+        @test !isempty(RELEASED) && !(C_NULL in RELEASED)
         set!(:is_focused, 1)
         @test use!() == 4
         @test wakes(1000) == 1
