@@ -127,6 +127,85 @@ end
     end
 end
 
+@testset "Plots with depth" begin
+    # The user looks from above onto a scene of 100 x 100, where a higher `z` is nearer.
+    box(x, y, z, side) = Rect3f(Point3f(x, y, z), Vec3f(side))
+
+    @testset "What is nearer hides what is behind it, in any order of the plots" begin
+        fig, scene = pixels_scene()
+        mesh!(scene, box(40, 20, 50, 40); color = :red, shading = false)
+        mesh!(scene, box(20, 20, 0, 40); color = :blue, shading = false)
+        seen = picture(fig)
+        @test is_color(seen[50, 60], :red) && is_color(seen[30, 60], :blue)
+    end
+
+    @testset "Light falls on a mesh from one side" begin
+        for (light, place) in ((DirectionalLight(RGBf(1, 1, 1), Vec3f(1, 0, -1)), 25), (PointLight(RGBf(1, 1, 1), Point3f(100, 50, 60)), 75),
+                (SpotLight(RGBf(1, 1, 1), Point3f(75, 50, 100), Vec3f(0, 0, -1), Vec2f(0.2, 0.3)), 75),
+                (RectLight(RGBf(1, 1, 1), Rect2f(65, 0, 20, 100)), 75))
+            fig = Figure(size = (100, 100))
+            scene = Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = campixel!, lights = [AmbientLight(RGBf(0.1, 0.1, 0.1)), light])
+            mesh!(scene, Sphere(Point3f(50, 50, 0), 40.0f0); color = :white)
+            seen = picture(fig)
+            @test seen[place, 50][1] > seen[100 - place, 50][1] + 40
+        end
+    end
+
+    @testset "One mesh shows at many places, each with its own size and color" begin
+        fig, scene = pixels_scene()
+        places = Observable([Point3f(20, 50, 0), Point3f(50, 50, 0), Point3f(80, NaN, 0)])
+        meshscatter!(scene, places; marker = box(-0.5, -0.5, -0.5, 1), markersize = [Vec3f(10), Vec3f(20, 40, 10), Vec3f(10)], color = [:red, :blue, :lime], shading = false)
+        viewer = TestViewer(fig)
+        seen = draw!(viewer, fig).picture
+        @test [count_color(seen, c) for c in (:red, :blue, :lime)] == [100, 800, 0]
+        places[] = [Point3f(20, 50, 0), Point3f(50, 50, 0), Point3f(80, 50, 0)]
+        @test count_color(draw!(viewer, fig).picture, :lime) == 100
+    end
+
+    @testset "A volume shows its highest value, a surface, or smoke" begin
+        values = zeros(Float32, 20, 20, 20)
+        values[8:13, 8:13, 8:13] .= 1
+        function seen(; kw...)
+            fig, scene = pixels_scene()
+            volume!(scene, 0 .. 100, 0 .. 100, 0 .. 100, values; colormap = [:red, :blue], colorrange = (0, 1), kw...)
+            return picture(fig)
+        end
+        highest = seen(algorithm = :mip)
+        @test is_color(highest[50, 50], :blue) && is_color(highest[10, 10], :red)
+        surface = seen(algorithm = :iso, isovalue = 1, isorange = 0.4, shading = false)
+        @test is_color(surface[50, 50], :blue) && is_color(surface[10, 10], :white)
+        ## With an opacity of 1 for the length of the box, a share of 1 - 1/e of the light is held back.
+        smoke = seen(algorithm = :absorption, absorption = 1, colormap = [:black, :black])
+        @test smoke[50, 50][1] ≈ 255 / exp(1) atol = 3
+    end
+
+    @testset "Voxels show their colors, with gaps between them" begin
+        fig, scene = pixels_scene()
+        voxels!(scene, 0 .. 100, 0 .. 100, 0 .. 100, reshape(UInt8[1, 2, 2, 0], 2, 2, 1); color = [:red, :blue], gap = 0.2, shading = false)
+        seen = picture(fig)
+        @test is_color(seen[25, 75], :red) && is_color(seen[75, 75], :blue) && is_color(seen[25, 25], :blue)
+        @test is_color(seen[75, 25], :white) && is_color(seen[50, 75], :white)
+        @test count_color(seen, :red) ≈ 40^2 atol = 100
+    end
+
+    @testset "See-through plots look the same in any order" begin
+        function seen(order)
+            fig, scene = pixels_scene()
+            mesh!(scene, box(0, 0, 0, 30); color = :gray, shading = false)
+            for (z, color) in order
+                mesh!(scene, Rect3f(Point3f(0, 0, z), Vec3f(60, 60, 0)); color = (color, 0.5), transparency = true, shading = false)
+            end
+            return picture(fig)
+        end
+        order = [(50, :red), (60, :blue), (-50, :lime)]
+        one, other = seen(order), seen(reverse(order))
+        @test maximum(maximum(abs.(Int.(a) .- Int.(b))) for (a, b) in zip(one, other)) <= 1
+        ## The green one lies behind the gray box.
+        @test one[10, 90][2] < one[50, 50][2]
+        @test is_color(one[90, 50], :white)
+    end
+end
+
 @testset "The viewer gets only what changed, and draws the same as a new one" begin
     fig = Figure(size = (400, 300))
     ax = Axis(fig[1, 1]; title = "Signal")

@@ -87,7 +87,9 @@ compares its picture with one or more others:
 - `check`: a test of the picture written for that plot
 - `julia`: with the option `julia = true`, the Julia viewer's picture of the same figure against the Rust viewer's. In
   `marker_zoo`, they differ because the Rust viewer, like GLMakie, makes the stroke and glow of a stretched marker wider on
-  its long side. The Julia viewer gives them the width that the plot asks for, as CairoMakie does.
+  its long side. The Julia viewer gives them the width that the plot asks for, as CairoMakie does. In `brain_scan`, they
+  differ because the Rust viewer draws smoke denser than GLMakie does, and the surfaces of `contour!` without light. The
+  Julia viewer draws both like GLMakie.
 - `julia-fresh`: the same picture of the Julia viewer against that of one that starts anew
 
 In a line about a failure, `fresh` and `split` stand for the first frame after a step, and `fresh2` and `split2` for the

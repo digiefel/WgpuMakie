@@ -29,8 +29,22 @@ function pictures_and_points()
     scatter!(ax, points; color = rand(random, 500))
     return fig, () -> (points[] = rand(random, Point2f, 500); hidespines!(ax))
 end
+# Light, one mesh at many places, see-through plots, a volume and voxels.
+function depths()
+    fig = Figure(size = (400, 300))
+    r = range(-1, 1; length = 16)
+    heights = Observable([sin(3x) * cos(3y) / 3 for x in r, y in r])
+    ax = Axis3(fig[1, 1])
+    surface!(ax, r, r, heights)
+    mesh!(ax, Sphere(Point3f(0, 0, 0.5), 0.3f0); color = (:red, 0.5), transparency = true)
+    meshscatter!(LScene(fig[1, 2]; show_axis = false), [Point3f(i, j, 0) for i in 1:3 for j in 1:3]; color = 1:9, markersize = 0.4)
+    values = [Float32(exp(-3(x^2 + y^2 + z^2))) for x in r, y in r, z in r]
+    volume!(LScene(fig[2, 1]; show_axis = false), -1 .. 1, -1 .. 1, -1 .. 1, values; algorithm = :absorption, absorption = 4.0f0)
+    voxels!(LScene(fig[2, 2]; show_axis = false), -1 .. 1, -1 .. 1, -1 .. 1, [v > 0.3 ? v : NaN32 for v in values]; gap = 0.1)
+    return fig, () -> (heights[] = -heights[])
+end
 
-for figure in (lines_and_letters, pictures_and_points)
+for figure in (lines_and_letters, pictures_and_points, depths)
     fig, change! = figure()
     description, core, size = Description(), ViewerCore.Core(), 2 .* widths(viewport(fig.scene)[])
     host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, size...))

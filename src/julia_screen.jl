@@ -17,11 +17,11 @@
 """
     JuliaScreen
 
-A Makie screen that draws with the viewer written in Julia, for `WgpuMakie.activate!(viewer = :julia)`. It draws 2D figures
+A Makie screen that draws with the viewer written in Julia, for `WgpuMakie.activate!(viewer = :julia)`. It draws figures
 in a window and into pictures.
 
 TODO: It lacks what the program in Rust adds to Makie: the toolbar, the plot editor, tooltips and the selection by a
-rectangle. It draws no surfaces, volumes, voxels or one mesh at many places.
+rectangle. It draws no voxels with a picture on their sides (`uvmap`).
 """
 mutable struct JuliaScreen <: Makie.MakieScreen
     config::ScreenConfig
