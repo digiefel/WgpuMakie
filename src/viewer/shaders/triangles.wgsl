@@ -41,6 +41,9 @@ struct Corner {
   //#else
   out.color = final_color(in.color);
   //#end
+  //#if PRESENCE
+  out.color.a *= plot.presence;
+  //#end
   if (out.color.a <= 0) { discard; }
   out.color = covering(out.color);
   return out;

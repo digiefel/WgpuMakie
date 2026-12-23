@@ -11,20 +11,24 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
  * Open a figure on `canvas`. `read` takes the bytes of a figure description, as `WgpuMakie.describe` gives them, and later
  * what changed. `draw` draws the figure at the size of the canvas, with `px` pixels for each unit of the figure. The
  * figure draws itself again when a shader is ready.
+ *
+ * To turn a figure into another one, `read` both, each with a number for its `state`. `move(1, 2, 0.5)` then shows the
+ * middle between the states 1 and 2 from the next `draw` on.
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([load(), device(fail)])
-  let core, memory, px = 1, waiting = 0, messages = []
+  let core, memory, px = 1, shown = [1, 1, 0], waiting = 0, messages = []
   const redraw = () => { core.ready(); waiting ||= requestAnimationFrame(() => { waiting = 0; figure.draw(px) }) }
   const host = new Host(card, canvas, number => messages[number - 1], redraw, fail)
   const gpu = { byte: (number, i) => messages[number - 1][i - 1], run: (start, count) => host.run(memory.buffer, start, count) }
   core = (await WebAssembly.instantiate(module, { gpu })).exports
   memory = core.memory
   const figure = {
-    read(message) { core.read(messages.push(message), message.length) },
+    read(message, state = 1) { core.read(messages.push(message), message.length, state) },
+    move(first, second, moment) { shown = [first, second, moment] },
     draw(ratio = px) {
       px = ratio
-      core.draw(canvas.width, canvas.height, px)
+      core.draw(...shown, canvas.width, canvas.height, px)
       // The arrays are on the graphics card now.
       messages = []
     },

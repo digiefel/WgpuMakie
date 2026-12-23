@@ -186,6 +186,9 @@ fn line_color(in: Corner) -> vec4f {
   if (neighbor_draws(in)) { discard; }
   out.color = line_color(in);
   out.color.a *= coverage(in);
+  //#if PRESENCE
+  out.color.a *= presence_at(in.point);
+  //#end
   if (out.color.a <= 0.001) { discard; }
   out.color = covering(out.color);
   //#end

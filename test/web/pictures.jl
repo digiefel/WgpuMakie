@@ -1,9 +1,10 @@
 # Write a few figures for `check.mjs`, which draws them in a web page: the description of each figure, what changed after a
-# step, and the pictures that the desktop host draws, as bytes with red, green, blue and alpha for each pixel.
+# step, and the pictures that the desktop host draws, as bytes with red, green, blue and alpha for each pixel. For a
+# transition, write the descriptions of its two figures and pictures of moments between them.
 #
 #     julia --project=. test/web/pictures.jl <folder>
 using WgpuMakie, Random
-using WgpuMakie: Description, describe!, ViewerCore, Desktop
+using WgpuMakie: Description, describe, describe!, ViewerCore, Desktop
 
 const FOLDER = mkpath(ARGS[1])
 const DEVICE = Desktop.device()
@@ -40,5 +41,31 @@ for figure in (lines_and_letters, pictures_and_points)
         ViewerCore.read!(core, bytes, 1)
         Desktop.run!(host, ViewerCore.draw!(core, size..., 2.0f0))
         write(joinpath(FOLDER, "$figure-$step.pixels"), Desktop.pixels(host.screen))
+    end
+end
+
+# A line with other limits, a title that melts, a label that is written, and a band that appears.
+function transition()
+    first, second = Figure(size = (400, 300)), Figure(size = (400, 300))
+    x = 0:0.1:10
+    ax = Axis(first[1, 1]; title = "Free pendulum")
+    lines!(ax, x, sin.(x))
+    ax = Axis(second[1, 1]; title = "Damped oscillation", xlabel = "time (s)", titlesize = 24)
+    lines!(ax, x, 2 .* sin.(x) .* exp.(-x ./ 5); color = :red, linewidth = 4)
+    band!(ax, x, zero(x), exp.(-x); color = (:green, 0.3))
+    return first, second
+end
+
+let (first, second) = transition(), moments = (0.2, 0.45, 0.8), core = ViewerCore.Core(), size = 2 .* widths(viewport(first.scene)[])
+    host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, size...))
+    for (state, fig) in enumerate((first, second))
+        bytes = host.arrays[state] = describe(fig)
+        write(joinpath(FOLDER, "transition-$state.state"), bytes)
+        ViewerCore.read!(core, bytes, state, 1, length(bytes), state)
+    end
+    write(joinpath(FOLDER, "transition.json"), "[$(join(moments, ", "))]")
+    for (step, moment) in enumerate(moments)
+        Desktop.run!(host, ViewerCore.draw_between!(core, 1, 2, Float32(moment), size..., 2.0f0))
+        write(joinpath(FOLDER, "transition-$(step - 1).pixels"), Desktop.pixels(host.screen))
     end
 end

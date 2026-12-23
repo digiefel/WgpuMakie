@@ -66,6 +66,8 @@ export class Host {
       pipelines.set(key, pipeline)
       pipeline.compiled = compiling = compiling.then(async () => {
         const module = this.device.createShaderModule({ code: text(4 * code + 4, 4 * code + 4 + words[code]) })
+        const { messages } = await module.getCompilationInfo(), faults = messages.filter(({ type }) => type === 'error')
+        if (faults.length) throw new Error(faults.map(({ lineNum, message }) => `Line ${lineNum} of a shader: ${message}`).join('\n'))
         pipeline.made = await make(this.device.createPipelineLayout({ bindGroupLayouts: [layout] }), module)
       }).catch(error => this.fail(error.message))
     }

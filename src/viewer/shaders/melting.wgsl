@@ -1,0 +1,147 @@
+// A string that turns into another one: it melts into drops, which flow and become solid again as the letters of the other.
+// Each string is one rectangle. For a pixel, the shader computes which share of a rectangle around it is ink. A larger
+// rectangle gives rounder drops, and where there is enough ink, there is liquid.
+//
+// The array `strings` describes the strings of a text, and then its letters:
+//
+//     ┌─────────┬───────────────────────────────────────────────────────────┬──────────────────────────────────────┐
+//     │ how many│ for each string: its first letter in the text, where its   │ for each letter: the lower left      │
+//     │ strings │ letters begin in this array, how many it has, the lower left│ corner, the width and the height of  │
+//     │         │ and the upper right corner of its box, how thick its strokes│ its rectangle, and where its outline │
+//     │         │ are, and which share of the box is ink                     │ begins in `outlines`                 │
+//     └─────────┴───────────────────────────────────────────────────────────┴──────────────────────────────────────┘
+//
+// All lengths are in the units of `markerspace`, from the anchor of the text and before it is turned.
+
+struct Corner {
+  @builtin(position) @invariant at: vec4f,
+  @location(0) p: vec2f,
+  @location(1) @interpolate(flat) string: u32,
+  @location(2) @interpolate(flat) first_color: vec4f,
+  @location(3) @interpolate(flat) second_color: vec4f,
+}
+
+// A string: its letters, its box, how thick its strokes are and which share of the box is ink.
+struct String { letters: u32, count: u32, low: vec2f, high: vec2f, thick: f32, ink: f32 }
+fn first_string(i: u32) -> String {
+  let k = 1 + 9 * i;
+  return String(u32(strings_at(k + 1)), u32(strings_at(k + 2)), vec2f(strings_at(k + 3), strings_at(k + 4)),
+    vec2f(strings_at(k + 5), strings_at(k + 6)), strings_at(k + 7), strings_at(k + 8));
+}
+fn second_string(i: u32) -> String {
+  let k = 1 + 9 * i;
+  return String(u32(next_strings_at(k + 1)), u32(next_strings_at(k + 2)), vec2f(next_strings_at(k + 3), next_strings_at(k + 4)),
+    vec2f(next_strings_at(k + 5), next_strings_at(k + 6)), next_strings_at(k + 7), next_strings_at(k + 8));
+}
+fn height_of(a: String, b: String) -> f32 { return max(a.high.y - a.low.y, b.high.y - b.low.y); }
+
+fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+
+@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
+  var out: Corner;
+  let a = first_string(i);
+  let b = second_string(i);
+  let one = u32(strings_at(1 + 9 * i));
+  let other = u32(next_strings_at(1 + 9 * i));
+  let room = 0.6 * height_of(a, b);
+  let low = min(a.low, b.low) - room;
+  let high = max(a.high, b.high) + room;
+  out.p = select(low, high, vec2<bool>((corner >> 1) == 1, (corner & 1) == 1));
+  let anchor = mix(position_at(one), next_position_at(other), smoothstep(0, 1, plot.moment));
+  let q = normalize(mix(rotation_at(one), next_rotation_at(other), plot.moment));
+  let space = u32(plot.markerspace);
+  var place = scene.from_clip[space] * to_clip(anchor);
+  out.at = scene.to_clip[space] * vec4f(place.xyz / place.w + turn(q, vec3f(out.p, 0)), 1);
+  out.at.z = picture_depth(out.at.z, out.at.w, plot.depth_shift);
+  out.string = i;
+  out.first_color = color_at(one);
+  out.second_color = next_color_at(other);
+  return out;
+}
+
+// The outlines of the second text have numbers from here on.
+const NEXT = 0x80000000u;
+fn curve_at(i: u32) -> f32 {
+  if (i >= NEXT) { return next_outlines_at(i - NEXT); }
+  return outlines_at(i);
+}
+
+struct Letter { corner: vec2f, size: vec2f, outline: u32 }
+fn letter_of(at: u32, is_next: bool) -> Letter {
+  if (is_next) {
+    return Letter(vec2f(next_strings_at(at), next_strings_at(at + 1)), vec2f(next_strings_at(at + 2), next_strings_at(at + 3)), NEXT + u32(next_strings_at(at + 4)));
+  }
+  return Letter(vec2f(strings_at(at), strings_at(at + 1)), vec2f(strings_at(at + 2), strings_at(at + 3)), u32(strings_at(at + 4)));
+}
+
+// The share of a rectangle around `p` that the letters of a string cover.
+fn ink_in(string: String, is_next: bool, p: vec2f, size: vec2f) -> f32 {
+  var sum = 0.0;
+  for (var k = 0u; k < string.count; k++) {
+    let letter = letter_of(string.letters + 5 * k, is_next);
+    let low = p - 0.5 * size - letter.corner;
+    if (any(low > letter.size) || any(low + size < vec2f(0)) || any(letter.size <= vec2f(0))) { continue; }
+    let share = size / letter.size;
+    let uv = low / letter.size;
+    sum += covered_share(letter.outline, vec2f(uv.x, 1 - uv.y - share.y), share);
+  }
+  return sum;
+}
+
+// The ink around `p`, where 1 is just enough for a liquid. `mixed` says how far the liquid has become the second string.
+fn ink_at(a: String, b: String, p: vec2f, round: f32, wide: vec2f, mixed: f32, level: vec2f) -> f32 {
+  // The liquid flows from the width of one string to that of the other.
+  let left = mix(a.low.x, b.low.x, mixed);
+  let width = mix(a.high.x, b.high.x, mixed) - left;
+  let width_a = max(a.high.x - a.low.x, 1e-3);
+  let width_b = max(b.high.x - b.low.x, 1e-3);
+  // Nine rectangles that overlap, where those in the middle count more, make smooth drops.
+  var ink = 0.0;
+  let samples = select(9, 1, round <= 0);
+  for (var k = 0; k < samples; k++) {
+    let o = select(vec2f(f32(k % 3), f32(k / 3)) - 1, vec2f(0), samples == 1);
+    let weight = select((2 - abs(o.x)) * (2 - abs(o.y)) / 16, 1, samples == 1);
+    let q = p + 0.5 * round * o;
+    let along = (q.x - left) / width;
+    if (mixed < 1) { ink += weight * (1 - mixed) / level.x * ink_in(a, false, vec2f(a.low.x + along * width_a, q.y), wide * vec2f(width_a / width, 1)); }
+    if (mixed > 0) { ink += weight * mixed / level.y * ink_in(b, true, vec2f(b.low.x + along * width_b, q.y), wide * vec2f(width_b / width, 1)); }
+  }
+  return ink;
+}
+
+@fragment fn fs(in: Corner) -> Painted {
+  var out: Painted;
+  let a = first_string(in.string);
+  let b = second_string(in.string);
+  let pixel = max(fwidth(in.p), vec2f(1e-6));
+  // The left end of the string melts first.
+  let left = min(a.low.x, b.low.x);
+  let late = clamp((in.p.x - left) / (max(a.high.x, b.high.x) - left), 0, 1);
+  let time = clamp(1.3 * plot.moment - 0.3 * late, 0, 1);
+  let heat = smoothstep(0, 0.42, time) * (1 - smoothstep(0.58, 1, time));
+  let mixed = smoothstep(0.36, 0.64, time);
+  // How much ink makes a liquid: half of what lies around the middle of a stroke, or around the middle of the string.
+  let round = height_of(a, b) * heat * 0.14;
+  let wide = pixel + round;
+  let level = mix(0.5, 0.6, heat) * max(clamp(0.8 * vec2f(a.thick, b.thick) / (1.5 * round + 1e-6), vec2f(0), vec2f(1)), vec2f(a.ink, b.ink));
+  let ink = ink_at(a, b, in.p, round, wide, mixed, level);
+  // From one pixel to the next, the ink can't change by more than this.
+  let most = max(pixel.x / wide.x, pixel.y / wide.y) / min(level.x, level.y);
+  var edge = select(0.0, 1.0, ink > 1);
+  if (round <= 0) {
+    edge = clamp(0.5 * ink, 0, 1);
+  } else if (abs(ink - 1) < most) {
+    // Near the edge of the liquid, how fast the ink changes gives an edge that is one pixel wide. `dpdx` is wrong where the
+    // two triangles of the rectangle meet.
+    let change = vec2f(
+      ink_at(a, b, in.p + vec2f(pixel.x, 0), round, wide, mixed, level),
+      ink_at(a, b, in.p + vec2f(0, pixel.y), round, wide, mixed, level),
+    ) - ink;
+    let liquid = clamp((ink - 1) / max(length(change), 0.1 * most) + 0.5, 0, 1);
+    edge = mix(clamp(0.5 * ink, 0, 1), liquid, smoothstep(0, 0.1, heat));
+  }
+  let color = mix(in.first_color, in.second_color, mixed);
+  out.color = covering(vec4f(color.rgb, color.a * edge));
+  if (out.color.a <= 0.001) { discard; }
+  return out;
+}

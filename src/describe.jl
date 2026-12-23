@@ -23,10 +23,11 @@ struct Outlines
     places::Dict{UInt32, Int}
 end
 """
-    Description()
+    Description(; transitions = false)
 
 What the viewer knows of a figure: the number of each scene and plot, and the version of each array. See
-[`describe!`](@ref).
+[`describe!`](@ref). With `transitions`, it also gets what it needs to turn the figure into another one: the names of the
+parts, the values of ticks, and the strings of texts.
 """
 mutable struct Description
     const batch::Batch
@@ -36,10 +37,14 @@ mutable struct Description
     const arrays::Dict{Tuple{UInt64, String}, Tuple{UInt32, UInt64}}
     const free::Dict{Symbol, Vector{UInt32}}
     const outlines::Outlines
+    # The names of the parts, and the axis of each plot of ticks. Both are found again when a new part comes.
+    const names::Names
+    const ticks::Dict{UInt64, Makie.LineAxis}
+    const transitions::Bool
 end
 
-Description() = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, UInt32}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Outlines(Float32[], Dict{UInt32, Int}()))
+Description(; transitions = false) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, UInt32}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), transitions)
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -55,9 +60,10 @@ number!(description::Description, kind::Symbol, numbers::Dict, key) = get!(() ->
 """
     describe(figure) -> Vector{UInt8}
 
-The description of `figure` as bytes, from which the viewer draws it without Makie.
+The description of `figure` as bytes, from which the viewer draws it without Makie, and turns it into another figure that it
+has the description of.
 """
-describe(figure) = copy(describe!(Description(), figure))
+describe(figure) = copy(describe!(Description(; transitions = true), figure))
 
 """
     describe!(description, figure) -> bytes
@@ -67,9 +73,32 @@ Write the parts of `figure` that changed since the last call with `description`.
 function describe!(description::Description, figure::Union{Makie.Figure, Makie.FigureAxisPlot})
     figure = Makie.get_figure(figure)
     Makie.update_state_before_display!(figure)
-    return describe!(description, Makie.get_scene(figure))
+    root = Makie.get_scene(figure)
+    find_names!(description, root) do
+        merge!(description.names, part_names(figure, root))
+        merge!(description.ticks, plots_with_ticks(figure))
+    end
+    return describe_scenes!(description, root)
 end
 function describe!(description::Description, root::Scene)
+    find_names!(() -> merge!(description.names, part_names(root)), description, root)
+    return describe_scenes!(description, root)
+end
+
+# Call `find!` if a part of the figure has no name yet.
+function find_names!(find!, description::Description, root::Scene)
+    description.transitions || return
+    has_name(part) = haskey(description.names, UInt64(objectid(part)))
+    plots_have(plots) = all(plot -> has_name(plot) && plots_have(plot.plots), plots)
+    scenes_have(scene) = has_name(scene) && plots_have(scene.plots) && all(scenes_have, scene.children)
+    scenes_have(root) && return
+    empty!(description.names)
+    empty!(description.ticks)
+    find!()
+    return
+end
+
+function describe_scenes!(description::Description, root::Scene)
     batch = empty!(description.batch)
     scenes, plots = UInt32[], Set{UInt64}()
     @lock FIGURE_LOCK put_scenes!(description, root, 0, scenes, plots)
@@ -109,18 +138,19 @@ end
 function put_scenes!(description::Description, scene::Scene, parent, scenes, plots)
     number = number!(description, :scene, description.scenes, UInt64(objectid(scene)))
     push!(scenes, number)
-    put_scene!(description.batch, scene, number, parent)
+    put_scene!(description.batch, scene, number, parent, get(description.names, UInt64(objectid(scene)), nothing))
     order = Ref(0)
     foreach(plot -> put_plots!(description, scene, number, plot, order, plots), scene.plots)
     foreach(child -> put_scenes!(description, child, number, scenes, plots), scene.children)
     return
 end
 
-function put_scene!(batch::Batch, scene::Scene, number, parent)
+function put_scene!(batch::Batch, scene::Scene, number, parent, name)
     area, shown = place_of(scene)
     message = open_message!(batch, "put_scene")
     field!(batch, "number", number)
     field!(batch, "parent", UInt32(parent))
+    isnothing(name) || field!(batch, "name", name)
     floats!(batch, "area", area, 4)
     floats!(batch, "shown", shown, 4)
     color!(batch, "color", scene.backgroundcolor[])
@@ -180,6 +210,7 @@ function put_plot!(description::Description, scene::Scene, scene_number, @nospec
     field!(batch, "kind", kind)
     field!(batch, "scene", scene_number)
     field!(batch, "order", UInt32(order))
+    description.transitions && put_identity!(description, plot, id)
     field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     field!(batch, "opaque", hides_background(Dict(attributes)))
@@ -188,6 +219,40 @@ function put_plot!(description::Description, scene::Scene, scene_number, @nospec
     close!(batch, list)
     close!(batch, message)
     return true
+end
+
+# What says which plot of another figure this one turns into, and how.
+function put_identity!(description::Description, @nospecialize(plot), id)
+    batch, attr = description.batch, plot.attributes
+    field!(batch, "name", description.names[id])
+    field!(batch, "letters", letters(attr))
+    plot isa Makie.Text && field!(batch, "strings", UInt32(count(!isempty, attr[:text_blocks][])))
+    ticks = haskey(description.ticks, id) ? ticks_of(description.ticks[id], plot) : nothing
+    isnothing(ticks) || put_ticks!(batch, ticks)
+    return
+end
+
+# A number that changes with the letters of a text, or with the markers of a scatter plot.
+function letters(attr)
+    haskey(attr, :glyphindices) && return short_hash(attr[:glyphindices][])
+    haskey(attr, :sdf_marker_shape) && attr[:sdf_marker_shape][] == 3 && return short_hash(attr[marker_name(attr)][])
+    return UInt32(0)
+end
+
+function put_ticks!(batch::Batch, ticks::Ticks)
+    map = open!(batch, "ticks")
+    for name in fieldnames(Ticks)
+        put_ticks!(batch, string(name), getfield(ticks, name))
+    end
+    close!(batch, map)
+    return
+end
+put_ticks!(batch, name, value) = field!(batch, name, value)
+function put_ticks!(batch, name, values::Vector)
+    name!(batch, name)
+    list!(batch, length(values))
+    foreach(value -> value!(batch, value), values)
+    return
 end
 
 const AttributeList = Vector{Pair{String, Any}}
@@ -392,7 +457,54 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), at
         "outline" => outlines!(description.outlines, attr, :glyphindices, :font_per_char),
         "outlines" => all_outlines(description),
     )
+    if description.transitions
+        places = Dict(attributes)["outline"]
+        changes = version(attr, :marker_offset, :quad_offset, :quad_scale, :glyphindices, :text_blocks, :text_rotation)
+        push!(attributes, "strings" => Many{Float32}(strings(attr, places.values, description.outlines.values), 1, changes))
+    end
     return "shapes", attributes
+end
+
+# The strings of a text, for `melting.wgsl`, which explains the numbers.
+function strings(attr, places, outlines)
+    blocks = filter(!isempty, attr[:text_blocks][])
+    sizes, corners, shifts, turns = attr[:quad_scale][], attr[:quad_offset][], attr[:marker_offset][], attr[:text_rotation][]
+    heads, letters = Float32[length(blocks)], Float32[]
+    first_letter = 1 + 9length(blocks)
+    for block in blocks
+        area, long = 0.0f0, 0.0f0
+        low, high = Vec2f(Inf), Vec2f(-Inf)
+        start = first_letter + length(letters)
+        for i in block
+            size = Vec2f(Makie.sv_getindex(sizes, i))
+            ## `marker_offset` is where the letter is after the text was turned.
+            shift = inv(Makie.to_rotation(Makie.sv_getindex(turns, i))) * Vec3f(Makie.sv_getindex(shifts, i))
+            corner = Vec2f(Makie.sv_getindex(corners, i)) + Vec2f(shift[1], shift[2])
+            append!(letters, (corner..., size..., places[i]))
+            minimum(size) > 0 && (low = min.(low, corner); high = max.(high, corner + size))
+            ink = ink_of(outlines, places[i], size)
+            area += ink[1]
+            long += ink[2]
+        end
+        box = max(prod(high - low), 1.0f-6)
+        append!(heads, (first(block) - 1, start, length(block), low..., high..., 2area / max(long, 1.0f-6), area / box))
+    end
+    return append!(heads, letters)
+end
+
+# The area and the length of an outline that is drawn at this size.
+function ink_of(outlines, place, size)
+    count, bands = Int(outlines[place + 1]), Int(outlines[place + 2])
+    area, long = 0.0f0, 0.0f0
+    for k in 0:(count - 1)
+        at = place + 2 + 2bands + 6k
+        a, c, b = (Vec2f(outlines[at + 2j + 1], outlines[at + 2j + 2]) .* size for j in 0:2)
+        turn(p, q) = p[1] * q[2] - q[1] * p[2]
+        ## The curve lies between the line from its start to its end and the two lines by its control point.
+        area += turn(a, b) / 6 + (turn(a, c) + turn(c, b)) / 3
+        long += norm(b - a)
+    end
+    return abs(area), long
 end
 
 # ### Triangles
