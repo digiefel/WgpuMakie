@@ -66,6 +66,8 @@ mutable struct Tools
     adds::Union{Nothing, NewMark}
     menu_is_open::Bool
     typing::Union{Nothing, Typing}
+    # Why the last change was not possible.
+    refusal::String
     # When and where the last click was, to notice a double click.
     last_click::Tuple{Float64, Point2f}
     # What Grafico's editor says about the figure, and the observer that hears of it.
@@ -113,7 +115,7 @@ function Tools(screen)
     parts[:row] = poly!(menu, rounded(Rect2f(0, 0, 9, 9)); color = (INK, 0.1), visible = false)
     parts[:titles] = text!(menu, [Point2f(0)]; text = [""], fontsize = 12, color = INK, align = (:left, :center), font = :regular)
     parts[:dots] = scatter!(scene, Point2f[]; color = ACCENT, strokecolor = :white, strokewidth = 1.2, markersize = 10)
-    return Tools(scene, bar, note, menu, buttons, parts, false, false, nothing, false, nothing, false, nothing, nothing, nothing, nothing, false, nothing, (0.0, Point2f(0)), Dict{String, Any}(), nothing, nothing, nothing)
+    return Tools(scene, bar, note, menu, buttons, parts, false, false, nothing, false, nothing, false, nothing, nothing, nothing, nothing, false, nothing, "", (0.0, Point2f(0)), Dict{String, Any}(), nothing, nothing, nothing)
 end
 
 # Lines around (0, 0), 14 points wide. NaN separates them.
@@ -231,10 +233,15 @@ function show_note!(tools::Tools, screen)
     text, find_place, ring = "", nothing, Point2f[]
     if !isnothing(tools.typing)
         text, find_place = tools.typing.text * "|", (size, room) -> tools.typing.place .- (7, 5)
+    elseif !isempty(tools.refusal)
+        text, find_place = tools.refusal, below(bar_area(tools))
     elseif tools.menu_is_open
         ## The menu is where the note would be.
     elseif !isnothing(tools.adds) && isnothing(button)
-        text, find_place = "$(tools.adds.title): $(tools.adds.shape === :point ? "click" : "drag") in a plot", below(bar_area(tools))
+        axis = axis_at(screen, tools.pointer)
+        text = !isnothing(axis) && !fits(tools.adds, axis) ? "$(tools.adds.title): not on an axis with dates or units" :
+            "$(tools.adds.title): $(tools.adds.shape === :point ? "click" : "drag") in a plot"
+        find_place = below(bar_area(tools))
     elseif !isnothing(button)
         text, find_place = tools.buttons[button].hint, below(bar_area(tools))
     elseif tools.tooltips && !isnothing(pointer) && isnothing(tools.pressed)
@@ -520,6 +527,7 @@ function finish_typing!(tools::Tools, screen)
 end
 
 function press!(tools::Tools, screen, place)
+    tools.refusal = ""
     finish_typing!(tools, screen)
     tools.pressed = place
     if tools.menu_is_open && isnothing(button_at(tools, place))
@@ -536,6 +544,10 @@ function press!(tools::Tools, screen, place)
     end
     if tools.selects || !isnothing(tools.adds)
         tools.drags_in = axis_at(screen, place)
+        if !isnothing(tools.adds) && !isnothing(tools.drags_in) && !fits(tools.adds, tools.drags_in)
+            tools.drags_in = nothing
+            return tools.on_bar = true
+        end
         return !isnothing(tools.drags_in)
     end
     layout, handles = read_layout(screen), read_handles(tools, screen)

@@ -5,6 +5,7 @@ using WgpuMakie
 import Grafico
 using WgpuMakie: Desktop, Description, describe!, JuliaScreen
 using WgpuMakie.Makie: Mouse, Keyboard
+using WgpuMakie.Makie.Dates: DateTime, Day
 
 # Wait until `condition()` holds. The task that shows the windows runs in the meantime.
 eventually(condition) = timedwait(() -> condition()::Bool, 20; pollint = 0.02) === :ok
@@ -476,6 +477,66 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
                 px = Makie.px_per_unit(screen)
                 @test Makie.colorbuffer(screen; px_per_unit = px) == Makie.colorbuffer(fig; px_per_unit = px)
             end
+        end
+    end
+
+    @testset "What the user adds is where the user puts it on any axis with numbers, and an axis with dates takes none" begin
+        function add(screen, press, i, place)
+            press(4)
+            @test eventually(() -> screen.tools.menu_is_open)
+            do!(screen, moved(screen.figure, middle(WgpuMakie.row_area(WgpuMakie.menu_area(screen.tools, screen), i))), button(1), button(0))
+            @test eventually(() -> !isnothing(screen.tools.adds))
+            do!(screen, moved(screen.figure, place), button(1), button(0), [4.0, Int(Keyboard.enter), 1, 0, 4.0, Int(Keyboard.enter), 0, 0])
+        end
+        added(screen) = [mark["code"] for mark in WgpuMakie.added_marks(screen.tools)]
+        first_number(code) = parse(Float64, match(r"[(] ?(?:ax, )?([0-9.e]+)", code)[1])
+        days = DateTime(2026, 1, 1):Day(1):DateTime(2026, 1, 10)
+        columns = (; far = 1.0e7 .+ (0:9), low = 10.0 .^ (0:9), day = days, name = string.('a':'j'), y = 1:10)
+        of_plot(x) = Figure(Grafico.@plot(Grafico.data(columns) * Grafico.mapping(x, :y), begin
+            Grafico.visual(Lines)
+        end); size = (600, 400))
+        plain(x; settings...) = lines(x, 1:10; figure = (; size = (600, 400)), axis = (; settings...)).figure
+        for fig in (plain(columns.far), plain(columns.low; xscale = log10), of_plot(:far), of_plot(Grafico.binned(:name)))
+            with_tools(fig) do screen, press
+                @test eventually(() -> !isnothing(screen.tools))
+                axis = first(filter(block -> block isa Axis, fig.content))
+                spot = Point2f(middle(viewport(axis.scene)[])) .- (100, 30)
+                add(screen, press, 1, spot)
+                @test eventually(() -> length(added(screen)) == 1)
+                value = WgpuMakie.value_at(axis, spot)[1]
+                a_pixel = abs(WgpuMakie.value_at(axis, spot .+ 1)[1] - value)
+                @test first_number(added(screen)[1]) ≈ value atol = a_pixel / 5 rtol = 0
+                ## The dot is there too, and a drag moves the text by as much as the pointer.
+                handle() = only(WgpuMakie.read_handles(screen.tools, screen)).place
+                @test handle() ≈ spot atol = 1
+                do!(screen, moved(fig, spot), button(1), moved(fig, spot .+ (50, 40)), button(0))
+                @test eventually(() -> isapprox(handle(), spot .+ (50, 40); atol = 1.5))
+            end
+        end
+        fig = plain(collect(days))
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            axis = first(filter(block -> block isa Axis, fig.content))
+            press(4)
+            @test eventually(() -> screen.tools.menu_is_open)
+            do!(screen, moved(fig, middle(WgpuMakie.row_area(WgpuMakie.menu_area(screen.tools, screen), 1))), button(1), button(0))
+            do!(screen, moved(fig, middle(viewport(axis.scene)[])), button(1), button(0))
+            @test eventually(() -> note(screen) == "Text: not on an axis with dates or units")
+            @test isempty(added(screen))
+            do!(screen, [4.0, Int(Keyboard.escape), 1, 0, 4.0, Int(Keyboard.escape), 0, 0])
+            ## A horizontal line has a place only on the axis with numbers.
+            add(screen, press, 7, middle(viewport(axis.scene)[]))
+            @test eventually(() -> length(added(screen)) == 1)
+        end
+        fig = of_plot(:day)
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            axis = first(filter(block -> block isa Axis, fig.content))
+            add(screen, press, 1, middle(viewport(axis.scene)[]))
+            @test eventually(() -> startswith(note(screen), "The plot can't take this"))
+            @test isempty(added(screen))
+            do!(screen, button(1), button(0))
+            @test eventually(() -> isempty(note(screen)))
         end
     end
 
