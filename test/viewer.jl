@@ -429,8 +429,10 @@ end
 
 @testset "A large plot looks the same without the pieces that are hidden" begin
     count = 2000
-    spots, colors = Makie.Random.randn(Point2f, count), rand(Makie.RGBf, count)
-    ball = [Point3f(p / hypot(p...)) for p in Makie.Random.randn(Point3f, count)]
+    ## Always the same numbers, because two pieces with the same depth at one place may give a pixel another color.
+    random = Makie.Random.Xoshiro(1)
+    spots, colors = randn(random, Point2f, count), rand(random, Makie.RGBf, count)
+    ball = [Point3f(p / hypot(p...)) for p in randn(random, Point3f, count)]
     axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, -1, 0.5, -0.5, 1)))
     space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
     figures = [
@@ -447,6 +449,11 @@ end
         end,
         "markers in 3D" => () -> space(ax -> scatter!(ax, ball; color = colors, markersize = 20)),
         "meshes" => () -> space(ax -> meshscatter!(ax, ball; color = colors, markersize = 0.1)),
+        "meshes with a picture, a size and a rotation for each, and a part cut away" => () -> space() do ax
+            meshscatter!(ax, ball; marker = Makie.uv_normal_mesh(Rect3f(Vec3f(-0.5), Vec3f(1))), color = reshape(colors[1:64], 8, 8),
+                markersize = [Vec3f(0.05 + 0.05i / count) for i in 1:count], rotation = [Makie.qrotation(Vec3f(0, 0, 1), i) for i in 1:count],
+                clip_planes = [Plane3f(Vec3f(1, 0, 0), -0.5)])
+        end,
     ]
     for (name, make) in figures
         @testset "$name" begin
@@ -463,6 +470,15 @@ end
             move_parts()
             @test draw!(one, whole).picture == draw!(other, parts).picture
             @test first(count_drawn(other))[2] > 0
+        end
+    end
+
+    ## The graphics card allows more on the desktop, so a plot with too many would fail only in a browser.
+    @testset "the test for hidden pieces reads no more than the 8 arrays that a browser allows" begin
+        own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(ViewerCore.TESTS))
+        for kind in ViewerCore.KINDS
+            attributes = kind.attributes
+            @test own + sum(i -> ViewerCore.is_read(attributes[i], ViewerCore.TESTS), 1:length(attributes)) <= 8
         end
     end
 
