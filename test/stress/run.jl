@@ -72,10 +72,10 @@ end
 # The Julia viewer as it lives through the steps of a figure: what it was told, its core, and its host.
 struct JuliaViewer
     description::WgpuMakie.Description
-    core::WgpuMakie.ViewerCore.Core
+    core::WgpuMakie.ViewerCore.Viewer
     host::WgpuMakie.Desktop.Host
 end
-JuliaViewer(fig) = JuliaViewer(WgpuMakie.Description(), WgpuMakie.ViewerCore.Core(),
+JuliaViewer(fig) = JuliaViewer(WgpuMakie.Description(), WgpuMakie.ViewerCore.Viewer(),
     WgpuMakie.Desktop.Host(julia_device(), WgpuMakie.Desktop.Picture(julia_device(), size_in_pixels(fig)...)))
 size_in_pixels(fig) = round.(Int, size(fig.scene) .* PIXELS[])
 const JULIA_DEVICE = Ref{WgpuMakie.Desktop.Device}()

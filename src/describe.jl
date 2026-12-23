@@ -109,7 +109,7 @@ function with_arrays(messages, description::Description)
         append!(file, reinterpret(UInt8, [htol(number), htol(UInt32(count))]))
         start = length(file)
         resize!(file, start + count)
-        GC.@preserve file Desktop.copy_bytes!(pointer(file, start + 1), many, 0, count)
+        GC.@preserve file Desktop.copy_part!(pointer(file, start + 1), many, 0, count)
     end
     return file
 end
@@ -414,7 +414,7 @@ end
 number_type(::Many{T}) where {T} = T
 value_bytes(many::Many{T}) where {T} = sizeof(T) * many.width
 Desktop.count_bytes(many::Many) = value_bytes(many) * length(many.values)
-function Desktop.copy_bytes!(to::Ptr{UInt8}, many::Many{T}, from, count) where {T}
+function Desktop.copy_part!(to::Ptr{UInt8}, many::Many{T}, from, count) where {T}
     size = value_bytes(many)
     copy_parts!(Ptr{T}(to), view(many.values, (from ÷ size + 1):((from + count) ÷ size)), many.width)
     return

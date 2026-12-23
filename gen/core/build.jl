@@ -1,0 +1,79 @@
+# Compile the viewer to one file that needs no Julia. StaticCompiler does it, which leaves out Julia's runtime: the garbage
+# collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
+#
+#     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+#     julia --project=gen/core gen/core/build.jl web               web/core.wasm, for web pages: the core
+#     julia --project=gen/core gen/core/build.jl library <folder>  a library for this system, for programs in other languages:
+#                                                                  the core, the host and wgpu
+using StaticCompiler
+using StaticCompiler: @override, StaticTarget, LLDToolchain
+using StaticTools: StaticTools, StaticString
+using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
+# StaticCompiler links with the compiler of Clang_jll and the linker of LLD_jll if they are loaded.
+import Clang_jll, LLD_jll, p7zip_jll
+using Downloads: download
+using SHA: sha256
+
+const ROOT = dirname(dirname(@__DIR__))
+include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
+using .ViewerCore: Address
+
+# A program without Julia has no errors, so it ends.
+@override @noinline ViewerCore.fault() = Base.llvmcall(("""
+    declare void @llvm.trap()
+    define void @entry() #0 {
+      call void @llvm.trap()
+      unreachable
+    }
+    attributes #0 = { alwaysinline noreturn }""", "entry"), Union{}, Tuple{})
+
+# StaticCompiler lets a failed division print a message and leave the program. Here it ends as `fault` does.
+@override Base.println(message::StaticString) = nothing
+@override StaticTools.exit(code::Int32) = ViewerCore.fault()
+
+# Julia checks the names of keyword arguments with a vector, and only when the function runs. The names are right: the tests
+# in a Julia session would fail otherwise. So no name is given that the function doesn't know.
+@override Base.diff_names(given::Tuple{Vararg{Symbol}}, known::Tuple{Vararg{Symbol}}) = ()
+
+# StaticCompiler compiles each function of the library with all that it calls, and puts them together. Keep one copy of the
+# tables, and then one of each function: once no two copies of the smallest functions are left, those that call them are equal.
+function merge_copies!(program::LLVM.Module)
+    run!(ConstantMergePass(), program)
+    for _ in 1:20
+        run!(MergeFunctionsPass(), program)
+        run!(GlobalDCEPass(), program)
+    end
+    return
+end
+
+if ARGS[1] == "web"
+    # The memory of a page's core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to
+    # Julia, so the function `grow_memory` comes from a program in LLVM's language, which joins the core at the end.
+    @override function ViewerCore.take(bytes::Int)
+        page = ccall("extern grow_memory", llvmcall, UInt32, (UInt32,), ((bytes + 0xffff) >> 16) % UInt32)
+        return page == typemax(UInt32) ? Address(0) : (page % Address) << 16
+    end
+    @override ViewerCore.let_go(block::Address) = nothing
+    function finish!(program)
+        LLVM.link!(program, parse(LLVM.Module, """
+            target triple = "wasm32-unknown-unknown"
+            declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
+            define i32 @grow_memory(i32 %pages) {
+              %page = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %pages)
+              ret i32 %page
+            }"""))
+        merge_copies!(program)
+    end
+    exports = ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]
+    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
+    folder = joinpath(ROOT, "web")
+    path = compile_executable(ViewerCore.LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
+else
+    @override ViewerCore.take(bytes::Int) = Address(StaticTools.malloc(bytes))
+    @override ViewerCore.let_go(block::Address) = (StaticTools.free(Ptr{Cvoid}(block)); nothing)
+    include("host.jl")
+    folder = mkpath(ARGS[2])
+    path = compile_shlib([ViewerCore.LIBRARY; Desktop.LIBRARY; CALLBACKS], mktempdir(), "wgpu_makie_viewer"; llvm_finalize = merge_copies!, cflags = link_wgpu())
+end
+file = cp(path, joinpath(folder, basename(path)); force = true)
+println(file, ": ", filesize(file) ÷ 1000, " kB")

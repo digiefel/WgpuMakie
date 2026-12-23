@@ -20,17 +20,18 @@ const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRE
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
-struct ShaderPart
+# `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.
+struct ShaderPart{Text} <: Record
     with::UInt32
     without::UInt32
-    text::String
+    text::Text
 end
 
 # Cut the file `name` into its parts, without comments and indentation. This runs while Julia compiles the package.
 function shader_parts(name)
     path = joinpath(@__DIR__, "shaders", name)
     include_dependency(path)
-    parts, open = ShaderPart[], [(UInt32(0), UInt32(0))]
+    parts, open = ShaderPart{String}[], [(UInt32(0), UInt32(0))]
     text = IOBuffer()
     function cut!()
         size = position(text)
@@ -61,27 +62,48 @@ function shader_parts(name)
     return parts
 end
 
-const COMMON = shader_parts("common.wgsl")
-const LENGTHS = shader_parts("lengths.wgsl")
-const MIX = shader_parts("mix.wgsl")
-const TOGETHER = shader_parts("together.wgsl")
-
 # ## Text as bytes
 
-function text!(bytes::Vector{UInt8}, text::String)
-    for i in 1:ncodeunits(text)
-        push!(bytes, codeunit(text, i))
-    end
+
+# Letters that the code itself writes, such as t"struct Plot".
+struct Letters{N}
+    letters::NTuple{N, UInt8}
+end
+macro t_str(text)
+    text = unescape_string(text)
+    return Letters(NTuple{ncodeunits(text), UInt8}(codeunits(text)))
+end
+
+function text!(bytes::List{UInt8}, text::Letters{N}) where {N}
+    count = length(bytes)
+    set_length!(bytes, count + N)
+    store!(place_of(bytes, count + 1), text.letters)
     return nothing
 end
-function text!(bytes::Vector{UInt8}, number::Int)
+function text!(bytes::List{UInt8}, text::Constants{UInt8})
+    count = length(bytes)
+    set_length!(bytes, count + length(text))
+    copy_bytes!(place_of(bytes, count + 1), place_of(text, 1), length(text))
+    return nothing
+end
+function text!(bytes::List{UInt8}, number::Int)
     number >= 10 && text!(bytes, number ÷ 10)
     push!(bytes, 0x30 + (number % 10) % UInt8)
     return nothing
 end
-text!(bytes::Vector{UInt8}, first, second, rest...) = (text!(bytes, first); text!(bytes, second, rest...))
+# Write several, one after the other. Julia writes a line for each one here, because it would look up the methods of a loop
+# or a recursion over so many types only when it runs.
+@generated function text!(bytes::List{UInt8}, first, second, rest...)
+    lines = [:(text!(bytes, rest[$i])) for i in 1:length(rest)]
+    return quote
+        text!(bytes, first)
+        text!(bytes, second)
+        $(lines...)
+        return nothing
+    end
+end
 
-function text!(bytes::Vector{UInt8}, parts::Vector{ShaderPart}, features::UInt32)
+function text!(bytes::List{UInt8}, parts::Constants{<:ShaderPart}, features::UInt32)
     for part in parts
         part.with & ~features == 0 && part.without & features == 0 && text!(bytes, part.text)
     end

@@ -10,6 +10,13 @@ println(DEVICE)
 shader(name) = read(joinpath(@__DIR__, "desktop", name * ".wgsl"), String)
 bytes(values...) = collect(reinterpret(UInt8, Float32[number for value in values for number in value]))
 
+# An array for `Desktop.run!` whose bytes Julia keeps in one place. Those of a plain vector count as computed.
+struct InPlace
+    bytes::Vector{UInt8}
+end
+Desktop.count_bytes(array::InPlace) = length(array.bytes)
+Desktop.memory(array::InPlace) = pointer(array.bytes)
+
 # The values that all pieces of a plot share, as `Uniforms` in the shaders has them, for a plot in the units of a picture
 # of 200 x 100 points with 2 pixels each. `cap` is the shape of the ends of a line, and `segments` tells whether a line is
 # made of separate segments.
@@ -32,7 +39,7 @@ function draw_all!(list, width = 400, height = 200)
         ViewerCore.pipeline!(list, id, shader(name), reads(length(arrays)); targets, topology, samples = 4)
         buffers = map((shared, arrays...)) do values
             ViewerCore.buffer!(list, next[] += 1, length(values), values === shared ? uniform : storage)
-            ViewerCore.write!(list, next[], 0, values)
+            ViewerCore.write!(list, next[], 0, reinterpret(Float32, values))
             next[]
         end
         ViewerCore.group!(list, id, id, buffers...)
@@ -112,6 +119,41 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         @test all(==((0x00, 0x00, 0xff, 0xff)), colors[1:8, :])
         @test all(==((0xff, 0xff, 0xff, 0xff)), colors[9:16, :])
         close(host)
+    end
+
+    @testset "An array reaches its buffer whole" begin
+        ## Each pixel shows the four bytes of one number. The array is longer than the pieces that wgpu gets at a time.
+        width, height = 700, 501
+        host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, width, height))
+        count = 4 * width * height - 3
+        list = ViewerCore.Commands()
+        ViewerCore.buffer!(list, 1, count, ViewerCore.STORAGE)
+        ViewerCore.pipeline!(list, 1, """
+            @group(0) @binding(0) var<storage, read> numbers: array<u32>;
+            @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(vec2f(vec2u(i & 1, i >> 1)) * 2 - 1, 0, 1); }
+            @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f { return unpack4x8unorm(numbers[u32(at.y) * $(width) + u32(at.x)]); }
+            """, (ViewerCore.Binding(ViewerCore.READS_BUFFER, ViewerCore.FRAGMENT),); targets = (ViewerCore.Target(ViewerCore.SCREEN_FORMAT, ViewerCore.REPLACE),))
+        ViewerCore.group!(list, 1, 1, 1)
+        Desktop.run!(host, list)
+        list = ViewerCore.Commands()
+        ViewerCore.fill!(list, 1, 3, count)
+        ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
+        ViewerCore.draw!(list, 1, 1, 4)
+        ViewerCore.finish!(list)
+        for kind in (identity, InPlace)
+            values = rand(UInt8, count)
+            Desktop.run!(host, list, Dict(0x00000003 => kind(values)))
+            @test reinterpret(UInt8, vec(Desktop.pixels(host.screen)))[1:count] == values
+        end
+        @test_throws ErrorException Desktop.run!(host, list, Dict(0x00000003 => zeros(UInt8, 4)))
+        close(host)
+    end
+
+    @testset "A window takes its first format of 8 bits that converts no colors" begin
+        plain(formats...) = (list = collect(formats); GC.@preserve list Desktop.plain_format(pointer(list), length(list)))
+        wide, converted = Desktop.C.WGPUTextureFormat_RGBA16Float, Desktop.C.WGPUTextureFormat_BGRA8UnormSrgb
+        @test plain(converted, Desktop.BGRA, Desktop.RGBA, wide) == Desktop.BGRA
+        @test plain(converted, wide) == Desktop.C.WGPUTextureFormat_Undefined
     end
 
     @testset "A fault in a shader is an error, and the host goes on" begin

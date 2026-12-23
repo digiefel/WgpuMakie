@@ -10,19 +10,32 @@
 #     size = 9                   fn size_at(i: u32) -> vec2f { return plot.size.xy; }
 #     size = array 7             fn size_at(i: u32) -> vec2f { return vec2f(size[2 * i], size[2 * i + 1]); }
 
+const STEPS = ("space", "nearest", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape",
+    "shading", "counts", "algorithm", "cells")
+
 """
 An attribute of a [`Kind`](@ref): its `name`, how many numbers its value has, and the `value` that it has if the plot gives
 none. `stages` are the parts of the shader that read an array of values: `VERTEX`, `FRAGMENT` or both. An attribute with
 no stages has one value for the whole plot.
 """
-struct Attribute
-    name::String
+struct Attribute{Text} <: Record
+    name::Text
     width::Int
     value::NTuple{4, Float32}
     stages::UInt8
+    # The number of its name, and that of `next_` and its name: see `MELTING`.
+    key::UInt64
+    next::UInt64
+    # Where it begins in the values that all pieces of a plot share, as a number of rows of 4 values: `Kind` counts them.
+    place::Int
+    # Whether it only has whole numbers, which can't be mixed between two figures.
+    steps::Bool
 end
-Attribute(name, width, value::Tuple, stages = 0x0) = Attribute(name, width, ntuple(i -> i <= length(value) ? Float32(value[i]) : 0.0f0, 4), stages)
-Attribute(name, width, value::Real, stages = 0x0) = Attribute(name, width, (value,), stages)
+Attribute(name::String, width, value::Tuple, stages = 0x0) =
+    Attribute(name, width, ntuple(i -> i <= length(value) ? Float32(value[i]) : 0.0f0, 4), UInt8(stages), name_of(name), name_of("next_" * name), 0, name in STEPS)
+Attribute(name::String, width, value::Real, stages = 0x0) = Attribute(name, width, (value,), stages)
+pack!(table::Vector{UInt8}, a::Attribute{String}) = Attribute(pack!(table, a.name), a.width, a.value, a.stages, a.key, a.next, a.place, a.steps)
+pack!(table::Vector{UInt8}, part::ShaderPart{String}) = ShaderPart(part.with, part.without, pack!(table, part.text))
 
 # How many pieces a plot has: a rectangle for each point, a rectangle for each segment between two points, triangles between
 # the points whose numbers are in the array `faces`, a rectangle for each string of a text, those triangles once at each point,
@@ -30,7 +43,7 @@ Attribute(name, width, value::Real, stages = 0x0) = Attribute(name, width, (valu
 @enum Pieces::UInt8 EACH_POINT EACH_SEGMENT EACH_FACE EACH_STRING EACH_PLACE ONE_BOX
 
 # The numbers of the attributes that the core itself looks at, or 0 for those that a kind lacks.
-struct Roles
+struct Roles <: Record
     position::Int
     color::Int
     colormap::Int
@@ -59,32 +72,29 @@ struct Roles
     algorithm::Int
 end
 
-"""
-A kind of plot. `places[i]` is where attribute `i` begins in the values that all pieces of a plot share, as a number of
-rows of 4 values.
-"""
-struct Kind
-    name::String
+# A kind of plot. All pieces of a plot share `rows` rows of 4 values. Its three types of fields are vectors and texts while
+# Julia compiles the core, and then their places in the table.
+struct Kind{Text, Attributes, Shader} <: Record
+    name::Text
+    key::UInt64
     pieces::Pieces
-    attributes::Vector{Attribute}
-    places::Vector{Int}
+    attributes::Attributes
     rows::Int
-    # Whether an attribute only has whole numbers, which can't be mixed between two figures.
-    steps::Vector{Bool}
-    shader::Vector{ShaderPart}
+    shader::Shader
     roles::Roles
 end
-rows(attribute::Attribute) = attribute.width == 16 ? 4 : 1
-function Kind(name, pieces, attributes, shader)
-    all = Attribute[EVERY_PLOT; attributes]
-    places = Int[sum(rows, all[1:(i - 1)]; init = 0) for i in eachindex(all)]
+rows(width::Int) = width == 16 ? 4 : 1
+function Kind(name::String, pieces, attributes, shader)
+    row, all = 0, Attribute{String}[]
+    for a in [EVERY_PLOT; attributes]
+        push!(all, Attribute(a.name, a.width, a.value, a.stages, a.key, a.next, row, a.steps))
+        row += rows(a.width)
+    end
     roles = Roles((something(findfirst(attribute -> attribute.name == string(role), all), 0) for role in fieldnames(Roles))...)
-    steps = Bool[attribute.name in STEPS for attribute in all]
-    return Kind(name, pieces, all, places, sum(rows, all), steps, shader, roles)
+    return Kind(name, name_of(name), pieces, all, row, shader, roles)
 end
-
-const STEPS = ("space", "nearest", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape",
-    "shading", "counts", "algorithm", "cells")
+pack!(table::Vector{UInt8}, kind::Kind{String}) =
+    Kind(pack!(table, kind.name), kind.key, kind.pieces, pack!(table, kind.attributes), kind.rows, pack!(table, kind.shader), kind.roles)
 
 # The attributes of all kinds. `space` says in which units the points are: 0 for those of the data, 1 for pixels, 2 for a
 # share of the scene from 0 to 1, 3 for the space of the picture itself, and 4 for the data as the camera has turned them.
@@ -110,6 +120,7 @@ const EVERY_PLOT = [
     # The number of the plot, which the core fills in.
     Attribute("number", 1, 0),
 ]
+const SHARED_ATTRIBUTES = length(EVERY_PLOT)
 
 # `cap` is the shape of the ends: 0 for a cut at the point, 1 for a cut half a width behind it, 2 for round. With `segments`,
 # each two points are a line of their own. `pattern` describes the dashes: see `distance_to_dash` in `lines.wgsl`.
@@ -235,7 +246,16 @@ const MELTING = Kind("melting", EACH_STRING, [
     Attribute("moment", 1, 0),
 ], [shader_parts("curves.wgsl"); shader_parts("melting.wgsl")])
 
-const KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
+const TABLE = UInt8[]
+const KINDS = pack!(TABLE, [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING])
+const MELTING_KIND = length(KINDS)
+
+const COMMON = pack!(TABLE, shader_parts("common.wgsl"))
+const LENGTHS = pack!(TABLE, shader_parts("lengths.wgsl"))
+const MIX = pack!(TABLE, shader_parts("mix.wgsl"))
+const TOGETHER = pack!(TABLE, shader_parts("together.wgsl"))
+
+@eval @noinline table() = $(table_code(TABLE))
 
 # ## The lines that read the attributes
 
@@ -250,18 +270,29 @@ end
 const ONE_VALUE = Source(DECIMAL, 0)
 is_many(source::Source) = source.width != 0
 
-vector_type(width) = width == 1 ? "f32" : width == 2 ? "vec2f" : width == 3 ? "vec3f" : width == 4 ? "vec4f" : "mat4x4f"
+# The type of a value with this many numbers in the language of shaders, for `text!`.
+struct VectorType
+    width::Int
+end
+function text!(bytes::List{UInt8}, type::VectorType)
+    width = type.width
+    width == 1 && return text!(bytes, t"f32")
+    width == 2 && return text!(bytes, t"vec2f")
+    width == 3 && return text!(bytes, t"vec3f")
+    width == 4 && return text!(bytes, t"vec4f")
+    return text!(bytes, t"mat4x4f")
+end
 
 """
 Write the text of the shader for a plot of `kind` with these `sources` and `features`. The arrays follow the two uniforms
 in the order of the attributes. A shader that draws or computes dashes has `lengths` after them.
 """
-function shader_text!(bytes::Vector{UInt8}, kind::Kind, body::Vector{ShaderPart}, sources::Vector{Source}, features::UInt32)
-    text!(bytes, "struct Plot {\n")
+function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::UInt32)
+    text!(bytes, t"struct Plot {\n")
     for attribute in kind.attributes
-        text!(bytes, "@align(16) ", attribute.name, ": ", vector_type(attribute.width), ",\n")
+        text!(bytes, t"@align(16) ", attribute.name, t": ", VectorType(attribute.width), t",\n")
     end
-    text!(bytes, "}\n@group(0) @binding(1) var<uniform> plot: Plot;\n")
+    text!(bytes, t"}\n@group(0) @binding(1) var<uniform> plot: Plot;\n")
     binding = 2
     for i in 1:length(kind.attributes)
         kind.attributes[i].stages == 0 && continue
@@ -269,44 +300,48 @@ function shader_text!(bytes::Vector{UInt8}, kind::Kind, body::Vector{ShaderPart}
         is_many(sources[i]) && (binding += 1)
     end
     if features & (DASHES | FIRST | SECOND | THIRD) != 0
-        access = features & DASHES != 0 ? "read" : "read_write"
-        text!(bytes, "@group(0) @binding(", binding, ") var<storage, ", access, "> lengths: array<f32>;\n")
+        text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read")
+        features & DASHES != 0 || text!(bytes, t"_write")
+        text!(bytes, t"> lengths: array<f32>;\n")
     end
     if features & PICTURE != 0
         ## A picture has no single color, so its size is there instead.
-        text!(bytes, "fn picture_size() -> vec2u { return vec2u(plot.color.xy); }\n")
+        text!(bytes, t"fn picture_size() -> vec2u { return vec2u(plot.color.xy); }\n")
     end
     text!(bytes, COMMON, features)
     text!(bytes, body, features)
     return nothing
 end
 
-function read_attribute!(bytes, attribute::Attribute, source::Source, binding::Int)
-    name, type = attribute.name, vector_type(attribute.width)
+function read_attribute!(bytes::List{UInt8}, attribute::At{<:Attribute}, source::Source, binding::Int)
+    name, type = attribute.name, VectorType(attribute.width)
     if !is_many(source)
-        text!(bytes, "fn ", name, "_at(i: u32) -> ", type, " { return plot.", name, "; }\n")
-        name == "width" && text!(bytes, "const EACH_WIDTH = false;\n")
+        text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return plot.", name, t"; }\n")
+        attribute.key == name"width" && text!(bytes, t"const EACH_WIDTH = false;\n")
         return nothing
     end
-    name == "width" && text!(bytes, "const EACH_WIDTH = true;\n")
-    word = source.element == DECIMAL ? "f32" : "u32"
-    text!(bytes, "@group(0) @binding(", binding, ") var<storage, read> ", name, ": array<", word, ">;\n")
+    attribute.key == name"width" && text!(bytes, t"const EACH_WIDTH = true;\n")
+    text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> ", name, t": array<")
+    source.element == DECIMAL ? text!(bytes, t"f32") : text!(bytes, t"u32")
+    text!(bytes, t">;\n")
     width = source.element == BYTES ? 1 : source.width
-    text!(bytes, "fn ", name, "_count() -> u32 { return arrayLength(&", name, ") / ", width, "u; }\n")
-    text!(bytes, "fn ", name, "_at(i: u32) -> ", type, " { return ")
+    text!(bytes, t"fn ", name, t"_count() -> u32 { return arrayLength(&", name, t") / ", width, t"u; }\n")
+    text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return ")
     if source.element == BYTES
-        text!(bytes, "unpack4x8unorm(", name, "[i]); }\n")
+        text!(bytes, t"unpack4x8unorm(", name, t"[i]); }\n")
         return nothing
     end
-    attribute.width == 1 || text!(bytes, type, "(")
+    attribute.width == 1 || text!(bytes, type, t"(")
     for k in 1:attribute.width
-        k == 1 || text!(bytes, ", ")
+        k == 1 || text!(bytes, t", ")
         if k > width
-            text!(bytes, k == 4 ? "1" : "0")
+            text!(bytes, k == 4 ? 1 : 0)
         else
-            text!(bytes, source.element == WHOLE ? "f32(" : "(", name, "[", width, " * i + ", k - 1, "])")
+            source.element == WHOLE && text!(bytes, t"f32")
+            text!(bytes, t"(", name, t"[", width, t" * i + ", k - 1, t"])")
         end
     end
-    text!(bytes, attribute.width == 1 ? "; }\n" : "); }\n")
+    attribute.width == 1 || text!(bytes, t")")
+    text!(bytes, t"; }\n")
     return nothing
 end

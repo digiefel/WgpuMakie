@@ -30,7 +30,7 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     figure::Union{Nothing, Makie.Figure}
     # What the viewer knows of the figure, and what it has on the graphics card.
     description::Description
-    core::ViewerCore.Core
+    core::ViewerCore.Viewer
     host::Union{Nothing, Desktop.Host}
     window::Union{Nothing, Desktop.Window}
     # Where `colorbuffer` draws.
@@ -55,7 +55,7 @@ mutable struct JuliaScreen <: Makie.MakieScreen
 end
 
 make_screen(::Val{:julia}, scene, config; shares_window) =
-    JuliaScreen(config, scene, nothing, Description(), ViewerCore.Core(), nothing, nothing, nothing, false, (0, 0), (0, 0), false, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
+    JuliaScreen(config, scene, nothing, Description(), ViewerCore.Viewer(), nothing, nothing, nothing, false, (0, 0), (0, 0), false, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::JuliaScreen) = screen.open
@@ -123,7 +123,7 @@ function start_viewer!(screen::JuliaScreen, target)
     device = Desktop.device()
     @lock Desktop.DEVICE_LOCK begin
         isnothing(screen.host) || close(screen.host)
-        screen.core, screen.host = ViewerCore.Core(), Desktop.Host(device, target)
+        screen.core, screen.host = ViewerCore.Viewer(), Desktop.Host(device, target)
         screen.drawn, screen.failure = false, nothing
     end
     return
@@ -417,8 +417,11 @@ function Makie.colorbuffer(screen::JuliaScreen; update = true, px_per_unit = not
         format = isnothing(screen.host) ? Desktop.RGBA : Desktop.format(screen.host.screen)
         picture = screen.picture
         if isnothing(picture) || (picture.width, picture.height, picture.format) != (width, height, format)
-            isnothing(picture) || close(picture)
+            last_picture = picture
             picture = screen.picture = Desktop.Picture(Desktop.device(), width, height, format)
+            ## The host must not keep the closed picture: `tell_core!` can fail before `draw!` gives it the new one.
+            isnothing(screen.host) || @lock Desktop.DEVICE_LOCK screen.host.screen = picture
+            isnothing(last_picture) || close(last_picture)
         end
         isnothing(screen.host) && start_viewer!(screen, picture)
         tell_core!(screen)
@@ -446,7 +449,7 @@ function pieces_near(screen::JuliaScreen, xy, range)
         min(area[3], area[4]) > 0 || return pieces
         numbers = @lock Desktop.DEVICE_LOCK begin
             draw_numbers!(screen, area)
-            Desktop.read_pixels(NTuple{2, UInt32}, screen.host.device, screen.host.textures[ViewerCore.PIECE_NUMBERS], area)
+            Desktop.read_pixels(NTuple{2, UInt32}, screen.host, ViewerCore.PIECE_NUMBERS, area)
         end
         distances = Dict{NTuple{2, UInt32}, Int}()
         for (place, number) in pairs(numbers)
