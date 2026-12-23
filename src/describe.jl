@@ -37,14 +37,15 @@ mutable struct Description
     const arrays::Dict{Tuple{UInt64, String}, Tuple{UInt32, UInt64}}
     const free::Dict{Symbol, Vector{UInt32}}
     const outlines::Outlines
-    # The names of the parts, and the axis of each plot of ticks. Both are found again when a new part comes.
+    # The names of the parts, how they change, and the axis of each plot of ticks. All are found again when a new part comes.
     const names::Names
+    const changes::Changes
     const ticks::Dict{UInt64, Makie.LineAxis}
     const transitions::Bool
 end
 
 Description(; transitions = false) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, UInt32}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), transitions)
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions)
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -76,6 +77,7 @@ function describe!(description::Description, figure::Union{Makie.Figure, Makie.F
     root = Makie.get_scene(figure)
     find_names!(description, root) do
         merge!(description.names, part_names(figure, root))
+        merge!(description.changes, part_changes(figure))
         merge!(description.ticks, plots_with_ticks(figure))
     end
     return describe_scenes!(description, root)
@@ -93,6 +95,7 @@ function find_names!(find!, description::Description, root::Scene)
     scenes_have(scene) = has_name(scene) && plots_have(scene.plots) && all(scenes_have, scene.children)
     scenes_have(root) && return
     empty!(description.names)
+    empty!(description.changes)
     empty!(description.ticks)
     find!()
     return
@@ -225,9 +228,11 @@ end
 function put_identity!(description::Description, @nospecialize(plot), id)
     batch, attr = description.batch, plot.attributes
     field!(batch, "name", description.names[id])
+    line = get(description.ticks, id, nothing)
+    field!(batch, "change", string(get(() -> usual_change(line, plot), description.changes, id)))
     field!(batch, "letters", letters(attr))
     plot isa Makie.Text && field!(batch, "strings", UInt32(count(!isempty, attr[:text_blocks][])))
-    ticks = haskey(description.ticks, id) ? ticks_of(description.ticks[id], plot) : nothing
+    ticks = isnothing(line) ? nothing : ticks_of(line, plot)
     isnothing(ticks) || put_ticks!(batch, ticks)
     return
 end

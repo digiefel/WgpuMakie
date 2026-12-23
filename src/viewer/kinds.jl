@@ -49,6 +49,7 @@ struct Roles
     width::Int
     scale::Int
     written::Int
+    share_of_width::Int
     moment::Int
 end
 
@@ -111,6 +112,8 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("segments", 1, 0),
     Attribute("pattern", 1, 0, FRAGMENT),
     Attribute("pattern_length", 1, 1),
+    # How much of its width a line has while it shrinks or grows.
+    Attribute("share_of_width", 1, 1),
 ], shader_parts("lines.wgsl"))
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
