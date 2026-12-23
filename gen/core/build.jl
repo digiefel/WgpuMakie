@@ -3,8 +3,9 @@
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 #     julia --project=gen/core gen/core/build.jl web               web/core.wasm, for web pages: the core
-#     julia --project=gen/core gen/core/build.jl library <folder>  a library for this system, for programs in other languages:
+#     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
 #                                                                  the core, the host and wgpu
+#     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
 using StaticCompiler
 using StaticCompiler: @override, StaticTarget, LLDToolchain
 using StaticTools: StaticTools, StaticString

@@ -1,21 +1,22 @@
-# The viewers of WgpuMakie, written in Rust: the library `wgpu_makie_viewer`, which Julia loads to
-# draw a figure in a window or into an image file, and the web viewer, which draws it in a web page.
-# Each one comes from the first of two places that has it:
+# The viewers of WgpuMakie. Two are written in Rust: the library `wgpu_makie_viewer`, which Julia loads to draw a figure in a window or
+# into an image file, and the web viewer, which draws it in a web page. The third is written in Julia and compiled to the library
+# `wgpu_makie_desktop`, for `WgpuMakie.activate!(viewer = :julia)`. Each one comes from the first of two places that has it:
 #
-#     viewer       built in this folder (developers)             released build (users)
-#     ──────────   ───────────────────────────────────────────   ──────────────────────────────
-#     native       crates/target/release, after                  artifact `wgpu_makie_viewer`
-#                  `cargo build --release -p wgpu-makie-library`
-#     web          web/module, after `sh web/build.sh`           artifact `wgpu_makie_web`
+#     viewer            built in this folder (developers)             released build (users)
+#     ───────────────   ───────────────────────────────────────────   ──────────────────────────────
+#     Rust, native      crates/target/release, after                  artifact `wgpu_makie_viewer`
+#                       `cargo build --release -p wgpu-makie-library`
+#     Rust, web         web/module, after `sh web/build.sh`           artifact `wgpu_makie_web`
+#     Julia, native     native, after `julia --project=gen/core       artifact `wgpu_makie_desktop`
+#                       gen/core/build.jl library`
 #
 # A copy that Pkg installs never holds a build, so users always get the released one. The workflow
 # `build` of the repository builds the released viewers for each version:
 #
 #     version in Project.toml ── GitHub Actions ──▶ release v<version> ──▶ Artifacts.toml ──▶ Pkg
 #
-# If this folder holds Rust code that differs from its last build, or from the release when it holds
-# no build, WgpuMakie still loads that older build without a warning. Rebuild after each change to
-# the Rust code.
+# If this folder holds code that differs from its last build, or from the release when it holds no build, WgpuMakie still loads that
+# older build without a warning. Rebuild after each change to the Rust code, and to the Julia code in `src/viewer` or `src/host`.
 
 """
     viewer_library_path() -> String
