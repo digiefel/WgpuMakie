@@ -60,6 +60,8 @@ struct VsOut {
     @location(9) pos_px: vec2<f32>,
     // The distance along the line to the first point of the segment, in pixels.
     @location(10) @interpolate(flat) start_length: f32,
+    // How much of its color a line keeps that is thinner than the 0.8 pixels it is drawn with, as in GLMakie.
+    @location(11) weight: f32,
 };
 
 fn is_valid_pt(p: vec3<f32>) -> bool {
@@ -190,6 +192,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, @location(0) piece: u32) -> VsOut {
     let point1 = orig_indices[idx1];
     let lw_raw = select(u.uniform_linewidth, select(linewidths[point0], linewidths[point1], at_end), u.has_vertex_width != 0u);
     let lw_px = max(0.8, lw_raw * u.px_per_unit);
+    out.weight = clamp(lw_raw * u.px_per_unit / 0.8, 0.0, 1.0);
     let halfwidth = 0.5 * lw_px;
     let aa_pad = 1.0;
     let ext = halfwidth + aa_pad;
@@ -269,7 +272,7 @@ fn line_alpha(in: VsOut) -> f32 {
     return coverage(in);
 }
 
-// How much of a pixel the segment covers, from 0 to 1.
+// How much of a pixel the segment covers, from 0 to 1. A line of width 0 covers nothing.
 fn coverage(in: VsOut) -> f32 {
     let x = in.quad_sdf.x;
     let y = abs(in.quad_sdf.y);
@@ -303,7 +306,7 @@ fn coverage(in: VsOut) -> f32 {
         edge = max(edge, pattern_distance(in.start_length + x, 2.0 * in.halfwidth));
     }
     let aa = 0.70710678;
-    return 1.0 - smoothstep(-aa, aa, edge);
+    return in.weight * (1.0 - smoothstep(-aa, aa, edge));
 }
 
 // How far beyond the end of the segment each place lies, as a distance to the segment: round where the line
