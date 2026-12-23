@@ -1,0 +1,159 @@
+// The host of the viewer in a web page. It runs the commands of the viewer core with WebGPU, and knows nothing about plots.
+// `commands.jl` explains the commands, which arrive as rows of 32-bit words: an operation, the number of its arguments, and
+// the arguments.
+
+const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'r8unorm']
+const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
+const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: through, alpha: through }]
+const READS = [
+  { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
+  { texture: { multisampled: true, sampleType: 'unfilterable-float' } }, { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
+]
+
+/** The graphics card, which all figures of the page share. */
+let shared
+// The pipelines of the page, by all that makes them, and the end of the line of shaders that wait to be compiled.
+const pipelines = new Map()
+let compiling = Promise.resolve()
+export function device(fail = console.error) {
+  return shared ??= (async () => {
+    const adapter = await navigator.gpu?.requestAdapter()
+    if (!adapter) throw new Error('This browser cannot draw with WebGPU.')
+    const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
+    const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
+    device.onuncapturederror = e => fail(e.error.message)
+    return device
+  })()
+}
+
+/**
+ * Runs lists of commands for one canvas. `source(number)` returns the bytes of an array that a command fills a buffer from.
+ * `ready` is called when a shader is compiled, so that the figure can be drawn again with what was left out until then.
+ */
+export class Host {
+  constructor(device, canvas, source, ready, fail) {
+    Object.assign(this, { device, canvas, source, ready, fail, buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map() })
+    this.context = canvas.getContext('webgpu')
+    this.format = navigator.gpu.getPreferredCanvasFormat()
+    this.context.configure({ device, format: this.format })
+  }
+
+  run(memory, start, count) {
+    const words = new Uint32Array(memory, start, count / 4), floats = new Float32Array(memory, start, count / 4)
+    this.encoder = this.device.createCommandEncoder()
+    this.pass = this.computing = null
+    for (let at = 0; at < words.length; at += words[at + 1] + 2) {
+      const operation = OPERATIONS[words[at]]
+      operation.call(this, words.subarray(at + 2, at + 2 + words[at + 1]), floats.subarray(at + 2, at + 2 + words[at + 1]))
+    }
+  }
+
+  layout(words, at) {
+    const entries = Array.from({ length: words[at] }, (_, binding) => ({ binding, visibility: words[at + 2 + 2 * binding], ...READS[words[at + 1 + 2 * binding]] }))
+    return this.device.createBindGroupLayout({ entries })
+  }
+
+  // Compile one shader after another. Safari reports shaders that it got together only when all of them are done, and the
+  // core asks for the most visible one first.
+  // The figures of a page share their pipelines: one that another figure has asked for is not compiled again.
+  compile(id, words, bindings, code, make) {
+    const text = (from, to) => new TextDecoder().decode(new Uint8Array(words.buffer, words.byteOffset + from, to - from).slice())
+    const key = words.subarray(1, code).join() + text(4 * code + 4, 4 * code + 4 + words[code])
+    let pipeline = pipelines.get(key)
+    if (!pipeline) {
+      const layout = this.layout(words, bindings)
+      pipeline = { layout, made: null }
+      pipelines.set(key, pipeline)
+      pipeline.compiled = compiling = compiling.then(async () => {
+        const module = this.device.createShaderModule({ code: text(4 * code + 4, 4 * code + 4 + words[code]) })
+        pipeline.made = await make(this.device.createPipelineLayout({ bindGroupLayouts: [layout] }), module)
+      }).catch(error => this.fail(error.message))
+    }
+    this.pipelines.set(id, pipeline)
+    if (!pipeline.made) pipeline.compiled.then(this.ready)
+  }
+  /** Resolves when all shaders that the figure asked for are compiled. */
+  compiled() { return Promise.all([...this.pipelines.values()].map(pipeline => pipeline.compiled)) }
+
+  view(id) { return id ? this.textures.get(id).view : this.context.getCurrentTexture().createView() }
+  end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
+}
+
+// The operations, in the order of `Operation` in `commands.jl`. Each gets its arguments as whole and as decimal numbers.
+const OPERATIONS = [
+  null,
+  function BUFFER([id, size, usage]) {
+    this.buffers.get(id)?.destroy()
+    this.buffers.set(id, this.device.createBuffer({ size: Math.ceil(size / 4) * 4, usage: usage | U.COPY_DST }))
+  },
+  function WRITE(words) {
+    this.device.queue.writeBuffer(this.buffers.get(words[0]), words[1], words.slice(3, 3 + Math.ceil(words[2] / 4)))
+  },
+  function FILL([id, offset, source, first, count]) {
+    const bytes = this.source(source), whole = count & ~3
+    this.device.queue.writeBuffer(this.buffers.get(id), offset, bytes, first, whole)
+    // WebGPU writes whole words only.
+    if (whole < count) { const rest = new Uint8Array(4); rest.set(bytes.subarray(first + whole, first + count)); this.device.queue.writeBuffer(this.buffers.get(id), offset + whole, rest) }
+  },
+  function DROP_BUFFER([id]) { this.buffers.get(id)?.destroy(); this.buffers.delete(id) },
+  function TEXTURE([id, width, height, format, sampleCount, usage, mipLevelCount]) {
+    this.textures.get(id)?.texture.destroy()
+    const texture = this.device.createTexture({ size: [width, height], format: FORMATS[format] ?? this.format, sampleCount, usage, mipLevelCount })
+    this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
+  },
+  function DROP_TEXTURE([id]) { this.textures.get(id)?.texture.destroy(); this.textures.delete(id) },
+  function RENDER_PIPELINE(words) {
+    const [id, topology, count, format, test, depthWriteEnabled, targets] = words
+    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[7 + 2 * i]] ?? this.format, blend: BLENDS[words[8 + 2 * i]] }))
+    const at = 7 + 2 * targets
+    this.compile(id, words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
+      layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
+      depthStencil: format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled } : undefined,
+      vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: colors },
+    }))
+  },
+  function COMPUTE_PIPELINE(words) {
+    this.compile(words[0], words, 1, 2 + 2 * words[1], (layout, module) => this.device.createComputePipelineAsync({ layout, compute: { module, entryPoint: 'main' } }))
+  },
+  function GROUP(words) {
+    const entries = Array.from({ length: words[2] }, (_, binding) => {
+      const [isTexture, id, level] = words.subarray(3 + 3 * binding)
+      return { binding, resource: isTexture ? this.textures.get(id).levels[level] : { buffer: this.buffers.get(id) } }
+    })
+    this.groups.set(words[0], this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries }))
+  },
+  function DROP_GROUP([id]) { this.groups.delete(id) },
+  function COMPUTE() { this.end(); this.computing = this.encoder.beginComputePass() },
+  function DISPATCH([pipeline, group, x, y, z]) {
+    const { made } = this.pipelines.get(pipeline)
+    if (!made) return
+    this.computing.setPipeline(made); this.computing.setBindGroup(0, this.groups.get(group)); this.computing.dispatchWorkgroups(x, y, z)
+  },
+  function RENDER([depth, clears, , count], floats) {
+    this.end()
+    const words = new Uint32Array(floats.buffer, floats.byteOffset, floats.length), NONE = 0xffffffff
+    const colorAttachments = Array.from({ length: count }, (_, i) => {
+      const at = 4 + 7 * i, [texture, resolved, cleared] = words.subarray(at)
+      return { view: this.view(texture), resolveTarget: resolved === NONE ? undefined : this.view(resolved), clearValue: [...floats.subarray(at + 3, at + 7)], loadOp: cleared ? 'clear' : 'load', storeOp: 'store' }
+    })
+    const depthStencilAttachment = depth === NONE ? undefined : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: 'store' }
+    this.pass = this.encoder.beginRenderPass({ colorAttachments, depthStencilAttachment })
+  },
+  function VIEWPORT(words, floats) {
+    this.pass.setViewport(floats[0], floats[1], floats[2], floats[3], 0, 1)
+    this.pass.setScissorRect(words[4], words[5], words[6], words[7])
+  },
+  function DRAW([pipeline, group, corners, pieces]) { if (this.use(pipeline, group)) this.pass.draw(corners, pieces) },
+  function DRAW_INDEXED([pipeline, group, indices, corners, pieces]) {
+    if (!this.use(pipeline, group)) return
+    this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexed(corners, pieces)
+  },
+  function FINISH() { this.end(); this.device.queue.submit([this.encoder.finish()]) },
+]
+
+// Start to draw with a pipeline, if its shader is compiled.
+Host.prototype.use = function (pipeline, group) {
+  const { made } = this.pipelines.get(pipeline)
+  if (made) { this.pass.setPipeline(made); this.pass.setBindGroup(0, this.groups.get(group)) }
+  return !!made
+}
