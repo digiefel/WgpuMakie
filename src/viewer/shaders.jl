@@ -80,7 +80,7 @@ end
 const NAME = r"\b[A-Za-z_]\w*"
 # The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. The last three are the functions that the
 # graphics card starts.
-const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "lengths", "list", "farthest", "bits", "blocks", "Block", "vs", "fs", "main"]
+const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "COVERS", "lengths", "list", "farthest", "bits", "blocks", "Block", "vs", "fs", "main"]
 
 # Give each name that `texts` declare a short one, the shortest to those that come most often. `kept` keep theirs.
 function short_names(texts::Vector{String}, kept)

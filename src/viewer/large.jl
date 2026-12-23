@@ -50,9 +50,8 @@
 # color and the width have to be the same all along the line, and it can't have dashes, because they follow the
 # length through all points.
 
-# The fewest pieces of a plot that is drawn in parts, and for a mesh scatter plot the triangles of all its meshes. A smaller plot is
-# drawn whole, because the test can take longer than drawing the hidden pieces. Milliseconds for a picture of 3000 x 1726 pixels, with an
-# M1 Pro:
+# The fewest pieces of a plot that is drawn in parts. A smaller plot is drawn whole, because the test can take longer than drawing the
+# hidden pieces. Milliseconds for a picture of 3000 x 1726 pixels, with an M1 Pro:
 #
 #     markers      on a sphere         loose in space      in a plane, with layers
 #                  whole   in parts    whole   in parts    whole   in parts
@@ -62,19 +61,28 @@
 #     1,000,000     52.9       23.7      8.7       10.1     39.5       18.2
 #
 # In a loose cloud, few markers hide others, so the test only costs time, and never more than 2.5 ms.
-const LARGE, LARGE_TRIANGLES = 250_000, 19_200_000
+const LARGE = 250_000
+# The segments of a line in space hide each other less than markers do, so they have a limit of their own. A mesh scatter plot counts
+# the triangles of all its meshes. The same measurement, for balls of 98 triangles:
+#
+#     line in space    whole   in parts       balls      whole   in parts
+#     500,000            4.9        8.7       50,000       3.7        5.1
+#     1,000,000          9.9       10.4       100,000      6.3        7.4
+#     3,000,000         23.6       15.8       200,000     12.5        8.9
+const LARGE_IN_SPACE, LARGE_TRIANGLES = 1_000_000, 19_200_000
 # The fewest points of a line that is drawn with fewer. With 20,000 points both ways take 8 ms, and with 125,000 it is 50 ms against 17.
 const LARGE_LINE = 20_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
-# Whether a plot has at least `LARGE` pieces, or as many as the limit of a test.
+# Whether a plot has as many pieces as its limit above, or as the limit of a test.
 function is_large(core::At{Core}, plot::At{Plot})
     kind, count = KINDS[plot.kind], count_pieces(core, plot)
     count <= MOST_PIECES || return false
-    kind.pieces in (EACH_POINT, EACH_SEGMENT) && return count >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE)
-    kind.pieces == EACH_PLACE || return false
+    kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) || return false
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
+    kind.pieces == EACH_POINT && return count >= LARGE
+    kind.pieces == EACH_SEGMENT && return count >= (plot.is_flat ? LARGE : LARGE_IN_SPACE)
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
 end
 
