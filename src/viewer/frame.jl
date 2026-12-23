@@ -97,13 +97,15 @@ end
 
 # The scene that starts the group of scene `i`.
 function group_of(figure::At{Figure}, i::Int)
-    while true
+    ## In a damaged message, scenes can be each other's parents.
+    for _ in figure.scenes
         scene = figure.scenes[i]
         scene.parent == 0 && return i
         parent = figure.scenes[scene.parent]
         (parent.parent == 0 || scene.z - parent.z > RAISED) && return i
         i = scene.parent
     end
+    return fault()
 end
 
 # ## Scenes

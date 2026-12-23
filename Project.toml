@@ -24,10 +24,16 @@ PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Scratch = "6c6a2e73-6563-6170-7368-637461726353"
 ShaderAbstractions = "65257c39-d410-5151-9873-9b3e5be5013e"
 
+[weakdeps]
+Grafico = "8a9b0c1d-2e3f-4a5b-8c9d-0e1f2a3b4c5d"
+
 [sources]
 # The tests use Grafico at a fixed commit, so that a change on its main branch cannot break them.
 # Move the commit forward together with the tests.
-Grafico = {url = "https://github.com/digiefel/Grafico", rev = "a7616f51a99daba2767ac4c0c299f37d98d55a43"}
+Grafico = {url = "https://github.com/digiefel/Grafico", rev = "1ba64692ab193dd421c8b9b2d654546880da7239"}
+
+[extensions]
+WgpuMakieGraficoExt = "Grafico"
 
 [compat]
 GLFW_jll = "3.5"

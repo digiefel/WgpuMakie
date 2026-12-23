@@ -223,6 +223,21 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
         !isnothing(scr) && close(scr)
     end
 
+    # In a transition, parts with the same name are the same thing.
+    @testset "The groups of a Grafico plot keep their names when another group appears" begin
+        table = (x = 1.0:6.0, y = [1.0, 3, 2, 5, 4, 6], group = ["odd", "even", "odd", "even", "odd", "even"])
+        odd = (; (column => values[1:2:end] for (column, values) in pairs(table))...)
+        "The number of markers under each name in the axis."
+        function markers(table)
+            fig = Figure(data(table) * mapping(:x, :y; color = binned(:group)) * visual(Scatter))
+            names = WgpuMakie.part_names(fig)
+            axis = only(block for block in fig.content if block isa Axis)
+            return sort([names[objectid(plot)] => length(plot[1][]) for plot in axis.scene.plots])
+        end
+        @test markers(odd) == ["axis/plots/line 1/odd" => 3]
+        @test markers(table) == ["axis/plots/line 1/even" => 3, "axis/plots/line 1/odd" => 3]
+    end
+
     @testset "Grafico inspector metadata + plot and input updates" begin
         rows1 = (x = Float64.(1:6), y = Float64.(1:6) .^ 2, grp = [iseven(i) ? "even" : "odd" for i in 1:6])
         rows2 = (x = Float64.(1:6), y = 10.0 .- Float64.(1:6), grp = rows1.grp)

@@ -108,6 +108,8 @@ function resize_screen!(screen::At{Screen}, width::Int, height::Int)
 end
 function configure!(screen::At{Screen})
     min(screen.width, screen.height) > 0 || return nothing
+    ## A figure that failed left its frame unfinished, and wgpu ends the program if a surface changes while someone has its texture.
+    screen.view == C_NULL || forget_texture!(screen)
     settings = make(C.WGPUSurfaceConfiguration; device = screen.card.device, format = screen.format, usage = DRAW_ON,
         width = screen.width, height = screen.height, alphaMode = C.WGPUCompositeAlphaMode_Auto, presentMode = C.WGPUPresentMode_Fifo)
     given = given!(screen.region, settings)
