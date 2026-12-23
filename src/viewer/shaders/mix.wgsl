@@ -41,16 +41,17 @@ fn mixed(a: vec4f, b: vec4f, share: f32) -> vec4f {
 fn first_at(i: u32) -> vec4f { return unpack4x8unorm(first[i]); }
 fn second_at(i: u32) -> vec4f { return unpack4x8unorm(second[i]); }
 //#else
-fn first_at(i: u32) -> vec4f {
-  var value = vec4f(0);
-  for (var k = 0u; k < plot.first_width; k++) { value[k] = bitcast<f32>(first[plot.first_width * i + k]); }
-  return value;
+// Number `k` of value `i`. The shader compiler of Windows fails on a loop over the parts of a vector.
+fn first_number(i: u32, k: u32) -> f32 {
+  if (k >= plot.first_width) { return 0; }
+  return bitcast<f32>(first[plot.first_width * i + k]);
 }
-fn second_at(i: u32) -> vec4f {
-  var value = vec4f(0);
-  for (var k = 0u; k < plot.second_width; k++) { value[k] = bitcast<f32>(second[plot.second_width * i + k]); }
-  return value;
+fn first_at(i: u32) -> vec4f { return vec4f(first_number(i, 0), first_number(i, 1), first_number(i, 2), first_number(i, 3)); }
+fn second_number(i: u32, k: u32) -> f32 {
+  if (k >= plot.second_width) { return 0; }
+  return bitcast<f32>(second[plot.second_width * i + k]);
 }
+fn second_at(i: u32) -> vec4f { return vec4f(second_number(i, 0), second_number(i, 1), second_number(i, 2), second_number(i, 3)); }
 //#end
 
 @compute @workgroup_size(256) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -68,6 +69,10 @@ fn second_at(i: u32) -> vec4f {
   //#if COLORS
   between[i] = pack4x8unorm(value);
   //#else
-  for (var k = 0u; k < plot.width; k++) { between[plot.width * i + k] = bitcast<u32>(value[k]); }
+  let at = plot.width * i;
+  between[at] = bitcast<u32>(value.x);
+  if (plot.width > 1) { between[at + 1] = bitcast<u32>(value.y); }
+  if (plot.width > 2) { between[at + 2] = bitcast<u32>(value.z); }
+  if (plot.width > 3) { between[at + 3] = bitcast<u32>(value.w); }
   //#end
 }
