@@ -871,21 +871,34 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Volume), 
     return "volume", eltype(values) <: Real ? append!(attributes, colormap(attr)) : attributes
 end
 
-# TODO: The viewer in Julia draws voxels with a color for each number, but not those with a picture on each side (`uvmap`).
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Voxels), attr)
     chunk = attr[:chunk_u8][]
+    isempty(chunk) && return nothing, AttributeList()
     colored = haskey(attr, :voxel_color) ? :voxel_color : :voxel_colormap
-    colors = attr[colored][]
-    (isempty(chunk) || !(colors isa AbstractVector)) && return nothing, AttributeList()
-    palette = fill(RGBAf(0, 0, 0, 0), 256)
-    foreach(i -> palette[i + 1] = rgbaf(colors[i]), 1:min(length(colors), 255))
     attributes = append!(box(attr, chunk), in_light(attr))
-    return "voxels", push!(attributes,
-        "cells" => Many{UInt8}(four_by_four(chunk), 4, version(attr, :chunk_u8)),
-        "colormap" => Many{UInt8}(palette, 4, version(attr, colored)),
-        "gap" => attr[:gap][],
-    )
+    push!(attributes, "cells" => Many{UInt8}(four_by_four(chunk), 4, version(attr, :chunk_u8)), "gap" => attr[:gap][])
+    append!(attributes, voxel_colors(attr, scene, colored, attr[colored][]))
+    return "voxels", attributes
 end
+# A color for each number.
+voxel_colors(attr, scene, name, colors::AbstractVector) = AttributeList(["colormap" => Many{UInt8}(voxel_palette(i -> rgbaf(colors[i]), length(colors)), 4, version(attr, name))])
+# A picture, of which each side of a voxel shows a part. Without parts, each side shows the whole picture.
+function voxel_colors(attr, scene, name, picture::AbstractMatrix)
+    haskey(attr, :packed_uv_transform) || Makie.add_computation!(attr, scene, Val(:voxel_uv_transform))
+    parts, versions = sides_of(attr[:packed_uv_transform][]), version(attr, :packed_uv_transform)
+    return AttributeList([
+        "color" => colors(attr, name, picture),
+        "interpolate" => attr[:interpolate][],
+        "sides" => Many{Float32}(parts, 2, versions),
+        "colormap" => Many{UInt8}(voxel_palette(_ -> RGBAf(1, 1, 1, 1), length(parts) ÷ 18), 4, versions),
+    ])
+end
+# The colors of the numbers from 0 to 255. Number 0 is empty, and so are those after `count`.
+voxel_palette(color, count) = [i in 1:count ? color(i) : RGBAf(0, 0, 0, 0) for i in 0:255]
+# Three vectors for each of six sides of each number, which `voxels.wgsl` explains. Makie has them once for all sides, or for each side.
+sides_of(::Nothing) = repeat([Vec2f(1, 0), Vec2f(0, 1), Vec2f(0, 0)], 6 * 255)
+sides_of(parts::AbstractMatrix) = vec(repeat(reshape(parts, 3, 1, :), 1, 6, 1))
+sides_of(parts::AbstractArray{<:Any, 3}) = vec(permutedims(parts, (1, 3, 2)))
 # The numbers of the voxels, four in each value.
 four_by_four(chunk) = reinterpret(RGBA{N0f8}, [vec(chunk); zeros(UInt8, mod(-length(chunk), 4))])
 

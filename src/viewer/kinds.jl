@@ -15,8 +15,9 @@ const STEPS = ("space", "nearest", "interpolate", "cap", "segments", "markerspac
 
 """
 An attribute of a [`Kind`](@ref): its `name`, how many numbers its value has, and the `value` that it has if the plot gives
-none. `stages` are the parts of the shader that read an array of values: `VERTEX`, `FRAGMENT` or both. An attribute with
-no stages has one value for the whole plot.
+none. `stages` are the parts of the shader that read an array of values: `VERTEX`, `FRAGMENT` or both, and `COMPUTING` for the
+computations that need to know where the pieces of a plot are, see `large.jl`. Browsers allow 8 arrays for each stage. An
+attribute with no stages has one value for the whole plot.
 """
 struct Attribute{Text} <: Record
     name::Text
@@ -108,7 +109,7 @@ const EVERY_PLOT = [
     Attribute("model", 16, 0),
     Attribute("space", 1, 0),
     Attribute("depth_shift", 1, 0),
-    Attribute("clip_planes", 4, 0, VERTEX | FRAGMENT),
+    Attribute("clip_planes", 4, 0, VERTEX | FRAGMENT | COMPUTING),
     Attribute("colormap", 4, 0, FRAGMENT),
     Attribute("colorrange", 2, (0, 1)),
     Attribute("lowclip", 4, 0),
@@ -130,9 +131,9 @@ const SHARED_ATTRIBUTES = length(EVERY_PLOT)
 # `cap` is the shape of the ends: 0 for a cut at the point, 1 for a cut half a width behind it, 2 for round. With `segments`,
 # each two points are a line of their own. `pattern` describes the dashes: see `distance_to_dash` in `lines.wgsl`.
 const LINES = Kind("lines", EACH_SEGMENT, [
-    Attribute("position", 3, 0, VERTEX),
+    Attribute("position", 3, 0, VERTEX | COMPUTING),
     Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
-    Attribute("width", 1, 1, VERTEX),
+    Attribute("width", 1, 1, VERTEX | COMPUTING),
     Attribute("cap", 1, 0),
     Attribute("segments", 1, 0),
     Attribute("pattern", 1, 0, FRAGMENT),
@@ -147,12 +148,12 @@ const LINES = Kind("lines", EACH_SEGMENT, [
 # the marker's rectangle. For 3, the shape comes from curves: `outline` is where they begin in the array `outlines`. `region`
 # is the part of a picture that the marker shows.
 const SHAPES = Kind("shapes", EACH_POINT, [
-    Attribute("position", 3, 0, VERTEX),
+    Attribute("position", 3, 0, VERTEX | COMPUTING),
     Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
-    Attribute("size", 2, (1, 1), VERTEX),
-    Attribute("offset", 2, 0, VERTEX),
-    Attribute("marker_offset", 3, 0, VERTEX),
-    Attribute("rotation", 4, (0, 0, 0, 1), VERTEX),
+    Attribute("size", 2, (1, 1), VERTEX | COMPUTING),
+    Attribute("offset", 2, 0, VERTEX | COMPUTING),
+    Attribute("marker_offset", 3, 0, VERTEX | COMPUTING),
+    Attribute("rotation", 4, (0, 0, 0, 1), VERTEX | COMPUTING),
     Attribute("markerspace", 1, 1),
     Attribute("scale", 3, (1, 1, 1)),
     Attribute("transform_marker", 1, 0),
@@ -195,10 +196,10 @@ const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
 # One mesh at many places. `corner` are the points of the mesh, which `faces`, `uv` and `normal` belong to, and all else has
 # a value for each place.
 const MESHES = Kind("meshes", EACH_PLACE, [
-    Attribute("position", 3, 0, VERTEX),
+    Attribute("position", 3, 0, VERTEX | COMPUTING),
     Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
-    Attribute("size", 3, (1, 1, 1), VERTEX),
-    Attribute("rotation", 4, (0, 0, 0, 1), VERTEX),
+    Attribute("size", 3, (1, 1, 1), VERTEX | COMPUTING),
+    Attribute("rotation", 4, (0, 0, 0, 1), VERTEX | COMPUTING),
     Attribute("scale", 3, (1, 1, 1)),
     Attribute("transform_marker", 1, 0),
     Attribute("corner", 3, 0, VERTEX),
@@ -234,6 +235,9 @@ const VOXELS = Kind("voxels", ONE_BOX, [
     Attribute("high", 3, (1, 1, 1)),
     Attribute("counts", 3, (1, 1, 1)),
     Attribute("gap", 1, 0),
+    # A picture for the sides of the voxels, and the part of it for each side: see `voxels.wgsl`.
+    Attribute("color", 4, 0, FRAGMENT),
+    Attribute("sides", 2, 0, FRAGMENT),
     IN_LIGHT...,
 ], [shader_parts("lights.wgsl"); shader_parts("boxes.wgsl"); shader_parts("voxels.wgsl")])
 
@@ -297,7 +301,7 @@ end
 
 """
 Write the text of the shader for a plot of `kind` with these `sources` and `features`. The arrays follow the two uniforms
-in the order of the attributes, but a computation has only those that say where the corners are. After them come the buffers that the
+in the order of the attributes, but a computation has only those that say where the pieces are. After them come the buffers that the
 core makes: see `added_buffers`.
 """
 function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::UInt32)
@@ -332,7 +336,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
 end
 
 const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES
-is_read(attribute::At{<:Attribute}, features::UInt32) = attribute.stages & (features & COMPUTES != 0 ? VERTEX : VERTEX | FRAGMENT) != 0
+is_read(attribute::At{<:Attribute}, features::UInt32) = attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
