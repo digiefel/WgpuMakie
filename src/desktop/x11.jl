@@ -21,6 +21,8 @@ struct X11Scrolls
     # The number of the extension of X11 for devices, which marks its events.
     extension::Cint
     axes::Dict{Cint, Vector{ScrollAxis}}
+    # Tells that Julia has read the events so far.
+    read::Base.Event
 end
 # The connection, or nothing if this X11 has no such extension.
 const X11_SCROLLS = Ref{Union{Nothing, X11Scrolls}}(nothing)
@@ -97,8 +99,9 @@ function X11Scrolls()
         @ccall "libXi.so.6".XISelectEvents(display::Ptr{Cvoid}, root::Culong, Ref(XEventMask(EVERY_DEVICE, length(mask), pointer(mask)))::Ref{XEventMask}, 1::Cint)::Cint
         @ccall "libX11.so.6".XFlush(display::Ptr{Cvoid})::Cint
     end
-    scrolls = X11Scrolls(display, extension[], Dict{Cint, Vector{ScrollAxis}}())
+    scrolls = X11Scrolls(display, extension[], Dict{Cint, Vector{ScrollAxis}}(), Base.Event(true))
     find_axes!(scrolls)
+    errormonitor(Threads.@spawn wake_at_events(scrolls))
     return scrolls
 end
 
@@ -120,6 +123,16 @@ function find_axes!(scrolls::X11Scrolls)
     return
 end
 
+# A window at rest takes no input until Julia looks.
+function wake_at_events(scrolls::X11Scrolls)
+    socket = RawFD(@ccall "libX11.so.6".XConnectionNumber(scrolls.display::Ptr{Cvoid})::Cint)
+    while true
+        poll_fd(socket; readable = true)
+        notify(LOOK)
+        wait(scrolls.read)
+    end
+end
+
 # Give the scrolls since the last call to the window under the pointer.
 function read_scrolls!(scrolls::X11Scrolls)
     event = zeros(Culong, 24)
@@ -137,6 +150,7 @@ function read_scrolls!(scrolls::X11Scrolls)
         end
         @ccall "libX11.so.6".XFreeEventData(scrolls.display::Ptr{Cvoid}, cookie::Ptr{XCookie})::Cvoid
     end
+    notify(scrolls.read)
     (x, y) == (0, 0) && return
     for window in values(WINDOWS)
         window.is_hovered && note!(window, Scrolled(x, y, :wheel))

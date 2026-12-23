@@ -94,6 +94,8 @@ function follow_editor!(tools, screen)
     (isnothing(editor) || !isnothing(tools.follows)) && return
     tools.follows = Makie.on(editor.state) do state
         tools.known, tools.moved = state, true
+        ## The note and the handles can change without the figure.
+        mark!(screen.description)
     end
     tools.known, tools.moved = Base.invokelatest(editor, Dict{String, Any}("cmd" => "read_state")), true
     return

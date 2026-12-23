@@ -447,7 +447,11 @@ function toggle_editor!(tools::Tools, screen)
     has_editor(tools) && return close(tools.editor)
     figure = screen.figure
     ## Making the editor takes a moment, in which the figure goes on.
-    Desktop.start_on_main_thread(() -> tools.editor = Base.invokelatest(open_plot_editor, figure))
+    Desktop.start_on_main_thread() do
+        tools.editor = Base.invokelatest(open_plot_editor, figure)
+        ## Its button is lit from now on.
+        mark!(screen.description)
+    end
     return
 end
 
@@ -597,6 +601,14 @@ end
 # ## Each picture
 
 # Bring the tools up to date before the library hears of the changes.
+# This runs only when the user did something or the figure changed, and for a second after that. So it can read only what comes with one of these:
+#
+#     what it reads                                        comes with
+#     ───────────────────────────────────────────────────  ───────────────────────────────────────────────
+#     the pointer, the buttons, what the user types        an input
+#     the place of the axes, legends and selected points   a change of the figure
+#     what Grafico's editor knows, and its refusals        a message of the editor: see `follow_editor!`
+#     whether the editor is open                           a mark in `toggle_editor!`, or the pointer that comes back from its window
 function update_tools!(tools::Tools, screen)
     area = Makie.Rect2i(0, 0, size(screen.scene)...)
     Makie.viewport(tools.scene)[] == area || (Makie.viewport(tools.scene)[] = area)

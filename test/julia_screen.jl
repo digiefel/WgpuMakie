@@ -212,8 +212,25 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test rested()
             color = fig.scene.backgroundcolor[]
             fig.scene.backgroundcolor[] = RGBAf(0, 1, 0, 1)
-            @test eventually(() -> !screen.window.rests)
+            @test !screen.window.rests
             fig.scene.backgroundcolor[] = color
+            ## Another thread changes the plot after the last look at the figure, just before the window rests.
+            @test rested()
+            @lock WgpuMakie.FIGURE_LOCK begin
+                Desktop.end_rest!(screen.window)
+                fetch(Threads.@spawn plot.color = :purple)
+                WgpuMakie.start_rest!(screen)
+                @test !screen.window.rests
+            end
+            @test eventually(() -> !waits())
+            ## The end of a rest is no step of an animation.
+            @test rested()
+            steps = Float64[]
+            listener = on(tick -> push!(steps, tick.delta_time), events(fig).tick)
+            plot.color = :red
+            @test eventually(() -> length(steps) > 5)
+            @test maximum(steps) < 0.5
+            off(listener)
             ## An animation gets each frame of the screen.
             listener = on(tick -> nothing, events(fig).tick)
             sleep(1.5)
