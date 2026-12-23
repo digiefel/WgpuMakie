@@ -482,8 +482,6 @@ function draw!(core::Core, group::Group, scene::Scene, area::Rectangle, pass::Pa
             draw_indexed!(core.commands, pipeline, plot.group, faces.buffer, 3 * length(faces), pieces)
         elseif kind.pieces == ONE_BOX
             draw!(core.commands, pipeline, plot.group, 14)
-        elseif kind.pieces == EACH_STRING
-            draw!(core.commands, pipeline, plot.group, 22, pieces)
         else
             draw!(core.commands, pipeline, plot.group, 4, pieces)
         end
