@@ -51,6 +51,28 @@ end
         send(Cvoid, view, "setWantsLayer:", true)
         return layer
     end
+    # Let `draw()` draw the frame for the new size of the window, and show it together with that size.
+    #
+    # Without this, macOS shows the last frame until the next one is ready, stretched to the new size, so everything in it
+    # moves while the user drags the edge of the window. If a frame comes late, the last one stays at the upper left:
+    #
+    #     last frame    default            here
+    #     ┌──────┐      ┌─────────┐        ┌──────┬──┐
+    #     │ text │      │         │        │ text │  │
+    #     └──────┘      │  text   │        ├──────┘  │
+    #                   └─────────┘        └─────────┘
+    function draw_with_new_size(draw, window)
+        layer = send(Ptr{Cvoid}, send(Ptr{Cvoid}, GLFW.GetCocoaWindow(window), "contentView"), "layer")
+        ## Core Animation calls the edge with the larger y the top, and a flipped layer counts y down.
+        corner = send(Bool, layer, "contentsAreFlipped") ? "kCAGravityBottomLeft" : "kCAGravityTopLeft"
+        send(Cvoid, layer, "setContentsGravity:", unsafe_load(Ptr{Ptr{Cvoid}}(Libdl.dlsym(dlopen_framework("QuartzCore"), corner))))
+        send(Cvoid, layer, "setPresentsWithTransaction:", true)
+        try
+            return draw()
+        finally
+            send(Cvoid, layer, "setPresentsWithTransaction:", false)
+        end
+    end
     dlopen_framework(name) = ccall(:dlopen, Ptr{Cvoid}, (Cstring, Cint), "/System/Library/Frameworks/$name.framework/$name", 1)
 
     # A block, a function of Objective-C as an object. AppKit calls `invoke` for each event.
@@ -75,8 +97,8 @@ end
     function watch_event(_, event::Ptr{Cvoid})::Ptr{Cvoid}
         native = send(Ptr{Cvoid}, event, "window")
         for window in values(WINDOWS)
-            ccall((:glfwGetCocoaWindow, libglfw), Ptr{Cvoid}, (GLFW.Window,), window.handle) == native || continue
-            push!(window.events, touch_event(event))
+            GLFW.GetCocoaWindow(window.handle) == native || continue
+            note!(window, touch_event(event))
             return C_NULL
         end
         return event
@@ -121,6 +143,8 @@ else
 end
 
 # GLFW reports steps of a wheel, or fractions of a step on Windows.
-listen_to_wheel!(window::Window) = GLFW.SetScrollCallback(window.handle, (_, x, y) -> push!(window.events, Scrolled(x, y, :wheel)))
+turned_wheel(handle, x, y)::Cvoid = note!(handle, Scrolled(x, y, :wheel))
+listen_to_wheel!(window::Window) = GLFW.listen!(window.handle, :Scroll, @cfunction(turned_wheel, Cvoid, (GLFW.Window, Cdouble, Cdouble)))
+Sys.isapple() || (draw_with_new_size(draw, window) = draw())
 # Take the scrolls that come around GLFW.
 Sys.islinux() || (read_scrolls!() = nothing)

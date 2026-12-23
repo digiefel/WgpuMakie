@@ -11,7 +11,7 @@ ComputePipeline = "95dc2771-c249-4cd0-9c9f-1f3b4330693c"
 FileIO = "5789e2e9-d7fb-5bc7-8068-2c6fae9b9549"
 FixedPointNumbers = "53c48c17-4a7d-5ca2-90c5-79b7896eea93"
 FreeTypeAbstraction = "663a7486-cb36-511b-a19d-713bb74d65c9"
-GLFW = "f7f18e0c-5ee9-5ccd-a5bf-e8befd85ed98"
+GLFW_jll = "0656b61e-2033-5cc2-a64a-77c0f6c09b89"
 GeometryBasics = "5c1252a2-5f33-56bf-86c9-59e7332b4326"
 InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
 Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
@@ -21,6 +21,7 @@ MsgPack = "99f44e22-a591-53d1-9472-aa23ef4bd671"
 Observables = "510215fc-4207-5dde-b226-833fc4488ee2"
 PNGFiles = "f57f5aa1-a3ce-4bc8-8ab9-96f992907883"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
+Scratch = "6c6a2e73-6563-6170-7368-637461726353"
 ShaderAbstractions = "65257c39-d410-5151-9873-9b3e5be5013e"
 wgpu_native_jll = "161b41f7-ee2f-590d-9572-510c935f4ac1"
 
@@ -31,9 +32,10 @@ Grafico = {url = "https://github.com/digiefel/Grafico", rev = "ae69116e9628c154b
 
 [compat]
 CEnum = "0.5"
-GLFW = "4"
+GLFW_jll = "3.5"
 Makie = "0.24"
 PrecompileTools = "1"
+Scratch = "1"
 julia = "1.12"
 wgpu_native_jll = "29"
 

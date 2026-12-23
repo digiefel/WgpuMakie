@@ -162,27 +162,36 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
     end
 
     @testset "A window follows its size" begin
-        window = Desktop.Window(DEVICE, "WgpuMakie test", 200, 100)
+        on_thread(f) = Desktop.on_viewer_thread(f)
+        window = on_thread(() -> Desktop.Window(DEVICE, "WgpuMakie test", 200, 100))
+        size() = (window.surface.width, window.surface.height)
         host = Desktop.Host(DEVICE, window.surface)
-        list = draw_all!(ViewerCore.Commands(), window.surface.width, window.surface.height)
-        Desktop.run!(host, list)
-        Desktop.GLFW.SetWindowSize(window.handle, 300, 150)
-        resized = false
-        for _ in 1:100
-            resized |= any(event -> event isa Desktop.Resized, Desktop.events!(window))
-            ## The size of the last frame must be that of the window, or wgpu reports a fault.
-            size = Desktop.GLFW.GetFramebufferSize(window.handle)
+        list = draw_all!(ViewerCore.Commands(), size()...)
+        ## wgpu reports a fault if the size of the last frame is not that of the window.
+        drawn = NTuple{2, Int}[]
+        function draw()
+            push!(drawn, size())
+            Desktop.is_ready!(window.surface) || return
+            Desktop.run!(host, list)
             empty!(list)
             ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 0.0f0, 0.0f0, 1.0f0)))
             ViewerCore.finish!(list)
-            Desktop.run!(host, list)
-            resized && (window.surface.width, window.surface.height) == (size.width, size.height) && break
-            sleep(0.02)
+            return
         end
-        @test resized
+        on_thread(draw)
+        before = size()
+        on_thread(() -> window.resized = draw)
+        on_thread(() -> Desktop.GLFW.SetWindowSize(window.handle, 300, 150))
+        ## macOS and Windows give the new size at once, and a frame for it has to follow before they show it.
+        Sys.islinux() || @test size() != before && last(drawn) == size()
+        @test timedwait(20; pollint = 0.02) do
+            Desktop.HAS_THREAD || Desktop.take_input!()
+            return size() != before && !isempty(drawn) && last(drawn) == size()
+        end === :ok
+        @test any(event -> event isa Desktop.Resized, Desktop.events!(window))
         @test isopen(window)
         close(host)
-        close(window)
+        on_thread(() -> close(window))
         @test !isopen(window)
     end
 end
