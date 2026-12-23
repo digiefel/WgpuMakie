@@ -12,9 +12,9 @@ user!(screen, events...) = foreach(event -> Desktop.note!(screen.window, event),
 # The place of a point of the data in the figure, from the lower left corner.
 place(ax, x, y) = Makie.shift_project(ax.scene, Point2d(x, y))
 function hover!(screen, ax, x, y)
-    scale = Desktop.scale(screen.window)
+    scale = screen.window.scale
     at = place(ax, x, y) .* scale
-    user!(screen, Desktop.Moved(at[1], screen.window.surface.height - at[2]))
+    user!(screen, Desktop.Moved(at[1], screen.window.height - at[2]))
 end
 is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue(color) < 0.1
 
@@ -92,7 +92,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         plot = scatter!(ax, 1:3, y; markersize = 20)
         screen = display(fig)
         @test screen isa JuliaScreen && isopen(screen)
-        @test eventually(() -> screen.drawn)
+        @test eventually(() -> screen.window.is_drawn)
         @test events(fig).window_open[]
         @test Makie.getscreen(fig.scene) === screen
 
@@ -114,23 +114,23 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
 
         @testset "the figure takes the size of the window, and the window that of the figure" begin
-            Desktop.on_viewer_thread(() -> Desktop.GLFW.SetWindowSize(screen.window.handle, 500, 400))
+            resize!(screen.window, 500, 400)
             @test eventually(() -> size(fig.scene) == size(screen) != (300, 200))
             resize!(fig, 320, 240)
-            scale = Desktop.scale(screen.window)
-            @test eventually(() -> (screen.window.surface.width, screen.window.surface.height) == round.(Int, (320, 240) .* scale))
+            scale = screen.window.scale
+            @test eventually(() -> size(screen.window) == round.(Int, (320, 240) .* scale))
         end
 
-        if Desktop.HAS_THREAD
+        if Desktop.WINDOWS_HAVE_THREAD
             @testset "the window draws at a new size while Julia computes" begin
-                shown() = (screen.window.surface.width, screen.window.surface.height)
+                shown() = size(Desktop.look_up!(screen.window))
                 before = shown()
                 ## A computation that lets no task run. It ends when the window has drawn, or after 20 s.
-                compute() = (start = time(); while !(shown() != before && screen.drawn) && time() - start < 20 end)
-                Desktop.start!(Desktop.Job(() -> Desktop.GLFW.SetWindowSize(screen.window.handle, 360, 280), nothing, false, Base.Event()))
+                compute() = (start = time(); while !(shown() != before && screen.window.is_drawn) && time() - start < 20 end)
+                resize!(screen.window, 360, 280)
                 compute()
-                @test shown() != before && screen.drawn
-                @test eventually(() -> size(fig.scene) == round.(Int, shown() ./ Desktop.scale(screen.window)))
+                @test shown() != before && screen.window.is_drawn
+                @test eventually(() -> size(fig.scene) == round.(Int, shown() ./ screen.window.scale))
             end
         end
 
@@ -144,23 +144,20 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
 
         ## Wayland doesn't let a program place its windows.
-        if !(Sys.islinux() && Desktop.on_viewer_thread(Desktop.GLFW.GetPlatform) == Desktop.GLFW.PLATFORM_WAYLAND)
+        if !(Sys.islinux() && Desktop.on_wayland())
             @testset "the window draws nothing while another one covers it" begin
-                move!(window, x, y) = Desktop.on_viewer_thread() do
-                    ccall(Desktop.GLFW.address(:glfwSetWindowPos), Cvoid, (Desktop.GLFW.Window, Cint, Cint), window.handle, x, y)
-                end
                 ## Whether the viewer has not looked at a change of the plot yet.
                 waits() = screen.description.plots[objectid(plot)].changed
-                move!(screen.window, 100, 100)
-                cover = Desktop.on_viewer_thread(() -> Desktop.Window(Desktop.device(), "WgpuMakie test", 700, 600))
+                Desktop.place!(screen.window, 100, 100)
+                cover = Desktop.Window("WgpuMakie test", 700, 600)
                 ## The corners of a window are round on macOS, so the cover has to reach past those of the window below.
-                move!(cover, 60, 60)
+                Desktop.place!(cover, 60, 60)
                 @test eventually(() -> !screen.window.seen)
                 sleep(0.2)
                 plot.color = :blue
                 sleep(0.5)
                 @test waits()
-                Desktop.on_viewer_thread(() -> close(cover))
+                close(cover)
                 @test eventually(() -> screen.window.seen && !waits())
             end
         end
@@ -172,7 +169,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test !events(fig).window_open[]
             own = display(WgpuMakie.Screen(), fig)
             @test isopen(next) && own.window !== window
-            Desktop.on_viewer_thread(() -> Desktop.closes(own.window.handle))
+            Desktop.ask_to_close(own.window)
             wait(own)
             @test !isopen(own) && isopen(next)
             close(next)

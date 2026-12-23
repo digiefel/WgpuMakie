@@ -1,25 +1,29 @@
-# The Julia viewer draws figures from their description: `describe!` writes it, `ViewerCore` reads it and decides what to
-# draw, and `Desktop` runs the commands. The stress plots compare more pictures: see test/stress/README.md.
+# The Julia viewer draws figures from their description: `describe!` writes it, and the viewer's library, which `Desktop` calls, reads it
+# and draws. The stress plots compare more pictures: see test/stress/README.md.
 using Test
 using WgpuMakie
-using WgpuMakie: Description, describe!, ViewerCore, Desktop
+using WgpuMakie: Description, describe!, Desktop
+include("core.jl")
 
 @isdefined(DEVICE) || (const DEVICE = Desktop.device())
 
 # A viewer that lives through the changes of a figure.
 struct TestViewer
     description::Description
-    core::ViewerCore.Viewer
-    host::Desktop.Host
+    figure::Desktop.Figure
+    picture::Desktop.Picture
 end
-TestViewer(fig; px = 1) = TestViewer(Description(), ViewerCore.Viewer(), Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(fig.scene))...)))
+function TestViewer(fig; px = 1)
+    picture = Desktop.Picture(DEVICE, (px .* size(fig.scene))...)
+    return TestViewer(Description(), Desktop.Figure(DEVICE, picture), picture)
+end
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
 function draw!(viewer::TestViewer, fig; px = 1)
     bytes = copy(describe!(viewer.description, fig))
-    Desktop.run!(viewer.host, ViewerCore.read!(viewer.core, bytes), viewer.description.new_arrays)
-    Desktop.run!(viewer.host, ViewerCore.draw!(viewer.core, (px .* size(fig.scene))..., Float32(px)))
-    return (; picture = Desktop.pixels(viewer.host.screen), bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
+    Desktop.tell!(viewer.figure, bytes, viewer.description.new_arrays)
+    Desktop.draw!(viewer.figure, viewer.picture, px)
+    return (; picture = Desktop.pixels(viewer.picture), bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
 picture(fig; px = 1) = draw!(TestViewer(fig; px), fig; px).picture
 
@@ -67,6 +71,21 @@ end
         points[] = [Point2f(10, 50), Point2f(40, 50), Point2f(110, 50)]
         after = row(draw!(viewer, fig).picture)
         @test !any(after[1:9]) && after[12:100] == before[2:90]
+    end
+
+    @testset "A figure stays at the upper left of a picture with another size" begin
+        fig = Figure(size = (300, 200))
+        lines!(Axis(fig[1, 1]; title = "Title"), 1:10)
+        usual = picture(fig)
+        for (width, height) in ((400, 280), (250, 150))
+            other = Desktop.Picture(DEVICE, width, height)
+            viewer = TestViewer(fig)
+            draw!(viewer, fig)
+            Desktop.draw!(viewer.figure, other, 1)
+            both = (1:min(width, 300), 1:min(height, 200))
+            ## The card rounds colors in another place of the picture differently.
+            @test all(maximum(abs.(Int.(a) .- Int.(b))) <= 1 for (a, b) in zip(Desktop.pixels(other)[both...], usual[both...]))
+        end
     end
 
     @testset "Letters keep their holes, and glow and stroke surround them" begin
@@ -266,16 +285,16 @@ end
 
 # The picture of a moment between two figures, for a function that gives it for each moment.
 function transition(first, second; px = 1)
-    core = ViewerCore.Viewer()
-    host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(first.scene))...))
+    picture = Desktop.Picture(DEVICE, (px .* size(first.scene))...)
+    figure = Desktop.Figure(DEVICE, picture)
     for (state, fig) in enumerate((first, second))
         description = Description(; transitions = true)
         bytes = copy(describe!(description, fig))
-        Desktop.run!(host, ViewerCore.read!(core, bytes, state), description.new_arrays)
+        Desktop.tell!(figure, bytes, description.new_arrays; state)
     end
     return function (moment)
-        Desktop.run!(host, ViewerCore.draw_between!(core, 1, 2, Float32(moment), (px .* size(first.scene))..., Float32(px)))
-        return Desktop.pixels(host.screen)
+        Desktop.draw_between!(figure, picture, 1, 2, moment, px)
+        return Desktop.pixels(picture)
     end
 end
 # The middle of all pixels that are not white, and how many there are.
@@ -422,24 +441,47 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
     end
 end
 
-using WgpuMakie.Desktop: C
+# A viewer whose core is in this Julia session, so that a test can look into it. The library only runs its commands.
+struct OpenViewer
+    description::Description
+    core::ViewerCore.Viewer
+    figure::Desktop.Figure
+    picture::Desktop.Picture
+end
+# `fewest` is the number of pieces from which on a plot is drawn in parts.
+function OpenViewer(fig, fewest)
+    picture = Desktop.Picture(DEVICE, size(fig.scene)...)
+    viewer = OpenViewer(Description(), ViewerCore.Viewer(), Desktop.Figure(DEVICE, picture), picture)
+    ViewerCore.set_fewest_pieces!(viewer.core, fewest)
+    return viewer
+end
+function draw!(viewer::OpenViewer, fig)
+    (; description, core, figure, picture) = viewer
+    Desktop.run!(figure, picture, ViewerCore.read!(core, copy(describe!(description, fig))).words, description.new_arrays)
+    Desktop.run!(figure, picture, ViewerCore.draw!(core, picture.width, picture.height, 1.0f0).words)
+    return Desktop.pixels(picture)
+end
 
-# How many pieces the graphics card drew of each plot that leaves out some: the visible ones, and those that were missing.
-function count_drawn(viewer)
-    card, runner = viewer.host.runner.card, viewer.host.runner
-    call(f, value, arguments...) = (given = Ref(value); GC.@preserve given f(card.device, Base.unsafe_convert(Ptr{typeof(value)}, given), arguments...))
-    was_mapped = @cfunction((_, _, _, _) -> nothing, Cvoid, (C.WGPUMapAsyncStatus, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
+# How many pieces the graphics card drew of each plot that leaves out some: the visible ones, and those that were missing. The card has
+# these numbers in a buffer, so a shader shows each of the ten numbers as the color of a pixel.
+function count_drawn(viewer::OpenViewer)
+    id, shown = 0x00ffff00, Desktop.Picture(DEVICE, 10, 1)
+    list = ViewerCore.Commands()
+    ViewerCore.pipeline!(list, id, """
+        @group(0) @binding(0) var<storage, read> numbers: array<u32>;
+        @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(vec2f(vec2u(i & 1, i >> 1)) * 2 - 1, 0, 1); }
+        @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f { return unpack4x8unorm(numbers[u32(at.x)]); }
+        """, (ViewerCore.Binding(ViewerCore.READS_BUFFER, ViewerCore.FRAGMENT),); targets = (ViewerCore.Target(ViewerCore.SCREEN_FORMAT, ViewerCore.REPLACE),))
+    Desktop.run!(viewer.figure, shown, list.words)
     return map(filter(plot -> plot.exists && plot.selection.count > 0, collect(ViewerCore.core_of(viewer.core).states[1].plots))) do plot
-        buffer = call(C.wgpuDeviceCreateBuffer, Desktop.make(C.WGPUBufferDescriptor; usage = Desktop.MAP_READ | Desktop.COPY_TARGET, size = 40))
-        encoder = C.wgpuDeviceCreateCommandEncoder(card.device, C_NULL)
-        C.wgpuCommandEncoderCopyBufferToBuffer(encoder, Desktop.buffer(runner, plot.selection.draws), UInt64(0), buffer, UInt64(0), UInt64(40))
-        C.wgpuQueueSubmit(card.queue, Csize_t(1), Ref(C.wgpuCommandEncoderFinish(encoder, C_NULL)))
-        C.wgpuBufferMapAsync(buffer, UInt64(Desktop.MAP_READ), Csize_t(0), Csize_t(40), Desktop.make(C.WGPUBufferMapCallbackInfo; mode = C.WGPUCallbackMode_AllowSpontaneous, callback = was_mapped))
-        C.wgpuDevicePoll(card.device, 0x00000001, C_NULL)
-        counts = unsafe_wrap(Array, Ptr{UInt32}(C.wgpuBufferGetConstMappedRange(buffer, Csize_t(0), Csize_t(40))), 10)
-        drawn = Int.((counts[2], counts[7]))
-        C.wgpuBufferRelease(buffer)
-        return drawn
+        list = ViewerCore.Commands()
+        ViewerCore.group!(list, id, id, plot.selection.draws)
+        ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+        ViewerCore.draw!(list, id, id, 4)
+        ViewerCore.finish!(list)
+        Desktop.run!(viewer.figure, shown, list.words)
+        numbers = reinterpret(UInt32, vec(Desktop.pixels(shown)))
+        return Int.((numbers[2], numbers[7]))
     end
 end
 
@@ -474,17 +516,15 @@ end
     for (name, make) in figures
         @testset "$name" begin
             (whole, move_whole), (parts, move_parts) = make(), make()
-            one, other = TestViewer(whole), TestViewer(parts)
-            ViewerCore.set_fewest_pieces!(one.core, typemax(Int))
-            ViewerCore.set_fewest_pieces!(other.core, count - 1)
-            @test draw!(one, whole).picture == draw!(other, parts).picture
+            one, other = OpenViewer(whole, typemax(Int)), OpenViewer(parts, count - 1)
+            @test draw!(one, whole) == draw!(other, parts)
             draw!(other, parts)
             visible, missing = first(count_drawn(other))
             @test 0 < visible < 0.98count && missing == 0
             ## Pieces that were hidden come into sight.
             move_whole()
             move_parts()
-            @test draw!(one, whole).picture == draw!(other, parts).picture
+            @test draw!(one, whole) == draw!(other, parts)
             @test first(count_drawn(other))[2] > 0
         end
     end
@@ -501,16 +541,14 @@ end
     @testset "a segment that shows only in the last half pixel of the scene is drawn" begin
         fig, scene = pixels_scene()
         linesegments!(scene, [fill(Point2f(50, 50), count); [Point2f(104.6, 20), Point2f(104.6, 80)]]; color = :black, linewidth = 10)
-        viewer = TestViewer(fig)
-        ViewerCore.set_fewest_pieces!(viewer.core, count ÷ 2)
-        @test draw!(viewer, fig).picture == picture(fig)
-        @test !is_color(draw!(viewer, fig).picture[100, 50], :white)
+        viewer = OpenViewer(fig, count ÷ 2)
+        @test draw!(viewer, fig) == picture(fig)
+        @test !is_color(draw!(viewer, fig)[100, 50], :white)
     end
 
     @testset "a plot in 2D whose meshes have heights is drawn whole" begin
         fig, ax = axis(ax -> meshscatter!(ax, spots; color = colors, markersize = 0.1))
-        viewer = TestViewer(fig)
-        ViewerCore.set_fewest_pieces!(viewer.core, count)
+        viewer = OpenViewer(fig, count)
         draw!(viewer, fig)
         @test isempty(count_drawn(viewer))
     end
@@ -526,11 +564,10 @@ end
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             lines!(ax, x, y)
-            one, other = TestViewer(fig), TestViewer(fig)
-            ViewerCore.set_fewest_pieces!(one.core, typemax(Int))
+            one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
             for limits in ((0, 1, -3, 3), (0.3, 0.35, -2, 2), (0.499, 0.501, -1, 4))
                 limits!(ax, limits...)
-                seen, expected = draw!(other, fig).picture, draw!(one, fig).picture
+                seen, expected = draw!(other, fig), draw!(one, fig)
                 ## The line may lie half a pixel beside its place, so a pixel at its edge can differ.
                 differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
                 @test differ < 0.001 * length(seen)

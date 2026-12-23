@@ -26,12 +26,10 @@
 #
 # `follow_screen` is a task for each window. A `ScreenClock` has what it needs from the system, with these functions:
 #
-#     wait_for_refresh(clock)    returns when the screen refreshes
-#     is_seen(clock)             whether the user can see some of the window
+#     wait_for_refresh(clock, window)    returns when the screen refreshes
+#     is_seen(clock)                     whether the user can see some of the window
 #     close(clock)
 
-# Tells Julia's main thread that a window has something to look at.
-const LOOK = Base.Event(true)
 # How often to look whether the user can see a window again, in seconds.
 const UNSEEN_PAUSE = 0.1
 # How long to wait for a refresh, in seconds. A screen that is switched off may never refresh.
@@ -41,16 +39,16 @@ const LONGEST_WAIT = 0.1
 function follow_screen(window)
     clock = window.clock
     try
-        while window.open
-            window.seen = !window.minimized && is_seen(clock)
-            window.seen ? wait_for_refresh(clock) : sleep(UNSEEN_PAUSE)
+        while isopen(window)
+            window.seen = !window.is_minimized && is_seen(clock)
+            window.seen ? wait_for_refresh(clock, window) : sleep(UNSEEN_PAUSE)
             window.refreshed = window.seen
             notify(LOOK)
         end
     catch error
-        report("A window can't follow its screen", CapturedException(error, catch_backtrace()))
+        @error "A window can't follow its screen" exception = (error, catch_backtrace())
         window.seen = true
-        while window.open
+        while isopen(window)
             sleep(1 / clock.rate)
             window.refreshed = true
             notify(LOOK)
@@ -62,10 +60,8 @@ function follow_screen(window)
     return
 end
 
-# Called on the viewer's thread just before the window shows a frame. Only Wayland needs to know.
-expect_frame!(clock) = nothing
-# Called when the window closes, for a clock that waits without an end.
-stop!(clock) = nothing
+# Called when the library has news of the window, for a clock that waits for it.
+notify_clock(clock) = nothing
 
 @static if Sys.isapple()
     # The user moves a window to another screen, so the clock looks at each refresh which one it is.
@@ -76,7 +72,7 @@ stop!(clock) = nothing
         screen::Ptr{Cvoid}
         link::Ptr{Cvoid}
     end
-    ScreenClock(handle, rate) = ScreenClock(GLFW.GetCocoaWindow(handle), rate, Base.AsyncCondition(), C_NULL, C_NULL)
+    ScreenClock(native, rate) = ScreenClock(native, rate, Base.AsyncCondition(), C_NULL, C_NULL)
 
     const CORE_VIDEO = "/System/Library/Frameworks/CoreVideo.framework/CoreVideo"
     # Core Video calls this on a thread of its own, so it only wakes the task.
@@ -85,7 +81,7 @@ stop!(clock) = nothing
         return 0
     end
 
-    function wait_for_refresh(clock::ScreenClock)
+    function wait_for_refresh(clock::ScreenClock, _)
         screen = send(Ptr{Cvoid}, clock.window, "screen")
         screen == clock.screen || follow!(clock, screen)
         clock.link == C_NULL && return sleep(1 / clock.rate)

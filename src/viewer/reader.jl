@@ -5,6 +5,7 @@
 
 # Where the core is in a message that begins and ends at two addresses of memory.
 struct Reader <: Record
+    start::Address
     at::Address
     stop::Address
 end

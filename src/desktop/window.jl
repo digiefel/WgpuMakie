@@ -1,5 +1,8 @@
-# Windows, which GLFW opens, and what the user does in them. All functions here run on the viewer's thread, except where they
-# say otherwise.
+# # Windows
+#
+# The windows belong to the viewer's thread in the library: see `src/host/thread.jl`. Julia asks it to open, change and close them, and reads
+# what the user did. So while Julia computes or collects garbage, a window follows its size, shows its figure and closes. On
+# macOS, which allows windows only on the main thread, all of that waits for `take_input!`, and the library's thread only draws.
 
 abstract type Event end
 # The window has a new size, in pixels.
@@ -19,8 +22,8 @@ struct ButtonPressed <: Event
 end
 struct KeyPressed <: Event
     key::Int
-    # `GLFW.PRESS`, `GLFW.RELEASE`, or `GLFW.REPEAT` while the user holds the key.
-    action::Cint
+    # 1 if the key is down now, 0 if it is up, and 2 while the user holds it.
+    action::Int
 end
 struct Typed <: Event
     character::Char
@@ -35,189 +38,232 @@ end
 struct Dropped <: Event
     files::Vector{String}
 end
-
-"""
-    Window(device, title, width, height; visible = true)
-
-A window with a part to draw on of `width` × `height` points. `events!(window)` takes what the user did since
-the last call. Make, change and close a window with [`on_viewer_thread`](@ref).
-
-Set `window.draw` to a function that draws the window if something changed. It runs after each event of a window and each call
-of [`wake`](@ref). Set `window.resized` to one that
-draws it at once, because the user is changing its size.
-"""
-mutable struct Window
-    const handle::GLFW.Window
-    const surface::Surface
-    const events::Vector{Event}
-    const events_lock::Base.Threads.SpinLock
-    # The pixels of a point: 2 on most screens of a Mac, and what the user chose in the settings elsewhere.
-    scale::Float64
-    # Whether the system asks for the picture again, for example after another window covered this one.
-    uncovered::Bool
-    # Whether the user minimized the window, and whether they can see some of it: see `refresh.jl`.
-    minimized::Bool
-    seen::Bool
-    # Whether the screen has refreshed since the figure was last looked at.
-    refreshed::Bool
-    const clock::ScreenClock
-    # Whether the pointer is over the window.
-    hovered::Bool
-    draw::Any
-    resized::Any
-    open::Bool
+# The user scrolled by `x` to the left and `y` up: by points with a touchpad, and by steps with a wheel. `phase` is
+# `:started`, `:moved` or `:ended` for a touchpad, and `:wheel` for a wheel. macOS goes on sending the movement after
+# a flick, from another `:started` to another `:ended`.
+struct Scrolled <: Event
+    x::Float64
+    y::Float64
+    phase::Symbol
+end
+# Two fingers moved apart: the picture should grow by the factor `1 + growth`.
+struct Pinched <: Event
+    growth::Float64
 end
 
-const WINDOWS = Dict{GLFW.Window, Window}()
+# ## The app
 
-# Any thread can read this.
-scale(window::Window) = window.scale
-Base.isopen(window::Window) = window.open
+"Whether the windows belong to the thread of the library. On macOS they belong to Julia's main thread, and the thread only draws."
+const WINDOWS_HAVE_THREAD = !Sys.isapple()
 
-"Start GLFW. A computer without a screen gives an error."
-function start_glfw()
-    GLFW.Init() || error("The viewer finds no screen for a window: ", GLFW.last_error())
-    return
+# Tells Julia's main thread that a window has something to look at.
+const LOOK = Base.Event(true)
+
+struct App
+    app::Address
+    # The library wakes Julia with this.
+    signal::Base.AsyncCondition
 end
-
-# ## What GLFW calls for each event
-
-function note!(window::Window, event::Event)
-    @lock window.events_lock push!(window.events, event)
-    return
+"What all windows of this Julia process share. A computer without a screen gives an error."
+const app = Base.OncePerProcess{App}() do
+    signal = Base.AsyncCondition(_ -> notify(LOOK))
+    resized, layer = functions_for_library()
+    card, glfw = device().card, GLFW()
+    app = @viewer viewer_app(card::Address, glfw::Ptr{Cvoid}, cglobal(:uv_async_send)::Ptr{Cvoid}, signal.handle::Ptr{Cvoid}, resized::Ptr{Cvoid}, layer::Ptr{Cvoid})::Address
+    app == C_NULL && check(device(), false)
+    atexit(() -> @viewer viewer_stop(app::Address)::Cvoid)
+    return App(app, signal)
 end
-note!(handle::GLFW.Window, event::Event) = haskey(WINDOWS, handle) ? note!(WINDOWS[handle], event) : nothing
-
-# GLFW gives a new size while the user still drags the edge of the window. macOS and Windows then return from
-# `GLFW.WaitEvents` only when the user lets go, so the window has to draw within this call.
-function changed_size(handle, width, height)::Cvoid
-    haskey(WINDOWS, handle) || return
-    window = WINDOWS[handle]
-    try
-        window.scale = GLFW.GetWindowContentScale(handle)
-        resize!(window.surface, width, height)
-        note!(window, Resized(width, height))
-        min(width, height) > 0 && draw_with_new_size(() -> Base.invokelatest(window.resized), handle)
-    catch error
-        report("Failed to change the size of a window", CapturedException(error, catch_backtrace()))
-    end
-    return
-end
-uncovered(handle)::Cvoid = (haskey(WINDOWS, handle) && (WINDOWS[handle].uncovered = true); return)
-# The window vanishes at once, and its figure learns of it when Julia has time.
-function closes(handle)::Cvoid
-    GLFW.HideWindow(handle)
-    haskey(WINDOWS, handle) || return
-    window = WINDOWS[handle]
-    window.open = false
-    stop!(window.clock)
-    notify(LOOK)
-    return
-end
-minimized(handle, now)::Cvoid = (haskey(WINDOWS, handle) && (WINDOWS[handle].minimized = now == 1); return)
-function moved_pointer(handle, x, y)::Cvoid
-    haskey(WINDOWS, handle) && note!(handle, Moved((x, y) .* pixels_per_step(WINDOWS[handle])...))
-    return
-end
-pressed_button(handle, button, action, _)::Cvoid = note!(handle, ButtonPressed(button, action == GLFW.PRESS))
-pressed_key(handle, key, _, action, _)::Cvoid = note!(handle, KeyPressed(key, action))
-typed(handle, character)::Cvoid = note!(handle, Typed(Char(character)))
-function entered_window(handle, inside)::Cvoid
-    haskey(WINDOWS, handle) || return
-    WINDOWS[handle].hovered = inside == 1
-    note!(handle, Entered(inside == 1))
-    return
-end
-got_focus(handle, focused)::Cvoid = note!(handle, Focused(focused == 1))
-dropped(handle, count, files)::Cvoid = note!(handle, Dropped([unsafe_string(unsafe_load(files, i)) for i in 1:count]))
-
-# ## Opening a window
-
-function Window(device::Device, title, width, height; visible = true)
-    start_glfw()
-    ## wgpu draws in the window, and OpenGL doesn't.
-    GLFW.WindowHint(GLFW.CLIENT_API, GLFW.NO_API)
-    GLFW.WindowHint(GLFW.VISIBLE, visible)
-    GLFW.WindowHint(GLFW.SCALE_TO_MONITOR, true)
-    handle = try
-        GLFW.CreateWindow(width, height, title)
-    finally
-        GLFW.DefaultWindowHints()
-    end
-    size = GLFW.GetFramebufferSize(handle)
-    surface = @lock DEVICE_LOCK Surface(device, native_window(handle), size.width, size.height)
-    window = Window(handle, surface, Event[], Base.Threads.SpinLock(), GLFW.GetWindowContentScale(handle), false, false, true, true,
-        ScreenClock(handle, main_rate()), GLFW.GetWindowAttrib(handle, GLFW.HOVERED) == 1, Returns(nothing), Returns(nothing), true)
-    WINDOWS[handle] = window
-    GLFW.listen!(handle, :FramebufferSize, @cfunction(changed_size, Cvoid, (GLFW.Window, Cint, Cint)))
-    GLFW.listen!(handle, :WindowRefresh, @cfunction(uncovered, Cvoid, (GLFW.Window,)))
-    GLFW.listen!(handle, :WindowIconify, @cfunction(minimized, Cvoid, (GLFW.Window, Cint)))
-    GLFW.listen!(handle, :WindowClose, @cfunction(closes, Cvoid, (GLFW.Window,)))
-    GLFW.listen!(handle, :CursorPos, @cfunction(moved_pointer, Cvoid, (GLFW.Window, Cdouble, Cdouble)))
-    GLFW.listen!(handle, :MouseButton, @cfunction(pressed_button, Cvoid, (GLFW.Window, Cint, Cint, Cint)))
-    GLFW.listen!(handle, :Key, @cfunction(pressed_key, Cvoid, (GLFW.Window, Cint, Cint, Cint, Cint)))
-    GLFW.listen!(handle, :Char, @cfunction(typed, Cvoid, (GLFW.Window, Cuint)))
-    GLFW.listen!(handle, :CursorEnter, @cfunction(entered_window, Cvoid, (GLFW.Window, Cint)))
-    GLFW.listen!(handle, :WindowFocus, @cfunction(got_focus, Cvoid, (GLFW.Window, Cint)))
-    GLFW.listen!(handle, :Drop, @cfunction(dropped, Cvoid, (GLFW.Window, Cint, Ptr{Cstring})))
-    listen_to_scrolls!(window)
-    start_on_main_thread(() -> follow_screen(window))
-    return window
-end
-
-"What the user did in `window` since the last call. Any thread can call it."
-function events!(window::Window)
-    taken = @lock window.events_lock splice!(window.events, eachindex(window.events))
-    events = Event[]
-    for event in taken
-        ## Only the last of several places of the pointer counts.
-        event isa Moved && !isempty(events) && last(events) isa Moved && pop!(events)
-        push!(events, event)
-    end
-    return events
-end
-
-"Take the user's input that the viewer's thread doesn't get, for all windows. Only Julia's main thread may call it."
-take_input!() = (HAS_THREAD || GLFW.PollEvents(); read_scrolls!(); nothing)
-"Draw the windows that changed."
-draw_windows!() = foreach(window -> Base.invokelatest(window.draw), collect(values(WINDOWS)))
-
-# ## Changing a window
-
-# macOS counts the size of a window and the place of the pointer in points, and the other systems in pixels.
-function pixels_per_step(window::Window)
-    points, pixels = GLFW.GetWindowSize(window.handle), GLFW.GetFramebufferSize(window.handle)
-    return points.width == 0 ? 1.0 : pixels.width / points.width
-end
-
-"Give the window a new size in points. `events!` tells when it has it."
-function Base.resize!(window::Window, width, height)
-    steps = scale(window) / pixels_per_step(window)
-    GLFW.SetWindowSize(window.handle, round(Int, width * steps), round(Int, height * steps))
-    return window
-end
-title!(window::Window, title) = GLFW.SetWindowTitle(window.handle, title)
 
 "The pixels of a point on the main screen, or 1 on a computer without one."
 function main_scale()
-    GLFW.Init() || return 1.0
-    monitor = GLFW.GetPrimaryMonitor()
-    return monitor.handle == C_NULL ? 1.0 : GLFW.GetMonitorContentScale(monitor)
+    app = try
+        Desktop.app().app
+    catch
+        return 1.0
+    end
+    return @viewer viewer_main_scale(app::Address)::Float64
 end
-"How many frames the main screen shows in a second."
-function main_rate()
-    monitor = GLFW.GetPrimaryMonitor()
-    rate = monitor.handle == C_NULL ? 0 : Int(GLFW.GetVideoMode(monitor).frames_per_second)
-    ## A display that doesn't tell its rate gives 0.
-    return rate == 0 ? 60 : clamp(rate, 30, 240)
+"Let the viewer's thread look whether a figure changed."
+wake() = (app = Desktop.app().app; @viewer viewer_wake(app::Address)::Cvoid)
+
+# ## Windows
+
+# What the library tells about a window: see `WindowState` in `src/host/library.jl`.
+struct WindowState
+    native::Ptr{Cvoid}
+    screen::Address
+    width::Int
+    height::Int
+    scale::Float64
+    is_open::UInt32
+    is_minimized::UInt32
+    is_hovered::UInt32
+    is_drawn::UInt32
+    has_failed::UInt32
+    has_new_size::UInt32
+    waits::UInt32
+    is_bgra::UInt32
 end
 
-"Close the window. A host that drew in it must not draw any more."
-function Base.close(window::Window)
-    isnothing(pop!(WINDOWS, window.handle, nothing)) && return
-    window.open = false
-    stop!(window.clock)
-    @lock DEVICE_LOCK close(window.surface)
-    GLFW.DestroyWindow(window.handle)
+"""
+    Window(title, width, height; visible = true)
+
+A window with a part to draw on of `width` × `height` points. `events!(window)` takes what the user did since the last call,
+`show!(window, figure)` shows a [`Figure`](@ref) in it, and `close(window)` closes it.
+
+`window.width` and `window.height` are its size in pixels, and `window.scale` says how many pixels a point has: 2 on most screens of a Mac,
+and what the user chose in the settings elsewhere.
+"""
+mutable struct Window
+    window::Address
+    const state::Base.RefValue{WindowState}
+    # Events that come around the library, from Julia's main thread: see `scrolling.jl`.
+    const added::Vector{Event}
+    # The figure that the window shows, so that Julia keeps it.
+    figure::Union{Nothing, Figure}
+    # Whether the user can see some of the window: see `refresh.jl`.
+    seen::Bool
+    # Whether the figure should be looked at: the screen has refreshed since the last time, or the window has a new size.
+    refreshed::Bool
+    const clock::ScreenClock
+    # On macOS, what draws the window at a new size.
+    resized::Any
+end
+
+const WINDOWS = Dict{Address, Window}()
+
+function Window(title, width, height; visible = true)
+    app = Desktop.app().app
+    window = @viewer viewer_open_window(app::Address, width::UInt32, height::UInt32, title::Cstring, visible::UInt32)::Address
+    window == C_NULL && check(device(), false)
+    state = Ref(look(window))
+    rate = @viewer viewer_main_rate(app::Address)::UInt32
+    opened = WINDOWS[window] = Window(window, state, Event[], nothing, true, true, ScreenClock(state[].native, rate), Returns(nothing))
+    listen_to_scrolls!()
+    start_on_main_thread(() -> follow_screen(opened))
+    return opened
+end
+function look(window::Address)
+    state = Ref{WindowState}()
+    @viewer viewer_look(window::Address, state::Ref{WindowState})::Cvoid
+    return state[]
+end
+# Look at the window anew. A closed one keeps its last state.
+function look_up!(window::Window)
+    getfield(window, :window) == C_NULL && return window
+    state = window.state[] = look(window.window)
+    state.has_new_size == 0 || (window.refreshed = true)
+    (state.is_open == 0 || state.waits == 0) && notify_clock(window.clock)
+    return window
+end
+
+function Base.getproperty(window::Window, name::Symbol)
+    name in (:width, :height, :scale, :screen, :native) && return getproperty(getfield(window, :state)[], name)
+    name in (:is_minimized, :is_hovered, :is_drawn, :has_failed, :waits, :is_bgra) && return getproperty(getfield(window, :state)[], name) != 0
+    return getfield(window, name)
+end
+Base.isopen(window::Window) = window.window != C_NULL && window.state[].is_open != 0
+Base.size(window::Window) = (window.width, window.height)
+
+"Show a figure in the window, or nothing."
+function show!(window::Window, figure::Union{Nothing, Figure})
+    app, shown = Desktop.app().app, isnothing(figure) ? C_NULL : figure.figure
+    ## The library may draw either figure until the call returns, so Julia keeps both. If the call throws, the library has the new one.
+    before = window.figure
+    window.figure = figure
+    GC.@preserve before @viewer viewer_show(app::Address, window.window::Address, shown::Address)::Cvoid
     return
+end
+"Give the window a new size in points. `events!` tells when it has it."
+function Base.resize!(window::Window, width, height)
+    app = Desktop.app().app
+    @viewer viewer_resize_window(app::Address, window.window::Address, width::UInt32, height::UInt32)::Cvoid
+    return window
+end
+function title!(window::Window, title)
+    app = Desktop.app().app
+    return @viewer viewer_title(app::Address, window.window::Address, title::Cstring)::Cvoid
+end
+"Move the window to a place on the screen. Wayland allows no program to do that."
+function place!(window::Window, x, y)
+    app = Desktop.app().app
+    return @viewer viewer_place_window(app::Address, window.window::Address, x::Int32, y::Int32)::Cvoid
+end
+"Do what happens when the user closes the window."
+function ask_to_close(window::Window)
+    app = Desktop.app().app
+    return @viewer viewer_ask_to_close(app::Address, window.window::Address)::Cvoid
+end
+function Base.close(window::Window)
+    address = window.window
+    address == C_NULL && return
+    delete!(WINDOWS, address)
+    window.window, window.figure = C_NULL, nothing
+    notify_clock(window.clock)
+    app = Desktop.app().app
+    @viewer viewer_close_window(app::Address, address::Address)::Cvoid
+    return
+end
+
+# ## What the user did
+
+# An event as the library writes it: see `Event` in `src/host/window.jl`.
+struct GivenEvent
+    kind::Int
+    code::Int
+    x::Float64
+    y::Float64
+    text::Ptr{UInt8}
+end
+const PHASES = (:wheel, :started, :moved, :ended)
+# The meaning of an event, by its kind.
+const MEANINGS = (
+    event -> Resized(event.x, event.y), event -> Moved(event.x, event.y), event -> ButtonPressed(event.code, event.x == 1), event -> KeyPressed(event.code, event.x),
+    event -> Typed(Char(event.code)), event -> Entered(event.code == 1), event -> Focused(event.code == 1), event -> Dropped(paths(event)),
+    event -> Scrolled(event.x, event.y, PHASES[event.code + 1]), event -> Pinched(event.x))
+function paths(event)
+    text = unsafe_string(event.text, event.code)
+    @viewer viewer_let_go(event.text::Ptr{UInt8})::Cvoid
+    return String.(split(text, '\0'; keepempty = false))
+end
+
+"What the user did in `window` since the last call."
+function events!(window::Window)
+    events = splice!(window.added, eachindex(window.added))
+    window.window == C_NULL && return events
+    given = Vector{GivenEvent}(undef, 64)
+    while true
+        count = @viewer viewer_events(window.window::Address, given::Ptr{GivenEvent}, length(given)::UInt32)::UInt32
+        append!(events, (MEANINGS[event.kind](event) for event in view(given, 1:Int(count))))
+        count < length(given) && return events
+    end
+end
+"Add an event. Only Julia's main thread may call it."
+note!(window::Window, event::Event) = (push!(window.added, event); nothing)
+
+"""
+Take the input that doesn't come through the viewer's thread, for all windows, and look at them. Only Julia's main thread may call it.
+"""
+function take_input!()
+    if !WINDOWS_HAVE_THREAD && !isempty(WINDOWS)
+        app = Desktop.app().app
+        ## GLFW calls Julia here.
+        @ccall $(Libdl.dlsym(LIBRARY(), :viewer_poll))(app::Address)::Cvoid
+    end
+    read_scrolls!()
+    foreach(look_up!, collect(values(WINDOWS)))
+    return
+end
+
+"""
+    start_on_main_thread(f)
+
+Start `f` as a task on Julia's main thread, where the user's code runs. The task waits while that code computes.
+"""
+function start_on_main_thread(f)
+    task = Task(f)
+    task.sticky = true
+    ccall(:jl_set_task_tid, Cint, (Any, Cint), task, 0) == 1 || error("Julia's main thread takes no task")
+    return schedule(task)
 end
