@@ -68,8 +68,20 @@ Desktop.show!(::Page, figure) = nothing
 wake(::Page) = nothing
 wake(::Desktop.Window) = Desktop.wake()
 Desktop.tell!(figure::PageFigure, bytes, arrays; last) = send!(figure.page, with_arrays(view(bytes, 1:last), arrays))
-# `invokelatest`, because `send` can be newer than the task that shows the figures.
-send!(page::Page, bytes) = (page.sent += 1; Base.invokelatest(page.send, bytes); nothing)
+# If `send` fails, for example because the connection is gone, the page is closed. The figures in other pages and windows go on.
+function send!(page::Page, bytes)
+    isopen(page) || return
+    page.sent += 1
+    try
+        ## `send` can be newer than the task that shows the figures.
+        Base.invokelatest(page.send, bytes)
+    catch error
+        @error "Failed to send a figure to its page, so the figure is closed" exception = (error, catch_backtrace())
+        close(page)
+        notify(Desktop.LOOK)
+    end
+    return
+end
 
 # ## The messages of the page
 

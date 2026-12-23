@@ -13,7 +13,7 @@
 # One task, `show_windows`, does this for all figures with a window, each time that its screen shows a new frame. It runs on
 # Julia's main thread, as the code of the user does, because that code can change a figure at any time. The thread of the library
 # then draws the figures that changed. So while the REPL computes or Julia collects garbage, zooming waits, and the window still
-# follows its size, shows its figure and closes. On macOS, all of it waits.
+# follows its size, shows its figure and closes. On macOS, the window belongs to the main thread and waits too.
 
 """
     JuliaScreen
@@ -103,7 +103,7 @@ function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unuse
         Makie.events(scene).window_open[] = true
         take_events!(screen)
         tell_library!(screen)
-        ## The window shows the figure when `display` returns.
+        ## The thread of the library draws the figure in the window, just after `display` returns.
         Desktop.show!(screen.window, screen.drawing)
         if isnothing(SHOWING[]) || istaskdone(SHOWING[])
             SHOWING[] = Desktop.start_on_main_thread(show_windows)

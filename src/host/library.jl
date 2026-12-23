@@ -148,7 +148,7 @@ viewer_app(card::Address, glfw::Ptr{Cvoid}, tell::Ptr{Cvoid}, listener::Ptr{Cvoi
     address(open_app(At{Card}(card), glfw, tell, listener, resized, layer))
 "End the thread, before the process ends."
 viewer_stop(app::Address) = stop!(At{App}(app))
-"Give the windows the events that wait, and draw those that changed. Only for macOS, on the main thread."
+"Give the windows the events that wait, and let the thread draw those that changed. Only for macOS, on the main thread."
 viewer_poll(app::Address) = poll!(At{App}(app))
 "Let the thread look whether a figure changed."
 viewer_wake(app::Address) = wake(At{App}(app))

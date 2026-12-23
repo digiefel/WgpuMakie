@@ -2,7 +2,7 @@
 #
 # The windows belong to the viewer's thread in the library: see `src/host/thread.jl`. Julia asks it to open, change and close them, and reads
 # what the user did. So while Julia computes or collects garbage, a window follows its size, shows its figure and closes. On
-# macOS, which allows windows only on the main thread, all of that waits for `take_input!`.
+# macOS, which allows windows only on the main thread, all of that waits for `take_input!`, and the library's thread only draws.
 
 abstract type Event end
 # The window has a new size, in pixels.
@@ -53,8 +53,8 @@ end
 
 # ## The app
 
-"Whether the windows have a thread of their own. If not, Julia's main thread takes the input and draws."
-const HAS_THREAD = !Sys.isapple()
+"Whether the windows belong to the thread of the library. On macOS they belong to Julia's main thread, and the thread only draws."
+const WINDOWS_HAVE_THREAD = !Sys.isapple()
 
 # Tells Julia's main thread that a window has something to look at.
 const LOOK = Base.Event(true)
@@ -169,8 +169,10 @@ Base.size(window::Window) = (window.width, window.height)
 "Show a figure in the window, or nothing."
 function show!(window::Window, figure::Union{Nothing, Figure})
     app, shown = Desktop.app().app, isnothing(figure) ? C_NULL : figure.figure
-    @viewer viewer_show(app::Address, window.window::Address, shown::Address)::Cvoid
+    ## The library may draw either figure until the call returns, so Julia keeps both. If the call throws, the library has the new one.
+    before = window.figure
     window.figure = figure
+    GC.@preserve before @viewer viewer_show(app::Address, window.window::Address, shown::Address)::Cvoid
     return
 end
 "Give the window a new size in points. `events!` tells when it has it."
@@ -244,7 +246,7 @@ note!(window::Window, event::Event) = (push!(window.added, event); nothing)
 Take the input that doesn't come through the viewer's thread, for all windows, and look at them. Only Julia's main thread may call it.
 """
 function take_input!()
-    if !HAS_THREAD && !isempty(WINDOWS)
+    if !WINDOWS_HAVE_THREAD && !isempty(WINDOWS)
         app = Desktop.app().app
         ## GLFW calls Julia here.
         @ccall $(Libdl.dlsym(LIBRARY(), :viewer_poll))(app::Address)::Cvoid

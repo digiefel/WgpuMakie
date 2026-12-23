@@ -228,8 +228,9 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         description = Description()
         Desktop.tell!(figure, copy(describe!(description, fig)), description.new_arrays)
         Desktop.show!(window, figure)
-        before = size(Desktop.look_up!(window))
-        @test window.is_drawn
+        ## The thread of the library draws it.
+        @test timedwait(() -> (Desktop.take_input!(); window.is_drawn), 20; pollint = 0.02) === :ok
+        before = size(window)
         resize!(window, 300, 150)
         ## The library draws the figure at the new size, although Julia lays it out for no other one.
         @test timedwait(20; pollint = 0.02) do

@@ -70,6 +70,8 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     events = []
   }
   const receive = messages => {
+    // A message can still be under way when the figure closes.
+    if (signal.aborted) return
     for (const message of messages) {
       // An empty description comes before one that starts anew.
       if (message.length === 4) figure.restart()
@@ -175,10 +177,11 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   on(canvas, 'keydown', event => {
     const key = KEYS[event.code]
     if (key) { held.add(key); tell(KEY, key, event.repeat ? 2 : 1) }
-    const shortcut = event.ctrlKey || event.metaKey
+    // On Windows, AltGr counts as Ctrl and Alt, and types characters such as @.
+    const shortcut = (event.ctrlKey || event.metaKey) && !event.getModifierState('AltGraph')
     if (event.key.length === 1 && !shortcut) tell(TEXT, event.key.codePointAt(0))
-    // The page keeps its own shortcuts, and Tab still leaves the figure.
-    if (!shortcut && event.key !== 'Tab') event.preventDefault()
+    // The browser keeps its own shortcuts, such as F5, and Tab still leaves the figure.
+    if (!shortcut && event.key !== 'Tab' && !/^F\d+$/.test(event.key)) event.preventDefault()
   })
   on(canvas, 'keyup', event => {
     const key = KEYS[event.code]
@@ -197,7 +200,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const stop = onPixels(element, later)
   return {
     receive,
-    restart(first) { figure.restart(); count = 0; fitted = ''; receive(first) },
+    restart(first) { if (signal.aborted) return; figure.restart(); count = 0; fitted = ''; receive(first) },
     close() {
       stop()
       listening.abort()
