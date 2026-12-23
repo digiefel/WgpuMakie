@@ -22,6 +22,17 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         close(screen)
     end
 
+    @testset "Ctrl + A is a command and types no letter" begin
+        fig = Figure(size = (400, 300))
+        screen = display(fig)
+        typed = Char[]
+        on(character -> push!(typed, character), events(fig).unicode_input)
+        WgpuMakie._handle_viewer_event!(screen, Dict{String, Any}("op" => "key_event", "key" => "a", "pressed" => true, "modifiers" => 0x02, "text" => "a"))
+        @test ispressed(fig.scene, Keyboard.a)
+        @test isempty(typed)
+        close(screen)
+    end
+
     @testset "A new size sends only the plots that it changes" begin
         fig = Figure(size = (600, 400))
         _, lines_plot = lines(fig[1, 1], 1:100, rand(100))
