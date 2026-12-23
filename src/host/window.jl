@@ -71,6 +71,8 @@ function note!(window::At{Window}, event::Event)
         push!(events, event)
     end
     unlock!(app.lock)
+    ## One call is enough for all events that the program has not taken yet.
+    last == 0 && tell_program(app)
     return nothing
 end
 "Move up to `room` events to the address `to`. Returns how many. Any thread can call this."
@@ -362,11 +364,42 @@ end
 viewer_on_wheel(handle::Handle, x::Cdouble, y::Cdouble) = the_app().reads_scrolls ? nothing : note!(handle, Event(SCROLLED, WHEEL, x, y))
 note!(handle::Handle, event::Event) = (window = window_of(handle); exists(window) && note!(window, event); nothing)
 
+# On macOS, the program follows the refreshes of the screen with this function, a callback of Core Video, because only the program's main thread
+# gets the user's input, and only when it asks. While a window rests, the program needs to ask only if macOS has counted new input. macOS counts
+# the input for all programs, so typing elsewhere wakes this one too, which then finds nothing.
+struct InputWatch <: Record
+    # `send(signal)` wakes the program, and `count(0, all)` is `CGEventSourceCounterForEventType` of macOS.
+    send::Ptr{Cvoid}
+    signal::Ptr{Cvoid}
+    count::Ptr{Cvoid}
+    # The refreshes in a second, and 1 if the window rests. The program writes these.
+    rate::UInt32
+    rests::UInt32
+    # What macOS had counted at the last refresh, and the refreshes since the program was last woken and since the last input.
+    counted::UInt32
+    looks::UInt32
+    quiet::UInt32
+end
+# For how many refreshes after an input the program asks, because macOS can count an input before the program can have it.
+const ASKS_AFTER_INPUT = UInt32(4)
+function viewer_on_refresh(link::Ptr{Cvoid}, now::Ptr{Cvoid}, shown::Ptr{Cvoid}, flags::UInt64, answer::Ptr{UInt64}, place::Address)
+    watch, session, every_kind = At{InputWatch}(place), Int32(0), typemax(UInt32)
+    counted = ccall(there(watch.count), UInt32, (Int32, UInt32), session, every_kind)
+    watch.quiet = counted == watch.counted ? watch.quiet + UInt32(1) : UInt32(0)
+    watch.counted = counted
+    watch.looks += UInt32(1)
+    ## Once a second in any case, for what isn't input, such as a new size that another program gives the window.
+    asks = watch.rests == 0 || watch.quiet < ASKS_AFTER_INPUT || watch.looks >= watch.rate
+    asks && (watch.looks = UInt32(0))
+    asks && ccall(there(watch.send), Cint, (Ptr{Cvoid},), watch.signal)
+    return Cint(0)
+end
+
 const CALLED_BY_GLFW = [
     (viewer_on_size, (Handle, Cint, Cint)), (viewer_on_uncovered, (Handle,)), (viewer_on_minimized, (Handle, Cint)), (viewer_on_close, (Handle,)),
     (viewer_on_pointer, (Handle, Cdouble, Cdouble)), (viewer_on_button, (Handle, Cint, Cint, Cint)), (viewer_on_key, (Handle, Cint, Cint, Cint, Cint)),
     (viewer_on_character, (Handle, Cuint)), (viewer_on_enter, (Handle, Cint)), (viewer_on_focus, (Handle, Cint)), (viewer_on_drop, (Handle, Cint, Ptr{Address})),
-    (viewer_on_wheel, (Handle, Cdouble, Cdouble)),
+    (viewer_on_wheel, (Handle, Cdouble, Cdouble)), (viewer_on_refresh, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, UInt64, Ptr{UInt64}, Address)),
 ]
 
 # ## Changing a window

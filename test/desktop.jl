@@ -207,7 +207,7 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         @testset "A touchpad on X11 scrolls by fractions of a step, and an emulated wheel doesn't add to it" begin
             touchpad, mouse = Cint(6), Cint(7)
             axes = [Desktop.ScrollAxis(2, false, 120), Desktop.ScrollAxis(3, true, 120)]
-            scrolls = Desktop.X11Scrolls(C_NULL, 0, Dict(touchpad => axes, mouse => Desktop.ScrollAxis[]))
+            scrolls = Desktop.X11Scrolls(C_NULL, 0, Dict(touchpad => axes, mouse => Desktop.ScrollAxis[]), Base.Event(true))
             mask, values = UInt8[0b1101], [5.0, 30.0, -60.0]
             event(kind, device, button = 0, flags = 0) = Desktop.XRawEvent(0, 0, 0, C_NULL, 0, kind, 0, device, 0, button, flags, 1, pointer(mask), pointer(values), C_NULL)
             GC.@preserve mask values begin

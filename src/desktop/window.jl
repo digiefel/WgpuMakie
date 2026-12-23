@@ -102,6 +102,7 @@ struct WindowState
     is_drawn::UInt32
     has_failed::UInt32
     has_new_size::UInt32
+    has_events::UInt32
     waits::UInt32
     is_bgra::UInt32
 end
@@ -126,8 +127,10 @@ mutable struct Window
     seen::Bool
     # Whether the figure should be looked at: the screen has refreshed since the last time, or the window has a new size.
     refreshed::Bool
-    # Whether the window looks at the figure less often, because nothing changes, and what ends the pause between two looks.
-    rests::Bool
+    # Whether the window waits until something happens, and what ends this wait.
+    @atomic rests::Bool
+    # Whether the window has rested since the last tick of its figure.
+    rested::Bool
     const woken::Base.Event
     const clock::ScreenClock
     # On macOS, what draws the window at a new size.
@@ -142,7 +145,7 @@ function Window(title, width, height; visible = true)
     window == C_NULL && check(device(), false)
     state = Ref(look(window))
     rate = @viewer viewer_main_rate(app::Address)::UInt32
-    opened = WINDOWS[window] = Window(window, state, Event[], nothing, true, true, false, Base.Event(true), ScreenClock(state[].native, rate), Returns(nothing))
+    opened = WINDOWS[window] = Window(window, state, Event[], nothing, true, true, false, false, Base.Event(true), ScreenClock(state[].native, rate), Returns(nothing))
     listen_to_scrolls!()
     start_on_main_thread(() -> follow_screen(opened))
     return opened
@@ -157,6 +160,7 @@ function look_up!(window::Window)
     getfield(window, :window) == C_NULL && return window
     state = window.state[] = look(window.window)
     state.has_new_size == 0 || (window.refreshed = true)
+    state.is_open != 0 && state.has_events == 0 && state.has_new_size == 0 && state.has_failed == 0 || end_rest!(window)
     (state.is_open == 0 || state.waits == 0) && notify_clock(window.clock)
     return window
 end
@@ -204,6 +208,7 @@ function Base.close(window::Window)
     delete!(WINDOWS, address)
     window.window, window.figure = C_NULL, nothing
     notify_clock(window.clock)
+    end_rest!(window)
     app = Desktop.app().app
     @viewer viewer_close_window(app::Address, address::Address)::Cvoid
     return
@@ -243,7 +248,7 @@ function events!(window::Window)
     end
 end
 "Add an event. Only Julia's main thread may call it."
-note!(window::Window, event::Event) = (push!(window.added, event); nothing)
+note!(window::Window, event::Event) = (push!(window.added, event); end_rest!(window))
 
 """
 Take the input that doesn't come through the viewer's thread, for all windows, and look at them. Only Julia's main thread may call it.
