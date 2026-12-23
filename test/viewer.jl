@@ -385,6 +385,125 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
     end
 end
 
+using WgpuMakie.Desktop: C
+
+# How many pieces the graphics card drew of each plot that leaves out some: the visible ones, and those that were missing.
+function count_drawn(viewer)
+    card, runner = viewer.host.runner.card, viewer.host.runner
+    call(f, value, arguments...) = (given = Ref(value); GC.@preserve given f(card.device, Base.unsafe_convert(Ptr{typeof(value)}, given), arguments...))
+    was_mapped = @cfunction((_, _, _, _) -> nothing, Cvoid, (C.WGPUMapAsyncStatus, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
+    return map(filter(plot -> plot.exists && plot.selection.count > 0, collect(ViewerCore.core_of(viewer.core).states[1].plots))) do plot
+        buffer = call(C.wgpuDeviceCreateBuffer, Desktop.make(C.WGPUBufferDescriptor; usage = Desktop.MAP_READ | Desktop.COPY_TARGET, size = 40))
+        encoder = C.wgpuDeviceCreateCommandEncoder(card.device, C_NULL)
+        C.wgpuCommandEncoderCopyBufferToBuffer(encoder, Desktop.buffer(runner, plot.selection.draws), UInt64(0), buffer, UInt64(0), UInt64(40))
+        C.wgpuQueueSubmit(card.queue, Csize_t(1), Ref(C.wgpuCommandEncoderFinish(encoder, C_NULL)))
+        C.wgpuBufferMapAsync(buffer, UInt64(Desktop.MAP_READ), Csize_t(0), Csize_t(40), Desktop.make(C.WGPUBufferMapCallbackInfo; mode = C.WGPUCallbackMode_AllowSpontaneous, callback = was_mapped))
+        C.wgpuDevicePoll(card.device, 0x00000001, C_NULL)
+        counts = unsafe_wrap(Array, Ptr{UInt32}(C.wgpuBufferGetConstMappedRange(buffer, Csize_t(0), Csize_t(40))), 10)
+        drawn = Int.((counts[2], counts[7]))
+        C.wgpuBufferRelease(buffer)
+        return drawn
+    end
+end
+
+@testset "A large plot looks the same without the pieces that are hidden" begin
+    count = 2000
+    ## Always the same numbers, because two pieces with the same depth at one place may give a pixel another color.
+    random = Makie.Random.Xoshiro(1)
+    spots, colors = randn(random, Point2f, count), rand(random, Makie.RGBf, count)
+    ball = [Point3f(p / hypot(p...)) for p in randn(random, Point3f, count)]
+    axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, -1, 0.5, -0.5, 1)))
+    space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
+    figures = [
+        "markers in a 2D axis, between a line and a text" => () -> axis() do ax
+            lines!(ax, -2:2, -2:2; color = :red, linewidth = 5)
+            scatter!(ax, spots; color = colors, markersize = 20)
+            text!(ax, 0, 0; text = "over", fontsize = 60)
+        end,
+        "segments" => () -> axis(ax -> linesegments!(ax, [spots; reverse(spots)]; color = [colors; colors], linewidth = 6)),
+        "a line with many colors" => () -> axis(ax -> lines!(ax, spots; color = colors, linewidth = 8)),
+        "markers that others show through" => () -> axis() do ax
+            scatter!(ax, spots; color = colors, markersize = 20)
+            scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
+        end,
+        "markers in 3D" => () -> space(ax -> scatter!(ax, ball; color = colors, markersize = 20)),
+        "meshes" => () -> space(ax -> meshscatter!(ax, ball; color = colors, markersize = 0.1)),
+        "meshes with a picture, a size and a rotation for each, and a part cut away" => () -> space() do ax
+            meshscatter!(ax, ball; marker = Makie.uv_normal_mesh(Rect3f(Vec3f(-0.5), Vec3f(1))), color = reshape(colors[1:64], 8, 8),
+                markersize = [Vec3f(0.05 + 0.05i / count) for i in 1:count], rotation = [Makie.qrotation(Vec3f(0, 0, 1), i) for i in 1:count],
+                clip_planes = [Plane3f(Vec3f(1, 0, 0), -0.5)])
+        end,
+    ]
+    for (name, make) in figures
+        @testset "$name" begin
+            (whole, move_whole), (parts, move_parts) = make(), make()
+            one, other = TestViewer(whole), TestViewer(parts)
+            ViewerCore.set_fewest_pieces!(one.core, typemax(Int))
+            ViewerCore.set_fewest_pieces!(other.core, count - 1)
+            @test draw!(one, whole).picture == draw!(other, parts).picture
+            draw!(other, parts)
+            visible, missing = first(count_drawn(other))
+            @test 0 < visible < 0.98count && missing == 0
+            ## Pieces that were hidden come into sight.
+            move_whole()
+            move_parts()
+            @test draw!(one, whole).picture == draw!(other, parts).picture
+            @test first(count_drawn(other))[2] > 0
+        end
+    end
+
+    ## The graphics card allows more on the desktop, so a plot with too many would fail only in a browser.
+    @testset "the test for hidden pieces reads no more than the 8 arrays that a browser allows" begin
+        own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(ViewerCore.TESTS))
+        for kind in ViewerCore.KINDS
+            attributes = kind.attributes
+            @test own + sum(i -> ViewerCore.is_read(attributes[i], ViewerCore.TESTS), 1:length(attributes)) <= 8
+        end
+    end
+
+    @testset "a segment that shows only in the last half pixel of the scene is drawn" begin
+        fig, scene = pixels_scene()
+        linesegments!(scene, [fill(Point2f(50, 50), count); [Point2f(104.6, 20), Point2f(104.6, 80)]]; color = :black, linewidth = 10)
+        viewer = TestViewer(fig)
+        ViewerCore.set_fewest_pieces!(viewer.core, count ÷ 2)
+        @test draw!(viewer, fig).picture == picture(fig)
+        @test !is_color(draw!(viewer, fig).picture[100, 50], :white)
+    end
+
+    @testset "a plot in 2D whose meshes have heights is drawn whole" begin
+        fig, ax = axis(ax -> meshscatter!(ax, spots; color = colors, markersize = 0.1))
+        viewer = TestViewer(fig)
+        ViewerCore.set_fewest_pieces!(viewer.core, count)
+        draw!(viewer, fig)
+        @test isempty(count_drawn(viewer))
+    end
+end
+
+@testset "A large line looks the same with fewer points" begin
+    count = 100_000
+    x = range(0, 1; length = count)
+    wave = Float32.(sin.(20 .* x))
+    wave[count ÷ 3], wave[count ÷ 2] = NaN, 3
+    for (name, y) in ("noise" => randn(Float32, count), "a wave with a gap and a peak" => wave)
+        @testset "$name" begin
+            fig = Figure(size = (300, 200))
+            ax = Axis(fig[1, 1])
+            lines!(ax, x, y)
+            one, other = TestViewer(fig), TestViewer(fig)
+            ViewerCore.set_fewest_pieces!(one.core, typemax(Int))
+            for limits in ((0, 1, -3, 3), (0.3, 0.35, -2, 2), (0.499, 0.501, -1, 4))
+                limits!(ax, limits...)
+                seen, expected = draw!(other, fig).picture, draw!(one, fig).picture
+                ## The line may lie half a pixel beside its place, so a pixel at its edge can differ.
+                differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
+                @test differ < 0.001 * length(seen)
+                drawn, _ = only(count_drawn(other))
+                @test 0 < drawn < count / 10
+            end
+        end
+    end
+end
+
 @testset "The core works without a graphics card and never gets a large array" begin
     function described(count)
         fig, scene = pixels_scene()

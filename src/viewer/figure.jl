@@ -35,6 +35,27 @@ struct Lengths <: Record
     pipelines::NTuple{3, UInt32}
 end
 
+# What decides which pieces of a large plot are drawn, or which points of a large line: see `large.jl`. `count` is the number of pieces or
+# points that the buffers have room for, and 0 if they don't exist. `is_line` tells that they are for the points of a line. `test` and `groups` are the buffers of the computations, and `rest` those
+# to draw the pieces that are missing, or all pieces.
+struct Selection <: Record
+    count::Int
+    is_line::Bool
+    # Whether what the graphics card knows of the last picture may be wrong.
+    is_outdated::Bool
+    bits::UInt32
+    blocks::UInt32
+    lists::NTuple{2, UInt32}
+    draws::UInt32
+    test::UInt32
+    block_group::UInt32
+    list_group::UInt32
+    rest::NTuple{2, UInt32}
+end
+
+# How a plot is drawn: all of its pieces, without the hidden ones, or as a line with fewer points.
+@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS
+
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record
     limits::NTuple{2, Float64}
@@ -68,6 +89,14 @@ struct Plot <: Record
     see_through::Bool
     # How high the plot lies in its scene.
     height::Float32
+    # Whether all of its points have one height, and that height with the one that its markers add.
+    is_flat::Bool
+    plane::NTuple{2, Float32}
+    # The depth of a flat plot in the picture, and whether its pieces have layers: see `large.jl`.
+    depth::Float64
+    has_layers::Bool
+    way::Way
+    selection::Selection
     # A number that changes with the letters or markers of the plot, and its ticks: see `between.jl`.
     letters::Int
     # How many strings a text has.
@@ -206,6 +235,12 @@ struct Core <: Record
     sum_size::NTuple{2, Int}
     # The size of the last picture of numbers.
     numbers_size::NTuple{2, Int}
+    # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
+    farthest::UInt32
+    farthest_group::UInt32
+    farthest_size::NTuple{2, Int}
+    # The fewest pieces of a plot that is drawn in parts, or 0 for the limits in `large.jl`. Tests use small plots.
+    fewest_pieces::Int
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -221,6 +256,7 @@ struct Core <: Record
     bindings::Items{Binding}
     sorted_plots::Items{Int}
     sorted_groups::Items{Group}
+    group_plots::Items{Int}
 end
 
 "Make a core in new memory from the host."
@@ -231,9 +267,9 @@ function open_core()
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE, (0, 0), 0, (0, 0), (0, 0), false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), 0, false,
         Reader(0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Int}(region), Items{Group}(region)))
+        Items{Binding}(region), Items{Int}(region), Items{Group}(region), Items{Int}(region)))
     push!(core.states, figure)
     return core
 end
@@ -392,7 +428,9 @@ end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
+    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+        (new_id!(core), new_id!(core)))
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, selection, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
@@ -429,6 +467,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     end
     forget_ticks!(plot.ticks)
     plot.strings = 0
+    plot.is_flat = false
     plot.change = FADES
     for _ in 3:count
         field = name!(r)
@@ -446,6 +485,9 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             read_ticks!(plot.ticks, r)
         elseif field == name"order"
             plot.order = whole!(r)
+        elseif field == name"plane"
+            plot.is_flat = true
+            plot.plane = floats!(r, Val(2))
         elseif field == name"visible"
             plot.visible = is_true!(r)
         elseif field == name"overdraw"
@@ -539,6 +581,7 @@ function remove_plot!(core::At{Core}, number::Int)
         foreach(group -> drop_group!(core.commands, group), plot.lengths.groups)
         drop_buffer!(core.commands, plot.lengths.buffer)
     end
+    plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
     core.figure.sorted = false
     return nothing
 end

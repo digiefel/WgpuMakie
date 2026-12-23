@@ -57,6 +57,9 @@ function pair_parts!(core::At{Core}, between::At{Between})
         push!(between.buffers, plot.lengths.buffer)
         push!(between.groups, plot.group)
         foreach(group -> push!(between.groups, group), plot.lengths.groups)
+        selection = plot.selection
+        foreach(id -> push!(between.buffers, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
+        foreach(id -> push!(between.groups, id), (selection.test, selection.block_group, selection.list_group, selection.rest...))
     end
     foreach(scene -> push!(between.buffers, scene.uniform), figure.scenes)
     return nothing
@@ -228,6 +231,8 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     plot.overdraw = from.overdraw
     plot.see_through = from.see_through
     plot.opaque = i != 0 && k != 0 && from.opaque && a.plots[i].opaque
+    plot.plane = from.plane
+    plot.is_flat = from.is_flat && (i == 0 || k == 0 || a.plots[i].is_flat && a.plots[i].plane == from.plane)
     for n in 1:length(plot.values)
         plot.values[n] = from.values[n]
     end

@@ -8,6 +8,8 @@ struct Scene {
   from_clip: array<mat4x4f, 5>,
   // The size of the scene in pixels, and the pixels of a unit of the figure.
   size: vec2f,
+  // Where the scene begins in the picture: its left and top edges in pixels.
+  corner: vec2f,
   px: f32,
   //#if LIT
   light_count: f32,
@@ -43,6 +45,29 @@ fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {
   let shown = clamp(depth, 0, max(w, 0));
   return select(depth, shown, abs(depth - shown) <= 1e-6 * w);
 }
+
+// The depth of a corner of a piece, from 0 to `w`: `z`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
+// all at one depth, and draws what comes later over the rest. If a figure has many markers there, each piece gets a *layer*,
+// its number in the order of drawing, and a higher layer is nearer: see `large.jl`.
+//#if LAYERS
+// Decimal numbers next to each other differ by 1 in their bits, so each of 200 million layers has a depth of its own, four
+// such steps nearer than the layer below.
+fn piece_depth(piece: u32, z: f32, w: f32) -> f32 {
+  return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
+}
+// The depth without layers.
+fn depth_without_layers(z: f32) -> f32 { return plot.layers.z; }
+//#else
+fn piece_depth(piece: u32, z: f32, w: f32) -> f32 { return z; }
+fn depth_without_layers(z: f32) -> f32 { return z; }
+//#end
+
+// Which piece to draw. If a large plot leaves out some of its pieces, `list` has the others: their count, and then their numbers.
+//#if LISTED
+fn listed(i: u32) -> u32 { return list[1 + i]; }
+//#else
+fn listed(i: u32) -> u32 { return i; }
+//#end
 
 // A corner outside of the picture, for a piece that is not drawn.
 const NOWHERE = vec4f(2, 2, 2, 1);
@@ -119,7 +144,7 @@ fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
   (*out).color = vec4f(color.rgb * color.a, color.a);
   //#if SEE_THROUGH
   // What is near counts more in the mean of the colors.
-  (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth, 0, 1), 3)), 1e-2, 3e3);
+  (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth_without_layers(depth), 0, 1), 3)), 1e-2, 3e3);
   (*out).hides = vec4f(color.a);
   //#end
 }
