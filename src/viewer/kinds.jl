@@ -228,8 +228,8 @@ const MELTING = Kind("melting", EACH_STRING, [
     Attribute("next_color", 4, (0, 0, 0, 1), VERTEX),
     Attribute("strings", 1, 0, VERTEX | FRAGMENT),
     Attribute("next_strings", 1, 0, VERTEX | FRAGMENT),
-    Attribute("outlines", 1, 0, FRAGMENT),
-    Attribute("next_outlines", 1, 0, FRAGMENT),
+    Attribute("outlines", 1, 0, VERTEX | FRAGMENT),
+    Attribute("next_outlines", 1, 0, VERTEX | FRAGMENT),
     Attribute("markerspace", 1, 1),
     Attribute("moment", 1, 0),
 ], [shader_parts("curves.wgsl"); shader_parts("melting.wgsl")])
