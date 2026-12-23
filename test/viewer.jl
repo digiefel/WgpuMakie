@@ -706,6 +706,8 @@ end
     ## The graphics card allows more on the desktop, so a plot with too many would fail only in a browser.
     @testset "the computations for large plots use no more than the 8 arrays that a browser allows" begin
         for step in (ViewerCore.TESTS, ViewerCore.TESTS | ViewerCore.FINDS, ViewerCore.TESTS | ViewerCore.SORTS), kind in ViewerCore.KINDS
+            ## Only markers have the last two.
+            step == ViewerCore.TESTS || kind.pieces == ViewerCore.EACH_POINT || continue
             own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
             attributes = kind.attributes
             @test own + sum(i -> ViewerCore.is_read(attributes[i], step), 1:length(attributes)) <= 8
