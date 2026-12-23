@@ -211,6 +211,27 @@ end
         @test !occursin("voxels", String(copy(WgpuMakie.describe(fig))))
     end
 
+    @testset "Each side of a voxel shows its part of a picture" begin
+        ## Four colors, the first index to the right and the second one up.
+        colors = Makie.to_color.([:red :blue; :lime :yellow])
+        part(i, j) = (Point2f((i - 1) / 2, (j - 1) / 2), Vec2f(0.5))
+        function seen(parts; options...)
+            fig, scene = pixels_scene()
+            voxels!(scene, 0 .. 100, 0 .. 100, 0 .. 100, reshape(UInt8[1, 2, 2, 0], 2, 2, 1); color = colors, uv_transform = parts, shading = false, options...)
+            return picture(fig)
+        end
+        ## Number 1 shows the whole picture, and number 2 its lower right quarter.
+        whole = seen([(Point2f(0), Vec2f(1)), part(2, 1)])
+        @test [whole[x, y] for x in (12, 37), y in (88, 62)] .|> (pixel -> Tuple(pixel[1:3])) == Tuple.(rgb.(colors))
+        @test is_color(whole[75, 75], :lime) && is_color(whole[25, 25], :lime) && is_color(whole[75, 25], :white)
+        ## The camera looks at the side +z, which is the last one.
+        parts = [part(1, 1) for number in 1:2, side in 1:6]
+        parts[1, 6], parts[2, 6] = part(1, 2), part(2, 2)
+        sides = seen(parts; gap = 0.2)
+        @test is_color(sides[25, 75], :blue) && is_color(sides[75, 75], :yellow) && is_color(sides[50, 75], :white)
+        @test count_color(sides, :red) == 0
+    end
+
     @testset "See-through plots look the same in any order" begin
         function seen(order)
             fig, scene = pixels_scene()
@@ -450,8 +471,10 @@ end
 
 @testset "A large plot looks the same without the pieces that are hidden" begin
     count = 2000
-    spots, colors = Makie.Random.randn(Point2f, count), rand(Makie.RGBf, count)
-    ball = [Point3f(p / hypot(p...)) for p in Makie.Random.randn(Point3f, count)]
+    ## Always the same numbers, because two pieces with the same depth at one place may give a pixel another color.
+    random = Makie.Random.Xoshiro(1)
+    spots, colors = randn(random, Point2f, count), rand(random, Makie.RGBf, count)
+    ball = [Point3f(p / hypot(p...)) for p in randn(random, Point3f, count)]
     axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, -1, 0.5, -0.5, 1)))
     space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
     figures = [
@@ -468,6 +491,11 @@ end
         end,
         "markers in 3D" => () -> space(ax -> scatter!(ax, ball; color = colors, markersize = 20)),
         "meshes" => () -> space(ax -> meshscatter!(ax, ball; color = colors, markersize = 0.1)),
+        "meshes with a picture, a size and a rotation for each, and a part cut away" => () -> space() do ax
+            meshscatter!(ax, ball; marker = Makie.uv_normal_mesh(Rect3f(Vec3f(-0.5), Vec3f(1))), color = reshape(colors[1:64], 8, 8),
+                markersize = [Vec3f(0.05 + 0.05i / count) for i in 1:count], rotation = [Makie.qrotation(Vec3f(0, 0, 1), i) for i in 1:count],
+                clip_planes = [Plane3f(Vec3f(1, 0, 0), -0.5)])
+        end,
     ]
     for (name, make) in figures
         @testset "$name" begin
@@ -482,6 +510,15 @@ end
             move_parts()
             @test draw!(one, whole) == draw!(other, parts)
             @test first(count_drawn(other))[2] > 0
+        end
+    end
+
+    ## The graphics card allows more on the desktop, so a plot with too many would fail only in a browser.
+    @testset "the test for hidden pieces reads no more than the 8 arrays that a browser allows" begin
+        own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(ViewerCore.TESTS))
+        for kind in ViewerCore.KINDS
+            attributes = kind.attributes
+            @test own + sum(i -> ViewerCore.is_read(attributes[i], ViewerCore.TESTS), 1:length(attributes)) <= 8
         end
     end
 

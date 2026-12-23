@@ -371,7 +371,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         source = has_array(plot, i) ? array_of(core, plot, i).source : ONE_VALUE
         push!(sources, source)
         key = mixed(key, (source.width % UInt64) << 4 | UInt64(UInt8(source.element)))
-        is_many(source) && is_read(kind.attributes[i], features) && push!(bindings, Binding(READS_BUFFER, computes ? COMPUTING : kind.attributes[i].stages))
+        is_many(source) && is_read(kind.attributes[i], features) && push!(bindings, Binding(READS_BUFFER, computes ? COMPUTING : kind.attributes[i].stages & (VERTEX | FRAGMENT)))
     end
     for added in added_buffers(features)
         added.access == NO_ACCESS || push!(bindings, Binding(added.access, added.stages))
