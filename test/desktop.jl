@@ -242,6 +242,23 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         close(figure)
         @test !isopen(window)
     end
+
+    @testset "A program can close a window while it ends" begin
+        ## Julia calls the functions of `atexit` from the last to the first, so this one runs after the viewer has ended its thread.
+        program = """
+            using WgpuMakie
+            using WgpuMakie: Desktop
+            atexit(() -> (Desktop.title!(window, "Last title"); close(window); print("closed")))
+            window = Desktop.Window("WgpuMakie test", 200, 100)
+            """
+        output = Pipe()
+        julia = run(pipeline(`$(Base.julia_cmd()) --project=$(Base.active_project()) -e $program`; stdout = output, stderr); wait = false)
+        close(output.in)
+        ends = timedwait(() -> process_exited(julia), 120) === :ok
+        ends || kill(julia, Base.SIGKILL)
+        @test ends && success(julia)
+        @test read(output, String) == "closed"
+    end
 end
 
 # ## The core in the library

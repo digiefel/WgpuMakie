@@ -33,9 +33,16 @@ end
 Task(kind; window = Address(0), figure = Address(0), a = 0, b = 0, text = Address(0), is_visible = true) =
     Task(kind, window, figure, a, b, text, is_visible, UInt64(0), false)
 
-"Let the thread of the windows do a task, wait until it has, and return the result."
+"""
+Let the thread of the windows do a task, wait until it has, and return the result. Returns 0 without doing the task if the thread has
+ended: a program can still close its windows while it ends.
+"""
 function ask!(app::At{App}, task::Task)
     lock!(app.lock)
+    if HAS_THREAD && app.stops
+        unlock!(app.lock)
+        return UInt64(0)
+    end
     at = new!(app.region, task)
     if HAS_THREAD
         push!(app.tasks, address(at))
@@ -84,19 +91,34 @@ function do_task!(app::At{App}, task::At{Task})
 end
 function do_tasks!(app::At{App})
     lock!(app.lock)
+    ## If the core found a fault during a task, `escape_fault` leads here again. The task has failed, and who asked for it still waits.
+    finish_task!(app)
     ## Another task can come while this thread does one.
-    i = 0
-    while i < length(app.tasks)
-        task = At{Task}(app.tasks[i += 1])
+    while !isempty(app.tasks)
+        app.task = take_first!(app.tasks)
         unlock!(app.lock)
-        do_task!(app, task)
+        do_task!(app, At{Task}(app.task))
         lock!(app.lock)
-        task.is_done = true
-        signal!(app.done)
+        finish_task!(app)
     end
-    empty!(app.tasks)
     unlock!(app.lock)
     return nothing
+end
+# Let the thread that asked for the current task go on. It gives back the memory of the task. The caller holds the lock.
+function finish_task!(app::At{App})
+    app.task == 0 && return nothing
+    At{Task}(app.task).is_done = true
+    app.task = Address(0)
+    signal!(app.done)
+    return nothing
+end
+function take_first!(items)
+    first = items[1]
+    for i in 2:length(items)
+        items[i - 1] = items[i]
+    end
+    set_length!(items, length(items) - 1)
+    return first
 end
 
 # ## The life of the thread
@@ -178,7 +200,7 @@ the card says why. The other arguments are fields of the `App`.
 function open_app(card::At{Card}, library::Ptr{Cvoid}, tell::Ptr{Cvoid}, listener::Ptr{Cvoid}, resized::Ptr{Cvoid}, layer::Ptr{Cvoid})
     app = At{App}(take(sizeof(App)))
     address(app) == 0 && fault()
-    store!(address(app), App(card, Glfw(), Items{Address}(app.own), Region(), Lock(), Region(), Items{Address}(app.region), Signal(), 0, @exported(viewer_go_on),
+    store!(address(app), App(card, Glfw(), Items{Address}(app.own), Region(), Lock(), Region(), Items{Address}(app.region), 0, Signal(), 0, @exported(viewer_go_on),
         false, false, false, false, false, C_NULL, 0, tell, listener, resized, layer))
     set_up!(app.lock)
     set_up!(app.done)
@@ -200,10 +222,21 @@ end
 "End the thread. The windows vanish when the process ends."
 function stop!(app::At{App})
     app.thread == 0 && return nothing
+    ## Under the lock, so that `ask!` adds no task from now on.
+    lock!(app.lock)
     app.stops = true
+    unlock!(app.lock)
     wake(app)
     join_thread(app.thread)
     app.thread = Address(0)
+    ## Nobody does the tasks that still wait.
+    lock!(app.lock)
+    finish_task!(app)
+    while !isempty(app.tasks)
+        app.task = take_first!(app.tasks)
+        finish_task!(app)
+    end
+    unlock!(app.lock)
     return nothing
 end
 

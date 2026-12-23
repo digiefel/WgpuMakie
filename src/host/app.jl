@@ -13,8 +13,10 @@ struct App <: Record
     # Guards the events of the windows, the tasks, and the memory for them. A thread holds it only while it reads or writes these.
     lock::Lock
     region::Region
-    # What other threads ask of the thread of the windows, as addresses of `Task`s, and the signal that it has done some.
+    # What other threads ask of the thread of the windows, as addresses of `Task`s, the one that it does now or 0, and the signal that it
+    # has done one.
     tasks::Items{Address}
+    task::Address
     done::Signal
     thread::Address
     # The address of `viewer_go_on`, for `escape_fault`.
