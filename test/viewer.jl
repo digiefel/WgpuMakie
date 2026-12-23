@@ -704,11 +704,11 @@ end
     end
 
     ## The graphics card allows more on the desktop, so a plot with too many would fail only in a browser.
-    @testset "the test for hidden pieces reads no more than the 8 arrays that a browser allows" begin
-        own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(ViewerCore.TESTS))
-        for kind in ViewerCore.KINDS
+    @testset "the computations for large plots use no more than the 8 arrays that a browser allows" begin
+        for step in (ViewerCore.TESTS, ViewerCore.TESTS | ViewerCore.FINDS, ViewerCore.TESTS | ViewerCore.SORTS), kind in ViewerCore.KINDS
+            own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
             attributes = kind.attributes
-            @test own + sum(i -> ViewerCore.is_read(attributes[i], ViewerCore.TESTS), 1:length(attributes)) <= 8
+            @test own + sum(i -> ViewerCore.is_read(attributes[i], step), 1:length(attributes)) <= 8
         end
     end
 

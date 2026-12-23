@@ -253,6 +253,7 @@ end
 # Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
 const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 32 * 341
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
+const CELLS = 64                     # as in `sorted.wgsl`
 
 tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
 
@@ -298,7 +299,7 @@ function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     buffer!(list, selection.lists[1], 4 * (count + 1), STORAGE)
     buffer!(list, selection.lists[2], 4 * (is_line ? 1 : count + 1), STORAGE)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4, STORAGE)
+    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * 2 * CELLS^2, STORAGE)
     return true
 end
 
@@ -316,6 +317,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         tests = test_features(core, plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
         keeps_nearest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, tests | FINDS), resources!(core, plot, kind, tests | FINDS))
+        is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | FIRST), resources!(core, plot, kind, tests | SORTS))
         group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
@@ -331,7 +333,7 @@ end
 
 function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
-    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.rest...))
+    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.rest...))
     selection.count = 0
     return nothing
 end
@@ -387,7 +389,19 @@ function test_pieces!(core::At{Core}, group::Group)
             keeps_nearest(core, plot) && find_nearest!(core, plot, kind, tests | FINDS)
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
+            is_sorted(plot) && sort_visible!(core, plot, kind, tests)
         end
+    end
+    return nothing
+end
+
+# Whether the visible markers are drawn in the order of their places on the screen. In 3D two of them can have the same depth, and then the
+# later one of the plot has to stay on top.
+is_sorted(plot::At{Plot}) = plot.has_layers && KINDS[plot.kind].pieces == EACH_POINT
+function sort_visible!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, tests::Features)
+    groups = cld(plot.selection.count, TESTED)
+    for (step, count) in ((FIRST, groups), (SECOND, 1), (THIRD, groups))
+        dispatch!(core.commands, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | step), plot.selection.sort_group, count)
     end
     return nothing
 end
