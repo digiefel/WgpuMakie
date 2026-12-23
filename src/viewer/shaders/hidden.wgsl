@@ -1,5 +1,5 @@
 // Find the pieces of a large plot that something nearer hides whole. This follows the shader of the plot, whose `piece_corner` says where
-// the corners of a piece are. `large.jl` explains when this runs.
+// the corners of a piece are, and `piece_reach` how many pixels it goes beyond them. `large.jl` explains when this runs.
 //
 // `bits` has a bit for each piece that is visible, then a bit for each one that is *missing*, which is visible and was not drawn yet, and
 // then what `lists.wgsl` needs. `farthest` is that of `farthest.wgsl`.
@@ -28,8 +28,9 @@ fn is_visible(piece: u32) -> bool {
     nearest = min(nearest, corner.z / corner.w);
   }
   // The places in a pixel where the graphics card keeps a color lie up to half a pixel from its center.
-  low -= 0.5;
-  high += 0.5;
+  let reach = piece_reach(piece) + 0.5;
+  low -= reach;
+  high += reach;
   if (any(high < vec2f(0)) || any(low > scene.size)) { return false; }
   low = clamp(low, vec2f(0), scene.size - 1);
   high = clamp(high, vec2f(0), scene.size - 1);

@@ -138,10 +138,25 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
 }
 
 //#if TESTS
-// Where the pieces are, for `hidden.wgsl`.
-const PIECE_CORNERS = 4u;
+// Where the pieces are, for `hidden.wgsl`: around the two points of a segment. This reads each point once, which the corners of the
+// rectangle would do four times.
+const PIECE_CORNERS = 2u;
 fn piece_count() -> u32 { return select(position_count() - 1, position_count() / 2, plot.segments > 0); }
-fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
+fn piece_corner(piece: u32, corner: u32) -> vec4f {
+  let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
+  // Far outside of the picture, so that `piece_reach` doesn't bring it back.
+  if (!is_point(point)) { return vec4f(1e9, 1e9, 2, 1); }
+  let at = to_clip(point);
+  if (!(at.w > 1e-5)) { return at; }
+  let depth = piece_depth(piece, picture_depth(at.z / at.w, 1, 0.5 * plot.depth_shift), 1);
+  return vec4f(at.xy / at.w, depth, 1);
+}
+// A corner of the rectangle lies as far from its point along the segment as to its side.
+fn piece_reach(piece: u32) -> f32 {
+  let i = select(piece, 2 * piece, plot.segments > 0);
+  let width = scene.px * plot.share_of_width * max(width_at(i), width_at(i + 1));
+  return 1.4143 * (0.5 * max(width, 0.8) + 1);
+}
 //#else
 //#if HARD
 //#else
