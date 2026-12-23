@@ -5,6 +5,7 @@
 # of a `ScrollArea` of Grafico, sets it.
 scroll_offset(scene::Scene) = scroll_offset(Makie.cameracontrols(scene))
 scroll_offset(camera) = hasproperty(camera, :scroll_offset) ? camera.scroll_offset : nothing
+scene_offset(scene::Scene) = (offset = scroll_offset(scene); isnothing(offset) ? Vec2f(0) : Vec2f(offset[]))
 
 function scene_message!(batch::Batch, scene::Scene)
     camera, controls = scene.camera, Makie.cameracontrols(scene)
@@ -18,8 +19,7 @@ function scene_message!(batch::Batch, scene::Scene)
     field!(batch, "clear", Bool(Makie.to_value(scene.clear)))
     field!(batch, "visible", Bool(Makie.to_value(scene.visible)))
     field!(batch, "z", Float32(scene.transformation.model[][3, 4]))
-    offset = scroll_offset(scene)
-    floats!(batch, "scroll", offset === nothing ? Vec2f(0) : offset[], 2)
+    floats!(batch, "scroll", scene_offset(scene), 2)
     view = open!(batch, "camera")
     floats!(batch, "view", camera.view[], 16)
     floats!(batch, "projection", camera.projection[], 16)
