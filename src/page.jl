@@ -35,7 +35,7 @@ mutable struct Page
     drawn::Int
     # When Julia sent each message that the page has not drawn yet, oldest first, and whether it was the only one under way.
     const under_way::Vector{Tuple{Float64, Bool}}
-    # How many messages can be under way, and the seconds until the confirmation of the last one that travelled alone.
+    # How many messages can be under way, and the seconds until the confirmation of one that travels alone.
     allowed::Int
     alone::Float64
     # Whether Julia should look for changes.
@@ -122,13 +122,14 @@ function receive!(page::Page, bytes::AbstractVector{UInt8})
 end
 # The page has drawn the first `count` messages. If they took hardly longer than a message that travels alone, one more can be under way
 # for each. Otherwise some waited for others, and half as many can be under way.
-function confirm!(page::Page, count::Integer)
-    now = time()
+function confirm!(page::Page, count::Integer; now = time())
     @lock page.lock begin
         page.drawn = max(page.drawn, Int(count))
         while length(page.under_way) > max(page.sent - page.drawn, 0)
             sent, is_alone = popfirst!(page.under_way)
-            is_alone && (page.alone = now - sent)
+            ## A message that travels alone can be slow by chance, for example because the computer is busy. Then the next faster one,
+            ## alone or with others, tells the time better.
+            page.alone = is_alone ? now - sent : min(page.alone, now - sent)
             waited = now - sent > 1.25 * page.alone + 2 / PAGE_RATE
             page.allowed = waited ? max(page.allowed ÷ 2, 1) : min(page.allowed + 1, PAGE_RATE)
         end
