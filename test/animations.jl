@@ -213,6 +213,9 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         @test_throws ArgumentError animate!(plot, (now, i) -> now.positions[i])
         @test_throws ArgumentError animate!(plot, (now, i) -> (; speed = now.positions[i]))
         @test_throws ArgumentError animate!(plot, drift; state = (; velocity = zeros(3)))
+        ## Nine arrays: eight that it reads, and the new one. A browser allows eight.
+        many = NamedTuple{ntuple(k -> Symbol(:extra, k), 8)}(ntuple(_ -> zeros(Float32, 40), 8))
+        @test_throws ArgumentError animate!(plot, (now, i) -> (; extra1 = sum(ntuple(k -> now[k + 1][i], 8))); state = many)
         playing = animate!(plot, drift; parameters = (; velocity))
         @test_throws ArgumentError change_parameters!(playing; speed = 1)
     end

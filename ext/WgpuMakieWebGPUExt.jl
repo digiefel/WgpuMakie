@@ -84,6 +84,8 @@ end
 
 # How many pieces the graphics card computes together, as `TOGETHER_PIECES` in `animate.jl` of the core says.
 const TOGETHER = 64
+# How many arrays a shader can use on every graphics card, as WebGPU guarantees.
+const MOST_ARRAYS = 8
 
 """
     shader(f, Arrays, Parameters) -> Shader
@@ -106,6 +108,8 @@ function shader(@nospecialize(f), over, Arrays, Parameters)
     reads = filter(((_, slot),) -> contains(body, "now$slot["), slots)
     writes = filter(((name, _),) -> name in names, slots)
     adds = filter(((name, _),) -> name in sums, slots)
+    used = length(reads) + length(writes) + length(adds)
+    used <= MOST_ARRAYS || throw(ArgumentError("`$f` uses $used arrays, counting those that it reads and writes twice. Browsers allow $MOST_ARRAYS: split it into two steps."))
     ## A uniform buffer has at least one row of 4 words.
     rows = max(cld(count_words(Parameters) + sum(ndims, fieldtypes(Arrays); init = 0), 4), 1)
     lines = [

@@ -79,7 +79,7 @@ between(a, b, share) = a + (b - a) * share
 
 # ## The particles
 
-function live(now, i)
+function move(now, i)
     place, velocity, time = now.positions[i], now.velocity[i], now.clock[1] / 60
     cell, slope = look(now, place)
     density = cell[1]
@@ -113,16 +113,21 @@ function live(now, i)
     shake = Vec3f(random(i, time, ONE), random(i, time, 2ONE), random(i, time, 3ONE)) .- 0.5f0
     place += velocity + 0.004f0 * now.alive * (1 - now.pull) * shake
     place += now.pull * (now.places[i] - place)
+    return (; positions = Point3f(place), velocity)
+end
 
+# The color is a step of its own, because a shader can use at most 8 arrays in a browser.
+function glow(now, i)
+    slope = look(now, now.positions[i])[2]
     ## The surface is where the density changes most, and it looks to where the density falls. Light from the upper left falls on it, and
     ## what moves fast glows.
     steep = length_of(slope)
     surface = clamp(6 * steep - 0.2f0, 0.0f0, 1.0f0)
     facing = max(-sum(slope .* Vec3f(-0.5, 0.6, 0.62)) / (steep + 0.001f0), 0.0f0)
-    light = 0.12f0 + surface * (0.05f0 + 0.75f0 * facing^2) + 10 * length_of(velocity)
+    light = 0.12f0 + surface * (0.05f0 + 0.75f0 * facing^2) + 10 * length_of(now.velocity[i])
     color = now.color[i] + 0.12f0 * now.alive * (clamp(light, 0.0f0, 1.0f0) - now.color[i])
     color += now.pull * (now.values[i] - color)
-    return (; positions = Point3f(place), velocity, color)
+    return (; color)
 end
 length_of(v) = sqrt(sum(abs2, v))
 # Muscle `k` wanders on a path of its own.
@@ -136,7 +141,7 @@ end
 # The steps, the arrays and the parameters of a blob whose particles begin at `places`, with the numbers `values` for their colors.
 function blob(places, values; settings...)
     count = length(places)
-    steps = (tick, empty_cells, Each(:positions, join_cell), smooth_x, smooth_y, smooth_z, live)
+    steps = (tick, empty_cells, Each(:positions, join_cell), smooth_x, smooth_y, smooth_z, move, glow)
     state = (;
         places = Vec3f.(places), values = Float32.(values), velocity = zeros(Vec3f, count), clock = [0.0f0],
         found = fill(ntuple(_ -> Int32(0), 4), SIDE, SIDE, SIDE), grid = zeros(Vec4f, SIDE, SIDE, SIDE),
