@@ -74,6 +74,7 @@ stress_test("terrain"; size = 10, pixels = 2)   # more points and pixels, for a 
 | `size = 10` | uses 10 times as many points |
 | `pixels = 2` | draws 2 x 2 pixels for each unit of the figure |
 | `folder = "/tmp/pictures"` | saves the pictures of failures there |
+| `julia = true` | also draws the plots with the Julia viewer |
 | `keep = true` | also saves a picture of each step |
 
 A plot moves in steps, and its data, settings or view change from one step to the next. After each step, `run.jl`
@@ -84,6 +85,9 @@ compares its picture with one or more others:
 - `cairo`: the same figure drawn by CairoMakie. The other comparisons set WgpuMakie against itself, so they miss a
   fault that is in every picture, such as a wrong colour.
 - `check`: a test of the picture written for that plot
+- `julia`: with the option `julia = true`, the Julia viewer's picture of the same figure against the Rust viewer's. In
+  `marker_zoo`, they differ because the Rust viewer makes the stroke and glow of a stretched marker wider on its long side.
+- `julia-fresh`: the same picture of the Julia viewer against that of one that starts anew
 
 In a line about a failure, `fresh` and `split` stand for the first frame after a step, and `fresh2` and `split2` for the
 second one. The saved picture shows from left to right what the figure shows, what it should show, and

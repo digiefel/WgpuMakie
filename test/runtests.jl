@@ -1,5 +1,6 @@
-# The test argument "desktop" runs only the tests of the desktop host of the Julia viewer, which need no Rust.
+# The test argument "desktop" runs only the tests of the Julia viewer, which need no Rust.
 include("desktop.jl")
+include("viewer.jl")
 "desktop" in ARGS && exit()
 
 using Test

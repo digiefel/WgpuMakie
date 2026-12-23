@@ -16,5 +16,10 @@ The code here makes no dynamic calls, because the compiler to WebAssembly refuse
 module ViewerCore
 
 include("commands.jl")
+include("shaders.jl")
+include("kinds.jl")
+include("reader.jl")
+include("figure.jl")
+include("frame.jl")
 
 end

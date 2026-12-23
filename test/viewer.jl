@@ -1,0 +1,171 @@
+# The Julia viewer draws figures from their description: `describe!` writes it, `ViewerCore` reads it and decides what to
+# draw, and `Desktop` runs the commands. The stress plots compare more pictures: see test/stress/README.md.
+using Test
+using WgpuMakie
+using WgpuMakie: Description, describe!, ViewerCore, Desktop
+
+@isdefined(DEVICE) || (const DEVICE = Desktop.device())
+
+# A viewer that lives through the changes of a figure.
+struct TestViewer
+    description::Description
+    core::ViewerCore.Core
+    host::Desktop.Host
+end
+TestViewer(fig; px = 1) = TestViewer(Description(), ViewerCore.Core(), Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(fig.scene))...)))
+
+# The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
+function draw!(viewer::TestViewer, fig; px = 1)
+    bytes = viewer.host.arrays[1] = copy(describe!(viewer.description, fig))
+    ViewerCore.read!(viewer.core, bytes, 1)
+    Desktop.run!(viewer.host, ViewerCore.draw!(viewer.core, (px .* size(fig.scene))..., Float32(px)))
+    return (; picture = Desktop.pixels(viewer.host.screen), bytes = length(bytes))
+end
+picture(fig; px = 1) = draw!(TestViewer(fig; px), fig; px).picture
+
+rgb(color) = round.(Int, 255 .* (Makie.red(color), Makie.green(color), Makie.blue(color)))
+is_color(pixel, color) = maximum(abs.(Int.(pixel[1:3]) .- rgb(Makie.to_color(color)))) <= 3
+count_color(picture, color) = count(pixel -> is_color(pixel, color), picture)
+
+# A scene of 100 x 100 whose plots are in pixels from its lower left corner.
+function pixels_scene()
+    fig = Figure(size = (100, 100))
+    return fig, Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = campixel!)
+end
+
+@testset "The Julia viewer draws figures" begin
+    @testset "Each kind of plot shows its colors where its data is" begin
+        fig, scene = pixels_scene()
+        lines!(scene, [10, 90], [90, 90]; color = :red, linewidth = 6)
+        linesegments!(scene, [10, 30, 60, 90], [80, 80, 80, 80]; color = [:blue, :blue, :lime, :lime], linewidth = 6)
+        scatter!(scene, [20, 50, 80], [60, 60, 60]; color = [1, 2, 3], colormap = [:red, :lime, :blue], markersize = 16, marker = :circle)
+        scatter!(scene, [20], [40]; color = :magenta, markersize = 16, marker = :rect, strokewidth = 3, strokecolor = :black)
+        poly!(scene, Point2f[(40, 30), (60, 30), (60, 50), (40, 50)]; color = :cyan)
+        heatmap!(scene, 0:10:20, 0:10:20, [1 2; 3 4]; colormap = [:red, :lime, :blue, :yellow])
+        image!(scene, 40 .. 60, 0 .. 20, Makie.to_color.([:red :lime; :blue :yellow]); interpolate = false)
+        seen = picture(fig)
+        @test is_color(seen[50, 10], :red) && is_color(seen[20, 20], :blue) && is_color(seen[75, 20], :lime)
+        @test is_color(seen[45, 20], :white)
+        @test is_color(seen[20, 40], :red) && is_color(seen[50, 40], :lime) && is_color(seen[80, 40], :blue)
+        ## The corner of a circle's rectangle is empty.
+        @test is_color(seen[14, 34], :white)
+        @test is_color(seen[20, 60], :magenta) && is_color(seen[20, 60 - 6], :black)
+        @test is_color(seen[50, 60], :cyan)
+        @test all(is_color(seen[x, y], c) for (x, y, c) in ((5, 95, :red), (15, 95, :blue), (5, 85, :lime), (15, 85, :yellow)))
+        @test all(is_color(seen[x, y], c) for (x, y, c) in ((45, 95, :red), (55, 95, :blue), (45, 85, :lime), (55, 85, :yellow)))
+    end
+
+    @testset "A dashed line has gaps, which move with the line" begin
+        fig, scene = pixels_scene()
+        points = Observable([Point2f(0, 50), Point2f(30, 50), Point2f(100, 50)])
+        lines!(scene, points; color = :black, linewidth = 4, linestyle = Linestyle([0, 2.5, 5]))
+        viewer = TestViewer(fig)
+        row(seen) = [is_color(seen[x, 50], :black) for x in 1:100]
+        before = row(draw!(viewer, fig).picture)
+        @test 40 <= count(before) <= 60
+        @test before[1:20] == before[21:40] == before[61:80]
+        points[] = [Point2f(10, 50), Point2f(40, 50), Point2f(110, 50)]
+        after = row(draw!(viewer, fig).picture)
+        @test !any(after[1:9]) && after[12:100] == before[2:90]
+    end
+
+    @testset "Letters keep their holes, and glow and stroke surround them" begin
+        fig, scene = pixels_scene()
+        text!(scene, 50, 50; text = "O", fontsize = 80, align = (:center, :center), color = :black)
+        seen = picture(fig)
+        @test is_color(seen[50, 50], :white)
+        @test 500 < count_color(seen, :black) < 2500
+        fig, scene = pixels_scene()
+        text!(scene, 50, 50; text = "O", fontsize = 80, align = (:center, :center), color = :black, strokewidth = 3, strokecolor = :red)
+        @test 300 < count_color(picture(fig), :red) < 2500
+    end
+
+    @testset "A letter stays upright when another program, such as CairoMakie, has turned its font" begin
+        FreeType = Makie.FreeTypeAbstraction.FreeType
+        font = Makie.to_font(Makie.theme(:fonts).regular[])
+        upright = WgpuMakie._glyph_outline(font, UInt64(20))
+        turn!(matrix) = @lock font.lock FreeType.FT_Set_Transform(font, matrix, C_NULL)
+        quarter = Ref(FreeType.FT_Matrix(0, -0x10000, 0x10000, 0))
+        GC.@preserve quarter turn!(Base.unsafe_convert(Ptr{FreeType.FT_Matrix}, quarter))
+        @test WgpuMakie._glyph_outline(font, UInt64(20)) == upright
+        turn!(C_NULL)
+    end
+
+    @testset "The stroke of an ellipse is as wide at its ends as at its sides" begin
+        for marker in (:circle, Circle)
+            fig, scene = pixels_scene()
+            scatter!(scene, [50], [50]; marker, markersize = Vec2f(80, 20), color = :white, strokewidth = 6, strokecolor = :black)
+            seen = picture(fig)
+            @test count(x -> is_color(seen[x, 50], :black), 1:50) ≈ count(y -> is_color(seen[50, y], :black), 1:50) atol = 1
+        end
+    end
+
+    @testset "A clip plane and the edge of a scene cut a plot" begin
+        fig = Figure(size = (100, 100))
+        scene = Scene(fig.scene; viewport = Rect2i(50, 0, 50, 100), camera = campixel!)
+        lines!(scene, [-50, 50], [50, 50]; color = :black, linewidth = 10, clip_planes = [Plane3f(Point3f(25, 0, 0), Vec3f(-1, 0, 0))])
+        seen = picture(fig)
+        @test [is_color(seen[x, 50], :black) for x in (25, 45, 55, 70, 80)] == [false, false, true, true, false]
+    end
+
+    @testset "A see-through plot shows what is under it, and the highest plot is on top" begin
+        fig, scene = pixels_scene()
+        square(color) = poly!(scene, Rect2f(20, 20, 60, 60); color)
+        lifted = square(:red)
+        translate!(lifted, 0, 0, 1)
+        square(:blue)
+        translate!(square((:lime, 0.5)), 0, 0, 2)
+        @test is_color(picture(fig)[50, 50], Makie.RGBf(0.5, 0.5, 0))
+    end
+end
+
+@testset "The viewer gets only what changed, and draws the same as a new one" begin
+    fig = Figure(size = (400, 300))
+    ax = Axis(fig[1, 1]; title = "Signal")
+    x = collect(range(0, 10; length = 20_000))
+    y, color, note = Observable(sin.(x)), Observable(:red), Observable("note")
+    lines!(ax, x, y; color)
+    points = scatter!(ax, x[1:100:end], cos.(x[1:100:end]); color = x[1:100:end])
+    text!(ax, 3, 0; text = note)
+    viewer = TestViewer(fig)
+    all_bytes = draw!(viewer, fig).bytes
+    @test all_bytes > 8 * 20_000
+    is_same(seen) = seen.picture == picture(fig)
+    changes = (
+        ("nothing", () -> nothing, 30_000),
+        ("a color", () -> color[] = :blue, 30_000),
+        ("the limits", () -> limits!(ax, 2, 4, -1, 1), 60_000),
+        ("a text that vanishes", () -> note[] = "", 30_000),
+        ("the points", () -> y[] = 0.5 .* y[], all_bytes),
+        ("a plot less", () -> delete!(ax, points), 60_000),
+        ("a plot more", () -> heatmap!(ax, 2:0.5:4, -1:0.5:1, rand(5, 5)), 60_000),
+        ("an axis more", () -> scatter!(Axis(fig[1, 2]), 1:3), 200_000),
+    )
+    for (what, change!, most) in changes
+        @testset "$what" begin
+            change!()
+            Makie.update_state_before_display!(fig)
+            seen = draw!(viewer, fig)
+            @test seen.bytes < most
+            @test is_same(seen)
+        end
+    end
+end
+
+@testset "The core works without a graphics card and never reads a large array" begin
+    fig, scene = pixels_scene()
+    lines!(scene, 1:10, 1:10)
+    small = WgpuMakie.describe(fig)
+    fig, scene = pixels_scene()
+    lines!(scene, range(0, 100; length = 1_000_000), rand(1_000_000))
+    large = WgpuMakie.describe(fig)
+    function allocated(bytes)
+        core = ViewerCore.Core()
+        ViewerCore.read!(core, bytes, 1)
+        ViewerCore.draw!(core, 100, 100, 1.0f0)
+        return @allocated (ViewerCore.read!(core, bytes, 1); ViewerCore.draw!(core, 100, 100, 1.0f0))
+    end
+    allocated(small)
+    @test length(large) > 100 * length(small)
+    @test allocated(large) == allocated(small)
+end
