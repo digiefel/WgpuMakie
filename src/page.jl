@@ -28,7 +28,7 @@ mutable struct Page
     refreshed::Bool
     timer::Union{Nothing, Timer}
 end
-Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], ReentrantLock(), 0, 0, true, nothing)
+Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], ReentrantLock(), 0, 0, false, nothing)
 
 "The times per second that Julia looks for changes of a figure in a page."
 const PAGE_RATE = 60
@@ -68,7 +68,8 @@ Desktop.show!(::Page, figure) = nothing
 wake(::Page) = nothing
 wake(::Desktop.Window) = Desktop.wake()
 Desktop.tell!(figure::PageFigure, bytes, arrays; last) = send!(figure.page, with_arrays(view(bytes, 1:last), arrays))
-send!(page::Page, bytes) = (page.sent += 1; page.send(bytes); nothing)
+# `invokelatest`, because `send` can be newer than the task that shows the figures.
+send!(page::Page, bytes) = (page.sent += 1; Base.invokelatest(page.send, bytes); nothing)
 
 # ## The messages of the page
 
