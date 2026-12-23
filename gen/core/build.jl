@@ -1,19 +1,17 @@
-# Compile the viewer to one file that needs no Julia. StaticCompiler does it, which leaves out Julia's runtime: the garbage
+# Compile the viewer to a file that needs no Julia. StaticCompiler does it, which leaves out Julia's runtime: the garbage
 # collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 #     julia --project=gen/core gen/core/build.jl web               web/core.wasm, for web pages: the core
 #     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
-#                                                                  the core, the host and wgpu
+#                                                                  the core and the host. It uses the library of wgpu
 #     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
 using StaticCompiler
 using StaticCompiler: @override, StaticTarget, LLDToolchain
 using StaticTools: StaticTools, StaticString
 using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
 # StaticCompiler links with the compiler of Clang_jll and the linker of LLD_jll if they are loaded.
-import Clang_jll, LLD_jll, p7zip_jll
-using Downloads: download
-using SHA: sha256
+import Clang_jll, LLD_jll, wgpu_native_jll
 
 const ROOT = dirname(dirname(@__DIR__))
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
