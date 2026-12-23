@@ -3,7 +3,9 @@ using WgpuMakie
 using WgpuMakie: Desktop
 struct Rect; x::Float64; y::Float64; w::Float64; h::Float64; end
 sel(name) = @ccall sel_registerName(name::Cstring)::Ptr{Cvoid}
-ask(::Type{T}, object, name) where {T} = ccall(:objc_msgSend, T, (Ptr{Cvoid}, Ptr{Cvoid}), object, sel(name))
+for T in (Rect, Culong, Clong, Bool, Float64)
+    @eval ask(::Type{$T}, object, name) = ccall(:objc_msgSend, $T, (Ptr{Cvoid}, Ptr{Cvoid}), object, sel(name))
+end
 native(window) = Ptr{Cvoid}(ccall(Desktop.GLFW.address(:glfwGetCocoaWindow), Ptr{Cvoid}, (Desktop.GLFW.Window,), window.handle))
 function tell(name, window)
     w = native(window)
