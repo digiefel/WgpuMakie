@@ -4,7 +4,7 @@
 #     viewer ── "editor_command" ──▶ _handle_editor_command! ── editor(command) ──▶ the figure changes
 #     viewer ◀── "sync_editor_state" ── sync_editor_state! ◀── editor.state ◀── and so does the state
 #
-# A figure made by `Grafico.figure(plot)` has an editor, and any other figure has one after
+# A figure made by `Figure(plot)` has an editor, and any other figure has one after
 # `Grafico.editor(figure)`. WgpuMakie finds it in the attributes of the figure, so it needs no Grafico.
 
 function _editor(screen)

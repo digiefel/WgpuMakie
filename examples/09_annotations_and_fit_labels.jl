@@ -22,7 +22,7 @@ p = @plot data(df) * mapping(:t => "Time (ms)", :v => "Voltage (V)") begin
     annotate(:text, "Steady tail"; x = 7.8, y = 0.72, color = :gray25)
 end
 
-fig = Grafico.figure(p; figure_kw = (; size = (980, 620)))
+fig = Figure(p; size = (980, 620))
 
 screen = display(fig; title = "WgpuMakie Annotations & Fit Label")
 isinteractive() || wait(screen)
