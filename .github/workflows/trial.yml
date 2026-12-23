@@ -1,0 +1,15 @@
+name: trial
+on: push
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with: { version: '1.13' }
+      - run: julia --project=env -e 'using Pkg; Pkg.add(["StaticCompiler", "StaticTools"])'
+      - run: julia --project=env build.jl
