@@ -35,7 +35,7 @@ end
 # WIP: a saved figure would come from `save("x.html", fig)`, which does not exist yet.
 function web_page(fig; size, then = "")
     messages = Vector{UInt8}[]
-    screen = WgpuMakie.display_in_client(b -> push!(messages, copy(b)), fig; size)
+    screen = WgpuMakie.display_in_client(b -> push!(messages, copy(b)), fig; size, viewer = :rust)
     n = -1
     while n != length(messages)  # wait until the figure is complete
         n = length(messages)

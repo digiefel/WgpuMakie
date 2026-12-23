@@ -1,6 +1,5 @@
-# The viewers of WgpuMakie. Two are written in Rust: the library `wgpu_makie_viewer`, which Julia loads to draw a figure in a window or
-# into an image file, and the web viewer, which draws it in a web page. The third is written in Julia and compiled to the library
-# `wgpu_makie_desktop`, for `WgpuMakie.activate!(viewer = :julia)`. Each one comes from the first of two places that has it:
+# The viewers of WgpuMakie. One is written in Julia and draws unless a program asks for `viewer = :rust`, which is the other. Each has a
+# library, which Julia loads to draw a figure in a window or into an image file, and a part that draws in a web page. Each of these four comes from the first of two places that has it:
 #
 #     viewer            built in this folder (developers)             released build (users)
 #     ───────────────   ───────────────────────────────────────────   ──────────────────────────────
@@ -9,6 +8,8 @@
 #     Rust, web         web/module, after `sh web/build.sh`           artifact `wgpu_makie_web`
 #     Julia, native     native, after `julia --project=gen/core       artifact `wgpu_makie_desktop`
 #                       gen/core/build.jl library`
+#     Julia, web        web/core.wasm, after `julia                   artifact `wgpu_makie_web`
+#                       --project=gen/core gen/core/build.jl web`
 #
 # A copy that Pkg installs never holds a build, so users always get the released one. The workflow
 # `build` of the repository builds the released viewers for each version:
@@ -56,8 +57,8 @@ end
 """
     web_viewer_folder() -> String
 
-The folder of the web viewer: `viewer.js`, which a web page imports to draw figures, `pixels.js`,
-and in `module` the WebAssembly module that `viewer.js` loads.
+The folder of the web viewers. A web page imports `page.js` to draw figures with the viewer in Julia, which
+loads `core.wasm`, or `viewer.js` for the viewer in Rust, which loads the WebAssembly module in `module`.
 """
 function web_viewer_folder()
     built = joinpath(pkgdir(@__MODULE__), "web")

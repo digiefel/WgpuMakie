@@ -763,5 +763,5 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         WgpuMakie.forget!(description)
     end
 
-    WgpuMakie.activate!(; viewer = :rust)
+    WgpuMakie.activate!(; viewer = :julia)
 end

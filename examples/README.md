@@ -44,8 +44,9 @@ julia -i --project=examples examples/01_lines_scatter_2d.jl
 ## WebAssembly Viewer
 
 Build the viewer for web pages. A page draws a figure with `openViewer` of
-`web/viewer.js`, from the messages of `WgpuMakie.display_in_client`:
+`web/page.js`, from the messages of `WgpuMakie.display_in_client`:
 
 ```bash
-sh web/build.sh
+julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+julia --project=gen/core gen/core/build.jl web
 ```

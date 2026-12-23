@@ -18,7 +18,7 @@
 """
     JuliaScreen
 
-A Makie screen that draws with the viewer written in Julia, for `WgpuMakie.activate!(viewer = :julia)`. It draws figures
+A Makie screen that draws with the viewer written in Julia, which WgpuMakie uses unless a program asks for `viewer = :rust`. It draws figures
 in a window, in a web page ([`display_in_client`](@ref)) and into pictures.
 
 While the pointer is over a figure, a bar in its corner has tools to zoom, to select points and to read their values: see
