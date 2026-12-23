@@ -216,6 +216,24 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "A tick tells whether the figure got a new picture" begin
+        fig = Figure(size = (300, 200))
+        points = Observable([Point2f(1, 1), Point2f(2, 2)])
+        scatter!(Axis(fig[1, 1]; limits = (0, 3, 0, 3)), points)
+        states, moves = Makie.TickState[], Ref(true)
+        on(events(fig).tick) do tick
+            push!(states, tick.state)
+            moves[] && (points[] = [Point2f(1, 1), Point2f(2, 1 + length(states) % 2)])
+        end
+        screen = WgpuMakie.display_in_client(identity, fig; size = (300, 200), viewer = :julia)
+        ## The page draws each message at once.
+        last_are(state) = (WgpuMakie.confirm!(screen, 1_000_000); length(states) > 10 && all(==(state), states[(end - 5):end]))
+        @test eventually(() -> last_are(Makie.RegularRenderTick))
+        moves[] = false
+        @test eventually(() -> last_are(Makie.SkippedRenderTick))
+        close(screen)
+    end
+
     @testset "A page gets the figure and its changes, one after the other" begin
         fig = Figure(size = (300, 200))
         color = Observable(:red)
