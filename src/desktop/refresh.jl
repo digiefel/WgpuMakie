@@ -104,6 +104,16 @@ notify_clock(clock) = nothing
         graphics = Libdl.dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
         return InputWatch(cglobal(:uv_async_send), signal.handle, Libdl.dlsym(graphics, :CGEventSourceCounterForEventType), rate, 0, 0, 0, 0)
     end
+    # The user moves a window to another screen, so the clock looks at each refresh which one it is.
+    mutable struct ScreenClock
+        const window::Ptr{Cvoid}
+        const rate::Int
+        const signal::Base.AsyncCondition
+        const watch::Base.RefValue{InputWatch}
+        screen::Ptr{Cvoid}
+        link::Ptr{Cvoid}
+    end
+    ScreenClock(native, rate) = (signal = Base.AsyncCondition(); ScreenClock(native, rate, signal, Ref(InputWatch(signal, rate)), C_NULL, C_NULL))
     wake!(clock::ScreenClock) = (isopen(clock.signal) && @ccall uv_async_send(clock.signal.handle::Ptr{Cvoid})::Cint; nothing)
     # The other thread reads `rests` while Julia writes it. If it sees the old value, it wakes Julia once too often.
     function set_rests!(clock, rests)
@@ -124,16 +134,6 @@ notify_clock(clock) = nothing
         return
     end
     start!(clock) = @ccall(CORE_VIDEO.CVDisplayLinkIsRunning(clock.link::Ptr{Cvoid})::Bool) || @ccall CORE_VIDEO.CVDisplayLinkStart(clock.link::Ptr{Cvoid})::Cint
-    # The user moves a window to another screen, so the clock looks at each refresh which one it is.
-    mutable struct ScreenClock
-        const window::Ptr{Cvoid}
-        const rate::Int
-        const signal::Base.AsyncCondition
-        const watch::Base.RefValue{InputWatch}
-        screen::Ptr{Cvoid}
-        link::Ptr{Cvoid}
-    end
-    ScreenClock(native, rate) = (signal = Base.AsyncCondition(); ScreenClock(native, rate, signal, Ref(InputWatch(signal, rate)), C_NULL, C_NULL))
 
     const CORE_VIDEO = "/System/Library/Frameworks/CoreVideo.framework/CoreVideo"
 
