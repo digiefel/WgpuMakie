@@ -42,7 +42,8 @@ end
 A window with a part to draw on of `width` × `height` points. `events!(window)` takes what the user did since
 the last call. Make, change and close a window with [`on_viewer_thread`](@ref).
 
-Set `window.draw` to a function that draws the window if something changed; it runs often. Set `window.resized` to one that
+Set `window.draw` to a function that draws the window if something changed. It runs after each event of a window and each call
+of [`wake`](@ref). Set `window.resized` to one that
 draws it at once, because the user is changing its size.
 """
 mutable struct Window
@@ -54,6 +55,14 @@ mutable struct Window
     scale::Float64
     # Whether the system asks for the picture again, for example after another window covered this one.
     uncovered::Bool
+    # Whether the user minimized the window, and whether they can see some of it: see `refresh.jl`.
+    minimized::Bool
+    seen::Bool
+    # Whether the screen has refreshed since the figure was last looked at.
+    refreshed::Bool
+    const clock::ScreenClock
+    # Whether the pointer is over the window.
+    hovered::Bool
     draw::Any
     resized::Any
     open::Bool
@@ -98,9 +107,14 @@ uncovered(handle)::Cvoid = (haskey(WINDOWS, handle) && (WINDOWS[handle].uncovere
 # The window vanishes at once, and its figure learns of it when Julia has time.
 function closes(handle)::Cvoid
     GLFW.HideWindow(handle)
-    haskey(WINDOWS, handle) && (WINDOWS[handle].open = false)
+    haskey(WINDOWS, handle) || return
+    window = WINDOWS[handle]
+    window.open = false
+    stop!(window.clock)
+    notify(LOOK)
     return
 end
+minimized(handle, now)::Cvoid = (haskey(WINDOWS, handle) && (WINDOWS[handle].minimized = now == 1); return)
 function moved_pointer(handle, x, y)::Cvoid
     haskey(WINDOWS, handle) && note!(handle, Moved((x, y) .* pixels_per_step(WINDOWS[handle])...))
     return
@@ -108,7 +122,12 @@ end
 pressed_button(handle, button, action, _)::Cvoid = note!(handle, ButtonPressed(button, action == GLFW.PRESS))
 pressed_key(handle, key, _, action, _)::Cvoid = note!(handle, KeyPressed(key, action))
 typed(handle, character)::Cvoid = note!(handle, Typed(Char(character)))
-entered_window(handle, inside)::Cvoid = note!(handle, Entered(inside == 1))
+function entered_window(handle, inside)::Cvoid
+    haskey(WINDOWS, handle) || return
+    WINDOWS[handle].hovered = inside == 1
+    note!(handle, Entered(inside == 1))
+    return
+end
 got_focus(handle, focused)::Cvoid = note!(handle, Focused(focused == 1))
 dropped(handle, count, files)::Cvoid = note!(handle, Dropped([unsafe_string(unsafe_load(files, i)) for i in 1:count]))
 
@@ -125,11 +144,14 @@ function Window(device::Device, title, width, height; visible = true)
     finally
         GLFW.DefaultWindowHints()
     end
-    surface = @lock DEVICE_LOCK Surface(device, handle)
-    window = Window(handle, surface, Event[], Base.Threads.SpinLock(), GLFW.GetWindowContentScale(handle), false, Returns(nothing), Returns(nothing), true)
+    size = GLFW.GetFramebufferSize(handle)
+    surface = @lock DEVICE_LOCK Surface(device, native_window(handle), size.width, size.height)
+    window = Window(handle, surface, Event[], Base.Threads.SpinLock(), GLFW.GetWindowContentScale(handle), false, false, true, true,
+        ScreenClock(handle, main_rate()), GLFW.GetWindowAttrib(handle, GLFW.HOVERED) == 1, Returns(nothing), Returns(nothing), true)
     WINDOWS[handle] = window
     GLFW.listen!(handle, :FramebufferSize, @cfunction(changed_size, Cvoid, (GLFW.Window, Cint, Cint)))
     GLFW.listen!(handle, :WindowRefresh, @cfunction(uncovered, Cvoid, (GLFW.Window,)))
+    GLFW.listen!(handle, :WindowIconify, @cfunction(minimized, Cvoid, (GLFW.Window, Cint)))
     GLFW.listen!(handle, :WindowClose, @cfunction(closes, Cvoid, (GLFW.Window,)))
     GLFW.listen!(handle, :CursorPos, @cfunction(moved_pointer, Cvoid, (GLFW.Window, Cdouble, Cdouble)))
     GLFW.listen!(handle, :MouseButton, @cfunction(pressed_button, Cvoid, (GLFW.Window, Cint, Cint, Cint)))
@@ -139,6 +161,7 @@ function Window(device::Device, title, width, height; visible = true)
     GLFW.listen!(handle, :WindowFocus, @cfunction(got_focus, Cvoid, (GLFW.Window, Cint)))
     GLFW.listen!(handle, :Drop, @cfunction(dropped, Cvoid, (GLFW.Window, Cint, Ptr{Cstring})))
     listen_to_scrolls!(window)
+    start_on_main_thread(() -> follow_screen(window))
     return window
 end
 
@@ -154,8 +177,8 @@ function events!(window::Window)
     return events
 end
 
-"Take the user's input since the last call, for all windows."
-take_input!() = (GLFW.PollEvents(); read_scrolls!(); nothing)
+"Take the user's input that the viewer's thread doesn't get, for all windows. Only Julia's main thread may call it."
+take_input!() = (HAS_THREAD || GLFW.PollEvents(); read_scrolls!(); nothing)
 "Draw the windows that changed."
 draw_windows!() = foreach(window -> Base.invokelatest(window.draw), collect(values(WINDOWS)))
 
@@ -181,10 +204,10 @@ function main_scale()
     monitor = GLFW.GetPrimaryMonitor()
     return monitor.handle == C_NULL ? 1.0 : GLFW.GetMonitorContentScale(monitor)
 end
-"How many pictures the main screen shows in a second."
-function pictures_per_second()
+"How many frames the main screen shows in a second."
+function main_rate()
     monitor = GLFW.GetPrimaryMonitor()
-    rate = monitor.handle == C_NULL ? 0 : Int(GLFW.GetVideoMode(monitor).pictures_per_second)
+    rate = monitor.handle == C_NULL ? 0 : Int(GLFW.GetVideoMode(monitor).frames_per_second)
     ## A display that doesn't tell its rate gives 0.
     return rate == 0 ? 60 : clamp(rate, 30, 240)
 end
@@ -193,6 +216,7 @@ end
 function Base.close(window::Window)
     isnothing(pop!(WINDOWS, window.handle, nothing)) && return
     window.open = false
+    stop!(window.clock)
     @lock DEVICE_LOCK close(window.surface)
     GLFW.DestroyWindow(window.handle)
     return

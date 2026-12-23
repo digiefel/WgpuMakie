@@ -139,7 +139,7 @@ function read_scrolls!(scrolls::X11Scrolls)
     end
     (x, y) == (0, 0) && return
     for window in values(WINDOWS)
-        GLFW.GetWindowAttrib(window.handle, GLFW.HOVERED) == 0 || note!(window, Scrolled(x, y, :wheel))
+        window.hovered && note!(window, Scrolled(x, y, :wheel))
     end
     return
 end
