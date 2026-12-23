@@ -525,8 +525,8 @@ at `size` in logical pixels. The viewer chooses how many pixels of its screen it
 the messages that draw the whole figure, and then a message for each change. Each one builds on
 those before it, so the viewer needs all of them, in order. The calls of `send` do not overlap.
 
-Call [`confirm!`](@ref) once the viewer has applied messages. The changes made until it has
-applied all of them go to it together, in one update.
+Call [`confirm!`](@ref) once the viewer has applied messages, so that `screen` sends no more than the
+viewer and the connection can keep up with. Changes that have to wait go together, in one update.
 
 Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
 
@@ -556,8 +556,11 @@ receive!(screen::Screen, bytes::AbstractVector{UInt8}) = _enqueue_viewer_event!(
     confirm!(screen, count)
 
 Tell `screen` that the viewer in the client has applied the first `count` messages given to the
-`send` of [`display_in_client`](@ref). Once the viewer has applied all of them, `screen` sends it
-the changes made in the meantime. A `count` lower than an earlier one changes nothing.
+`send` of [`display_in_client`](@ref). A `count` lower than an earlier one changes nothing.
+
+With `viewer = :rust`, `screen` sends the next changes once the viewer has applied all messages. With
+`viewer = :julia`, it sends some earlier, so that the picture follows just as often over a slow
+connection. How many depends on how long the confirmations take.
 """
 function confirm!(screen::Screen, count::Integer)
     viewer = screen.viewer
