@@ -9,23 +9,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates
-      - run: cargo build --release --locked -p wgpu-makie-library
-        working-directory: crates
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
       - uses: julia-actions/cache@v2
-      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=gen/core gen/core/build.jl library
       - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=. large-plots.jl rust "125,000 markers in a plane"
-      - run: julia --project=. large-plots.jl julia "125,000 markers in a plane"
-      - run: |
-          git config user.name github-actions
-          git config user.email github-actions@github.com
-          git add -f native/*.dylib crates/target/release/libwgpu_makie_viewer.dylib
-          git commit -m "Add the libraries for macOS"
-          git push
+      - run: julia --project=. covered.jl
