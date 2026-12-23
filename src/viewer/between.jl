@@ -278,10 +278,10 @@ function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
     from = KINDS[second.kind]
     for (n, attribute) in enumerate(KINDS[MELTING_KIND].attributes)
         for (m, other) in enumerate(from.attributes)
-            if other.key == attribute.key
+            if other.name == attribute.name
                 ## The space and the model are those of the second figure.
                 n <= SHARED_ATTRIBUTES ? take_attribute!(figure, plot, n, b, second, m, from) : take_attribute!(figure, plot, n, a, first, m, from)
-            elseif attribute.key == other.next
+            elseif attribute.next_of == other.name
                 take_attribute!(figure, plot, n, b, second, m, from)
             end
         end
@@ -385,30 +385,25 @@ function to_picture(core::At{Core}, between::At{Between}, number::Int, state::In
     first, second = between.plots[number]
     figure = core.states[state == 1 ? between.first : between.second]
     plot = figure.plots[state == 1 ? first : second]
-    kind = KINDS[plot.kind]
-    before = 4 * place(kind, kind.roles.model)
-    model = ntuple(i -> Float64(plot.values[before + i]), Val(16))
-    return times(camera(figure.scenes[plot.scene], unsafe_trunc(Int, value_of(plot, kind, kind.roles.space))), model)
-end
-times(a::Matrix4, b::Matrix4) = ntuple(Val(16)) do i
-    row, column = (i - 1) & 3 + 1, 4 * ((i - 1) >> 2)
-    a[row] * b[column + 1] + a[row + 4] * b[column + 2] + a[row + 8] * b[column + 3] + a[row + 12] * b[column + 4]
+    return plot_to_picture(figure.scenes[plot.scene], plot)
 end
 
 # ## The values at a moment
+
+# Mix `count` numbers from two places in memory to a third one.
+@noinline function mix!(to::Address, one::Address, other::Address, count::Int, moment::Float32)
+    for at in 0:4:(4count - 1)
+        store!(after(to, at), mix(load(Float32, after(one, at)), load(Float32, after(other, at)), moment))
+    end
+    return nothing
+end
 
 function mix_scenes!(core::At{Core}, between::At{Between}, moment::Float32)
     a, b = core.states[between.first], core.states[between.second]
     for (scene, (i, k)) in zip(between.figure.scenes, between.scenes)
         one, other = i == 0 ? b.scenes[k] : a.scenes[i], k == 0 ? a.scenes[i] : b.scenes[k]
-        scene.area = mix(one.area, other.area, moment)
-        scene.shown = mix(one.shown, other.shown, moment)
-        scene.color = mix(one.color, other.color, moment)
-        scene.z = mix(one.z, other.z, moment)
-        scene.ambient = mix(one.ambient, other.ambient, moment)
+        mix!(numbers_of(scene), numbers_of(one), numbers_of(other), SCENE_NUMBERS, moment)
         mix_lights!(scene.lights, one.lights, other.lights, moment)
-        scene.projection = mix(one.projection, other.projection, moment)
-        scene.projectionview = mix(one.projectionview, other.projectionview, moment)
         scene.changed = true
     end
     return nothing
@@ -448,9 +443,7 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             plot.values[4 * place(kind, roles.moment) + 1] = moment
             continue
         end
-        for m in 1:length(plot.values)
-            plot.values[m] = mix(one.values[m], other.values[m], moment)
-        end
+        mix!(place_of(plot.values, 1), place_of(one.values, 1), place_of(other.values, 1), length(plot.values), moment)
         if has_one_place(a, one) && has_one_place(b, other)
             ## The points are places in the picture already.
             first = 4 * place(kind, roles.model)

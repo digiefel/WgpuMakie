@@ -56,13 +56,25 @@ Base.empty!(list::Commands) = (empty!(list.words); list)
 Base.isempty(list::Commands) = isempty(list.words)
 Base.length(list::Commands) = length(list.words)
 Base.push!(list::Commands, word::UInt32) = push!(list.words, word)
+add!(list::Commands, words::NTuple{N, UInt32}) where {N} = (append!(list.words, words); nothing)
 Base.setindex!(list::Commands, word::UInt32, i::Int) = list.words[i] = word
 
-word!(list, word::UInt32) = (push!(list, word); nothing)
-word!(list, value::Float32) = word!(list, reinterpret(UInt32, value))
-word!(list, value::Union{Bool, Integer}) = word!(list, value % UInt32)
-word!(list, value::Enum) = word!(list, reinterpret(UInt32, value))
-word!(list, values::Tuple) = (foreach(value -> word!(list, value), values); nothing)
+word(value::Union{Float32, Enum}) = reinterpret(UInt32, value)
+word(value::Union{Bool, Integer}) = value % UInt32
+word!(list, value) = (push!(list, word(value)); nothing)
+# Write all values at once, those of tuples inside the tuple too, so that the list needs room only once.
+word!(list, values::Tuple) = add!(list, words(values))
+@generated function words(values::Tuple)
+    all = []
+    function collect!(place, type)
+        type <: Tuple || return push!(all, :(word($place)))
+        for i in 1:fieldcount(type)
+            collect!(:($place[$i]), fieldtype(type, i))
+        end
+    end
+    collect!(:values, values)
+    return :(($(all...),))
+end
 
 # Bytes, after their number, filled up to whole words.
 function bytes!(list, bytes)
@@ -89,10 +101,8 @@ end
 
 # Write a command with `arguments`. `rest` writes the arguments of which there can be many.
 @inline function command!(rest, list, operation::Operation, arguments::Tuple)
-    word!(list, operation)
-    at = length(list) + 1
-    word!(list, 0)
-    word!(list, arguments)
+    at = length(list) + 2
+    word!(list, (operation, 0, arguments))
     rest()
     list[at] = (length(list) - at) % UInt32
     return nothing
@@ -113,10 +123,20 @@ buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)
 function write!(list, buffer, offset, numbers)
     return command!(list, WRITE, (buffer, offset)) do
         word!(list, 4 * length(numbers))
-        for number in numbers
-            word!(list, Float32(number))
-        end
+        words!(list, numbers)
     end
+end
+function words!(list, numbers)
+    for number in numbers
+        word!(list, Float32(number))
+    end
+    return nothing
+end
+function words!(list::List{UInt32}, numbers::List{Float32})
+    start = length(list) + 1
+    set_length!(list, start - 1 + length(numbers))
+    copy_bytes!(place_of(list, start), place_of(numbers, 1), 4 * length(numbers))
+    return nothing
 end
 
 "Write a list of whole numbers into a buffer, from the byte `offset` on."
@@ -183,8 +203,7 @@ const NO_DEPTH = Depth(SCREEN_FORMAT, ALWAYS, false)
 function bindings!(list, bindings)
     word!(list, length(bindings))
     for binding in bindings
-        word!(list, binding.access)
-        word!(list, binding.stages)
+        word!(list, (binding.access, binding.stages))
     end
     return nothing
 end
@@ -197,8 +216,7 @@ function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples 
     return command!(list, RENDER_PIPELINE, (id, topology, samples, depth.format, depth.test, depth.writes)) do
         word!(list, length(targets))
         for target in targets
-            word!(list, target.format)
-            word!(list, target.blend)
+            word!(list, (target.format, target.blend))
         end
         bindings!(list, bindings)
         bytes!(list, text_bytes(code))
@@ -220,19 +238,17 @@ struct Level
     texture::UInt32
     level::UInt32
 end
-resource!(list, buffer::Integer) = word!(list, (0, buffer, 0))
-resource!(list, level::Level) = word!(list, (1, level.texture, level.level))
+resource(buffer::Integer) = (0, buffer, 0)
+resource(level::Level) = (1, level.texture, level.level)
 
 "Make a group: the buffers and textures for the bindings of `pipeline`, in their order."
 function group!(list, id, pipeline, resources...)
-    return command!(list, GROUP, (id, pipeline, length(resources))) do
-        foreach(resource -> resource!(list, resource), resources)
-    end
+    return command!(list, GROUP, id, pipeline, length(resources), map(resource, resources))
 end
 function group!(list, id, pipeline, buffers::Union{Vector{UInt32}, List{UInt32}})
     return command!(list, GROUP, (id, pipeline, length(buffers))) do
         for buffer in buffers
-            resource!(list, buffer)
+            word!(list, resource(buffer))
         end
     end
 end

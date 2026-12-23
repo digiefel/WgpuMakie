@@ -3,7 +3,11 @@
 # `src/host/library.jl` says what each function does. An address of the library is a `Ptr{Cvoid}` here. Julia gives a figure, a picture or
 # a window back when nothing uses it any more.
 
-const LIBRARY = Base.OncePerProcess{Ptr{Cvoid}}(() -> Libdl.dlopen(desktop_viewer_path()))
+# The library uses that of wgpu, which the system finds only if it is loaded already.
+const LIBRARY = Base.OncePerProcess{Ptr{Cvoid}}() do
+    Libdl.dlopen(wgpu_native_jll.libwgpu_native_path)
+    return Libdl.dlopen(desktop_viewer_path())
+end
 const Address = Ptr{Cvoid}
 
 # Call a function of the library: `@viewer viewer_wake(app::Address)::Cvoid`. A call can wait until the viewer's thread has drawn, so

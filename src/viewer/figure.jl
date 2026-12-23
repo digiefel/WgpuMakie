@@ -116,18 +116,19 @@ end
 # A scene: `area` is its left and bottom edge, its width and its height, in units of the figure. `shown` is the part of it
 # that shows, which is smaller for a scene in a `ScrollArea`. `z` is how high it lies.
 struct Scene <: Record
-    exists::Bool
-    name::UInt64
-    parent::Int
+    # The numbers that are mixed between two figures: see `mix_scenes!`.
     area::NTuple{4, Float32}
     shown::NTuple{4, Float32}
     color::NTuple{4, Float32}
-    clear::Bool
-    visible::Bool
     z::Float32
+    ambient::NTuple{3, Float32}
     projection::NTuple{16, Float32}
     projectionview::NTuple{16, Float32}
-    ambient::NTuple{3, Float32}
+    exists::Bool
+    name::UInt64
+    parent::Int
+    clear::Bool
+    visible::Bool
     # `LIGHT` numbers for each light, as `put_lights!` in WgpuMakie explains them.
     lights::Items{Float32}
     # The scene that starts its group: see `draw_groups!`.
@@ -140,6 +141,8 @@ struct Scene <: Record
     uniform::UInt32
     plots::Items{Int}
 end
+const SCENE_NUMBERS = fieldoffset(Scene, Base.fieldindex(Scene, :exists)) ÷ 4 % Int
+numbers_of(scene::At{Scene}) = address(scene)
 
 # The scenes that share their depths, by the scene that starts the group, or the plots high above the whole figure: see
 # `draw_groups!`.
@@ -254,8 +257,8 @@ struct Core <: Record
     resources::Items{UInt32}
     sources::Items{Source}
     bindings::Items{Binding}
-    sorted_plots::Items{Int}
-    sorted_groups::Items{Group}
+    ranked::Items{Ranked}
+    spare_ranked::Items{Ranked}
     group_plots::Items{Int}
 end
 
@@ -269,7 +272,7 @@ function open_core()
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), 0, false,
         Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Int}(region), Items{Group}(region), Items{Int}(region)))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
     return core
 end
@@ -425,8 +428,8 @@ function remove_array!(core::At{Core}, number::Int)
 end
 
 function find_kind(name::UInt64)
-    for i in 1:length(KINDS)
-        KINDS[i].key == name && return i
+    for (i, kind) in enumerate(KINDS)
+        kind.key == name && return i
     end
     return 0
 end
@@ -516,7 +519,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
 end
 
 # Where attribute `i` begins in the values of a plot of this kind, as a number of rows of 4 values.
-place(kind::At{<:Kind}, i::Int) = kind.attributes[i].place
+@noinline place(kind::At{<:Kind}, i::Int) = kind.attributes[i].place
 
 function change!(r::At{Reader})
     name = name!(r)
@@ -562,14 +565,18 @@ function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
     return nothing
 end
 function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt64)
-    for i in 1:length(kind.attributes)
-        kind.attributes[i].key == name || continue
+    number = 0
+    for (i, known) in enumerate(NAMES)
+        known.key == name && (number = i)
+    end
+    for (i, attribute) in enumerate(kind.attributes)
+        attribute.name == number || continue
         if is_map(peek(r))
             map!(r)
             skip!(r)
             plot.arrays[i] = whole!(r)
         else
-            numbers!(r, plot.values, 4 * place(kind, i) + 1, kind.attributes[i].width)
+            numbers!(r, plot.values, 4 * attribute.place + 1, attribute.width)
         end
         return nothing
     end
@@ -597,8 +604,8 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
     return ntuple(_ -> Float32(number!(r)), Val(N))
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
-new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene(false, 0, 0, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), false, true, 0, NO_MATRIX, NO_MATRIX,
-    (0, 0, 0), Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
+new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
+    false, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure

@@ -13,19 +13,19 @@
 # An entry has the same bytes here as in the memory of the core, so that the core reads both in the same way.
 
 "A list in the table: `length` entries, of which the first one is `start` bytes after the beginning of the table."
-struct Constants{T}
-    start::Int
-    length::Int
-end
+primitive type Constants{T} 64 end
+Constants{T}(start, length) where {T} = reinterpret(Constants{T}, UInt64(length) << 32 | UInt64(start))
 Base.eltype(::Type{Constants{T}}) where {T} = T
-@inline Base.length(list::Constants) = getfield(list, :length)
+@inline Base.length(list::Constants) = (reinterpret(UInt64, list) >> 32) % Int
 @inline Base.lastindex(list::Constants) = length(list)
-@inline place_of(list::Constants{T}, i::Int) where {T} = after(table(), list.start + (i - 1) * sizeof(T))
-@inline function Base.getindex(list::Constants{T}, i::Integer) where {T}
+@inline place_of(list::Constants{T}, i::Int) where {T} = after(table(), (reinterpret(UInt64, list) % UInt32) % Int + (i - 1) * sizeof(T))
+@inline Base.getindex(list::Constants{T}, i::Integer) where {T} = entry(T, checked_place(reinterpret(Constants{UInt8}, list), i % Int, sizeof(T)))
+# Where entry `i` is, if the list has it. One function finds it for lists of all types.
+@noinline function checked_place(list::Constants{UInt8}, i::Int, size::Int)
     1 <= i <= length(list) || fault()
-    return entry(T, place_of(list, i % Int))
+    return place_of(list, (i - 1) * size + 1)
 end
-@inline Base.iterate(list::Constants, i::Int = 1) = i <= length(list) ? (list[i], i + 1) : nothing
+@inline Base.iterate(list::Constants{T}, i::Int = 1) where {T} = i <= length(list) ? (entry(T, place_of(list, i)), i + 1) : nothing
 
 # ## Packing
 #
@@ -34,7 +34,7 @@ end
 # Add vectors to the table, and return where they are.
 function pack!(table::Vector{UInt8}, items::Vector{T}) where {T}
     isbitstype(T) || return pack!(table, [pack!(table, item) for item in items])
-    append!(table, zeros(UInt8, -length(table) & 15))
+    append!(table, zeros(UInt8, -length(table) & (Base.datatype_alignment(T) - 1)))
     start = length(table)
     append!(table, zeros(UInt8, sizeof(T) * length(items)))
     for (i, item) in enumerate(items)
@@ -57,7 +57,7 @@ function write_bytes!(table::Vector{UInt8}, start::Int, value::T) where {T}
     return
 end
 
-# The code that returns the address of the table: a constant in the language of LLVM, the compiler that Julia uses.
+# The code that returns the address of a table or a text: a constant in the language of LLVM, the compiler that Julia uses.
 function table_code(table::Vector{UInt8})
     bytes = join("\\" * uppercase(string(byte; base = 16, pad = 2)) for byte in table)
     code = """

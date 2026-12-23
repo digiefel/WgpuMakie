@@ -66,28 +66,62 @@ function shader_parts(name)
     return parts
 end
 
+# ## Short names
+#
+# A page downloads the text of the shaders, and a browser reads it before it draws. So the core has them with short names and without the
+# spaces that a shader doesn't need:
+#
+#     in `common.wgsl`    fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
+#     in the core         fn by(az:vec4f)->vec2f{return(0.5*az.xy/az.w+0.5)*J.size;}
+#
+# A name keeps its letters if something outside of these files uses it too: the language of shaders, or the lines that the core writes. To
+# find out what a name in a message of the graphics card stands for, look it up in `SHORT_NAMES`.
+
+const NAME = r"\b[A-Za-z_]\w*"
+# The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. The last three are the functions that the
+# graphics card starts.
+const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "lengths", "list", "farthest", "bits", "blocks", "Block", "vs", "fs", "main"]
+
+# Give each name that `texts` declare a short one, the shortest to those that come most often. `kept` keep theirs.
+function short_names(texts::Vector{String}, kept)
+    text = join(texts)
+    found(pattern) = Set(String(only(m.captures)) for m in eachmatch(pattern, text))
+    functions = found(r"\bfn\s+(\w+)")
+    declared = functions ∪ found(r"\b(?:let|const|struct|var(?:<[^>]*>)?)\s+(\w+)") ∪ found(r"\b([A-Za-z_]\w*)\s*:")
+    ## A function that is called and not declared belongs to the language, as do the words of `@builtin(position)`, and `.xyz`, the first three
+    ## numbers of a vector.
+    language = setdiff(found(r"\b(\w+)\("), functions) ∪ found(r"@(\w+)") ∪ Set(m.match for given in found(r"@\w+\(([^)]*)") for m in eachmatch(NAME, given)) ∪ filter(contains(r"^([xyzw]+|[rgba]+)$"), declared) ∪ ["default"]
+    counts = Dict{String, Int}()
+    for m in eachmatch(NAME, text)
+        counts[m.match] = get(counts, m.match, 0) + 1
+    end
+    long = filter(name -> length(name) > 2, setdiff(declared, language, kept))
+    letters = ['a':'z'; 'A':'Z']
+    taken = keys(counts) ∪ kept ∪ ["if", "fn", "do", "as", "or", "of"]
+    short = setdiff([string.(letters); vec([string(a, b) for b in letters, a in letters])], taken, ["x", "y", "z", "w", "r", "g", "b", "a"])
+    filter!(name -> !contains(name, r"^([xyzw]+|[rgba]+)$"), short)
+    return Dict(zip(sort!(collect(long); by = name -> (-counts[name], name)), short))
+end
+# Two signs next to each other can mean something else, such as `--`, so the space beside those stays.
+shorten(text::String, names) = replace(replace(text, NAME => name -> get(names, name, name)), r" *([(){}\[\],;:=+*/<>]) *" => s"\1")
+
 # ## Text as bytes
 
-
-# Letters that the code itself writes, such as t"struct Plot".
-struct Letters{N}
-    letters::NTuple{N, UInt8}
-end
+# Letters that the code itself writes, such as t"struct Plot". They are a part of the type, so that they can become a constant.
+struct Letters{Bytes} end
+Letters(text::String) = Letters{Tuple(codeunits(text))}()
 macro t_str(text)
-    text = unescape_string(text)
-    return Letters(NTuple{ncodeunits(text), UInt8}(codeunits(text)))
+    return Letters(unescape_string(text))
 end
+@inline Base.length(::Letters{Bytes}) where {Bytes} = length(Bytes)
+@inline @generated place_of(::Letters{Bytes}) where {Bytes} = table_code(UInt8[Bytes...])
 
-function text!(bytes::List{UInt8}, text::Letters{N}) where {N}
-    count = length(bytes)
-    set_length!(bytes, count + N)
-    store!(place_of(bytes, count + 1), text.letters)
-    return nothing
-end
-function text!(bytes::List{UInt8}, text::Constants{UInt8})
-    count = length(bytes)
-    set_length!(bytes, count + length(text))
-    copy_bytes!(place_of(bytes, count + 1), place_of(text, 1), length(text))
+text!(bytes::List{UInt8}, text::Letters) = add_bytes!(bytes, place_of(text), length(text))
+text!(bytes::List{UInt8}, text::Constants{UInt8}) = add_bytes!(bytes, place_of(text, 1), length(text))
+@noinline function add_bytes!(bytes::List{UInt8}, from::Address, count::Int)
+    start = length(bytes) + 1
+    set_length!(bytes, start - 1 + count)
+    copy_bytes!(place_of(bytes, start), from, count)
     return nothing
 end
 function text!(bytes::List{UInt8}, number::Int)
@@ -97,7 +131,7 @@ function text!(bytes::List{UInt8}, number::Int)
 end
 # Write several, one after the other. Julia writes a line for each one here, because it would look up the methods of a loop
 # or a recursion over so many types only when it runs.
-@generated function text!(bytes::List{UInt8}, first, second, rest...)
+@inline @generated function text!(bytes::List{UInt8}, first, second, rest...)
     lines = [:(text!(bytes, rest[$i])) for i in 1:length(rest)]
     return quote
         text!(bytes, first)

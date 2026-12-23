@@ -60,11 +60,11 @@ const FROM_FINGERS = 0x00000001
 # Get the objects above, once.
 function listen_to_wayland!(app::At{App})
     app.wayland == 0 || return nothing
-    library = @ccall libdl.dlopen(given!(app.own, t"libwayland-client.so.0\0")::Ptr{Cvoid}, Cint(2)::Cint)::Ptr{Cvoid}
+    library = @ccall libdl.dlopen(Ptr{Cvoid}(place_of(t"libwayland-client.so.0\0"))::Ptr{Cvoid}, Cint(2)::Cint)::Ptr{Cvoid}
     library == C_NULL && return nothing
     wayland = new!(app.own, Wayland())
     app.wayland, functions = address(wayland), wayland.functions
-    load_functions!(functions, app.own, library)
+    load_functions!(functions, library)
     wayland.of_registry = (@exported(viewer_on_object), @exported(viewer_on_lost_object))
     wayland.of_seat = (@exported(viewer_on_seat), @exported(viewer_on_seat_name))
     wayland.of_pointer = (@exported(viewer_on_scroll_enter), @exported(viewer_on_scroll_leave), @exported(viewer_on_scroll_move), @exported(viewer_on_scroll_button),
@@ -86,9 +86,9 @@ function viewer_on_object(_::Ptr{Cvoid}, registry::Ptr{Cvoid}, name::UInt32, kin
         name::UInt32, kind::Address, SEAT_VERSION::UInt32, C_NULL::Ptr{Cvoid})::Ptr{Cvoid}
     return listen!(functions, seat, after(address(wayland), OF_SEAT))
 end
-function is_text(place::Address, text::Letters{N}) where {N}
-    for i in 1:N
-        load(UInt8, after(place, i - 1)) == text.letters[i] || return false
+function is_text(place::Address, ::Letters{Bytes}) where {Bytes}
+    for i in 1:length(Bytes)
+        load(UInt8, after(place, i - 1)) == Bytes[i] || return false
     end
     return true
 end
