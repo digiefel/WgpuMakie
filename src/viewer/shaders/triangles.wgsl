@@ -1,4 +1,4 @@
-// Triangles between points: a mesh, a polygon, a band, or the two triangles of an image.
+// Triangles between points: a mesh, a surface, a polygon, a band, or the two triangles of an image.
 
 struct Corner {
   @builtin(position) @invariant at: vec4f,
@@ -7,8 +7,11 @@ struct Corner {
   //#else
   @location(0) color: vec4f,
   //#end
-  //#if CUT
+  //#if WORLD
   @location(1) place: vec3f,
+  //#end
+  //#if LIT
+  @location(3) normal: vec3f,
   //#end
   //#if NUMBERS
   @location(2) @interpolate(flat) point: u32,
@@ -26,8 +29,11 @@ struct Corner {
   //#else
   out.color = color_at(i);
   //#end
-  //#if CUT
-  out.place = p;
+  //#if WORLD
+  out.place = (plot.model * vec4f(p, 1)).xyz;
+  //#end
+  //#if LIT
+  out.normal = normal_in_scene(normal_at(i));
   //#end
   //#if NUMBERS
   out.point = i;
@@ -38,9 +44,7 @@ struct Corner {
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   //#if CUT
-  for (var k = 0u; k < clip_planes_count(); k++) {
-    if (inside_plane(in.place, k) < 0) { discard; }
-  }
+  if (is_cut(in.place)) { discard; }
   //#end
   //#if PICTURE
   out.color = final_color(picture_at(in.uv));
@@ -61,6 +65,9 @@ struct Corner {
   out.part = numbered(u32(value.y * size.x + value.x));
   //#end
   //#end
-  out.color = covering(out.color);
+  //#if LIT
+  out.color = vec4f(lit(out.color.rgb, in.place, in.normal), out.color.a);
+  //#end
+  paint(&out, out.color, in.at.z);
   return out;
 }

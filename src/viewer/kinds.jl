@@ -1,6 +1,6 @@
 # # Kinds of plot
 #
-# A *kind* is what a plot is drawn as: lines, shapes or triangles. Each kind is declared once, below, as a table of its
+# A *kind* is what a plot is drawn as, such as lines, shapes or triangles. Each kind is declared once, below, as a table of its
 # attributes and the text of its shader. General code reads a plot from the figure description, makes its buffers, writes
 # new values into them and builds its shader, from this table alone.
 #
@@ -25,8 +25,9 @@ Attribute(name, width, value::Tuple, stages = 0x0) = Attribute(name, width, ntup
 Attribute(name, width, value::Real, stages = 0x0) = Attribute(name, width, (value,), stages)
 
 # How many pieces a plot has: a rectangle for each point, a rectangle for each segment between two points, triangles between
-# the points whose numbers are in the array `faces`, or a rectangle for each string of a text.
-@enum Pieces::UInt8 EACH_POINT EACH_SEGMENT EACH_FACE EACH_STRING
+# the points whose numbers are in the array `faces`, a rectangle for each string of a text, those triangles once at each point,
+# or a single box.
+@enum Pieces::UInt8 EACH_POINT EACH_SEGMENT EACH_FACE EACH_STRING EACH_PLACE ONE_BOX
 
 # The numbers of the attributes that the core itself looks at, or 0 for those that a kind lacks.
 struct Roles
@@ -53,6 +54,9 @@ struct Roles
     share_of_width::Int
     moment::Int
     number::Int
+    normal::Int
+    shading::Int
+    algorithm::Int
 end
 
 """
@@ -79,7 +83,8 @@ function Kind(name, pieces, attributes, shader)
     return Kind(name, pieces, all, places, sum(rows, all), steps, shader, roles)
 end
 
-const STEPS = ("space", "nearest", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape")
+const STEPS = ("space", "nearest", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape",
+    "shading", "counts", "algorithm", "cells")
 
 # The attributes of all kinds. `space` says in which units the points are: 0 for those of the data, 1 for pixels, 2 for a
 # share of the scene from 0 to 1, 3 for the space of the picture itself, and 4 for the data as the camera has turned them.
@@ -150,14 +155,68 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("strings", 1, 0),
 ], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")])
 
-# Meshes, polygons, bands and images. `uv` is the place of each point in the picture, which `uv_transform` changes first.
+# How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
+# points away from the surface at each corner of a triangle.
+const IN_LIGHT = [
+    Attribute("shading", 1, 0),
+    Attribute("diffuse", 3, 1),
+    Attribute("specular", 3, 0),
+    Attribute("shininess", 1, 1),
+    Attribute("backlight", 1, 0),
+]
+
+# Meshes, surfaces, polygons, bands and images. `uv` is the place of each point in the picture, which `uv_transform` changes first.
 const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
     Attribute("position", 3, 0, VERTEX),
     Attribute("color", 4, (0, 0, 0, 1), VERTEX | FRAGMENT),
     Attribute("faces", 3, 0),
     Attribute("uv", 2, 0, VERTEX),
     Attribute("uv_transform", 16, 0),
-], shader_parts("triangles.wgsl"))
+    Attribute("normal", 3, 0, VERTEX),
+    IN_LIGHT...,
+], [shader_parts("lights.wgsl"); shader_parts("triangles.wgsl")])
+
+# One mesh at many places. `corner` are the points of the mesh, which `faces`, `uv` and `normal` belong to, and all else has
+# a value for each place.
+const MESHES = Kind("meshes", EACH_PLACE, [
+    Attribute("position", 3, 0, VERTEX),
+    Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
+    Attribute("size", 3, (1, 1, 1), VERTEX),
+    Attribute("rotation", 4, (0, 0, 0, 1), VERTEX),
+    Attribute("scale", 3, (1, 1, 1)),
+    Attribute("transform_marker", 1, 0),
+    Attribute("corner", 3, 0, VERTEX),
+    Attribute("faces", 3, 0),
+    Attribute("uv", 2, 0, VERTEX),
+    Attribute("uv_transform", 16, 0),
+    Attribute("normal", 3, 0, VERTEX),
+    IN_LIGHT...,
+], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")])
+
+# Values or colors in the box from `low` to `high`, `counts` of them along each side. `algorithm` is the number that Makie
+# gives the way to look at them: see `look` in `frame.jl`.
+const VOLUMES = Kind("volume", ONE_BOX, [
+    Attribute("color", 4, 0, FRAGMENT),
+    Attribute("low", 3, 0),
+    Attribute("high", 3, (1, 1, 1)),
+    Attribute("counts", 3, (1, 1, 1)),
+    Attribute("algorithm", 1, 0),
+    Attribute("samples", 1, 200),
+    Attribute("absorption", 1, 1),
+    Attribute("isovalue", 1, 0),
+    Attribute("isorange", 1, 0),
+    IN_LIGHT...,
+], [shader_parts("lights.wgsl"); shader_parts("boxes.wgsl"); shader_parts("volume.wgsl")])
+
+# Voxels in the box from `low` to `high`. `gap` is the room between two of them, as a share of a voxel.
+const VOXELS = Kind("voxels", ONE_BOX, [
+    Attribute("cells", 4, 0, FRAGMENT),
+    Attribute("low", 3, 0),
+    Attribute("high", 3, (1, 1, 1)),
+    Attribute("counts", 3, (1, 1, 1)),
+    Attribute("gap", 1, 0),
+    IN_LIGHT...,
+], [shader_parts("lights.wgsl"); shader_parts("boxes.wgsl"); shader_parts("voxels.wgsl")])
 
 # A text that turns into another one, between two figures: `next_` stands before what belongs to the second text. The strings
 # are in the arrays `strings`: see `melting.wgsl`.
@@ -176,7 +235,7 @@ const MELTING = Kind("melting", EACH_STRING, [
     Attribute("moment", 1, 0),
 ], [shader_parts("curves.wgsl"); shader_parts("melting.wgsl")])
 
-const KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MELTING]
+const KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 
 # ## The lines that read the attributes
 

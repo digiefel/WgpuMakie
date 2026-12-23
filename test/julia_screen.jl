@@ -67,6 +67,16 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test Makie.pick(fig, place(ax, 3, 2)) == (map, 6)
     end
 
+    @testset "`pick` finds voxels and the places of a mesh" begin
+        fig = Figure(size = (100, 100))
+        scene = Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = campixel!)
+        cells = voxels!(scene, 0 .. 50, 0 .. 100, 0 .. 100, ones(UInt8, 1, 2, 1); color = [:red])
+        meshes = meshscatter!(scene, [Point3f(75, 25, 0), Point3f(75, 75, 0)]; markersize = 10)
+        Makie.colorbuffer(fig)
+        @test Makie.pick(fig, Point2f(25, 75)) == (cells, 2)
+        @test Makie.pick(fig, Point2f(75, 75)) == (meshes, 2)
+    end
+
     @testset "A window shows the figure and its changes" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])

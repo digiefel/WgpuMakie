@@ -10,9 +10,14 @@
 # The features, one bit each: clip planes, colors from a colormap, colors from a picture, dashes, sharp edges for a plot
 # without transparency, shapes from curves, a stroke or a glow around shapes, the three computations of `lengths.wgsl`, a plot
 # that appears or disappears, what `mix.wgsl` mixes (places of points or colors), a text that is written, and the numbers of
-# the pieces in place of their colors: see `draw_numbers!`.
-const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS")
-const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
+# the pieces in place of their colors: see `draw_numbers!`. The last row has light on surfaces, places in the scene for light
+# or clip planes, plots that are see-through in any order (`draw_transparent!`), depths that the shader finds itself, voxels, and
+# the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
+# are places in the colormap, and surfaces inside each other.
+const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
+    "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS")
+const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
+    LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
 struct ShaderPart
@@ -59,6 +64,7 @@ end
 const COMMON = shader_parts("common.wgsl")
 const LENGTHS = shader_parts("lengths.wgsl")
 const MIX = shader_parts("mix.wgsl")
+const TOGETHER = shader_parts("together.wgsl")
 
 # ## Text as bytes
 

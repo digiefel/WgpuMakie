@@ -89,7 +89,7 @@ reach a viewer in a desktop client or a web page.
 
 ## The viewer in Julia
 
-A second viewer, written in Julia, is going to replace the Rust library. It draws 2D figures in windows, pictures and web
+A second viewer, written in Julia, is going to replace the Rust library. It draws figures in windows, pictures and web
 pages, and it runs without a build:
 
 ```julia

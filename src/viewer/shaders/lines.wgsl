@@ -194,7 +194,7 @@ fn line_color(in: Corner) -> vec4f {
   if (out.color.a <= FAINT) { discard; }
   out.part = numbered(in.point);
   //#end
-  out.color = covering(out.color);
+  paint(&out, out.color, in.at.z);
   //#end
   return out;
 }

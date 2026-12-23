@@ -12,7 +12,8 @@
 # The parts of a figure are its scenes, each a rectangle with a camera, its plots and its arrays. The bytes of an array go
 # straight from the message to the graphics card, and the core keeps only what it says here:
 
-# An array on the graphics card. `size` is the number of its values, or the two sides of a picture. `made` counts how often
+# An array on the graphics card. `size` is the number of its values, the two sides of a picture, or one side of a volume and
+# the product of the two others. `made` counts how often
 # its buffer was made anew, because the plots that use it then need the new one. A `buffer` of 0 means that there is none.
 mutable struct ArrayPart
     buffer::UInt32
@@ -64,6 +65,8 @@ mutable struct Plot
     visible::Bool
     overdraw::Bool
     opaque::Bool
+    # Whether it is see-through in whichever order the plots come: see `draw_transparent!`.
+    see_through::Bool
     # How high the plot lies in its scene.
     height::Float32
     # A number that changes with the letters or markers of the plot, and its ticks: see `between.jl`.
@@ -96,6 +99,9 @@ mutable struct Scene
     z::Float32
     projection::NTuple{16, Float32}
     projectionview::NTuple{16, Float32}
+    ambient::NTuple{3, Float32}
+    # `LIGHT` numbers for each light, as `put_lights!` in WgpuMakie explains them.
+    lights::Vector{Float32}
     # The scene that starts its group: see `draw_groups!`.
     group::Int
     changed::Bool
@@ -192,6 +198,8 @@ mutable struct Core
     # The size of the picture in pixels, and the pixels of a unit of the figure.
     size::NTuple{2, Int}
     px::Float32
+    # The size of the textures for see-through plots, which exist once a figure has one.
+    sum_size::NTuple{2, Int}
     # The size of the last picture of numbers.
     numbers_size::NTuple{2, Int}
     # Whether `commands` are complete, so that the next ones start a new list.
@@ -203,7 +211,7 @@ mutable struct Core
     const sources::Vector{Source}
     const bindings::Vector{Binding}
 end
-Core() = (figure = Figure(); Core(figure, Figure[figure], Between(), Commands(), Dict{UInt64, UInt32}(), FIRST_FREE, (0, 0), 0, (0, 0), false, UInt8[], Float32[], UInt32[], Source[], Binding[]))
+Core() = (figure = Figure(); Core(figure, Figure[figure], Between(), Commands(), Dict{UInt64, UInt32}(), FIRST_FREE, (0, 0), 0, (0, 0), (0, 0), false, UInt8[], Float32[], UInt32[], Source[], Binding[]))
 
 # The list of commands, empty if the last one was complete.
 function open_list!(core::Core)
@@ -213,7 +221,7 @@ function open_list!(core::Core)
 end
 
 # The ids of the textures that the core draws on, and the first id for all else.
-const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, FIRST_FREE = ntuple(UInt32, 5)
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, FIRST_FREE = ntuple(UInt32, 8)
 new_id!(core::Core) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
@@ -313,8 +321,11 @@ function read_array!(core::Core, r::Reader, count::Int, source::Int)
     width = whole!(r)
     text!(r)
     array.dims = list!(r)
-    first = whole!(r)
-    array.size = (first, array.dims == 2 ? whole!(r) : 1)
+    first, others = whole!(r), 1
+    for _ in 2:array.dims
+        others *= whole!(r)
+    end
+    array.size = (first, others)
     text!(r)
     map!(r)
     text!(r)
@@ -353,7 +364,7 @@ end
 function new_plot!(core::Core, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     count = length(KINDS[kind].attributes)
-    return Plot(true, kind, 0, 0, 0, true, false, false, 0, 0, 0, FADES, NO_TICKS, zeros(Float32, 4 * KINDS[kind].rows), zeros(UInt32, count),
+    return Plot(true, kind, 0, 0, 0, true, false, false, false, 0, 0, 0, FADES, NO_TICKS, zeros(Float32, 4 * KINDS[kind].rows), zeros(UInt32, count),
         true, 0, new_id!(core), 0, new_id!(core), lengths)
 end
 
@@ -396,6 +407,8 @@ function read_plot!(core::Core, r::Reader, count::Int)
             plot.overdraw = is_true!(r)
         elseif is(r, field, "opaque")
             plot.opaque = is_true!(r)
+        elseif is(r, field, "see_through")
+            plot.see_through = is_true!(r)
         elseif is(r, field, "attributes")
             read_attributes!(plot, KINDS[kind], r)
         else
@@ -501,7 +514,7 @@ function floats!(r::Reader, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::Core) =
-    Scene(false, 0, 0, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), false, true, 0, NO_MATRIX, NO_MATRIX, 0, true, false, new_id!(core), Int[])
+    Scene(false, 0, 0, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), false, true, 0, NO_MATRIX, NO_MATRIX, (0, 0, 0), Float32[], 0, true, false, new_id!(core), Int[])
 
 function read_scene!(core::Core, r::Reader, count::Int)
     figure = core.figure
@@ -534,6 +547,13 @@ function read_scene!(core::Core, r::Reader, count::Int)
             scene.projection = floats!(r, Val(16))
         elseif is(r, field, "projectionview")
             scene.projectionview = floats!(r, Val(16))
+        elseif is(r, field, "ambient")
+            scene.ambient = floats!(r, Val(3))
+        elseif is(r, field, "lights")
+            empty!(scene.lights)
+            for _ in 1:list!(r)
+                push!(scene.lights, Float32(number!(r)))
+            end
         else
             skip!(r)
         end
