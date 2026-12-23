@@ -121,7 +121,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test eventually(() -> size(screen.window) == round.(Int, (320, 240) .* scale))
         end
 
-        if Desktop.HAS_THREAD
+        if Desktop.WINDOWS_HAVE_THREAD
             @testset "the window draws at a new size while Julia computes" begin
                 shown() = size(Desktop.look_up!(screen.window))
                 before = shown()
