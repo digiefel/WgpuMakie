@@ -11,12 +11,19 @@ draw!(viewer, width, height, px_per_unit)      # returns the commands that draw 
 
 The core lies outside of the memory that Julia manages. It is given back when Julia finds that nothing uses the `Viewer` any
 more, or with `close(viewer)`.
+
+A plot of many pieces is drawn without the hidden ones: see `large.jl`. The environment variable `WGPUMAKIE_FEWEST_PIECES` says from how
+many pieces on, so that a test can use small plots.
 """
 mutable struct Viewer
     core::At{Core}
     # A copy of the last commands, so that they stay valid while the host runs them.
     const commands::Commands
-    Viewer() = finalizer(close, new(open_core(), Commands()))
+    function Viewer()
+        viewer = finalizer(close, new(open_core(), Commands()))
+        set_fewest_pieces!(viewer, parse(Int, get(ENV, "WGPUMAKIE_FEWEST_PIECES", "0")))
+        return viewer
+    end
 end
 function Base.close(viewer::Viewer)
     address(viewer.core) == 0 && return
@@ -48,5 +55,6 @@ draw!(viewer::Viewer, width::Int, height::Int, px::Float32, state::Int = 1) =
     GC.@preserve viewer copy_commands!(viewer, draw!(core_of(viewer), width, height, px, state))
 draw_between!(viewer::Viewer, first::Int, second::Int, moment::Float32, width::Int, height::Int, px::Float32) =
     GC.@preserve viewer copy_commands!(viewer, draw_between!(core_of(viewer), first, second, moment, width, height, px))
+set_fewest_pieces!(viewer::Viewer, pieces::Int) = GC.@preserve viewer set_fewest_pieces!(core_of(viewer), pieces)
 draw_numbers!(viewer::Viewer, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1) =
     GC.@preserve viewer copy_commands!(viewer, draw_numbers!(core_of(viewer), width, height, px, area, state))

@@ -1,3 +1,5 @@
+//#if TESTS
+//#else
 //#if CURVES
 // The outline of a letter or marker is a list of parabolas, each with a start, a control point and an end. Each goes only
 // up or only down. The array `outlines` holds all outlines of the figure one after the other. `curve_at(i)` is its value `i`,
@@ -106,5 +108,6 @@ fn distance_to_outline(outline: u32, uv: vec2f, pixels: vec2f) -> f32 {
   }
   return nearest;
 }
+//#end
 //#end
 //#end

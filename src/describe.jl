@@ -346,6 +346,8 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     field!(batch, "opaque", hides_background(Dict(attributes)))
     field!(batch, "see_through", Bool(attr[:transparency][]))
+    plane = plane_of(kind, Dict(attributes))
+    isnothing(plane) || field!(batch, "plane", plane)
     list = open!(batch, "attributes")
     foreach(((name, value),) -> put_attribute!(description, id, name, value), attributes)
     close!(batch, list)
@@ -506,6 +508,32 @@ function hides_background(attributes)
     color isa Many{Float32} || return is_opaque(color)
     return haskey(attributes, "colormap") && is_opaque(attributes["colormap"]) &&
         all(name -> Colors.alpha(attributes[name]) in (0, 1), ("lowclip", "highclip", "nan_color"))
+end
+
+# The height of all points of a flat plot, as in a 2D axis, and what its markers add to it. `nothing` if the points have several heights or
+# the markers are tilted. The core then knows that what comes later in such a plot is on top.
+function plane_of(kind, attributes)
+    kind in ("lines", "shapes", "triangles") || return nothing
+    heights = (only_number(attributes["position"], 3), only_number(get(attributes, "marker_offset", 0.0f0), 3))
+    ## A rotation within the plane has no x and y in its quaternion.
+    is_tilted = kind == "shapes" && any(k -> only_number(attributes["rotation"], k) != 0, 1:2)
+    return is_tilted || any(isnothing, heights) ? nothing : heights
+end
+# The `k`-th number of a value if all points have the same, and else `nothing`. One that is missing counts as 0.
+only_number(value::Number, k) = k == 1 ? Float32(value) : 0.0f0
+only_number(value::Union{Makie.VecTypes, Makie.Quaternion}, k) = k <= length(value) ? Float32(value[k]) : 0.0f0
+only_number(value::Many, k) = value.width < k ? 0.0f0 : only_number(value.values, k)
+function only_number(values::AbstractArray, k)
+    ## A missing point may have any height.
+    number(value) = isnan(value[k]) || isnan(value[1]) || isnan(value[2]) ? nothing : Float32(value[k])
+    found = nothing
+    for value in values
+        own = number(value)
+        isnothing(own) && continue
+        isnothing(found) && (found = own)
+        own == found || return nothing
+    end
+    return something(found, 0.0f0)
 end
 is_opaque(color::Colorant) = Colors.alpha(color) >= 1
 is_opaque(colors::Many) = all(is_opaque, colors.values)
@@ -817,6 +845,8 @@ function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), a
         "transform_marker" => attr[:transform_marker][],
         "corner" => Many{Float32}(attr[:vertex_position][], 3, version(attr, :vertex_position)),
         "faces" => Many{UInt32}(triangles(attr[:faces][]), 3, version(attr, :faces)),
+        "low" => reduce((a, b) -> min.(a, b), attr[:vertex_position][]; init = Vec3f(Inf32)),
+        "high" => reduce((a, b) -> max.(a, b), attr[:vertex_position][]; init = Vec3f(-Inf32)),
         "uv_transform" => uv_transform_4x4(_to_mat3(attr[:pattern_uv_transform][])),
         "interpolate" => value_or(attr, :interpolate, false),
     ])

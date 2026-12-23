@@ -36,6 +36,8 @@
     VIEWPORT
     DRAW
     DRAW_INDEXED
+    DRAW_INDIRECT
+    DRAW_INDEXED_INDIRECT
     FINISH
 end
 
@@ -100,7 +102,8 @@ end
 # ## Buffers
 
 # What a buffer or a texture is for. The numbers are those of WebGPU.
-const INDEX, UNIFORM, STORAGE, INDIRECT = 0x0010, 0x0040, 0x0080, 0x0100
+# A test reads a buffer back with `READ_BACK`.
+const READ_BACK, INDEX, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0040, 0x0080, 0x0100
 const COPIED, TEXTURE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0010
 
 "Make a buffer of `size` bytes on the graphics card."
@@ -113,6 +116,14 @@ function write!(list, buffer, offset, numbers)
         for number in numbers
             word!(list, Float32(number))
         end
+    end
+end
+
+"Write a list of whole numbers into a buffer, from the byte `offset` on."
+function write_whole!(list, buffer, offset, numbers)
+    return command!(list, WRITE, (buffer, offset)) do
+        word!(list, 4 * length(numbers))
+        word!(list, numbers)
     end
 end
 
@@ -144,7 +155,7 @@ drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 # A *pipeline* is a shader compiled for the graphics card, with the settings to draw with it.
 
 # What a shader reads or writes, in the order of the numbers after `@binding`, and the stage that uses it.
-@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES
+@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES NO_ACCESS
 const VERTEX, FRAGMENT, COMPUTING = 0x1, 0x2, 0x4
 struct Binding
     access::Access
@@ -270,6 +281,15 @@ draw!(list, pipeline, group, corners, pieces = 1) = command!(list, DRAW, pipelin
 
 "Draw the corners whose numbers are in the buffer `indices`, `pieces` times."
 draw_indexed!(list, pipeline, group, indices, corners, pieces = 1) = command!(list, DRAW_INDEXED, pipeline, group, indices, corners, pieces)
+
+"""
+Draw as many corners and pieces as five whole numbers in the buffer `counts` say, from the byte `offset` on: the corners, the pieces, and
+three zeros. A shader can write them, so that the graphics card decides how much it draws.
+"""
+draw_indirect!(list, pipeline, group, counts, offset) = command!(list, DRAW_INDIRECT, pipeline, group, counts, offset)
+
+"The same with the numbers of the corners in the buffer `indices`."
+draw_indexed_indirect!(list, pipeline, group, indices, counts, offset) = command!(list, DRAW_INDEXED_INDIRECT, pipeline, group, indices, counts, offset)
 
 "End the picture, and show it."
 finish!(list) = command!(list, FINISH)

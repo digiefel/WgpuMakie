@@ -70,6 +70,9 @@ struct Roles <: Record
     normal::Int
     shading::Int
     algorithm::Int
+    layers::Int
+    markerspace::Int
+    depth_shift::Int
 end
 
 # A kind of plot. All pieces of a plot share `rows` rows of 4 values. Its three types of fields are vectors and texts while
@@ -119,6 +122,8 @@ const EVERY_PLOT = [
     Attribute("presence", 1, 1, FRAGMENT),
     # The number of the plot, which the core fills in.
     Attribute("number", 1, 0),
+    # The layer of its first piece, as 65536 times the first number plus the second, and its depth without layers: see `large.jl`.
+    Attribute("layers", 3, 0),
 ]
 const SHARED_ATTRIBUTES = length(EVERY_PLOT)
 
@@ -201,6 +206,9 @@ const MESHES = Kind("meshes", EACH_PLACE, [
     Attribute("uv", 2, 0, VERTEX),
     Attribute("uv_transform", 16, 0),
     Attribute("normal", 3, 0, VERTEX),
+    # The box around the points of the mesh.
+    Attribute("low", 3, 0),
+    Attribute("high", 3, 0),
     IN_LIGHT...,
 ], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")])
 
@@ -254,6 +262,10 @@ const COMMON = pack!(TABLE, shader_parts("common.wgsl"))
 const LENGTHS = pack!(TABLE, shader_parts("lengths.wgsl"))
 const MIX = pack!(TABLE, shader_parts("mix.wgsl"))
 const TOGETHER = pack!(TABLE, shader_parts("together.wgsl"))
+const FARTHEST = pack!(TABLE, shader_parts("farthest.wgsl"))
+const HIDDEN = pack!(TABLE, shader_parts("hidden.wgsl"))
+const LISTS = pack!(TABLE, shader_parts("lists.wgsl"))
+const THINNING = pack!(TABLE, shader_parts("thinning.wgsl"))
 
 @eval @noinline table() = $(table_code(TABLE))
 
@@ -285,7 +297,8 @@ end
 
 """
 Write the text of the shader for a plot of `kind` with these `sources` and `features`. The arrays follow the two uniforms
-in the order of the attributes. A shader that draws or computes dashes has `lengths` after them.
+in the order of the attributes, but a computation has only those that say where the corners are. After them come the buffers that the
+core makes: see `added_buffers`.
 """
 function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::UInt32)
     text!(bytes, t"struct Plot {\n")
@@ -295,14 +308,18 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
     text!(bytes, t"}\n@group(0) @binding(1) var<uniform> plot: Plot;\n")
     binding = 2
     for i in 1:length(kind.attributes)
-        kind.attributes[i].stages == 0 && continue
+        is_read(kind.attributes[i], features) || continue
         read_attribute!(bytes, kind.attributes[i], sources[i], binding)
         is_many(sources[i]) && (binding += 1)
     end
-    if features & (DASHES | FIRST | SECOND | THIRD) != 0
+    for added in added_buffers(features)
+        added.access == NO_ACCESS && continue
         text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read")
-        features & DASHES != 0 || text!(bytes, t"_write")
-        text!(bytes, t"> lengths: array<f32>;\n")
+        added.access == WRITES_BUFFER && text!(bytes, t"_write")
+        text!(bytes, t"> ")
+        name!(bytes, added.name)
+        text!(bytes, t";\n")
+        binding += 1
     end
     if features & PICTURE != 0
         ## A picture has no single color, so its size is there instead.
@@ -310,7 +327,35 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
     end
     text!(bytes, COMMON, features)
     text!(bytes, body, features)
+    features & TESTS != 0 && text!(bytes, HIDDEN, features)
     return nothing
+end
+
+const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES
+is_read(attribute::At{<:Attribute}, features::UInt32) = attribute.stages & (features & COMPUTES != 0 ? VERTEX : VERTEX | FRAGMENT) != 0
+
+# The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
+# it. `NO_ACCESS` stands for one that the shader lacks.
+@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER
+struct AddedBuffer
+    name::BufferName
+    access::Access
+    stages::UInt8
+end
+function added_buffers(features::UInt32)
+    reads(name, mask, stages) = AddedBuffer(name, features & mask != 0 ? READS_BUFFER : NO_ACCESS, UInt8(stages))
+    writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
+    return (
+        reads(LENGTHS_BUFFER, DASHES, FRAGMENT), writes(LENGTHS_BUFFER, FIRST | SECOND | THIRD), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
+        reads(FARTHEST_BUFFER, TESTS, COMPUTING), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, TESTS | CHOOSES),
+    )
+end
+function name!(bytes::List{UInt8}, name::BufferName)
+    name == LENGTHS_BUFFER && return text!(bytes, t"lengths: array<f32>")
+    name == LIST_BUFFER && return text!(bytes, t"list: array<u32>")
+    name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")
+    name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
+    return text!(bytes, t"blocks: array<Block>")
 end
 
 function read_attribute!(bytes::List{UInt8}, attribute::At{<:Attribute}, source::Source, binding::Int)

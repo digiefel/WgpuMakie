@@ -157,6 +157,13 @@ function run_next!(host::At{Runner})
         set_drawing!(host, id!(host), id!(host))
         C.wgpuRenderPassEncoderSetIndexBuffer(host.drawing, buffer(host, id!(host)), C.WGPUIndexFormat_Uint32, UInt64(0), C.WGPU_WHOLE_SIZE)
         C.wgpuRenderPassEncoderDrawIndexed(host.drawing, id!(host), id!(host), 0x00000000, Int32(0), 0x00000000)
+    elseif operation == ViewerCore.DRAW_INDIRECT
+        set_drawing!(host, id!(host), id!(host))
+        C.wgpuRenderPassEncoderDrawIndirect(host.drawing, buffer(host, id!(host)), number!(host) % UInt64)
+    elseif operation == ViewerCore.DRAW_INDEXED_INDIRECT
+        set_drawing!(host, id!(host), id!(host))
+        C.wgpuRenderPassEncoderSetIndexBuffer(host.drawing, buffer(host, id!(host)), C.WGPUIndexFormat_Uint32, UInt64(0), C.WGPU_WHOLE_SIZE)
+        C.wgpuRenderPassEncoderDrawIndexedIndirect(host.drawing, buffer(host, id!(host)), number!(host) % UInt64)
     elseif operation == ViewerCore.FINISH
         finish!(host)
     end
