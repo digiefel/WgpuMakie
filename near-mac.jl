@@ -38,6 +38,8 @@ const BASE_VIEWER = OpenViewer(BASE, 0)
 foreach(k -> (base_move(k); picture_time(BASE_VIEWER, BASE)), 1:10)
 for (name, make) in (
         "in a plane, sorted by x, size 16" => () -> plane(wave(COUNT); markersize = 16),
+        "the same with smooth colors" => () -> plane(wave(COUNT); markersize = 16, color = 1:COUNT),
+        "the same in red and blue" => () -> plane(wave(COUNT); markersize = 16, color = repeat(Float32[0, 1], COUNT ÷ 2), colormap = [:red, :blue]),
         "in a plane, sorted by x, size 9" => () -> plane(wave(COUNT); markersize = 9),
         "in a plane, in no order, size 16" => () -> plane(even(COUNT); markersize = 16),
         "in space, loose, size 12" => () -> space(cloud(COUNT); markersize = 12),
