@@ -196,7 +196,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
             visual(Scatter; markersize = 12)
             visual(Lines; linewidth = 2)
         end
-        fig = Grafico.figure(spec)
+        fig = Figure(spec)
         img = Makie.colorbuffer(fig)
         @test size(img, 1) > 100 && size(img, 2) > 100
         @test count_non_white(img) > 500
@@ -212,7 +212,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
             Inspector(:color; title = "Run 1")
         end
         input = Observable{Any}(rows1)
-        fig = Grafico.figure(spec, input)
+        fig = Figure(spec, input)
         source = Grafico.graphic(fig)
         img1 = Makie.colorbuffer(fig)
 
@@ -260,7 +260,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
             Axes(x = (; scale = identity))
             Inspector(:color; title = "Editable")
         end
-        fig = Grafico.figure(spec)
+        fig = Figure(spec)
         img1 = Makie.colorbuffer(fig)
         scr = Makie.getscreen(fig.scene)
         @test !isnothing(scr)
@@ -316,7 +316,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
         @test WgpuMakie._editor(scr).include_figure == true
         full_code = editor_state(scr)["code"]
         @test startswith(full_code, "using Makie, Grafico")
-        @test occursin("fig = figure(plot)", full_code)
+        @test occursin("fig = Figure(plot)", full_code)
 
         # Syntax error resilience: invalid expression records error without crashing or dropping plot
         WgpuMakie._handle_viewer_event!(scr, Dict(
@@ -556,7 +556,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
             f * visual(Lines; color = :crimson)
         end
         input = Observable{Any}(d1)
-        fig = Grafico.figure(decl, input)
+        fig = Figure(decl, input)
         source = Grafico.graphic(fig)
         scr = WgpuMakie.Screen(fig.scene, WgpuMakie.ScreenConfig("M2", false, 1.0f0, (640, 420), :zoom))
         display(scr, fig.scene; figure = fig)
@@ -942,7 +942,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
             visual(Scatter; markersize = 8)
             Theme(Legend = (; position = :inside))
         end
-        fig_g = Grafico.figure(spec_g)
+        fig_g = Figure(spec_g)
         scr_g = WgpuMakie.Screen(; visible = false)
         display(scr_g, fig_g.scene; figure = fig_g)
 
@@ -1138,7 +1138,7 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
             Theme(Legend = (; position = :right))
             Inspector(:series; title = "Signal Trace", digits = 4)
         end
-        fig_m = Grafico.figure(spec_m)
+        fig_m = Figure(spec_m)
         scr_m = WgpuMakie.Screen(; visible = false)
         display(scr_m, fig_m.scene; figure = fig_m)
 

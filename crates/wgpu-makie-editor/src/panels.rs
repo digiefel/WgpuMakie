@@ -2431,7 +2431,7 @@ fn draw_code_tab(
         .checkbox(&mut model.include_imports, "Include imports")
         .changed();
     req |= ui
-        .checkbox(&mut model.include_figure, "Include figure(...)")
+        .checkbox(&mut model.include_figure, "Include Figure(...)")
         .changed();
     if req {
         actions.push(EditorAction::Send(ClientMessage::EditorCommand {

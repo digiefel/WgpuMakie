@@ -58,7 +58,7 @@ rows = [(x = Float64(i), y = 0.8i + 0.6sin(i), parity = isodd(i) ? "odd" : "even
 
 cells = Any[]
 function cell!(name, plot; edit = nothing)
-    fig = Grafico.figure(plot)
+    fig = Makie.Figure(plot)
     screen = W.offline_screen(fig; size = SIZE)
     parts = [frames(W.drawn_messages(screen); hello = screen)]
     entry = Dict{String,Any}("name" => name, "code" => repr(plot))
