@@ -364,7 +364,11 @@ function stages_of(attribute::At{Attribute}, features::Features)
     has_color = features & SQUARE != 0 && (key(attribute) == name"color" || key(attribute) == name"colormap")
     return has_color ? UInt8(VERTEX) : attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
-is_read(attribute::At{Attribute}, features::Features) = attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
+function is_read(attribute::At{Attribute}, features::Features)
+    ## `FINDS` leaves out the markers that have no color.
+    features & FINDS != 0 && key(attribute) == name"color" && return true
+    return attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
+end
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.

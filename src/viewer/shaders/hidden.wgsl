@@ -10,9 +10,12 @@
 // the marker has its center, or 0 if that lies outside of the picture.
 struct Center { at: u32, depth: u32 }
 fn center_of(piece: u32) -> Center {
-  let a = piece_corner(piece, 0);
+  let corner = corner_of(piece, 0);
+  let a = corner.at;
   let b = piece_corner(piece, 3);
   if (!(a.w > 1e-5)) { return Center(0, 0); }
+  // Many markers in one pixel, each smaller than a pixel, cover more of it together than a few of them do.
+  if (min(corner.pixels.x, corner.pixels.y) * plot.filled < 2) { return Center(0, 0); }
   let place = (vec2f(0.25, -0.25) * (a.xy + b.xy) / a.w + 0.5) * scene.size;
   if (any(place < vec2f(0)) || any(place >= scene.size)) { return Center(0, 0); }
   let pixel = vec2u(2 * (scene.corner + place));
@@ -32,7 +35,7 @@ fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
   let first = 16 * (64 * group.x + local);
   for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
     let center = center_of(piece);
-    if (center.at > 0) { atomicMin(&farthest[center.at], center.depth); }
+    if (center.at > 0 && !shows_nothing(color_at(piece))) { atomicMin(&farthest[center.at], center.depth); }
   }
 }
 //#else

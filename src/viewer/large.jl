@@ -316,7 +316,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     else
         tests = test_features(core, plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
-        keeps_nearest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, tests | FINDS), resources!(core, plot, kind, tests | FINDS))
+        keeps_nearest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, tests | features & VALUES | FINDS), resources!(core, plot, kind, tests | FINDS))
         is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | FIRST), resources!(core, plot, kind, tests | SORTS))
         group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
     end
@@ -386,7 +386,7 @@ function test_pieces!(core::At{Core}, group::Group)
             plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             kind = KINDS[plot.kind]
             tests = test_features(core, plot, features_of(core, plot))
-            keeps_nearest(core, plot) && find_nearest!(core, plot, kind, tests | FINDS)
+            keeps_nearest(core, plot) && find_nearest!(core, plot, kind, tests | features_of(core, plot) & VALUES | FINDS)
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
             is_sorted(plot) && sort_visible!(core, plot, kind, tests)

@@ -752,9 +752,20 @@ end
             @test 0 < visible < 4 * length(seen) && visible < 0.7count && missing < 0.7count
         end
     end
-    @testset "$name keep all that are visible" for (name, options) in ("markers of several sizes" => (; markersize = 4 .+ 4 .* shades), "turned markers" => (; marker = Rect, rotation = collect(3 .* shades)))
+    ## Many tiny markers in one pixel cover more of it together than one of them does.
+    @testset "$name keep all that are visible" for (name, options) in (
+            "markers of several sizes" => (; markersize = 4 .+ 4 .* shades), "turned markers" => (; marker = Rect, rotation = collect(3 .* shades)),
+            "tiny markers" => (; markersize = 1), "tiny squares" => (; marker = Rect, markersize = 0.5),
+        )
         fig, _ = plane((; color = shades, options...))
         @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+    end
+    @testset "a marker without a color leaves the one under it" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        scatter!(ax, [wave; wave]; color = [shades; fill(NaN, count)], markersize = 8)
+        seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
+        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
     end
 end
 
