@@ -165,6 +165,13 @@ function new!(region::At{Region}, record::T) where {T <: Record}
 end
 give_back!(region::At{Region}, at::At{T}) where {T} = give_back!(region, address(at), sizeof(T))
 
+"Put any value into a piece of the region, and return where it is."
+function given!(region::At{Region}, value::T) where {T}
+    place = piece!(region, sizeof(T))
+    store!(place, value)
+    return Ptr{T}(place)
+end
+
 # ## Lists
 
 # The field of a record that holds a list: where its entries are, how many there are, for how many there is room, and the
@@ -319,6 +326,28 @@ function put!(index::At{Index}, key::UInt64, value::Int)
     entries[k].value == 0 && (index.count += 1)
     entries[k] = Entry(key, value)
     return nothing
+end
+"Take a key out of the index. Returns its number, or 0 if there was none."
+function drop!(index::At{Index}, key::UInt64)
+    value = find(index, key)
+    value == 0 && return 0
+    entries = index.entries
+    last = length(entries) - 1
+    empty = place_of(entries, key) - 1
+    index.count -= 1
+    ## An entry behind the empty place moves into it, unless its key gives a place in between.
+    k = empty
+    while true
+        k = (k + 1) & last
+        entry = entries[k + 1]
+        entry.value == 0 && break
+        own = mixed(entry.key, UInt64(0)) % Int & last
+        (k - own) & last >= (k - empty) & last || continue
+        entries[empty + 1] = entry
+        empty = k
+    end
+    entries[empty + 1] = Entry(0, 0)
+    return value
 end
 function make_room!(index::At{Index})
     old = load(Items{Entry}, address(index.entries.items))

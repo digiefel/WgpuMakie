@@ -1,152 +1,139 @@
-# The connection to the graphics card, which all figures share.
+# # The graphics card
+#
+# The device, the screens and the host manage their own memory, as the viewer core does: see `memory.jl` there. So together with
+# the core they become a library for programs without Julia: see `library.jl`. `session.jl` has the types for a Julia session.
+using ..ViewerCore: Record, At, Address, Region, Items, List, Index, address, load, store!, after, take, let_go, fault, as, piece!, new!,
+    new_list!, set_length!, place_of, copy_bytes!, find, put!, drop!, let_go!, mixed, next!, text!, @t_str, Letters, Words
+import ..ViewerCore: given!
 
 # ## The structs of C
 #
 # wgpu takes its arguments as C structs with many fields, most of them 0. `make(T; field = value)` makes one
 # with the other fields 0.
 
-zeroed(::Type{T}) where {T} = (value = Ref{T}(); GC.@preserve value Base.memset(Base.unsafe_convert(Ptr{T}, value), 0, sizeof(T)); value[])
+@generated function zeroed(::Type{T}) where {T}
+    T <: Ptr && return :(T(0))
+    isprimitivetype(T) && return :(reinterpret(T, $(zero((UInt8, UInt16, UInt32, UInt64)[trailing_zeros(sizeof(T)) + 1]))))
+    return Expr(:new, T, (:(zeroed($F)) for F in fieldtypes(T))...)
+end
 
 make(::Type{T}; fields...) where {T} = make(T, values(fields))
 @generated function make(::Type{T}, fields::NamedTuple{names}) where {T, names}
     unknown = setdiff(names, fieldnames(T))
     isempty(unknown) || return :(error($(string(T, " has no field ", first(unknown)))))
     arguments = map(fieldnames(T), fieldtypes(T)) do name, F
-        name in names ? :(convert($F, fields.$name)) : :(zeroed($F))
+        name in names ? :(c_value($F, fields.$name)) : :(zeroed($F))
     end
-    return :($T($(arguments...)))
+    return Expr(:new, T, arguments...)
 end
+c_value(::Type{T}, value) where {T} = value isa T ? value : as(T, value)
 
-# A string for wgpu, which reads it only while the function runs that gets it. Keep `text` alive until then.
-view_of(text::String) = C.WGPUStringView(pointer(text), sizeof(text))
-view_of(bytes::Base.FastContiguousSubArray{UInt8, 1}) = C.WGPUStringView(pointer(bytes), length(bytes))
-string_of(text::C.WGPUStringView) = text.data == C_NULL ? "" : unsafe_string(Ptr{UInt8}(text.data), text.length)
+# A text for wgpu, which lies in `region`.
+function view_of(region::At{Region}, text::Letters{N}) where {N}
+    return C.WGPUStringView(Ptr{Cchar}(given!(region, text)), N % Csize_t)
+end
 
 # The numbers of the C headers that the binding lacks, because the headers make them variables.
 const MAP_READ, COPY_TARGET = 0x0001, 0x0008    # what a buffer is for
 const DRAW_ON = 0x0010                         # what a texture is for
 const EVERY_COLOR = 0x000f
 
-# ## The device
+# ## The card
 
 """
-    Device()
-
-The graphics card, with the pipelines compiled for it so far. Compiling a pipeline takes a while, so every
-figure draws with the same device: see [`device`](@ref).
+The graphics card, with the pipelines compiled for it so far. Compiling a pipeline takes a while, so every figure draws with the
+same card. Only one thread at a time may use it, and all that draws with it.
 """
-mutable struct Device
-    const instance::C.WGPUInstance
-    const adapter::C.WGPUAdapter
-    const handle::C.WGPUDevice
-    const queue::C.WGPUQueue
-    # The pipelines by the hash of the command that asked for them, and of the format of the screen.
-    const pipelines::Dict{UInt64, Any}
+struct Card <: Record
+    instance::C.WGPUInstance
+    adapter::C.WGPUAdapter
+    device::C.WGPUDevice
+    queue::C.WGPUQueue
+    region::Region
+    # The pipelines, by the hash of the command that asked for them, and of the format of the screen.
+    pipelines::Index
+    # What wgpu said about faults since they were last looked at.
+    faults::Items{UInt8}
 end
 
-# What wgpu says about faults in the commands. wgpu reports them through a C function while a command runs.
-const FAULTS = String[]
-const FAULTS_LOCK = Base.Threads.SpinLock()
-function report_fault(device, type, message::C.WGPUStringView, _, _)::Cvoid
-    text = string_of(message)
-    @lock FAULTS_LOCK push!(FAULTS, text)
+# wgpu reports faults in the commands through a C function while a command runs.
+function report_fault(_, _, message::C.WGPUStringView, card::Ptr{Cvoid}, _)::Cvoid
+    faults = At{Card}(Address(card)).faults
+    isempty(faults) || push!(faults, UInt8('\n'))
+    count, bytes = length(faults), message.length % Int
+    set_length!(faults, count + bytes)
+    copy_bytes!(place_of(faults, count + 1), Address(message.data), bytes)
     return
 end
-# Throw what wgpu reported since the last call.
-function check_faults()
-    isempty(FAULTS) && return
-    text = @lock FAULTS_LOCK (text = join(FAULTS, "\n"); empty!(FAULTS); text)
-    error("wgpu: ", text)
-end
+has_fault(card::At{Card}) = !isempty(card.faults)
+fault!(card::At{Card}, text::Letters) = text!(card.faults, text)
 
-# wgpu answers these requests through a C function, which puts the answer into `answer`.
-struct Answer
+# wgpu answers these requests through a C function, which puts what it gives into `answer`.
+struct Answer <: Record
+    came::Bool
     handle::Ptr{Cvoid}
-    message::String
 end
-function receive_answer(status, handle, message::C.WGPUStringView, answer::Ptr{Cvoid}, _)::Cvoid
-    unsafe_pointer_to_objref(answer)[] = Answer(handle, string_of(message))
+function receive_answer(_, handle::Ptr{Cvoid}, _, answer::Ptr{Cvoid}, _)::Cvoid
+    answer = At{Answer}(Address(answer))
+    answer.handle = handle
+    answer.came = true
     return
 end
-function ask(request, instance)
-    answer = Ref{Any}(nothing)
-    GC.@preserve answer begin
-        request(pointer_from_objref(answer))
-        while isnothing(answer[])
-            C.wgpuInstanceProcessEvents(instance)
-            yield()
-        end
+function wait_for(answer::At{Answer}, card::At{Card})
+    while !answer.came
+        C.wgpuInstanceProcessEvents(card.instance)
     end
-    found = answer[]::Answer
-    found.handle == C_NULL && @debug "wgpu answers: $(found.message)"
-    return found.handle == C_NULL ? nothing : found.handle
+    return answer.handle
 end
+
+# These functions as C calls them. The library has its own way to them.
+fault_callback() = @cfunction(report_fault, Cvoid, (Ptr{Cvoid}, Cuint, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
+answer_callback() = @cfunction(receive_answer, Cvoid, (Cuint, Ptr{Cvoid}, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
 
 # Vulkan, Metal and DirectX 12. OpenGL is for computers that have none of them: wgpu makes Julia crash when it looks for OpenGL
 # on a thread where GLMakie uses it.
 const MODERN, EVERY_INTERFACE = 0x2d, 0x00
 
-"The part of wgpu that finds graphics cards, and the best one it finds through the `interfaces` of the system."
-function find_card(interfaces)
-    extras = Ref(zeroed(C.WGPUInstanceExtras))
-    instance = GC.@preserve extras begin
-        chosen = Base.unsafe_convert(Ptr{C.WGPUInstanceExtras}, extras)
-        chosen.chain = C.WGPUChainedStruct(C_NULL, reinterpret(C.WGPUSType, UInt32(C.WGPUSType_InstanceExtras)))
-        chosen.backends = interfaces
-        C.wgpuCreateInstance(Ref(make(C.WGPUInstanceDescriptor; nextInChain = Ptr{C.WGPUChainedStruct}(chosen))))
-    end
-    instance == C_NULL && error("wgpu could not start")
+# Find the best graphics card through the `interfaces` of the system. Returns whether there is one.
+function find_adapter!(card::At{Card}, interfaces)
+    extras = given!(card.region, zeroed(C.WGPUInstanceExtras))
+    unsafe_store!(extras.chain, C.WGPUChainedStruct(C_NULL, reinterpret(C.WGPUSType, UInt32(C.WGPUSType_InstanceExtras))))
+    unsafe_store!(extras.backends, interfaces)
+    card.instance = C.wgpuCreateInstance(given!(card.region, make(C.WGPUInstanceDescriptor; nextInChain = Ptr{C.WGPUChainedStruct}(extras))))
+    card.instance == C_NULL && return false
     options = make(C.WGPURequestAdapterOptions; featureLevel = C.WGPUFeatureLevel_Core, powerPreference = C.WGPUPowerPreference_HighPerformance)
-    adapter = ask(instance) do answer
-        done = @cfunction(receive_answer, Cvoid, (Cuint, Ptr{Cvoid}, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
-        info = make(C.WGPURequestAdapterCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, callback = done, userdata1 = answer)
-        C.wgpuInstanceRequestAdapter(instance, Ref(options), info)
-    end
-    return instance, adapter
+    answer = new!(card.region, Answer(false, C_NULL))
+    info = make(C.WGPURequestAdapterCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, callback = answer_callback(), userdata1 = Ptr{Cvoid}(address(answer)))
+    C.wgpuInstanceRequestAdapter(card.instance, given!(card.region, options), info)
+    card.adapter = wait_for(answer, card)
+    card.adapter == C_NULL && C.wgpuInstanceRelease(card.instance)
+    return card.adapter != C_NULL
 end
 
-function Device()
-    instance, adapter = find_card(MODERN)
-    if isnothing(adapter)
-        C.wgpuInstanceRelease(instance)
-        instance, adapter = find_card(EVERY_INTERFACE)
-        isnothing(adapter) && error("wgpu finds no graphics card")
+"Connect to the best graphics card. If there is none, `faults` of the result says why."
+function open_card()
+    card = At{Card}(take(sizeof(Card)))
+    address(card) == 0 && fault()
+    store!(address(card.region), Region())
+    region = card.region
+    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, load(Region, address(region)), Index(region), Items{UInt8}(region)))
+    if !(find_adapter!(card, MODERN) || find_adapter!(card, EVERY_INTERFACE))
+        fault!(card, t"wgpu finds no graphics card")
+        return card
     end
-    adapter = C.WGPUAdapter(adapter)
     ## Without this, a buffer could have only the 128 MB that every graphics card allows.
-    limits = Ref(zeroed(C.WGPULimits))
-    C.wgpuAdapterGetLimits(adapter, limits)
-    handle = GC.@preserve limits begin
-        faults = make(C.WGPUUncapturedErrorCallbackInfo; callback = @cfunction(report_fault, Cvoid, (Ptr{Cvoid}, Cuint, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid})))
-        description = make(C.WGPUDeviceDescriptor; requiredLimits = Base.unsafe_convert(Ptr{C.WGPULimits}, limits), uncapturedErrorCallbackInfo = faults)
-        ask(instance) do answer
-            done = @cfunction(receive_answer, Cvoid, (Cuint, Ptr{Cvoid}, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
-            info = make(C.WGPURequestDeviceCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, callback = done, userdata1 = answer)
-            C.wgpuAdapterRequestDevice(adapter, Ref(description), info)
-        end
+    limits = given!(region, zeroed(C.WGPULimits))
+    C.wgpuAdapterGetLimits(card.adapter, limits)
+    faults = make(C.WGPUUncapturedErrorCallbackInfo; callback = fault_callback(), userdata1 = Ptr{Cvoid}(address(card)))
+    description = make(C.WGPUDeviceDescriptor; requiredLimits = limits, uncapturedErrorCallbackInfo = faults)
+    answer = new!(region, Answer(false, C_NULL))
+    info = make(C.WGPURequestDeviceCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, callback = answer_callback(), userdata1 = Ptr{Cvoid}(address(answer)))
+    C.wgpuAdapterRequestDevice(card.adapter, given!(region, description), info)
+    card.device = wait_for(answer, card)
+    if card.device == C_NULL
+        fault!(card, t"The graphics card refuses to work with wgpu")
+    else
+        card.queue = C.wgpuDeviceGetQueue(card.device)
     end
-    isnothing(handle) && error("The graphics card refuses to work with wgpu")
-    device = C.WGPUDevice(handle)
-    return Device(instance, adapter, device, C.wgpuDeviceGetQueue(device), Dict{UInt64, Any}())
-end
-
-const DEVICE = Ref{Union{Nothing, Device}}(nothing)
-# Whoever uses the device, a viewer core or its host holds this lock. The viewer's thread takes it too, so hold it only for a
-# moment, and never while waiting for that thread.
-const DEVICE_LOCK = ReentrantLock()
-
-"The device that every figure of this Julia process draws with."
-device() = @lock DEVICE_LOCK begin
-    isnothing(DEVICE[]) && (DEVICE[] = Device())
-    DEVICE[]
-end
-
-"The name of the graphics card and of the system's interface to it, such as Metal."
-function Base.show(io::IO, device::Device)
-    info = Ref(zeroed(C.WGPUAdapterInfo))
-    C.wgpuAdapterGetInfo(device.adapter, info)
-    name = string_of(info[].device)
-    print(io, "Device(", name, ", ", replace(string(info[].backendType), "WGPUBackendType_" => ""), ")")
-    C.wgpuAdapterInfoFreeMembers(info[])
-    return
+    return card
 end

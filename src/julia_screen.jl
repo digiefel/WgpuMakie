@@ -449,7 +449,7 @@ function pieces_near(screen::JuliaScreen, xy, range)
         min(area[3], area[4]) > 0 || return pieces
         numbers = @lock Desktop.DEVICE_LOCK begin
             draw_numbers!(screen, area)
-            Desktop.read_pixels(NTuple{2, UInt32}, screen.host.device, screen.host.textures[ViewerCore.PIECE_NUMBERS], area)
+            Desktop.read_pixels(NTuple{2, UInt32}, screen.host, ViewerCore.PIECE_NUMBERS, area)
         end
         distances = Dict{NTuple{2, UInt32}, Int}()
         for (place, number) in pairs(numbers)

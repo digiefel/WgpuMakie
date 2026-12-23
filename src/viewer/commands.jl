@@ -276,40 +276,39 @@ finish!(list) = command!(list, FINISH)
 
 # ## Reading the commands
 
-# Where a host is in a list of commands.
-mutable struct Words
-    const words::Vector{UInt32}
-    at::Int
+# Where a host is in a list of commands: the addresses of the next word, and of the end.
+struct Words <: Record
+    at::Address
+    stop::Address
 end
-Words(list::Commands) = Words(list.words, 1)
-Base.isempty(words::Words) = words.at > length(words.words)
-next!(words::Words, ::Type{UInt32}) = (word = words.words[words.at]; words.at += 1; word)
-next!(words::Words, ::Type{Int}) = Int(next!(words, UInt32))
-next!(words::Words, ::Type{Bool}) = next!(words, UInt32) != 0
-next!(words::Words, ::Type{Float32}) = reinterpret(Float32, next!(words, UInt32))
-next!(words::Words, ::Type{T}) where {T <: Enum} = T(next!(words, UInt32))
-next!(words::Words, ::Type{NTuple{N, T}}) where {N, T} = ntuple(_ -> next!(words, T), Val(N))
-next!(words::Words, ::Type{Binding}) = Binding(next!(words, Access), next!(words, UInt32))
-next!(words::Words, ::Type{Target}) = Target(next!(words, Format), next!(words, Blend))
-next!(words::Words, ::Type{Vector{T}}) where {T} = [next!(words, T) for _ in 1:next!(words, Int)]
-# The bytes that `bytes!` or `write!` wrote.
-function next!(words::Words, ::Type{Vector{UInt8}})
+is_done(words::At{Words}) = words.at >= words.stop
+function next!(words::At{Words}, ::Type{UInt32})
+    is_done(words) && fault()
+    word = load(UInt32, words.at)
+    words.at += 4
+    return word
+end
+next!(words::At{Words}, ::Type{Int}) = next!(words, UInt32) % Int
+next!(words::At{Words}, ::Type{Bool}) = next!(words, UInt32) != 0
+next!(words::At{Words}, ::Type{Float32}) = reinterpret(Float32, next!(words, UInt32))
+next!(words::At{Words}, ::Type{T}) where {T <: Enum} = reinterpret(T, next!(words, UInt32))
+# The bytes that `bytes!` or `write!` wrote: their address and their number.
+function next_bytes!(words::At{Words})
     count = next!(words, Int)
-    first = 4 * (words.at - 1)
-    words.at += cld(count, 4)
-    return view(reinterpret(UInt8, words.words), (first + 1):(first + count))
+    first = words.at
+    words.at = after(first, 4 * cld(count, 4))
+    return first, count
 end
 
 function Base.show(io::IO, ::MIME"text/plain", list::Commands)
     print(io, "Commands:")
-    words = Words(list)
-    while !isempty(words)
-        operation = next!(words, Operation)
-        count = next!(words, Int)
-        print(io, "\n  ", operation)
-        foreach(_ -> print(io, " ", next!(words, UInt32) % Int32), 1:min(count, 12))
+    at = 1
+    while at <= length(list)
+        count = Int(list.words[at + 1])
+        print(io, "\n  ", Operation(list.words[at]))
+        foreach(word -> print(io, " ", word % Int32), list.words[at + 2:at + 1 + min(count, 12)])
         count > 12 && print(io, " … ", count, " words")
-        words.at += max(count - 12, 0)
+        at += 2 + count
     end
     return
 end
