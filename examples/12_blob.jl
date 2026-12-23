@@ -88,7 +88,7 @@ function move(now, i)
     around = Vec3f(cell[2], cell[3], cell[4]) / max(density, 0.001f0)
     velocity += now.thickness * min(5 * density, 1.0f0) * (around - velocity)
     ## Out of where it is too full, and into where the others are.
-    velocity -= now.pressure * clamp(density - 1, -0.6f0, 2.0f0) / max(density, 0.3f0) * slope
+    velocity -= now.pressure * clamp(density - 1, -0.6f0, 8.0f0) / max(density, 0.3f0) * slope
     ## All others attract it: for a ball, this is a force that grows with the distance from the middle.
     velocity -= now.gravity * place
     ## The muscles.
@@ -104,14 +104,14 @@ function move(now, i)
     )
     ## The pointer pushes what is near it.
     velocity += 0.3f0 * exp(-sum(abs2, place - now.pointer) / 0.05f0) * (now.push - velocity) * (sum(abs2, now.push) > 0)
-    velocity *= 0.99f0
+    velocity *= 0.96f0
     ## Not farther than a cell in one step.
     velocity *= min(1.0f0, 0.8f0 * CELL / (length_of(velocity) + 1.0f-6))
     velocity *= now.alive * (1 - now.pull)
 
-    ## Each particle also trembles a little, which smooths out folds.
+    ## Each particle also trembles, which smooths out folds. The fuller it is around it, the more: so the flat scatter plot soon becomes thick.
     shake = Vec3f(random(i, time, ONE), random(i, time, 2ONE), random(i, time, 3ONE)) .- 0.5f0
-    place += velocity + 0.004f0 * now.alive * (1 - now.pull) * shake
+    place += velocity + (0.004f0 + 0.012f0 * clamp(density - 1, 0.0f0, 3.0f0)) * now.alive * (1 - now.pull) * shake
     place += now.pull * (now.places[i] - place)
     return (; positions = Point3f(place), velocity)
 end
@@ -148,7 +148,7 @@ function blob(places, values; settings...)
     )
     parameters = (;
         pull = 0.0, alive = 1.0, pointer = Vec3f(0), push = Vec3f(0),
-        thickness = 0.35, pressure = 0.007, gravity = 0.00016, strength = 0.001, current = 0.00004,
+        thickness = 0.35, pressure = 0.016, gravity = 0.0005, strength = 0.002, current = 0.0001,
     )
     return steps, (; state, parameters = merge(parameters, settings))
 end
