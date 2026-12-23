@@ -42,6 +42,10 @@ jobs:
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl library library
       - run: julia --project=. test/library.jl library
+      # The page in WebKit, the browser engine of Safari.
+      - run: julia --project=gen/core gen/core/build.jl web
+      - run: julia --project=. test/web/pictures.jl /tmp/pictures
+      - run: node test/web/check.mjs /tmp/pictures webkit
 
   test:
     strategy:

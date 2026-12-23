@@ -1,26 +1,22 @@
-// Draw the figures of `pictures.jl` in Chromium with `web/core.js`, and compare them with the pictures of the desktop host:
+// Draw the figures of `pictures.jl` in a browser with `web/core.js`, and compare them with the pictures of the desktop host:
 //
-//     node test/web/check.mjs <folder of pictures.jl>
+//     node test/web/check.mjs <folder of pictures.jl>           in Chromium. The processor draws, so it needs no graphics card
+//     node test/web/check.mjs <folder of pictures.jl> webkit    in WebKit, the browser engine of Safari, on macOS
 //
-// Playwright has to be installed, with its Chromium. The browser draws with the processor, so no graphics card is needed.
+// For Chromium, Playwright has to be installed. No window opens in either.
+import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
-const { chromium } = createRequire(import.meta.url)('playwright')
 
 const folder = process.argv[2], root = new URL('../..', import.meta.url).pathname
-const TYPES = { js: 'text/javascript', wasm: 'application/wasm', html: 'text/html' }
-const server = createServer((request, response) => {
-  const file = request.url === '/' ? null : request.url.startsWith('/pictures/') ? folder + request.url.slice(9) : root + request.url
-  response.setHeader('content-type', TYPES[file ? file.split('.').pop() : 'html'] ?? 'application/octet-stream')
-  response.end(file ? readFileSync(file) : '<!doctype html><title>Figures</title>')
-}).listen(0)
-const software = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-sandbox']
-const browser = await chromium.launch({ args: software })
-const page = await browser.newPage()
-await page.goto(`http://localhost:${server.address().port}/`)
+const pictures = readdirSync(folder).filter(file => file.endsWith('.pixels'))
+const figures = [...new Set(pictures.map(file => file.replace(/-\d+\.pixels$/, '')))].map(name => ({
+  name, width: 800, height: 600, steps: pictures.filter(file => file.startsWith(name)).length,
+  moments: existsSync(`${folder}/${name}.json`) && JSON.parse(readFileSync(`${folder}/${name}.json`)),
+}))
 
-// Draws all steps of a figure, and returns the share of pixels that differ in each by more than 20 of 255.
+// This runs in the page. It draws all steps of a figure, and returns the share of pixels that differ in each by more than 20 of 255.
 const draw = async ({ name, steps, moments, width, height }) => {
   const { openFigure } = await import('/web/core.js')
   const bytes = async file => new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer())
@@ -44,17 +40,49 @@ const draw = async ({ name, steps, moments, width, height }) => {
   }
   return { shares, errors }
 }
+const page = `<!doctype html><title>Figures</title><script type="module">
+const draw = ${draw}, results = []
+for (const figure of ${JSON.stringify(figures)})
+  results.push({ name: figure.name, ...await draw(figure).catch(error => ({ shares: [], errors: [String(error)] })) })
+fetch('/results', { method: 'POST', body: JSON.stringify(results) })
+</script>`
+
+const TYPES = { js: 'text/javascript', wasm: 'application/wasm' }
+let arrived
+const results = new Promise(resolve => (arrived = resolve))
+const server = createServer(async (request, response) => {
+  if (request.url === '/results') {
+    let text = ''
+    for await (const part of request) text += part
+    response.end()
+    return arrived(JSON.parse(text))
+  }
+  const file = request.url.startsWith('/pictures/') ? folder + request.url.slice(9) : root + request.url
+  response.setHeader('content-type', request.url === '/' ? 'text/html' : TYPES[file.split('.').pop()] ?? 'application/octet-stream')
+  response.end(request.url === '/' ? page : existsSync(file) ? readFileSync(file) : '')
+})
+await new Promise(resolve => server.listen(0, resolve))
+const address = `http://localhost:${server.address().port}/`
+
+let close
+if (process.argv[3] === 'webkit') {
+  const browser = spawn('swift', [`${root}/test/web/webkit.swift`, address], { stdio: 'inherit' })
+  browser.on('exit', code => code === null || process.exit(1))
+  close = () => browser.kill()
+} else {
+  const { chromium } = createRequire(import.meta.url)('playwright')
+  const software = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-sandbox']
+  const browser = await chromium.launch({ args: software })
+  await (await browser.newPage()).goto(address)
+  close = () => browser.close()
+}
 
 let failed = 0
-const files = readdirSync(folder).filter(file => file.endsWith('.pixels'))
-for (const name of new Set(files.map(file => file.replace(/-\d+\.pixels$/, '')))) {
-  const steps = files.filter(file => file.startsWith(name)).length
-  const moments = existsSync(`${folder}/${name}.json`) && JSON.parse(readFileSync(`${folder}/${name}.json`))
-  const { shares, errors } = await page.evaluate(draw, { name, steps, moments, width: 800, height: 600 })
+for (const { name, shares, errors } of await results) {
   const ok = !errors.length && shares.every(share => share < 0.005)
   failed += !ok
   console.log(ok ? 'ok   ' : 'FAIL ', name, 'pixels that differ:', shares.map(share => `${(100 * share).toFixed(2)} %`).join(', '), ...errors)
 }
-await browser.close()
+await close()
 server.close()
 process.exit(failed ? 1 : 0)
