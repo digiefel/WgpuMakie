@@ -320,17 +320,23 @@ const LAYOUT_WAIT = 0.05
 
 # Tell the core what changed in the figure.
 function tell_core!(screen::JuliaScreen)
-    @lock Desktop.DEVICE_LOCK give_bytes!(screen)
-    batch = screen.description.batch
-    describe!(screen.description, screen.scene)
-    @lock Desktop.DEVICE_LOCK begin
-        if !isempty(batch)
-            ## The host reads arrays from the same bytes when it draws.
-            screen.host.arrays[1] = batch.bytes
-            ViewerCore.read!(screen.core, batch.bytes, 1, 1, batch.used)
-            screen.drawn, screen.waits_for_bytes = false, true
+    try
+        @lock Desktop.DEVICE_LOCK give_bytes!(screen)
+        batch = screen.description.batch
+        describe!(screen.description, screen.scene)
+        @lock Desktop.DEVICE_LOCK begin
+            if !isempty(batch)
+                ## The host reads arrays from the same bytes when it draws.
+                screen.host.arrays[1] = batch.bytes
+                ViewerCore.read!(screen.core, batch.bytes, 1, 1, batch.used)
+                screen.drawn, screen.waits_for_bytes = false, true
+            end
+            screen.laid_out, screen.busy = screen.told, false
         end
-        screen.laid_out, screen.busy = screen.told, false
+    catch
+        ## An attribute can have a wrong value. By then the description counts changes as told that the core never got.
+        start_viewer!(screen, screen.host.screen)
+        rethrow()
     end
     return
 end

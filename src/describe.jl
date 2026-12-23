@@ -564,7 +564,7 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), at
         "outline" => outlines!(description.outlines, attr, :glyphindices, :font_per_char),
         "outlines" => all_outlines(description),
     )
-    ## The labels of ticks move with their axis, so they don't melt. A text with more strings than the limit fades.
+    ## The labels of ticks move with their axis, so they don't melt. A text with more strings than the limit is written instead.
     if description.transitions && !haskey(description.ticks, objectid(plot)) && count(!isempty, attr[:text_blocks][]) <= MOST_STRINGS
         places = Dict(attributes)["outline"]
         changes = version(attr, :marker_offset, :quad_offset, :quad_scale, :glyphindices, :text_blocks, :text_rotation)
