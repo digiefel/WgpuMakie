@@ -8,17 +8,20 @@
 //     SECOND    add up the counts before each cell          starts:  0  3  3
 //     THIRD     each marker takes the next place of its cell in the list
 //
-// `bits` has a bit for each visible piece, as in `hidden.wgsl`. `cells` has the counts of all cells, and then their starts.
+// `bits` has a bit for each visible piece, as in `hidden.wgsl`. `list` is that of the visible pieces, as in `lists.wgsl`, and after
+// it come the counts of all cells, and then their starts. They share a buffer because a browser allows only 8 of them.
 
 const CELLS = 64u;
+fn counts() -> u32 { return arrayLength(&list) - 2 * CELLS * CELLS; }
 
 //#if SECOND
 @compute @workgroup_size(1) fn main() {
+  let first = counts();
   var sum = 0u;
   for (var i = 0u; i < CELLS * CELLS; i++) {
-    atomicStore(&cells[CELLS * CELLS + i], sum);
+    atomicStore(&list[first + CELLS * CELLS + i], sum);
     // The next picture counts from 0 again.
-    sum += atomicExchange(&cells[i], 0);
+    sum += atomicExchange(&list[first + i], 0);
   }
 }
 //#else
@@ -35,9 +38,9 @@ fn cell_of(piece: u32) -> u32 {
     let piece = 32 * word + firstTrailingBit(rest);
     let cell = cell_of(piece);
     //#if FIRST
-    atomicAdd(&cells[cell], 1);
+    atomicAdd(&list[counts() + cell], 1);
     //#else
-    list[1 + atomicAdd(&cells[CELLS * CELLS + cell], 1)] = piece;
+    atomicStore(&list[1 + atomicAdd(&list[counts() + CELLS * CELLS + cell], 1)], piece);
     //#end
   }
 }

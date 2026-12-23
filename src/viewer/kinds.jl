@@ -368,7 +368,7 @@ is_read(attribute::At{Attribute}, features::Features) = attribute.stages & (feat
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
-@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER CELLS_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER
+@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER
 struct AddedBuffer
     name::BufferName
     access::Access
@@ -381,12 +381,12 @@ function added_buffers(features::Features)
     tests, lengths = features & (FINDS | SORTS) == 0 ? TESTS : Features(0), features & SORTS == 0 ? FIRST | SECOND | THIRD : Features(0)
     return (
         reads(LENGTHS_BUFFER, DASHES, FRAGMENT), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, tests | CHOOSES | SORTS), writes(LIST_BUFFER, SORTS), writes(CELLS_BUFFER, SORTS),
+        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, tests | CHOOSES | SORTS), writes(LIST_BUFFER, SORTS),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == LENGTHS_BUFFER && return text!(bytes, t"lengths: array<f32>")
-    name == CELLS_BUFFER && return text!(bytes, t"cells: array<atomic<u32>>")
+    name == LIST_BUFFER && features & SORTS != 0 && return text!(bytes, t"list: array<atomic<u32>>")
     name == LIST_BUFFER && return text!(bytes, t"list: array<u32>")
     name == FARTHEST_BUFFER && features & FINDS != 0 && return text!(bytes, t"farthest: array<atomic<u32>>")
     name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")

@@ -296,10 +296,10 @@ function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     ## A new buffer is full of zeros. So nothing counts as visible in the last picture, and the next one draws all that is visible.
     selection.count, selection.is_line, selection.is_outdated = count, is_line, false
     buffer!(list, selection.bits, 4 * 66 * cld(count, TESTED), STORAGE)
-    buffer!(list, selection.lists[1], 4 * (count + 1), STORAGE)
+    buffer!(list, selection.lists[1], 4 * (count + 1 + 2 * CELLS^2), STORAGE)
     buffer!(list, selection.lists[2], 4 * (is_line ? 1 : count + 1), STORAGE)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * 2 * CELLS^2, STORAGE)
+    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4, STORAGE)
     return true
 end
 
