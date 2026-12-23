@@ -1,3 +1,4 @@
 crates/target/
 web/module/
 Manifest.toml
+web/core.wasm
