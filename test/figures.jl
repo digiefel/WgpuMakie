@@ -494,6 +494,20 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
         @test img_start != img_end
     end
 
+    ## The Rust viewer needs 160 MB in one buffer for this, and Mesa, which draws without a graphics card, allows 128 MB.
+    VIEWER === :rust && !Sys.isapple() || @testset "A picture shows the last one of 10 million markers" begin
+        ## Only the last marker is within the limits of the axis.
+        points = fill(Point2f(-1, -1), 10_000_000)
+        points[end] = Point2f(0.5, 0.5)
+        fig = Figure(size = (200, 200))
+        ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+        hidedecorations!(ax)
+        scatter!(ax, points; color = :red, markersize = 20)
+        picture = Makie.colorbuffer(fig; update = true)
+        @test 100 < count(c -> c.r > 0.8 && c.g < 0.2, picture) < 200
+        close(Makie.getscreen(fig.scene))
+    end
+
     @testset "Edits of the marks, the layout and the legend of a figure" begin
         # 1. Mark lines of a Grafico plot, and a fit that follows the input
         xs = collect(range(0.0, 5.0; length = 20))
