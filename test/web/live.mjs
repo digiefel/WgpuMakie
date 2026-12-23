@@ -127,6 +127,17 @@ try {
   await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
   check('two taps show the whole axis', true)
 
+  // The bar has its three buttons at the upper right: zoom, select and tooltips. A drag that selects doesn't zoom.
+  const press = async i => { await page.mouse.move(600 - 6 - 26 * (3 - i) + 13, 19); await page.mouse.down(); await page.mouse.up() }
+  const drag = async () => { await page.mouse.move(x - 60, y - 10); await page.mouse.down(); await page.mouse.move(x + 60, y + 60, { steps: 4 }); await page.mouse.up() }
+  await page.mouse.move(300, 300); await press(2); await press(1); await drag()
+  await page.mouse.move(x, y)
+  await until('the pointer returns', async () => { const { mouseX, mouseY } = await state(); return near(mouseX, x) && near(450 - mouseY, y) })
+  check('a drag with the tool for selecting leaves the axis as it is', near((await state()).w, start.w, 1e-3)); await wait(1000); await shot('tools')
+  await press(0); await drag()
+  await until('a zoom into a rectangle', async () => (await state()).w < 0.9 * start.w)
+  check('a drag with the tool for zooming zooms', true)
+
   await page.evaluate(() => { const { style } = document.getElementById('figure'); style.width = '700px'; style.height = '500px' })
   await until('a new size', async () => { const { width, height } = await state(); return width === 700 && height === 500 })
   await showsPoint(); check('the figure follows the size of the page', true); await shot('resized')
