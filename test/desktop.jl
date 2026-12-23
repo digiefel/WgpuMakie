@@ -32,7 +32,7 @@ function draw_all!(list, width = 400, height = 200)
         ViewerCore.pipeline!(list, id, shader(name), reads(length(arrays)); targets, topology, samples = 4)
         buffers = map((shared, arrays...)) do values
             ViewerCore.buffer!(list, next[] += 1, length(values), values === shared ? uniform : storage)
-            ViewerCore.write!(list, next[], 0, values)
+            ViewerCore.write!(list, next[], 0, reinterpret(Float32, values))
             next[]
         end
         ViewerCore.group!(list, id, id, buffers...)

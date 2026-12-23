@@ -9,10 +9,10 @@ using WgpuMakie: Description, describe!, ViewerCore, Desktop
 # A viewer that lives through the changes of a figure.
 struct TestViewer
     description::Description
-    core::ViewerCore.Core
+    core::ViewerCore.Viewer
     host::Desktop.Host
 end
-TestViewer(fig; px = 1) = TestViewer(Description(), ViewerCore.Core(), Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(fig.scene))...)))
+TestViewer(fig; px = 1) = TestViewer(Description(), ViewerCore.Viewer(), Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(fig.scene))...)))
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
 function draw!(viewer::TestViewer, fig; px = 1)
@@ -241,7 +241,7 @@ end
 
 # The picture of a moment between two figures, for a function that gives it for each moment.
 function transition(first, second; px = 1)
-    core = ViewerCore.Core()
+    core = ViewerCore.Viewer()
     host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(first.scene))...))
     for (state, fig) in enumerate((first, second))
         bytes = host.arrays[state] = WgpuMakie.describe(fig)
@@ -375,12 +375,12 @@ end
     lines!(scene, range(0, 100; length = 1_000_000), rand(1_000_000))
     large = WgpuMakie.describe(fig)
     function allocated(bytes)
-        core = ViewerCore.Core()
+        core = ViewerCore.Viewer()
         ViewerCore.read!(core, bytes, 1)
         ViewerCore.draw!(core, 100, 100, 1.0f0)
         return @allocated (ViewerCore.read!(core, bytes, 1); ViewerCore.draw!(core, 100, 100, 1.0f0))
     end
     allocated(small)
     @test length(large) > 100 * length(small)
-    @test allocated(large) == allocated(small)
+    @test allocated(large) == allocated(small) == 0
 end

@@ -30,7 +30,7 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     figure::Union{Nothing, Makie.Figure}
     # What the viewer knows of the figure, and what it has on the graphics card.
     description::Description
-    core::ViewerCore.Core
+    core::ViewerCore.Viewer
     host::Union{Nothing, Desktop.Host}
     window::Union{Nothing, Desktop.Window}
     # Where `colorbuffer` draws.
@@ -57,7 +57,7 @@ mutable struct JuliaScreen <: Makie.MakieScreen
 end
 
 make_screen(::Val{:julia}, scene, config; shares_window) =
-    JuliaScreen(config, scene, nothing, Description(), ViewerCore.Core(), nothing, nothing, nothing, false, false, (0, 0), (0, 0), false, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
+    JuliaScreen(config, scene, nothing, Description(), ViewerCore.Viewer(), nothing, nothing, nothing, false, false, (0, 0), (0, 0), false, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::JuliaScreen) = screen.open
@@ -125,7 +125,7 @@ function start_viewer!(screen::JuliaScreen, target)
     device = Desktop.device()
     @lock Desktop.DEVICE_LOCK begin
         isnothing(screen.host) || close(screen.host)
-        screen.core, screen.host = ViewerCore.Core(), Desktop.Host(device, target)
+        screen.core, screen.host = ViewerCore.Viewer(), Desktop.Host(device, target)
         screen.drawn, screen.waits_for_bytes, screen.failure = false, false, nothing
     end
     return

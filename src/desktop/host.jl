@@ -62,8 +62,8 @@ function run!(host::Host, commands::ViewerCore.Commands)
         while !isempty(words)
             start = words.at
             operation = ViewerCore.next!(words, ViewerCore.Operation)
-            after = start + 8 + 4ViewerCore.next!(words, Int)
-            run!(host, words, operation, view(commands.bytes, start:(after - 1)))
+            after = start + 2 + ViewerCore.next!(words, Int)
+            run!(host, words, operation, view(commands.words, start:(after - 1)))
             words.at = after
         end
         check_faults()
@@ -92,9 +92,9 @@ function run!(host::Host, words, operation::ViewerCore.Operation, command)
     elseif operation == ViewerCore.DROP_TEXTURE
         drop!(host.textures, id())
     elseif operation == ViewerCore.RENDER_PIPELINE
-        make_pipeline!(host, id(), make_render_pipeline, words, view(command, 13:length(command)))
+        make_pipeline!(host, id(), make_render_pipeline, words, view(command, 4:length(command)))
     elseif operation == ViewerCore.COMPUTE_PIPELINE
-        make_pipeline!(host, id(), make_compute_pipeline, words, view(command, 13:length(command)))
+        make_pipeline!(host, id(), make_compute_pipeline, words, view(command, 4:length(command)))
     elseif operation == ViewerCore.GROUP
         make_group!(host, id(), id(), ViewerCore.next!(words, Vector{NTuple{3, UInt32}}))
     elseif operation == ViewerCore.DROP_GROUP

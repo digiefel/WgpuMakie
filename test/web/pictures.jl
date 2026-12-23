@@ -46,7 +46,7 @@ end
 
 for figure in (lines_and_letters, pictures_and_points, depths)
     fig, change! = figure()
-    description, core, size = Description(), ViewerCore.Core(), 2 .* widths(viewport(fig.scene)[])
+    description, core, size = Description(), ViewerCore.Viewer(), 2 .* widths(viewport(fig.scene)[])
     host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, size...))
     for step in 0:1
         step == 1 && change!()
@@ -70,7 +70,7 @@ function transition()
     return first, second
 end
 
-let (first, second) = transition(), moments = (0.2, 0.45, 0.8), core = ViewerCore.Core(), size = 2 .* widths(viewport(first.scene)[])
+let (first, second) = transition(), moments = (0.2, 0.45, 0.8), core = ViewerCore.Viewer(), size = 2 .* widths(viewport(first.scene)[])
     host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, size...))
     for (state, fig) in enumerate((first, second))
         bytes = host.arrays[state] = describe(fig)
