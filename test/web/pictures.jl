@@ -65,7 +65,7 @@ for figure in (lines_and_letters, pictures_and_points, depths, large_plots)
     drawing = Desktop.Figure(DEVICE, picture)
     for step in 0:1
         step == 1 && change!()
-        bytes = with_arrays(describe!(description, fig), description)
+        bytes = with_arrays(describe!(description, fig), description.new_arrays)
         write(joinpath(FOLDER, "$figure-$step.description"), bytes)
         Desktop.tell!(drawing, bytes, description.new_arrays; last = messages(bytes))
         Desktop.draw!(drawing, picture, 2)
@@ -89,7 +89,7 @@ let (first, second) = transition(), moments = (0.2, 0.45, 0.8), picture = Deskto
     drawing = Desktop.Figure(DEVICE, picture)
     for (state, fig) in enumerate((first, second))
         description = Description(; transitions = true)
-        bytes = with_arrays(describe!(description, fig), description)
+        bytes = with_arrays(describe!(description, fig), description.new_arrays)
         write(joinpath(FOLDER, "transition-$state.state"), bytes)
         Desktop.tell!(drawing, bytes, description.new_arrays; state, last = messages(bytes))
     end
