@@ -97,9 +97,13 @@ struct Kind{Attributes, Shader} <: Record
     roles::Roles
 end
 rows(width) = width == 16 ? 4 : 1
+all_differ(a, others) = all(b -> b.name != a.name, others)
 function Kind(name::String, pieces, attributes, shader)
     row, all = 0, Attribute[]
-    for a in [EVERY_PLOT; attributes]
+    ## An attribute that a kind has under the name of one of `EVERY_PLOT` takes its place.
+    own(a) = something(findfirst(b -> b.name == a.name, attributes), 0)
+    shared = [own(a) == 0 ? a : attributes[own(a)] for a in EVERY_PLOT]
+    for a in [shared; filter(a -> all_differ(a, EVERY_PLOT), attributes)]
         push!(all, Attribute(a.name, a.next_of, a.width, a.stages, row, a.steps, a.value))
         row += rows(a.width.value)
     end
@@ -141,7 +145,7 @@ const SHARED_ATTRIBUTES = length(EVERY_PLOT)
 # each two points are a line of their own. `pattern` describes the dashes: see `distance_to_dash` in `lines.wgsl`.
 const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("position", 3, 0, VERTEX | COMPUTING),
-    Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
+    Attribute("color", 4, (0, 0, 0, 1), VERTEX | FRAGMENT),
     Attribute("width", 1, 1, VERTEX | COMPUTING),
     Attribute("cap", 1, 0),
     Attribute("segments", 1, 0),
@@ -203,10 +207,11 @@ const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
 ], [shader_parts("lights.wgsl"); shader_parts("triangles.wgsl")])
 
 # One mesh at many places. `corner` are the points of the mesh, which `faces`, `uv` and `normal` belong to, and all else has
-# a value for each place.
+# a value for each place. Only the shader for the pixels uses the clip planes, because a browser may allow no more than 8 arrays in each shader.
 const MESHES = Kind("meshes", EACH_PLACE, [
     Attribute("position", 3, 0, VERTEX | COMPUTING),
-    Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
+    Attribute("color", 4, (0, 0, 0, 1), VERTEX | FRAGMENT),
+    Attribute("clip_planes", 4, 0, FRAGMENT | COMPUTING),
     Attribute("size", 3, (1, 1, 1), VERTEX | COMPUTING),
     Attribute("rotation", 4, (0, 0, 0, 1), VERTEX | COMPUTING),
     Attribute("scale", 3, (1, 1, 1)),
@@ -310,9 +315,10 @@ end
 """
 Write the text of the shader for a plot of `kind` with these `sources` and `features`. The arrays follow the two uniforms
 in the order of the attributes, but a computation has only those that say where the pieces are. After them come the buffers that the
-core makes: see `added_buffers`.
+core makes: see `added_buffers`. `covers` says that the colors of the plot replace what is behind them.
 """
-function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::UInt32)
+function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::UInt32, covers::Bool)
+    covers ? text!(bytes, t"const COVERS = true;\n") : text!(bytes, t"const COVERS = false;\n")
     text!(bytes, t"struct Plot {\n")
     for attribute in kind.attributes
         text!(bytes, t"@align(16) ", NAMES[attribute.name].text, t": ", VectorType(attribute.width), t",\n")
