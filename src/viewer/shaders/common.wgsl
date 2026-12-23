@@ -172,7 +172,10 @@ struct Painted {
   @builtin(frag_depth) depth: f32,
   //#end
   //#if HARD
+  //#if SQUARE
+  //#else
   @builtin(sample_mask) samples: u32,
+  //#end
   //#end
 }
 

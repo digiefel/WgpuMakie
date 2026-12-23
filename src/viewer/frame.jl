@@ -277,7 +277,7 @@ end
 function features_of(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
-    features = 0x00000000
+    features = Features(0)
     has_array(plot, roles.clip_planes) && (features |= CUT)
     is_picture = false
     if has_array(plot, roles.color)
@@ -299,6 +299,7 @@ function features_of(core::At{Core}, plot::At{Plot})
     end
     is_flat = kind.pieces in (EACH_POINT, EACH_SEGMENT)
     is_flat && plot.opaque && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
+    kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) == 1 && (features |= SQUARE)
     plot.see_through && (features |= SEE_THROUGH)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
@@ -352,7 +353,7 @@ function update!(core::At{Core}, plot::At{Plot})
 end
 
 # The buffers of the plot in the order of the lines `@binding` in its shader. `which` is the list that says which pieces to draw.
-function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32, which::Int = 1)
+function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, which::Int = 1)
     list = empty!(core.resources)
     push!(list, core.figure.scenes[plot.scene].uniform)
     push!(list, plot.uniform)
@@ -373,7 +374,7 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
 end
 
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
-function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::UInt32)
+function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::Features)
     computes = features & COMPUTES != 0
     ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
     covers = !computes && hides(core, plot)
@@ -386,7 +387,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         source = has_array(plot, i) ? array_of(core, plot, i).source : ONE_VALUE
         push!(sources, source)
         key = mixed(key, (source.width % UInt64) << 4 | UInt64(UInt8(source.element)))
-        is_many(source) && is_read(kind.attributes[i], features) && push!(bindings, Binding(READS_BUFFER, computes ? COMPUTING : kind.attributes[i].stages & (VERTEX | FRAGMENT)))
+        is_many(source) && is_read(kind.attributes[i], features) && push!(bindings, Binding(READS_BUFFER, stages_of(kind.attributes[i], features)))
     end
     for added in added_buffers(features)
         added.access == NO_ACCESS || push!(bindings, Binding(added.access, added.stages))
@@ -564,7 +565,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | SEE_THROUGH | LAYERS | LISTED | THINNED) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | SQUARE | SEE_THROUGH | LAYERS | LISTED | THINNED) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             if plot.way != ALL_PIECES
                 own_group = plot.selection.rest[2]
@@ -629,7 +630,7 @@ function together_pipeline!(core::At{Core})
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, UInt64(SEE_THROUGH), Int(id))
-    text!(empty!(core.shader), TOGETHER, UInt32(0))
+    text!(empty!(core.shader), TOGETHER, Features(0))
     pipeline!(core.commands, id, core.shader, (Binding(READS_SAMPLES, FRAGMENT), Binding(READS_SAMPLES, FRAGMENT));
         targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4)
     return id

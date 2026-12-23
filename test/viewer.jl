@@ -59,6 +59,18 @@ end
         @test all(is_color(seen[x, y], c) for (x, y, c) in ((45, 95, :red), (55, 95, :blue), (45, 85, :lime), (55, 85, :yellow)))
     end
 
+    @testset "Squares that overlap show no background between them" begin
+        for heights in ((0, 1), (1, 0)), color in ([:red, :blue], [1, 2])
+            fig, scene = pixels_scene()
+            places = [Point3f(50.3, 50.3, heights[1]), Point3f(50, 50, heights[2])]
+            scatter!(scene, places; color, colormap = [:red, :blue], markersize = [10, 40], marker = :rect)
+            seen = picture(fig)
+            @test all(pixel -> pixel[2] <= 3, seen[32:69, 32:69])
+            @test count_color(seen, :blue) + count_color(seen, :red) >= 40^2 - 4 * 11
+            @test is_color(seen[28, 50], :white) && is_color(seen[73, 50], :white)
+        end
+    end
+
     @testset "A dashed line has gaps, which move with the line" begin
         fig, scene = pixels_scene()
         points = Observable([Point2f(0, 50), Point2f(30, 50), Point2f(100, 50)])
