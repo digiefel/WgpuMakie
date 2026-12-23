@@ -22,9 +22,9 @@ A Makie screen that draws with the viewer written in Julia, for `WgpuMakie.activ
 in a window, in a web page ([`display_in_client`](@ref)) and into pictures.
 
 While the pointer is over a figure, a bar in its corner has tools to zoom, to select points and to read their values: see
-[`Tools`](@ref).
+[`Tools`](@ref). The user can also drag the legends and plots of a figure to another place: see [`Move`](@ref).
 
-TODO: It lacks some of what the program in Rust adds to Makie: to drag legends, labels and insets, and to add text and shapes.
+TODO: It lacks some of what the program in Rust adds to Makie: to add text and shapes with the mouse, and to move them.
 """
 mutable struct JuliaScreen <: Makie.MakieScreen
     config::ScreenConfig
