@@ -34,9 +34,6 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     window::Union{Nothing, Desktop.Window}
     # Where `colorbuffer` draws.
     picture::Union{Nothing, Desktop.Picture}
-    # The last size of the window in pixels that the figure heard of, and the one that the library knows the layout for.
-    told::NTuple{2, Int}
-    laid_out::NTuple{2, Int}
     # The time of the next try after the figure could not be drawn.
     next_try::Float64
     # The times of the first and of the last tick of the figure, by `time_ns()`.
@@ -49,7 +46,7 @@ mutable struct JuliaScreen <: Makie.MakieScreen
 end
 
 make_screen(::Val{:julia}, scene, config; shares_window) =
-    JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, (0, 0), (0, 0), 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
+    JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::JuliaScreen) = screen.open
@@ -114,7 +111,6 @@ function start_drawing!(screen::JuliaScreen, target = something(screen.window, s
     forget!(screen.description)
     screen.description = Description()
     old, screen.drawing = screen.drawing, Desktop.Figure(Desktop.device(), target)
-    screen.laid_out = (0, 0)
     isnothing(screen.window) || Desktop.show!(screen.window, screen.drawing)
     isnothing(old) || close(old)
     return
@@ -248,8 +244,8 @@ function try_later!(screen)
     return
 end
 
-# macOS shows a window at its new size when this returns and the library has drawn the figure. Elsewhere, the library waits for a moment
-# until `show_windows` has laid out the figure.
+# macOS shows a window at its new size when this returns and the library has drawn the figure. Elsewhere, the library
+# shows the old layout until `show_windows` has told it the new one.
 function lay_out!(screen::JuliaScreen)
     (isnothing(screen.window) || !trylock(FIGURE_LOCK)) && return
     try
@@ -260,15 +256,14 @@ function lay_out!(screen::JuliaScreen)
     return
 end
 
-# Tell the library what changed in the figure, and for which size of the window it is laid out. The library's thread then draws it.
+# Tell the library what changed in the figure. The library's thread then draws it.
 function tell_library!(screen::JuliaScreen)
     try
         batch = screen.description.batch
         describe!(screen.description, screen.scene)
-        isempty(batch) && screen.laid_out == screen.told && return
-        Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = isempty(batch) ? 0 : batch.used, size = screen.told)
+        isempty(batch) && return
+        Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = batch.used)
         empty!(screen.description.new_arrays)
-        screen.laid_out = screen.told
     catch
         ## An attribute can have a wrong value. By then the description counts changes as told that the library never got.
         start_drawing!(screen)
@@ -287,7 +282,6 @@ end
 
 function take_event!(screen, events, event::Desktop.Resized)
     min(event.width, event.height) > 0 || return
-    screen.told = (event.width, event.height)
     size = round.(Int, (event.width, event.height) ./ screen.window.scale)
     size == widths(events.window_area[]) || (events.window_area[] = Makie.Rect2i(0, 0, size...))
     return

@@ -6,7 +6,7 @@
 @functions(Glfw, glfwInit, glfwGetError, glfwGetPlatform, glfwWindowHint, glfwDefaultWindowHints, glfwCreateWindow, glfwDestroyWindow, glfwHideWindow,
     glfwSetWindowTitle, glfwSetWindowSize, glfwSetWindowPos, glfwGetWindowAttrib, glfwGetWindowSize, glfwGetFramebufferSize, glfwGetWindowContentScale,
     glfwGetPrimaryMonitor, glfwGetMonitorContentScale, glfwGetVideoMode, glfwPollEvents, glfwWaitEvents, glfwWaitEventsTimeout,
-    glfwPostEmptyEvent, glfwGetTime, glfwGetWin32Window, glfwGetCocoaWindow, glfwGetX11Window, glfwGetWaylandDisplay, glfwGetWaylandWindow,
+    glfwPostEmptyEvent, glfwGetWin32Window, glfwGetCocoaWindow, glfwGetX11Window, glfwGetWaylandDisplay, glfwGetWaylandWindow,
     glfwSetFramebufferSizeCallback, glfwSetWindowRefreshCallback, glfwSetWindowIconifyCallback, glfwSetWindowCloseCallback, glfwSetCursorPosCallback,
     glfwSetMouseButtonCallback, glfwSetKeyCallback, glfwSetCharCallback, glfwSetCursorEnterCallback, glfwSetWindowFocusCallback, glfwSetDropCallback,
     glfwSetScrollCallback)
@@ -39,4 +39,3 @@ window_size(app, handle::Handle) = two((x, y) -> (@glfw app.glfw.glfwGetWindowSi
 frame_size(app, handle::Handle) = two((x, y) -> (@glfw app.glfw.glfwGetFramebufferSize(handle::Handle, x::Ptr{Cint}, y::Ptr{Cint})::Cvoid), app.own, Cint)
 # How many pixels a unit of the figure has: 2 on most screens of a Mac, and what the user chose in the settings elsewhere.
 window_scale(app, handle::Handle) = Float64(two((x, y) -> (@glfw app.glfw.glfwGetWindowContentScale(handle::Handle, x::Ptr{Cfloat}, y::Ptr{Cfloat})::Cvoid), app.own, Cfloat)[1])
-time_now(app) = @glfw app.glfw.glfwGetTime()::Cdouble

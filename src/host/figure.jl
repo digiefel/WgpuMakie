@@ -22,9 +22,6 @@ struct Figure <: Record
     # Whether the window shows the figure as the core knows it, and whether drawing it failed.
     drawn::Bool
     failed::Bool
-    # The size of the window in pixels that the last message was made for.
-    width::Int
-    height::Int
 end
 
 "Make a figure for windows and pictures with the format of `screen`."
@@ -32,7 +29,7 @@ function open_figure(card::At{Card}, screen::At{Screen})
     figure = At{Figure}(take(sizeof(Figure)))
     address(figure) == 0 && fault()
     store!(address(figure.region), Region())
-    store!(address(figure), Figure(card, open_core(), open_runner(card, screen), Region(), Items{UInt8}(figure.region), false, false, 0, 0))
+    store!(address(figure), Figure(card, open_core(), open_runner(card, screen), Region(), Items{UInt8}(figure.region), false, false))
     return figure
 end
 "Give back all that the figure has. No window may show it any more."
@@ -83,17 +80,12 @@ function take_faults!(figure::At{Figure})
 end
 
 """
-Read a message of `bytes` bytes about the figure `state`. `arrays` is the address of `count` [`GivenArray`](@ref)s. The program made the
-message for a window of `width` x `height` pixels.
+Read a message of `bytes` bytes about the figure `state`. `arrays` is the address of `count` [`GivenArray`](@ref)s.
 """
-function tell!(figure::At{Figure}, state::Int, message::Address, bytes::Int, arrays::Address, count::Int, width::Int, height::Int)
+function tell!(figure::At{Figure}, state::Int, message::Address, bytes::Int, arrays::Address, count::Int)
     lock_for!(figure)
-    works = true
-    if bytes > 0
-        works = run!(figure, At{Screen}(0), read!(figure.core, message, bytes, state).items, arrays, count)
-        figure.drawn = false
-    end
-    figure.width, figure.height = width, height
+    works = run!(figure, At{Screen}(0), read!(figure.core, message, bytes, state).items, arrays, count)
+    figure.drawn = false
     unlock_for!(figure)
     return works
 end

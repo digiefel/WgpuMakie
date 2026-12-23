@@ -73,6 +73,21 @@ end
         @test !any(after[1:9]) && after[12:100] == before[2:90]
     end
 
+    @testset "A figure stays at the upper left of a picture with another size" begin
+        fig = Figure(size = (300, 200))
+        lines!(Axis(fig[1, 1]; title = "Title"), 1:10)
+        usual = picture(fig)
+        for (width, height) in ((400, 280), (250, 150))
+            other = Desktop.Picture(DEVICE, width, height)
+            viewer = TestViewer(fig)
+            draw!(viewer, fig)
+            Desktop.draw!(viewer.figure, other, 1)
+            both = (1:min(width, 300), 1:min(height, 200))
+            ## The card rounds colors in another place of the picture differently.
+            @test all(maximum(abs.(Int.(a) .- Int.(b))) <= 1 for (a, b) in zip(Desktop.pixels(other)[both...], usual[both...]))
+        end
+    end
+
     @testset "Letters keep their holes, and glow and stroke surround them" begin
         fig, scene = pixels_scene()
         text!(scene, 50, 50; text = "O", fontsize = 80, align = (:center, :center), color = :black)

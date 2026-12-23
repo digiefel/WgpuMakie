@@ -28,7 +28,6 @@ place(at::At) = Ptr{Cvoid}(address(at))
     wait!(signal::At{Signal}, lock::At{Lock}) =
         (@ccall kernel32.SleepConditionVariableSRW(place(signal)::Ptr{Cvoid}, place(lock)::Ptr{Cvoid}, 0xffffffff::UInt32, 0x00000000::UInt32)::Cint; nothing)
     signal!(signal::At{Signal}) = @ccall kernel32.WakeAllConditionVariable(place(signal)::Ptr{Cvoid})::Cvoid
-    pause() = @ccall kernel32.Sleep(0x00000001::UInt32)::Cvoid
 else
     set_up!(lock::At{Lock}) = (@ccall libc.pthread_mutex_init(place(lock)::Ptr{Cvoid}, C_NULL::Ptr{Cvoid})::Cint; nothing)
     set_up!(signal::At{Signal}) = (@ccall libc.pthread_cond_init(place(signal)::Ptr{Cvoid}, C_NULL::Ptr{Cvoid})::Cint; nothing)
@@ -37,8 +36,6 @@ else
     "Give `lock` back, wait for the signal, and take the lock again. It can return without a signal."
     wait!(signal::At{Signal}, lock::At{Lock}) = (@ccall libc.pthread_cond_wait(place(signal)::Ptr{Cvoid}, place(lock)::Ptr{Cvoid})::Cint; nothing)
     signal!(signal::At{Signal}) = (@ccall libc.pthread_cond_broadcast(place(signal)::Ptr{Cvoid})::Cint; nothing)
-    "Let other threads run for a millisecond."
-    pause() = (@ccall libc.usleep(0x000003e8::Cuint)::Cint; nothing)
 end
 
 # ## A thread

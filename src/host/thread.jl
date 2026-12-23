@@ -121,14 +121,13 @@ function viewer_live(place::Address)
 end
 viewer_go_on(place::Address) = live!(At{App}(place))
 function live!(app::At{App})
-    all_drawn = true
-    while !app.stops
+    while true
         do_tasks!(app)
-        app.stops && break
-        all_drawn ? (@glfw app.glfw.glfwWaitEvents()::Cvoid) : (@glfw app.glfw.glfwWaitEventsTimeout(RETRY::Cdouble)::Cvoid)
+        app.stops && return nothing
+        ## Before the wait, because a task can change a window without an event: Wayland tells a new size within the call that asks for it.
         all_drawn = draw_windows!(app)
+        all_drawn ? (@glfw app.glfw.glfwWaitEvents()::Cvoid) : (@glfw app.glfw.glfwWaitEventsTimeout(RETRY::Cdouble)::Cvoid)
     end
-    return nothing
 end
 
 """

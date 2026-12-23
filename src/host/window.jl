@@ -53,8 +53,6 @@ struct Window <: Record
     hovered::Bool
     # Whether the window has a new size since the program last asked.
     has_new_size::Bool
-    # When the program last took the events, by the clock of GLFW.
-    asked::Float64
     # The request to Wayland to tell when the next frame is due, or null: see `wayland.jl`.
     next_frame::Ptr{Cvoid}
 end
@@ -76,7 +74,6 @@ end
 "Move up to `room` events to the address `to`. Returns how many. Any thread can call this."
 function take_events!(window::At{Window}, to::Address, room::Int)
     app = window.app
-    window.asked = time_now(app)
     lock!(app.lock)
     events = window.events
     count = min(length(events), room)
@@ -115,7 +112,7 @@ function open_window!(app::At{App}, width::Int, height::Int, title::Address, vis
     address(window) == 0 && fault()
     store!(address(window.region), Region())
     hovered = (@glfw app.glfw.glfwGetWindowAttrib(handle::Handle, HOVERED::Cint)::Cint) == Cint(1)
-    store!(address(window), Window(app, handle, screen, At{Figure}(0), Region(), Items{Event}(window.region), window_scale(app, handle), true, false, false, hovered, false, time_now(app), C_NULL))
+    store!(address(window), Window(app, handle, screen, At{Figure}(0), Region(), Items{Event}(window.region), window_scale(app, handle), true, false, false, hovered, false, C_NULL))
     push!(app.windows, address(window))
     if has_fault(card)
         close_window!(window)
@@ -231,16 +228,14 @@ function draw_window!(window::At{Window})
     return true
 end
 
-# How long a new size waits for the program to lay out the figure, in seconds.
-const LAYOUT_WAIT = 0.05
-# A program that has time takes the events at each refresh of the screen. One that has not done so for this long, in seconds, computes.
-const BUSY_AFTER = 0.04
-
-# The user drags the edge of the window. Draw the figure at the new size as soon as the program has laid it out, or as it is if the
-# program takes longer than `LAYOUT_WAIT`, for example because Julia computes or collects garbage.
+# The user drags the edge of the window. The window shows the figure at the new size at once, still laid out for the old size, and once more
+# when the program has laid it out for the new one:
 #
-# GLFW gives the new size while the user still drags. macOS and Windows then return from `glfwWaitEvents` only when the user lets go,
-# so the window has to draw within this call.
+#     system          draws the new size
+#     ──────────────  ────────────────────────────────────────────────────────────────────────────────────────────────────────
+#     X11, Wayland    in `draw_windows!`, when GLFW has given all events that wait, so several new sizes need one frame
+#     Windows         here, because `glfwWaitEvents` returns only when the user lets go of the edge
+#     macOS           here for the same reason. This is the main thread, so the program lays out the figure first: see `App`
 function changed_size(window::At{Window}, width::Int, height::Int)
     app, screen = window.app, window.screen
     window.scale = window_scale(app, window.handle)
@@ -251,20 +246,12 @@ function changed_size(window::At{Window}, width::Int, height::Int)
     unlock!(app.card.lock)
     note!(window, Event(RESIZED, 0, Float64(width), Float64(height)))
     window.has_new_size = true
-    (min(width, height) > 0 && address(figure) != 0) || return tell_program(app)
-    if app.resized != C_NULL
+    if app.resized != C_NULL && min(width, height) > 0 && address(figure) != 0
         ccall(app.resized, Cvoid, (Address,), address(window))
         return nothing
     end
-    tell_program(app)
-    start = time_now(app)
-    is_busy = start - window.asked > BUSY_AFTER
-    while !is_busy && !(figure.width == width && figure.height == height)
-        pause()
-        is_busy = time_now(app) - start > LAYOUT_WAIT
-    end
-    draw_window!(window)
-    return nothing
+    Sys.iswindows() && draw_window!(window)
+    return tell_program(app)
 end
 
 # ## What GLFW calls
