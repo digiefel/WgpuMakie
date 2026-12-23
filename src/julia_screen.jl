@@ -45,13 +45,10 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     # The times of the first and of the last tick of the figure, by `time_ns()`.
     opened::UInt64
     ticked::UInt64
-<<<<<<< HEAD
     # Whether the figure got a new picture since its last tick, which the next tick tells.
     is_new::Bool
-=======
     # The time of the last change of the figure and of the last input.
     changed::Float64
->>>>>>> claude/rest-between-changes
     open::Bool
     closed::Base.Event
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
@@ -72,13 +69,9 @@ end
 
 function make_screen(::Val{:julia}, scene, config; shares_window)
     updated = Observable(nothing)
-<<<<<<< HEAD
-    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
-=======
-    screen = JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), 0.0, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    screen = JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
     screen.description = new_description(screen)
     return screen
->>>>>>> claude/rest-between-changes
 end
 new_description(screen::JuliaScreen) = Description(; tell = () -> end_rest!(screen))
 # Look at the figure at once, because something changed. A page looks again by itself.
@@ -310,7 +303,7 @@ function show_changes!(screen::JuliaScreen)
         @error "Failed to describe the figure" exception = (error, catch_backtrace())
         try_later!(screen)
     end
-    isnothing(screen.window) || (screen.window.rests = may_rest(screen))
+    screen.window isa Desktop.Window && (screen.window.rests = may_rest(screen))
     return
 end
 # A window rests if nothing happened in the last second. The pointer over it can move at any time, and a listener of the ticks may animate
