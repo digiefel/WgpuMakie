@@ -36,6 +36,8 @@
     VIEWPORT
     DRAW
     DRAW_INDEXED
+    DRAW_INDIRECT
+    DRAW_INDEXED_INDIRECT
     FINISH
 end
 
@@ -54,13 +56,25 @@ Base.empty!(list::Commands) = (empty!(list.words); list)
 Base.isempty(list::Commands) = isempty(list.words)
 Base.length(list::Commands) = length(list.words)
 Base.push!(list::Commands, word::UInt32) = push!(list.words, word)
+add!(list::Commands, words::NTuple{N, UInt32}) where {N} = (append!(list.words, words); nothing)
 Base.setindex!(list::Commands, word::UInt32, i::Int) = list.words[i] = word
 
-word!(list, word::UInt32) = (push!(list, word); nothing)
-word!(list, value::Float32) = word!(list, reinterpret(UInt32, value))
-word!(list, value::Union{Bool, Integer}) = word!(list, value % UInt32)
-word!(list, value::Enum) = word!(list, reinterpret(UInt32, value))
-word!(list, values::Tuple) = (foreach(value -> word!(list, value), values); nothing)
+word(value::Union{Float32, Enum}) = reinterpret(UInt32, value)
+word(value::Union{Bool, Integer}) = value % UInt32
+word!(list, value) = (push!(list, word(value)); nothing)
+# Write all values at once, those of tuples inside the tuple too, so that the list needs room only once.
+word!(list, values::Tuple) = add!(list, words(values))
+@generated function words(values::Tuple)
+    all = []
+    function collect!(place, type)
+        type <: Tuple || return push!(all, :(word($place)))
+        for i in 1:fieldcount(type)
+            collect!(:($place[$i]), fieldtype(type, i))
+        end
+    end
+    collect!(:values, values)
+    return :(($(all...),))
+end
 
 # Bytes, after their number, filled up to whole words.
 function bytes!(list, bytes)
@@ -87,10 +101,8 @@ end
 
 # Write a command with `arguments`. `rest` writes the arguments of which there can be many.
 @inline function command!(rest, list, operation::Operation, arguments::Tuple)
-    word!(list, operation)
-    at = length(list) + 1
-    word!(list, 0)
-    word!(list, arguments)
+    at = length(list) + 2
+    word!(list, (operation, 0, arguments))
     rest()
     list[at] = (length(list) - at) % UInt32
     return nothing
@@ -100,7 +112,8 @@ end
 # ## Buffers
 
 # What a buffer or a texture is for. The numbers are those of WebGPU.
-const INDEX, UNIFORM, STORAGE, INDIRECT = 0x0010, 0x0040, 0x0080, 0x0100
+# A test reads a buffer back with `READ_BACK`.
+const READ_BACK, INDEX, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0040, 0x0080, 0x0100
 const COPIED, TEXTURE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0010
 
 "Make a buffer of `size` bytes on the graphics card."
@@ -110,9 +123,27 @@ buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)
 function write!(list, buffer, offset, numbers)
     return command!(list, WRITE, (buffer, offset)) do
         word!(list, 4 * length(numbers))
-        for number in numbers
-            word!(list, Float32(number))
-        end
+        words!(list, numbers)
+    end
+end
+function words!(list, numbers)
+    for number in numbers
+        word!(list, Float32(number))
+    end
+    return nothing
+end
+function words!(list::List{UInt32}, numbers::List{Float32})
+    start = length(list) + 1
+    set_length!(list, start - 1 + length(numbers))
+    copy_bytes!(place_of(list, start), place_of(numbers, 1), 4 * length(numbers))
+    return nothing
+end
+
+"Write a list of whole numbers into a buffer, from the byte `offset` on."
+function write_whole!(list, buffer, offset, numbers)
+    return command!(list, WRITE, (buffer, offset)) do
+        word!(list, 4 * length(numbers))
+        word!(list, numbers)
     end
 end
 
@@ -144,7 +175,7 @@ drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 # A *pipeline* is a shader compiled for the graphics card, with the settings to draw with it.
 
 # What a shader reads or writes, in the order of the numbers after `@binding`, and the stage that uses it.
-@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES
+@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES NO_ACCESS
 const VERTEX, FRAGMENT, COMPUTING = 0x1, 0x2, 0x4
 struct Binding
     access::Access
@@ -172,8 +203,7 @@ const NO_DEPTH = Depth(SCREEN_FORMAT, ALWAYS, false)
 function bindings!(list, bindings)
     word!(list, length(bindings))
     for binding in bindings
-        word!(list, binding.access)
-        word!(list, binding.stages)
+        word!(list, (binding.access, binding.stages))
     end
     return nothing
 end
@@ -186,8 +216,7 @@ function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples 
     return command!(list, RENDER_PIPELINE, (id, topology, samples, depth.format, depth.test, depth.writes)) do
         word!(list, length(targets))
         for target in targets
-            word!(list, target.format)
-            word!(list, target.blend)
+            word!(list, (target.format, target.blend))
         end
         bindings!(list, bindings)
         bytes!(list, text_bytes(code))
@@ -209,19 +238,17 @@ struct Level
     texture::UInt32
     level::UInt32
 end
-resource!(list, buffer::Integer) = word!(list, (0, buffer, 0))
-resource!(list, level::Level) = word!(list, (1, level.texture, level.level))
+resource(buffer::Integer) = (0, buffer, 0)
+resource(level::Level) = (1, level.texture, level.level)
 
 "Make a group: the buffers and textures for the bindings of `pipeline`, in their order."
 function group!(list, id, pipeline, resources...)
-    return command!(list, GROUP, (id, pipeline, length(resources))) do
-        foreach(resource -> resource!(list, resource), resources)
-    end
+    return command!(list, GROUP, id, pipeline, length(resources), map(resource, resources))
 end
 function group!(list, id, pipeline, buffers::Union{Vector{UInt32}, List{UInt32}})
     return command!(list, GROUP, (id, pipeline, length(buffers))) do
         for buffer in buffers
-            resource!(list, buffer)
+            word!(list, resource(buffer))
         end
     end
 end
@@ -270,6 +297,15 @@ draw!(list, pipeline, group, corners, pieces = 1) = command!(list, DRAW, pipelin
 
 "Draw the corners whose numbers are in the buffer `indices`, `pieces` times."
 draw_indexed!(list, pipeline, group, indices, corners, pieces = 1) = command!(list, DRAW_INDEXED, pipeline, group, indices, corners, pieces)
+
+"""
+Draw as many corners and pieces as five whole numbers in the buffer `counts` say, from the byte `offset` on: the corners, the pieces, and
+three zeros. A shader can write them, so that the graphics card decides how much it draws.
+"""
+draw_indirect!(list, pipeline, group, counts, offset) = command!(list, DRAW_INDIRECT, pipeline, group, counts, offset)
+
+"The same with the numbers of the corners in the buffer `indices`."
+draw_indexed_indirect!(list, pipeline, group, indices, counts, offset) = command!(list, DRAW_INDEXED_INDIRECT, pipeline, group, indices, counts, offset)
 
 "End the picture, and show it."
 finish!(list) = command!(list, FINISH)

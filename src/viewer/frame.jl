@@ -28,7 +28,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     if core.size != (width, height) || core.px != px
         core.size, core.px = (width, height), px
         texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4)
-        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4)
+        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
         for state in core.states
             for scene in state.scenes
                 scene.changed = true
@@ -39,14 +39,19 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     for i in figure.order
         update!(core, figure.scenes[i])
     end
+    choose_ways!(core, figure)
     for i in figure.order
         scene = figure.scenes[i]
+        is_shown(core, scene) || continue
         for k in scene.plots
             update!(core, figure.plots[k])
         end
     end
     measure_dashes!(core)
+    choose_points!(core)
+    ## A scene outside of the picture keeps its changes until it comes into view, such as an item of a list that scrolls.
     for i in figure.order
+        is_shown(core, figure.scenes[i]) || continue
         figure.scenes[i].changed = false
         for k in figure.scenes[i].plots
             figure.plots[k].changed = false
@@ -70,35 +75,53 @@ function sort_parts!(core::At{Core}, figure::At{Figure})
         plot.exists && push!(figure.scenes[plot.scene].plots, i)
     end
     ## `translate!` lifts a plot, and then the order in which the plots were added decides, as in the other backends.
-    height(i) = figure.plots[i].height
     for scene in figure.scenes
-        sort_list!((a, b) -> (height(a), figure.plots[a].order) < (height(b), figure.plots[b].order), scene.plots, core.sorted_plots)
+        ranked = empty!(core.ranked)
+        for i in scene.plots
+            push!(ranked, Ranked(figure.plots[i].height, figure.plots[i].order, i))
+        end
+        take_sorted!(scene.plots, core)
     end
     for i in figure.order
         scene = figure.scenes[i]
         scene.group = group_of(figure, i)
         scene.changed = true
     end
-    empty!(figure.groups)
+    ranked = empty!(core.ranked)
     for i in figure.order
-        figure.scenes[i].group == i && push!(figure.groups, Group(i, false))
-        figure.scenes[i].parent == 0 && push!(figure.groups, Group(i, true))
+        z = figure.scenes[i].z
+        figure.scenes[i].group == i && push!(ranked, Ranked(z > RAISED ? z : 0, 0, i))
+        ## The negative number stands for the raised plots of the figure itself.
+        figure.scenes[i].parent == 0 && push!(ranked, Ranked(Inf, 0, -i))
     end
-    height_of(group) = (z = figure.scenes[group.scene].z; group.raised ? Inf32 : z > RAISED ? z : 0.0f0)
-    sort_list!((a, b) -> height_of(a) < height_of(b), figure.groups, core.sorted_groups)
+    sort_list!(ranked, core.spare_ranked)
+    empty!(figure.groups)
+    for group in ranked
+        push!(figure.groups, Group(abs(group.number), group.number < 0))
+    end
     figure.sorted = true
+    return nothing
+end
+# Give `plots` the plots of `core.ranked`, sorted.
+function take_sorted!(plots::List{Int}, core::At{Core})
+    sort_list!(core.ranked, core.spare_ranked)
+    for (k, plot) in enumerate(core.ranked)
+        plots[k] = plot.number
+    end
     return nothing
 end
 
 # The scene that starts the group of scene `i`.
 function group_of(figure::At{Figure}, i::Int)
-    while true
+    ## In a damaged message, scenes can be each other's parents.
+    for _ in figure.scenes
         scene = figure.scenes[i]
         scene.parent == 0 && return i
         parent = figure.scenes[scene.parent]
         (parent.parent == 0 || scene.z - parent.z > RAISED) && return i
         i = scene.parent
     end
+    return fault()
 end
 
 # ## Scenes
@@ -106,10 +129,14 @@ end
 # A rectangle of the picture in whole pixels: its left and top edges, its width and its height.
 const Rectangle = NTuple{4, Int}
 whole(x::Float32) = unsafe_trunc(Int, round(x))
+# Makie counts y from the lower edge of the figure. While the user drags the edge of a window, the picture has another size than the one that
+# Makie laid out the figure for. The figure then stays at the upper left, and nothing in it moves until the new layout comes.
 function place(core::At{Core}, area::NTuple{4, Float32})
     x, y, width, height = area .* core.px
     h = max(whole(height), 1)
-    return (whole(x), whole(core.size[2] - (y + h)), max(whole(width), 1), h)
+    laid_out = core.figure.size[2] * core.px
+    bottom = laid_out == 0 || abs(core.size[2] - laid_out) < core.px ? Float32(core.size[2]) : laid_out
+    return (whole(x), whole(bottom - (y + h)), max(whole(width), 1), h)
 end
 on_screen(core::At{Core}, r::Rectangle) = overlap(r, (0, 0, core.size[1], core.size[2]))
 function overlap(a::Rectangle, b::Rectangle)
@@ -131,9 +158,7 @@ function update!(core::At{Core}, scene::At{Scene})
     for i in 1:5
         append_matrix!(numbers, inverse(cut(camera(scene, i - 1), whole_place, seen)))
     end
-    push!(numbers, Float32(seen[3]))
-    push!(numbers, Float32(seen[4]))
-    push!(numbers, core.px)
+    push!(numbers, seen[3], seen[4], seen[1], seen[2], core.px)
     append_lights!(numbers, scene)
     send!(core, scene.uniform, numbers, !scene.made, SCENE_BYTES)
     scene.made = true
@@ -142,13 +167,11 @@ end
 
 # A light has this many numbers, and a scene at most this many lights, as in `common.wgsl`.
 const LIGHT, MOST_LIGHTS = 20, 64
-const SCENE_BYTES = 4 * (10 * 16 + 8 + LIGHT * MOST_LIGHTS)
+const SCENE_BYTES = 4 * (10 * 16 + 12 + LIGHT * MOST_LIGHTS)
 
 function append_lights!(numbers::List{Float32}, scene::At{Scene})
     count = min(length(scene.lights) ÷ LIGHT, MOST_LIGHTS)
-    push!(numbers, Float32(count))
-    foreach(value -> push!(numbers, value), scene.ambient)
-    push!(numbers, 0.0f0)
+    push!(numbers, count, 0, 0, scene.ambient..., 0)
     for i in 0:(count - 1)
         first = length(numbers)
         for k in 1:LIGHT
@@ -173,7 +196,7 @@ const TURNS = -1
 root(x::Float64) = Base.Math.sqrt_llvm(x)
 
 # The camera of a space, with the numbers of `space` in `kinds.jl`: from its units to the picture.
-function camera(scene::At{Scene}, space::Int)
+@noinline function camera(scene::At{Scene}, space::Int)
     width, height = Float64(max(scene.area[3], 1.0f0)), Float64(max(scene.area[4], 1.0f0))
     space == 0 && return map(Float64, scene.projectionview)
     space == 1 && return (2 / width, 0.0, 0.0, 0.0, 0.0, 2 / height, 0.0, 0.0, 0.0, 0.0, -1.0e-4, 0.0, -1.0, -1.0, 0.0, 1.0)
@@ -191,12 +214,7 @@ function send!(core::At{Core}, uniform::UInt32, numbers::List{Float32}, is_new::
 end
 
 const Matrix4 = NTuple{16, Float64}
-function append_matrix!(numbers::List{Float32}, matrix::Matrix4)
-    for value in matrix
-        push!(numbers, Float32(value))
-    end
-    return nothing
-end
+@noinline append_matrix!(numbers::List{Float32}, matrix::Matrix4) = add!(numbers, map(Float32, matrix))
 
 # A scene can lie partly outside of the picture, but Safari refuses to draw into a rectangle that does. So the camera shows
 # only the part of the scene that is `seen` in the picture. `whole` is where the entire scene would be.
@@ -211,8 +229,13 @@ function cut(matrix::Matrix4, whole::Rectangle, seen::Rectangle)
     end
 end
 
+# The product of two matrices.
+@noinline times(a::Matrix4, b::Matrix4) = ntuple(Val(16)) do i
+    row, column = (i - 1) & 3 + 1, 4 * ((i - 1) >> 2)
+    a[row] * b[column + 1] + a[row + 4] * b[column + 2] + a[row + 8] * b[column + 3] + a[row + 12] * b[column + 4]
+end
 # The inverse of a matrix, from the determinants of its 2 x 2 parts.
-function inverse(m::Matrix4)
+@noinline function inverse(m::Matrix4)
     a(i, j) = m[4i + j + 1]
     s0, s1, s2 = a(0, 0) * a(1, 1) - a(1, 0) * a(0, 1), a(0, 0) * a(1, 2) - a(1, 0) * a(0, 2), a(0, 0) * a(1, 3) - a(1, 0) * a(0, 3)
     s3, s4, s5 = a(0, 1) * a(1, 2) - a(1, 1) * a(0, 2), a(0, 1) * a(1, 3) - a(1, 1) * a(0, 3), a(0, 2) * a(1, 3) - a(1, 2) * a(0, 3)
@@ -234,9 +257,9 @@ end
 # ## Plots
 
 # Whether attribute `i` of the plot is an array. `i` is 0 if the kind lacks the attribute.
-has_array(plot::At{Plot}, i::Int) = i != 0 && plot.arrays[i] != 0
-array_of(core::At{Core}, plot::At{Plot}, i::Int) = core.figure.arrays[plot.arrays[i]]
-value_of(plot::At{Plot}, kind::At{<:Kind}, i::Int) = i == 0 ? 0.0f0 : plot.values[4 * place(kind, i) + 1]
+@noinline has_array(plot::At{Plot}, i::Int) = i != 0 && plot.arrays[i] != 0
+@noinline array_of(core::At{Core}, plot::At{Plot}, i::Int) = core.figure.arrays[plot.arrays[i]]
+@noinline value_of(plot::At{Plot}, kind::At{<:Kind}, i::Int) = i == 0 ? 0.0f0 : plot.values[4 * place(kind, i) + 1]
 
 # How many points or triangles the plot has.
 function count_pieces(core::At{Core}, plot::At{Plot})
@@ -278,6 +301,9 @@ function features_of(core::At{Core}, plot::At{Plot})
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
     end
+    plot.has_layers && (features |= LAYERS)
+    plot.way == IN_PARTS && (features |= LISTED)
+    plot.way == WITH_FEWER_POINTS && (features |= THINNED)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
     return features
@@ -309,32 +335,47 @@ function update!(core::At{Core}, plot::At{Plot})
     end
     send!(core, plot.uniform, plot.values, plot.pipeline == 0)
     pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
-    count = features & DASHES != 0 ? make_room!(core, plot) : false
-    if pipeline != plot.pipeline || made != plot.drawn_with || count
+    is_new = features & DASHES != 0 && make_room!(core, plot)
+    plot.way == ALL_PIECES || (is_new |= make_room!(core, plot, plot.selection))
+    if pipeline != plot.pipeline || made != plot.drawn_with || is_new
         plot.pipeline, plot.drawn_with = pipeline, made
         group!(core.commands, plot.group, pipeline, resources!(core, plot, kind, features))
+    end
+    if plot.way == ALL_PIECES
+        plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
+    else
+        update_selection!(core, plot, kind, features)
     end
     return nothing
 end
 
-# The buffers of the plot in the order of the lines `@binding` in its shader, after the two uniforms.
-function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32)
+# The buffers of the plot in the order of the lines `@binding` in its shader. `which` is the list that says which pieces to draw.
+function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32, which::Int = 1)
     list = empty!(core.resources)
     push!(list, core.figure.scenes[plot.scene].uniform)
     push!(list, plot.uniform)
     for i in 1:length(kind.attributes)
-        kind.attributes[i].stages != 0 && has_array(plot, i) && push!(list, array_of(core, plot, i).buffer)
+        is_read(kind.attributes[i], features) && has_array(plot, i) && push!(list, array_of(core, plot, i).buffer)
     end
-    features & NEEDS_LENGTHS != 0 && push!(list, plot.lengths.buffer)
+    for added in added_buffers(features)
+        added.access == NO_ACCESS || push!(list, buffer_of(core, plot, added.name, which))
+    end
     return list
 end
-const NEEDS_LENGTHS = DASHES | FIRST | SECOND | THIRD
-const COMPUTES = FIRST | SECOND | THIRD
+function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
+    name == LENGTHS_BUFFER && return plot.lengths.buffer
+    name == LIST_BUFFER && return which == 1 ? plot.selection.lists[1] : plot.selection.lists[2]
+    name == FARTHEST_BUFFER && return core.farthest
+    name == BITS_BUFFER && return plot.selection.bits
+    return plot.selection.blocks
+end
 
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
 function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::UInt32)
     computes = features & COMPUTES != 0
-    key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw))
+    ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
+    covers = !computes && hides(core, plot)
+    key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1)
     sources = empty!(core.sources)
     bindings = empty!(core.bindings)
     push!(bindings, Binding(READS_UNIFORM, computes ? COMPUTING : VERTEX | FRAGMENT))
@@ -343,10 +384,11 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         source = has_array(plot, i) ? array_of(core, plot, i).source : ONE_VALUE
         push!(sources, source)
         key = mixed(key, (source.width % UInt64) << 4 | UInt64(UInt8(source.element)))
-        stages = kind.attributes[i].stages
-        is_many(source) && stages != 0 && push!(bindings, Binding(READS_BUFFER, computes ? COMPUTING : stages))
+        is_many(source) && is_read(kind.attributes[i], features) && push!(bindings, Binding(READS_BUFFER, computes ? COMPUTING : kind.attributes[i].stages & (VERTEX | FRAGMENT)))
     end
-    features & NEEDS_LENGTHS != 0 && push!(bindings, Binding(computes ? WRITES_BUFFER : READS_BUFFER, computes ? COMPUTING : FRAGMENT))
+    for added in added_buffers(features)
+        added.access == NO_ACCESS || push!(bindings, Binding(added.access, added.stages))
+    end
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
@@ -362,7 +404,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         elseif features & NUMBERS != 0
             pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth)
         else
-            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, COVER),), topology, samples = 4, depth)
+            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth)
         end
     end
     return id
@@ -382,11 +424,17 @@ end
 
 """
 Tell the core that the host has compiled another shader. The host leaves out what it has no shader for yet, so the next
-picture computes the lengths of all dashed lines again.
+picture computes the lengths of all dashed lines and the points of all large lines again. It also forgets which pieces of
+the large plots were visible in the last picture: if only some of the shaders that find them were ready, the list of those
+pieces is wrong.
 """
 function shader_ready!(core::At{Core})
     for scene in core.figure.scenes
         scene.changed = true
+    end
+    for plot in core.figure.plots
+        plot.changed |= plot.way != ALL_PIECES
+        plot.selection.is_outdated = true
     end
     return nothing
 end
@@ -433,8 +481,18 @@ function draw_groups!(core::At{Core})
         drawn += 1
         shown_in = drawn == groups ? UInt32(SCREEN) : NOTHING
         see_through = has_plots(core, group, true)
-        render!(list, Attachment(PICTURE_COLORS, see_through ? NOTHING : shown_in, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
-        draw!(core, group)
+        resolved = see_through ? NOTHING : shown_in
+        if is_in_parts(core, group)
+            render!(list, Attachment(PICTURE_COLORS, NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+            draw!(core, group, HIDING_PASS)
+            test_pieces!(core, group)
+            render!(list, Attachment(PICTURE_COLORS, resolved, false, clear); depth = PICTURE_DEPTHS)
+            draw!(core, group, MISSING_PASS)
+            draw!(core, group, MIXING_PASS)
+        else
+            render!(list, Attachment(PICTURE_COLORS, resolved, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+            draw!(core, group)
+        end
         see_through && draw_transparent!(core, group, shown_in)
     end
     return nothing
@@ -455,9 +513,31 @@ function has_plots(core::At{Core}, group::Group, see_through::Bool = false)
     return false
 end
 
-# Which plots to draw, and how.
-@enum Pass OPAQUE_PASS SEE_THROUGH_PASS NUMBERS_PASS
-is_in(pass::Pass, plot::At{Plot}) = pass == NUMBERS_PASS || plot.see_through == (pass == SEE_THROUGH_PASS)
+# Whether a plot of the group is drawn in parts.
+function is_in_parts(core::At{Core}, group::Group)
+    figure = core.figure
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
+        end
+    end
+    return false
+end
+
+# Which plots to draw, and how. The last three are those of a group in parts: the plots that hide something, their missing pieces, and the
+# plots that mix with what is behind them.
+@enum Pass OPAQUE_PASS SEE_THROUGH_PASS NUMBERS_PASS HIDING_PASS MISSING_PASS MIXING_PASS
+function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
+    pass == NUMBERS_PASS && return true
+    pass == SEE_THROUGH_PASS && return plot.see_through
+    plot.see_through && return false
+    pass == OPAQUE_PASS && return true
+    pass == MISSING_PASS && return plot.way == IN_PARTS
+    return hides(core, plot) == (pass == HIDING_PASS)
+end
 
 function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]))
     for i in core.figure.order
@@ -473,20 +553,44 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
     viewport!(core.commands, x, y, width, height, shown)
     for k in scene.plots
         plot = core.figure.plots[k]
-        is_in(group, scene, plot) && is_in(pass, plot) && is_drawn(core, scene, plot) || continue
+        is_in(group, scene, plot) && is_in(pass, core, plot) && is_drawn(core, scene, plot) || continue
         kind = KINDS[plot.kind]
         pieces = count_pieces(core, plot)
-        pipeline = pass == NUMBERS_PASS ? pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) & ~(HARD | SEE_THROUGH) | NUMBERS) : plot.pipeline
+        if plot.way != ALL_PIECES && pass != NUMBERS_PASS
+            draw_selected!(core, plot, kind, pass)
+            continue
+        end
+        pipeline, own_group = plot.pipeline, plot.group
+        if pass == NUMBERS_PASS
+            features = features_of(core, plot) & ~(HARD | SEE_THROUGH | LAYERS | LISTED | THINNED) | NUMBERS
+            pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
+            if plot.way != ALL_PIECES
+                own_group = plot.selection.rest[2]
+                group!(core.commands, own_group, pipeline, resources!(core, plot, kind, features))
+            end
+        end
         if kind.pieces == EACH_FACE
-            draw_indexed!(core.commands, pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
+            draw_indexed!(core.commands, pipeline, own_group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
         elseif kind.pieces == EACH_PLACE
             faces = array_of(core, plot, kind.roles.faces)
-            draw_indexed!(core.commands, pipeline, plot.group, faces.buffer, 3 * length(faces), pieces)
+            draw_indexed!(core.commands, pipeline, own_group, faces.buffer, 3 * length(faces), pieces)
         elseif kind.pieces == ONE_BOX
-            draw!(core.commands, pipeline, plot.group, 14)
+            draw!(core.commands, pipeline, own_group, 14)
         else
-            draw!(core.commands, pipeline, plot.group, 4, pieces)
+            draw!(core.commands, pipeline, own_group, 4, pieces)
         end
+    end
+    return nothing
+end
+# Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last picture, or those that are missing.
+function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
+    selection = plot.selection
+    is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
+    group, offset = is_first ? plot.group : selection.rest[1], is_first ? 0 : 20
+    if kind.pieces == EACH_PLACE
+        draw_indexed_indirect!(core.commands, plot.pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)
+    else
+        draw_indirect!(core.commands, plot.pipeline, group, selection.draws, offset)
     end
     return nothing
 end

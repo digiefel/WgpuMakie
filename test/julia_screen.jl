@@ -2,8 +2,10 @@
 # tests need a display, such as Xvfb.
 using Test
 using WgpuMakie
+import Grafico
 using WgpuMakie: Desktop, Description, describe!, JuliaScreen
 using WgpuMakie.Makie: Mouse, Keyboard
+using WgpuMakie.Makie.Dates: DateTime, Day
 
 # Wait until `condition()` holds. The task that shows the windows runs in the meantime.
 eventually(condition) = timedwait(() -> condition()::Bool, 20; pollint = 0.02) === :ok
@@ -32,6 +34,17 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         x, y = place(ax, 1, 1)
         @test is_red(seen[200 - round(Int, 2y), round(Int, 2x)])
         @test !is_red(seen[200 - round(Int, 2y), round(Int, 2(x + 20))])
+        ## `scatter` gives the figure together with its axis and its plot.
+        save(file, scatter([1], [1]; figure = (; size = (200, 100))); px_per_unit = 2)
+        @test size(Makie.FileIO.load(file)) == (200, 400)
+    end
+
+    @testset "A picture shows an open menu" begin
+        fig = Figure(size = (200, 200))
+        menu = Menu(fig[1, 1]; options = ["one", "two", "three"])
+        closed = Makie.colorbuffer(fig; px_per_unit = 1)
+        menu.is_open = true
+        @test Makie.colorbuffer(fig; px_per_unit = 1) != closed
     end
 
     @testset "A picture shows all changes after an attribute had a wrong value" begin
@@ -45,6 +58,14 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         second.color = :nonsense
         @test_throws Exception picture()
         second.color = :red
+        @test all(is_red, colors(picture()))
+        ## The same with pictures of other sizes, for each of which the screen makes a new one.
+        second.color = :nonsense
+        for px_per_unit in (2, 3)
+            @test_throws Exception Makie.colorbuffer(fig; px_per_unit)
+        end
+        second.color = :red
+        @test size(Makie.colorbuffer(fig; px_per_unit = 2)) == (200, 400)
         @test all(is_red, colors(picture()))
     end
 
@@ -93,6 +114,32 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             hover!(screen, ax, 2, 2)
             user!(screen, Desktop.Scrolled(0, 1, :wheel))
             @test eventually(() -> all(widths(ax.finallimits[]) .< before))
+            ## A picture of the window shows what the user zoomed to.
+            zoomed = ax.finallimits[]
+            Makie.colorbuffer(screen)
+            @test ax.finallimits[] == zoomed
+        end
+
+        @testset "two fingers on a touchpad zoom too, and tell how they move" begin
+            before, fingers = widths(ax.finallimits[]), []
+            watch = on(_ -> push!(fingers, screen.services.fingers()), events(fig).scroll; priority = 100)
+            user!(screen, Desktop.Scrolled(0, 20, :started), Desktop.Scrolled(0, 20, :ended))
+            @test eventually(() -> length(fingers) == 2 && all(widths(ax.finallimits[]) .< before))
+            @test fingers == [(; phase, points = 20.0) for phase in (:started, :ended)]
+            off(watch)
+        end
+
+        @testset "a window shows several changes at once" begin
+            shown = Ref(0)
+            watch = on(_ -> shown[] += 1, screen.services.updated)
+            screen.services.update_once() do
+                for size in (25, 30, 20)
+                    plot.markersize = size
+                    sleep(0.05)
+                end
+            end
+            @test eventually(() -> shown[] == 1)
+            off(watch)
         end
 
         @testset "buttons, keys and text reach Makie" begin
@@ -113,7 +160,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test eventually(() -> size(screen.window) == round.(Int, (320, 240) .* scale))
         end
 
-        if Desktop.HAS_THREAD
+        if Desktop.WINDOWS_HAVE_THREAD
             @testset "the window draws at a new size while Julia computes" begin
                 shown() = size(Desktop.look_up!(screen.window))
                 before = shown()
@@ -167,6 +214,376 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             close(next)
             @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
         end
+    end
+
+    @testset "A page gets the figure and its changes, one after the other" begin
+        fig = Figure(size = (300, 200))
+        color = Observable(:red)
+        scatter!(Axis(fig[1, 1]), 1:3; color)
+        messages = Vector{UInt8}[]
+        screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200))
+        @test length(messages) == 1
+        ## The page has 2 pixels for each point.
+        WgpuMakie.receive!(screen, reinterpret(UInt8, [0.0, 0, 2, 0, 1, 0, 800, 600]))
+        color[] = :blue
+        sleep(0.2)
+        @test length(messages) == 1 && size(fig.scene) == (300, 200)
+        WgpuMakie.confirm!(screen, 1)
+        @test eventually(() -> length(messages) == 2 && size(fig.scene) == (400, 300))
+        @test size(Makie.colorbuffer(screen)) == (600, 800) && length(messages) == 2
+        close(screen)
+        @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+    end
+
+    @testset "A page whose connection fails closes, and the others go on" begin
+        color = Observable(:red)
+        connected = Ref(true)
+        messages = Vector{UInt8}[]
+        lost, other = map((_ -> connected[] || error("The connection is gone"), bytes -> push!(messages, bytes))) do send
+            WgpuMakie.display_in_client(send, scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+        end
+        connected[] = false
+        color[] = :blue
+        WgpuMakie.confirm!(lost, 1)
+        @test eventually(() -> !isopen(lost))
+        WgpuMakie.confirm!(other, 1)
+        @test eventually(() -> length(messages) == 2) && isopen(other)
+        close(other)
+    end
+
+    # The events of a page: the pointer at `place` in the figure, and the left button going down or up.
+    moved(fig, place) = [2.0, 0, place[1], size(fig.scene)[2] - place[2]]
+    button(pressed) = [3.0, 0, pressed, 0]
+    do!(screen, events...) = (WgpuMakie.receive!(screen, reinterpret(UInt8, reduce(vcat, events; init = Float64[]))); WgpuMakie.confirm!(screen, 1_000_000))
+    middle(area) = minimum(area) .+ widths(area) ./ 2
+    # Show the figure in a page, and give the screen and a function that presses a button of the bar.
+    function with_tools(use, fig; options...)
+        screen = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene), viewer = :julia, options...)
+        try
+            do!(screen, moved(fig, (100, 100)))
+            use(screen, i -> do!(screen, moved(fig, middle(WgpuMakie.button_area(screen.tools, i))), button(1), button(0)))
+        finally
+            close(screen)
+            @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+        end
+    end
+    note(screen) = screen.tools.note.visible[] ? only(screen.tools.parts[:text].text[]) : ""
+
+    @testset "The bar comes with the pointer, and no picture has it" begin
+        fig = scatter(1:3; figure = (; size = (300, 200))).figure
+        without = Makie.colorbuffer(fig)
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools) && screen.tools.bar.visible[])
+            @test Makie.colorbuffer(screen; px_per_unit = Makie.px_per_unit(screen)) == Makie.colorbuffer(fig; px_per_unit = Makie.px_per_unit(screen))
+            do!(screen, moved(fig, middle(WgpuMakie.button_area(screen.tools, 2))))
+            @test eventually(() -> note(screen) == "Drag to select points")
+            do!(screen, [6.0, 0, 0, 0])
+            @test eventually(() -> !screen.tools.bar.visible[])
+        end
+        with_tools(fig; toolbar = false) do screen, press
+            @test eventually(() -> events(fig).mouseposition[] == (100, 100)) && isnothing(screen.tools)
+        end
+    end
+
+    @testset "The tooltip says the values of the point under the pointer" begin
+        fig = Figure(size = (600, 400))
+        ax = Axis(fig[1, 1]; yscale = log10)
+        points = scatter!(ax, [1, 2, 3], [1, 10, 1000]; label = "counts")
+        named = lines!(ax, [1, 2, 3], [100, 200, 300]; inspector_label = (plot, index, value) -> "line at $index")
+        heatmap!(Axis(fig[1, 2]), 1:2, 1:2, [1 2; 3 4])
+        balls = meshscatter!(Axis3(fig[1, 3]), [Point3f(0), Point3f(1)]; markersize = 0.1, label = "balls")
+        over(plot, i) = WgpuMakie.place_in_figure(plot, plot[1][][i])
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            do!(screen, moved(fig, over(points, 2)))
+            press(3)
+            @test eventually(() -> screen.tools.tooltips)
+            for (place, text) in (over(points, 2) => "counts\nx: 2\ny: 10", over(named, 3) => "line at 3", over(balls, 2) => "balls\nx: 1\ny: 1\nz: 1", (3, 3) => "")
+                do!(screen, moved(fig, place))
+                @test eventually(() -> note(screen) == text)
+            end
+            do!(screen, moved(fig, middle(viewport(content(fig[1, 2]).scene)[])))
+            @test eventually(() -> startswith(note(screen), "heatmap\nx: 1.5\ny: 1.5"))
+        end
+    end
+
+    @testset "A drag selects the points in a rectangle, and the axis doesn't zoom" begin
+        fig = Figure(Grafico.data((; x = 1:4, y = 1:4)) * Grafico.mapping(:x, :y) * (Grafico.visual(Lines) + Grafico.visual(Scatter)); size = (400, 300))
+        editor, ax = Grafico.editor(fig), only(filter(block -> block isa Axis, fig.content))
+        place(x, y) = WgpuMakie.place_in_figure(ax.scene, Point2f(x, y))
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            limits = ax.finallimits[]
+            press(2)
+            do!(screen, moved(fig, place(1.5, 1.5)), button(1), moved(fig, place(3.5, 3.5)))
+            @test eventually(() -> screen.tools.parts[:area].visible[])
+            do!(screen, button(0))
+            @test eventually(() -> editor.brush_selection[] !== nothing)
+            @test editor.brush_selection[].axis === ax && last.(editor.brush_selection[].plots) == [[2, 3], [2, 3]]
+            @test eventually(() -> note(screen) == "2 points\nx: 2 to 3\ny: 2 to 3") && ax.finallimits[] == limits
+            ## The rings stay on the points while the axis zooms.
+            xlims!(ax, 2.5, 4)
+            @test eventually(() -> length(screen.tools.parts[:rings][1][]) == 1 && screen.tools.parts[:rings][1][][1] ≈ place(3, 3))
+            ## Escape ends it, and the next drag zooms.
+            do!(screen, [4.0, Int(Keyboard.escape), 1, 0], [4.0, Int(Keyboard.escape), 0, 0])
+            @test eventually(() -> isnothing(editor.brush_selection[]) && !screen.tools.parts[:area].visible[])
+            do!(screen, moved(fig, place(2.6, 2)), button(1), moved(fig, place(3.5, 3)), button(0))
+            @test eventually(() -> ax.finallimits[] != limits && widths(ax.finallimits[])[1] < 1.4)
+        end
+    end
+
+    @testset "A drag moves a legend, a plot and the border between two plots" begin
+        fig = Figure(size = (800, 480))
+        left, right = Axis(fig[1, 1]), Axis(fig[1, 2])
+        points = scatter!(left, 1:3; label = "points")
+        lines!(right, 1:3)
+        legend = Legend(fig[1, 3], left)
+        editor = Grafico.editor(fig)
+        box(block) = block.layoutobservables.computedbbox[]
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            drag(from, to) = do!(screen, moved(fig, from), button(1), moved(fig, (from .+ to) ./ 2), moved(fig, to), button(0))
+            ## A click on the legend still hides its plot.
+            entry = middle(box(legend))
+            do!(screen, moved(fig, entry), button(1), button(0))
+            @test eventually(() -> !points.visible[])
+            do!(screen, button(1), button(0))
+            @test eventually(() -> points.visible[])
+
+            ## Until the user lets go, only outlines show where everything goes. Escape ends the drag.
+            before = box(left)
+            do!(screen, moved(fig, entry), button(1), moved(fig, middle(box(left))))
+            @test eventually(() -> screen.tools.parts[:dragged].visible[] && !isempty(screen.tools.parts[:outlines][1][]))
+            do!(screen, [4.0, Int(Keyboard.escape), 1, 0], button(0))
+            @test eventually(() -> !screen.tools.parts[:dragged].visible[]) && box(left) == before
+
+            drag(entry, middle(box(left)))
+            @test eventually(() -> middle(box(legend)) in box(left))
+            @test widths(box(left))[1] > widths(before)[1]
+
+            divider = only(WgpuMakie.read_layout(screen).dividers)
+            drag((divider.at, 240), (divider.at + 150, 240))
+            @test eventually(() -> widths(box(left))[1] > 1.5 * widths(box(right))[1])
+            @test abs(only(WgpuMakie.read_layout(screen).dividers).at - divider.at - 150) < 3
+
+            grip = WgpuMakie.grip_box(WgpuMakie.read_layout(screen), only(filter(block -> block.id == objectid(left), WgpuMakie.read_layout(screen).blocks)))
+            drag(middle(grip), middle(box(right)))
+            @test eventually(() -> minimum(box(left))[1] > minimum(box(right))[1]) && isnothing(editor.error)
+        end
+    end
+
+    @testset "The user adds text and shapes, moves them and writes in them" begin
+        plain = Figure(size = (600, 400))
+        lines!(Axis(plain[1, 1]), 0:6, sin)
+        columns = (; x = [0:6; 0:6], y = [sin.(0:6); cos.(0:6)], name = repeat(["sin", "cos"]; inner = 7))
+        plot = Grafico.@plot Grafico.data(columns) * Grafico.mapping(:x, :y; color = Grafico.binned(:name)) begin
+            Grafico.visual(Lines)
+        end
+        of_plot = Figure(plot; size = (600, 400))
+        key(key) = [4.0, Int(key), 1, 0, 4.0, Int(key), 0, 0]
+        for (fig, codes) in [
+                plain => [
+                    """text!(ax, 2.0, 0.4; text = "Note")""", """annotation!(ax, 3.0, 0.5, 1.5, 0.8; labelspace = :data, style = Ann.Styles.LineArrow())""",
+                    """annotation!(ax, 3.5, -0.3, 4.5, -0.9; text = "Note", labelspace = :data, style = Ann.Styles.LineArrow())""",
+                    "vspan!(ax, 0.5, 1.0; color = (:gray50, 0.2))", "hspan!(ax, -0.7, -0.5; color = (:gray50, 0.2))",
+                    "poly!(ax, Rect2d(5.0, 0.2, 0.5, 0.3); color = (:gray50, 0.2))", "hlines!(ax, 0.1)", "vlines!(ax, 5.8)",
+                ],
+                of_plot => [
+                    """T(2, 0.4) * visual(Makie.Text, 0, 0; text = "Note")""", "visual(Arrows2D, [3], [0.5], [-1.5], [0.3])",
+                    """T(3.5, -0.3) * (visual(Makie.Text, 0, 0; text = "Note") + visual(Arrows2D, [0], [0], [1], [-0.6]))""",
+                ],
+            ]
+            axis() = first(filter(block -> block isa Axis, fig.content))
+            place(x, y) = WgpuMakie.place_in_figure(axis().scene, Point2f(x, y))
+            with_tools(fig) do screen, press
+                drag(from, to) = do!(screen, moved(fig, from), button(1), moved(fig, to), button(0))
+                known() = [mark["code"] for mark in WgpuMakie.added_marks(screen.tools)]
+                function add(i, from, to)
+                    press(4)
+                    @test eventually(() -> screen.tools.menu_is_open)
+                    do!(screen, moved(fig, middle(WgpuMakie.row_area(WgpuMakie.menu_area(screen.tools, screen), i))), button(1), button(0))
+                    @test eventually(() -> !isnothing(screen.tools.adds))
+                    drag(from, to)
+                    @test eventually(() -> isnothing(screen.tools.adds))
+                    do!(screen, key(Keyboard.enter))
+                end
+                @test eventually(() -> !isnothing(screen.tools))
+                limits = axis().finallimits[]
+                drags = [((2, 0.4), (2, 0.4)), ((3, 0.5), (1.5, 0.8)), ((3.5, -0.3), (4.5, -0.9)), ((0.5, 0), (1, 0.3)), ((3, -0.5), (4, -0.7)), ((5, 0.2), (5.5, 0.5)), ((3, 0.1), (3, 0.1)), ((5.8, 0), (5.8, 0))]
+                for (i, code) in enumerate(codes)
+                    add(i, place(drags[i][1]...), place(drags[i][2]...))
+                    @test eventually(() -> length(known()) == i)
+                    ## A pointer lies on a pixel, so the numbers differ a little.
+                    numbers(code) = [parse(Float64, found.match) for found in eachmatch(r"-?\d+(\.\d+)?", code)]
+                    words(code) = replace(code, r"-?\d+(\.\d+)?" => "")
+                    @test words(known()[i]) == words(code)
+                    @test numbers(known()[i]) ≈ numbers(code) atol = 0.05
+                end
+                @test axis().finallimits[] == limits
+
+                ## A double click opens a text, and a drag moves it.
+                click = (button(1), button(0))
+                do!(screen, moved(fig, place(2, 0.4) .+ (12, 4)), click..., click...)
+                @test eventually(() -> !isnothing(screen.tools.typing))
+                do!(screen, (key(Keyboard.backspace) for _ in 1:4)..., ([5.0, Int(letter), 0, 0] for letter in "a \"b\" \$c")..., key(Keyboard.enter))
+                @test eventually(() -> WgpuMakie.text_of(known()[1]) == "a \"b\" \$c")
+                @test isempty(events(fig).keyboardstate)
+                do!(screen, moved(fig, place(2, 0.4)), click..., click..., key(Keyboard.escape))
+                @test eventually(() -> isnothing(screen.tools.typing))
+                @test WgpuMakie.text_of(known()[1]) == "a \"b\" \$c"
+                drag(place(2, 0.4), place(1, -0.5))
+                handle() = only(handle for handle in WgpuMakie.read_handles(screen.tools, screen) if handle.mark == WgpuMakie.added_marks(screen.tools)[1]["id"])
+                @test eventually(() -> all(abs.(handle().place .- place(1, -0.5)) .< 2))
+                fig === plain && return
+
+                ## In a figure from `@plot`, a text stays in the corner of the plot where the user puts it, also when the axis zooms.
+                area = Rect2f(viewport(axis().scene)[])
+                drag(place(1, -0.5), minimum(area) .+ (0.05, 0.95) .* widths(area))
+                @test eventually(() -> startswith(known()[1], "T(relative(0.03), relative(0.97))"))
+                ## An inset shows what the user drew larger. The user moves it, and its corner changes its size.
+                add(9, place(2.8, -0.2), place(3.4, 0.3))
+                bbox() = only(Grafico.editor(fig).state[]["insets"])["bbox"]
+                @test eventually(() -> length(Grafico.editor(fig).state[]["insets"]) == 1) && bbox() == [0.56, 0.95, 0.56, 0.95]
+                inset() = only(filter(block -> block.kind === :inset, WgpuMakie.read_layout(screen).blocks)).box
+                before = inset()
+                drag(middle(before), middle(before) .- (100, 60))
+                @test eventually(() -> all(abs.(minimum(inset()) .- minimum(before) .+ (100, 60)) .<= 2))
+                before = inset()
+                drag(maximum(before), maximum(before) .- (40, 30))
+                @test eventually(() -> all(abs.(widths(inset()) .- widths(before) .+ (40, 30)) .<= 2))
+            end
+        end
+    end
+
+    @testset "`fps = true` shows how many pictures the window drew in the last second" begin
+        fig = scatter(1:3; figure = (; size = (300, 200)))
+        points, scene = fig.plot, Makie.get_scene(fig)
+        for (options, is_shown) in ((; fps = true) => true, (; fps = true, toolbar = false) => true, (;) => false)
+            with_tools(fig.figure; options...) do screen, press
+                shown() = parse(Int, chopsuffix(only(screen.rate.label.text[]), " FPS"))
+                @test is_shown ? eventually(() -> !isnothing(screen.rate) && !isempty(only(screen.rate.label.text[]))) : isnothing(screen.rate)
+                is_shown || return
+                ## A still figure needs no picture for the number.
+                sleep(1.2)
+                before = shown()
+                sleep(0.3)
+                @test shown() == before
+                for size in 1:10
+                    points.markersize = size
+                    sleep(0.03)
+                    do!(screen)
+                end
+                @test eventually(() -> 2 <= shown() <= 11)
+                px = Makie.px_per_unit(screen)
+                @test Makie.colorbuffer(screen; px_per_unit = px) == Makie.colorbuffer(fig; px_per_unit = px)
+            end
+        end
+    end
+
+    @testset "What the user adds is where the user puts it on any axis with numbers, and an axis with dates takes none" begin
+        function add(screen, press, i, place)
+            press(4)
+            @test eventually(() -> screen.tools.menu_is_open)
+            do!(screen, moved(screen.figure, middle(WgpuMakie.row_area(WgpuMakie.menu_area(screen.tools, screen), i))), button(1), button(0))
+            @test eventually(() -> !isnothing(screen.tools.adds))
+            do!(screen, moved(screen.figure, place), button(1), button(0), [4.0, Int(Keyboard.enter), 1, 0, 4.0, Int(Keyboard.enter), 0, 0])
+        end
+        added(screen) = [mark["code"] for mark in WgpuMakie.added_marks(screen.tools)]
+        first_number(code) = parse(Float64, match(r"[(] ?(?:ax, )?([0-9.e]+)", code)[1])
+        days = DateTime(2026, 1, 1):Day(1):DateTime(2026, 1, 10)
+        columns = (; far = 1.0e7 .+ (0:9), low = 10.0 .^ (0:9), day = days, name = string.('a':'j'), y = 1:10)
+        of_plot(x) = Figure(Grafico.@plot(Grafico.data(columns) * Grafico.mapping(x, :y), begin
+            Grafico.visual(Lines)
+        end); size = (600, 400))
+        plain(x; settings...) = lines(x, 1:10; figure = (; size = (600, 400)), axis = (; settings...)).figure
+        for fig in (plain(columns.far), plain(columns.low; xscale = log10), of_plot(:far), of_plot(Grafico.binned(:name)))
+            with_tools(fig) do screen, press
+                @test eventually(() -> !isnothing(screen.tools))
+                axis = first(filter(block -> block isa Axis, fig.content))
+                spot = Point2f(middle(viewport(axis.scene)[])) .- (100, 30)
+                add(screen, press, 1, spot)
+                @test eventually(() -> length(added(screen)) == 1)
+                value = WgpuMakie.value_at(axis, spot)[1]
+                a_pixel = abs(WgpuMakie.value_at(axis, spot .+ 1)[1] - value)
+                @test first_number(added(screen)[1]) ≈ value atol = a_pixel / 5 rtol = 0
+                ## The dot is there too, and a drag moves the text by as much as the pointer.
+                handle() = only(WgpuMakie.read_handles(screen.tools, screen)).place
+                @test handle() ≈ spot atol = 1
+                do!(screen, moved(fig, spot), button(1), moved(fig, spot .+ (50, 40)), button(0))
+                @test eventually(() -> isapprox(handle(), spot .+ (50, 40); atol = 1.5))
+            end
+        end
+        fig = plain(collect(days))
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            axis = first(filter(block -> block isa Axis, fig.content))
+            press(4)
+            @test eventually(() -> screen.tools.menu_is_open)
+            do!(screen, moved(fig, middle(WgpuMakie.row_area(WgpuMakie.menu_area(screen.tools, screen), 1))), button(1), button(0))
+            do!(screen, moved(fig, middle(viewport(axis.scene)[])), button(1), button(0))
+            @test eventually(() -> note(screen) == "Text: not on an axis with dates or units")
+            @test isempty(added(screen))
+            do!(screen, [4.0, Int(Keyboard.escape), 1, 0, 4.0, Int(Keyboard.escape), 0, 0])
+            ## A horizontal line has a place only on the axis with numbers.
+            add(screen, press, 7, middle(viewport(axis.scene)[]))
+            @test eventually(() -> length(added(screen)) == 1)
+        end
+        fig = of_plot(:day)
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            axis = first(filter(block -> block isa Axis, fig.content))
+            add(screen, press, 1, middle(viewport(axis.scene)[]))
+            @test eventually(() -> startswith(note(screen), "The plot can't take this"))
+            @test isempty(added(screen))
+            do!(screen, button(1), button(0))
+            @test eventually(() -> isempty(note(screen)))
+        end
+    end
+
+    @testset "A click with Ctrl or Cmd shows an axis as at the start" begin
+        fig = Figure(size = (600, 300))
+        flat, deep = Axis(fig[1, 1]), Axis3(fig[1, 2]; azimuth = 0.3, elevation = 0.5)
+        lines!(flat, 1:3)
+        meshscatter!(deep, rand(Point3f, 5))
+        center(axis) = middle(viewport(axis.scene)[])
+        key(key, pressed) = [4.0, Int(key), pressed, 0]
+        with_tools(fig) do screen, press
+            view() = [deep.azimuth[], deep.elevation[], widths(deep.finallimits[])...]
+            start, limits = view(), flat.finallimits[]
+            for held in (Keyboard.left_control, Keyboard.left_super)
+                do!(screen, moved(fig, center(deep)), button(1), moved(fig, center(deep) .+ 30), button(0), [9.0, 0, 0, 2])
+                @test eventually(() -> !any(view() .≈ start))
+                do!(screen, moved(fig, center(flat)), [9.0, 0, 0, 2])
+                @test eventually(() -> flat.finallimits[] != limits)
+                for axis in (deep, flat)
+                    do!(screen, moved(fig, center(axis)), key(held, 1), button(1), button(0), key(held, 0))
+                end
+                @test eventually(() -> all(view() .≈ start) && flat.finallimits[] == limits)
+                @test isempty(events(fig).keyboardstate)
+            end
+        end
+    end
+
+    @testset "A block goes where the pointer means" begin
+        block(id, kind, box) = WgpuMakie.BlockBox(id, kind, Rect2f(box...), nothing, kind === :legend, true)
+        ## Two plots, a legend at their right and a color bar below them.
+        blocks = [block(1, :axis, (50, 150, 350, 400)), block(2, :axis, (450, 150, 350, 400)), block(3, :legend, (840, 310, 100, 80)), block(4, :colorbar, (50, 60, 750, 16))]
+        layout = WgpuMakie.Layout(Vec2f(1000, 600), blocks, WgpuMakie.Divider[])
+        function drop(id, pointer)
+            place = WgpuMakie.place_of_drop(layout, blocks[id], Point2f(pointer), Rect2f(pointer, widths(blocks[id].box)))
+            return isnothing(place) ? nothing : (place["at"], (place[name] for name in ("target_id", "side") if haskey(place, name))...)
+        end
+        for (id, pointer, place) in [
+                (3, (200, 300), ("inside", 1)), (3, (820, 500), ("beside", 2, "right")), (3, (990, 300), ("edge", "right")), (3, (880, 350), nothing),
+                (4, (200, 120), ("beside", 1, "bottom")), (4, (425, 120), ("beside_all", "bottom")), (4, (870, 320), ("beside", 3, "left")),
+                (1, (625, 350), ("swap", 2)), (1, (625, 530), ("beside", 2, "top")), (1, (200, 300), nothing),
+            ]
+            @test drop(id, pointer) == place
+        end
+        ## The upper right corner of an inset follows the pointer, and stays in the plot.
+        inset = WgpuMakie.BlockBox(5, :inset, Rect2f(100, 200, 100, 100), 1, false, true)
+        grab = WgpuMakie.ResizeInset(inset, blocks[1], (true, true))
+        @test WgpuMakie.grab_box(grab, Point2f(200, 300), Point2f(250, 900)) == Rect2f(100, 200, 150, 350)
     end
 
     @testset "A figure without a change needs no bytes, and a changed plot only its own" begin

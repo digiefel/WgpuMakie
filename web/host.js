@@ -78,6 +78,12 @@ export class Host {
   /** Resolves when all shaders that the figure asked for are compiled. */
   compiled() { return Promise.all([...this.pipelines.values()].map(pipeline => pipeline.compiled)) }
 
+  /** Give the memory on the graphics card back. */
+  close() {
+    for (const buffer of this.buffers.values()) buffer.destroy()
+    for (const { texture } of this.textures.values()) texture.destroy()
+  }
+
   view(id) { return id ? this.textures.get(id).view : this.context.getCurrentTexture().createView() }
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
@@ -150,6 +156,11 @@ const OPERATIONS = [
   function DRAW_INDEXED([pipeline, group, indices, corners, pieces]) {
     if (!this.use(pipeline, group)) return
     this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexed(corners, pieces)
+  },
+  function DRAW_INDIRECT([pipeline, group, counts, offset]) { if (this.use(pipeline, group)) this.pass.drawIndirect(this.buffers.get(counts), offset) },
+  function DRAW_INDEXED_INDIRECT([pipeline, group, indices, counts, offset]) {
+    if (!this.use(pipeline, group)) return
+    this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexedIndirect(this.buffers.get(counts), offset)
   },
   function FINISH() { this.end(); this.device.queue.submit([this.encoder.finish()]) },
 ]

@@ -6,19 +6,27 @@
 struct App <: Record
     card::At{Card}
     glfw::Glfw
-    # The addresses of the `Window`s. Only the thread of the windows reads them.
+    # The addresses of the `Window`s. `frames` guards them.
     windows::Items{Address}
     # Memory for that thread alone.
     own::Region
     # Guards the events of the windows, the tasks, and the memory for them. A thread holds it only while it reads or writes these.
     lock::Lock
     region::Region
-    # What other threads ask of the thread of the windows, as addresses of `Task`s, and the signal that it has done some.
+    # What other threads ask of the thread of the windows, as addresses of `Task`s, the one that it does now or 0, and the signal that it
+    # has done one.
     tasks::Items{Address}
+    task::Address
     done::Signal
     thread::Address
     # The address of `viewer_go_on`, for `escape_fault`.
     go_on::Ptr{Cvoid}
+    # The thread of the library holds this lock while it draws the windows. On macOS, the main thread takes it to open or close a window, and to
+    # change its size or its figure. Whoever needs the lock of the card too takes that one second.
+    frames::Lock
+    # Only for macOS: whether a window may need a new frame, and the signal for it.
+    work::Signal
+    has_work::Bool
     # Whether GLFW runs, and whether it could not start.
     runs::Bool
     failed::Bool
@@ -34,8 +42,7 @@ struct App <: Record
     tell::Ptr{Cvoid}
     listener::Ptr{Cvoid}
     # C functions for macOS, where the program itself works on the thread of the windows. `resized(window)` lays out the figure for a new
-    # size and draws it, and `layer(window)` makes the layer that Metal draws on, for
-    # the `NSWindow` of the system. Null elsewhere.
+    # size and draws it, and `layer(window)` makes the layer that Metal draws on, for the `NSWindow` of the system. Null elsewhere.
     resized::Ptr{Cvoid}
     layer::Ptr{Cvoid}
 end

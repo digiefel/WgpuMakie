@@ -1,18 +1,17 @@
-# Compile the viewer to one file that needs no Julia. StaticCompiler does it, which leaves out Julia's runtime: the garbage
+# Compile the viewer to a file that needs no Julia. StaticCompiler does it, which leaves out Julia's runtime: the garbage
 # collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 #     julia --project=gen/core gen/core/build.jl web               web/core.wasm, for web pages: the core
 #     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
-#                                                                  the core, the host and wgpu
+#                                                                  the core and the host. It uses the library of wgpu
 #     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
 using StaticCompiler
 using StaticCompiler: @override, StaticTarget, LLDToolchain
 using StaticTools: StaticTools, StaticString
 using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
-import LLD_jll, p7zip_jll
-using Downloads: download
-using SHA: sha256
+# StaticCompiler links with the compiler of Clang_jll and the linker of LLD_jll if they are loaded.
+import Clang_jll, LLD_jll, wgpu_native_jll
 
 const ROOT = dirname(dirname(@__DIR__))
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
@@ -69,7 +68,8 @@ if ARGS[1] == "web"
         isempty(missing_functions) || error("A page does not have these functions, which the core calls: ", join(missing_functions, ", "))
     end
     exports = ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]
-    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
+    ## Without `--strip-all`, the file has the names of its functions, for a debugger.
+    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --strip-all`), retarget = true)
     folder = joinpath(ROOT, "web")
     path = compile_executable(ViewerCore.LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
 else

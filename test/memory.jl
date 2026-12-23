@@ -3,7 +3,7 @@ using Test
 using WgpuMakie
 using WgpuMakie: Description, describe!
 include("core.jl")
-using .ViewerCore: List, Region, new_list!, new!, give_back!, sort_list!, find, put!, let_go!
+using .ViewerCore: List, Region, new_list!, new!, give_back!, sort_list!, Ranked, find, put!, let_go!
 
 # A region on its own, in memory that Julia keeps for it.
 function with_region(f)
@@ -59,11 +59,11 @@ end
 
     @testset "Sorting keeps the order of equal entries" begin
         with_region() do region
-            list, spare = new_list!(NTuple{2, Int}, region), new_list!(NTuple{2, Int}, region)
-            entries = [(rand(1:20), i) for i in 1:500]
-            foreach(entry -> push!(list, entry), entries)
-            sort_list!((a, b) -> a[1] < b[1], list, spare)
-            @test [list[i] for i in 1:500] == sort(entries)
+            list, spare = new_list!(Ranked, region), new_list!(Ranked, region)
+            entries = [(rand(1:5), rand(1:4), i) for i in 1:500]
+            foreach(entry -> push!(list, Ranked(entry...)), entries)
+            sort_list!(list, spare)
+            @test [(list[i].first, list[i].second, list[i].number) for i in 1:500] == sort(entries)
         end
     end
 

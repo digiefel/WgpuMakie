@@ -192,3 +192,9 @@ function window_services(screen::Screen)
         open = title -> Screen(; title, visible = true, toolbar = false),
     )
 end
+# A `JuliaScreen` looks for changes only while no other task has the lock.
+window_services(updated::Observable) = (;
+    lock = FIGURE_LOCK, start = on_main_thread!, update_once = change! -> @lock(FIGURE_LOCK, change!()), updated,
+    fingers = () -> FINGERS[], moves_scenes = true,
+    open = title -> Screen(; title, visible = true, toolbar = false, viewer = :julia),
+)

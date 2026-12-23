@@ -23,6 +23,10 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 }
 
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
+  return corner_of(listed(i), corner);
+}
+
+fn corner_of(i: u32, corner: u32) -> Corner {
   var out: Corner;
   out.at = NOWHERE;
   out.piece = i;
@@ -64,10 +68,16 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   let local = (side - 0.5) * (1 + 2 * room / out.pixels);
   out.uv = 0.5 + vec2f(local.x, -local.y);
   out.at = center + right * local.x * size.x + up * local.y * size.y;
-  out.at.z = picture_depth(out.at.z, out.at.w, plot.depth_shift);
+  out.at.z = piece_depth(i, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);
   return out;
 }
 
+//#if TESTS
+// Where the pieces are, for `hidden.wgsl`.
+const PIECE_CORNERS = 4u;
+fn piece_count() -> u32 { return position_count(); }
+fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
+//#else
 //#if CURVES
 fn curve_at(i: u32) -> f32 { return outlines_at(i); }
 fn filled(in: Corner, uv: vec2f, pixel: vec2f) -> f32 {
@@ -244,3 +254,4 @@ fn fill_color(in: Corner) -> vec4f {
   //#end
   return out;
 }
+//#end

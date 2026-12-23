@@ -105,10 +105,16 @@ viewer_close_figure(figure::Address) = close_figure!(At{Figure}(figure))
 """
 Read a message about the figure, of `bytes` bytes at the address `message`. `arrays` is the address of `count` structs, one for each array
 of the figure that the message mentions: see [`GivenArray`](@ref). `state` is 1, or the number of one of several figures between which
-`viewer_draw_figure` moves. `width` and `height` are the size of the window in pixels that the message was made for. Returns 1 if it worked.
+`viewer_draw_figure` moves. Returns 1 if it worked.
 """
-viewer_tell(figure::Address, state::UInt32, message::Address, bytes::UInt32, arrays::Address, count::UInt32, width::UInt32, height::UInt32) =
-    tell!(At{Figure}(figure), state % Int, message, bytes % Int, arrays, count % Int, width % Int, height % Int) % UInt32
+viewer_tell(figure::Address, state::UInt32, message::Address, bytes::UInt32, arrays::Address, count::UInt32) =
+    tell!(At{Figure}(figure), state % Int, message, bytes % Int, arrays, count % Int) % UInt32
+
+"""
+Draw plots of `pieces` pieces or more without the hidden ones, or from a number on that suits the graphics card if `pieces` is 0. This is for
+tests, which use small plots.
+"""
+viewer_fewest_pieces(figure::Address, pieces::UInt32) = ViewerCore.set_fewest_pieces!(At{Figure}(figure).core, pieces % Int)
 
 """
 Draw the figure on a screen, with `px` pixels for a unit of the figure. It shows a moment between two states: `first` at 0, and
@@ -142,7 +148,7 @@ viewer_app(card::Address, glfw::Ptr{Cvoid}, tell::Ptr{Cvoid}, listener::Ptr{Cvoi
     address(open_app(At{Card}(card), glfw, tell, listener, resized, layer))
 "End the thread, before the process ends."
 viewer_stop(app::Address) = stop!(At{App}(app))
-"Give the windows the events that wait, and draw those that changed. Only for macOS, on the main thread."
+"Give the windows the events that wait, and let the thread draw those that changed. Only for macOS, on the main thread."
 viewer_poll(app::Address) = poll!(At{App}(app))
 "Let the thread look whether a figure changed."
 viewer_wake(app::Address) = wake(At{App}(app))
@@ -215,8 +221,8 @@ end
 const LIBRARY = [
     (viewer_card, (Ptr{Cvoid},)), (viewer_faults, (Address, Address, Address, UInt32)), (viewer_describe_card, (Address, Address, UInt32)),
     (viewer_picture, (Address, UInt32, UInt32, UInt32)), (viewer_close_picture, (Address, Address)), (viewer_pixels, (Address, Address, Address)),
-    (viewer_plain_format, (Ptr{C.WGPUTextureFormat}, UInt32)), (viewer_figure, (Address, Address)), (viewer_close_figure, (Address,)), (viewer_tell, (Address, UInt32, Address, UInt32, Address, UInt32, UInt32, UInt32)),
-    (viewer_draw_figure, (Address, Address, UInt32, UInt32, Float32, Float32)), (viewer_numbers, (Address, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32, Address)),
+    (viewer_plain_format, (Ptr{C.WGPUTextureFormat}, UInt32)), (viewer_figure, (Address, Address)), (viewer_close_figure, (Address,)), (viewer_tell, (Address, UInt32, Address, UInt32, Address, UInt32)),
+    (viewer_fewest_pieces, (Address, UInt32)), (viewer_draw_figure, (Address, Address, UInt32, UInt32, Float32, Float32)), (viewer_numbers, (Address, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32, Address)),
     (viewer_run, (Address, Address, Address, UInt32, Address, UInt32)),
     (viewer_app, (Address, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid})), (viewer_stop, (Address,)), (viewer_poll, (Address,)), (viewer_wake, (Address,)),
     (viewer_is_on_wayland, (Address,)), (viewer_reads_scrolls, (Address,)), (viewer_main_scale, (Address,)), (viewer_main_rate, (Address,)), (viewer_open_window, (Address, UInt32, UInt32, Address, UInt32)),

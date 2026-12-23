@@ -41,14 +41,21 @@ let_go(block::Address) = Libc.free(Ptr{Cvoid}(block))
 "What lies at one address and changes there, such as a plot. The fields of a record are numbers, lists or other records."
 abstract type Record end
 
-struct At{T <: Record}
-    address::Address
-end
-address(at::At) = getfield(at, :address)
+# A type of its own with 64 bits, because a function gets a struct through a place in memory, even a struct with a single number.
+primitive type At{T <: Record} 64 end
+@inline At{T}(address::Integer) where {T} = reinterpret(At{T}, address % Address)
+@inline address(at::At) = reinterpret(Address, at)
 
 # What a field or an entry of the type `T` gives: a record inside a record stays where it is, and all else is read.
 @inline entry(::Type{T}, address::Address) where {T} = load(T, address)
 @inline entry(::Type{T}, address::Address) where {T <: Record} = At{T}(address)
+
+"A whole number that takes the bytes of a `T` in a record, and reads as an `Int`."
+struct Small{T <: Integer}
+    value::T
+end
+Base.convert(::Type{Small{T}}, number::Integer) where {T} = Small{T}(number)
+@inline entry(::Type{Small{T}}, address::Address) where {T} = load(T, address) % Int
 
 Base.@constprop :aggressive @inline Base.getproperty(at::At, name::Symbol) = field(at, Val(name))
 Base.@constprop :aggressive @inline Base.setproperty!(at::At, name::Symbol, value) = set_field!(at, Val(name), value)
@@ -185,9 +192,9 @@ end
 Items{T}(region::At{Region}) where {T} = Items{T}(0, 0, 0, region)
 
 "A list in the memory of the core. `Vector` copies it into a vector of Julia."
-struct List{T}
-    items::At{Items{T}}
-end
+primitive type List{T} 64 end
+@inline List{T}(items::At{Items{T}}) where {T} = reinterpret(List{T}, address(items))
+@inline Base.getproperty(list::List{T}, name::Symbol) where {T} = name === :items ? At{Items{T}}(reinterpret(Address, list)) : getfield(list, name)
 @inline entry(::Type{Items{T}}, address::Address) where {T} = List{T}(At{Items{T}}(address))
 
 "An empty list in a piece of its own."
@@ -198,19 +205,18 @@ Base.eltype(::Type{List{T}}) where {T} = T
 @inline Base.isempty(list::List) = length(list) == 0
 @inline Base.lastindex(list::List) = length(list)
 @inline place_of(list::List{T}, i::Int) where {T} = after(list.items.first, (i - 1) * sizeof(T))
-@inline function Base.getindex(list::List{T}, i::Integer) where {T}
-    1 <= i <= length(list) || fault()
-    return load(T, place_of(list, i % Int))
+@inline Base.getindex(list::List{T}, i::Integer) where {T} = load(T, checked_place(list, i))
+@inline Base.setindex!(list::List{T}, value, i::Integer) where {T} = (store!(checked_place(list, i), as(T, value)); nothing)
+# Where entry `i` is, if the list has it. One function finds it for lists of all types.
+@inline checked_place(list::List{T}, i::Integer) where {T} = checked_place(At{Items{UInt8}}(address(list.items)), i % Int, sizeof(T))
+@noinline function checked_place(items::At{Items{UInt8}}, i::Int, size::Int)
+    1 <= i <= items.length || fault()
+    return after(items.first, (i - 1) * size)
 end
-@inline function Base.setindex!(list::List{T}, value, i::Integer) where {T}
-    1 <= i <= length(list) || fault()
-    store!(place_of(list, i % Int), as(T, value))
-    return nothing
-end
-@inline Base.iterate(list::List, i::Int = 1) = i <= length(list) ? (list[i], i + 1) : nothing
+@inline Base.iterate(list::List{T}, i::Int = 1) where {T} = i <= length(list) ? (load(T, place_of(list, i)), i + 1) : nothing
 @inline Base.empty!(list::List) = (list.items.length = 0; list)
 
-@inline function Base.push!(list::List{T}, value) where {T}
+@noinline function Base.push!(list::List{T}, value) where {T}
     items = list.items
     count = items.length
     count == items.room && make_room!(list, count + 1)
@@ -219,16 +225,26 @@ end
     return nothing
 end
 
-# Give the list room for `count` entries, and twice as many as before, so that a list that grows moves only a few times.
-@noinline function make_room!(list::List{T}, count::Int) where {T}
-    items = list.items
+"Add several entries at once."
+function add!(list::List{T}, values::NTuple{N, T}) where {T, N}
+    count = length(list)
+    set_length!(list, count + N)
+    store!(place_of(list, count + 1), values)
+    return nothing
+end
+Base.push!(list::List{T}, first, second, rest...) where {T} = add!(list, map(value -> as(T, value), (first, second, rest...)))
+
+# Give the list room for `count` entries, and twice as many as before, so that a list that grows moves only a few times. One
+# function does it for lists of all types, because it needs only the size of an entry.
+make_room!(list::List{T}, count::Int) where {T} = make_room!(At{Items{UInt8}}(address(list.items)), count, sizeof(T))
+@noinline function make_room!(items::At{Items{UInt8}}, count::Int, size::Int)
     count <= items.room && return nothing
-    bytes = 1 << size_number(max(count, 2 * items.room) * sizeof(T))
+    bytes = 1 << size_number(max(count, 2 * items.room) * size)
     piece = piece!(items.region, bytes)
-    copy_bytes!(piece, items.first, items.length * sizeof(T))
-    items.room == 0 || give_back!(items.region, items.first, items.room * sizeof(T))
+    copy_bytes!(piece, items.first, items.length * size)
+    items.room == 0 || give_back!(items.region, items.first, items.room * size)
     items.first = piece
-    items.room = bytes ÷ sizeof(T)
+    items.room = bytes ÷ size
     return nothing
 end
 # Give the list `count` entries, whose values are not set.
@@ -256,11 +272,19 @@ function give_back!(list::List{T}) where {T}
     return nothing
 end
 
+"A number to sort by its rank, which is `first`, and `second` for those with the same `first`."
+struct Ranked
+    first::Float64
+    second::Int
+    number::Int
+end
+is_before(a::Ranked, b::Ranked) = (a.first, a.second) < (b.first, b.second)
+
 """
-Sort a list so that no entry `is_before` the one in front of it. Entries of which none is before the other keep their order.
-`spare` is another list, whose entries are lost.
+Sort numbers by their rank. Those with the same rank keep their order. `spare` is another list, whose entries are lost. What has
+another type gets a number for this, so that the core has a single function that sorts.
 """
-function sort_list!(is_before, list::List{T}, spare::List{T}) where {T}
+function sort_list!(list::List{Ranked}, spare::List{Ranked})
     count = length(list)
     is_sorted = true
     for i in 2:count
@@ -282,7 +306,7 @@ function sort_list!(is_before, list::List{T}, spare::List{T}) where {T}
             end
             first = stop
         end
-        copy_bytes!(place_of(list, 1), place_of(spare, 1), count * sizeof(T))
+        copy_bytes!(place_of(list, 1), place_of(spare, 1), count * sizeof(Ranked))
         width *= 2
     end
     return nothing

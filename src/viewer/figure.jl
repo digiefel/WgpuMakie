@@ -35,6 +35,27 @@ struct Lengths <: Record
     pipelines::NTuple{3, UInt32}
 end
 
+# What decides which pieces of a large plot are drawn, or which points of a large line: see `large.jl`. `count` is the number of pieces or
+# points that the buffers have room for, and 0 if they don't exist. `is_line` tells that they are for the points of a line. `test` and `groups` are the buffers of the computations, and `rest` those
+# to draw the pieces that are missing, or all pieces.
+struct Selection <: Record
+    count::Int
+    is_line::Bool
+    # Whether what the graphics card knows of the last picture may be wrong.
+    is_outdated::Bool
+    bits::UInt32
+    blocks::UInt32
+    lists::NTuple{2, UInt32}
+    draws::UInt32
+    test::UInt32
+    block_group::UInt32
+    list_group::UInt32
+    rest::NTuple{2, UInt32}
+end
+
+# How a plot is drawn: all of its pieces, without the hidden ones, or as a line with fewer points.
+@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS
+
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record
     limits::NTuple{2, Float64}
@@ -68,6 +89,14 @@ struct Plot <: Record
     see_through::Bool
     # How high the plot lies in its scene.
     height::Float32
+    # Whether all of its points have one height, and that height with the one that its markers add.
+    is_flat::Bool
+    plane::NTuple{2, Float32}
+    # The depth of a flat plot in the picture, and whether its pieces have layers: see `large.jl`.
+    depth::Float64
+    has_layers::Bool
+    way::Way
+    selection::Selection
     # A number that changes with the letters or markers of the plot, and its ticks: see `between.jl`.
     letters::Int
     # How many strings a text has.
@@ -87,18 +116,19 @@ end
 # A scene: `area` is its left and bottom edge, its width and its height, in units of the figure. `shown` is the part of it
 # that shows, which is smaller for a scene in a `ScrollArea`. `z` is how high it lies.
 struct Scene <: Record
-    exists::Bool
-    name::UInt64
-    parent::Int
+    # The numbers that are mixed between two figures: see `mix_scenes!`.
     area::NTuple{4, Float32}
     shown::NTuple{4, Float32}
     color::NTuple{4, Float32}
-    clear::Bool
-    visible::Bool
     z::Float32
+    ambient::NTuple{3, Float32}
     projection::NTuple{16, Float32}
     projectionview::NTuple{16, Float32}
-    ambient::NTuple{3, Float32}
+    exists::Bool
+    name::UInt64
+    parent::Int
+    clear::Bool
+    visible::Bool
     # `LIGHT` numbers for each light, as `put_lights!` in WgpuMakie explains them.
     lights::Items{Float32}
     # The scene that starts its group: see `draw_groups!`.
@@ -111,6 +141,8 @@ struct Scene <: Record
     uniform::UInt32
     plots::Items{Int}
 end
+const SCENE_NUMBERS = fieldoffset(Scene, Base.fieldindex(Scene, :exists)) ÷ 4 % Int
+numbers_of(scene::At{Scene}) = address(scene)
 
 # The scenes that share their depths, by the scene that starts the group, or the plots high above the whole figure: see
 # `draw_groups!`.
@@ -206,6 +238,12 @@ struct Core <: Record
     sum_size::NTuple{2, Int}
     # The size of the last picture of numbers.
     numbers_size::NTuple{2, Int}
+    # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
+    farthest::UInt32
+    farthest_group::UInt32
+    farthest_size::NTuple{2, Int}
+    # The fewest pieces of a plot that is drawn in parts, or 0 for the limits in `large.jl`. Tests use small plots.
+    fewest_pieces::Int
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -219,8 +257,9 @@ struct Core <: Record
     resources::Items{UInt32}
     sources::Items{Source}
     bindings::Items{Binding}
-    sorted_plots::Items{Int}
-    sorted_groups::Items{Group}
+    ranked::Items{Ranked}
+    spare_ranked::Items{Ranked}
+    group_plots::Items{Int}
 end
 
 "Make a core in new memory from the host."
@@ -231,9 +270,9 @@ function open_core()
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE, (0, 0), 0, (0, 0), (0, 0), false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), 0, false,
         Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Int}(region), Items{Group}(region)))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
     return core
 end
@@ -389,15 +428,17 @@ function remove_array!(core::At{Core}, number::Int)
 end
 
 function find_kind(name::UInt64)
-    for i in 1:length(KINDS)
-        KINDS[i].key == name && return i
+    for (i, kind) in enumerate(KINDS)
+        kind.key == name && return i
     end
     return 0
 end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
+    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+        (new_id!(core), new_id!(core)))
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, selection, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
@@ -435,6 +476,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     end
     forget_ticks!(plot.ticks)
     plot.strings = 0
+    plot.is_flat = false
     plot.change = FADES
     for _ in 3:count
         field = name!(r)
@@ -452,6 +494,9 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             read_ticks!(plot.ticks, r)
         elseif field == name"order"
             plot.order = whole!(r)
+        elseif field == name"plane"
+            plot.is_flat = true
+            plot.plane = floats!(r, Val(2))
         elseif field == name"visible"
             plot.visible = is_true!(r)
         elseif field == name"overdraw"
@@ -474,7 +519,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
 end
 
 # Where attribute `i` begins in the values of a plot of this kind, as a number of rows of 4 values.
-place(kind::At{<:Kind}, i::Int) = kind.attributes[i].place
+@noinline place(kind::At{<:Kind}, i::Int) = kind.attributes[i].place
 
 function change!(r::At{Reader})
     name = name!(r)
@@ -520,14 +565,18 @@ function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
     return nothing
 end
 function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt64)
-    for i in 1:length(kind.attributes)
-        kind.attributes[i].key == name || continue
+    number = 0
+    for (i, known) in enumerate(NAMES)
+        known.key == name && (number = i)
+    end
+    for (i, attribute) in enumerate(kind.attributes)
+        attribute.name == number || continue
         if is_map(peek(r))
             map!(r)
             skip!(r)
             plot.arrays[i] = whole!(r)
         else
-            numbers!(r, plot.values, 4 * place(kind, i) + 1, kind.attributes[i].width)
+            numbers!(r, plot.values, 4 * attribute.place + 1, attribute.width)
         end
         return nothing
     end
@@ -545,6 +594,7 @@ function remove_plot!(core::At{Core}, number::Int)
         foreach(group -> drop_group!(core.commands, group), plot.lengths.groups)
         drop_buffer!(core.commands, plot.lengths.buffer)
     end
+    plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
     core.figure.sorted = false
     return nothing
 end
@@ -554,8 +604,8 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
     return ntuple(_ -> Float32(number!(r)), Val(N))
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
-new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene(false, 0, 0, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), false, true, 0, NO_MATRIX, NO_MATRIX,
-    (0, 0, 0), Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
+new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
+    false, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure

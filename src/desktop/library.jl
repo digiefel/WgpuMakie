@@ -3,7 +3,11 @@
 # `src/host/library.jl` says what each function does. An address of the library is a `Ptr{Cvoid}` here. Julia gives a figure, a picture or
 # a window back when nothing uses it any more.
 
-const LIBRARY = Base.OncePerProcess{Ptr{Cvoid}}(() -> Libdl.dlopen(desktop_viewer_path()))
+# The library uses that of wgpu, which the system finds only if it is loaded already.
+const LIBRARY = Base.OncePerProcess{Ptr{Cvoid}}() do
+    Libdl.dlopen(wgpu_native_jll.libwgpu_native_path)
+    return Libdl.dlopen(desktop_viewer_path())
+end
 const Address = Ptr{Cvoid}
 
 # Call a function of the library: `@viewer viewer_wake(app::Address)::Cvoid`. A call can wait until the viewer's thread has drawn, so
@@ -108,6 +112,8 @@ function Base.close(figure::Figure)
     figure.figure = C_NULL
     return
 end
+"Draw plots of `pieces` pieces or more without the hidden ones. This is for tests, which use small plots."
+set_fewest_pieces!(figure::Figure, pieces) = @viewer viewer_fewest_pieces(figure.figure::Address, pieces::UInt32)::Cvoid
 check(figure::Figure, works) = works == 1 ? nothing : check(figure.device, false, figure.figure)
 
 # An array of the figure as the library takes it: see `GivenArray` in `src/host/host.jl`.
@@ -148,18 +154,17 @@ end
 const NO_ARRAYS = Dict{UInt32, Vector{UInt8}}()
 
 """
-    tell!(figure, message, arrays = Dict(); state = 1, first = 1, last = length(message), size = (0, 0))
+    tell!(figure, message, arrays = Dict(); state = 1, first = 1, last = length(message))
 
 Tell the library what `message[first:last]` says about the figure: see `describe!`. `arrays` has each array of the message by its number.
-`state` is the number of one of several figures between which `draw_between!` moves. `size` is the size of the window in pixels that the
-message was made for.
+`state` is the number of one of several figures between which `draw_between!` moves.
 """
-function tell!(figure::Figure, message::Vector{UInt8}, arrays = NO_ARRAYS; state = 1, first = 1, last = length(message), size = (0, 0))
+function tell!(figure::Figure, message::Vector{UInt8}, arrays = NO_ARRAYS; state = 1, first = 1, last = length(message))
     checkbounds(message, first:last)
     works = with_arrays(arrays) do given
         ## The library reads the arrays of Julia here, some of them through a function of Julia, so no garbage collection may start.
         GC.@preserve message @ccall $(Libdl.dlsym(LIBRARY(), :viewer_tell))(figure.figure::Address, state::UInt32, pointer(message, first)::Ptr{UInt8}, (last - first + 1)::UInt32,
-            given::Ptr{GivenArray}, length(given)::UInt32, size[1]::UInt32, size[2]::UInt32)::UInt32
+            given::Ptr{GivenArray}, length(given)::UInt32)::UInt32
     end
     return check(figure, works)
 end

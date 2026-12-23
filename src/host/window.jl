@@ -53,8 +53,8 @@ struct Window <: Record
     hovered::Bool
     # Whether the window has a new size since the program last asked.
     has_new_size::Bool
-    # When the program last took the events, by the clock of GLFW.
-    asked::Float64
+    # Only for macOS: whether the main thread draws the window at a new size, so that the thread of the library leaves it alone.
+    resizes::Bool
     # The request to Wayland to tell when the next frame is due, or null: see `wayland.jl`.
     next_frame::Ptr{Cvoid}
 end
@@ -76,7 +76,6 @@ end
 "Move up to `room` events to the address `to`. Returns how many. Any thread can call this."
 function take_events!(window::At{Window}, to::Address, room::Int)
     app = window.app
-    window.asked = time_now(app)
     lock!(app.lock)
     events = window.events
     count = min(length(events), room)
@@ -115,8 +114,10 @@ function open_window!(app::At{App}, width::Int, height::Int, title::Address, vis
     address(window) == 0 && fault()
     store!(address(window.region), Region())
     hovered = (@glfw app.glfw.glfwGetWindowAttrib(handle::Handle, HOVERED::Cint)::Cint) == Cint(1)
-    store!(address(window), Window(app, handle, screen, At{Figure}(0), Region(), Items{Event}(window.region), window_scale(app, handle), true, false, false, hovered, false, time_now(app), C_NULL))
+    store!(address(window), Window(app, handle, screen, At{Figure}(0), Region(), Items{Event}(window.region), window_scale(app, handle), true, false, false, hovered, false, false, C_NULL))
+    lock!(app.frames)
     push!(app.windows, address(window))
+    unlock!(app.frames)
     if has_fault(card)
         close_window!(window)
         return At{Window}(0)
@@ -164,9 +165,9 @@ end
 # sleep on. So wgpu gets a connection of its own.
 function connect_to_x11(app::At{App})
     @static if Sys.islinux()
-        library = @ccall libdl.dlopen(given!(app.own, t"libxcb.so.1\0")::Ptr{Cvoid}, Cint(2)::Cint)::Ptr{Cvoid}
+        library = @ccall libdl.dlopen(Ptr{Cvoid}(place_of(t"libxcb.so.1\0"))::Ptr{Cvoid}, Cint(2)::Cint)::Ptr{Cvoid}
         library == C_NULL && return C_NULL
-        connect = find_function(app.own, library, t"xcb_connect\0")
+        connect = find_function(library, t"xcb_connect\0")
         connect == C_NULL && return C_NULL
         return ccall(connect, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}), C_NULL, C_NULL)
     else
@@ -190,6 +191,7 @@ function close_window!(window::At{Window})
     app, card = window.app, window.app.card
     window.is_open = false
     forget_frame!(window)
+    lock!(app.frames)
     count = 0
     for i in 1:length(app.windows)
         app.windows[i] == address(window) && continue
@@ -197,6 +199,7 @@ function close_window!(window::At{Window})
         app.windows[count] = app.windows[i]
     end
     set_length!(app.windows, count)
+    unlock!(app.frames)
     lock!(card.lock)
     close_screen!(window.screen)
     unlock!(card.lock)
@@ -211,13 +214,19 @@ end
 
 # ## Drawing in a window
 
+"Whether the window doesn't show its figure as the core knows it."
+function needs_frame(window::At{Window})
+    figure, screen = window.figure, window.screen
+    address(figure) == 0 && return false
+    (figure.failed || (figure.drawn && !window.uncovered)) && return false
+    ## A window that the user put aside has no size.
+    return min(screen.width, screen.height) > 0
+end
+
 "Draw the figure of a window if it changed. Returns false if the window has to try again, because it gives no texture to draw on now."
 function draw_window!(window::At{Window})
     figure, screen = window.figure, window.screen
-    address(figure) == 0 && return true
-    (figure.failed || (figure.drawn && !window.uncovered)) && return true
-    ## A window that the user put aside has no size.
-    min(screen.width, screen.height) > 0 || return true
+    needs_frame(window) || return true
     has_texture!(screen, true) || return false
     lock_for!(figure)
     ## The program has told nothing about the figure so far.
@@ -231,40 +240,40 @@ function draw_window!(window::At{Window})
     return true
 end
 
-# How long a new size waits for the program to lay out the figure, in seconds.
-const LAYOUT_WAIT = 0.05
-# A program that has time takes the events at each refresh of the screen. One that has not done so for this long, in seconds, computes.
-const BUSY_AFTER = 0.04
-
-# The user drags the edge of the window. Draw the figure at the new size as soon as the program has laid it out, or as it is if the
-# program takes longer than `LAYOUT_WAIT`, for example because Julia computes or collects garbage.
+# The user drags the edge of the window. The window shows the figure at the new size at once, still laid out for the old size, and once more
+# when the program has laid it out for the new one:
 #
-# GLFW gives the new size while the user still drags. macOS and Windows then return from `glfwWaitEvents` only when the user lets go,
-# so the window has to draw within this call.
+#     system          draws the new size
+#     ──────────────  ────────────────────────────────────────────────────────────────────────────────────────────────────────
+#     X11, Wayland    in `draw_windows!`, when GLFW has given all events that wait, so several new sizes need one frame
+#     Windows         here, because `glfwWaitEvents` returns only when the user lets go of the edge
+#     macOS           here for the same reason. This is the main thread, so the program lays out the figure first: see `App`. The thread of
+#                     the library can't draw this frame, because macOS shows a frame together with the new size only from the main thread
 function changed_size(window::At{Window}, width::Int, height::Int)
     app, screen = window.app, window.screen
     window.scale = window_scale(app, window.handle)
+    figure = window.figure
+    main_draws = app.resized != C_NULL && min(width, height) > 0 && address(figure) != 0
+    WINDOWS_HAVE_THREAD || lock!(app.frames)
+    window.resizes = main_draws
     lock!(app.card.lock)
     resize_screen!(screen, width, height)
-    figure = window.figure
     address(figure) == 0 || (figure.drawn = false)
     unlock!(app.card.lock)
+    WINDOWS_HAVE_THREAD || unlock!(app.frames)
     note!(window, Event(RESIZED, 0, Float64(width), Float64(height)))
     window.has_new_size = true
-    (min(width, height) > 0 && address(figure) != 0) || return tell_program(app)
-    if app.resized != C_NULL
-        ccall(app.resized, Cvoid, (Address,), address(window))
+    if main_draws
+        ccall(there(app.resized), Cvoid, (Address,), address(window))
+        window.resizes = false
         return nothing
     end
-    tell_program(app)
-    start = time_now(app)
-    is_busy = start - window.asked > BUSY_AFTER
-    while !is_busy && !(figure.width == width && figure.height == height)
-        pause()
-        is_busy = time_now(app) - start > LAYOUT_WAIT
+    if Sys.iswindows()
+        lock!(app.frames)
+        draw_window!(window)
+        unlock!(app.frames)
     end
-    draw_window!(window)
-    return nothing
+    return tell_program(app)
 end
 
 # ## What GLFW calls

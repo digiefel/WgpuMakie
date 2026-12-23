@@ -87,7 +87,6 @@ drop_group!(host::At{Runner}, id::UInt32) = (old = drop!(host.groups, id % UInt6
 
 # Text and structs that wgpu reads while the command runs.
 given!(host::At{Runner}, value) = ViewerCore.given!(host.scratch, value)
-view_of(host::At{Runner}, text::Letters) = view_of(host.scratch, text)
 # An empty list of entries for wgpu, and where its first entry is.
 entries_of(::Type{T}, host::At{Runner}) where {T} = new_list!(T, host.scratch)
 pointer_to(list::List{T}) where {T} = Ptr{T}(place_of(list, 1))
@@ -159,6 +158,13 @@ function run_next!(host::At{Runner})
         set_drawing!(host, id!(host), id!(host))
         C.wgpuRenderPassEncoderSetIndexBuffer(host.drawing, buffer(host, id!(host)), C.WGPUIndexFormat_Uint32, UInt64(0), C.WGPU_WHOLE_SIZE)
         C.wgpuRenderPassEncoderDrawIndexed(host.drawing, id!(host), id!(host), 0x00000000, Int32(0), 0x00000000)
+    elseif operation == ViewerCore.DRAW_INDIRECT
+        set_drawing!(host, id!(host), id!(host))
+        C.wgpuRenderPassEncoderDrawIndirect(host.drawing, buffer(host, id!(host)), number!(host) % UInt64)
+    elseif operation == ViewerCore.DRAW_INDEXED_INDIRECT
+        set_drawing!(host, id!(host), id!(host))
+        C.wgpuRenderPassEncoderSetIndexBuffer(host.drawing, buffer(host, id!(host)), C.WGPUIndexFormat_Uint32, UInt64(0), C.WGPU_WHOLE_SIZE)
+        C.wgpuRenderPassEncoderDrawIndexedIndirect(host.drawing, buffer(host, id!(host)), number!(host) % UInt64)
     elseif operation == ViewerCore.FINISH
         finish!(host)
     end
@@ -326,14 +332,14 @@ function make_render_pipeline(host::At{Runner})
     end
     layout, pipeline_layout = make_layouts(host)
     shader = make_shader(host)
-    fragment = make(C.WGPUFragmentState; _module = shader, entryPoint = view_of(host, t"fs"), targetCount = length(colors), targets = pointer_to(colors))
+    fragment = make(C.WGPUFragmentState; _module = shader, entryPoint = view_of(t"fs"), targetCount = length(colors), targets = pointer_to(colors))
     face = make(C.WGPUStencilFaceState; compare = C.WGPUCompareFunction_Always, failOp = C.WGPUStencilOperation_Keep,
         depthFailOp = C.WGPUStencilOperation_Keep, passOp = C.WGPUStencilOperation_Keep)
     compare = depth.test == ViewerCore.ALWAYS ? C.WGPUCompareFunction_Always : depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : C.WGPUCompareFunction_LessEqual
     depths = make(C.WGPUDepthStencilState; format = format(host, depth.format), depthWriteEnabled = depth.writes ? C.WGPUOptionalBool_True : C.WGPUOptionalBool_False,
         depthCompare = compare, stencilFront = face, stencilBack = face)
     description = make(C.WGPURenderPipelineDescriptor; layout = pipeline_layout,
-        vertex = make(C.WGPUVertexState; _module = shader, entryPoint = view_of(host, t"vs")),
+        vertex = make(C.WGPUVertexState; _module = shader, entryPoint = view_of(t"vs")),
         primitive = make(C.WGPUPrimitiveState; topology = topology == ViewerCore.STRIP ? C.WGPUPrimitiveTopology_TriangleStrip : C.WGPUPrimitiveTopology_TriangleList,
             frontFace = C.WGPUFrontFace_CCW, cullMode = C.WGPUCullMode_None),
         depthStencil = depth.format == ViewerCore.SCREEN_FORMAT ? Ptr{C.WGPUDepthStencilState}(0) : given!(host, depths),
@@ -349,7 +355,7 @@ end
 function make_compute_pipeline(host::At{Runner})
     layout, pipeline_layout = make_layouts(host)
     shader = make_shader(host)
-    description = make(C.WGPUComputePipelineDescriptor; layout = pipeline_layout, compute = make(C.WGPUComputeState; _module = shader, entryPoint = view_of(host, t"main")))
+    description = make(C.WGPUComputePipelineDescriptor; layout = pipeline_layout, compute = make(C.WGPUComputeState; _module = shader, entryPoint = view_of(t"main")))
     handle = has_fault(host.card) ? C_NULL : Ptr{Cvoid}(C.wgpuDeviceCreateComputePipeline(host.card.device, given!(host, description)))
     C.wgpuShaderModuleRelease(shader)
     C.wgpuPipelineLayoutRelease(pipeline_layout)

@@ -44,16 +44,28 @@ function depths()
     return fig, () -> (heights[] = -heights[])
 end
 
+# So many markers that the hidden ones are left out, and a line that is drawn with fewer points.
+function large_plots()
+    random = Xoshiro(1)
+    fig = Figure(size = (400, 300))
+    ax = Axis(fig[1, 1])
+    lines!(ax, range(-3, 3; length = 100_000), randn(random, 100_000); linewidth = 2)
+    ## Markers beside each other have nearly the same color, so their edges look the same with any graphics driver.
+    points = randn(random, Point2f, 260_000) ./ 2
+    scatter!(ax, points; color = first.(points), markersize = 4)
+    return fig, () -> limits!(ax, -1, 2, -2, 1)
+end
+
 # Where the messages of a description end, and its arrays begin.
 messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
-for figure in (lines_and_letters, pictures_and_points, depths)
+for figure in (lines_and_letters, pictures_and_points, depths, large_plots)
     fig, change! = figure()
     description, picture = Description(), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)
     for step in 0:1
         step == 1 && change!()
-        bytes = with_arrays(describe!(description, fig), description)
+        bytes = with_arrays(describe!(description, fig), description.new_arrays)
         write(joinpath(FOLDER, "$figure-$step.description"), bytes)
         Desktop.tell!(drawing, bytes, description.new_arrays; last = messages(bytes))
         Desktop.draw!(drawing, picture, 2)
@@ -77,7 +89,7 @@ let (first, second) = transition(), moments = (0.2, 0.45, 0.8), picture = Deskto
     drawing = Desktop.Figure(DEVICE, picture)
     for (state, fig) in enumerate((first, second))
         description = Description(; transitions = true)
-        bytes = with_arrays(describe!(description, fig), description)
+        bytes = with_arrays(describe!(description, fig), description.new_arrays)
         write(joinpath(FOLDER, "transition-$state.state"), bytes)
         Desktop.tell!(drawing, bytes, description.new_arrays; state, last = messages(bytes))
     end

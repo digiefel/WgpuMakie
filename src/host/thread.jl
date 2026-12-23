@@ -12,9 +12,15 @@
 # The library starts the thread, and Julia doesn't know it. So Julia's garbage collector, which stops every thread of Julia, never stops
 # this one. In return, the thread can use nothing of Julia. It writes down what the user did, and Julia reads it later.
 #
-# macOS allows windows only on the main thread. There the viewer has no thread, the program calls `poll!` instead, and a window stands
-# still while the program computes.
-const HAS_THREAD = !Sys.isapple()
+# macOS allows windows only on the main thread. There the program calls `poll!` to give the windows their events, and a window doesn't
+# answer while the program computes. The thread of the library then only draws:
+#
+#     main thread:       figure ──▶ tell! ──▶ core          `poll!` ──▶ window: input, size
+#                                              │ signal `work`
+#                                              ▼
+#     viewer's thread:                       draw ──▶ the layer of the window
+"Whether the windows belong to the thread of the library. On macOS they belong to the main thread, and the thread only draws."
+const WINDOWS_HAVE_THREAD = !Sys.isapple()
 
 # ## Tasks for the thread
 
@@ -33,11 +39,18 @@ end
 Task(kind; window = Address(0), figure = Address(0), a = 0, b = 0, text = Address(0), is_visible = true) =
     Task(kind, window, figure, a, b, text, is_visible, UInt64(0), false)
 
-"Let the thread of the windows do a task, wait until it has, and return the result."
+"""
+Let the thread of the windows do a task, wait until it has, and return the result. Returns 0 without doing the task if the thread has
+ended: a program can still close its windows while it ends.
+"""
 function ask!(app::At{App}, task::Task)
     lock!(app.lock)
+    if WINDOWS_HAVE_THREAD && app.stops
+        unlock!(app.lock)
+        return UInt64(0)
+    end
     at = new!(app.region, task)
-    if HAS_THREAD
+    if WINDOWS_HAVE_THREAD
         push!(app.tasks, address(at))
         unlock!(app.lock)
         wake(app)
@@ -55,8 +68,15 @@ function ask!(app::At{App}, task::Task)
     unlock!(app.lock)
     return result
 end
-"Let the thread of the windows look for something to do."
-wake(app::At{App}) = @glfw app.glfw.glfwPostEmptyEvent()::Cvoid
+"Let the thread of the library look for something to do."
+function wake(app::At{App})
+    WINDOWS_HAVE_THREAD && return @glfw app.glfw.glfwPostEmptyEvent()::Cvoid
+    lock!(app.lock)
+    app.has_work = true
+    signal!(app.work)
+    unlock!(app.lock)
+    return nothing
+end
 
 function do_task!(app::At{App}, task::At{Task})
     window, kind = At{Window}(task.window), task.kind
@@ -67,8 +87,11 @@ function do_task!(app::At{App}, task::At{Task})
     elseif kind == CLOSE
         close_window!(window)
     elseif kind == SHOW
+        lock!(app.frames)
         window.figure = At{Figure}(task.figure)
-        draw_window!(window)
+        unlock!(app.frames)
+        ## On other systems this is the thread that draws, and it does so after its tasks.
+        WINDOWS_HAVE_THREAD || wake(app)
     elseif kind == SIZE
         resize_window!(window, task.a, task.b)
     elseif kind == PLACE
@@ -84,19 +107,34 @@ function do_task!(app::At{App}, task::At{Task})
 end
 function do_tasks!(app::At{App})
     lock!(app.lock)
+    ## If the core found a fault during a task, `escape_fault` leads here again. The task has failed, and who asked for it still waits.
+    finish_task!(app)
     ## Another task can come while this thread does one.
-    i = 0
-    while i < length(app.tasks)
-        task = At{Task}(app.tasks[i += 1])
+    while !isempty(app.tasks)
+        app.task = take_first!(app.tasks)
         unlock!(app.lock)
-        do_task!(app, task)
+        do_task!(app, At{Task}(app.task))
         lock!(app.lock)
-        task.is_done = true
-        signal!(app.done)
+        finish_task!(app)
     end
-    empty!(app.tasks)
     unlock!(app.lock)
     return nothing
+end
+# Let the thread that asked for the current task go on. It gives back the memory of the task. The caller holds the lock.
+function finish_task!(app::At{App})
+    app.task == 0 && return nothing
+    At{Task}(app.task).is_done = true
+    app.task = Address(0)
+    signal!(app.done)
+    return nothing
+end
+function take_first!(items)
+    first = items[1]
+    for i in 2:length(items)
+        items[i - 1] = items[i]
+    end
+    set_length!(items, length(items) - 1)
+    return first
 end
 
 # ## The life of the thread
@@ -111,23 +149,41 @@ end
 # What the thread does as long as the program runs.
 function viewer_live(place::Address)
     app = At{App}(place)
-    works = start_glfw!(app)
-    lock!(app.lock)
-    app.runs, app.failed = works, !works
-    signal!(app.done)
-    unlock!(app.lock)
-    works && live!(app)
+    if WINDOWS_HAVE_THREAD
+        works = start_glfw!(app)
+        lock!(app.lock)
+        app.runs, app.failed = works, !works
+        signal!(app.done)
+        unlock!(app.lock)
+        works || return C_NULL
+    end
+    live!(app)
     return C_NULL
 end
 viewer_go_on(place::Address) = live!(At{App}(place))
 function live!(app::At{App})
-    all_drawn = true
-    while !app.stops
-        do_tasks!(app)
-        app.stops && break
-        all_drawn ? (@glfw app.glfw.glfwWaitEvents()::Cvoid) : (@glfw app.glfw.glfwWaitEventsTimeout(RETRY::Cdouble)::Cvoid)
+    while true
+        WINDOWS_HAVE_THREAD && do_tasks!(app)
+        app.stops && return nothing
+        ## Before the wait, because a task can change a window without an event: Wayland tells a new size within the call that asks for it.
         all_drawn = draw_windows!(app)
+        if !WINDOWS_HAVE_THREAD
+            wait_for_work!(app)
+        elseif all_drawn
+            @glfw app.glfw.glfwWaitEvents()::Cvoid
+        else
+            @glfw app.glfw.glfwWaitEventsTimeout(RETRY::Cdouble)::Cvoid
+        end
     end
+end
+# A window that could not draw needs no pause here: `poll!` asks for its frame again.
+function wait_for_work!(app::At{App})
+    lock!(app.lock)
+    while !app.has_work
+        wait!(app.work, app.lock)
+    end
+    app.has_work = false
+    unlock!(app.lock)
     return nothing
 end
 
@@ -137,7 +193,7 @@ so it goes on elsewhere, and the figure counts as failed:
 
     thread                 goes on
     ─────────────────────  ─────────────────────────────────────────────────────────────────────────────────────
-    of the windows         with the next event, further down on its stack, which only faults make longer
+    of the library         with the next event, further down on its stack, which only faults make longer
     of the program         in the C function that it gave to `viewer_card`. In Julia, that throws an error
 
 If this returns, neither is possible, and the program ends. Nothing here may use a function that can fail, such as making a list longer,
@@ -152,6 +208,8 @@ function escape_fault()
     draws_windows = address(app) != 0 && app.thread != 0 && is_this_thread(app.thread)
     unlock_for!(figure)
     if draws_windows
+        ## See `draw_windows!`.
+        unlock!(app.frames)
         tell_program(app)
         ## Called by its address in the app, because this function is a part of `viewer_go_on`: StaticCompiler can neither find the types of
         ## a function that leads back to itself, nor look up the name of a function within that function.
@@ -166,9 +224,12 @@ const RETRY = 0.01
 # Returns whether every window shows its figure.
 function draw_windows!(app::At{App})
     all_drawn = true
-    for window in app.windows
-        all_drawn &= draw_window!(At{Window}(window))
+    lock!(app.frames)
+    for address in app.windows
+        window = At{Window}(address)
+        window.resizes || (all_drawn &= draw_window!(window))
     end
+    unlock!(app.frames)
     return all_drawn
 end
 
@@ -179,38 +240,51 @@ the card says why. The other arguments are fields of the `App`.
 function open_app(card::At{Card}, library::Ptr{Cvoid}, tell::Ptr{Cvoid}, listener::Ptr{Cvoid}, resized::Ptr{Cvoid}, layer::Ptr{Cvoid})
     app = At{App}(take(sizeof(App)))
     address(app) == 0 && fault()
-    store!(address(app), App(card, Glfw(), Items{Address}(app.own), Region(), Lock(), Region(), Items{Address}(app.region), Signal(), 0, @exported(viewer_go_on),
-        false, false, false, false, false, C_NULL, 0, tell, listener, resized, layer))
+    store!(address(app), App(card, Glfw(), Items{Address}(app.own), Region(), Lock(), Region(), Items{Address}(app.region), 0, Signal(), 0, @exported(viewer_go_on),
+        Lock(), Signal(), false, false, false, false, false, false, C_NULL, 0, tell, listener, resized, layer))
     set_up!(app.lock)
     set_up!(app.done)
-    load_functions!(app.glfw, app.own, library)
+    set_up!(app.frames)
+    set_up!(app.work)
+    load_functions!(app.glfw, library)
     store!(Address(@exported(viewer_app_address)), address(app))
-    if HAS_THREAD
-        app.thread = start_thread(app.region, @exported(viewer_live), Ptr{Cvoid}(address(app)))
-        lock!(app.lock)
-        app.failed = app.thread == 0
-        while !(app.runs || app.failed)
-            wait!(app.done, app.lock)
-        end
-        unlock!(app.lock)
-    else
-        app.runs = start_glfw!(app)
+    WINDOWS_HAVE_THREAD || start_glfw!(app) || return At{App}(0)
+    app.thread = start_thread(app.region, @exported(viewer_live), Ptr{Cvoid}(address(app)))
+    lock!(app.lock)
+    app.failed = app.thread == 0
+    WINDOWS_HAVE_THREAD || (app.runs = !app.failed)
+    while !(app.runs || app.failed)
+        wait!(app.done, app.lock)
     end
+    unlock!(app.lock)
     return app.runs ? app : At{App}(0)
 end
 "End the thread. The windows vanish when the process ends."
 function stop!(app::At{App})
     app.thread == 0 && return nothing
+    ## Under the lock, so that `ask!` adds no task from now on.
+    lock!(app.lock)
     app.stops = true
+    unlock!(app.lock)
     wake(app)
     join_thread(app.thread)
     app.thread = Address(0)
+    ## Nobody does the tasks that still wait.
+    lock!(app.lock)
+    finish_task!(app)
+    while !isempty(app.tasks)
+        app.task = take_first!(app.tasks)
+        finish_task!(app)
+    end
+    unlock!(app.lock)
     return nothing
 end
 
-"Give the windows the events that wait, and draw those that changed. Only for macOS, on the main thread."
+"Give the windows the events that wait, and let the thread draw those that changed. Only for macOS, on the main thread."
 function poll!(app::At{App})
     @glfw app.glfw.glfwPollEvents()::Cvoid
-    draw_windows!(app)
+    for window in app.windows
+        needs_frame(At{Window}(window)) && return wake(app)
+    end
     return nothing
 end
