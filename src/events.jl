@@ -276,7 +276,9 @@ function _handle_viewer_event!(screen, msg::AbstractDict)
             screen.defer_flush[] || flush_updates!(screen)
         elseif kind == "scroll"
             sc = msg["scroll"]
-            Base.ScopedValues.with(FINGERS => finger_scroll(get(msg, "fingers", nothing))) do
+            fingers = get(msg, "fingers", nothing)
+            isnothing(fingers) || (fingers = (; phase = Symbol(something(fingers["phase"], "unknown")), points = Float64(fingers["points"])))
+            Base.ScopedValues.with(FINGERS => fingers) do
                 evs.scroll[] = (Float64(sc[1]), Float64(sc[2]))
             end
         end

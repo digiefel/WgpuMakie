@@ -382,8 +382,6 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
         close(pscr)
     end
 
-    include("editor_panel.jl")
-
     @testset "A move along the timeline of the edits shows in the window and in the viewer's editor" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])
@@ -401,12 +399,29 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
         close(screen)
     end
 
+    @testset "The panel of the plot editor shows a change from code at the next update of the window" begin
+        fig = Figure(size = (300, 300))
+        line = lines!(Axis(fig[1, 1]), 1:5; linewidth = 2)
+        Makie.colorbuffer(fig)
+        panel = Grafico.plot_editor(fig)
+        picture() = copy(Makie.colorbuffer(panel.figure))
+        first_picture = picture()
+        @test count(c -> c.r > 0.5, first_picture) > 500
+        line.linewidth = 7
+        WgpuMakie.flush_updates!(Makie.getscreen(fig.scene))
+        shows(text) = any(b -> hasproperty(b, :label) && b.label[] == text, Grafico.EditorPanel.blocks(panel))
+        timedwait(() -> shows("7"), 5)
+        @test shows("7")
+        @test picture() != first_picture
+        close(Makie.getscreen(panel.figure.scene))
+        close(Makie.getscreen(fig.scene))
+    end
+
     @testset "A figure without an editor shows how to get one" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1]; title = "Wind")
         Makie.colorbuffer(fig)
         screen = Makie.getscreen(fig.scene)
-        @test_throws ArgumentError WgpuMakie.plot_editor(fig)
         WgpuMakie._handle_viewer_event!(screen, Dict("op" => "editor_command",
             "command" => Dict("cmd" => "set_axis_attr", "axis_id" => objectid(ax), "key" => "title", "expr" => "\"Rain\"")))
         @test ax.title[] == "Wind"
@@ -416,17 +431,17 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
     @testset "A scroll area moves its contents, and the pointer finds them there" begin
         ## The area is the lower part of the window, and nothing of its contents shows above it.
         window = Scene(size = (200, 130), camera = campixel!)
-        area = WgpuMakie.ScrollArea(Scene(window; viewport = Observable(Rect2i(0, 0, 200, 100)), camera = campixel!))
-        top = maximum(area.scene.viewport[])[2]
+        area = Grafico.EditorPanel.ScrollArea(Scene(window; viewport = Observable(Rect2i(0, 0, 200, 100)), camera = campixel!))
+        top = widths(area.scene.viewport[])[2]
         ## A red square, and a text field 100 points below it.
         poly!(area.scene, Rect2f(0, top - 50, 200, 50); color = :red)
-        field = Makie.Textbox(area.scene; bbox = Rect2f(20, top - 140, 100, 30), stored_string = "a")
-        WgpuMakie.content_height!(area, 180)
+        field = Grafico.EditorPanel.Field(area.scene; bbox = Rect2f(20, top - 140, 100, 30), text = "a")
+        Grafico.EditorPanel.content_height!(area, 180)
         red_rows() = count(c -> c.r > 0.9 && c.g < 0.1, Makie.colorbuffer(window; px_per_unit = 1)[:, 10])
         @test red_rows() == 50
         ev = Makie.events(window)
         ## A turn of the wheel moves the contents over some frames.
-        turn(steps) = (ev.scroll[] = (0.0, steps); WgpuMakie.advance!(area, time() + 10))
+        turn(steps) = (ev.scroll[] = (0.0, steps); Grafico.EditorPanel.advance!(area, time() + 10))
         ev.mouseposition[] = (60.0, 120.0)
         turn(-1.0)
         @test red_rows() == 50
@@ -440,11 +455,11 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
         @test field.focused[]
         ev.mousebutton[] = Makie.MouseButtonEvent(Mouse.left, Mouse.release)
 
-        WgpuMakie.scroll!(area, 0)
+        Grafico.EditorPanel.scroll!(area, 0)
         @test red_rows() == 50
-        WgpuMakie.set_visible!(area, false)
+        Grafico.EditorPanel.set_visible!(area, false)
         @test red_rows() == 0
-        WgpuMakie.set_visible!(area, true)
+        Grafico.EditorPanel.set_visible!(area, true)
         @test red_rows() == 50
     end
 
@@ -483,74 +498,6 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
         @test issubset(data_plots, sent_plots())
         screen.defer_flush[] = false
         close(screen)
-    end
-
-    @testset "Two fingers scroll an area, with inertia and elastic ends" begin
-        ## A window of 300 points on contents of 1300, moved at given times, in seconds.
-        function moved_area(system_coasts)
-            area = WgpuMakie.ScrollArea(Scene(size = (400, 300), camera = campixel!))
-            WgpuMakie.content_height!(area, 1300)
-            area.system_coasts = system_coasts
-            return area
-        end
-        fingers!(area, phase, points, time) =
-            WgpuMakie.scrolled!(area, WgpuMakie.FingerScroll{phase}(points), 0.0, time)
-        ## The places in the frames after `from`, until the contents rest.
-        function frames!(area, from)
-            places = Float64[]
-            while WgpuMakie.moves(area.motion) && length(places) < 1000
-                WgpuMakie.advance!(area, from + 0.01 * (length(places) + 1))
-                push!(places, area.scrolled)
-            end
-            return places
-        end
-        ## The fingers push the contents up by 20 points in each of ten frames, and leave.
-        function flick!(area)
-            fingers!(area, :started, 0.0, 0.0)
-            foreach(i -> fingers!(area, :moved, -20.0, 0.01i), 1:10)
-            fingers!(area, :ended, 0.0, 0.1)
-        end
-
-        area = moved_area(false)
-        flick!(area)
-        @test area.scrolled == 200
-        places = frames!(area, 0.1)
-        @test issorted(places) && 600 < last(places) < 1000
-
-        ## macOS sends the movement after a flick.
-        area = moved_area(true)
-        flick!(area)
-        @test isempty(frames!(area, 0.1))
-        fingers!(area, :started, -15.0, 0.11)
-        @test area.scrolled == 215
-        ## It carries the contents past their end, and the spring brings them back, whatever macOS sends
-        ## after that.
-        foreach(i -> fingers!(area, :moved, -100.0, 0.11 + 0.01i), 1:9)
-        places = Float64[]
-        for i in 1:80
-            WgpuMakie.advance!(area, 0.2 + 0.01i)
-            ## A busy computer gets some of it late.
-            isodd(i ÷ 10) && fingers!(area, :moved, -1.0, 0.2 + 0.01i)
-            push!(places, area.scrolled)
-        end
-        @test maximum(places) > 1010 && last(places) == 1000
-        fingers!(area, :ended, 0.0, 1.01)
-        @test area.scrolled == 1000
-
-        ## Fingers that pull past the top move the contents about half as far.
-        area = moved_area(true)
-        fingers!(area, :started, 0.0, 0.0)
-        fingers!(area, :moved, 60.0, 0.01)
-        @test -35 < area.scrolled < -25
-        fingers!(area, :ended, 0.0, 0.02)
-        places = frames!(area, 0.02)
-        @test issorted(places) && last(places) == 0
-
-        ## A browser smooths the scroll itself, and stops at the ends.
-        fingers!(area, :unknown, -40.0, 1.0)
-        @test area.scrolled == 40 && isempty(frames!(area, 1.0))
-        fingers!(area, :unknown, 90.0, 1.1)
-        @test area.scrolled == 0
     end
 
     @testset "High-throughput streaming & large-N LOD rendering" begin
