@@ -232,6 +232,6 @@ const LIBRARY = [
     (viewer_is_on_wayland, (Address,)), (viewer_reads_scrolls, (Address,)), (viewer_main_scale, (Address,)), (viewer_main_rate, (Address,)), (viewer_open_window, (Address, UInt32, UInt32, Address, UInt32)),
     (viewer_ask_to_close, (Address, Address)), (viewer_close_window, (Address, Address)), (viewer_show, (Address, Address, Address)), (viewer_resize_window, (Address, Address, UInt32, UInt32)),
     (viewer_place_window, (Address, Address, Int32, Int32)), (viewer_title, (Address, Address, Address)), (viewer_events, (Address, Address, UInt32)),
-    (viewer_let_go, (Address,)), (viewer_draw_window, (Address,)), (viewer_look, (Address, Ptr{WindowState})),
+    (viewer_let_go, (Address,)), (viewer_draw_window, (Address,)), (viewer_look, (Address, Ptr{WindowState})), (viewer_place_of, (Address, Address)),
     (viewer_live, (Address,)), (viewer_go_on, (Address,)), CALLED_BY_WGPU..., CALLED_BY_GLFW..., CALLED_BY_WAYLAND...,
 ]

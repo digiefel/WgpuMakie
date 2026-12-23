@@ -220,6 +220,53 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         end
     end
 
+    @testset "A resting window on macOS wakes Julia only for input that can be for it" begin
+        ## Functions in place of those of macOS, with the same arguments. They count the input of a user who works in two programs.
+        global WOKEN, INPUTS, MODIFIERS, POINTER, GIVEN, RELEASED = 0, 1, 0, (900.0, 900.0), Ptr{Cvoid}(1), Ptr{Cvoid}[]
+        send = @cfunction(_ -> (global WOKEN += 1; Cint(0)), Cint, (Ptr{Cvoid},))
+        count = @cfunction((_, kind) -> UInt32(kind == 12 ? MODIFIERS : INPUTS), UInt32, (Int32, UInt32))
+        event = @cfunction(_ -> GIVEN, Ptr{Cvoid}, (Ptr{Cvoid},))
+        place = @cfunction(_ -> ComplexF64(POINTER...), ComplexF64, (Ptr{Cvoid},))
+        release = @cfunction(event -> (push!(RELEASED, event); nothing), Cvoid, (Ptr{Cvoid},))
+        watch = Ref(Desktop.InputWatch(send, C_NULL, (count, event, place, release), 1000))
+        set!(name, value) = GC.@preserve watch unsafe_store!(Ptr{fieldtype(Desktop.InputWatch, name)}(Base.unsafe_convert(Ptr{Desktop.InputWatch}, watch) +
+            fieldoffset(Desktop.InputWatch, Base.fieldindex(Desktop.InputWatch, name))), value)
+        ## How often Julia is woken in the refreshes after an input.
+        function wakes(refreshes = 20)
+            global WOKEN = 0
+            for _ in 1:refreshes
+                @ccall $(Libdl.dlsym(Desktop.LIBRARY(), :viewer_on_refresh))(C_NULL::Ptr{Cvoid}, C_NULL::Ptr{Cvoid}, C_NULL::Ptr{Cvoid}, 0::UInt64, C_NULL::Ptr{UInt64}, watch::Ptr{Desktop.InputWatch})::Cint
+            end
+            return WOKEN
+        end
+        use!(at = POINTER; modifiers = 0) = (global INPUTS += 1; global MODIFIERS += modifiers; global POINTER = at; wakes())
+        set!(:right, 200.0)
+        set!(:bottom, 100.0)
+        @test wakes() == 20
+        set!(:rests, 1)
+        wakes()
+        @test wakes() == 0
+        @test use!() == 0
+        @test use!((100.0, 50.0)) == 4
+        ## The pointer leaves the window, and then moves on.
+        @test use!((900.0, 50.0)) == 4
+        @test use!((800.0, 50.0)) == 0
+        @test use!(; modifiers = 1) == 4
+        ## If macOS doesn't tell where the pointer is, it may be over the window.
+        global GIVEN = C_NULL
+        @test use!() == 4
+        @test !isempty(RELEASED) && !(C_NULL in RELEASED)
+        set!(:is_focused, 1)
+        @test use!() == 4
+        @test wakes(1000) == 1
+
+        window = Desktop.Window("WgpuMakie test", 200, 100)
+        @ccall $(Libdl.dlsym(Desktop.LIBRARY(), :viewer_place_of))(window.window::Ptr{Cvoid}, watch::Ptr{Desktop.InputWatch})::Cvoid
+        points = Sys.isapple() ? 1 : window.scale
+        @test all((watch[].right - watch[].left, watch[].bottom - watch[].top) .>= (200, 100) .* points)
+        close(window)
+    end
+
     @testset "A window follows its size" begin
         window = Desktop.Window("WgpuMakie test", 200, 100)
         figure = Desktop.Figure(DEVICE, window)
