@@ -262,7 +262,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure})
     core.farthest_size = core.size
     list, (columns, rows) = core.commands, tiles(core)
     buffer!(list, core.farthest, 4 * (1 + (TILE_DEPTHS + 4 * TILE^2) * columns * rows), STORAGE)
-    pipeline = shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+    pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
@@ -274,7 +274,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure})
 end
 
 # A pipeline for a computation that knows nothing of the kinds of plots.
-function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::UInt32, bindings::Tuple)
+function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::Features, bindings::Tuple)
     key = mixed(reinterpret(UInt64, code), UInt64(features))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
@@ -285,7 +285,7 @@ function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, feature
     return id
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
-list_pipeline!(core::At{Core}, feature::UInt32) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
+list_pipeline!(core::At{Core}, feature::Features) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
@@ -303,7 +303,7 @@ function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
 end
 
 # Bring the groups up to date that decide which of its pieces are drawn.
-function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32)
+function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
     corners = kind.pieces == EACH_PLACE ? 3 * length(array_of(core, plot, kind.roles.faces)) : 4
     write_whole!(list, selection.draws, 0, (corners,))
@@ -315,15 +315,15 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     else
         tests = test_features(core, plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
-        keeps_highest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, tests | DEPTH), resources!(core, plot, kind, tests | DEPTH))
+        keeps_nearest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, tests | FINDS), resources!(core, plot, kind, tests | FINDS))
         group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
 end
-test_features(core::At{Core}, plot::At{Plot}, features::UInt32) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (keeps_highest(core, plot) ? HIGHEST : 0x00000000)
+test_features(core::At{Core}, plot::At{Plot}, features::Features) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (keeps_nearest(core, plot) ? NEAREST : Features(0))
 
 # Whether only the nearest marker with its center in a pixel is drawn. The markers have to look the same but for their colors.
-function keeps_highest(core::At{Core}, plot::At{Plot})
+function keeps_nearest(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) || return false
     return !(has_array(plot, kind.roles.size) || has_array(plot, kind.roles.rotation) || has_array(plot, kind.roles.outline))
@@ -364,9 +364,9 @@ function choose_points!(core::At{Core})
 end
 
 # Find the nearest marker for each pixel.
-function find_highest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32)
+function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, (columns, rows) = core.commands, tiles(core)
-    dispatch!(list, shared_pipeline!(core, FARTHEST, HIGHEST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    dispatch!(list, shared_pipeline!(core, FARTHEST, NEAREST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
     return nothing
 end
@@ -375,7 +375,7 @@ end
 function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
     compute!(list)
-    dispatch!(list, shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    dispatch!(list, shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
@@ -384,7 +384,7 @@ function test_pieces!(core::At{Core}, group::Group)
             plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             kind = KINDS[plot.kind]
             tests = test_features(core, plot, features_of(core, plot))
-            keeps_highest(core, plot) && find_highest!(core, plot, kind, tests | DEPTH)
+            keeps_nearest(core, plot) && find_nearest!(core, plot, kind, tests | FINDS)
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
         end

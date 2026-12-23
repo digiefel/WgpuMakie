@@ -4,7 +4,7 @@
 // `bits` has a bit for each piece that is visible, then a bit for each one that is *missing*, which is visible and was not drawn yet, and
 // then what `lists.wgsl` needs. `farthest` is that of `farthest.wgsl`.
 
-//#if HIGHEST
+//#if NEAREST
 // Of the markers whose centers lie in one pixel, only the nearest one, the *highest*, is drawn. The others stick out by less than a pixel.
 // After the squares, `farthest` has the depth of the highest marker for each pixel, tile by tile. This is the place of the pixel in which
 // the marker has its center, or 0 if that lies outside of the picture.
@@ -24,7 +24,7 @@ fn center_of(piece: u32) -> Center {
 }
 //#end
 
-//#if DEPTH
+//#if FINDS
 fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
 
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
@@ -48,7 +48,7 @@ fn farthest_at(at: vec2u, k: u32) -> f32 {
 }
 
 fn is_visible(piece: u32) -> bool {
-  //#if HIGHEST
+  //#if NEAREST
   let center = center_of(piece);
   // The two computations may round a depth in two ways.
   if (center.at > 0 && center.depth > bitcast<u32>(farthest[center.at]) + 2) { return false; }
