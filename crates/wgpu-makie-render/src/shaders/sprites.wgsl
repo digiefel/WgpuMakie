@@ -56,11 +56,10 @@ struct SpriteAttrs {
 @group(0) @binding(2) var<storage, read> colors: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> scalar_colors: array<f32>;
 @group(0) @binding(4) var<storage, read> attrs: array<SpriteAttrs>;
-@group(0) @binding(6) var atlas_tex: texture_2d<f32>;
-@group(0) @binding(7) var atlas_samp: sampler;
+// `atlas.rs` describes the atlas. Each number holds two distances.
+@group(0) @binding(6) var<storage, read> atlas: array<u32>;
 // The colormap, or the picture that the markers show.
-@group(0) @binding(8) var cmap_tex: texture_2d<f32>;
-@group(0) @binding(9) var cmap_samp: sampler;
+@group(0) @binding(8) var<storage, read> colormap: Picture;
 
 struct VsOut {
     // `cull.rs` may draw the depth first and then the colour, and both have to give a point the same depth.
@@ -91,24 +90,6 @@ fn qmat(q: vec4<f32>) -> mat4x4<f32> {
 
 fn det2(m: mat2x2<f32>) -> f32 {
     return m[0][0] * m[1][1] - m[0][1] * m[1][0];
-}
-
-fn eval_cmap(val: f32) -> vec4<f32> {
-    let cmin = u.colorrange.x;
-    let cmax = u.colorrange.y;
-    if (val < cmin) {
-        return u.lowclip_color;
-    } else if (val > cmax) {
-        return u.highclip_color;
-    } else if (!(val >= cmin && val <= cmax)) {
-        return u.nan_color;
-    }
-    let span = max(cmax - cmin, 1e-20);
-    var i01 = clamp((val - cmin) / span, 0.0, 1.0);
-    let tex_w = f32(textureDimensions(cmap_tex, 0).x);
-    let step = 1.0 / max(tex_w, 1.0);
-    i01 = (1.0 - step) * i01 + 0.5 * step;
-    return textureSampleLevel(cmap_tex, cmap_samp, vec2<f32>(i01, 0.5), 0.0);
 }
 
 // The square that a point is drawn in, at one of its corners.
@@ -331,8 +312,37 @@ fn shape_distance(uv: vec2<f32>, scale: vec2<f32>) -> f32 {
     return sdf_triangle(uv);
 }
 
+fn atlas_distance(x: u32, y: u32) -> f32 {
+    let at = y * u32(u.atlas_size) + x;
+    return unpack2x16float(atlas[at / 2u])[at % 2u];
+}
+
+// The distance at `uv` in the atlas, mixed from the four nearest ones.
 fn sample_sdf(uv: vec2<f32>) -> f32 {
-    return textureSampleLevel(atlas_tex, atlas_samp, uv, 0.0).r;
+    let p = clamp(uv * u.atlas_size - 0.5, vec2<f32>(0.0), vec2<f32>(u.atlas_size - 1.0));
+    let low = vec2<u32>(p);
+    let high = min(low + 1u, vec2<u32>(u32(u.atlas_size) - 1u));
+    let f = p - vec2<f32>(low);
+    return mix(
+        mix(atlas_distance(low.x, low.y), atlas_distance(high.x, low.y), f.x),
+        mix(atlas_distance(low.x, high.y), atlas_distance(high.x, high.y), f.x),
+        f.y,
+    );
+}
+
+// The color at `uv` in the picture that the markers show, mixed from the four nearest ones.
+fn picture_color(uv: vec2<f32>) -> vec4<f32> {
+    let width = max(colormap.width, 1u);
+    let last = vec2<u32>(width, max(arrayLength(&colormap.texels) / width, 1u)) - 1u;
+    let p = clamp(uv * vec2<f32>(last + 1u) - 0.5, vec2<f32>(0.0), vec2<f32>(last));
+    let low = vec2<u32>(p);
+    let high = min(low + 1u, last);
+    let f = p - vec2<f32>(low);
+    return mix(
+        mix(unpack4x8unorm(colormap.texels[low.y * width + low.x]), unpack4x8unorm(colormap.texels[low.y * width + high.x]), f.x),
+        mix(unpack4x8unorm(colormap.texels[high.y * width + low.x]), unpack4x8unorm(colormap.texels[high.y * width + high.x]), f.x),
+        f.y,
+    );
 }
 
 // How far `uv` lies inside the shape of a marker, in pixels, and negative outside. The stroke isn't part of
@@ -404,7 +414,7 @@ fn sprite_color(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>, hard_edges: bool)
     let strokecolor = unpack4x8unorm(in.strokecolor);
     var color = unpack4x8unorm(in.color);
     if (u.color_mode == 3u) {
-        color = textureSampleLevel(cmap_tex, cmap_samp, tex_uv.yx, 0.0);
+        color = picture_color(tex_uv.yx);
     }
     if (hard_edges) {
         let fill = select(color, strokecolor, sw != 0.0 && color.a <= 0.001);
