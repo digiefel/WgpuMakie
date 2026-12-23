@@ -8,7 +8,7 @@
 //     │ how many│ for each string: its first letter in the text, where its   │ for each letter: the lower left      │
 //     │ strings │ letters begin in this array, how many it has, the lower left│ corner, the width and the height of  │
 //     │         │ and the upper right corner of its box, how thick its strokes│ its rectangle, and where its outline │
-//     │         │ are, and which share of the box is ink                     │ begins in `outlines`                 │
+//     │         │ are                                                       │ begins in `outlines`                 │
 //     └─────────┴───────────────────────────────────────────────────────────┴──────────────────────────────────────┘
 //
 // All lengths are in the units of `markerspace`, from the anchor of the text and before it is turned.
@@ -17,24 +17,22 @@ struct Corner {
   @builtin(position) @invariant at: vec4f,
   @location(0) p: vec2f,
   @location(1) @interpolate(flat) string: u32,
-  @location(2) @interpolate(flat) first_color: vec4f,
-  @location(3) @interpolate(flat) second_color: vec4f,
   // How much ink makes a liquid here: see `level_near`.
-  @location(4) level: f32,
+  @location(2) level: f32,
 }
 
-// A string: its letters, its box, how thick its strokes are and which share of the box is ink.
+// A string: its first letter in the text, its letters, its box, and how thick its strokes are.
 // The compiler of Windows takes `String` for a type of its own.
-struct TextString { letters: u32, count: u32, low: vec2f, high: vec2f, thick: f32, ink: f32 }
+struct TextString { first: u32, letters: u32, count: u32, low: vec2f, high: vec2f, thick: f32 }
 fn first_string(i: u32) -> TextString {
-  let k = 1 + 9 * i;
-  return TextString(u32(strings_at(k + 1)), u32(strings_at(k + 2)), vec2f(strings_at(k + 3), strings_at(k + 4)),
-    vec2f(strings_at(k + 5), strings_at(k + 6)), strings_at(k + 7), strings_at(k + 8));
+  let k = 1 + 8 * i;
+  return TextString(u32(strings_at(k)), u32(strings_at(k + 1)), u32(strings_at(k + 2)), vec2f(strings_at(k + 3), strings_at(k + 4)),
+    vec2f(strings_at(k + 5), strings_at(k + 6)), strings_at(k + 7));
 }
 fn second_string(i: u32) -> TextString {
-  let k = 1 + 9 * i;
-  return TextString(u32(next_strings_at(k + 1)), u32(next_strings_at(k + 2)), vec2f(next_strings_at(k + 3), next_strings_at(k + 4)),
-    vec2f(next_strings_at(k + 5), next_strings_at(k + 6)), next_strings_at(k + 7), next_strings_at(k + 8));
+  let k = 1 + 8 * i;
+  return TextString(u32(next_strings_at(k)), u32(next_strings_at(k + 1)), u32(next_strings_at(k + 2)), vec2f(next_strings_at(k + 3), next_strings_at(k + 4)),
+    vec2f(next_strings_at(k + 5), next_strings_at(k + 6)), next_strings_at(k + 7));
 }
 fn height_of(a: TextString, b: TextString) -> f32 { return max(a.high.y - a.low.y, b.high.y - b.low.y); }
 
@@ -44,8 +42,6 @@ fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, 
   var out: Corner;
   let a = first_string(i);
   let b = second_string(i);
-  let one = u32(strings_at(1 + 9 * i));
-  let other = u32(next_strings_at(1 + 9 * i));
   let room = 0.6 * height_of(a, b);
   let low = min(a.low, b.low);
   let high = max(a.high, b.high);
@@ -59,15 +55,13 @@ fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, 
   let x = mix(low.x, high.x, f32(step) / f32(PARTS));
   out.level = level_near(a, b, x);
   out.p = vec2f(x + select(0, room, column == PARTS + 2) - select(0, room, column == 0), select(low.y - room, high.y + room, (corner & 1) == 1));
-  let anchor = mix(position_at(one), next_position_at(other), smoothstep(0, 1, plot.moment));
-  let q = normalize(mix(rotation_at(one), next_rotation_at(other), plot.moment));
+  let anchor = mix(position_at(a.first), next_position_at(b.first), smoothstep(0, 1, plot.moment));
+  let q = normalize(mix(rotation_at(a.first), next_rotation_at(b.first), plot.moment));
   let space = u32(plot.markerspace);
   var place = scene.from_clip[space] * to_clip(anchor);
   out.at = scene.to_clip[space] * vec4f(place.xyz / place.w + turn(q, vec3f(out.p, 0)), 1);
   out.at.z = picture_depth(out.at.z, out.at.w, plot.depth_shift);
   out.string = i;
-  out.first_color = color_at(one);
-  out.second_color = next_color_at(other);
   return out;
 }
 
@@ -178,6 +172,7 @@ fn level_near(a: TextString, b: TextString, middle: f32) -> f32 {
   }
   return 0.5;
 }
+
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   let a = first_string(in.string);
@@ -203,7 +198,7 @@ fn level_near(a: TextString, b: TextString, middle: f32) -> f32 {
     let liquid = clamp((ink - level) / max(length(change), 0.1 * most) + 0.5, 0, 1);
     edge = mix(clamp(ink, 0, 1), liquid, smoothstep(0, 0.1, moment.heat));
   }
-  let color = mix(in.first_color, in.second_color, moment.mixed);
+  let color = mix(color_at(a.first), next_color_at(b.first), moment.mixed);
   if (color.a * edge <= 0.001) { discard; }
   paint(&out, vec4f(color.rgb, color.a * edge), in.at.z);
   return out;
