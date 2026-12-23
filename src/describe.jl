@@ -475,7 +475,7 @@ function strings(attr, places, outlines)
     blocks = filter(!isempty, attr[:text_blocks][])
     sizes, corners, shifts, turns = attr[:quad_scale][], attr[:quad_offset][], attr[:marker_offset][], attr[:text_rotation][]
     heads, letters = Float32[length(blocks)], Float32[]
-    first_letter = 1 + 9length(blocks)
+    first_letter = 1 + 8length(blocks)
     for block in blocks
         area, long = 0.0f0, 0.0f0
         low, high = Vec2f(Inf), Vec2f(-Inf)
@@ -491,8 +491,7 @@ function strings(attr, places, outlines)
             area += ink[1]
             long += ink[2]
         end
-        box = max(prod(high - low), 1.0f-6)
-        append!(heads, (first(block) - 1, start, length(block), low..., high..., 2area / max(long, 1.0f-6), area / box))
+        append!(heads, (first(block) - 1, start, length(block), low..., high..., 2area / max(long, 1.0f-6)))
     end
     return append!(heads, letters)
 end
