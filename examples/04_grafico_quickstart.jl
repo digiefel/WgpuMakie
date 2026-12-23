@@ -7,7 +7,7 @@ rows = [
     for x in range(0.0, 2π; length = 40)
 ]
 
-spec = @plot data(rows) * mapping(:x, :y; color = :series) begin
+spec = @plot data(rows) * mapping(:x, :y; color = binned(:series)) begin
     visual(Lines; linewidth = 2.5)
     visual(Scatter; markersize = 8)
 end
