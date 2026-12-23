@@ -8,7 +8,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: aa56f406d57f386515b9656be15d350342c2fa89
+          ref: b5cd1591274787027642f4b78bc8824ee2594ed6
           path: package
       - run: cargo build --release --locked -p wgpu-makie-library
         working-directory: package/crates
@@ -20,10 +20,12 @@ jobs:
           cache-name: timing
       - run: julia --project=package -e 'using Pkg; Pkg.instantiate()'
       - run: |
-          for round in 1 2; do
-            for viewer in rust julia; do
-              for limit in 4000000000 1000; do
-                WGPUMAKIE_FEWEST_PIECES=$limit julia --project=package large-plots.jl $viewer
-              done
+          for viewer in julia rust; do
+            for limit in 4000000000 1000; do
+              WGPUMAKIE_FEWEST_PIECES=$limit julia --project=package large-plots.jl $viewer 250,000
             done
+          done
+      - run: |
+          for viewer in julia rust; do
+            WGPUMAKIE_FEWEST_PIECES=4000000000 julia --project=package large-plots.jl $viewer balls
           done
