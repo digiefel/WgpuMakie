@@ -58,14 +58,15 @@ export class Host {
   // The figures of a page share their pipelines: one that another figure has asked for is not compiled again.
   compile(id, words, bindings, code, make) {
     const text = (from, to) => new TextDecoder().decode(new Uint8Array(words.buffer, words.byteOffset + from, to - from).slice())
-    const key = words.subarray(1, code).join() + text(4 * code + 4, 4 * code + 4 + words[code])
+    // The core writes over the commands before the shader's turn comes.
+    const shader = text(4 * code + 4, 4 * code + 4 + words[code]), key = words.subarray(1, code).join() + shader
     let pipeline = pipelines.get(key)
     if (!pipeline) {
       const layout = this.layout(words, bindings)
       pipeline = { layout, made: null }
       pipelines.set(key, pipeline)
       pipeline.compiled = compiling = compiling.then(async () => {
-        const module = this.device.createShaderModule({ code: text(4 * code + 4, 4 * code + 4 + words[code]) })
+        const module = this.device.createShaderModule({ code: shader })
         pipeline.made = await make(this.device.createPipelineLayout({ bindGroupLayouts: [layout] }), module)
       }).catch(error => this.fail(error.message))
     }
