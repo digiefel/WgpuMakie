@@ -23,7 +23,8 @@ struct Corner {
   var p = position_at(i);
   p.z = select(0, p.z, p.z == p.z);
   out.at = to_clip(p);
-  out.at.z = picture_depth(out.at.z, out.at.w, plot.depth_shift);
+  // The triangles keep the order of drawing among themselves, so all have one layer.
+  out.at.z = piece_depth(0, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);
   //#if PICTURE
   out.uv = (plot.uv_transform * vec4f(uv_at(i), 1, 0)).xy;
   //#else

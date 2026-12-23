@@ -74,7 +74,11 @@ struct JuliaViewer
     description::WgpuMakie.Description
     figure::WgpuMakie.Desktop.Figure
 end
-JuliaViewer(fig) = JuliaViewer(WgpuMakie.Description(), WgpuMakie.Desktop.Figure(WgpuMakie.Desktop.device(), empty_picture(fig)))
+function JuliaViewer(fig)
+    viewer = JuliaViewer(WgpuMakie.Description(), WgpuMakie.Desktop.Figure(WgpuMakie.Desktop.device(), empty_picture(fig)))
+    WgpuMakie.Desktop.set_fewest_pieces!(viewer.figure, parse(Int, ENV["WGPUMAKIE_FEWEST_PIECES"]))
+    return viewer
+end
 empty_picture(fig) = WgpuMakie.Desktop.Picture(WgpuMakie.Desktop.device(), round.(Int, size(fig.scene) .* PIXELS[])...)
 
 function picture(viewer::JuliaViewer, fig)::Picture

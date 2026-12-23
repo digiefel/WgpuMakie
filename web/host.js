@@ -151,6 +151,11 @@ const OPERATIONS = [
     if (!this.use(pipeline, group)) return
     this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexed(corners, pieces)
   },
+  function DRAW_INDIRECT([pipeline, group, counts, offset]) { if (this.use(pipeline, group)) this.pass.drawIndirect(this.buffers.get(counts), offset) },
+  function DRAW_INDEXED_INDIRECT([pipeline, group, indices, counts, offset]) {
+    if (!this.use(pipeline, group)) return
+    this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexedIndirect(this.buffers.get(counts), offset)
+  },
   function FINISH() { this.end(); this.device.queue.submit([this.encoder.finish()]) },
 ]
 

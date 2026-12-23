@@ -48,5 +48,6 @@ draw!(viewer::Viewer, width::Int, height::Int, px::Float32, state::Int = 1) =
     GC.@preserve viewer copy_commands!(viewer, draw!(core_of(viewer), width, height, px, state))
 draw_between!(viewer::Viewer, first::Int, second::Int, moment::Float32, width::Int, height::Int, px::Float32) =
     GC.@preserve viewer copy_commands!(viewer, draw_between!(core_of(viewer), first, second, moment, width, height, px))
+set_fewest_pieces!(viewer::Viewer, pieces::Int) = GC.@preserve viewer set_fewest_pieces!(core_of(viewer), pieces)
 draw_numbers!(viewer::Viewer, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1) =
     GC.@preserve viewer copy_commands!(viewer, draw_numbers!(core_of(viewer), width, height, px, area, state))

@@ -108,6 +108,8 @@ function Base.close(figure::Figure)
     figure.figure = C_NULL
     return
 end
+"Draw plots of `pieces` pieces or more without the hidden ones. This is for tests, which use small plots."
+set_fewest_pieces!(figure::Figure, pieces) = @viewer viewer_fewest_pieces(figure.figure::Address, pieces::UInt32)::Cvoid
 check(figure::Figure, works) = works == 1 ? nothing : check(figure.device, false, figure.figure)
 
 # An array of the figure as the library takes it: see `GivenArray` in `src/host/host.jl`.
