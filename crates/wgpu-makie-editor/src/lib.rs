@@ -15,11 +15,11 @@ pub use panels::{
 mod tests {
     use super::*;
     use wgpu_makie_proto::{
-        AxisMeta, AxisScale, CameraState, ColorSource, CoordSpace, EditorCommand,
+        AxisMeta, AxisScale, CameraState, ClientMessage, ColorSource, CoordSpace, EditorCommand,
         EditorDocumentSnapshot, EditorEntryValue, EditorInsetSpec, EditorMarkHandle, EditorMarkSpec,
         EditorInspectorSpec, EditorLayerSpec, EditorMappingEntry, InspectorMeta, LightState,
         LinesData, PlotPayload, PrimitiveKind, ScalarOrBuffer, SceneState, ServerMessage,
-        TypedBuffer,
+        TimelinePlace, TypedBuffer,
     };
     use wgpu_makie_scene::{DirectManipController, SceneGraph, ToolMode};
 
@@ -105,6 +105,8 @@ mod tests {
             colorbar: vec![],
             code: "@plot data(rows) * mapping(x = :x, y = :y) begin\n    visual(Scatter; markersize = 12)\nend".into(),
             error: None,
+            previous_step: None,
+            next_step: None,
         }
     }
 
@@ -223,65 +225,22 @@ mod tests {
     }
 
     #[test]
-    fn editor_model_sync_and_undo_redo() {
+    fn undo_and_redo_go_where_the_timeline_has_steps() {
         let mut model = EditorModel::new();
-        assert!(model.apply_server_message(&ServerMessage::SyncEditorState {
-            state: sample_snapshot()
-        }));
+        let mut state = sample_snapshot();
+        state.previous_step = Some(1.0);
+        assert!(model.apply_server_message(&ServerMessage::SyncEditorState { state }));
         assert!(model.has_grafico());
         assert_eq!(model.selected_layer, Some(1));
-
-        let mut actions = Vec::new();
-        model.push_command(
-            &mut actions,
-            EditorCommand::SetVisual {
-                layer_id: 1,
-                key: "markersize".into(),
-                expr: "18".into(),
-            },
-            Some(EditorCommand::SetVisual {
-                layer_id: 1,
-                key: "markersize".into(),
-                expr: "12".into(),
-            }),
-        );
         assert!(model.can_undo());
+        assert!(!model.can_redo());
+        let mut actions = Vec::new();
         model.undo(&mut actions);
-        assert!(model.can_redo());
-        model.redo(&mut actions);
-        assert_eq!(actions.len(), 3);
-
-        // Add mark -> server assigns id 7 -> undo removes id 7 -> redo re-adds -> server assigns id 9 -> undo removes id 9
-        let mut actions2 = Vec::new();
-        let code = "T(1, 2) * visual(Makie.Text, 0, 0; text = \"Peak\")".to_string();
-        model.push_add_mark(&mut actions2, EditorCommand::AddMark { axis_id: Some(10), code: code.clone() });
-        let mark = |id| EditorMarkSpec {
-            id,
-            code: code.clone(),
-            visible: true,
-            axis_id: Some(10),
-            handles: vec![],
-        };
-        let mut snap7 = sample_snapshot();
-        snap7.marks.push(mark(7));
-        model.apply_server_message(&ServerMessage::SyncEditorState { state: snap7 });
-        model.undo(&mut actions2);
         assert!(matches!(
-            actions2.last(),
-            Some(EditorAction::Send(wgpu_makie_proto::ClientMessage::EditorCommand {
-                command: EditorCommand::RemoveLayer { layer_id: 7 }
-            }))
-        ));
-        model.redo(&mut actions2);
-        let mut snap9 = sample_snapshot();
-        snap9.marks.push(mark(9));
-        model.apply_server_message(&ServerMessage::SyncEditorState { state: snap9 });
-        model.undo(&mut actions2);
-        assert!(matches!(
-            actions2.last(),
-            Some(EditorAction::Send(wgpu_makie_proto::ClientMessage::EditorCommand {
-                command: EditorCommand::RemoveLayer { layer_id: 9 }
-            }))
+            actions[..],
+            [EditorAction::Send(ClientMessage::EditorCommand {
+                command: EditorCommand::Seek { to: TimelinePlace::PreviousStep }
+            })]
         ));
     }
 

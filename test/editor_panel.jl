@@ -139,7 +139,7 @@ end
     @test (axis.title[], axis.xlabel[], axis.xscale[], axis.yreversed[]) == ("Rain", "Day", log10, true)
     @test extrema(axis.finallimits[])[2][2] == 8
 
-    ## Each edit has an entry in the history of the figure, and the buttons go through it.
+    ## Each edit is a step on the timeline of the figure, and the buttons move along it.
     before = code()
     click_at_bar(name) = (panel.bar[name].clicks[] += 1; new_state(user))
     click_at_bar(:undo)

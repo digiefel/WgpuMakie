@@ -40,8 +40,9 @@ points, live streaming at 60 Hz, annotations and the editor.
 The editor needs [Grafico](https://github.com/digiefel/Grafico), which runs its edits. Each figure of a
 Grafico plot has an editor: open it with the button in the toolbar of the window. For any other Makie
 figure, call `Grafico.editor(fig)` first. The editor changes the layers, the scales, the theme and the
-legend of a Grafico plot, and shows the code of the plot after each edit. `Grafico.undo!(fig)` takes
-back the last edit.
+legend of a Grafico plot, and shows the code of the plot after each edit. The edits
+are the steps of a timeline, as in an animation: `Grafico.seek!(Grafico.timeline(fig), 0)` shows the
+figure from before the first one.
 
 The editor is also written in Julia, as a figure made of Makie blocks. Its panel opens in a window of
 its own: `display(WgpuMakie.plot_editor(fig))`. Ctrl+Z takes back the last edit there.
