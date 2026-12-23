@@ -169,8 +169,10 @@ Base.size(window::Window) = (window.width, window.height)
 "Show a figure in the window, or nothing."
 function show!(window::Window, figure::Union{Nothing, Figure})
     app, shown = Desktop.app().app, isnothing(figure) ? C_NULL : figure.figure
-    @viewer viewer_show(app::Address, window.window::Address, shown::Address)::Cvoid
+    ## The library may draw either figure until the call returns, so Julia keeps both. If the call throws, the library has the new one.
+    before = window.figure
     window.figure = figure
+    GC.@preserve before @viewer viewer_show(app::Address, window.window::Address, shown::Address)::Cvoid
     return
 end
 "Give the window a new size in points. `events!` tells when it has it."
