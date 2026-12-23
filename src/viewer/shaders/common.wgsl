@@ -113,8 +113,15 @@ fn color_of(value: f32) -> vec4f {
   return mix(colormap_at(below), colormap_at(min(below + 1u, last)), at - f32(below));
 }
 fn final_color(value: vec4f) -> vec4f { return color_of(value.x); }
+// Whether the color of a value outside of the range, or of a missing one, has no opacity. The colormap is not needed for this.
+fn shows_nothing(value: vec4f) -> bool {
+  if (value.x < plot.colorrange.x) { return plot.lowclip.a <= 0; }
+  if (value.x > plot.colorrange.y) { return plot.highclip.a <= 0; }
+  return !(value.x >= plot.colorrange.x && value.x <= plot.colorrange.y) && plot.nan_color.a <= 0;
+}
 //#else
 fn final_color(color: vec4f) -> vec4f { return color; }
+fn shows_nothing(color: vec4f) -> bool { return color.a <= 0; }
 //#end
 
 //#if PICTURE

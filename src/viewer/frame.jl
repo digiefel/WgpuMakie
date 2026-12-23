@@ -393,7 +393,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
-    shader_text!(empty!(core.shader), kind, body, sources, features)
+    shader_text!(empty!(core.shader), kind, body, sources, features, covers)
     if computes
         compute_pipeline!(core.commands, id, core.shader, bindings)
     else

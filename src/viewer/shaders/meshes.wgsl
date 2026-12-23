@@ -45,6 +45,10 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   out.at = NOWHERE;
   out.piece = piece;
   if (!is_point(position_at(piece))) { return out; }
+  //#if PICTURE
+  //#else
+  if (shows_nothing(color_at(piece))) { return out; }
+  //#end
   let place = moved_to(piece, corner_at(i));
   out.at = to_picture(place);
   //#if PICTURE
@@ -75,7 +79,13 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   //#if PRESENCE
   color.a *= presence_at(in.piece);
   //#end
+  // The vertices leave out a mesh without a color. A shader that can discard a pixel makes the graphics card compute the colors of all
+  // the meshes behind each other there, so an opaque plot does without.
+  //#if PICTURE
   if (color.a <= 0) { discard; }
+  //#else
+  if (!COVERS && color.a <= 0) { discard; }
+  //#end
   //#if NUMBERS
   if (color.a <= FAINT) { discard; }
   out.part = numbered(in.piece);
