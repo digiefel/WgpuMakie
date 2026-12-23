@@ -29,7 +29,7 @@ wgpu_native_jll = "161b41f7-ee2f-590d-9572-510c935f4ac1"
 [sources]
 # The tests use Grafico at a fixed commit, so that a change on its main branch cannot break them.
 # Move the commit forward together with the tests.
-Grafico = {url = "https://github.com/digiefel/Grafico", rev = "ae69116e9628c154b1c5929c6b4d78b4c2ab1227"}
+Grafico = {url = "https://github.com/digiefel/Grafico", rev = "17cf66c03d37d59a20b12ef5c4cf3f49172542b8"}
 
 [compat]
 CEnum = "0.5"

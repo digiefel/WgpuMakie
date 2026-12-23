@@ -37,10 +37,14 @@ tags that commit with the version and publishes the release.
 [`examples/`](examples/README.md) shows one feature in each script, from 2D lines to 10 million
 points, live streaming at 60 Hz, annotations and the editor.
 
+The editor needs [Grafico](https://github.com/digiefel/Grafico), which runs its edits. Each figure of a
+Grafico plot has an editor: open it with the button in the toolbar of the window. For any other Makie
+figure, call `Grafico.editor(fig)` first. The editor changes the layers, the scales, the theme and the
+legend of a Grafico plot, and shows the code of the plot after each edit. `Grafico.undo!(fig)` takes
+back the last edit.
+
 The editor is also written in Julia, as a figure made of Makie blocks. Its panel opens in a window of
-its own: `display(WgpuMakie.plot_editor(fig))`. The panel edits any Makie figure. For a Grafico plot,
-it edits the layers, the scales, the theme and the legend too, and shows the code of the plot after
-each edit. `WgpuMakie.undo!(fig)` takes back the last edit, as Ctrl+Z does in the panel.
+its own: `display(WgpuMakie.plot_editor(fig))`. Ctrl+Z takes back the last edit there.
 
 <img src="docs/pictures/style.png" alt="A Grafico plot, and the panel with its themes and an open color picker" width="700">
 
