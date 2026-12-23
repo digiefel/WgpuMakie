@@ -214,9 +214,36 @@ function put_scene!(batch::Batch, scene::Scene, number, parent, name)
     field!(batch, "z", Float32(scene.transformation.model[][3, 4]))
     floats!(batch, "projection", scene.camera.projection[], 16)
     floats!(batch, "projectionview", scene.camera.projectionview[], 16)
+    put_lights!(batch, scene)
     close!(batch, message)
     return
 end
+
+# A light is 20 numbers. What it lacks is 0:
+#
+#     color   kind   place   first   direction   second   side     other side      kind
+#     r g b    0     0 0 0     0       x y z        0     0 0 0 0   0 0 0 0        far away, like the sun
+#     r g b   -1     0 0 0     0       x y z        0     0 0 0 0   0 0 0 0        the same, but it turns with the camera
+#     r g b    1     x y z    a₁       0 0 0       a₂     0 0 0 0   0 0 0 0        a point that shines less far away
+#     r g b    2     x y z   cos α     x y z      cos β   0 0 0 0   0 0 0 0        a cone with the inner angle α and the outer β
+#     r g b    3     x y z     0       x y z        0     x y z 0   x y z 0        a rectangle
+function put_lights!(batch::Batch, scene::Scene)
+    color!(batch, "ambient", scene.compute[:ambient_color][], 3)
+    lights = filter(light -> !isnothing(light_numbers(light)), Makie.get_lights(scene))
+    name!(batch, "lights")
+    list!(batch, 20length(lights))
+    foreach(light -> foreach(value -> value!(batch, Float32(value)), light_numbers(light)), lights)
+    return
+end
+light_numbers(light::Makie.AbstractLight) = nothing
+light_numbers(light::Makie.DirectionalLight) = light_numbers(light.color, light.camera_relative ? -1 : 0; direction = normalize(light.direction))
+light_numbers(light::Makie.PointLight) = light_numbers(light.color, 1; place = light.position, first = light.attenuation[1], second = light.attenuation[2])
+light_numbers(light::Makie.SpotLight) =
+    light_numbers(light.color, 2; place = light.position, first = cos(light.angles[1]), direction = normalize(light.direction), second = cos(light.angles[2]))
+light_numbers(light::Makie.RectLight) =
+    light_numbers(light.color, 3; place = light.position, direction = normalize(light.direction), sides = (light.u1, light.u2))
+light_numbers(color, kind; place = Vec3f(0), first = 0, direction = Vec3f(0), second = 0, sides = (Vec3f(0), Vec3f(0))) =
+    (red(color), green(color), blue(color), kind, place..., first, direction..., second, sides[1]..., 0, sides[2]..., 0)
 
 # Where the scene is in the figure, and the part of it that shows: its left and bottom edge, its width and its height. A
 # `ScrollArea` moves its scene, and shows only what stays in its own place.
@@ -290,6 +317,7 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     field!(batch, "opaque", hides_background(Dict(attributes)))
+    field!(batch, "see_through", Bool(attr[:transparency][]))
     list = open!(batch, "attributes")
     foreach(((name, value),) -> put_attribute!(description, id, name, value), attributes)
     close!(batch, list)
@@ -434,6 +462,7 @@ end
 # Whether each piece of the plot hides what is behind it. A color that shows nothing, such as Makie's default for missing
 # values, leaves no trace, so it counts as well.
 function hides_background(attributes)
+    haskey(attributes, "color") || return false
     haskey(attributes, "outline") && return false
     get(attributes, "glowwidth", 0) > 0 && return false
     get(attributes, "strokewidth", 0) == 0 || is_opaque(attributes["strokecolor"]) || return false
@@ -596,12 +625,22 @@ function add_computations!(scene, @nospecialize(plot::Makie.Surface), attr)
     haskey(attr, :pattern_uv_transform) || Makie.add_computation!(attr, scene, Val(:pattern_uv_transform))
     return _ensure_clip_planes!(attr)
 end
+function add_computations!(scene, @nospecialize(plot::MeshScatter), attr)
+    haskey(attr, :f32c_scale) || Makie.add_computation!(attr, scene, Val(:meshscatter_f32c_scale))
+    return _ensure_clip_planes!(attr)
+end
+
+function in_light(attr)
+    names = (:diffuse, :specular, :shininess, :backlight)
+    return AttributeList(["shading" => attr[:use_shading][]; [string(name) => attr[name][] for name in names]])
+end
+uv_transform_4x4(m) = Makie.Mat4f(m[1:3, 1]..., 0, m[1:3, 2]..., 0, m[1:3, 3]..., 0, 0, 0, 0, 1)
 
 function triangles_between(attr, positions, faces, uvs, uv_transform, changes, interpolate)
     attributes = AttributeList([
         "position" => Many{Float32}(positions, min(3, length(eltype(positions))), changes),
         "faces" => Many{UInt32}(triangles(faces), 3, changes),
-        "uv_transform" => Makie.Mat4f(uv_transform[1:3, 1]..., 0, uv_transform[1:3, 2]..., 0, uv_transform[1:3, 3]..., 0, 0, 0, 0, 1),
+        "uv_transform" => uv_transform_4x4(uv_transform),
         "interpolate" => interpolate,
     ])
     isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, changes))
@@ -615,11 +654,78 @@ function plot_attributes(description, scene, @nospecialize(plot::Union{Heatmap, 
 end
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Mesh), attr)
     uv_transform = haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I)
-    return triangles_between(attr, attr[:positions_transformed_f32c][], attr[:faces][], value_or(attr, :texturecoordinates, nothing), uv_transform,
+    kind, attributes = triangles_between(attr, attr[:positions_transformed_f32c][], attr[:faces][], value_or(attr, :texturecoordinates, nothing), uv_transform,
         version(attr, :positions_transformed_f32c, :faces), Bool(value_or(attr, :interpolate, false)))
+    return kind, append!(attributes, normals(attr, :normals), in_light(attr))
 end
-# TODO: The viewer in Julia doesn't draw surfaces, volumes, voxels and one mesh at many places yet.
-plot_attributes(description, scene, @nospecialize(plot), attr) = nothing, AttributeList()
+function plot_attributes(description, scene, @nospecialize(plot::Makie.Surface), attr)
+    uv_transform = _to_mat3(attr[:pattern_uv_transform][])
+    if !attr[:fetch_pixel][]
+        ## The first and the last values lie at the edges of the surface.
+        count = size(attr[:z][])
+        uv_transform *= Makie.uv_transform(Vec2f(0.5 ./ count), Vec2f((count .- 1) ./ count))
+    end
+    kind, attributes = triangles_between(attr, attr[:positions_transformed_f32c][], attr[:faces][], attr[:texturecoordinates][], uv_transform,
+        version(attr, :positions_transformed_f32c, :faces), Bool(value_or(attr, :interpolate, true)))
+    return kind, append!(attributes, normals(attr, :normals), in_light(attr))
+end
+
+function normals(attr, name)
+    values = value_or(attr, name, nothing)
+    return isnothing(values) ? AttributeList() : AttributeList(["normal" => Many{Float32}(values, 3, version(attr, name))])
+end
+
+function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), attr)
+    turned = attr[rotation_name(attr)][]
+    attributes = AttributeList([
+        "position" => each(attr, :positions_transformed_f32c, 3),
+        "size" => each(attr, :markersize, 3),
+        "rotation" => turned isa Number ? Makie.to_rotation(Float32(turned)) : each(attr, rotation_name(attr), 4),
+        "scale" => Vec3f(attr[:f32c_scale][]),
+        "transform_marker" => attr[:transform_marker][],
+        "corner" => Many{Float32}(attr[:vertex_position][], 3, version(attr, :vertex_position)),
+        "faces" => Many{UInt32}(triangles(attr[:faces][]), 3, version(attr, :faces)),
+        "uv_transform" => uv_transform_4x4(_to_mat3(attr[:pattern_uv_transform][])),
+        "interpolate" => value_or(attr, :interpolate, false),
+    ])
+    uvs = attr[:uv][]
+    isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, version(attr, :uv)))
+    return "meshes", append!(attributes, normals(attr, :normal), in_light(attr), plot_colors(attr))
+end
+
+# ### Volumes and voxels
+
+function box(attr, values)
+    sides = (attr[:x][], attr[:y][], attr[:z][])
+    return AttributeList(["low" => Vec3f(first.(sides)), "high" => Vec3f(last.(sides)), "counts" => Vec3f(size(values))])
+end
+
+function plot_attributes(description, scene, @nospecialize(plot::Makie.Volume), attr)
+    values = attr[:volume][]
+    isempty(values) && return nothing, AttributeList()
+    attributes = append!(box(attr, values), in_light(attr))
+    push!(attributes, "color" => colors(attr, :volume, values), "algorithm" => Int(attr[:algorithm][]), "interpolate" => attr[:interpolate][])
+    foreach(name -> push!(attributes, string(name) => attr[name][]), (:samples, :absorption, :isovalue, :isorange))
+    return "volume", eltype(values) <: Real ? append!(attributes, colormap(attr)) : attributes
+end
+
+# TODO: The viewer in Julia draws voxels with a color for each number, but not those with a picture on each side (`uvmap`).
+function plot_attributes(description, scene, @nospecialize(plot::Makie.Voxels), attr)
+    chunk = attr[:chunk_u8][]
+    colored = haskey(attr, :voxel_color) ? :voxel_color : :voxel_colormap
+    colors = attr[colored][]
+    isempty(chunk) || !(colors isa AbstractVector) && return nothing, AttributeList()
+    palette = fill(RGBAf(0, 0, 0, 0), 256)
+    foreach(i -> palette[i + 1] = rgbaf(colors[i]), 1:min(length(colors), 255))
+    attributes = append!(box(attr, chunk), in_light(attr))
+    return "voxels", push!(attributes,
+        "cells" => Many{UInt8}(four_by_four(chunk), 4, version(attr, :chunk_u8)),
+        "colormap" => Many{UInt8}(palette, 4, version(attr, colored)),
+        "gap" => attr[:gap][],
+    )
+end
+# The numbers of the voxels, four in each value.
+four_by_four(chunk) = reinterpret(RGBA{N0f8}, [vec(chunk); zeros(UInt8, mod(-length(chunk), 4))])
 
 # ## Outlines
 

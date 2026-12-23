@@ -9,7 +9,25 @@ struct Scene {
   // The size of the scene in pixels, and the pixels of a unit of the figure.
   size: vec2f,
   px: f32,
+  //#if LIT
+  light_count: f32,
+  ambient: vec3f,
+  lights: array<Light, 64>,
+  //#end
 }
+//#if LIT
+// See `Scene` in `figure.jl`.
+struct Light {
+  color: vec3f,
+  kind: f32,
+  place: vec3f,
+  first: f32,
+  direction: vec3f,
+  second: f32,
+  side: vec3f,
+  other_side: vec3f,
+}
+//#end
 @group(0) @binding(0) var<uniform> scene: Scene;
 
 fn to_clip(p: vec3f) -> vec4f { return scene.to_clip[u32(plot.space)] * (plot.model * vec4f(p, 1)); }
@@ -31,9 +49,27 @@ const NOWHERE = vec4f(2, 2, 2, 1);
 
 //#if CUT
 // How far a point of the plot lies inside of a clip plane, negative outside.
-fn inside_plane(p: vec3f, k: u32) -> f32 {
+fn inside_plane(p: vec3f, k: u32) -> f32 { return beyond_plane((plot.model * vec4f(p, 1)).xyz, k); }
+// The same for a point that `model` has moved already.
+fn beyond_plane(p: vec3f, k: u32) -> f32 {
   let plane = clip_planes_at(k);
-  return dot((plot.model * vec4f(p, 1)).xyz, plane.xyz) - plane.w;
+  return dot(p, plane.xyz) - plane.w;
+}
+fn is_cut(p: vec3f) -> bool {
+  for (var k = 0u; k < clip_planes_count(); k++) {
+    if (beyond_plane(p, k) < 0) { return true; }
+  }
+  return false;
+}
+//#end
+
+//#if LIT
+// Turn the normal of a surface as `model` turns the surface. Its length has no meaning.
+fn normal_in_scene(n: vec3f) -> vec3f {
+  let sides = mat3x3f(plot.model[0].xyz, plot.model[1].xyz, plot.model[2].xyz);
+  let x = cross(sides[1], sides[2]);
+  let turned = x * n.x + cross(sides[2], sides[0]) * n.y + cross(sides[0], sides[1]) * n.z;
+  return turned * sign(dot(sides[0], x));
 }
 //#end
 
@@ -77,8 +113,16 @@ fn picture_at(uv: vec2f) -> vec4f {
 }
 //#end
 
-// The color that a pixel gets is multiplied by its opacity already.
-fn covering(color: vec4f) -> vec4f { return vec4f(color.rgb * color.a, color.a); }
+// Give the pixel a color at a depth from 0 to 1.
+fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
+  // The color is multiplied by its opacity already.
+  (*out).color = vec4f(color.rgb * color.a, color.a);
+  //#if SEE_THROUGH
+  // What is near counts more in the mean of the colors.
+  (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth, 0, 1), 3)), 1e-2, 3e3);
+  (*out).hides = vec4f(color.a);
+  //#end
+}
 
 struct Painted {
   //#if NUMBERS
@@ -87,6 +131,13 @@ struct Painted {
   @location(1) color: vec4f,
   //#else
   @location(0) color: vec4f,
+  //#if SEE_THROUGH
+  // How much of what lies behind is hidden.
+  @location(1) hides: vec4f,
+  //#end
+  //#end
+  //#if DEPTH
+  @builtin(frag_depth) depth: f32,
   //#end
   //#if HARD
   @builtin(sample_mask) samples: u32,

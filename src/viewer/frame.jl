@@ -132,11 +132,41 @@ function update!(core::Core, scene::Scene)
     push!(numbers, Float32(seen[3]))
     push!(numbers, Float32(seen[4]))
     push!(numbers, core.px)
-    push!(numbers, 0.0f0)
-    send!(core, scene.uniform, numbers, !scene.made)
+    append_lights!(numbers, scene)
+    send!(core, scene.uniform, numbers, !scene.made, SCENE_BYTES)
     scene.made = true
     return nothing
 end
+
+# A light has this many numbers, and a scene at most this many lights, as in `common.wgsl`.
+const LIGHT, MOST_LIGHTS = 20, 64
+const SCENE_BYTES = 4 * (10 * 16 + 8 + LIGHT * MOST_LIGHTS)
+
+function append_lights!(numbers::Vector{Float32}, scene::Scene)
+    count = min(length(scene.lights) ÷ LIGHT, MOST_LIGHTS)
+    push!(numbers, Float32(count))
+    foreach(value -> push!(numbers, value), scene.ambient)
+    push!(numbers, 0.0f0)
+    for i in 0:(count - 1)
+        first = length(numbers)
+        for k in 1:LIGHT
+            push!(numbers, scene.lights[LIGHT * i + k])
+        end
+        ## A light that turns with the camera has a direction as the camera sees it.
+        numbers[first + 4] == TURNS || continue
+        view = times(inverse(map(Float64, scene.projection)), map(Float64, scene.projectionview))
+        back = inverse(ntuple(k -> k in (4, 8, 12, 13, 14, 15) ? 0.0 : k == 16 ? 1.0 : view[k], Val(16)))
+        x, y, z = Float64(numbers[first + 9]), Float64(numbers[first + 10]), Float64(numbers[first + 11])
+        turned = ntuple(k -> back[k] * x + back[k + 4] * y + back[k + 8] * z, Val(3))
+        size = sqrt(turned[1]^2 + turned[2]^2 + turned[3]^2)
+        for k in 1:3
+            numbers[first + 8 + k] = Float32(turned[k] / size)
+        end
+        numbers[first + 4] = 0
+    end
+    return nothing
+end
+const TURNS = -1
 
 # The camera of a space, with the numbers of `space` in `kinds.jl`: from its units to the picture.
 function camera(scene::Scene, space::Int)
@@ -150,8 +180,8 @@ end
 const NO_CHANGE = ntuple(i -> i % 5 == 1 ? 1.0 : 0.0, 16)
 
 # Send the shared values of a scene or a plot to its buffer, which is made before the first time.
-function send!(core::Core, uniform::UInt32, numbers::Vector{Float32}, is_new::Bool)
-    is_new && buffer!(core.commands, uniform, 4 * length(numbers), UNIFORM)
+function send!(core::Core, uniform::UInt32, numbers::Vector{Float32}, is_new::Bool, bytes::Int = 4 * length(numbers))
+    is_new && buffer!(core.commands, uniform, bytes, UNIFORM)
     write!(core.commands, uniform, 0, numbers)
     return nothing
 end
@@ -209,8 +239,9 @@ function count_pieces(core::Core, plot::Plot)
     kind = KINDS[plot.kind]
     kind.pieces == EACH_FACE && return has_array(plot, kind.roles.faces) ? length(array_of(core, plot, kind.roles.faces)) : 0
     kind.pieces == EACH_STRING && return plot.strings
+    kind.pieces == ONE_BOX && return 1
     points = has_array(plot, kind.roles.position) ? length(array_of(core, plot, kind.roles.position)) : 1
-    kind.pieces == EACH_POINT && return points
+    kind.pieces in (EACH_POINT, EACH_PLACE) && return points
     return value_of(plot, kind, kind.roles.segments) > 0 ? points ÷ 2 : max(points - 1, 0)
 end
 
@@ -237,8 +268,24 @@ function features_of(core::Core, plot::Plot)
     if value_of(plot, kind, roles.written) > 0
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
-    kind.pieces != EACH_FACE && plot.opaque && !plot.overdraw && !is_picture && (features |= HARD)
+    is_flat = kind.pieces in (EACH_POINT, EACH_SEGMENT)
+    is_flat && plot.opaque && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
+    plot.see_through && (features |= SEE_THROUGH)
+    if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
+        features |= LIT
+    end
+    features & (LIT | CUT) != 0 && (features |= WORLD)
+    kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
     return features
+end
+
+# The way to look at a volume, by the number of Makie's `RaymarchAlgorithm`. A higher number is that of `contour!`.
+function look(algorithm::Float32)
+    algorithm == 0 && return SURFACE
+    algorithm == 2 && return HIGHEST
+    algorithm == 4 && return SUMS
+    algorithm == 5 && return SMOKE | INDEXED
+    return algorithm > 5 ? SHELLS : SMOKE
 end
 
 # Bring the plot on the graphics card up to date: its shared values, its pipeline, and the group of its buffers.
@@ -303,11 +350,15 @@ function pipeline_for!(core::Core, plot::Plot, kind::Kind, body::Vector{ShaderPa
     if computes
         compute_pipeline!(core.commands, id, core.shader, bindings)
     else
-        depth = plot.overdraw ? Depth(DEPTH32, ALWAYS, false) : Depth(DEPTH32, AS_NEAR, true)
-        topology = kind.pieces == EACH_FACE ? TRIANGLES : STRIP
-        numbers = features & NUMBERS != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (numbers ? Target(RG32U, REPLACE) : Target(SCREEN_FORMAT, COVER),),
-            topology, samples = numbers ? 1 : 4, depth)
+        depth = plot.overdraw ? Depth(DEPTH32, ALWAYS, false) : Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
+        topology = kind.pieces in (EACH_FACE, EACH_PLACE) ? TRIANGLES : STRIP
+        if features & SEE_THROUGH != 0
+            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth)
+        elseif features & NUMBERS != 0
+            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth)
+        else
+            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, COVER),), topology, samples = 4, depth)
+        end
     end
     return id
 end
@@ -378,50 +429,101 @@ function draw_groups!(core::Core)
     for group in figure.groups
         has_plots(core, group) || continue
         drawn += 1
-        render!(list, Attachment(PICTURE_COLORS, drawn == groups ? UInt32(SCREEN) : NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+        shown_in = drawn == groups ? UInt32(SCREEN) : NOTHING
+        see_through = has_plots(core, group, true)
+        render!(list, Attachment(PICTURE_COLORS, see_through ? NOTHING : shown_in, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
         draw!(core, group)
+        see_through && draw_transparent!(core, group, shown_in)
     end
     return nothing
 end
 # Whether a plot of a scene in the group belongs to it.
 is_in(group::Group, scene::Scene, plot::Plot) = group.raised == (scene.parent == 0 && plot.height > RAISED)
-function has_plots(core::Core, group::Group)
+# `see_through` asks only for plots that `draw_transparent!` draws.
+function has_plots(core::Core, group::Group, see_through::Bool = false)
     figure = core.figure
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
         for k in scene.plots
-            is_in(group, scene, figure.plots[k]) && is_drawn(core, scene, figure.plots[k]) && return true
+            plot = figure.plots[k]
+            is_in(group, scene, plot) && is_drawn(core, scene, plot) && (plot.see_through || !see_through) && return true
         end
     end
     return false
 end
 
-function draw!(core::Core, group::Group, area::Rectangle = (0, 0, core.size[1], core.size[2]), numbers::Bool = false)
+# Which plots to draw, and how.
+@enum Pass OPAQUE_PASS SEE_THROUGH_PASS NUMBERS_PASS
+is_in(pass::Pass, plot::Plot) = pass == NUMBERS_PASS || plot.see_through == (pass == SEE_THROUGH_PASS)
+
+function draw!(core::Core, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]))
     for i in core.figure.order
         scene = core.figure.scenes[i]
-        scene.group == group.scene && is_shown(core, scene) && draw!(core, group, scene, area, numbers)
+        scene.group == group.scene && is_shown(core, scene) && draw!(core, group, scene, area, pass)
     end
     return nothing
 end
-function draw!(core::Core, group::Group, scene::Scene, area::Rectangle, numbers::Bool)
+function draw!(core::Core, group::Group, scene::Scene, area::Rectangle, pass::Pass)
     x, y, width, height = on_screen(core, place(core, scene.area))
     shown = overlap(on_screen(core, place(core, scene.shown)), area)
     is_empty(shown) && return nothing
     viewport!(core.commands, x, y, width, height, shown)
     for k in scene.plots
         plot = core.figure.plots[k]
-        is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
+        is_in(group, scene, plot) && is_in(pass, plot) && is_drawn(core, scene, plot) || continue
         kind = KINDS[plot.kind]
         pieces = count_pieces(core, plot)
-        pipeline = numbers ? pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) & ~HARD | NUMBERS) : plot.pipeline
+        pipeline = pass == NUMBERS_PASS ? pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) & ~(HARD | SEE_THROUGH) | NUMBERS) : plot.pipeline
         if kind.pieces == EACH_FACE
             draw_indexed!(core.commands, pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
+        elseif kind.pieces == EACH_PLACE
+            faces = array_of(core, plot, kind.roles.faces)
+            draw_indexed!(core.commands, pipeline, plot.group, faces.buffer, 3 * length(faces), pieces)
+        elseif kind.pieces == ONE_BOX
+            draw!(core.commands, pipeline, plot.group, 14)
         else
             draw!(core.commands, pipeline, plot.group, 4, pieces)
         end
     end
     return nothing
+end
+
+# ### See-through plots
+#
+# A see-through plot covers what lies behind it, so the plots would have to come from the farthest to the nearest, and so
+# would the pieces of a plot. For a plot with Makie's `transparency = true`, the order doesn't matter: its pieces go into two textures,
+# after all other plots of the group.
+#
+#     SUM_COLORS   the sum of the colors, in which a near or solid piece counts more
+#     SUM_HIDES    how much of the background still shows: (1 - opacity 1) * (1 - opacity 2) * …
+#
+# `together.wgsl` then divides the sum by its weights, and lays this mean color over the picture. This is the method of McGuire
+# and Bavoil, "Weighted Blended Order-Independent Transparency" (2013).
+function draw_transparent!(core::Core, group::Group, shown_in::UInt32)
+    list = core.commands
+    pipeline = together_pipeline!(core)
+    if core.sum_size != core.size
+        core.sum_size = core.size
+        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+        texture!(list, SUM_HIDES, core.size..., R8; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+        group!(list, TOGETHER_GROUP, pipeline, Level(SUM_COLORS, 0), Level(SUM_HIDES, 0))
+    end
+    render!(list, Attachment(SUM_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)), Attachment(SUM_HIDES, NOTHING, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)); depth = PICTURE_DEPTHS)
+    draw!(core, group, SEE_THROUGH_PASS)
+    render!(list, Attachment(PICTURE_COLORS, shown_in, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+    draw!(list, pipeline, TOGETHER_GROUP, 3)
+    return nothing
+end
+
+function together_pipeline!(core::Core)
+    known = get(core.pipelines, UInt64(SEE_THROUGH), UInt32(0))
+    known == 0 || return known
+    id = core.pipelines[UInt64(SEE_THROUGH)] = new_id!(core)
+    text!(empty!(core.shader), TOGETHER, UInt32(0))
+    pipeline!(core.commands, id, core.shader, (Binding(READS_SAMPLES, FRAGMENT), Binding(READS_SAMPLES, FRAGMENT));
+        targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4)
+    return id
 end
 
 # ## What is at a place
@@ -453,7 +555,7 @@ function draw_numbers!(core::Core, width::Int, height::Int, px::Float32, area::R
     for group in figure.groups
         has_plots(core, group) || continue
         render!(list, Attachment(PIECE_NUMBERS, NOTHING, false, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
-        draw!(core, group, area, true)
+        draw!(core, group, NUMBERS_PASS, area)
     end
     finish!(list)
     core.finished = true

@@ -162,7 +162,7 @@ function can_mix(core::Core, a::Figure, p::Plot, b::Figure, q::Plot)
     joined = kind.pieces == EACH_SEGMENT && value_of(p, kind, roles.segments) == value_of(q, kind, roles.segments) == 0
     points[1] == points[2] || joined && min(points[1], points[2]) > 1 || return false
     for i in 1:length(kind.attributes)
-        kind.steps[i] && i != roles.space && value_of(p, kind, i) != value_of(q, kind, i) && return false
+        kind.steps[i] && i != roles.space && !have_one_value(p, q, kind, i) && return false
         (has_array(p, i) || has_array(q, i)) || continue
         if i in (roles.faces, roles.pattern, roles.outlines, roles.clip_planes)
             has_array(p, i) == has_array(q, i) || return false
@@ -185,11 +185,23 @@ function can_mix(core::Core, a::Figure, p::Plot, b::Figure, q::Plot)
     return has_one_place(a, p) && has_one_place(b, q) || value_of(p, kind, roles.space) == value_of(q, kind, roles.space)
 end
 
+# Whether an attribute that can't be mixed is the same in both plots.
+# TODO: Voxels always fade into the new ones, also if their array has the same numbers in both figures.
+function have_one_value(p::Plot, q::Plot, kind::Kind, i::Int)
+    (has_array(p, i) || has_array(q, i)) && return false
+    first = 4 * kind.places[i]
+    for c in 1:4
+        p.values[first + c] == q.values[first + c] || return false
+    end
+    return true
+end
+
 # Whether the places of the plot's points in the picture can be computed before they are mixed. That keeps each point on a
-# straight path, also when both figures measure in different units. A camera with perspective, a clip plane and a marker that
-# follows the plot's own transformation need the places in the units of the plot.
+# straight path, also when both figures measure in different units. A camera with perspective, a clip plane, a marker that
+# follows the plot's own transformation, and light need the places in the units of the plot.
 function has_one_place(figure::Figure, plot::Plot)
     kind = KINDS[plot.kind]
+    (kind.pieces in (EACH_PLACE, ONE_BOX) || value_of(plot, kind, kind.roles.shading) > 0) && return false
     m = camera(figure.scenes[plot.scene], unsafe_trunc(Int, value_of(plot, kind, kind.roles.space)))
     return (m[4], m[8], m[12]) == (0, 0, 0) && !has_array(plot, kind.roles.clip_planes) && value_of(plot, kind, kind.roles.transform_marker) == 0
 end
@@ -206,6 +218,7 @@ function add_plot!(core::Core, between::Between, i::Int, k::Int, places, change:
     ## At the same height, what disappears lies below what appears.
     plot.order = 2from.order - (k == 0)
     plot.overdraw = from.overdraw
+    plot.see_through = from.see_through
     plot.opaque = i != 0 && k != 0 && from.opaque && a.plots[i].opaque
     copyto!(plot.values, from.values)
     kind = KINDS[plot.kind]
@@ -251,16 +264,16 @@ function add_melting!(core::Core, between::Between, i::Int, k::Int, places)
         for (m, other) in enumerate(from.attributes)
             if other.name == attribute.name
                 ## The space and the model are those of the second figure.
-                n <= length(EVERY_PLOT) ? take!(figure, plot, n, b, second, m, from) : take!(figure, plot, n, a, first, m, from)
+                n <= length(EVERY_PLOT) ? take_attribute!(figure, plot, n, b, second, m, from) : take_attribute!(figure, plot, n, a, first, m, from)
             elseif is_next(attribute.name, other.name)
-                take!(figure, plot, n, b, second, m, from)
+                take_attribute!(figure, plot, n, b, second, m, from)
             end
         end
     end
     return nothing
 end
 # Take attribute `m` of `plot` as attribute `n` of the melting text.
-function take!(figure::Figure, melting::Plot, n::Int, own::Figure, plot::Plot, m::Int, kind::Kind)
+function take_attribute!(figure::Figure, melting::Plot, n::Int, own::Figure, plot::Plot, m::Int, kind::Kind)
     melting.arrays[n] = plot.arrays[m] == 0 ? 0 : share!(figure, own.arrays[plot.arrays[m]])
     for c in 1:4rows(kind.attributes[m])
         melting.values[4 * MELTING.places[n] + c] = plot.values[4 * kind.places[m] + c]
@@ -382,9 +395,20 @@ function mix_scenes!(core::Core, between::Between, moment::Float32)
         scene.shown = mix(one.shown, other.shown, moment)
         scene.color = mix(one.color, other.color, moment)
         scene.z = mix(one.z, other.z, moment)
+        scene.ambient = mix(one.ambient, other.ambient, moment)
+        mix_lights!(scene.lights, one.lights, other.lights, moment)
         scene.projection = mix(one.projection, other.projection, moment)
         scene.projectionview = mix(one.projectionview, other.projectionview, moment)
         scene.changed = true
+    end
+    return nothing
+end
+
+# TODO: If the figures have different lights, those of the second one show at once.
+function mix_lights!(lights::Vector{Float32}, one::Vector{Float32}, other::Vector{Float32}, moment::Float32)
+    empty!(lights)
+    for i in 1:length(other)
+        push!(lights, length(one) == length(other) ? mix(one[i], other[i], moment) : other[i])
     end
     return nothing
 end
@@ -401,7 +425,7 @@ function mix_plots!(core::Core, between::Between, moment::Float32)
             own = k == 0 ? a.plots[i] : b.plots[k]
             share = k == 0 ? 1 - moment : moment
             plot.height = own.height
-            if plot.change == SHRINKS && !has_ticks(own) && kind.pieces != EACH_FACE
+            if plot.change == SHRINKS && !has_ticks(own) && !(kind.pieces in (EACH_FACE, ONE_BOX))
                 shrink!(plot, own, kind, share)
             else
                 plot.values[presence] = share

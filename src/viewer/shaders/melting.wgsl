@@ -142,7 +142,7 @@ fn ink_at(a: TextString, b: TextString, p: vec2f, round: f32, wide: vec2f, mixed
     edge = mix(clamp(0.5 * ink, 0, 1), liquid, smoothstep(0, 0.1, heat));
   }
   let color = mix(in.first_color, in.second_color, mixed);
-  out.color = covering(vec4f(color.rgb, color.a * edge));
-  if (out.color.a <= 0.001) { discard; }
+  if (color.a * edge <= 0.001) { discard; }
+  paint(&out, vec4f(color.rgb, color.a * edge), in.at.z);
   return out;
 }
