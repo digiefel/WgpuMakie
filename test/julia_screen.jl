@@ -240,7 +240,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     function most_under_way(draw)
         color = Observable(:red)
         arrived = Channel{Float64}(Inf)
-        screen = WgpuMakie.display_in_client(bytes -> put!(arrived, time()), scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+        screen = WgpuMakie.display_in_client(bytes -> Base.put!(arrived, time()), scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
         page = Threads.@spawn for (i, sent) in enumerate(arrived)
             draw(sent)
             WgpuMakie.confirm!(screen, i)
