@@ -18,7 +18,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   const redraw = () => { core.ready(); waiting ||= requestAnimationFrame(() => { waiting = 0; figure.draw(px) }) }
   const host = new Host(card, canvas, number => messages[number - 1], redraw, fail)
   const gpu = { byte: (number, i) => messages[number - 1][i - 1], run: (start, count) => host.run(memory.buffer, start, count) }
-  core = (await WebAssembly.instantiate(module, { gpu })).exports
+  // Only a program compiled by WasmTarget.jl asks for `dart`, to note where an error happened.
+  core = (await WebAssembly.instantiate(module, { gpu, dart: { stackTraceGetCurrent: () => new Error().stack } })).exports
   memory = core.memory
   const figure = {
     read(message) { core.read(messages.push(message), message.length) },

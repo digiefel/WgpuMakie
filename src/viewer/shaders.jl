@@ -70,7 +70,7 @@ function text!(bytes::Vector{UInt8}, number::Int)
     push!(bytes, 0x30 + (number % 10) % UInt8)
     return nothing
 end
-text!(bytes::Vector{UInt8}, first, second, rest...) = (text!(bytes, first); text!(bytes, second, rest...))
+text!(bytes::Vector{UInt8}, parts::Vararg{Any, N}) where {N} = (foreach(part -> text!(bytes, part), parts); nothing)
 
 function text!(bytes::Vector{UInt8}, parts::Vector{ShaderPart}, features::UInt32)
     for part in parts
