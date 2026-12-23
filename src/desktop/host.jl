@@ -171,7 +171,6 @@ decimal!(host::At{Runner}) = next!(host.words, Float32)
 
 function make_buffer!(host::At{Runner}, id::UInt32, size::Int, usage::Int)
     drop_buffer!(host, id)
-    host.card.writes_buffers && usage & ViewerCore.STORAGE != 0 && (usage |= MAP_WRITE)
     ## The size of a buffer is a multiple of 4. A shader can read the number of values of an array from it.
     description = make(C.WGPUBufferDescriptor; usage = usage | COPY_TARGET, size = 4cld(size, 4))
     put!(host.buffers, id % UInt64, Int(C.wgpuDeviceCreateBuffer(host.card.device, given!(host, description))))
@@ -192,14 +191,14 @@ end
 
 # ### The arrays of a figure
 #
-# Makie has an array, and a shader reads it from a buffer. How its bytes get there depends on the memory of the graphics card:
+# Makie has an array in the processor's memory, and a shader reads it from a buffer in the memory of the graphics card. The host
+# hands the array to wgpu in pieces, so that no second copy of the whole array waits in the processor's memory:
 #
-#     one memory for the processor and the card        Makie's array ──────────────────────────▶ buffer
-#     a card with its own memory, or a buffer that     Makie's array ──▶ a piece in `wgpu` ──▶ buffer
-#     the card is still drawing from
+#     Makie's array ──▶ a piece in wgpu ──▶ buffer
 #
-# In both cases the array is there twice, once for Makie and once for the card. TODO: With one memory, the card could draw from
-# Makie's array itself, but wgpu-native has no function that makes a buffer of memory that is already there.
+# The array is then there twice, once for Makie and once for the card. TODO: In some computers, such as a Mac, the processor and
+# the card share one memory, and the card could draw from Makie's array itself. But wgpu-native has no function that makes a
+# buffer of memory that is already there.
 
 # As many bytes as wgpu gets at a time. A value has up to 64, and 12 is not a power of two.
 const PIECE = 3 * 2^18
@@ -208,18 +207,12 @@ function fill_buffer!(host::At{Runner}, id::UInt32, number::UInt32, count::Int)
     array, card = find_array(host, number), host.card
     ## The figure can't change between its description and this.
     array.count == count || return fault!(card, t"An array of the figure has another size than its description")
-    if card.writes_buffers && open_buffer!(host, buffer(host, id))
-        size = C.wgpuBufferGetSize(buffer(host, id))
-        copy_array!(Address(C.wgpuBufferGetMappedRange(buffer(host, id), Csize_t(0), size % Csize_t)), array, 0, count)
-        C.wgpuBufferUnmap(buffer(host, id))
-        return nothing
-    end
     ## A piece that `copy` writes lies here until wgpu has it.
     spare = array.place == 0 ? piece!(card.region, min(PIECE, count)) : Address(0)
     from = 0
     while from < count
         size = min(PIECE, count - from)
-        spare == 0 || copy_array!(spare, array, from, size)
+        spare == 0 || copy_piece!(spare, array, from, size)
         write_buffer!(host, id, from, spare == 0 ? after(array.place, from) : spare, size)
         ## wgpu keeps each piece until it submits something.
         size == PIECE && send_pieces(host)
@@ -230,6 +223,12 @@ function fill_buffer!(host::At{Runner}, id::UInt32, number::UInt32, count::Int)
 end
 send_pieces(host::At{Runner}) = C.wgpuQueueSubmit(host.card.queue, Csize_t(0), Ptr{C.WGPUCommandBuffer}(0))
 
+function copy_piece!(to::Address, array::GivenArray, from::Int, count::Int)
+    array.copy == C_NULL && fault()
+    ccall(array.copy, Cvoid, (Address, Ptr{Cvoid}, Int, Int), to, array.owner, from, count)
+    return nothing
+end
+
 # The array that the caller gave with this number.
 function find_array(host::At{Runner}, number::UInt32)
     for i in 0:(host.array_count - 1)
@@ -237,27 +236,6 @@ function find_array(host::At{Runner}, number::UInt32)
         array.number == number && return array
     end
     fault()
-end
-function copy_array!(to::Address, array::GivenArray, from::Int, count::Int)
-    if array.place != 0
-        Base.memmove(Ptr{UInt8}(to), Ptr{UInt8}(after(array.place, from)), count % Csize_t)
-    else
-        array.copy == C_NULL && fault()
-        ccall(array.copy, Cvoid, (Address, Ptr{Cvoid}, Int, Int), to, array.owner, from, count)
-    end
-    return nothing
-end
-
-# Let the host write into a buffer, if the graphics card is done with it. Returns whether it is.
-function open_buffer!(host::At{Runner}, buffer::C.WGPUBuffer)
-    answer = given!(host, typemax(Cuint))
-    info = make(C.WGPUBufferMapCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, userdata1 = Ptr{Cvoid}(answer), callback = mapped_callback())
-    C.wgpuBufferMapAsync(buffer, MAP_WRITE % UInt64, Csize_t(0), C.wgpuBufferGetSize(buffer) % Csize_t, info)
-    C.wgpuDevicePoll(host.card.device, 0x00000000, C_NULL)
-    unsafe_load(answer) == UInt32(C.WGPUMapAsyncStatus_Success) && return true
-    ## This takes the wish back, and wgpu answers it at once.
-    C.wgpuBufferUnmap(buffer)
-    return false
 end
 
 function format(host::At{Runner}, format::ViewerCore.Format)

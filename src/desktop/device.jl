@@ -34,7 +34,7 @@ function view_of(region::At{Region}, text::Letters{N}) where {N}
 end
 
 # The numbers of the C headers that the binding lacks, because the headers make them variables.
-const MAP_READ, MAP_WRITE, COPY_TARGET = 0x0001, 0x0002, 0x0008    # what a buffer is for
+const MAP_READ, COPY_TARGET = 0x0001, 0x0008    # what a buffer is for
 const DRAW_ON = 0x0010                         # what a texture is for
 const EVERY_COLOR = 0x000f
 
@@ -49,8 +49,6 @@ struct Card <: Record
     adapter::C.WGPUAdapter
     device::C.WGPUDevice
     queue::C.WGPUQueue
-    # Whether the host can write into a buffer that shaders read: see `can_write_buffers`.
-    writes_buffers::Bool
     region::Region
     # The pipelines, by the hash of the command that asked for them, and of the format of the screen.
     pipelines::Index
@@ -118,7 +116,7 @@ function open_card()
     address(card) == 0 && fault()
     store!(address(card.region), Region())
     region = card.region
-    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, false, load(Region, address(region)), Index(region), Items{UInt8}(region)))
+    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, load(Region, address(region)), Index(region), Items{UInt8}(region)))
     if !(find_adapter!(card, MODERN) || find_adapter!(card, EVERY_INTERFACE))
         fault!(card, t"wgpu finds no graphics card")
         return card
@@ -127,9 +125,7 @@ function open_card()
     limits = given!(region, zeroed(C.WGPULimits))
     C.wgpuAdapterGetLimits(card.adapter, limits)
     faults = make(C.WGPUUncapturedErrorCallbackInfo; callback = fault_callback(), userdata1 = Ptr{Cvoid}(address(card)))
-    card.writes_buffers = can_write_buffers(card)
-    description = make(C.WGPUDeviceDescriptor; requiredLimits = limits, requiredFeatureCount = card.writes_buffers ? 1 : 0,
-        requiredFeatures = given!(region, WRITES_BUFFERS), uncapturedErrorCallbackInfo = faults)
+    description = make(C.WGPUDeviceDescriptor; requiredLimits = limits, uncapturedErrorCallbackInfo = faults)
     answer = new!(region, Answer(false, C_NULL))
     info = make(C.WGPURequestDeviceCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, callback = answer_callback(), userdata1 = Ptr{Cvoid}(address(answer)))
     C.wgpuAdapterRequestDevice(card.adapter, given!(region, description), info)
@@ -141,14 +137,3 @@ function open_card()
     end
     return card
 end
-
-# Whether the processor and the graphics card share one memory, and wgpu lets both use the same buffer. A separate card would have
-# to read such a buffer from the memory of the processor for each frame.
-function can_write_buffers(card::At{Card})
-    info = given!(card.region, zeroed(C.WGPUAdapterInfo))
-    C.wgpuAdapterGetInfo(card.adapter, info)
-    kind = unsafe_load(info).adapterType
-    C.wgpuAdapterInfoFreeMembers(unsafe_load(info))
-    return (kind == C.WGPUAdapterType_IntegratedGPU || kind == C.WGPUAdapterType_CPU) && C.wgpuAdapterHasFeature(card.adapter, WRITES_BUFFERS) != 0
-end
-const WRITES_BUFFERS = reinterpret(C.WGPUFeatureName, UInt32(C.WGPUNativeFeature_MappablePrimaryBuffers))

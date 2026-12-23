@@ -121,7 +121,7 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         close(host)
     end
 
-    @testset "An array reaches its buffer whole, whichever way it takes" begin
+    @testset "An array reaches its buffer whole" begin
         ## Each pixel shows the four bytes of one number. The array is longer than the pieces that wgpu gets at a time.
         width, height = 700, 501
         host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, width, height))
@@ -140,15 +140,11 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
         ViewerCore.draw!(list, 1, 1, 4)
         ViewerCore.finish!(list)
-        card = DEVICE.card
-        shares_memory = card.writes_buffers
-        for direct in unique((shares_memory, false)), kind in (identity, InPlace)
-            card.writes_buffers = direct
+        for kind in (identity, InPlace)
             values = rand(UInt8, count)
             Desktop.run!(host, list, Dict(0x00000003 => kind(values)))
             @test reinterpret(UInt8, vec(Desktop.pixels(host.screen)))[1:count] == values
         end
-        card.writes_buffers = shares_memory
         @test_throws ErrorException Desktop.run!(host, list, Dict(0x00000003 => zeros(UInt8, 4)))
         close(host)
     end

@@ -34,6 +34,20 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test !is_red(seen[200 - round(Int, 2y), round(Int, 2(x + 20))])
     end
 
+    @testset "A picture shows all changes after an attribute had a wrong value" begin
+        fig = Figure(size = (200, 100))
+        ax = Axis(fig[1, 1])
+        first, second = (scatter!(ax, [x], [1]; color = :black, markersize = 20) for x in 1:2)
+        picture() = Makie.colorbuffer(fig; px_per_unit = 1)
+        colors(seen) = [seen[100 - round(Int, y), round(Int, x)] for (x, y) in place.(Ref(ax), 1:2, 1)]
+        picture()
+        first.color = :red
+        second.color = :nonsense
+        @test_throws Exception picture()
+        second.color = :red
+        @test all(is_red, colors(picture()))
+    end
+
     @testset "`pick` finds the plot and its element" begin
         fig = Figure(size = (400, 300))
         ax = Axis(fig[1, 1])
