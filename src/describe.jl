@@ -822,6 +822,7 @@ end
 
 function add_computations!(scene, @nospecialize(plot::Union{Heatmap, Image}), attr)
     haskey(attr, :model_f32c) || Makie.register_model_f32c!(attr)
+    plot isa Heatmap && add_cells!(attr)
     return _ensure_clip_planes!(attr)
 end
 function add_computations!(scene, @nospecialize(plot::Makie.Surface), attr)
@@ -853,8 +854,8 @@ end
 
 function plot_attributes(description, scene, @nospecialize(plot::Union{Heatmap, Image}), attr)
     positions, faces, uvs, uv_transform = picture_mesh(scene, plot, attr)
-    names = filter(name -> haskey(attr, name), [:positions_transformed_f32c, :data_limits, :x, :y, :transform_func, :image])
-    return triangles_between(attr, positions, faces, uvs, uv_transform, version(attr, names...), Bool(value_or(attr, :interpolate, false)))
+    changes = version(attr, plot isa Heatmap ? :cell_corners : :positions_transformed_f32c)
+    return triangles_between(attr, positions, faces, uvs, uv_transform, changes, Bool(value_or(attr, :interpolate, false)))
 end
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Mesh), attr)
     uv_transform = haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I)
