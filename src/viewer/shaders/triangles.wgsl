@@ -10,6 +10,9 @@ struct Corner {
   //#if CUT
   @location(1) place: vec3f,
   //#end
+  //#if NUMBERS
+  @location(2) @interpolate(flat) point: u32,
+  //#end
 }
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> Corner {
@@ -25,6 +28,9 @@ struct Corner {
   //#end
   //#if CUT
   out.place = p;
+  //#end
+  //#if NUMBERS
+  out.point = i;
   //#end
   return out;
 }
@@ -45,6 +51,16 @@ struct Corner {
   out.color.a *= plot.presence;
   //#end
   if (out.color.a <= 0) { discard; }
+  //#if NUMBERS
+  if (out.color.a <= FAINT) { discard; }
+  // A piece of a picture is one of its values, and a piece of a mesh is a corner of the triangle.
+  out.part = numbered(in.point);
+  //#if PICTURE
+  let size = vec2i(picture_size());
+  let value = clamp(vec2i(in.uv * vec2f(size)), vec2i(0), size - 1);
+  out.part = numbered(u32(value.y * size.x + value.x));
+  //#end
+  //#end
   out.color = covering(out.color);
   return out;
 }

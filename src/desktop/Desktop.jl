@@ -6,14 +6,15 @@ module Desktop
 
 include("C.jl")
 using .C
+using Libdl: Libdl
 using GLFW: GLFW
 using GLFW.GLFW_jll: libglfw
 using wgpu_native_jll: libwgpu_native
 import ..ViewerCore
 
 include("device.jl")
-include("host.jl")
 include("surface.jl")
+include("host.jl")
 include("window.jl")
 include("scrolling.jl")
 

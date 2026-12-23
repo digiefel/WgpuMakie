@@ -81,11 +81,23 @@ fn picture_at(uv: vec2f) -> vec4f {
 fn covering(color: vec4f) -> vec4f { return vec4f(color.rgb * color.a, color.a); }
 
 struct Painted {
+  //#if NUMBERS
+  // The number of the plot, and that of the piece, counted from 0. The color goes nowhere.
+  @location(0) part: vec2u,
+  @location(1) color: vec4f,
+  //#else
   @location(0) color: vec4f,
+  //#end
   //#if HARD
   @builtin(sample_mask) samples: u32,
   //#end
 }
+
+//#if NUMBERS
+// The picture of numbers says which piece of which plot is at a pixel, if it covers enough of it to be seen.
+fn numbered(piece: u32) -> vec2u { return vec2u(u32(plot.number), piece); }
+const FAINT = 0.1;
+//#end
 
 //#if HARD
 // The four places in a pixel where the graphics card keeps a color and a depth, in pixels from its center. A marker or

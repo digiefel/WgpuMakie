@@ -101,6 +101,13 @@ mutable struct Scene
     const plots::Vector{Int}
 end
 
+# The scenes that share their depths, by the scene that starts the group, or the plots high above the whole figure: see
+# `draw_groups!`.
+struct Group
+    scene::Int
+    raised::Bool
+end
+
 "A figure as the core keeps it: its parts, each at the place of its number."
 mutable struct Figure
     const arrays::Vector{ArrayPart}
@@ -108,15 +115,15 @@ mutable struct Figure
     const scenes::Vector{Scene}
     # The scenes in the order in which they are drawn.
     const order::Vector{Int}
-    # The scenes that start a group, in the order in which the groups are drawn.
-    const groups::Vector{Int}
+    # In the order in which they are drawn.
+    const groups::Vector{Group}
     size::NTuple{2, Float32}
     # Whether the order of the plots has to be found again.
     sorted::Bool
     # Changes with each message about the figure.
     version::Int
 end
-Figure() = Figure(ArrayPart[], Plot[], Scene[], Int[], Int[], (0, 0), false, 0)
+Figure() = Figure(ArrayPart[], Plot[], Scene[], Int[], Group[], (0, 0), false, 0)
 
 # An array that a shader mixes for each moment between two figures: its `uniform`, the numbers of values and the widths of the
 # two arrays and of the mixed one, and the plot whose points it holds, or 0. See `between.jl`.
@@ -178,6 +185,8 @@ mutable struct Core
     # The size of the picture in pixels, and the pixels of a unit of the figure.
     size::NTuple{2, Int}
     px::Float32
+    # The size of the last picture of numbers.
+    numbers_size::NTuple{2, Int}
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Lists that are written over again and again, so that a picture allocates nothing.
@@ -187,7 +196,7 @@ mutable struct Core
     const sources::Vector{Source}
     const bindings::Vector{Binding}
 end
-Core() = (figure = Figure(); Core(figure, Figure[figure], Between(), Commands(), Dict{UInt64, UInt32}(), FIRST_FREE, (0, 0), 0, false, UInt8[], Float32[], UInt32[], Source[], Binding[]))
+Core() = (figure = Figure(); Core(figure, Figure[figure], Between(), Commands(), Dict{UInt64, UInt32}(), FIRST_FREE, (0, 0), 0, (0, 0), false, UInt8[], Float32[], UInt32[], Source[], Binding[]))
 
 # The list of commands, empty if the last one was complete.
 function open_list!(core::Core)
@@ -197,7 +206,7 @@ function open_list!(core::Core)
 end
 
 # The ids of the textures that the core draws on, and the first id for all else.
-const PICTURE_COLORS, PICTURE_DEPTHS, FIRST_FREE = UInt32(1), UInt32(2), UInt32(3)
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, FIRST_FREE = ntuple(UInt32, 5)
 new_id!(core::Core) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
@@ -383,6 +392,7 @@ function read_plot!(core::Core, r::Reader, count::Int)
             skip!(r)
         end
     end
+    plot.values[4 * KINDS[kind].places[KINDS[kind].roles.number] + 1] = Float32(number)
     plot.height = plot.values[4 * KINDS[kind].places[KINDS[kind].roles.model] + 15]
     plot.changed = true
     figure.sorted = false

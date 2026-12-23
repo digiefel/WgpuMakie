@@ -190,6 +190,10 @@ fn line_color(in: Corner) -> vec4f {
   out.color.a *= presence_at(in.point);
   //#end
   if (out.color.a <= 0.001) { discard; }
+  //#if NUMBERS
+  if (out.color.a <= FAINT) { discard; }
+  out.part = numbered(in.point);
+  //#end
   out.color = covering(out.color);
   //#end
   return out;

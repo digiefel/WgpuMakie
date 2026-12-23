@@ -24,7 +24,7 @@ string_of(text::C.WGPUStringView) = text.data == C_NULL ? "" : unsafe_string(Ptr
 
 # The numbers of the C headers that the binding lacks, because the headers make them variables.
 const MAP_READ, COPY_TARGET = 0x0001, 0x0008    # what a buffer is for
-const COPY_TEXTURE, DRAW_ON = 0x0001, 0x0010                         # what a texture is for
+const DRAW_ON = 0x0010                         # what a texture is for
 const EVERY_COLOR = 0x000f
 
 # ## The device

@@ -14,6 +14,15 @@ figure, and return them. `state` says which figure, if the core holds several. T
 """
 draw!(core::Core, width::Int, height::Int, px::Float32, state::Int = 1) = draw_figure!(core, core.states[state], width, height, px)
 function draw_figure!(core::Core, figure::Figure, width::Int, height::Int, px::Float32)
+    prepare!(core, figure, width, height, px)
+    draw_groups!(core)
+    finish!(core.commands)
+    core.finished = true
+    return core.commands
+end
+
+# Send what changed since the last picture to the graphics card.
+function prepare!(core::Core, figure::Figure, width::Int, height::Int, px::Float32)
     list = open_list!(core)
     core.figure = figure
     if core.size != (width, height) || core.px != px
@@ -41,16 +50,14 @@ function draw_figure!(core::Core, figure::Figure, width::Int, height::Int, px::F
             figure.plots[k].changed = false
         end
     end
-    draw_groups!(core)
-    finish!(list)
-    core.finished = true
-    return list
+    return nothing
 end
 
 # ## The order
 
 # A block arranges its own scenes within 100 of its height: the background of an axis is at -100. So a scene that lies higher
-# above its parent starts a group of its own, which is drawn after all blocks, such as an open menu.
+# above its parent starts a group of its own, which is drawn after all blocks, such as an open menu. A plot of the figure
+# itself that lies higher than that comes last of all, such as a tooltip.
 const RAISED = 100
 
 function sort_parts!(figure::Figure)
@@ -72,10 +79,11 @@ function sort_parts!(figure::Figure)
     end
     empty!(figure.groups)
     for i in figure.order
-        figure.scenes[i].group == i && push!(figure.groups, i)
+        figure.scenes[i].group == i && push!(figure.groups, Group(i, false))
+        figure.scenes[i].parent == 0 && push!(figure.groups, Group(i, true))
     end
-    raised(i) = (z = figure.scenes[i].z; z > RAISED ? z : 0.0f0)
-    sort!(figure.groups; lt = (a, b) -> raised(a) < raised(b))
+    height_of(group) = (z = figure.scenes[group.scene].z; group.raised ? Inf32 : z > RAISED ? z : 0.0f0)
+    sort!(figure.groups; lt = (a, b) -> height_of(a) < height_of(b))
     figure.sorted = true
     return nothing
 end
@@ -297,7 +305,9 @@ function pipeline_for!(core::Core, plot::Plot, kind::Kind, body::Vector{ShaderPa
     else
         depth = plot.overdraw ? Depth(DEPTH32, ALWAYS, false) : Depth(DEPTH32, AS_NEAR, true)
         topology = kind.pieces == EACH_FACE ? TRIANGLES : STRIP
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, COVER),), topology, samples = 4, depth)
+        numbers = features & NUMBERS != 0
+        pipeline!(core.commands, id, core.shader, bindings; targets = (numbers ? Target(RG32U, REPLACE) : Target(SCREEN_FORMAT, COVER),),
+            topology, samples = numbers ? 1 : 4, depth)
     end
     return id
 end
@@ -369,37 +379,83 @@ function draw_groups!(core::Core)
         has_plots(core, group) || continue
         drawn += 1
         render!(list, Attachment(PICTURE_COLORS, drawn == groups ? UInt32(SCREEN) : NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
-        for i in figure.order
-            figure.scenes[i].group == group && is_shown(core, figure.scenes[i]) && draw!(core, figure.scenes[i])
-        end
+        draw!(core, group)
     end
     return nothing
 end
-function has_plots(core::Core, group::Int)
+# Whether a plot of a scene in the group belongs to it.
+is_in(group::Group, scene::Scene, plot::Plot) = group.raised == (scene.parent == 0 && plot.height > RAISED)
+function has_plots(core::Core, group::Group)
     figure = core.figure
     for i in figure.order
         scene = figure.scenes[i]
-        scene.group == group || continue
+        scene.group == group.scene || continue
         for k in scene.plots
-            is_drawn(core, scene, figure.plots[k]) && return true
+            is_in(group, scene, figure.plots[k]) && is_drawn(core, scene, figure.plots[k]) && return true
         end
     end
     return false
 end
 
-function draw!(core::Core, scene::Scene)
+function draw!(core::Core, group::Group, area::Rectangle = (0, 0, core.size[1], core.size[2]), numbers::Bool = false)
+    for i in core.figure.order
+        scene = core.figure.scenes[i]
+        scene.group == group.scene && is_shown(core, scene) && draw!(core, group, scene, area, numbers)
+    end
+    return nothing
+end
+function draw!(core::Core, group::Group, scene::Scene, area::Rectangle, numbers::Bool)
     x, y, width, height = on_screen(core, place(core, scene.area))
-    viewport!(core.commands, x, y, width, height, on_screen(core, place(core, scene.shown)))
+    shown = overlap(on_screen(core, place(core, scene.shown)), area)
+    is_empty(shown) && return nothing
+    viewport!(core.commands, x, y, width, height, shown)
     for k in scene.plots
         plot = core.figure.plots[k]
-        is_drawn(core, scene, plot) || continue
+        is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
         kind = KINDS[plot.kind]
         pieces = count_pieces(core, plot)
+        pipeline = numbers ? pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) & ~HARD | NUMBERS) : plot.pipeline
         if kind.pieces == EACH_FACE
-            draw_indexed!(core.commands, plot.pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
+            draw_indexed!(core.commands, pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
         else
-            draw!(core.commands, plot.pipeline, plot.group, 4, pieces)
+            draw!(core.commands, pipeline, plot.group, 4, pieces)
         end
     end
     return nothing
+end
+
+# ## What is at a place
+#
+# To find what the user points at, the core draws the figure once more, into a texture that holds two numbers for each
+# pixel: that of the plot, and that of the piece of the plot, such as a marker. The host then reads the pixels
+# around the pointer:
+#
+#     0,0   0,0   0,0   0,0
+#     0,0   7,41  7,41  0,0        marker 41 of plot 7, counted from 0
+#     0,0   7,41  7,41  9,2        segment 2 of plot 9, a line
+#     0,0   0,0   9,2   9,2
+
+"""
+Write the commands that draw the numbers of the pieces into the texture `PIECE_NUMBERS`, and return them. The other
+arguments are those of [`draw!`](@ref). Only the pixels in `area` count: its left and top edge, its width and its height.
+"""
+function draw_numbers!(core::Core, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1)
+    figure = core.states[state]
+    prepare!(core, figure, width, height, px)
+    list = core.commands
+    if core.numbers_size != (width, height)
+        core.numbers_size = (width, height)
+        texture!(list, PIECE_NUMBERS, width, height, RG32U; usage = ATTACHMENT | COPIED)
+        texture!(list, PIECE_DEPTHS, width, height, DEPTH32)
+    end
+    nothing_there = (0.0f0, 0.0f0, 0.0f0, 0.0f0)
+    render!(list, Attachment(PIECE_NUMBERS, NOTHING, true, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
+    for group in figure.groups
+        has_plots(core, group) || continue
+        render!(list, Attachment(PIECE_NUMBERS, NOTHING, false, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
+        draw!(core, group, area, true)
+    end
+    finish!(list)
+    core.finished = true
+    return list
 end

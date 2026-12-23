@@ -1,0 +1,132 @@
+# The screen of the Julia viewer: figures in windows and pictures, the user's input, and the plot at a place. On Linux, the
+# tests need a display, such as Xvfb.
+using Test
+using WgpuMakie
+using WgpuMakie: Desktop, Description, describe!, JuliaScreen
+using WgpuMakie.Makie: Mouse, Keyboard
+
+# Wait until `condition()` holds. The task that shows the windows runs in the meantime.
+eventually(condition) = timedwait(() -> condition()::Bool, 20; pollint = 0.02) === :ok
+# What the user does in the window of `screen`. Places are in pixels from the upper left corner, as the system gives them.
+user!(screen, events...) = append!(screen.window.events, events)
+# The place of a point of the data in the figure, from the lower left corner.
+place(ax, x, y) = Makie.shift_project(ax.scene, Point2d(x, y))
+function hover!(screen, ax, x, y)
+    scale = Desktop.scale(screen.window)
+    at = place(ax, x, y) .* scale
+    user!(screen, Desktop.Moved(at[1], screen.window.surface.height - at[2]))
+end
+is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue(color) < 0.1
+
+@testset "The screen of the Julia viewer" begin
+    WgpuMakie.activate!(; viewer = :julia)
+
+    @testset "`save` writes the picture of a figure" begin
+        fig = Figure(size = (200, 100))
+        ax = Axis(fig[1, 1])
+        scatter!(ax, [1], [1]; color = :red, markersize = 30)
+        file = joinpath(mktempdir(), "figure.png")
+        save(file, fig; px_per_unit = 2)
+        seen = Makie.FileIO.load(file)
+        @test size(seen) == (200, 400)
+        x, y = place(ax, 1, 1)
+        @test is_red(seen[200 - round(Int, 2y), round(Int, 2x)])
+        @test !is_red(seen[200 - round(Int, 2y), round(Int, 2(x + 20))])
+    end
+
+    @testset "`pick` finds the plot and its element" begin
+        fig = Figure(size = (400, 300))
+        ax = Axis(fig[1, 1])
+        map = heatmap!(ax, 1:3, 1:2, [1 2; 3 4; 5 6])
+        line = lines!(ax, [1, 2, 3], [1, 1, 1]; color = :black, linewidth = 8)
+        points = scatter!(ax, [1, 2, 3], [2, 2, 2]; markersize = 30)
+        Makie.colorbuffer(fig)
+        @test Makie.pick(fig, place(ax, 3, 2)) == (points, 3)
+        @test Makie.pick(fig, place(ax, 1.5, 1))[1] === line
+        @test Makie.pick(fig, place(ax, 2, 1.3)) == (map, 2)
+        @test Makie.pick(fig, Point2f(-20, -20)) == (nothing, 0)
+        ## Beside a marker, the closest plot is what lies there, and the marker comes after it.
+        near = place(ax, 2, 2) .+ (0, 20)
+        @test Makie.pick(fig, near, 10) == (map, 5)
+        @test first.(Makie.pick_sorted(fig.scene, near, 10)) == [map, points]
+        points.visible = false
+        @test Makie.pick(fig, place(ax, 3, 2)) == (map, 6)
+    end
+
+    @testset "A window shows the figure and its changes" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        y = Observable([1.0, 3, 2])
+        plot = scatter!(ax, 1:3, y; markersize = 20)
+        screen = display(fig)
+        @test screen isa JuliaScreen && isopen(screen)
+        @test eventually(() -> screen.drawn)
+        @test events(fig).window_open[]
+        @test Makie.getscreen(fig.scene) === screen
+
+        @testset "the wheel zooms the axis under the pointer" begin
+            before = widths(ax.finallimits[])
+            hover!(screen, ax, 2, 2)
+            user!(screen, Desktop.Scrolled(0, 1, :wheel))
+            @test eventually(() -> all(widths(ax.finallimits[]) .< before))
+        end
+
+        @testset "buttons, keys and text reach Makie" begin
+            key(action) = Desktop.KeyPressed(Int(Keyboard.a), Desktop.GLFW.Action(action))
+            user!(screen, Desktop.Entered(true), key(1), Desktop.Typed('a'))
+            @test eventually(() -> Keyboard.a in events(fig).keyboardstate && events(fig).unicode_input[] == 'a')
+            user!(screen, key(0), Desktop.ButtonPressed(Int(Mouse.right), true))
+            @test eventually(() -> isempty(events(fig).keyboardstate) && Mouse.right in events(fig).mousebuttonstate)
+            user!(screen, Desktop.ButtonPressed(Int(Mouse.right), false))
+            @test eventually(() -> isempty(events(fig).mousebuttonstate))
+        end
+
+        @testset "the figure takes the size of the window, and the window that of the figure" begin
+            Desktop.on_main_thread(() -> Desktop.GLFW.SetWindowSize(screen.window.handle, 500, 400)) |> fetch
+            @test eventually(() -> size(fig.scene) == size(screen) != (300, 200))
+            resize!(fig, 320, 240)
+            scale = Desktop.scale(screen.window)
+            @test eventually(() -> (screen.window.surface.width, screen.window.surface.height) == round.(Int, (320, 240) .* scale))
+        end
+
+        @testset "a picture of the figure shows its changes" begin
+            plot.color = :red
+            y[] = [3.0, 1, 2]
+            autolimits!(ax)
+            seen = Makie.colorbuffer(fig; px_per_unit = 1)
+            at = round.(Int, place(ax, 1, 3))
+            @test is_red(seen[size(seen, 1) - at[2], at[1]])
+        end
+
+        @testset "the next figure takes the window" begin
+            window = screen.window
+            next = display(Figure(size = (200, 200)))
+            @test !isopen(screen) && next.window === window
+            @test !events(fig).window_open[]
+            own = display(WgpuMakie.Screen(), fig)
+            @test isopen(next) && own.window !== window
+            Desktop.GLFW.SetWindowShouldClose(own.window.handle, true)
+            wait(own)
+            @test !isopen(own) && isopen(next)
+            close(next)
+            @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+        end
+    end
+
+    @testset "A figure without a change needs no bytes, and a changed plot only its own" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        lines!(ax, 1:10_000, rand(10_000))
+        points = scatter!(ax, 1:3, [0.5, 0.5, 0.5])
+        description = Description()
+        @test length(describe!(description, fig)) > 80_000
+        @test length(describe!(description, fig)) < 100
+        points.color = :red
+        @test length(describe!(description, fig)) < 3_000
+        delete!(ax, points)
+        @test 0 < length(describe!(description, fig)) < 3_000
+        WgpuMakie.forget!(description)
+    end
+
+    WgpuMakie.activate!(; viewer = :rust)
+end

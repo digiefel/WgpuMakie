@@ -236,6 +236,10 @@ fn fill_color(in: Corner) -> vec4f {
   //#end
   //#end
   if (color.a <= 0.001) { discard; }
+  //#if NUMBERS
+  if (color.a <= FAINT) { discard; }
+  out.part = numbered(in.piece);
+  //#end
   out.color = covering(color);
   //#end
   return out;
