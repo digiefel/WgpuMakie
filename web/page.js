@@ -29,7 +29,7 @@ const STEP = 40
  * Show a figure in `element`, in place of what it holds, at the size of `element`.
  *
  * `first` has the messages that `display_in_client` gave so far. `receive` takes later ones, and `send` gets each message for `receive!`.
- * After the figure has a message, `applied` gets the number of all messages so far, for `confirm!`.
+ * After the figure has drawn a message, `applied` gets the number of all messages so far, for `confirm!`.
  * `restart` shows another figure in the same canvas, from its first messages. `close` ends the figure.
  *
  * @param {HTMLElement} element
@@ -46,7 +46,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const listening = new AbortController(), { signal } = listening
 
   // All events until the next frame go to Julia as one message.
-  let events = [], count = 0, frame = 0, changed = false
+  let events = [], count = 0, confirmed = 0, frame = 0, changed = false
   const tell = (kind, code = 0, x = 0, y = 0) => { events.push(kind, code, x, y); later() }
   const later = () => { frame ||= requestAnimationFrame(show) }
   // A new size clears the canvas, so the page draws at once with the last layout, and again when that of Julia comes.
@@ -66,6 +66,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     fit()
     if (changed && count) figure.draw(devicePixelRatio)
     changed = false
+    if (count > confirmed) applied(confirmed = count)
     if (events.length) send(new Uint8Array(Float64Array.from(events).buffer))
     events = []
   }
@@ -79,7 +80,6 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
       count++
     }
     changed = true
-    applied(count)
     later()
   }
 
@@ -156,13 +156,13 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   on(canvas, 'contextmenu', event => event.preventDefault())
   // Makie zooms, in Julia, so the connection delays the picture. In Chromium, with a small figure:
   //
-  //     there and back     from the wheel to the picture     pictures per second in a steady scroll
-  //     0 ms               36 ms                             28
-  //     50 ms              70 ms                             17
-  //     200 ms             221 ms                            5
+  //     there and back     from the last scroll to the picture     pictures per second, for 15 scrolls per second
+  //     0 ms               11 ms                                   15
+  //     50 ms              53 ms                                   16
+  //     200 ms             200 ms                                  15
+  //     500 ms             503 ms                                  17
   //
-  // The rate falls because Julia waits until the page has drawn a change before it sends the next one.
-  // TODO: let a few changes be under way at once, so that the rate stays the same over a slow connection.
+  // Julia sends the next changes before the page has confirmed the ones before, so a delay doesn't lower the rate.
   on(canvas, 'wheel', event => {
     event.preventDefault()
     move(place(event))
@@ -200,7 +200,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const stop = onPixels(element, later)
   return {
     receive,
-    restart(first) { if (signal.aborted) return; figure.restart(); count = 0; fitted = ''; receive(first) },
+    restart(first) { if (signal.aborted) return; figure.restart(); count = confirmed = 0; fitted = ''; receive(first) },
     close() {
       stop()
       listening.abort()
