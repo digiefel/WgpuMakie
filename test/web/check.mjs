@@ -1,8 +1,9 @@
 // Draw the figures of `pictures.jl` in a browser with `web/core.js`, and compare them with the pictures of the desktop host:
 //
 //     node test/web/check.mjs <folder of pictures.jl>           in Chromium. The processor draws, so it needs no graphics card
-//     node test/web/check.mjs <folder of pictures.jl> webkit    in WebKit, the browser engine of Safari, on macOS
+//     node test/web/check.mjs <folder of pictures.jl> webkit    in WebKit, the browser engine of Safari, on a Mac
 //
+// GitHub can run only the first: WebKit finds no graphics card on its Macs, which are virtual machines.
 // For Chromium, Playwright has to be installed. No window opens in either.
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
