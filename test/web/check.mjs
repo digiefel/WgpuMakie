@@ -42,21 +42,30 @@ const draw = async ({ name, steps, moments, width, height }) => {
   return { shares, errors }
 }
 const page = `<!doctype html><title>Figures</title><script type="module">
+// Tell the terminal how far the page is, so that a page that stops shows where.
+const tell = text => fetch('/progress', { method: 'POST', body: text })
+addEventListener('error', event => tell('error: ' + event.message))
+addEventListener('unhandledrejection', event => tell('error: ' + event.reason))
+await tell('the page runs, WebGPU ' + (navigator.gpu ? 'exists' : 'is missing') + ', ' + navigator.userAgent)
+const adapter = await navigator.gpu?.requestAdapter()
+await tell(adapter ? 'graphics card: ' + adapter.info?.vendor + ' ' + adapter.info?.architecture : 'no graphics card')
 const draw = ${draw}, results = []
 for (const figure of ${JSON.stringify(figures)})
-  results.push({ name: figure.name, ...await draw(figure).catch(error => ({ shares: [], errors: [String(error)] })) })
+  await tell('drawing ' + figure.name), results.push({ name: figure.name, ...await draw(figure).catch(error => ({ shares: [], errors: [String(error)] })) })
 fetch('/results', { method: 'POST', body: JSON.stringify(results) })
 </script>`
 
 const TYPES = { js: 'text/javascript', wasm: 'application/wasm' }
 let arrived
+const began = performance.now()
 const results = new Promise(resolve => (arrived = resolve))
 const server = createServer(async (request, response) => {
-  if (request.url === '/results') {
+  if (request.method === 'POST') {
     let text = ''
     for await (const part of request) text += part
     response.end()
-    return arrived(JSON.parse(text))
+    if (request.url === '/results') return arrived(JSON.parse(text))
+    return console.log(`${((performance.now() - began) / 1000).toFixed(1)} s `, text)
   }
   const file = request.url.startsWith('/pictures/') ? folder + request.url.slice(9) : root + request.url
   response.setHeader('content-type', request.url === '/' ? 'text/html' : TYPES[file.split('.').pop()] ?? 'application/octet-stream')
