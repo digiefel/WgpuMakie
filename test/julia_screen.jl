@@ -281,6 +281,18 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test own.plays_until > time()
             @test eventually(() -> timeline.time[] == 1 && (Desktop.look_up!(own.window); own.window.is_drawn))
             @test own.window.pictures > start + 5 && !own.window.has_failed
+            ## If the user stops the timeline, the window shows the figure of that time at once.
+            slower = Grafico.plan(Grafico.to(changing => line([1, 2, 3, 4]); duration = 60))
+            display(slower)
+            @test eventually(() -> slower.time[] > 0 && own.plays_until > time() + 30)
+            Grafico.seek!(slower, 30)
+            @test own.plays_until <= time()
+            @test eventually(() -> (Desktop.look_up!(own.window); own.window.is_drawn && own.window.rests))
+            ## From between two plots, Julia plays it on.
+            display(slower)
+            @test eventually(() -> slower.time[] > 30)
+            @test own.plays_until <= time() && !own.window.has_failed
+            Grafico.seek!(slower, 60)
             close(own)
         end
 
