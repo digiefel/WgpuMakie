@@ -55,6 +55,19 @@ end
 rest(stop) = while time() < stop sleep(0.05) end
 compute(stop) = while time() < stop; sum(length(string(i)) for i in 1:20_000); yield(); end
 
+function set_sizes(fig, screen)
+    ## New sizes set by the program: from the order until Makie has the new layout and the window has drawn it.
+    waits = map(1:40) do i
+        wanted = (500 + 5i, 350 + 3i)
+        start = time()
+        Desktop.resize!(screen.window, wanted...)
+        while !(size(fig.scene) == wanted && screen.window.is_drawn) && time() - start < 2 sleep(0.001) end
+        1000 * (time() - start)
+    end
+    @printf("A new size, until the window has drawn it:  median %.1f ms, longest %.1f ms\n", median(waits), maximum(waits))
+    return
+end
+
 function measure()
     fig, points, screen = open_figure("WgpuMakie check")
     moves = Ref(true)
@@ -64,6 +77,7 @@ function measure()
     say("The points move"); during(rest, screen, ticks, 5)
     say("The points move, and Julia computes"); during(compute, screen, ticks, 5)
     moves[] = false
+    set_sizes(fig, screen)
     rest(time() + 1)
     say("Nothing changes"); during(rest, screen, ticks, 10)
     moves[] = true
@@ -78,15 +92,6 @@ function measure()
     rest(time() + 1)
     say("The points move, in sight again"); during(rest, screen, ticks, 3)
     moves[] = false
-    ## New sizes set by the program: from the order until Makie has the new layout and the window has drawn it.
-    waits = map(1:40) do i
-        wanted = (500 + 5i, 350 + 3i)
-        start = time()
-        Desktop.resize!(screen.window, wanted...)
-        while !(size(fig.scene) == wanted && screen.window.is_drawn) && time() - start < 2 sleep(0.001) end
-        1000 * (time() - start)
-    end
-    @printf("A new size, until the window has drawn it:  median %.1f ms, longest %.1f ms\n", median(waits), maximum(waits))
     return close(screen)
 end
 
@@ -95,6 +100,9 @@ function hands()
     clicks = Any[]
     on(event -> push!(clicks, (event.action, sort!(string.(collect(events(fig).keyboardstate))))), events(fig).mousebutton; priority = 1000)
     ax = contents(fig[1, 1])[1]
+    rest(time() + 2)
+    set_sizes(fig, screen)
+    empty!(TAKEN)
     println("While the window is open, please: drag its edge for some seconds; scroll with two fingers and let it run out; pinch; hold Cmd and click; press a key.")
     while isopen(screen) sleep(0.1) end
     pauses(events) = (gaps = 1000 .* diff(first.(events)); isempty(gaps) ? "none" : @sprintf("median %.1f ms", median(gaps)))
