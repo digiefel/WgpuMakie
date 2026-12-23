@@ -17,6 +17,7 @@ include("desktop.jl")
 include("viewer.jl")
 include("memory.jl")
 include("julia_screen.jl")
+include("animations.jl")
 test_figures(:julia)
 "desktop" in ARGS && exit()
 

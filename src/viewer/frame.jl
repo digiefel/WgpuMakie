@@ -14,6 +14,8 @@ figure, and return them. `state` says which figure, if the core holds several. T
 """
 draw!(core::At{Core}, width::Int, height::Int, px::Float32, state::Int = 1) = draw_figure!(core, core.states[state], width, height, px)
 function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32)
+    open_list!(core)
+    start_animations!(core, figure)
     prepare!(core, figure, width, height, px)
     draw_groups!(core)
     finish!(core.commands)

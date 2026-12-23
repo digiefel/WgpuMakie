@@ -93,9 +93,37 @@ let (first, second) = transition(), moments = (0.2, 0.45, 0.8), picture = Deskto
         write(joinpath(FOLDER, "transition-$state.state"), bytes)
         Desktop.tell!(drawing, bytes, description.new_arrays; state, last = messages(bytes))
     end
-    write(joinpath(FOLDER, "transition.json"), "[$(join(moments, ", "))]")
+    write(joinpath(FOLDER, "transition.json"), "{\"moments\": [$(join(moments, ", "))]}")
     for (step, moment) in enumerate(moments)
         Desktop.draw_between!(drawing, picture, 1, 2, moment, 2)
         write(joinpath(FOLDER, "transition-$(step - 1).pixels"), Desktop.pixels(picture))
+    end
+end
+
+# Points that a shader moves in steps, from first values that another one computes. Another shader colors them by their height.
+let picture = Desktop.Picture(DEVICE, 800, 600), times = (0, 1 / 60, 0.1, 0.3)
+    fig = Figure(size = (400, 300))
+    plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), zeros(Point2f, 100_000); color = zeros(Float32, 100_000), colorrange = (0, 1), markersize = 2)
+    text(position, body) = """
+    @group(0) @binding(0) var<uniform> parameters: array<vec4<u32>, 1>;
+    @group(0) @binding(1) var<storage, read> positions: array<vec2<f32>>;
+    @group(0) @binding(2) var<storage, read_write> next: array<$position>;
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+      let i = id.x + 65536u * id.y;
+      if (i < parameters[0].z) { next[i] = $body; }
+    }"""
+    velocity = "bitcast<vec2<f32>>(parameters[0].xy)"
+    scatter = WgpuMakie.Shader(replace(text("vec2<f32>", "vec2<f32>(f32(i % 400u) / 400.0, f32(i / 400u) / 250.0)"), r".*var<storage, read> .*\n" => "", "binding(2)" => "binding(1)"), [], [:positions])
+    move = WgpuMakie.Shader(text("vec2<f32>", "fract(positions[i] + $velocity * (0.5 + positions[i].yx))"), [:positions], [:positions])
+    paint = WgpuMakie.Shader(text("f32", "positions[i].y"), [:positions], [:color])
+    WgpuMakie.animate!(plot, move, paint; start = (scatter, paint), parameters = (; velocity = Vec2f(0.01, 0.003)))
+    description, drawing = Description(), Desktop.Figure(DEVICE, picture)
+    bytes = with_arrays(describe!(description, fig), description.new_arrays)
+    write(joinpath(FOLDER, "animation-0.description"), bytes)
+    write(joinpath(FOLDER, "animation.json"), "{\"times\": [$(join(times, ", "))]}")
+    Desktop.tell!(drawing, bytes, description.new_arrays; last = messages(bytes))
+    for (step, time) in enumerate(times)
+        Desktop.draw_now!(drawing, picture, time, 2)
+        write(joinpath(FOLDER, "animation-$(step - 1).pixels"), Desktop.pixels(picture))
     end
 end

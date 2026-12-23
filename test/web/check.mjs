@@ -14,11 +14,12 @@ const folder = process.argv[2], root = new URL('../..', import.meta.url).pathnam
 const pictures = readdirSync(folder).filter(file => file.endsWith('.pixels'))
 const figures = [...new Set(pictures.map(file => file.replace(/-\d+\.pixels$/, '')))].map(name => ({
   name, width: 800, height: 600, steps: pictures.filter(file => file.startsWith(name)).length,
-  moments: existsSync(`${folder}/${name}.json`) && JSON.parse(readFileSync(`${folder}/${name}.json`)),
+  // The moments of a transition, as { "moments": […] }, or the times of an animation, as { "times": […] }.
+  ...existsSync(`${folder}/${name}.json`) && JSON.parse(readFileSync(`${folder}/${name}.json`)),
 }))
 
 // This runs in the page. It draws all steps of a figure, and returns the share of pixels that differ in each by more than 20 of 255.
-const draw = async ({ name, steps, moments, width, height }) => {
+const draw = async ({ name, steps, moments, times, width, height }) => {
   const { openFigure } = await import('/web/core.js')
   const bytes = async file => new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer())
   const canvas = Object.assign(document.createElement('canvas'), { width, height })
@@ -28,11 +29,12 @@ const draw = async ({ name, steps, moments, width, height }) => {
   // A transition has two figures, and its pictures are moments between them.
   if (moments) for (const state of [1, 2]) figure.read(await bytes(`${name}-${state}.state`), state)
   for (let step = 0; step < steps; step++) {
-    if (moments) figure.move(1, 2, moments[step])
+    if (times) { if (!step) figure.read(await bytes(`${name}-0.description`)) }
+    else if (moments) figure.move(1, 2, moments[step])
     else figure.read(await bytes(`${name}-${step}.description`))
-    figure.draw(2)
+    figure.draw(2, times?.[step])
     await figure.compiled()
-    figure.draw(2)
+    figure.draw(2, times?.[step])
     copy.drawImage(canvas, 0, 0)
     const got = copy.getImageData(0, 0, width, height).data, expected = await bytes(`${name}-${step}.pixels`)
     let wrong = 0
