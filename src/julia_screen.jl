@@ -107,7 +107,8 @@ function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unuse
 end
 
 function attach!(screen::JuliaScreen, scene::Scene, figure)
-    figure = something(figure, screen.figure, Some(Makie.get_figure(scene)))
+    ## `save` passes on what the user gave it, for example the result of `scatter(…)`, which contains the figure.
+    figure = something(Makie.get_figure(figure), screen.figure, Some(Makie.get_figure(scene)))
     if screen.scene !== scene && !isnothing(screen.host)
         start_viewer!(screen, screen.host.screen)
     end
