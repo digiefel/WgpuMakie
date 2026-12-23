@@ -1,4 +1,5 @@
 pub mod gpu_resources;
+mod atlas;
 mod cull;
 mod layers;
 mod oit;

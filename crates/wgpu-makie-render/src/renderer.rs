@@ -1,11 +1,11 @@
 //! Core `wgpu` 30 2D+3D Makie renderer, GPU ID picking pass, and offscreen RGBA8 readback.
 
 use crate::gpu_resources::{
-    build_plot_gpu, create_atlas_texture, create_buffer_with_data, create_dummy_rgba_texture,
-    create_dummy_storage, decode_atlas_patch_f16_bytes, mesh_vertices, pad_vec3_to_vec4, refill, refill_colors,
-    screen_lengths, text_attrs,
+    build_plot_gpu, create_buffer_with_data, create_dummy_storage, mesh_vertices, pad_vec3_to_vec4, refill,
+    refill_colors, screen_lengths, text_attrs,
     CachedPlotGpu, GpuPlotRecord, GpuResourceCache,
 };
+use crate::atlas::Atlas;
 use crate::oit::{self, OitPipelines, OitTargets};
 use crate::cull::{is_large, CullPipelines, Culled, Farthest, PieceKind, Pieces};
 use crate::layers::Layers;
@@ -33,10 +33,10 @@ pub enum RenderError {
 }
 
 const MSAA_SAMPLES: u32 = 4;
-const SPRITES_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/sprites.wgsl"));
-const LINES_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/lines.wgsl"));
-const MESH_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/mesh.wgsl"));
-const MESHSCATTER_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/meshscatter.wgsl"));
+const SPRITES_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/colormap.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/sprites.wgsl"));
+const LINES_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/colormap.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/samples.wgsl"), include_str!("shaders/lines.wgsl"));
+const MESH_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/colormap.wgsl"), include_str!("shaders/layers.wgsl"), include_str!("shaders/mesh.wgsl"));
+const MESHSCATTER_WGSL: &str = concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/colormap.wgsl"), include_str!("shaders/meshscatter.wgsl"));
 
 /// The shader and the render pipelines of one kind of mark, such as lines. Each is made when the first
 /// mark that needs it is drawn, because compiling one can take a second.
@@ -113,8 +113,7 @@ impl RenderPipelines {
             bgl_storage(3),
             bgl_storage_culled(4),
             bgl_storage_culled(5),
-            bgl_tex2d(6, true),
-            bgl_sampler(7, true),
+            bgl_picture(6),
             // The fragment shader reads the pattern.
             wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::FRAGMENT, ..bgl_storage(8) },
             bgl_storage(9),
@@ -125,17 +124,13 @@ impl RenderPipelines {
             bgl_storage(2),
             bgl_storage(3),
             bgl_storage_culled(4),
-            bgl_tex2d(6, true),
-            bgl_sampler(7, true),
-            bgl_tex2d(8, true),
-            bgl_sampler(9, true),
+            wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::FRAGMENT, ..bgl_storage(6) },
+            bgl_picture(8),
         ]);
         let mesh = marks("mesh", MESH_WGSL, MESH_VERTICES, false, None, &[
             bgl_uniform(0),
-            bgl_tex2d(1, false),
-            bgl_sampler(2, false),
-            bgl_tex2d(3, true),
-            bgl_sampler(4, true),
+            wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::FRAGMENT, ..bgl_storage(1) },
+            bgl_picture(2),
         ]);
         let meshscatter = marks("meshscatter", MESHSCATTER_WGSL, MESHSCATTER_VERTICES, false, None, &[
             bgl_uniform(0),
@@ -144,14 +139,12 @@ impl RenderPipelines {
             bgl_storage_culled(3),
             bgl_storage(4),
             bgl_storage(5),
-            bgl_tex2d(6, true),
-            bgl_sampler(7, true),
+            bgl_picture(6),
         ]);
-        let volume = marks("volume", concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/volume.wgsl")), &[], false, Some(wgpu::Face::Front), &[
+        let volume = marks("volume", concat!(include_str!("shaders/depth.wgsl"), include_str!("shaders/colormap.wgsl"), include_str!("shaders/volume.wgsl")), &[], false, Some(wgpu::Face::Front), &[
             bgl_uniform(0),
             bgl_tex3d(1, false),
-            bgl_tex2d(2, true),
-            bgl_sampler(3, true),
+            bgl_picture(2),
         ]);
         let cull = CullPipelines::new(
             device,
@@ -224,12 +217,8 @@ pub struct WgpuRenderer {
     pipelines: RenderPipelines,
     /// The textures that transparent plots add up in, while the figure has any.
     oit: Option<OitTargets>,
-    linear_sampler: wgpu::Sampler,
-    nearest_sampler: wgpu::Sampler,
     dummy_storage: wgpu::Buffer,
-    dummy_rgba_tex: (wgpu::Texture, wgpu::TextureView),
-    atlas_tex: (wgpu::Texture, wgpu::TextureView),
-    atlas_size: u32,
+    atlas: Atlas,
     /// The largest width and height of a viewport on this device, in pixels.
     largest_viewport: f32,
     plot_offset_px: [f32; 2],
@@ -292,8 +281,7 @@ impl WgpuRenderer {
         if let Some(oit) = self.oit.take() {
             oit.destroy();
         }
-        self.atlas_tex.0.destroy();
-        self.dummy_rgba_tex.0.destroy();
+        self.atlas.destroy();
         self.dummy_storage.destroy();
     }
 
@@ -303,37 +291,13 @@ impl WgpuRenderer {
         queue: &wgpu::Queue,
         pipelines: RenderPipelines,
     ) -> Self {
-        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("linear_sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("nearest_sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
         let dummy_storage = create_dummy_storage(device, queue, "shared_dummy_storage");
-        let dummy_rgba_tex = create_dummy_rgba_texture(device, queue);
-        let atlas_size = 2048u32;
-        let atlas_tex = create_atlas_texture(device, queue, atlas_size);
-
 
         Self {
             pipelines,
             oit: None,
-            linear_sampler,
-            nearest_sampler,
             dummy_storage,
-            dummy_rgba_tex,
-            atlas_tex,
-            atlas_size,
+            atlas: Atlas::new(device, 2048),
             largest_viewport: device.limits().max_texture_dimension_2d as f32,
             plot_offset_px: [0.0, 0.0],
             plots_of_scene: HashMap::new(),
@@ -429,42 +393,16 @@ impl WgpuRenderer {
         fb_width: u32,
         fb_height: u32,
     ) {
-        let req_atlas = graph.atlas_size[0].max(16);
-        if graph.atlas_size[0] >= 16 && req_atlas != self.atlas_size {
-            self.atlas_size = req_atlas;
-            self.atlas_tex = create_atlas_texture(device, queue, req_atlas);
+        let new_width = graph.atlas_size[0] >= 16 && graph.atlas_size[0] != self.atlas.width();
+        if new_width {
+            self.atlas.destroy();
+            self.atlas = Atlas::new(device, graph.atlas_size[0]);
+        }
+        if self.atlas.add(device, queue, graph.pending_atlas_patches.drain(..)) || new_width {
             for rec in self.cache.plots.values_mut() {
                 if let CachedPlotGpu::Sprites { bind_group, .. } = &mut rec.gpu {
                     *bind_group = None;
                 }
-            }
-        }
-        for patch in graph.pending_atlas_patches.drain(..) {
-            let f16_bytes = decode_atlas_patch_f16_bytes(&patch.data);
-            if f16_bytes.len() == (patch.width * patch.height * 2) as usize {
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.atlas_tex.0,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: patch.x,
-                            y: patch.y,
-                            z: 0,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &f16_bytes,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(patch.width * 2),
-                        rows_per_image: Some(patch.height),
-                    },
-                    wgpu::Extent3d {
-                        width: patch.width,
-                        height: patch.height,
-                        depth_or_array_layers: 1,
-                    },
-                );
             }
         }
 
@@ -498,9 +436,6 @@ impl WgpuRenderer {
                 device,
                 queue,
                 &self.dummy_storage,
-                &self.dummy_rgba_tex.1,
-                &self.linear_sampler,
-                &self.nearest_sampler,
                 entry,
             );
             self.cache.plots.insert(
@@ -708,16 +643,13 @@ impl WgpuRenderer {
                 obj_id,
                 hard_edges,
                 graph.px_per_unit,
-                self.atlas_size,
+                self.atlas.width(),
                 &self.pipelines.0.lines.bgl,
                 &self.pipelines.0.sprites.bgl,
                 &self.pipelines.0.mesh.bgl,
                 &self.pipelines.0.meshscatter.bgl,
                 &self.pipelines.0.volume.bgl,
-                &self.linear_sampler,
-                &self.nearest_sampler,
-                &self.dummy_rgba_tex.1,
-                &self.atlas_tex.1,
+                self.atlas.buffer(),
                 &self.dummy_storage,
                 &mut rec.gpu,
                 &mut rec.uniforms,
@@ -1595,7 +1527,7 @@ fn try_stream_update_in_place(
                 col_scalar_buf,
                 attrs_buf,
                 raw_point_count,
-                cmap_tex: None,
+                colormap: None,
                 is_text: true,
                 ..
             },
@@ -1613,7 +1545,7 @@ fn try_stream_update_in_place(
         }
         (
             PrimitiveKind::Mesh(d),
-            CachedPlotGpu::Mesh { vertex_buf, index_buf, index_count, color_tex: None, cmap_tex: None, .. },
+            CachedPlotGpu::Mesh { vertex_buf, index_buf, index_count, picture: None, colormap: None, .. },
         ) if d.colormap.is_none() && !matches!(d.colors, ColorSource::Texture2D { .. }) => {
             let faces = d.faces.as_u32_vec().unwrap_or_default();
             let fits = faces.len() as u32 == *index_count
@@ -1652,10 +1584,7 @@ fn update_one_plot(
     mesh_bgl: &wgpu::BindGroupLayout,
     meshscatter_bgl: &wgpu::BindGroupLayout,
     volume_bgl: &wgpu::BindGroupLayout,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
-    fallback_tex: &wgpu::TextureView,
-    atlas_view: &wgpu::TextureView,
+    atlas: &wgpu::Buffer,
     dummy: &wgpu::Buffer,
     gpu: &mut CachedPlotGpu,
     last_uniforms: &mut Vec<u8>,
@@ -1684,8 +1613,7 @@ fn update_one_plot(
                 col_scalar_buf,
                 width_buf,
                 orig_idx_buf,
-                cmap_tex,
-                cmap_nearest,
+                colormap,
                 bind_group,
                 uploaded_idx_count,
                 chosen_for,
@@ -1782,15 +1710,7 @@ fn update_one_plot(
             };
             write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
-                let cm_view = cmap_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_samp = if *cmap_nearest {
-                    nearest_samp
-                } else {
-                    linear_samp
-                };
+                let colormap = colormap.as_ref().unwrap_or(dummy);
                 *bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("lines_bg"),
                     layout: lines_bgl,
@@ -1821,11 +1741,7 @@ fn update_one_plot(
                         },
                         wgpu::BindGroupEntry {
                             binding: 6,
-                            resource: wgpu::BindingResource::TextureView(cm_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 7,
-                            resource: wgpu::BindingResource::Sampler(cm_samp),
+                            resource: colormap.as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 8,
@@ -1847,8 +1763,7 @@ fn update_one_plot(
                 col_rgba_buf,
                 col_scalar_buf,
                 attrs_buf,
-                cmap_tex,
-                cmap_nearest,
+                colormap,
                 bind_group,
                 ..
             },
@@ -1903,15 +1818,7 @@ fn update_one_plot(
             };
             write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
-                let cm_view = cmap_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_samp = if *cmap_nearest {
-                    nearest_samp
-                } else {
-                    linear_samp
-                };
+                let colormap = colormap.as_ref().unwrap_or(dummy);
                 *bind_group = Some(create_sprites_bg(
                     device,
                     sprites_bgl,
@@ -1920,10 +1827,8 @@ fn update_one_plot(
                     col_rgba_buf,
                     col_scalar_buf,
                     attrs_buf,
-                    atlas_view,
-                    linear_samp,
-                    cm_view,
-                    cm_samp,
+                    atlas,
+                    colormap,
                 ));
             }
         }
@@ -1935,8 +1840,7 @@ fn update_one_plot(
                 col_rgba_buf,
                 col_scalar_buf,
                 attrs_buf,
-                cmap_tex,
-                cmap_nearest,
+                colormap,
                 bind_group,
                 ..
             },
@@ -1991,15 +1895,7 @@ fn update_one_plot(
             };
             write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
-                let cm_view = cmap_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_samp = if *cmap_nearest {
-                    nearest_samp
-                } else {
-                    linear_samp
-                };
+                let colormap = colormap.as_ref().unwrap_or(dummy);
                 *bind_group = Some(create_sprites_bg(
                     device,
                     sprites_bgl,
@@ -2008,10 +1904,8 @@ fn update_one_plot(
                     col_rgba_buf,
                     col_scalar_buf,
                     attrs_buf,
-                    atlas_view,
-                    linear_samp,
-                    cm_view,
-                    cm_samp,
+                    atlas,
+                    colormap,
                 ));
             }
         }
@@ -2019,10 +1913,9 @@ fn update_one_plot(
             PrimitiveKind::Mesh(d),
             CachedPlotGpu::Mesh {
                 uniform_buf,
-                color_tex,
-                color_tex_nearest,
-                cmap_tex,
-                cmap_nearest,
+                picture,
+                picture_nearest,
+                colormap,
                 bind_group,
                 pick_from_uv,
                 ..
@@ -2071,7 +1964,7 @@ fn update_one_plot(
                 num_clip_planes: n_clips as u32,
                 object_id: obj_id,
                 pick_from_uv: u32::from(*pick_from_uv),
-                interpolate_tex: u32::from(!*color_tex_nearest),
+                interpolate_tex: u32::from(!*picture_nearest),
                 num_dir_lights: lights.num_dir,
                 num_point_lights: lights.num_point,
                 first_layer: NO_LAYER,
@@ -2079,19 +1972,8 @@ fn update_one_plot(
             };
             write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
-                let c_view = color_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_view = cmap_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_samp = if *cmap_nearest {
-                    nearest_samp
-                } else {
-                    linear_samp
-                };
+                let picture = picture.as_ref().unwrap_or(dummy);
+                let colormap = colormap.as_ref().unwrap_or(dummy);
                 *bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("mesh_bg"),
                     layout: mesh_bgl,
@@ -2102,19 +1984,11 @@ fn update_one_plot(
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
-                            resource: wgpu::BindingResource::TextureView(c_view),
+                            resource: picture.as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
-                            resource: wgpu::BindingResource::Sampler(nearest_samp),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::TextureView(cm_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: wgpu::BindingResource::Sampler(cm_samp),
+                            resource: colormap.as_entire_binding(),
                         },
                     ],
                 }));
@@ -2124,10 +1998,9 @@ fn update_one_plot(
             PrimitiveKind::Voxels(d),
             CachedPlotGpu::Mesh {
                 uniform_buf,
-                color_tex,
-                color_tex_nearest,
-                cmap_tex,
-                cmap_nearest,
+                picture,
+                picture_nearest,
+                colormap,
                 bind_group,
                 pick_from_uv,
                 ..
@@ -2165,7 +2038,7 @@ fn update_one_plot(
                 num_clip_planes: n_clips as u32,
                 object_id: obj_id,
                 pick_from_uv: u32::from(*pick_from_uv),
-                interpolate_tex: u32::from(!*color_tex_nearest),
+                interpolate_tex: u32::from(!*picture_nearest),
                 num_dir_lights: lights.num_dir,
                 num_point_lights: lights.num_point,
                 first_layer: NO_LAYER,
@@ -2173,19 +2046,8 @@ fn update_one_plot(
             };
             write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
-                let c_view = color_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_view = cmap_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_samp = if *cmap_nearest {
-                    nearest_samp
-                } else {
-                    linear_samp
-                };
+                let picture = picture.as_ref().unwrap_or(dummy);
+                let colormap = colormap.as_ref().unwrap_or(dummy);
                 *bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("voxels_mesh_bg"),
                     layout: mesh_bgl,
@@ -2196,19 +2058,11 @@ fn update_one_plot(
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
-                            resource: wgpu::BindingResource::TextureView(c_view),
+                            resource: picture.as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
-                            resource: wgpu::BindingResource::Sampler(nearest_samp),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::TextureView(cm_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: wgpu::BindingResource::Sampler(cm_samp),
+                            resource: colormap.as_entire_binding(),
                         },
                     ],
                 }));
@@ -2219,8 +2073,7 @@ fn update_one_plot(
             CachedPlotGpu::Volume {
                 uniform_buf,
                 vol_tex: (_, vol_view),
-                cmap_tex,
-                cmap_nearest,
+                colormap,
                 bind_group,
             },
         ) => {
@@ -2263,15 +2116,7 @@ fn update_one_plot(
             };
             write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
-                let cm_view = cmap_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_samp = if *cmap_nearest {
-                    nearest_samp
-                } else {
-                    linear_samp
-                };
+                let colormap = colormap.as_ref().unwrap_or(dummy);
                 *bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("volume_bg"),
                     layout: volume_bgl,
@@ -2286,11 +2131,7 @@ fn update_one_plot(
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
-                            resource: wgpu::BindingResource::TextureView(cm_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::Sampler(cm_samp),
+                            resource: colormap.as_entire_binding(),
                         },
                     ],
                 }));
@@ -2305,8 +2146,7 @@ fn update_one_plot(
                 inst_rot_buf,
                 col_rgba_buf,
                 col_scalar_buf,
-                cmap_tex,
-                cmap_nearest,
+                colormap,
                 bind_group,
                 ..
             },
@@ -2351,15 +2191,7 @@ fn update_one_plot(
             };
             write_uniforms(queue, uniform_buf, bytemuck::bytes_of(&u), last_uniforms);
             if bind_group.is_none() {
-                let cm_view = cmap_tex
-                    .as_ref()
-                    .map(|(_, v)| v)
-                    .unwrap_or(fallback_tex);
-                let cm_samp = if *cmap_nearest {
-                    nearest_samp
-                } else {
-                    linear_samp
-                };
+                let colormap = colormap.as_ref().unwrap_or(dummy);
                 *bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("ms_bg"),
                     layout: meshscatter_bgl,
@@ -2390,11 +2222,7 @@ fn update_one_plot(
                         },
                         wgpu::BindGroupEntry {
                             binding: 6,
-                            resource: wgpu::BindingResource::TextureView(cm_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 7,
-                            resource: wgpu::BindingResource::Sampler(cm_samp),
+                            resource: colormap.as_entire_binding(),
                         },
                     ],
                 }));
@@ -2449,10 +2277,8 @@ fn create_sprites_bg(
     col_rgba_buf: &wgpu::Buffer,
     col_scalar_buf: &wgpu::Buffer,
     attrs_buf: &wgpu::Buffer,
-    atlas_view: &wgpu::TextureView,
-    atlas_samp: &wgpu::Sampler,
-    cmap_view: &wgpu::TextureView,
-    cmap_samp: &wgpu::Sampler,
+    atlas: &wgpu::Buffer,
+    colormap: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("sprites_bg"),
@@ -2463,10 +2289,8 @@ fn create_sprites_bg(
             wgpu::BindGroupEntry { binding: 2, resource: col_rgba_buf.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 3, resource: col_scalar_buf.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 4, resource: attrs_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(atlas_view) },
-            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(atlas_samp) },
-            wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(cmap_view) },
-            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(cmap_samp) },
+            wgpu::BindGroupEntry { binding: 6, resource: atlas.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: colormap.as_entire_binding() },
         ],
     })
 }
@@ -2495,6 +2319,11 @@ fn bgl_storage(binding: u32) -> wgpu::BindGroupLayoutEntry {
         },
         count: None,
     }
+}
+
+/// A colormap or a picture, which gives colors to corners or to pixels.
+fn bgl_picture(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT, ..bgl_storage(binding) }
 }
 
 /// A buffer that the vertex shader reads, and also `piece_bounds` of the compute shader `cull.wgsl`.
@@ -2555,32 +2384,6 @@ fn bgl_tex3d(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
             view_dimension: wgpu::TextureViewDimension::D3,
             multisampled: false,
         },
-        count: None,
-    }
-}
-
-fn bgl_tex2d(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
-    }
-}
-
-fn bgl_sampler(binding: u32, filtering: bool) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Sampler(if filtering {
-            wgpu::SamplerBindingType::Filtering
-        } else {
-            wgpu::SamplerBindingType::NonFiltering
-        }),
         count: None,
     }
 }

@@ -4,7 +4,7 @@ use crate::uniforms::{MeshScatterVertex, MeshVertex, SpriteAttrs};
 use std::collections::HashMap;
 use wgpu_makie_proto::{
     BufferDType, ColorSource, ColormapData, LinesData, MeshData, MeshScatterData, PrimitiveKind,
-    ScalarOrBuffer, ScatterData, TextData, TextureFormatKind, TypedBuffer, VolumeData, VoxelsData,
+    ScalarOrBuffer, ScatterData, TextData, TypedBuffer, VolumeData, VoxelsData,
 };
 use wgpu_makie_scene::{LineView, PlotEntry};
 
@@ -66,82 +66,6 @@ pub fn create_dummy_storage(device: &wgpu::Device, queue: &wgpu::Queue, label: &
     create_buffer_with_data(device, queue, label, wgpu::BufferUsages::STORAGE, &[0u8; 32])
 }
 
-pub fn create_dummy_rgba_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("dummy_rgba"),
-        size: wgpu::Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        tex.as_image_copy(),
-        &[255u8, 255, 255, 255],
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4),
-            rows_per_image: Some(1),
-        },
-        wgpu::Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-    );
-    let view = tex.create_view(&Default::default());
-    (tex, view)
-}
-
-pub fn create_atlas_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    size: u32,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let dim = size.max(16);
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("glyph_sdf_atlas"),
-        size: wgpu::Extent3d {
-            width: dim,
-            height: dim,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R16Float,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    // Initialize with positive distance (outside glyph, f16(16.0) = 0x4C00)
-    let init = vec![0x4C00u16; (dim * dim) as usize];
-    queue.write_texture(
-        tex.as_image_copy(),
-        bytemuck::cast_slice(&init),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(dim * 2),
-            rows_per_image: Some(dim),
-        },
-        wgpu::Extent3d {
-            width: dim,
-            height: dim,
-            depth_or_array_layers: 1,
-        },
-    );
-    let view = tex.create_view(&Default::default());
-    (tex, view)
-}
-
 pub fn pad_vec3_to_vec4(raw: &[f32]) -> Vec<f32> {
     let n = raw.len() / 3;
     let mut out = Vec::with_capacity(n * 4);
@@ -182,107 +106,25 @@ pub fn pad_stride_to_vec2(raw: &[f32], stride: u8) -> Vec<f32> {
     }
 }
 
-/// A picture that gives a mesh or the markers of a scatter plot their colours.
-fn upload_picture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    width: u32,
-    height: u32,
-    format: TextureFormatKind,
-    tex_data: &TypedBuffer,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let w = width.max(1);
-    let h = height.max(1);
-    let wgpu_fmt = match format {
-        TextureFormatKind::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
-        TextureFormatKind::R32f => wgpu::TextureFormat::R32Float,
-    };
-    let bpp = match format {
-        TextureFormatKind::Rgba8 => 4,
-        TextureFormatKind::R32f => 4,
-    };
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("picture"),
-        size: wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu_fmt,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
+/// A picture for the shaders, as `colormap.wgsl` declares it. `texels` holds 4 bytes for each point, row by row.
+fn create_picture(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, width: u32, nearest: bool, texels: &[u8]) -> wgpu::Buffer {
+    let header = [width.max(1), u32::from(nearest)];
+    let start = std::mem::size_of_val(&header) as u64;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: start + texels.len().max(4) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
     });
-    queue.write_texture(
-        tex.as_image_copy(),
-        tex_data.as_u8_slice(),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(w * bpp),
-            rows_per_image: Some(h),
-        },
-        wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-    );
-    let view = tex.create_view(&Default::default());
-    (tex, view)
+    queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&header));
+    queue.write_buffer(&buffer, start, texels);
+    buffer
 }
 
-pub fn upload_colormap(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    cmap: Option<&ColormapData>,
-    fallback_view: &wgpu::TextureView,
-    linear_sampler: &wgpu::Sampler,
-    nearest_sampler: &wgpu::Sampler,
-) -> (Option<(wgpu::Texture, wgpu::TextureView)>, bool, [f32; 2], [f32; 4], [f32; 4], [f32; 4]) {
-    let Some(cm) = cmap else {
-        let _ = (linear_sampler, nearest_sampler, fallback_view);
-        return (None, false, [0.0, 1.0], [0.0; 4], [0.0; 4], [0.0; 4]);
-    };
-    let n_colors = (cm.rgba.len as usize / 4).max(1) as u32;
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("colormap"),
-        size: wgpu::Extent3d {
-            width: n_colors,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        tex.as_image_copy(),
-        cm.rgba.as_u8_slice(),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(n_colors * 4),
-            rows_per_image: Some(1),
-        },
-        wgpu::Extent3d {
-            width: n_colors,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-    );
-    let view = tex.create_view(&Default::default());
-    (
-        Some((tex, view)),
-        cm.nearest,
-        cm.range,
-        cm.lowclip,
-        cm.highclip,
-        cm.nan_color,
-    )
+/// A picture with one row: the colors of the colormap, from the lowest value to the highest.
+fn create_colormap(device: &wgpu::Device, queue: &wgpu::Queue, colormap: Option<&ColormapData>) -> Option<wgpu::Buffer> {
+    let colormap = colormap?;
+    Some(create_picture(device, queue, "colormap", colormap.rgba.len / 4, colormap.nearest, colormap.rgba.as_u8_slice()))
 }
 
 pub fn color_source_buffers(
@@ -347,8 +189,7 @@ pub enum CachedPlotGpu {
         col_scalar_buf: wgpu::Buffer,
         width_buf: wgpu::Buffer,
         orig_idx_buf: wgpu::Buffer,
-        cmap_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
-        cmap_nearest: bool,
+        colormap: Option<wgpu::Buffer>,
         bind_group: Option<wgpu::BindGroup>,
         uploaded_idx_count: usize,
         /// The revision of the plot, and the view, that the points in `pos_buf` were chosen for.
@@ -366,8 +207,7 @@ pub enum CachedPlotGpu {
         col_rgba_buf: wgpu::Buffer,
         col_scalar_buf: wgpu::Buffer,
         attrs_buf: wgpu::Buffer,
-        cmap_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
-        cmap_nearest: bool,
+        colormap: Option<wgpu::Buffer>,
         bind_group: Option<wgpu::BindGroup>,
         instance_count: u32,
         is_text: bool,
@@ -378,10 +218,9 @@ pub enum CachedPlotGpu {
         vertex_buf: wgpu::Buffer,
         index_buf: wgpu::Buffer,
         index_count: u32,
-        color_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
-        color_tex_nearest: bool,
-        cmap_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
-        cmap_nearest: bool,
+        picture: Option<wgpu::Buffer>,
+        picture_nearest: bool,
+        colormap: Option<wgpu::Buffer>,
         bind_group: Option<wgpu::BindGroup>,
         pick_from_uv: bool,
     },
@@ -395,8 +234,7 @@ pub enum CachedPlotGpu {
         inst_rot_buf: wgpu::Buffer,
         col_rgba_buf: wgpu::Buffer,
         col_scalar_buf: wgpu::Buffer,
-        cmap_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
-        cmap_nearest: bool,
+        colormap: Option<wgpu::Buffer>,
         bind_group: Option<wgpu::BindGroup>,
         instance_count: u32,
         /// The lowest and highest corner of the box around the mesh.
@@ -405,8 +243,7 @@ pub enum CachedPlotGpu {
     Volume {
         uniform_buf: wgpu::Buffer,
         vol_tex: (wgpu::Texture, wgpu::TextureView),
-        cmap_tex: Option<(wgpu::Texture, wgpu::TextureView)>,
-        cmap_nearest: bool,
+        colormap: Option<wgpu::Buffer>,
         bind_group: Option<wgpu::BindGroup>,
     },
     Unsupported,
@@ -417,41 +254,36 @@ impl CachedPlotGpu {
     /// them only when its garbage collector collects them, which can take many figures. Call it only
     /// when nothing draws with them anymore: some may be buffers of the renderer, such as its dummy.
     pub fn destroy(&self) {
-        let destroy_texture = |t: &Option<(wgpu::Texture, wgpu::TextureView)>| {
-            if let Some((t, _)) = t {
-                t.destroy();
-            }
-        };
         match self {
-            CachedPlotGpu::Lines { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, width_buf, orig_idx_buf, cmap_tex, pattern_buf, lengths_buf, .. } => {
+            CachedPlotGpu::Lines { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, width_buf, orig_idx_buf, colormap, pattern_buf, lengths_buf, .. } => {
                 for b in [uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, width_buf, orig_idx_buf, pattern_buf, lengths_buf] {
                     b.destroy();
                 }
-                destroy_texture(cmap_tex);
+                if let Some(b) = colormap { b.destroy() }
             }
-            CachedPlotGpu::Sprites { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, cmap_tex, .. } => {
+            CachedPlotGpu::Sprites { uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf, colormap, .. } => {
                 for b in [uniform_buf, pos_buf, col_rgba_buf, col_scalar_buf, attrs_buf] {
                     b.destroy();
                 }
-                destroy_texture(cmap_tex);
+                if let Some(b) = colormap { b.destroy() }
             }
-            CachedPlotGpu::Mesh { uniform_buf, vertex_buf, index_buf, color_tex, cmap_tex, .. } => {
+            CachedPlotGpu::Mesh { uniform_buf, vertex_buf, index_buf, picture, colormap, .. } => {
                 for b in [uniform_buf, vertex_buf, index_buf] {
                     b.destroy();
                 }
-                destroy_texture(color_tex);
-                destroy_texture(cmap_tex);
+                if let Some(b) = picture { b.destroy() }
+                if let Some(b) = colormap { b.destroy() }
             }
-            CachedPlotGpu::MeshScatter { uniform_buf, vertex_buf, index_buf, inst_pos_buf, inst_scale_buf, inst_rot_buf, col_rgba_buf, col_scalar_buf, cmap_tex, .. } => {
+            CachedPlotGpu::MeshScatter { uniform_buf, vertex_buf, index_buf, inst_pos_buf, inst_scale_buf, inst_rot_buf, col_rgba_buf, col_scalar_buf, colormap, .. } => {
                 for b in [uniform_buf, vertex_buf, index_buf, inst_pos_buf, inst_scale_buf, inst_rot_buf, col_rgba_buf, col_scalar_buf] {
                     b.destroy();
                 }
-                destroy_texture(cmap_tex);
+                if let Some(b) = colormap { b.destroy() }
             }
-            CachedPlotGpu::Volume { uniform_buf, vol_tex, cmap_tex, .. } => {
+            CachedPlotGpu::Volume { uniform_buf, vol_tex, colormap, .. } => {
                 uniform_buf.destroy();
                 vol_tex.0.destroy();
-                destroy_texture(cmap_tex);
+                if let Some(b) = colormap { b.destroy() }
             }
             CachedPlotGpu::Unsupported => {}
         }
@@ -481,9 +313,6 @@ pub fn build_lines_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     dummy: &wgpu::Buffer,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
     data: &LinesData,
 ) -> CachedPlotGpu {
     let (_, _, col_rgba_buf, col_scalar_buf) =
@@ -501,14 +330,7 @@ pub fn build_lines_gpu(
         }
         _ => dummy.clone(),
     };
-    let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
-        device,
-        queue,
-        data.colormap.as_ref(),
-        fallback_tex,
-        linear_samp,
-        nearest_samp,
-    );
+    let colormap = create_colormap(device, queue, data.colormap.as_ref());
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("lines_uniform"),
         size: std::mem::size_of::<crate::uniforms::LinesUniforms>() as u64,
@@ -522,8 +344,7 @@ pub fn build_lines_gpu(
         col_scalar_buf,
         width_buf,
         orig_idx_buf: dummy.clone(),
-        cmap_tex,
-        cmap_nearest,
+        colormap,
         bind_group: None,
         uploaded_idx_count: 0,
         chosen_for: None,
@@ -685,9 +506,6 @@ pub fn build_scatter_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     dummy: &wgpu::Buffer,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
     data: &ScatterData,
 ) -> CachedPlotGpu {
     let positions = data.positions.as_f32().unwrap_or_default();
@@ -712,18 +530,11 @@ pub fn build_scatter_gpu(
     );
     let usage = wgpu::BufferUsages::STORAGE;
     let attrs_buf = create_buffer_with_data(device, queue, "sprite_attrs", usage, bytemuck::cast_slice(&attrs));
-    let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
-        device,
-        queue,
-        data.colormap.as_ref(),
-        fallback_tex,
-        linear_samp,
-        nearest_samp,
-    );
+    let colormap = create_colormap(device, queue, data.colormap.as_ref());
     // The picture that the markers show takes the place of the colormap.
-    let cmap_tex = match &data.colors {
-        ColorSource::Texture2D { width, height, format, data, .. } => Some(upload_picture(device, queue, *width, *height, *format, data)),
-        _ => cmap_tex,
+    let colormap = match &data.colors {
+        ColorSource::Texture2D { width, data, .. } => Some(create_picture(device, queue, "picture", *width, false, data.as_u8_slice())),
+        _ => colormap,
     };
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("sprites_uniform"),
@@ -737,8 +548,7 @@ pub fn build_scatter_gpu(
         col_rgba_buf,
         col_scalar_buf,
         attrs_buf,
-        cmap_tex,
-        cmap_nearest,
+        colormap,
         bind_group: None,
         instance_count: count as u32,
         is_text: false,
@@ -750,9 +560,6 @@ pub fn build_text_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     dummy: &wgpu::Buffer,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
     data: &TextData,
 ) -> CachedPlotGpu {
     let positions = data.positions.as_f32().unwrap_or_default();
@@ -774,14 +581,7 @@ pub fn build_text_gpu(
         wgpu::BufferUsages::STORAGE,
         bytemuck::cast_slice(&text_attrs(count, data)),
     );
-    let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
-        device,
-        queue,
-        data.colormap.as_ref(),
-        fallback_tex,
-        linear_samp,
-        nearest_samp,
-    );
+    let colormap = create_colormap(device, queue, data.colormap.as_ref());
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("text_uniform"),
         size: std::mem::size_of::<crate::uniforms::SpritesUniforms>() as u64,
@@ -794,8 +594,7 @@ pub fn build_text_gpu(
         col_rgba_buf,
         col_scalar_buf,
         attrs_buf,
-        cmap_tex,
-        cmap_nearest,
+        colormap,
         bind_group: None,
         instance_count: count as u32,
         is_text: true,
@@ -863,9 +662,6 @@ pub fn mesh_vertices(data: &MeshData) -> Vec<MeshVertex> {
 pub fn build_mesh_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
     data: &MeshData,
 ) -> CachedPlotGpu {
     let verts = mesh_vertices(data);
@@ -885,27 +681,19 @@ pub fn build_mesh_gpu(
         bytemuck::cast_slice(&faces),
     );
 
-    let (color_tex, color_tex_nearest, pick_from_uv) = match &data.colors {
+    let (picture, picture_nearest, pick_from_uv) = match &data.colors {
         ColorSource::Texture2D {
             width,
-            height,
-            format,
             interpolate,
             data: tex_data,
+            ..
         } => {
-            (Some(upload_picture(device, queue, *width, *height, *format, tex_data)), !*interpolate, true)
+            (Some(create_picture(device, queue, "picture", *width, false, tex_data.as_u8_slice())), !*interpolate, true)
         }
         _ => (None, false, false),
     };
 
-    let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
-        device,
-        queue,
-        data.colormap.as_ref(),
-        fallback_tex,
-        linear_samp,
-        nearest_samp,
-    );
+    let colormap = create_colormap(device, queue, data.colormap.as_ref());
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("mesh_uniform"),
         size: std::mem::size_of::<crate::uniforms::MeshUniforms>() as u64,
@@ -917,10 +705,9 @@ pub fn build_mesh_gpu(
         vertex_buf,
         index_buf,
         index_count: faces.len() as u32,
-        color_tex,
-        color_tex_nearest,
-        cmap_tex,
-        cmap_nearest,
+        picture,
+        picture_nearest,
+        colormap,
         bind_group: None,
         pick_from_uv,
     }
@@ -930,9 +717,6 @@ pub fn build_meshscatter_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     dummy: &wgpu::Buffer,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
     data: &MeshScatterData,
 ) -> CachedPlotGpu {
     let pos = data.mesh_positions.as_f32().unwrap_or_default();
@@ -995,14 +779,7 @@ pub fn build_meshscatter_gpu(
     let inst_rot_buf = scalar_or_buf_vec4(device, queue, dummy, &data.instance_rotations, "ms_inst_rot");
     let (_, _, col_rgba_buf, col_scalar_buf) =
         color_source_buffers(device, queue, dummy, &data.colors);
-    let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
-        device,
-        queue,
-        data.colormap.as_ref(),
-        fallback_tex,
-        linear_samp,
-        nearest_samp,
-    );
+    let colormap = create_colormap(device, queue, data.colormap.as_ref());
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("ms_uniform"),
         size: std::mem::size_of::<crate::uniforms::MeshScatterUniforms>() as u64,
@@ -1019,8 +796,7 @@ pub fn build_meshscatter_gpu(
         inst_rot_buf,
         col_rgba_buf,
         col_scalar_buf,
-        cmap_tex,
-        cmap_nearest,
+        colormap,
         bind_group: None,
         instance_count,
         mesh_box: [f32::min as fn(f32, f32) -> f32, f32::max].map(|pick| {
@@ -1034,81 +810,22 @@ pub fn build_plot_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     dummy: &wgpu::Buffer,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
     entry: &PlotEntry,
 ) -> CachedPlotGpu {
     match &entry.payload.primitive {
-        PrimitiveKind::Lines(d) => build_lines_gpu(
-            device,
-            queue,
-            dummy,
-            fallback_tex,
-            linear_samp,
-            nearest_samp,
-            d,
-        ),
-        PrimitiveKind::Scatter(d) => build_scatter_gpu(
-            device,
-            queue,
-            dummy,
-            fallback_tex,
-            linear_samp,
-            nearest_samp,
-            d,
-        ),
-        PrimitiveKind::Text(d) => build_text_gpu(
-            device,
-            queue,
-            dummy,
-            fallback_tex,
-            linear_samp,
-            nearest_samp,
-            d,
-        ),
-        PrimitiveKind::Mesh(d) => build_mesh_gpu(
-            device,
-            queue,
-            fallback_tex,
-            linear_samp,
-            nearest_samp,
-            d,
-        ),
-        PrimitiveKind::MeshScatter(d) => build_meshscatter_gpu(
-            device,
-            queue,
-            dummy,
-            fallback_tex,
-            linear_samp,
-            nearest_samp,
-            d,
-        ),
-        PrimitiveKind::Volume(d) => build_volume_gpu(
-            device,
-            queue,
-            fallback_tex,
-            linear_samp,
-            nearest_samp,
-            d,
-        ),
-        PrimitiveKind::Voxels(d) => build_voxels_gpu(
-            device,
-            queue,
-            fallback_tex,
-            linear_samp,
-            nearest_samp,
-            d,
-        ),
+        PrimitiveKind::Lines(d) => build_lines_gpu(device, queue, dummy, d),
+        PrimitiveKind::Scatter(d) => build_scatter_gpu(device, queue, dummy, d),
+        PrimitiveKind::Text(d) => build_text_gpu(device, queue, dummy, d),
+        PrimitiveKind::Mesh(d) => build_mesh_gpu(device, queue, d),
+        PrimitiveKind::MeshScatter(d) => build_meshscatter_gpu(device, queue, dummy, d),
+        PrimitiveKind::Volume(d) => build_volume_gpu(device, queue, d),
+        PrimitiveKind::Voxels(d) => build_voxels_gpu(device, queue, d),
     }
 }
 
 pub fn build_volume_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
     data: &VolumeData,
 ) -> CachedPlotGpu {
     let nx = data.dims[0].max(1);
@@ -1150,14 +867,7 @@ pub fn build_volume_gpu(
         dimension: Some(wgpu::TextureViewDimension::D3),
         ..Default::default()
     });
-    let (cmap_tex, cmap_nearest, _, _, _, _) = upload_colormap(
-        device,
-        queue,
-        Some(&data.colormap),
-        fallback_tex,
-        linear_samp,
-        nearest_samp,
-    );
+    let colormap = create_colormap(device, queue, Some(&data.colormap));
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("volume_uniform"),
         size: std::mem::size_of::<crate::uniforms::VolumeUniforms>() as u64,
@@ -1167,8 +877,7 @@ pub fn build_volume_gpu(
     CachedPlotGpu::Volume {
         uniform_buf,
         vol_tex: (tex, vol_view),
-        cmap_tex,
-        cmap_nearest,
+        colormap,
         bind_group: None,
     }
 }
@@ -1176,9 +885,6 @@ pub fn build_volume_gpu(
 pub fn build_voxels_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    fallback_tex: &wgpu::TextureView,
-    linear_samp: &wgpu::Sampler,
-    nearest_samp: &wgpu::Sampler,
     data: &VoxelsData,
 ) -> CachedPlotGpu {
     let nx = data.dims[0] as usize;
@@ -1310,16 +1016,14 @@ pub fn build_voxels_gpu(
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let _ = (fallback_tex, linear_samp, nearest_samp);
     CachedPlotGpu::Mesh {
         uniform_buf,
         vertex_buf,
         index_buf,
         index_count: indices.len() as u32,
-        color_tex: None,
-        color_tex_nearest: true,
-        cmap_tex: None,
-        cmap_nearest: false,
+        picture: None,
+        picture_nearest: true,
+        colormap: None,
         bind_group: None,
         pick_from_uv: false,
     }

@@ -72,6 +72,18 @@ editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
         end
     end
 
+    @testset "A line of width 0 is invisible, as are the edges of a band without a stroke" begin
+        for plot! in (ax -> lines!(ax, [0, 1], [0, 1]; color = :black, linewidth = 0), ax -> band!(ax, [0, 1], [0, 0], [1, 1]; color = :white))
+            fig = Figure(size = (100, 100))
+            ax = Axis(fig[1, 1])
+            hidedecorations!(ax)
+            hidespines!(ax)
+            plot!(ax)
+            @test count_non_white(Makie.colorbuffer(fig)) == 0
+            close(Makie.getscreen(fig.scene))
+        end
+    end
+
     @testset "Heatmap and Image" begin
         fig = Figure(size = (400, 240))
         ax1 = Axis(fig[1, 1])
