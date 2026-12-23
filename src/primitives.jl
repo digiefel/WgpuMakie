@@ -461,9 +461,12 @@ pattern!(batch, ::Union{Nothing, Bool}) = field!(batch, "pattern", nothing)
 
 function marker_name(attr)
     attr[:marker][] isa Makie.FastPixel || return :marker
-    haskey(attr, :fast_pixel_marker) || map!(_ -> Rect, attr.graph, :marker, :fast_pixel_marker)
+    haskey(attr, :fast_pixel_marker) || map!(_ -> Rect, graph_of(attr), :marker, :fast_pixel_marker)
     return :fast_pixel_marker
 end
+# The Rust viewer reads the attributes through `ReadAttributes`, and the Julia viewer reads them directly.
+graph_of(attr::ReadAttributes) = attr.graph
+graph_of(graph::Makie.ComputePipeline.ComputeGraph) = graph
 
 function prepare!(batch, screen, scene, @nospecialize(plot::Scatter), attr)
     marker = marker_name(attr)
