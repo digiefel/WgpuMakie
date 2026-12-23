@@ -152,6 +152,15 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   on(canvas, 'pointerenter', () => tell(INSIDE, 1))
   on(canvas, 'pointerleave', () => tell(INSIDE, 0))
   on(canvas, 'contextmenu', event => event.preventDefault())
+  // Makie zooms, in Julia, so the connection delays the picture. In Chromium, with a small figure:
+  //
+  //     there and back     from the wheel to the picture     pictures per second in a steady scroll
+  //     0 ms               36 ms                             28
+  //     50 ms              70 ms                             17
+  //     200 ms             221 ms                            5
+  //
+  // The rate falls because Julia waits until the page has drawn a change before it sends the next one.
+  // TODO: let a few changes be under way at once, so that the rate stays the same over a slow connection.
   on(canvas, 'wheel', event => {
     event.preventDefault()
     move(place(event))
