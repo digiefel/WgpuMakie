@@ -77,6 +77,7 @@ fn corner_of(i: u32, corner: u32) -> Corner {
 const PIECE_CORNERS = 4u;
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
+fn piece_reach(piece: u32) -> f32 { return 0; }
 //#else
 //#if CURVES
 fn curve_at(i: u32) -> f32 { return outlines_at(i); }
