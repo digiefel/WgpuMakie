@@ -19,11 +19,13 @@ Base.eltype(::Type{Constants{T}}) where {T} = T
 @inline Base.length(list::Constants) = (reinterpret(UInt64, list) >> 32) % Int
 @inline Base.lastindex(list::Constants) = length(list)
 @inline place_of(list::Constants{T}, i::Int) where {T} = after(table(), (reinterpret(UInt64, list) % UInt32) % Int + (i - 1) * sizeof(T))
-@inline function Base.getindex(list::Constants{T}, i::Integer) where {T}
+@inline Base.getindex(list::Constants{T}, i::Integer) where {T} = entry(T, checked_place(reinterpret(Constants{UInt8}, list), i % Int, sizeof(T)))
+# Where entry `i` is, if the list has it. One function finds it for lists of all types.
+@noinline function checked_place(list::Constants{UInt8}, i::Int, size::Int)
     1 <= i <= length(list) || fault()
-    return entry(T, place_of(list, i % Int))
+    return place_of(list, (i - 1) * size + 1)
 end
-@inline Base.iterate(list::Constants, i::Int = 1) = i <= length(list) ? (list[i], i + 1) : nothing
+@inline Base.iterate(list::Constants{T}, i::Int = 1) where {T} = i <= length(list) ? (entry(T, place_of(list, i)), i + 1) : nothing
 
 # ## Packing
 #

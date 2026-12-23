@@ -188,7 +188,7 @@ function looks_along_axis(scene::At{Scene}, plot::At{Plot})
     return (changes[1] > smallest) + (changes[2] > smallest) + (changes[3] > smallest) <= 1
 end
 
-model_of(plot::At{Plot}) = (before = 4 * place(KINDS[plot.kind], KINDS[plot.kind].roles.model); ntuple(i -> Float64(plot.values[before + i]), Val(16)))
+@noinline model_of(plot::At{Plot}) = (before = 4 * place(KINDS[plot.kind], KINDS[plot.kind].roles.model); ntuple(i -> Float64(plot.values[before + i]), Val(16)))
 space_of(plot::At{Plot}, i::Int) = unsafe_trunc(Int, value_of(plot, KINDS[plot.kind], i))
 plot_to_picture(scene::At{Scene}, plot::At{Plot}) = times(camera(scene, space_of(plot, KINDS[plot.kind].roles.space)), model_of(plot))
 

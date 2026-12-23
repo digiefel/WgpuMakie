@@ -123,10 +123,20 @@ buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)
 function write!(list, buffer, offset, numbers)
     return command!(list, WRITE, (buffer, offset)) do
         word!(list, 4 * length(numbers))
-        for number in numbers
-            word!(list, Float32(number))
-        end
+        words!(list, numbers)
     end
+end
+function words!(list, numbers)
+    for number in numbers
+        word!(list, Float32(number))
+    end
+    return nothing
+end
+function words!(list::List{UInt32}, numbers::List{Float32})
+    start = length(list) + 1
+    set_length!(list, start - 1 + length(numbers))
+    copy_bytes!(place_of(list, start), place_of(numbers, 1), 4 * length(numbers))
+    return nothing
 end
 
 "Write a list of whole numbers into a buffer, from the byte `offset` on."

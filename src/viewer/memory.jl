@@ -205,19 +205,18 @@ Base.eltype(::Type{List{T}}) where {T} = T
 @inline Base.isempty(list::List) = length(list) == 0
 @inline Base.lastindex(list::List) = length(list)
 @inline place_of(list::List{T}, i::Int) where {T} = after(list.items.first, (i - 1) * sizeof(T))
-@inline function Base.getindex(list::List{T}, i::Integer) where {T}
-    1 <= i <= length(list) || fault()
-    return load(T, place_of(list, i % Int))
+@inline Base.getindex(list::List{T}, i::Integer) where {T} = load(T, checked_place(list, i))
+@inline Base.setindex!(list::List{T}, value, i::Integer) where {T} = (store!(checked_place(list, i), as(T, value)); nothing)
+# Where entry `i` is, if the list has it. One function finds it for lists of all types.
+@inline checked_place(list::List{T}, i::Integer) where {T} = checked_place(At{Items{UInt8}}(address(list.items)), i % Int, sizeof(T))
+@noinline function checked_place(items::At{Items{UInt8}}, i::Int, size::Int)
+    1 <= i <= items.length || fault()
+    return after(items.first, (i - 1) * size)
 end
-@inline function Base.setindex!(list::List{T}, value, i::Integer) where {T}
-    1 <= i <= length(list) || fault()
-    store!(place_of(list, i % Int), as(T, value))
-    return nothing
-end
-@inline Base.iterate(list::List, i::Int = 1) = i <= length(list) ? (list[i], i + 1) : nothing
+@inline Base.iterate(list::List{T}, i::Int = 1) where {T} = i <= length(list) ? (load(T, place_of(list, i)), i + 1) : nothing
 @inline Base.empty!(list::List) = (list.items.length = 0; list)
 
-@inline function Base.push!(list::List{T}, value) where {T}
+@noinline function Base.push!(list::List{T}, value) where {T}
     items = list.items
     count = items.length
     count == items.room && make_room!(list, count + 1)
