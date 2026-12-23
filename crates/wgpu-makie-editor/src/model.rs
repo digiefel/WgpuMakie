@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use wgpu_makie_proto::{
     ClientMessage, EditorCommand, EditorDocumentSnapshot, EditorEntryValue, EditorInspectorSpec,
-    EditorLayerSpec, EditorMappingEntry, EditorThemeSpec, ServerMessage, TimelineState,
+    EditorLayerSpec, EditorMappingEntry, EditorThemeSpec, ServerMessage, TimelinePlace, TimelineState,
 };
 use wgpu_makie_scene::{resolve_picked_sample, BrushSummary, SceneGraph, ToolMode};
 
@@ -42,27 +42,6 @@ pub struct InlineTextEdit {
     pub anchor_px: [f32; 2],
     pub needs_focus: bool,
 }
-
-/// Deferred undo binding for commands whose server-assigned ID arrives on the next snapshot.
-#[derive(Debug, Clone)]
-pub enum PendingUndoBind {
-    AddMark {
-        fwd: EditorCommand,
-        clear_redo: bool,
-    },
-    AddInset {
-        fwd: EditorCommand,
-        clear_redo: bool,
-    },
-    RestoreMark {
-        inv_add: EditorCommand,
-    },
-    RestoreInset {
-        inv_add: EditorCommand,
-    },
-}
-
-const MAX_UNDO_HISTORY: usize = 256;
 
 /// State model for the modular WgpuMakie plot and layout editor.
 #[derive(Debug, Default)]
@@ -106,9 +85,6 @@ pub struct EditorModel {
     pub brush: Option<BrushSummary>,
     pub timeline: Option<TimelineState>,
     pub playback_accum_secs: f64,
-    pub undo_stack: Vec<(ClientMessage, ClientMessage)>,
-    pub redo_stack: Vec<(ClientMessage, ClientMessage)>,
-    pub pending_undo_bind: Option<PendingUndoBind>,
     pub dismissed_error: Option<String>,
 }
 
@@ -180,7 +156,6 @@ impl EditorModel {
                 // Drop drafts for properties whose server values settled so fresh snapshots display cleanly.
                 self.drafts.clear();
                 self.dismissed_error = None;
-                self.resolve_pending_undo_bind(state);
                 self.doc = Some(state.clone());
                 true
             }
@@ -352,226 +327,35 @@ impl EditorModel {
         doc.layers.iter().find(|l| l.id == target)
     }
 
-    /// Emit an editor command, optionally pushing a matching `(forward, inverse)` pair onto undo history.
-    fn resolve_pending_undo_bind(&mut self, state: &EditorDocumentSnapshot) {
-        let Some(bind) = self.pending_undo_bind.take() else {
-            return;
-        };
-        match bind {
-            PendingUndoBind::AddMark { fwd, clear_redo } => {
-                if let Some(new_id) = state.marks.iter().map(|m| m.id).max() {
-                    let inv = EditorCommand::RemoveLayer { layer_id: new_id };
-                    self.undo_stack.push((
-                        ClientMessage::EditorCommand { command: fwd },
-                        ClientMessage::EditorCommand { command: inv },
-                    ));
-                    if self.undo_stack.len() > MAX_UNDO_HISTORY {
-                        self.undo_stack.remove(0);
-                    }
-                    if clear_redo {
-                        self.redo_stack.clear();
-                    }
-                }
-            }
-            PendingUndoBind::AddInset { fwd, clear_redo } => {
-                if let Some(new_id) = state.insets.iter().map(|i| i.id).max() {
-                    let inv = EditorCommand::RemoveInset { id: new_id };
-                    self.undo_stack.push((
-                        ClientMessage::EditorCommand { command: fwd },
-                        ClientMessage::EditorCommand { command: inv },
-                    ));
-                    if self.undo_stack.len() > MAX_UNDO_HISTORY {
-                        self.undo_stack.remove(0);
-                    }
-                    if clear_redo {
-                        self.redo_stack.clear();
-                    }
-                }
-            }
-            PendingUndoBind::RestoreMark { inv_add } => {
-                if let Some(new_id) = state.marks.iter().map(|m| m.id).max() {
-                    let fwd_rm = EditorCommand::RemoveLayer { layer_id: new_id };
-                    self.redo_stack.push((
-                        ClientMessage::EditorCommand { command: fwd_rm },
-                        ClientMessage::EditorCommand { command: inv_add },
-                    ));
-                }
-            }
-            PendingUndoBind::RestoreInset { inv_add } => {
-                if let Some(new_id) = state.insets.iter().map(|i| i.id).max() {
-                    let fwd_rm = EditorCommand::RemoveInset { id: new_id };
-                    self.redo_stack.push((
-                        ClientMessage::EditorCommand { command: fwd_rm },
-                        ClientMessage::EditorCommand { command: inv_add },
-                    ));
-                }
-            }
-        }
-    }
-
-    /// Push a ready `(forward, inverse)` client message pair directly onto the undo stack.
-    pub fn push_undo_pair(&mut self, forward: ClientMessage, inverse: ClientMessage) {
-        if let Some(key) = undo_coalesce_key(&forward) {
-            if let Some((prev_fwd, _)) = self.undo_stack.last_mut() {
-                if undo_coalesce_key(prev_fwd).as_ref() == Some(&key) {
-                    *prev_fwd = forward;
-                    self.redo_stack.clear();
-                    return;
-                }
-            }
-        }
-        self.undo_stack.push((forward, inverse));
-        if self.undo_stack.len() > MAX_UNDO_HISTORY {
-            self.undo_stack.remove(0);
-        }
-        self.redo_stack.clear();
-    }
-
-    /// Record a deferred undo inverse for an `AddMark` command already queued for sending.
-    pub fn record_pending_add_mark(&mut self, fwd: EditorCommand) {
-        self.pending_undo_bind = Some(PendingUndoBind::AddMark {
-            fwd,
-            clear_redo: true,
-        });
-    }
-
-    /// Record a deferred undo inverse for an `AddInset` command already queued for sending.
-    pub fn record_pending_add_inset(&mut self, fwd: EditorCommand) {
-        self.pending_undo_bind = Some(PendingUndoBind::AddInset {
-            fwd,
-            clear_redo: true,
-        });
-    }
-
-    /// Emit any [`ClientMessage`], optionally recording an undo inverse.
-    pub fn push_message(
-        &mut self,
-        actions: &mut Vec<EditorAction>,
-        forward: ClientMessage,
-        inverse: Option<ClientMessage>,
-    ) {
-        if let Some(inv) = inverse {
-            self.push_undo_pair(forward.clone(), inv);
-        }
-        self.send(actions, forward);
-    }
-
     /// Send a message to Julia, and show its edit in the panel at once.
-    fn send(&mut self, actions: &mut Vec<EditorAction>, message: ClientMessage) {
+    pub fn push_message(&mut self, actions: &mut Vec<EditorAction>, message: ClientMessage) {
         if let (Some(doc), ClientMessage::EditorCommand { command }) = (&mut self.doc, &message) {
             show_edit(doc, command);
         }
         actions.push(EditorAction::Send(message));
     }
 
-    /// Emit an editor command, optionally pushing a matching `(forward, inverse)` pair onto undo history.
-    pub fn push_command(
-        &mut self,
-        actions: &mut Vec<EditorAction>,
-        forward: EditorCommand,
-        inverse: Option<EditorCommand>,
-    ) {
-        self.push_message(
-            actions,
-            ClientMessage::EditorCommand { command: forward },
-            inverse.map(|inv| ClientMessage::EditorCommand { command: inv }),
-        );
-    }
-
-    /// Emit an `AddMark` command and bind its `RemoveLayer` inverse once the new line has an id.
-    pub fn push_add_mark(&mut self, actions: &mut Vec<EditorAction>, fwd: EditorCommand) {
-        self.record_pending_add_mark(fwd.clone());
-        actions.push(EditorAction::Send(ClientMessage::EditorCommand {
-            command: fwd,
-        }));
-    }
-
-    /// Remove the mark line `id`; undo adds its code back as the last line of the plot.
-    pub fn push_remove_mark(&mut self, actions: &mut Vec<EditorAction>, id: u32) {
-        let inv = self
-            .doc
-            .as_ref()
-            .and_then(|d| d.marks.iter().find(|m| m.id == id))
-            .map(|m| EditorCommand::AddMark { axis_id: m.axis_id, code: m.code.clone() });
-        self.push_command(actions, EditorCommand::RemoveLayer { layer_id: id }, inv);
-    }
-
-    /// Emit `RemoveInset` with an `AddInset` inverse captured from the current snapshot.
-    pub fn push_remove_inset(&mut self, actions: &mut Vec<EditorAction>, id: u32) {
-        let inv = self
-            .doc
-            .as_ref()
-            .and_then(|d| d.insets.iter().find(|i| i.id == id))
-            .map(|ins| EditorCommand::AddInset {
-                axis_id: None,
-                bbox: ins.bbox,
-                xlimits: ins.xlimits,
-                ylimits: ins.ylimits,
-            });
-        self.push_command(actions, EditorCommand::RemoveInset { id }, inv);
+    /// Send an editor command to Julia, which saves the edit as a step of the figure's timeline.
+    pub fn push_command(&mut self, actions: &mut Vec<EditorAction>, command: EditorCommand) {
+        self.push_message(actions, ClientMessage::EditorCommand { command });
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty()
+        self.doc.as_ref().is_some_and(|doc| doc.previous_step.is_some())
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty()
+        self.doc.as_ref().is_some_and(|doc| doc.next_step.is_some())
     }
 
+    /// Move the figure back along the timeline of its edits.
     pub fn undo(&mut self, actions: &mut Vec<EditorAction>) {
-        if let Some((fwd, inv)) = self.undo_stack.pop() {
-            self.send(actions, inv.clone());
-            match &inv {
-                ClientMessage::EditorCommand {
-                    command: cmd @ EditorCommand::AddMark { .. },
-                } => {
-                    self.pending_undo_bind = Some(PendingUndoBind::RestoreMark {
-                        inv_add: cmd.clone(),
-                    });
-                }
-                ClientMessage::EditorCommand {
-                    command: cmd @ EditorCommand::AddInset { .. },
-                } => {
-                    self.pending_undo_bind = Some(PendingUndoBind::RestoreInset {
-                        inv_add: cmd.clone(),
-                    });
-                }
-                _ => {
-                    self.redo_stack.push((fwd, inv));
-                }
-            }
-        }
+        self.push_command(actions, EditorCommand::Seek { to: TimelinePlace::PreviousStep });
     }
 
+    /// Move the figure forward along the timeline of its edits.
     pub fn redo(&mut self, actions: &mut Vec<EditorAction>) {
-        if let Some((fwd, inv)) = self.redo_stack.pop() {
-            self.send(actions, fwd.clone());
-            match &fwd {
-                ClientMessage::EditorCommand {
-                    command: cmd @ EditorCommand::AddMark { .. },
-                } => {
-                    self.pending_undo_bind = Some(PendingUndoBind::AddMark {
-                        fwd: cmd.clone(),
-                        clear_redo: false,
-                    });
-                }
-                ClientMessage::EditorCommand {
-                    command: cmd @ EditorCommand::AddInset { .. },
-                } => {
-                    self.pending_undo_bind = Some(PendingUndoBind::AddInset {
-                        fwd: cmd.clone(),
-                        clear_redo: false,
-                    });
-                }
-                _ => {
-                    self.undo_stack.push((fwd, inv));
-                    if self.undo_stack.len() > MAX_UNDO_HISTORY {
-                        self.undo_stack.remove(0);
-                    }
-                }
-            }
-        }
+        self.push_command(actions, EditorCommand::Seek { to: TimelinePlace::NextStep });
     }
 }
 
@@ -687,22 +471,6 @@ fn set_entry(entries: &mut Vec<(String, EditorEntryValue)>, key: &str, expr: Opt
     }
 }
 
-fn undo_coalesce_key(msg: &ClientMessage) -> Option<String> {
-    let ClientMessage::EditorCommand { command } = msg else {
-        return None;
-    };
-    match command {
-        EditorCommand::SetVisual { layer_id, key, .. } => Some(format!("vis:{layer_id}:{key}")),
-        EditorCommand::SetPlotAttr { plot_id, key, .. } => Some(format!("pattr:{plot_id}:{key}")),
-        EditorCommand::SetAxisAttr { axis_id, key, .. } => Some(format!("aattr:{axis_id}:{key}")),
-        EditorCommand::SetTheme { key, .. } => {
-            Some(format!("theme:{}", key.as_deref().unwrap_or("")))
-        }
-        EditorCommand::MoveMark { id, handle, .. } => Some(format!("move_mark:{id}:{handle}")),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,16 +526,18 @@ mod tests {
             colorbar: vec![],
             code: String::new(),
             error: None,
+            previous_step: None,
+            next_step: None,
         }
     }
 
     #[test]
-    fn undo_coalescing_for_repeated_edits() {
+    fn the_panel_shows_an_edit_before_julia_answers() {
         let mut model = EditorModel::new();
         model.doc = Some(sample_doc());
         let mut actions = Vec::new();
 
-        for (prev, next) in [("8", "10"), ("10", "12"), ("12", "14")] {
+        for next in ["10", "12", "14"] {
             model.push_command(
                 &mut actions,
                 EditorCommand::SetVisual {
@@ -775,11 +545,6 @@ mod tests {
                     key: "markersize".into(),
                     expr: next.into(),
                 },
-                Some(EditorCommand::SetVisual {
-                    layer_id: 1,
-                    key: "markersize".into(),
-                    expr: prev.into(),
-                }),
             );
         }
 
@@ -798,16 +563,5 @@ mod tests {
             .as_str();
         assert_eq!(ms, "14");
         assert_eq!(actions.len(), 3);
-
-        // All 3 consecutive slider ticks coalesce into one undo step whose inverse restores "8".
-        assert_eq!(model.undo_stack.len(), 1);
-        model.undo(&mut actions);
-        assert_eq!(actions.len(), 4);
-        match &actions[3] {
-            EditorAction::Send(ClientMessage::EditorCommand {
-                command: EditorCommand::SetVisual { expr, .. },
-            }) => assert_eq!(expr, "8"),
-            other => panic!("unexpected undo action: {other:?}"),
-        }
     }
 }

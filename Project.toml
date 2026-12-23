@@ -1,6 +1,6 @@
 name = "WgpuMakie"
 uuid = "7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d"
-version = "0.3.1"
+version = "0.3.2"
 authors = ["Davide Lombardo <dlombardo32@gmail.com>"]
 
 [deps]
@@ -27,7 +27,7 @@ wgpu_native_jll = "161b41f7-ee2f-590d-9572-510c935f4ac1"
 [sources]
 # The tests use Grafico at a fixed commit, so that a change on its main branch cannot break them.
 # Move the commit forward together with the tests.
-Grafico = {url = "https://github.com/digiefel/Grafico", rev = "17cf66c03d37d59a20b12ef5c4cf3f49172542b8"}
+Grafico = {url = "https://github.com/digiefel/Grafico", rev = "a7616f51a99daba2767ac4c0c299f37d98d55a43"}
 
 [compat]
 CEnum = "0.5"
