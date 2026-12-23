@@ -32,8 +32,8 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   shows each frame unchanged until the next one, as for a counter. Text and changes in the shape of
   a path always switch from frame to frame.
 - `toolbar::Bool = true`: Show the bar with the tools above the figure in a window.
-- `viewer::Symbol = :rust`: The program that draws. `:rust` is the complete one, and `:julia` the
-  new one, which is not complete yet: see [`JuliaScreen`](@ref).
+- `viewer::Symbol = :rust`: The program that draws. `:rust` is the viewer written in Rust, and
+  `:julia` the one written in Julia, which is going to replace it: see [`JuliaScreen`](@ref).
 - `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
   when something changes, so the number is the speed of a zoom or a scroll while it goes on.
 """
