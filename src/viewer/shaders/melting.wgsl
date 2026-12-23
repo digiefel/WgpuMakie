@@ -43,11 +43,12 @@ fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, 
   let b = second_string(i);
   let room = 0.6 * height_of(a, b);
   out.p = mix(min(a.low, b.low) - room, max(a.high, b.high) + room, vec2f(f32(corner >> 1), f32(corner & 1)));
-  let anchor = mix(position_at(a.first), next_position_at(b.first), smoothstep(0, 1, plot.moment));
   let q = normalize(mix(rotation_at(a.first), next_rotation_at(b.first), plot.moment));
   let space = u32(plot.markerspace);
-  var place = scene.from_clip[space] * to_clip(anchor);
-  out.at = scene.to_clip[space] * vec4f(place.xyz / place.w + turn(q, vec3f(out.p, 0)), 1);
+  let start = scene.from_clip[space] * (scene.to_clip[u32(plot.first_space)] * (plot.first_model * vec4f(position_at(a.first), 1)));
+  let end = scene.from_clip[space] * to_clip(next_position_at(b.first));
+  let anchor = mix(start.xyz / start.w, end.xyz / end.w, smoothstep(0, 1, plot.moment));
+  out.at = scene.to_clip[space] * vec4f(anchor + turn(q, vec3f(out.p, 0)), 1);
   out.at.z = picture_depth(out.at.z, out.at.w, plot.depth_shift);
   out.string = i;
   return out;
@@ -181,7 +182,8 @@ fn fullness(ink: vec2f, liquid: Liquid) -> f32 {
     edge = clamp((full - 1) / max(length(change), 0.1 * most) + 0.5, 0, 1);
     edge = mix(letters, edge, smoothstep(0, 0.1, moment.heat));
   }
-  let color = mix(color_at(a.first), next_color_at(b.first), moment.mixed);
+  var color = mix(color_at(a.first), next_color_at(b.first), moment.mixed);
+  color.a *= plot.presence;
   if (color.a * edge <= 0.001) { discard; }
   paint(&out, vec4f(color.rgb, color.a * edge), in.at.z);
   return out;

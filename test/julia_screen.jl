@@ -239,6 +239,33 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test rested()
         end
 
+        @testset "the library plays a transition while Julia computes" begin
+            ax, color = first(contents(fig[1, 1])), plot.color[]
+            limits = ax.finallimits[]
+            result = WgpuMakie.play!(fig; duration = 1.5) do
+                limits!(ax, 0, 20, 0, 20)
+                :changed
+            end
+            @test result === :changed && ax.finallimits[].widths[1] ≈ 20
+            ## The first pictures may need new shaders.
+            start = screen.window.pictures
+            @test eventually(() -> screen.window.pictures >= start + 3)
+            start = (Desktop.look_up!(screen.window); screen.window.pictures)
+            ## Garbage, and no pause in which another task of Julia could run.
+            ends, kept = time() + 0.5, Any[]
+            while time() < ends
+                length(kept) > 100_000 ? empty!(kept) : push!(kept, rand(10))
+            end
+            Desktop.look_up!(screen.window)
+            @test screen.window.pictures > start + 5
+            @test eventually(() -> screen.window.is_drawn) && !screen.window.has_failed
+            ## Another one begins before the end of the first.
+            WgpuMakie.play!(() -> limits!(ax, 0, 5, 0, 5), fig; duration = 0.5)
+            sleep(0.2)
+            WgpuMakie.play!(() -> limits!(ax, limits), fig; duration = 0.2)
+            @test eventually(() -> screen.window.is_drawn && screen.window.rests) && !screen.window.has_failed
+        end
+
         @testset "the next figure takes the window" begin
             window = screen.window
             next = display(Figure(size = (200, 200)))

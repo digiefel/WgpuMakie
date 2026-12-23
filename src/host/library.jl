@@ -207,6 +207,8 @@ struct WindowState
     has_events::UInt32
     waits::UInt32
     is_bgra::UInt32
+    # How many pictures the window has shown so far.
+    pictures::Int
 end
 "Write a `WindowState` to the address `to`."
 function viewer_look(address::Address, to::Ptr{WindowState})
@@ -215,7 +217,7 @@ function viewer_look(address::Address, to::Ptr{WindowState})
     has_new_size && (window.has_new_size = false)
     shows = ViewerCore.address(figure) != 0
     unsafe_store!(to, WindowState(native_window(window.app, window.handle), ViewerCore.address(screen), screen.width, screen.height, window.scale, window.is_open, window.minimized, window.hovered,
-        shows && figure.drawn, shows && figure.failed, has_new_size, !isempty(window.events), window.next_frame != C_NULL, screen.format == BGRA))
+        shows && figure.drawn, shows && figure.failed, has_new_size, !isempty(window.events), window.next_frame != C_NULL, screen.format == BGRA, window.pictures))
     return nothing
 end
 

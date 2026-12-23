@@ -6,7 +6,7 @@
 @functions(Glfw, glfwInit, glfwGetError, glfwGetPlatform, glfwWindowHint, glfwDefaultWindowHints, glfwCreateWindow, glfwDestroyWindow, glfwHideWindow,
     glfwSetWindowTitle, glfwSetWindowSize, glfwSetWindowPos, glfwGetWindowAttrib, glfwGetWindowSize, glfwGetFramebufferSize, glfwGetWindowContentScale,
     glfwGetPrimaryMonitor, glfwGetMonitorContentScale, glfwGetVideoMode, glfwPollEvents, glfwWaitEvents, glfwWaitEventsTimeout,
-    glfwPostEmptyEvent, glfwGetWin32Window, glfwGetCocoaWindow, glfwGetX11Window, glfwGetWaylandDisplay, glfwGetWaylandWindow,
+    glfwPostEmptyEvent, glfwGetTime, glfwGetWin32Window, glfwGetCocoaWindow, glfwGetX11Window, glfwGetWaylandDisplay, glfwGetWaylandWindow,
     glfwSetFramebufferSizeCallback, glfwSetWindowRefreshCallback, glfwSetWindowIconifyCallback, glfwSetWindowCloseCallback, glfwSetCursorPosCallback,
     glfwSetMouseButtonCallback, glfwSetKeyCallback, glfwSetCharCallback, glfwSetCursorEnterCallback, glfwSetWindowFocusCallback, glfwSetDropCallback,
     glfwSetScrollCallback)

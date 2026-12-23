@@ -38,7 +38,9 @@ export class Host {
     this.context.configure({ device, format: this.format })
   }
 
-  run(words) {
+  /** Run commands. With `hidden`, the picture goes to a texture that nobody sees, and the canvas keeps the one before. */
+  run(words, hidden = false) {
+    this.hidden = hidden ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
     const floats = new Float32Array(words.buffer, words.byteOffset, words.length)
     this.encoder = this.device.createCommandEncoder()
     this.pass = this.computing = null
@@ -70,11 +72,13 @@ export class Host {
         const { messages } = await module.getCompilationInfo(), faults = messages.filter(({ type }) => type === 'error')
         if (faults.length) throw new Error(faults.map(({ lineNum, message }) => `Line ${lineNum} of a shader: ${message}`).join('\n'))
         pipeline.made = await make(this.device.createPipelineLayout({ bindGroupLayouts: [layout] }), module)
-      }).catch(error => this.fail(error.message))
+      }).catch(error => { pipeline.failed = true; this.fail(error.message) })
     }
     this.pipelines.set(id, pipeline)
     if (!pipeline.made) pipeline.compiled.then(this.ready)
   }
+  /** Whether a shader that the figure asked for is still being compiled. */
+  isCompiling() { return [...this.pipelines.values()].some(({ made, failed }) => !made && !failed) }
   /** Resolves when all shaders that the figure asked for are compiled. */
   compiled() { return Promise.all([...this.pipelines.values()].map(pipeline => pipeline.compiled)) }
 
@@ -84,7 +88,7 @@ export class Host {
     for (const { texture } of this.textures.values()) texture.destroy()
   }
 
-  view(id) { return id ? this.textures.get(id).view : this.context.getCurrentTexture().createView() }
+  view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.context.getCurrentTexture()).createView() }
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
 

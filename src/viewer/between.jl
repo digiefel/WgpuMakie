@@ -24,8 +24,13 @@ function draw_between!(core::At{Core}, first::Int, second::Int, moment::Float32,
     moment <= 0 && return draw!(core, width, height, px, first)
     moment >= 1 && return draw!(core, width, height, px, second)
     open_list!(core)
-    between, states = core.between, core.states
-    versions = (states[first].version, states[second].version)
+    find_moment!(core, first, second, moment)
+    return draw_figure!(core, core.between.figure, width, height, px)
+end
+# Give the figure between the two states its values at the moment.
+function find_moment!(core::At{Core}, first::Int, second::Int, moment::Float32)
+    between = core.between
+    versions = (state_of(core, first).version, state_of(core, second).version)
     if (between.first, between.second) != (first, second) || between.versions != versions
         between.first, between.second, between.versions = first, second, versions
         pair_parts!(core, between)
@@ -33,7 +38,7 @@ function draw_between!(core::At{Core}, first::Int, second::Int, moment::Float32,
     mix_scenes!(core, between, moment)
     mix_plots!(core, between, moment)
     mix_arrays!(core, between, moment)
-    return draw_figure!(core, between.figure, width, height, px)
+    return nothing
 end
 
 mix(a, b, moment) = a + (b - a) * moment
@@ -43,12 +48,8 @@ mix(a::NTuple{N, T}, b::NTuple{N, T}, moment) where {N, T} = ntuple(i -> mix(a[i
 
 # Make the figure between the two states, for all moments.
 function pair_parts!(core::At{Core}, between::At{Between})
-    foreach(id -> drop_buffer!(core.commands, id), between.buffers)
-    foreach(id -> drop_group!(core.commands, id), between.groups)
-    region = empty!(between.region)
-    figure = new!(region, Figure(region))
-    store!(address(between), Between(load(Region, address(region)), region, figure, between.first, between.second, between.versions))
-    a, b = core.states[between.first], core.states[between.second]
+    figure = empty_between!(core, between)
+    a, b = state_of(core, between.first), state_of(core, between.second)
     figure.size = b.size
     pair_scenes!(core, between, a, b)
     pair_plots!(core, between, a, b)
@@ -65,8 +66,24 @@ function pair_parts!(core::At{Core}, between::At{Between})
     return nothing
 end
 
-# Pair the scenes. A scene that only the first figure has comes before those of the second one, so that what appears covers
-# what disappears.
+# Give back all that the figure between two states has, and begin a new one.
+function empty_between!(core::At{Core}, between::At{Between})
+    foreach(id -> drop_buffer!(core.commands, id), between.arrays)
+    foreach(id -> drop_buffer!(core.commands, id), between.buffers)
+    foreach(id -> drop_group!(core.commands, id), between.groups)
+    region = empty!(between.region)
+    figure = new!(region, Figure(region))
+    store!(address(between), Between(load(Region, address(region)), region, figure, between.first, between.second, between.versions))
+    return figure
+end
+
+# Pair the scenes, in the order in which they are drawn. A scene that only the first figure has still covers all that it covered there, and comes
+# before the rest of the second figure, so that what appears covers what disappears:
+#
+#     first figure     picture   axis   legend
+#     second figure    picture   axis            axis 2
+#     between them     picture   axis   legend   axis 2
+#
 function pair_scenes!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{Figure})
     figure, named = between.figure, new!(between.region, Index(between.region))
     for i in a.order
@@ -84,20 +101,26 @@ function pair_scenes!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At
         return nothing
     end
     partner(k) = find(named, b.scenes[k].name)
-    for k in b.order
-        b.scenes[k].parent == 0 && add!(partner(k), k)
-    end
-    paired = new_list!(Bool, between.region)
-    set_all!(paired, false, length(a.scenes))
-    for k in b.order
+    ## Where each scene of the first figure is in the order of the second one, or 0, and where the picture is.
+    places, reach = new_list!(Int, between.region), 0
+    set_all!(places, 0, length(a.scenes))
+    for (n, k) in enumerate(b.order)
         i = partner(k)
-        i == 0 || (paired[i] = true)
+        i == 0 || (places[i] = n)
+        b.scenes[k].parent == 0 && (reach = n)
     end
+    ## After how many scenes of the second figure each one that disappears comes. This number only grows along `a.order`.
+    after_scenes = new_list!(Int, between.region)
+    set_all!(after_scenes, 0, length(a.scenes))
     for i in a.order
-        paired[i] || add!(i, 0)
+        reach = max(reach, places[i])
+        after_scenes[i] = reach
     end
-    for k in b.order
-        b.scenes[k].parent == 0 || add!(partner(k), k)
+    for n in 0:length(b.order)
+        n == 0 || add!(partner(b.order[n]), b.order[n])
+        for i in a.order
+            places[i] == 0 && after_scenes[i] == n && add!(i, 0)
+        end
     end
     for (n, (i, k)) in enumerate(between.scenes)
         scene, from = figure.scenes[n], k == 0 ? a.scenes[i] : b.scenes[k]
@@ -115,12 +138,15 @@ is_visible(figure::At{Figure}, plot::At{Plot}) = plot.exists && plot.visible && 
 function pair_plots!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{Figure})
     named, paired = new!(between.region, Index(between.region)), new_list!(Bool, between.region)
     set_all!(paired, false, length(a.plots))
+    ## If a new transition stopped the one before, the first figure can have two plots with one name: one came and the other left.
+    leaving = new!(between.region, Index(between.region))
     for (i, plot) in enumerate(a.plots)
-        is_visible(a, plot) && plot.name != 0 && put!(named, plot.name, i)
+        is_visible(a, plot) && plot.name != 0 && put!(plot.leaves ? leaving : named, plot.name, i)
     end
     for (k, plot) in enumerate(b.plots)
         is_visible(b, plot) || continue
-        i = find(named, plot.name)
+        i, other = find(named, plot.name), find(leaving, plot.name)
+        other != 0 && (i == 0 || !can_mix(core, a, a.plots[i], b, plot) && can_mix(core, a, a.plots[other], b, plot)) && (i = other)
         if i != 0 && can_mix(core, a, a.plots[i], b, plot)
             paired[i] = true
             add_plot!(core, between, i, k)
@@ -138,24 +164,27 @@ function pair_plots!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{
     for (i, plot) in enumerate(a.plots)
         is_visible(a, plot) && !paired[i] && add_plot!(core, between, i, 0, plot.change)
     end
-    ## Each plot of ticks needs the one with the same name in the other figure.
-    ticks = new!(between.region, Index(between.region))
-    for (n, (i, k)) in enumerate(between.plots)
-        k == 0 && has_ticks(a.plots[i]) && put!(ticks, a.plots[i].name, i)
+    ## Each plot of ticks needs those with the same name in the other figure.
+    came, left = new!(between.region, Index(between.region)), new!(between.region, Index(between.region))
+    for (i, k) in between.plots
+        k == 0 && has_ticks(a.plots[i]) && put!(a.plots[i].leaves ? left : came, a.plots[i].name, i)
     end
     for (n, (i, k)) in enumerate(between.plots)
         i == 0 && has_ticks(b.plots[k]) || continue
-        partner = find(ticks, b.plots[k].name)
-        partner != 0 && have_one_axis(a.plots[partner].ticks, b.plots[k].ticks) || continue
+        own = b.plots[k]
+        partner(index) = (j = find(index, own.name); j != 0 && have_one_axis(a.plots[j].ticks, own.ticks) ? j : 0)
+        partners = (partner(came), partner(left))
+        partners == (0, 0) && continue
         for (m, (j, l)) in enumerate(between.plots)
-            (j, l) == (partner, 0) && move_ticks!(core, between, m, a.plots[partner], b.plots[k], true)
+            l == 0 && (j == partners[1] || j == partners[2]) && move_ticks!(core, between, m, a.plots[j], (own.ticks, At{Ticks}(0)), true)
         end
-        move_ticks!(core, between, n, b.plots[k], a.plots[partner], false)
+        first, second = partners[1] == 0 ? (partners[2], 0) : partners
+        move_ticks!(core, between, n, own, (a.plots[first].ticks, second == 0 ? At{Ticks}(0) : a.plots[second].ticks), false)
     end
     ## The ticks of an axis that only one figure has stay in their places.
     for (n, (i, k)) in enumerate(between.plots)
         own = i == 0 ? b.plots[k] : a.plots[i]
-        (i == 0 || k == 0) && has_ticks(own) && !is_moving(core, between, n) && move_ticks!(core, between, n, own, own, k == 0, true)
+        (i == 0 || k == 0) && has_ticks(own) && !is_moving(core, between, n) && move_ticks!(core, between, n, own, (own.ticks, At{Ticks}(0)), k == 0, true)
     end
     return nothing
 end
@@ -220,7 +249,7 @@ end
 # Add the plot between plot `i` of the first figure and plot `k` of the second one. One of them is 0 if the plot appears or
 # disappears, by `change`.
 function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change::Change = FADES)
-    a, b, figure = core.states[between.first], core.states[between.second], between.figure
+    a, b, figure = state_of(core, between.first), state_of(core, between.second), between.figure
     from = k == 0 ? a.plots[i] : b.plots[k]
     plot = new_plot!(core, figure.region, from.kind)
     push!(figure.plots, plot)
@@ -232,6 +261,8 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     plot.see_through = from.see_through
     plot.opaque = i != 0 && k != 0 && from.opaque && a.plots[i].opaque
     plot.plane = from.plane
+    ## For a new transition that begins at a moment of this one.
+    plot.name, plot.letters, plot.strings, plot.change = from.name, from.letters, from.strings, k == 0 || i == 0 ? change : from.change
     plot.is_flat = from.is_flat && (i == 0 || k == 0 || a.plots[i].is_flat && a.plots[i].plane == from.plane)
     for n in 1:length(plot.values)
         plot.values[n] = from.values[n]
@@ -241,9 +272,8 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
         for n in 1:length(plot.arrays)
             from.arrays[n] == 0 || (plot.arrays[n] = share!(figure, (k == 0 ? a : b).arrays[from.arrays[n]]))
         end
-        plot.change = change
         ## The labels of ticks come and go one by one, so the pen can't write them.
-        change in (MELTS, WRITES) && from.strings > 0 && !has_ticks(from) && (plot.values[4 * place(kind, kind.roles.written) + 1] = 1)
+        change in (MELTS, WRITES) && kind.roles.written != 0 && from.strings > 0 && !has_ticks(from) && (plot.values[4 * place(kind, kind.roles.written) + 1] = 1)
         return nothing
     end
     first, roles = a.plots[i], kind.roles
@@ -264,17 +294,18 @@ end
 
 # Whether a text can turn into another one: both have as many strings, and the array `strings` that the shader
 # needs. A shader can read eight arrays, and those of the two texts leave no room for clip planes.
-can_melt(p::At{Plot}, q::At{Plot}) = p.strings == q.strings && has_strings(p) && has_strings(q) && !is_clipped(p) && !is_clipped(q)
+can_melt(p::At{Plot}, q::At{Plot}) = p.kind == q.kind && p.strings == q.strings && has_strings(p) && has_strings(q) && !is_clipped(p) && !is_clipped(q)
 has_strings(plot::At{Plot}) = has_array(plot, KINDS[plot.kind].roles.strings)
 is_clipped(plot::At{Plot}) = has_array(plot, KINDS[plot.kind].roles.clip_planes)
 
 function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
-    a, b, figure = core.states[between.first], core.states[between.second], between.figure
+    a, b, figure = state_of(core, between.first), state_of(core, between.second), between.figure
     first, second = a.plots[i], b.plots[k]
     plot = new_plot!(core, figure.region, MELTING_KIND)
     push!(figure.plots, plot)
     push!(between.plots, (i, k))
     plot.scene, plot.order, plot.overdraw, plot.strings = b.scenes[second.scene].place_between, 2second.order, second.overdraw, second.strings
+    plot.name = second.name
     from = KINDS[second.kind]
     for (n, attribute) in enumerate(KINDS[MELTING_KIND].attributes)
         for (m, other) in enumerate(from.attributes)
@@ -286,6 +317,9 @@ function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
             end
         end
     end
+    roles = KINDS[MELTING_KIND].roles
+    take_attribute!(figure, plot, roles.first_space, a, first, from.roles.space, from)
+    take_attribute!(figure, plot, roles.first_model, a, first, from.roles.model, from)
     return nothing
 end
 # Take attribute `m` of `plot` as attribute `n` of the melting text.
@@ -302,9 +336,9 @@ share!(figure::At{Figure}, array::At{ArrayPart}) = (push!(figure.arrays, array);
 # A new array in the figure between, which goes with it.
 function new_array!(core::At{Core}, between::At{Between}, source::Source, size::NTuple{2, Int}, dims::Int)
     count = max(size[1] * size[2], 1) * (source.element == BYTES ? 1 : source.width)
-    array = new!(between.region, ArrayPart(new_id!(core), source, size, dims, 4count, 1))
+    array = new!(between.region, ArrayPart(new_id!(core), source, size, dims, 4count, 1, false))
     buffer!(core.commands, array.buffer, 4count, STORAGE)
-    push!(between.buffers, array.buffer)
+    push!(between.arrays, array.buffer)
     return array
 end
 
@@ -383,7 +417,7 @@ end
 # From the units of a plot in one of the two states to the picture of its scene.
 function to_picture(core::At{Core}, between::At{Between}, number::Int, state::Int)
     first, second = between.plots[number]
-    figure = core.states[state == 1 ? between.first : between.second]
+    figure = state_of(core, state == 1 ? between.first : between.second)
     plot = figure.plots[state == 1 ? first : second]
     return plot_to_picture(figure.scenes[plot.scene], plot)
 end
@@ -399,7 +433,7 @@ end
 end
 
 function mix_scenes!(core::At{Core}, between::At{Between}, moment::Float32)
-    a, b = core.states[between.first], core.states[between.second]
+    a, b = state_of(core, between.first), state_of(core, between.second)
     for (scene, (i, k)) in zip(between.figure.scenes, between.scenes)
         one, other = i == 0 ? b.scenes[k] : a.scenes[i], k == 0 ? a.scenes[i] : b.scenes[k]
         mix!(numbers_of(scene), numbers_of(one), numbers_of(other), SCENE_NUMBERS, moment)
@@ -419,7 +453,7 @@ function mix_lights!(lights::List{Float32}, one::List{Float32}, other::List{Floa
 end
 
 function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
-    a, b = core.states[between.first], core.states[between.second]
+    a, b = state_of(core, between.first), state_of(core, between.second)
     for (n, (i, k)) in enumerate(between.plots)
         plot = between.figure.plots[n]
         kind = KINDS[plot.kind]
@@ -433,7 +467,7 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             if plot.change == SHRINKS && !has_ticks(own) && !(kind.pieces in (EACH_FACE, ONE_BOX))
                 shrink!(plot, own, kind, share)
             else
-                plot.values[presence] = share
+                plot.values[presence] = share * own.values[presence]
             end
             continue
         end
@@ -481,9 +515,9 @@ end
 # A value that both figures have shows one tick, that of the second figure. The others appear or disappear, by getting longer
 # or shorter if their `change` is to shrink.
 
-# Let plot `number` of the figure between move with its axis. `own` is the plot that it shows, and `other` the one with the
+# Let plot `number` of the figure between move with its axis. `own` is the plot that it shows, and `others` are the ticks with the
 # same name in the other figure.
-function move_ticks!(core::At{Core}, between::At{Between}, number::Int, own::At{Plot}, other::At{Plot}, is_first::Bool, alone::Bool = false)
+function move_ticks!(core::At{Core}, between::At{Between}, number::Int, own::At{Plot}, others::NTuple{2, At{Ticks}}, is_first::Bool, alone::Bool = false)
     plot, kind = between.figure.plots[number], KINDS[own.kind]
     count = 0
     for corners in own.ticks.counts
@@ -493,33 +527,31 @@ function move_ticks!(core::At{Core}, between::At{Between}, number::Int, own::At{
     presence = new_array!(core, between, Source(DECIMAL, 1), (count, 1), 1)
     plot.arrays[kind.roles.position] = share!(between.figure, points)
     plot.arrays[kind.roles.presence] = share!(between.figure, presence)
-    push!(between.ticks, MovingTicks(points.buffer, presence.buffer, own.ticks, other.ticks, is_first, alone, plot.change == SHRINKS && kind.pieces == EACH_SEGMENT))
+    push!(between.ticks, MovingTicks(number, points.buffer, presence.buffer, own.ticks, others, is_first, alone, plot.change == SHRINKS && kind.pieces == EACH_SEGMENT))
     return nothing
 end
 
+# How far the ticks have gone from their own figure to the other one.
+way(moving::MovingTicks, moment::Float32) = moving.is_first ? moment : 1 - moment
+
 function move_ticks!(core::At{Core}, between::At{Between}, moving::MovingTicks, moment::Float32)
-    own, other = moving.own, moving.other
-    ## From the figure of these ticks to the other one.
-    away = moving.is_first ? moment : 1 - moment
+    own, other, away = moving.own, moving.others[1], way(moving, moment)
     points, presence = empty!(core.numbers), empty!(core.shares)
     for i in 1:length(own.values)
         along = mix(place_on(own, own.values[i]), place_on(other, own.values[i]), away)
-        both = !moving.alone && has_tick(other, own, i)
-        share = both ? Float32(!moving.is_first) : 1 - away
-        ## A label such as 1.0 that becomes 1 goes before the other one comes.
-        !both && !moving.alone && has_tick(other, own, i, false) && (share = max(1 - 2away, 0.0f0))
+        share = share_of(moving, i, away)
         ## What moves past the end of the axis is gone soon.
         ends = minmax(mix(own.place[1], other.place[1], away), mix(own.place[2], other.place[2], away))
         beyond = max(ends[1] - along, along - ends[2], 0.0)
         share *= Float32(clamp(1.5 - beyond / 10, 0, 1))
         start, stop = mix(own.across, other.across, away)
-        moving.shrinks && !both && (stop = mix(start, stop, share))
+        moving.shrinks && (stop = mix(start, stop, share))
         for n in 1:own.counts[i]
             across = own.counts[i] == 2 && start != stop && n == 2 ? stop : start
             push!(points, Float32(own.vertical ? across : along))
             push!(points, Float32(own.vertical ? along : across))
             push!(points, 0.0f0)
-            push!(presence, moving.shrinks && !both && share > 0 ? 1.0f0 : share)
+            push!(presence, moving.shrinks && share > 0 ? 1.0f0 : share)
         end
     end
     write!(core.commands, moving.points, 0, points)
@@ -527,16 +559,35 @@ function move_ticks!(core::At{Core}, between::At{Between}, moving::MovingTicks, 
     return nothing
 end
 
+# How much of tick `i` shows. If both figures have it, only that of the second one shows.
+function share_of(moving::MovingTicks, i::Int, away::Float32)
+    own = moving.own
+    before = isempty(own.shares) ? 1.0f0 : own.shares[i]
+    moving.alone && return (1 - away) * before
+    ## How much of the same tick shows in the other figure, and whether that has one with other letters.
+    shown, both, has_other = 0.0f0, false, false
+    for other in moving.others
+        address(other) == 0 && continue
+        k = tick_in(other, own, i)
+        both |= k != 0
+        k == 0 || (shown = max(shown, isempty(other.shares) ? 1.0f0 : other.shares[k]))
+        has_other |= tick_in(other, own, i, false) != 0
+    end
+    both && return moving.is_first ? 0.0f0 : mix(before, shown, away)
+    ## A label such as 1.0 that becomes 1 goes before the other one comes.
+    return before * (has_other ? max(1 - 2away, 0.0f0) : 1 - away)
+end
+
 place_on(ticks::At{Ticks}, value::Float64) =
     ticks.place[1] + (value - ticks.limits[1]) / (ticks.limits[2] - ticks.limits[1]) * (ticks.place[2] - ticks.place[1])
 
-# Whether `ticks` has the tick `i` of `own`, and by default with the same letters. The values come from places on the
+# Which tick of `ticks` is the tick `i` of `own`, and by default has the same letters, or 0. The values come from places on the
 # screen, so they are not exact.
-function has_tick(ticks::At{Ticks}, own::At{Ticks}, i::Int, same_letters::Bool = true)
+function tick_in(ticks::At{Ticks}, own::At{Ticks}, i::Int, same_letters::Bool = true)
     near = 1e-3 * min(abs(ticks.limits[2] - ticks.limits[1]), abs(own.limits[2] - own.limits[1]))
     for k in 1:length(ticks.values)
         abs(ticks.values[k] - own.values[i]) < near || continue
-        (!same_letters || ticks.keys[k] == own.keys[i] && ticks.counts[k] == own.counts[i]) && return true
+        (!same_letters || ticks.keys[k] == own.keys[i] && ticks.counts[k] == own.counts[i]) && return k
     end
-    return false
+    return 0
 end

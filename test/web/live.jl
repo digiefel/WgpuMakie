@@ -17,6 +17,10 @@ for line in eachline(stdin)
     letter == 'E' && WgpuMakie.receive!(screen, base64decode(text))
     letter == 'C' && WgpuMakie.confirm!(screen, parse(Int, text))
     letter == 'Y' && (y[] = parse.(Float64, split(text)))
+    if letter == 'T'
+        value, duration = parse.(Float64, split(text))
+        WgpuMakie.play!(() -> y[] = [3, value, 1], fig; duration)
+    end
     if letter == 'S'
         limits, place = ax.finallimits[], Makie.shift_project(ax.scene, Point2f(2, 3))
         found, piece = pick(fig.scene, place)

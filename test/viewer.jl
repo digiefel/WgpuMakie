@@ -454,6 +454,158 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
     end
 end
 
+# A figure whose core plays its changes. The test says what time it is.
+struct Player{F}
+    fig::F
+    description::Description
+    core::ViewerCore.Viewer
+    figure::Desktop.Figure
+    picture::Desktop.Picture
+end
+function Player(fig)
+    picture = Desktop.Picture(DEVICE, size(fig.scene)...)
+    player = Player(fig, Description(; transitions = true), ViewerCore.Viewer(), Desktop.Figure(DEVICE, picture), picture)
+    tell!(player)
+    return player
+end
+function tell!(player::Player)
+    (; fig, description, core, figure, picture) = player
+    empty!(description.names)
+    Desktop.run!(figure, picture, ViewerCore.read!(core, copy(describe!(description, fig))).words, description.new_arrays)
+    return
+end
+function play!(change!, player::Player; seconds = 1, ease = Float32[0, 1])
+    change!()
+    player.description.play = (seconds, ease)
+    return tell!(player)
+end
+function see(player::Player, time)
+    (; core, figure, picture) = player
+    Desktop.run!(figure, picture, ViewerCore.draw_now!(core, Float64(time), picture.width, picture.height, 1.0f0).words)
+    return Desktop.pixels(picture)
+end
+plays(player::Player) = ViewerCore.is_playing(player.core)
+# How much two pictures differ, from 0 to 1.
+difference(a, b) = sum(maximum(abs.(Int.(x) .- Int.(y))) for (x, y) in zip(a, b)) / 255 / length(a)
+
+@testset "The core plays the change of a figure" begin
+    axis_figure() = (fig = Figure(size = (300, 200)); (fig, Axis(fig[1, 1]; title = "Before", limits = (0, 10, 0, 10))))
+
+    @testset "It starts as the figure was, and ends as the figure is, after the time that it takes" begin
+        fig, ax = axis_figure()
+        line, dots = lines!(ax, 0:10, 0:10), scatter!(ax, 0:10, 10:-1:0; color = :red)
+        player = Player(fig)
+        before = see(player, 5)
+        play!(player; seconds = 2) do
+            limits!(ax, 0, 5, 0, 20)
+            ax.title = "After"
+            line[2] = fill(3, 11)
+            delete!(ax, dots)
+        end
+        @test difference(see(player, 100), before) < 1e-3
+        see(player, 100)
+        half = see(player, 101)
+        @test plays(player) && difference(half, before) > 0.01
+        @test difference(see(player, 101.5), half) > 0.001
+        after = see(player, 102.1)
+        @test !plays(player)
+        @test after == picture(fig)
+    end
+
+    @testset "What lies over an axis and disappears fades: $name" for (name, add!) in (
+            ("a legend", (fig, ax) -> axislegend(ax)),
+            ("an inset", (fig, ax) -> Axis(fig[1, 1]; width = 80, height = 60, tellwidth = false, tellheight = false, backgroundcolor = :orange)),
+        )
+        fig, ax = axis_figure()
+        lines!(ax, 0:10, 0:10; label = "Line")
+        block = add!(fig, ax)
+        player = Player(fig)
+        before = see(player, 0)
+        play!(() -> delete!(block), player)
+        @test difference(see(player, 0), before) < 1e-3
+        see(player, 0)
+        half, after = see(player, 0.5), see(player, 1.1)
+        @test difference(half, before) > 0.001 && difference(half, after) > 0.001
+        @test after == picture(fig)
+    end
+
+    @testset "The moments are those between the two figures" begin
+        fig, scene = pixels_scene()
+        dot = scatter!(scene, [Point2f(20, 50)]; color = :black, markersize = 10, marker = :rect)
+        place(player, time) = middle_of_ink(see(player, time))[1]
+        player = Player(fig)
+        see(player, 0)
+        play!(() -> dot[1] = [Point2f(80, 50)], player)
+        foreach(_ -> see(player, 0), 1:2)
+        @test place(player, 0.5) ≈ 50.5 atol = 1
+        @test place(player, 0.75) ≈ 65.5 atol = 1
+        see(player, 2)
+        ## Most of the way back happens in the first half.
+        play!(() -> dot[1] = [Point2f(20, 50)], player; ease = Float32[0, 0.9, 1])
+        foreach(_ -> see(player, 0), 1:2)
+        @test place(player, 0.5) ≈ 26.5 atol = 1
+    end
+
+    @testset "A change while it plays moves its end" begin
+        fig, scene = pixels_scene()
+        dot = scatter!(scene, [Point2f(20, 50)]; color = :black, markersize = 10, marker = :rect)
+        player = Player(fig)
+        see(player, 0)
+        play!(() -> dot[1] = [Point2f(80, 50)], player)
+        foreach(_ -> see(player, 0), 1:2)
+        see(player, 0.25)
+        dot[1] = [Point2f(40, 50)]
+        tell!(player)
+        @test middle_of_ink(see(player, 0.5))[1] ≈ 30.5 atol = 1
+        @test plays(player)
+        @test see(player, 1) == picture(fig)
+    end
+
+    @testset "Another one starts from the moment that shows: $name" for (name, first!, second!) in (
+            ("back to the start", (fig, ax, plots) -> limits!(ax, 0, 5, 0, 20), (fig, ax, plots) -> limits!(ax, 0, 10, 0, 10)),
+            ("ticks that come and go", (fig, ax, plots) -> limits!(ax, 0, 5, 0, 20), (fig, ax, plots) -> limits!(ax, 0, 7, 5, 9)),
+            ("new values", (fig, ax, plots) -> (plots[1][2] = 10:-1:0; plots[2].color = :lime), (fig, ax, plots) -> (plots[1][2] = fill(5, 11); plots[2].markersize = 30)),
+            ("a plot that goes", (fig, ax, plots) -> delete!(ax, plots[2]), (fig, ax, plots) -> limits!(ax, 0, 20, 0, 20)),
+            ("a plot that comes, and goes again", (fig, ax, plots) -> push!(plots, barplot!(ax, 1:3, 4:6)), (fig, ax, plots) -> delete!(ax, plots[3])),
+            ("a legend that comes, and goes again", (fig, ax, plots) -> push!(plots, axislegend(ax, [plots[1]], ["Line"])), (fig, ax, plots) -> delete!(plots[3])),
+            ("a text whose axis zooms, and other letters", (fig, ax, plots) -> (push!(plots, text!(ax, 3, 3; text = "Text")); limits!(ax, 0, 6, 0, 8)), (fig, ax, plots) -> (plots[3].text = "Letters")),
+            ("an inset that comes, and another title", (fig, ax, plots) -> Axis(fig[1, 1]; width = 80, height = 60), (fig, ax, plots) -> (ax.title = "After")),
+            ("another title", (fig, ax, plots) -> (ax.title = "Between"), (fig, ax, plots) -> (ax.title = "After")),
+        )
+        fig, ax = axis_figure()
+        plots = Any[lines!(ax, 0:10, 0:10; linewidth = 3), scatter!(ax, 0:10, 10:-1:0; color = :red, markersize = 15)]
+        player = Player(fig)
+        see(player, 0)
+        for share in (0.4, 0.7)
+            play!(() -> first!(fig, ax, plots), player)
+            foreach(_ -> see(player, 0), 1:2)
+            shown = see(player, share)
+            play!(() -> second!(fig, ax, plots), player)
+            @test difference(see(player, 10), shown) < 0.002
+            foreach(time -> see(player, time), 10:0.2:10.8)
+            @test see(player, 11.1) == picture(fig)
+            name == "a plot that goes" && break
+        end
+    end
+
+    @testset "It gives its memory back" begin
+        fig, ax = axis_figure()
+        line = lines!(ax, 1:1000, rand(1000))
+        player = Player(fig)
+        see(player, 0)
+        blocks(region) = (count = 0; for list in (region.block, region.spare); while list != 0; count += 1; list = ViewerCore.load(ViewerCore.Address, list); end; end; count)
+        counts = map(1:20) do i
+            play!(() -> line[2] = rand(1000), player)
+            foreach(time -> see(player, time), (0, 0, 0.5))
+            play!(() -> limits!(ax, 0, 100i, 0, 1), player)
+            foreach(time -> see(player, time), (0, 0, 0.5, 2))
+            core = player.core.core
+            blocks(core.region) + blocks(core.between.region)
+        end
+        @test counts[5] == counts[20]
+    end
+end
+
 # A viewer whose core is in this Julia session, so that a test can look into it. The library only runs its commands.
 struct OpenViewer
     description::Description

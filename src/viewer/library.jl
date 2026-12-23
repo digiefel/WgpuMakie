@@ -50,6 +50,16 @@ function viewer_draw(core::Address, first::UInt32, second::UInt32, moment::Float
 end
 
 """
+Write the commands for the picture at the time `now`, in seconds from any start. After a message `play`, that is a moment of the transition, and
+`viewer_plays` tells whether the next picture is another one. Returns the same as `viewer_read`.
+"""
+function viewer_draw_now(core::Address, now::Float64, width::UInt32, height::UInt32, px::Float32)
+    return address(draw_now!(At{Core}(core), now, width % Int, height % Int, px).items)
+end
+"Returns 1 while a transition plays, and 0 otherwise."
+viewer_plays(core::Address) = is_playing(At{Core}(core)) % UInt32
+
+"""
 Write the commands for a picture whose pixels are the numbers of the plots and of their pieces, within a rectangle of the picture:
 see `draw_numbers!`. Returns the same as `viewer_read`.
 """
@@ -62,5 +72,6 @@ end
 const LIBRARY = [
     (viewer_open, ()), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
     (viewer_ready, (Address,)), (viewer_draw, (Address, UInt32, UInt32, Float32, UInt32, UInt32, Float32)),
+    (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)), (viewer_plays, (Address,)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32)),
 ]
