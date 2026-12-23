@@ -74,7 +74,7 @@ function make_screen(::Val{:julia}, scene, config; shares_window)
     return screen
 end
 new_description(screen::JuliaScreen) = Description(; tell = () -> end_rest!(screen))
-# Look at the figure at once, because something changed. A page looks again by itself.
+# A page looks at its figure again and again.
 end_rest!(screen::JuliaScreen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
@@ -197,9 +197,9 @@ function open_window!(screen::JuliaScreen)
 end
 
 # Makie calls these when it changes the figure. `describe!` finds the change, and the window shows it with its next picture.
-Base.insert!(screen::JuliaScreen, ::Scene, @nospecialize(plot::AbstractPlot)) = end_rest!(screen)
-Base.delete!(screen::JuliaScreen, ::Scene, @nospecialize(plot::AbstractPlot)) = end_rest!(screen)
-Base.delete!(screen::JuliaScreen, ::Scene) = end_rest!(screen)
+Base.insert!(screen::JuliaScreen, ::Scene, @nospecialize(plot::AbstractPlot)) = mark!(screen.description)
+Base.delete!(screen::JuliaScreen, ::Scene, @nospecialize(plot::AbstractPlot)) = mark!(screen.description)
+Base.delete!(screen::JuliaScreen, ::Scene) = mark!(screen.description)
 
 # Makie resized the figure, so the window gets the same size.
 function Base.resize!(screen::JuliaScreen, width::Integer, height::Integer)
@@ -274,6 +274,10 @@ function show_changes!(screen::JuliaScreen)
         take_events!(screen)
         state = screen.is_new ? Makie.RegularRenderTick : Makie.SkippedRenderTick
         screen.is_new = false
+        ## The time of a rest is no step of an animation.
+        is_rested = screen.window isa Desktop.Window && screen.window.rested
+        is_rested && (screen.ticked = time_ns() - round(UInt64, 1.0e9 / screen.window.clock.rate))
+        is_rested && (screen.window.rested = false)
         screen.ticked = Makie.next_tick!(Makie.events(screen.scene).tick, state, screen.opened, screen.ticked)
     catch error
         @error "A listener of the figure's events failed" exception = (error, catch_backtrace())
@@ -298,17 +302,24 @@ function show_changes!(screen::JuliaScreen)
     end
     isnothing(screen.rate) || (screen.rate.is_next[] = true)
     try
-        tell_library!(screen)
+        (@atomic screen.description.changed) && tell_library!(screen)
     catch error
         @error "Failed to describe the figure" exception = (error, catch_backtrace())
         try_later!(screen)
     end
-    screen.window isa Desktop.Window && (screen.window.rests = may_rest(screen))
+    screen.window isa Desktop.Window && may_rest(screen) && start_rest!(screen)
     return
 end
-# A window rests if nothing happened in the last second. The pointer over it can move at any time, and a listener of the ticks may animate
-# the figure. TODO: let a 3D scene rest too. Makie's camera listens to the ticks, but needs them only while the user holds a key.
-may_rest(screen) = time() - screen.changed > 1 && !screen.window.is_hovered && isempty(Makie.events(screen.scene).tick.listeners)
+# A window rests a second after the last input and change. It goes on while something needs each refresh of the screen: an animation that
+# listens to the ticks, a key that turns a 3D scene, and a figure that could not be drawn.
+function may_rest(screen)
+    is_busy = time() - screen.changed < 1 || time() < screen.next_try
+    return !is_busy && !needs_ticks(Makie.events(screen.scene))
+end
+# Another thread can change the figure before the window rests.
+start_rest!(screen) = (@atomic screen.window.rests = true; (@atomic screen.description.changed) && Desktop.end_rest!(screen.window))
+# Makie's 3D camera listens to the ticks too, but moves only while the user holds a key.
+needs_ticks(events) = any(((_, listener),) -> !(listener isa Makie.CameraLift) || !isempty(events.keyboardstate), events.tick.listeners)
 # Start again after a failure. Until then the window keeps its picture.
 function try_later!(screen)
     start_drawing!(screen)

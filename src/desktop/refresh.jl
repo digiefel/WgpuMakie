@@ -22,8 +22,8 @@
 #                                                              without a compositor, the program that blends windows
 #     Wayland  the callback for the frame drawn last           the callback doesn't come
 #
-# While nothing changes, the window rests: it stops following the screen, and looks at the figure `REST_PAUSE` apart. `end_rest!` ends the
-# rest at once. `julia_screen.jl` decides when a window rests.
+# While nothing changes, the window *rests*: it stops following the screen until `end_rest!`, which an input of the user and a change of the
+# figure call. `julia_screen.jl` decides when a window rests.
 #
 # If a system tells nothing, for example on a computer without a real screen, a timer takes the place of the signal.
 #
@@ -35,8 +35,6 @@
 
 # How often to look whether the user can see a window again, in seconds.
 const UNSEEN_PAUSE = 0.1
-# How long a window rests between two looks at the figure, in seconds. The user's input and a change that nothing tells about wait that long.
-const REST_PAUSE = 0.1
 # How long to wait for a refresh, in seconds. A screen that is switched off may never refresh.
 const LONGEST_WAIT = 0.1
 
@@ -46,13 +44,15 @@ function follow_screen(window)
     try
         while isopen(window)
             window.seen = !window.is_minimized && is_seen(clock)
-            if !window.seen
-                sleep(UNSEEN_PAUSE)
-            elseif window.rests
-                pause!(clock)
-                rest(window)
-            else
+            if @atomic window.rests
+                rest(clock, window)
+                window.rested = true
+                ## The user may not see the window any more.
+                continue
+            elseif window.seen
                 wait_for_refresh(clock, window)
+            else
+                sleep(UNSEEN_PAUSE)
             end
             window.refreshed = window.seen
             notify(LOOK)
@@ -72,51 +72,79 @@ function follow_screen(window)
     return
 end
 
-function rest(window)
-    late = Timer(_ -> notify(window.woken), REST_PAUSE)
-    wait(window.woken)
-    close(late)
-    return
-end
-"Follow the screen again, because something changed. Any thread can call it, at each change."
+# Wait until something happens. The library says when the user does something.
+rest(clock, window) = wait(window.woken)
+# For a clock that waits for something else.
+wake!(clock) = nothing
+"Follow the screen again, because something happened. Any thread can call it, at each change."
 function end_rest!(window)
-    window.rests || return
-    window.rests = false
+    (@atomicswap window.rests = false) || return
     notify(window.woken)
+    wake!(window.clock)
     return
 end
 
-# Stop the signals of the screen until the next `wait_for_refresh`, if they come unasked.
-pause!(clock) = nothing
 # Called when the library has news of the window, for a clock that waits for it.
 notify_clock(clock) = nothing
 
 @static if Sys.isapple()
+    # What `viewer_on_refresh` in `src/host/window.jl` keeps between two refreshes. macOS gives a program the user's input only when its main
+    # thread asks. So the library looks at each refresh whether macOS has counted new input, for any program, and only then wakes Julia.
+    struct InputWatch
+        send::Ptr{Cvoid}
+        signal::Ptr{Cvoid}
+        count::Ptr{Cvoid}
+        rate::UInt32
+        rests::UInt32
+        counted::UInt32
+        looks::UInt32
+        quiet::UInt32
+    end
+    function InputWatch(signal, rate)
+        graphics = Libdl.dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        return InputWatch(cglobal(:uv_async_send), signal.handle, Libdl.dlsym(graphics, :CGEventSourceCounterForEventType), rate, 0, 0, 0, 0)
+    end
+    wake!(clock::ScreenClock) = (isopen(clock.signal) && @ccall uv_async_send(clock.signal.handle::Ptr{Cvoid})::Cint; nothing)
+    # The other thread reads `rests` while Julia writes it. If it sees the old value, it wakes Julia once too often.
+    function set_rests!(clock, rests)
+        place = Base.unsafe_convert(Ptr{InputWatch}, clock.watch) + fieldoffset(InputWatch, 5)
+        GC.@preserve clock unsafe_store!(Ptr{UInt32}(place), rests % UInt32)
+        return
+    end
+    function rest(clock::ScreenClock, window)
+        clock.link == C_NULL && return wait_for_refresh(clock, window)
+        set_rests!(clock, true)
+        ## A cover or a minimized window can have stopped the signal.
+        start!(clock)
+        while (@atomic window.rests) && isopen(window)
+            wait(clock.signal)
+            notify(LOOK)
+        end
+        set_rests!(clock, false)
+        return
+    end
+    start!(clock) = @ccall(CORE_VIDEO.CVDisplayLinkIsRunning(clock.link::Ptr{Cvoid})::Bool) || @ccall CORE_VIDEO.CVDisplayLinkStart(clock.link::Ptr{Cvoid})::Cint
     # The user moves a window to another screen, so the clock looks at each refresh which one it is.
     mutable struct ScreenClock
         const window::Ptr{Cvoid}
         const rate::Int
         const signal::Base.AsyncCondition
+        const watch::Base.RefValue{InputWatch}
         screen::Ptr{Cvoid}
         link::Ptr{Cvoid}
     end
-    ScreenClock(native, rate) = ScreenClock(native, rate, Base.AsyncCondition(), C_NULL, C_NULL)
+    ScreenClock(native, rate) = (signal = Base.AsyncCondition(); ScreenClock(native, rate, signal, Ref(InputWatch(signal, rate)), C_NULL, C_NULL))
 
     const CORE_VIDEO = "/System/Library/Frameworks/CoreVideo.framework/CoreVideo"
-    # Core Video calls this on a thread of its own, so it only wakes the task.
-    function refreshed_screen(_, _, _, _, _, signal)::Cint
-        @ccall uv_async_send(signal::Ptr{Cvoid})::Cint
-        return 0
-    end
 
     function wait_for_refresh(clock::ScreenClock, _)
         screen = send(Ptr{Cvoid}, clock.window, "screen")
         screen == clock.screen || follow!(clock, screen)
         clock.link == C_NULL && return sleep(1 / clock.rate)
-        @ccall(CORE_VIDEO.CVDisplayLinkIsRunning(clock.link::Ptr{Cvoid})::Bool) || @ccall CORE_VIDEO.CVDisplayLinkStart(clock.link::Ptr{Cvoid})::Cint
+        start!(clock)
         ## The timer's function can still run after `close(late)`, and by then the clock may be closed.
         late = Timer(LONGEST_WAIT) do _
-            isopen(clock.signal) && refreshed_screen(C_NULL, C_NULL, C_NULL, 0, C_NULL, clock.signal.handle)
+            wake!(clock)
         end
         try
             wait(clock.signal)
@@ -136,13 +164,14 @@ notify_clock(clock) = nothing
         link = Ref{Ptr{Cvoid}}(C_NULL)
         @ccall(CORE_VIDEO.CVDisplayLinkCreateWithCGDisplay(display::UInt32, link::Ref{Ptr{Cvoid}})::Cint) == 0 || return
         clock.link = link[]
-        react = @cfunction(refreshed_screen, Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, UInt64, Ptr{UInt64}, Ptr{Cvoid}))
-        @ccall CORE_VIDEO.CVDisplayLinkSetOutputCallback(clock.link::Ptr{Cvoid}, react::Ptr{Cvoid}, clock.signal.handle::Ptr{Cvoid})::Cint
+        ## Core Video calls it on a thread of its own, which Julia doesn't know.
+        react = Libdl.dlsym(LIBRARY(), :viewer_on_refresh)
+        @ccall CORE_VIDEO.CVDisplayLinkSetOutputCallback(clock.link::Ptr{Cvoid}, react::Ptr{Cvoid}, clock.watch::Ptr{InputWatch})::Cint
         return
     end
     const SCREEN_NUMBER = "NSScreenNumber"
     # After `CVDisplayLinkStop`, Core Video calls nothing any more.
-    function pause!(clock::ScreenClock)
+    function pause!(clock)
         clock.link == C_NULL || @ccall gc_safe = true CORE_VIDEO.CVDisplayLinkStop(clock.link::Ptr{Cvoid})::Cint
         return
     end

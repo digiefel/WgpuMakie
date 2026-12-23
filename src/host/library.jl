@@ -196,13 +196,15 @@ struct WindowState
     height::Int
     scale::Float64
     # Each is 1 or 0. `is_drawn` says whether the window shows its figure as the library knows it, `has_failed` that drawing it failed,
-    # `has_new_size` that the size changed since the last call, and `waits` that Wayland still has to tell when the next frame is due.
+    # `has_new_size` that the size changed since the last call, `has_events` that the program has not taken all input of the user yet, and
+    # `waits` that Wayland still has to tell when the next frame is due.
     is_open::UInt32
     is_minimized::UInt32
     is_hovered::UInt32
     is_drawn::UInt32
     has_failed::UInt32
     has_new_size::UInt32
+    has_events::UInt32
     waits::UInt32
     is_bgra::UInt32
 end
@@ -213,7 +215,7 @@ function viewer_look(address::Address, to::Ptr{WindowState})
     has_new_size && (window.has_new_size = false)
     shows = ViewerCore.address(figure) != 0
     unsafe_store!(to, WindowState(native_window(window.app, window.handle), ViewerCore.address(screen), screen.width, screen.height, window.scale, window.is_open, window.minimized, window.hovered,
-        shows && figure.drawn, shows && figure.failed, has_new_size, window.next_frame != C_NULL, screen.format == BGRA))
+        shows && figure.drawn, shows && figure.failed, has_new_size, !isempty(window.events), window.next_frame != C_NULL, screen.format == BGRA))
     return nothing
 end
 

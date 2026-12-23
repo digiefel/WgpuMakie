@@ -34,10 +34,10 @@ mutable struct KnownPlot
     @atomic changed::Bool
     listener::Any
 end
-function KnownPlot(plot, tell)
+function KnownPlot(plot, description)
     known = KnownPlot(plot, 0, 0, 0, false, true, nothing)
     ## Before the listener of Makie, which removes most of the names.
-    known.listener = on(_ -> (@atomic known.changed = true; tell(); nothing), plot.attributes.onchange; priority = 1000)
+    known.listener = on(_ -> (@atomic known.changed = true; mark!(description)), plot.attributes.onchange; priority = 1000)
     return known
 end
 
@@ -46,7 +46,9 @@ end
 
 What the viewer knows of a figure: the number of each scene and plot, and the version of each array. See
 [`describe!`](@ref). With `transitions`, it also gets what it needs to turn the figure into another one: the names of the
-parts, the values of ticks, and the strings of texts. When a plot changes, Makie calls `tell()`, on the thread that changes it.
+parts, the values of ticks, and the strings of texts. When something in the figure changes, `changed` becomes
+true and Makie calls `tell()`, on the thread that changes it. The next `describe!` finds what it was. Makie tells about every change but
+one: a new scene without plots.
 """
 mutable struct Description
     const batch::Batch
@@ -67,12 +69,15 @@ mutable struct Description
     const changes::Changes
     const ticks::Dict{UInt64, Makie.LineAxis}
     const transitions::Bool
+    @atomic changed::Bool
     const tell::Any
+    # What listens to each scene, by the id of the scene.
+    const listeners::Dict{UInt64, Vector{Any}}
 end
 
 Description(; transitions = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
     Dict{UInt32, Many}(),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions, tell)
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions, true, tell, Dict{UInt64, Vector{Any}}())
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -155,6 +160,7 @@ end
 function describe_scenes!(description::Description, root::Scene, over = ())
     batch = empty!(description.batch)
     empty!(description.new_arrays)
+    @atomic description.changed = false
     scenes, plots = UInt32[], Set{UInt64}()
     @lock FIGURE_LOCK begin
         put_scenes!(description, root, 0, scenes, plots)
@@ -206,6 +212,7 @@ function remove_missing!(description::Description, scenes, plots)
     for (id, number) in collect(description.scenes)
         number in scenes && continue
         delete!(description.scenes, id)
+        foreach(off, pop!(description.listeners, id))
         delete!(description.sent, number)
         remove_part!(description, "remove_scene", :scene, number)
     end
@@ -225,6 +232,7 @@ end
 function put_scenes!(description::Description, scene::Scene, parent, scenes, plots)
     id = UInt64(objectid(scene))
     number = get!(() -> new_number!(description, :scene), description.scenes, id)
+    get!(() -> listen(scene, description), description.listeners, id)
     push!(scenes, number)
     put_if_new!(() -> put_scene!(description.batch, scene, number, parent, get(description.names, id, nothing)), description, number)
     order = Ref(0)
@@ -232,6 +240,15 @@ function put_scenes!(description::Description, scene::Scene, parent, scenes, plo
     foreach(child -> put_scenes!(description, child, number, scenes, plots), scene.children)
     return
 end
+
+# What `put_scene!` reads. The graph of computations has the camera, the place and the lights.
+function listen(scene::Scene, description)
+    parts = Any[scene.compute.onchange, Makie.viewport(scene), scene.clear, scene.visible, scene.backgroundcolor, scene.transformation.model, scene.camera.projectionview]
+    offset = scroll_offset(scene)
+    isnothing(offset) || push!(parts, offset)
+    return Any[on(_ -> mark!(description), part; priority = 1000) for part in parts]
+end
+mark!(description::Description) = (@atomic description.changed = true; description.tell(); nothing)
 
 function put_scene!(batch::Batch, scene::Scene, number, parent, name)
     area, shown = place_of(scene)
@@ -306,7 +323,7 @@ function put_plots!(description::Description, scene::Scene, number, @nospecializ
     if drawn_by_viewer(plot)
         id = UInt64(objectid(plot))
         push!(plots, id)
-        known = get!(() -> KnownPlot(plot, description.tell), description.plots, id)
+        known = get!(() -> KnownPlot(plot, description), description.plots, id)
         order[] += 1
         changed = @atomicswap known.changed = false
         ## The ticks of a plot can change without the plot.
@@ -319,8 +336,12 @@ function put_plots!(description::Description, scene::Scene, number, @nospecializ
     return
 end
 
-# Stop to listen to the plots.
-forget!(description::Description) = foreach(known -> off(known.listener), values(description.plots))
+# Stop to listen to the figure.
+function forget!(description::Description)
+    foreach(known -> off(known.listener), values(description.plots))
+    foreach(listeners -> foreach(off, listeners), values(description.listeners))
+    return
+end
 
 # Put a plot, or remove it if it has nothing to draw, such as a text without letters.
 function put_plot!(description::Description, scene::Scene, known::KnownPlot)
