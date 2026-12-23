@@ -4,6 +4,40 @@
 // `bits` has a bit for each piece that is visible, then a bit for each one that is *missing*, which is visible and was not drawn yet, and
 // then what `lists.wgsl` needs. `farthest` is that of `farthest.wgsl`.
 
+//#if HIGHEST
+// Of the markers whose centers lie in one pixel, only the nearest one, the *highest*, is drawn. The others stick out by less than a pixel.
+// After the squares, `farthest` has the depth of the highest marker for each pixel, tile by tile. This is the place of the pixel in which
+// the marker has its center, or 0 if that lies outside of the picture.
+struct Center { at: u32, depth: u32 }
+fn center_of(piece: u32) -> Center {
+  let a = piece_corner(piece, 0);
+  let b = piece_corner(piece, 3);
+  if (!(a.w > 1e-5)) { return Center(0, 0); }
+  let place = (vec2f(0.25, -0.25) * (a.xy + b.xy) / a.w + 0.5) * scene.size;
+  if (any(place < vec2f(0)) || any(place >= scene.size)) { return Center(0, 0); }
+  let pixel = vec2u(2 * (scene.corner + place));
+  let columns = tile_columns();
+  let tile = pixel >> vec2u(7);
+  let own = pixel & vec2u(127);
+  let tiles = (arrayLength(&farthest) - 1) / (1365 + 16384);
+  return Center(1 + 1365 * tiles + 16384 * (tile.y * columns + tile.x) + 128 * own.y + own.x, bitcast<u32>(a.z / a.w));
+}
+//#end
+
+//#if DEPTH
+fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
+
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  // Each invocation has 16 pieces.
+  let first = 16 * (64 * group.x + local);
+  for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
+    let center = center_of(piece);
+    if (center.at > 0) { atomicMin(&farthest[center.at], center.depth); }
+  }
+}
+//#else
+fn tile_columns() -> u32 { return u32(farthest[0]); }
+
 // The largest depth in the square of 2^k pixels, from k = 1 to 6, that has the pixel `at`.
 fn farthest_at(at: vec2u, k: u32) -> f32 {
   let tile = at >> vec2u(6);
@@ -14,6 +48,11 @@ fn farthest_at(at: vec2u, k: u32) -> f32 {
 }
 
 fn is_visible(piece: u32) -> bool {
+  //#if HIGHEST
+  let center = center_of(piece);
+  // The two computations may round a depth in two ways.
+  if (center.at > 0 && center.depth > bitcast<u32>(farthest[center.at]) + 2) { return false; }
+  //#end
   // The rectangle around the piece in pixels of the scene, and the depth of its nearest corner.
   var low = vec2f(1e30);
   var high = vec2f(-1e30);
@@ -70,3 +109,4 @@ fn is_visible(piece: u32) -> bool {
   //#end
   bits[word] = now;
 }
+//#end

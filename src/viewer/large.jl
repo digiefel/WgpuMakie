@@ -261,7 +261,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure})
     core.farthest_size == core.size && return nothing
     core.farthest_size = core.size
     list, (columns, rows) = core.commands, tiles(core)
-    buffer!(list, core.farthest, 4 * (1 + TILE_DEPTHS * columns * rows), STORAGE)
+    buffer!(list, core.farthest, 4 * (1 + (TILE_DEPTHS + 4 * TILE^2) * columns * rows), STORAGE)
     pipeline = shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
@@ -313,13 +313,22 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
-        tests = test_features(features)
+        tests = test_features(core, plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
+        keeps_highest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, tests | DEPTH), resources!(core, plot, kind, tests | DEPTH))
         group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
 end
-test_features(features::UInt32) = TESTS | features & (CUT | LAYERS | SEE_THROUGH)
+test_features(core::At{Core}, plot::At{Plot}, features::UInt32) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (keeps_highest(core, plot) ? HIGHEST : 0x00000000)
+
+# Whether only the nearest marker with its center in a pixel is drawn. The markers have to look the same but for their colors.
+function keeps_highest(core::At{Core}, plot::At{Plot})
+    kind = KINDS[plot.kind]
+    kind.pieces == EACH_POINT && hides(core, plot) || return false
+    return !(has_array(plot, SIZE_PLACE) || has_array(plot, ROTATION_PLACE))
+end
+const SIZE_PLACE, ROTATION_PLACE = 3, 6
 
 function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
@@ -355,6 +364,14 @@ function choose_points!(core::At{Core})
     return nothing
 end
 
+# Find the nearest marker for each pixel.
+function find_highest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32)
+    list, (columns, rows) = core.commands, tiles(core)
+    dispatch!(list, shared_pipeline!(core, FARTHEST, HIGHEST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
+    return nothing
+end
+
 # Find the hidden pieces of the plots of a group in the picture so far.
 function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
@@ -367,7 +384,8 @@ function test_pieces!(core::At{Core}, group::Group)
             plot = figure.plots[k]
             plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             kind = KINDS[plot.kind]
-            tests = test_features(features_of(core, plot))
+            tests = test_features(core, plot, features_of(core, plot))
+            keeps_highest(core, plot) && find_highest!(core, plot, kind, tests | DEPTH)
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
         end

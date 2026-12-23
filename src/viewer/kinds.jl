@@ -341,7 +341,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
         text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read")
         added.access == WRITES_BUFFER && text!(bytes, t"_write")
         text!(bytes, t"> ")
-        name!(bytes, added.name)
+        name!(bytes, added.name, features)
         text!(bytes, t";\n")
         binding += 1
     end
@@ -371,12 +371,13 @@ function added_buffers(features::UInt32)
     writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
     return (
         reads(LENGTHS_BUFFER, DASHES, FRAGMENT), writes(LENGTHS_BUFFER, FIRST | SECOND | THIRD), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
-        reads(FARTHEST_BUFFER, TESTS, COMPUTING), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, TESTS | CHOOSES),
+        AddedBuffer(FARTHEST_BUFFER, features & TESTS == 0 ? NO_ACCESS : features & DEPTH == 0 ? READS_BUFFER : WRITES_BUFFER, UInt8(COMPUTING)), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), AddedBuffer(BITS_BUFFER, features & (TESTS | CHOOSES) == 0 || features & DEPTH != 0 && features & TESTS != 0 ? NO_ACCESS : WRITES_BUFFER, UInt8(COMPUTING)),
     )
 end
-function name!(bytes::List{UInt8}, name::BufferName)
+function name!(bytes::List{UInt8}, name::BufferName, features::UInt32)
     name == LENGTHS_BUFFER && return text!(bytes, t"lengths: array<f32>")
     name == LIST_BUFFER && return text!(bytes, t"list: array<u32>")
+    name == FARTHEST_BUFFER && features & DEPTH != 0 && return text!(bytes, t"farthest: array<atomic<u32>>")
     name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")
     name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
     return text!(bytes, t"blocks: array<Block>")

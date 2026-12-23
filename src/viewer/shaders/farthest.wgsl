@@ -23,6 +23,13 @@ fn farthest_pixel(at: vec2u) -> f32 {
   return max(max(farthest_sample(at), farthest_sample(at + vec2u(1, 0))), max(farthest_sample(at + vec2u(0, 1)), farthest_sample(at + vec2u(1, 1))));
 }
 
+//#if HIGHEST
+// Make room for `highest` in `hidden.wgsl`: a depth beyond all others for each pixel.
+@compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) tiles: vec3u) {
+  let first = 1 + 1365 * tiles.x * tiles.y + 64 * (256 * (tile.y * tiles.x + tile.x) + local);
+  for (var i = first; i < first + 64; i++) { farthest[i] = 2; }
+}
+//#else
 @compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_id) id: vec3u, @builtin(num_workgroups) tiles: vec3u) {
   let own = 1 + 1365 * (tile.y * tiles.x + tile.x);
   if (all(tile.xy + id.xy == vec2u(0))) { farthest[0] = f32(tiles.x); }
@@ -46,3 +53,4 @@ fn farthest_pixel(at: vec2u) -> f32 {
     side = side / 2;
   }
 }
+//#end

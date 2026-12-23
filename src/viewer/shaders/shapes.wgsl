@@ -65,7 +65,12 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   // The room around the shape for its soft edge, its stroke and its glow.
   let room = 1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth);
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
-  let local = (side - 0.5) * (1 + 2 * room / out.pixels);
+  //#if CURVES
+  let shape = 1f;
+  //#else
+  let shape = plot.filled;
+  //#end
+  let local = (side - 0.5) * (shape + 2 * room / out.pixels);
   out.uv = 0.5 + vec2f(local.x, -local.y);
   out.at = center + right * local.x * size.x + up * local.y * size.y;
   out.at.z = piece_depth(i, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);
