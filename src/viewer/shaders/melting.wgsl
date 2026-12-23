@@ -22,18 +22,19 @@ struct Corner {
 }
 
 // A string: its letters, its box, how thick its strokes are and which share of the box is ink.
-struct String { letters: u32, count: u32, low: vec2f, high: vec2f, thick: f32, ink: f32 }
-fn first_string(i: u32) -> String {
+// The compiler of Windows takes `String` for a type of its own.
+struct TextString { letters: u32, count: u32, low: vec2f, high: vec2f, thick: f32, ink: f32 }
+fn first_string(i: u32) -> TextString {
   let k = 1 + 9 * i;
-  return String(u32(strings_at(k + 1)), u32(strings_at(k + 2)), vec2f(strings_at(k + 3), strings_at(k + 4)),
+  return TextString(u32(strings_at(k + 1)), u32(strings_at(k + 2)), vec2f(strings_at(k + 3), strings_at(k + 4)),
     vec2f(strings_at(k + 5), strings_at(k + 6)), strings_at(k + 7), strings_at(k + 8));
 }
-fn second_string(i: u32) -> String {
+fn second_string(i: u32) -> TextString {
   let k = 1 + 9 * i;
-  return String(u32(next_strings_at(k + 1)), u32(next_strings_at(k + 2)), vec2f(next_strings_at(k + 3), next_strings_at(k + 4)),
+  return TextString(u32(next_strings_at(k + 1)), u32(next_strings_at(k + 2)), vec2f(next_strings_at(k + 3), next_strings_at(k + 4)),
     vec2f(next_strings_at(k + 5), next_strings_at(k + 6)), next_strings_at(k + 7), next_strings_at(k + 8));
 }
-fn height_of(a: String, b: String) -> f32 { return max(a.high.y - a.low.y, b.high.y - b.low.y); }
+fn height_of(a: TextString, b: TextString) -> f32 { return max(a.high.y - a.low.y, b.high.y - b.low.y); }
 
 fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
@@ -75,7 +76,7 @@ fn letter_of(at: u32, is_next: bool) -> Letter {
 }
 
 // The share of a rectangle around `p` that the letters of a string cover.
-fn ink_in(string: String, is_next: bool, p: vec2f, size: vec2f) -> f32 {
+fn ink_in(string: TextString, is_next: bool, p: vec2f, size: vec2f) -> f32 {
   var sum = 0.0;
   for (var k = 0u; k < string.count; k++) {
     let letter = letter_of(string.letters + 5 * k, is_next);
@@ -89,7 +90,7 @@ fn ink_in(string: String, is_next: bool, p: vec2f, size: vec2f) -> f32 {
 }
 
 // The ink around `p`, where 1 is just enough for a liquid. `mixed` says how far the liquid has become the second string.
-fn ink_at(a: String, b: String, p: vec2f, round: f32, wide: vec2f, mixed: f32, level: vec2f) -> f32 {
+fn ink_at(a: TextString, b: TextString, p: vec2f, round: f32, wide: vec2f, mixed: f32, level: vec2f) -> f32 {
   // The liquid flows from the width of one string to that of the other.
   let left = mix(a.low.x, b.low.x, mixed);
   let width = mix(a.high.x, b.high.x, mixed) - left;
