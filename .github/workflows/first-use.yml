@@ -1,0 +1,36 @@
+# How long the first use of each viewer takes on a new computer. Only for a measurement on this branch.
+name: first use
+on: push
+jobs:
+  first-use:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - name: Install a display server and lavapipe
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl library
+      - name: Download and compile
+        run: |
+          julia --project=. -e 'using Pkg; t = time(); Pkg.instantiate(); println("RESULT download ", round(time() - t; digits = 1), " s"); t = time(); Pkg.precompile(); println("RESULT compile everything ", round(time() - t; digits = 1), " s")'
+      - name: First use
+        run: |
+          run=""
+          if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
+          for i in 1 2 3; do for viewer in rust julia; do $run julia --project=. timing/first.jl $viewer 2>&1 | tail -4; done; done
+      - name: Compile WgpuMakie for each viewer
+        run: julia timing/precompile.jl .
