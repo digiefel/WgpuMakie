@@ -133,7 +133,7 @@ function hold_ticks!(to::At{Ticks}, moving::MovingTicks, moment::Float32)
     own, other, away = moving.own, moving.others[1], way(moving, moment)
     copy_ticks!(to, own)
     empty!(to.shares)
-    foreach(i -> push!(to.shares, share_of(moving, i, away)[2]), 1:length(own.values))
+    foreach(i -> push!(to.shares, share_of(moving, i, away)), 1:length(own.values))
     ends = mix(own.place, other.place, away)
     along(value) = mix(place_on(own, value), place_on(other, value), away)
     first, second = own.limits

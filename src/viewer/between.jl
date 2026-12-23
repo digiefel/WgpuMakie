@@ -77,8 +77,13 @@ function empty_between!(core::At{Core}, between::At{Between})
     return figure
 end
 
-# Pair the scenes. A scene that only the first figure has comes before those of the second one, so that what appears covers
-# what disappears.
+# Pair the scenes, in the order in which they are drawn. A scene that only the first figure has still covers all that it covered there, and comes
+# before the rest of the second figure, so that what appears covers what disappears:
+#
+#     first figure     picture   axis   legend
+#     second figure    picture   axis            axis 2
+#     between them     picture   axis   legend   axis 2
+#
 function pair_scenes!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{Figure})
     figure, named = between.figure, new!(between.region, Index(between.region))
     for i in a.order
@@ -96,20 +101,26 @@ function pair_scenes!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At
         return nothing
     end
     partner(k) = find(named, b.scenes[k].name)
-    for k in b.order
-        b.scenes[k].parent == 0 && add!(partner(k), k)
-    end
-    paired = new_list!(Bool, between.region)
-    set_all!(paired, false, length(a.scenes))
-    for k in b.order
+    ## Where each scene of the first figure is in the order of the second one, or 0, and where the picture is.
+    places, reach = new_list!(Int, between.region), 0
+    set_all!(places, 0, length(a.scenes))
+    for (n, k) in enumerate(b.order)
         i = partner(k)
-        i == 0 || (paired[i] = true)
+        i == 0 || (places[i] = n)
+        b.scenes[k].parent == 0 && (reach = n)
     end
+    ## After how many scenes of the second figure each one that disappears comes. This number only grows along `a.order`.
+    after_scenes = new_list!(Int, between.region)
+    set_all!(after_scenes, 0, length(a.scenes))
     for i in a.order
-        paired[i] || add!(i, 0)
+        reach = max(reach, places[i])
+        after_scenes[i] = reach
     end
-    for k in b.order
-        b.scenes[k].parent == 0 || add!(partner(k), k)
+    for n in 0:length(b.order)
+        n == 0 || add!(partner(b.order[n]), b.order[n])
+        for i in a.order
+            places[i] == 0 && after_scenes[i] == n && add!(i, 0)
+        end
     end
     for (n, (i, k)) in enumerate(between.scenes)
         scene, from = figure.scenes[n], k == 0 ? a.scenes[i] : b.scenes[k]
@@ -306,6 +317,9 @@ function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
             end
         end
     end
+    roles = KINDS[MELTING_KIND].roles
+    take_attribute!(figure, plot, roles.first_space, a, first, from.roles.space, from)
+    take_attribute!(figure, plot, roles.first_model, a, first, from.roles.model, from)
     return nothing
 end
 # Take attribute `m` of `plot` as attribute `n` of the melting text.
@@ -525,19 +539,19 @@ function move_ticks!(core::At{Core}, between::At{Between}, moving::MovingTicks, 
     points, presence = empty!(core.numbers), empty!(core.shares)
     for i in 1:length(own.values)
         along = mix(place_on(own, own.values[i]), place_on(other, own.values[i]), away)
-        both, share = share_of(moving, i, away)
+        share = share_of(moving, i, away)
         ## What moves past the end of the axis is gone soon.
         ends = minmax(mix(own.place[1], other.place[1], away), mix(own.place[2], other.place[2], away))
         beyond = max(ends[1] - along, along - ends[2], 0.0)
         share *= Float32(clamp(1.5 - beyond / 10, 0, 1))
         start, stop = mix(own.across, other.across, away)
-        moving.shrinks && !both && (stop = mix(start, stop, share))
+        moving.shrinks && (stop = mix(start, stop, share))
         for n in 1:own.counts[i]
             across = own.counts[i] == 2 && start != stop && n == 2 ? stop : start
             push!(points, Float32(own.vertical ? across : along))
             push!(points, Float32(own.vertical ? along : across))
             push!(points, 0.0f0)
-            push!(presence, moving.shrinks && !both && share > 0 ? 1.0f0 : share)
+            push!(presence, moving.shrinks && share > 0 ? 1.0f0 : share)
         end
     end
     write!(core.commands, moving.points, 0, points)
@@ -545,11 +559,11 @@ function move_ticks!(core::At{Core}, between::At{Between}, moving::MovingTicks, 
     return nothing
 end
 
-# Whether the other figure has tick `i` too, and how much of it shows.
+# How much of tick `i` shows. If both figures have it, only that of the second one shows.
 function share_of(moving::MovingTicks, i::Int, away::Float32)
     own = moving.own
     before = isempty(own.shares) ? 1.0f0 : own.shares[i]
-    moving.alone && return false, (1 - away) * before
+    moving.alone && return (1 - away) * before
     ## How much of the same tick shows in the other figure, and whether that has one with other letters.
     shown, both, has_other = 0.0f0, false, false
     for other in moving.others
@@ -559,9 +573,9 @@ function share_of(moving::MovingTicks, i::Int, away::Float32)
         k == 0 || (shown = max(shown, isempty(other.shares) ? 1.0f0 : other.shares[k]))
         has_other |= tick_in(other, own, i, false) != 0
     end
-    both && return true, moving.is_first ? 0.0f0 : mix(before, shown, away)
+    both && return moving.is_first ? 0.0f0 : mix(before, shown, away)
     ## A label such as 1.0 that becomes 1 goes before the other one comes.
-    return false, before * (has_other ? max(1 - 2away, 0.0f0) : 1 - away)
+    return before * (has_other ? max(1 - 2away, 0.0f0) : 1 - away)
 end
 
 place_on(ticks::At{Ticks}, value::Float64) =

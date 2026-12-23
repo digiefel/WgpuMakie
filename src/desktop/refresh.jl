@@ -43,12 +43,12 @@ function follow_screen(window)
     clock = window.clock
     try
         while isopen(window)
-            window.seen = !window.is_minimized && is_seen(clock)
+            window.seen = sees(clock, window)
             if @atomic window.rests
                 rest(clock, window)
                 window.rested = true
-                ## The user may not see the window any more.
-                continue
+                ## The user may not see the window any more. If they do, what ended the rest shows at once, without the wait for a refresh.
+                window.seen = isopen(window) && sees(clock, window)
             elseif window.seen
                 wait_for_refresh(clock, window)
             else
@@ -71,6 +71,8 @@ function follow_screen(window)
     end
     return
 end
+
+sees(clock, window) = !window.is_minimized && is_seen(clock)
 
 # Wait until something happens. The library says when the user does something.
 rest(clock, window) = wait(window.woken)

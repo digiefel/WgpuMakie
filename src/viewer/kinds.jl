@@ -84,6 +84,8 @@ struct Roles <: Record
     layers::Small{UInt8}
     markerspace::Small{UInt8}
     depth_shift::Small{UInt8}
+    first_space::Small{UInt8}
+    first_model::Small{UInt8}
 end
 
 # A kind of plot. All pieces of a plot share `rows` rows of 4 values. Two of its fields are vectors while
@@ -270,6 +272,10 @@ const MELTING = Kind("melting", EACH_STRING, [
     Attribute("next_outlines", 1, 0, FRAGMENT),
     Attribute("markerspace", 1, 1),
     Attribute("moment", 1, 0),
+    # The units of `position`, as `space` and `model` are those of `next_position`. They differ if a transition begins in the middle of another one,
+    # whose points are places in the picture already.
+    Attribute("first_space", 1, 0),
+    Attribute("first_model", 16, 0),
 ], [shader_parts("curves.wgsl"); shader_parts("melting.wgsl")])
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
