@@ -403,6 +403,7 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
         @test parts(["odd"]) == (["legend 1/entry odd/marker"], ["legend 1/title 1", "legend 1/entry odd/label"])
         @test parts(["even", "odd"]) == (["legend 1/entry even/marker", "legend 1/entry odd/marker"],
             ["legend 1/title 1", "legend 1/entry even/label", "legend 1/entry odd/label"])
+        @test parts([nothing, "odd"])[1] == ["legend 1/entry odd/marker"]
         @test parts([rich("a", subscript("1")), "a1"])[1] == ["legend 1/entry a1/marker", "legend 1/entry a1 (2)/marker"]
     end
     @testset "A text melts into another one, and a new one is written" begin

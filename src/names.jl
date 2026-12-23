@@ -142,6 +142,8 @@ function name_parts!(names::Names, legend::Legend, name)
     for (i, (title, entries)) in enumerate(legend.entrygroups[])
         isnothing(title) || push!(texts, "$name/title $i")
         for entry in entries
+            ## Makie draws nothing for an entry without a label.
+            isnothing(entry.label[]) && continue
             part = once!(counts, "$name/entry $(label_text(entry.label[]))")
             append!(markers, "$part/marker$(k == 1 ? "" : " $k")" for k in eachindex(entry.elements))
             push!(texts, "$part/label")
