@@ -600,7 +600,7 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), at
         "outline" => outlines!(description.outlines, attr, :glyphindices, :font_per_char),
         "outlines" => all_outlines(description),
     )
-    ## The labels of ticks move with their axis, so they don't melt. A text with more strings than the limit fades.
+    ## The labels of ticks move with their axis, so they don't melt. A text with more strings than the limit is written instead.
     if description.transitions && !haskey(description.ticks, objectid(plot)) && count(!isempty, attr[:text_blocks][]) <= MOST_STRINGS
         places = Dict(attributes)["outline"]
         changes = version(attr, :marker_offset, :quad_offset, :quad_scale, :glyphindices, :text_blocks, :text_rotation)
@@ -846,7 +846,7 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Voxels), 
     chunk = attr[:chunk_u8][]
     colored = haskey(attr, :voxel_color) ? :voxel_color : :voxel_colormap
     colors = attr[colored][]
-    isempty(chunk) || !(colors isa AbstractVector) && return nothing, AttributeList()
+    (isempty(chunk) || !(colors isa AbstractVector)) && return nothing, AttributeList()
     palette = fill(RGBAf(0, 0, 0, 0), 256)
     foreach(i -> palette[i + 1] = rgbaf(colors[i]), 1:min(length(colors), 255))
     attributes = append!(box(attr, chunk), in_light(attr))

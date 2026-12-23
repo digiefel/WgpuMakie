@@ -316,16 +316,22 @@ const LAYOUT_WAIT = 0.05
 
 # Tell the core what changed in the figure.
 function tell_core!(screen::JuliaScreen)
-    batch = screen.description.batch
-    describe!(screen.description, screen.scene)
-    @lock Desktop.DEVICE_LOCK begin
-        if !isempty(batch)
-            commands = ViewerCore.read!(screen.core, batch.bytes, 1, 1, batch.used)
-            Desktop.run!(screen.host, commands, screen.description.new_arrays)
-            empty!(screen.description.new_arrays)
-            screen.drawn = false
+    try
+        batch = screen.description.batch
+        describe!(screen.description, screen.scene)
+        @lock Desktop.DEVICE_LOCK begin
+            if !isempty(batch)
+                commands = ViewerCore.read!(screen.core, batch.bytes, 1, 1, batch.used)
+                Desktop.run!(screen.host, commands, screen.description.new_arrays)
+                empty!(screen.description.new_arrays)
+                screen.drawn = false
+            end
+            screen.laid_out, screen.busy = screen.told, false
         end
-        screen.laid_out, screen.busy = screen.told, false
+    catch
+        ## An attribute can have a wrong value. By then the description counts changes as told that the core never got.
+        start_viewer!(screen, screen.host.screen)
+        rethrow()
     end
     return
 end
