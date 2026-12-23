@@ -91,8 +91,10 @@ pages, and it runs without a build:
 WgpuMakie.activate!(viewer = :julia)
 ```
 
-It draws on Julia's main thread, which is the REPL's, so a window stands still while the REPL computes. The docstring of
-`WgpuMakie.JuliaScreen` says what it lacks so far.
+On Linux and Windows its windows have a thread of their own, so they follow their size, show their figure and close while the
+REPL computes. Makie answers the user on Julia's main thread, so zooming waits for the REPL. A garbage collection stops the
+windows too, for tens to hundreds of milliseconds. On macOS, the windows wait for the main thread. The docstring of
+`WgpuMakie.JuliaScreen` says what the viewer lacks so far.
 
 ## The Rust crates
 

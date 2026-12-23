@@ -8,7 +8,7 @@ using WgpuMakie.Makie: Mouse, Keyboard
 # Wait until `condition()` holds. The task that shows the windows runs in the meantime.
 eventually(condition) = timedwait(() -> condition()::Bool, 20; pollint = 0.02) === :ok
 # What the user does in the window of `screen`. Places are in pixels from the upper left corner, as the system gives them.
-user!(screen, events...) = append!(screen.window.events, events)
+user!(screen, events...) = foreach(event -> Desktop.note!(screen.window, event), events)
 # The place of a point of the data in the figure, from the lower left corner.
 place(ax, x, y) = Makie.shift_project(ax.scene, Point2d(x, y))
 function hover!(screen, ax, x, y)
@@ -82,7 +82,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
 
         @testset "buttons, keys and text reach Makie" begin
-            key(action) = Desktop.KeyPressed(Int(Keyboard.a), Desktop.GLFW.Action(action))
+            key(action) = Desktop.KeyPressed(Int(Keyboard.a), action)
             user!(screen, Desktop.Entered(true), key(1), Desktop.Typed('a'))
             @test eventually(() -> Keyboard.a in events(fig).keyboardstate && events(fig).unicode_input[] == 'a')
             user!(screen, key(0), Desktop.ButtonPressed(Int(Mouse.right), true))
@@ -92,11 +92,24 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
 
         @testset "the figure takes the size of the window, and the window that of the figure" begin
-            Desktop.on_main_thread(() -> Desktop.GLFW.SetWindowSize(screen.window.handle, 500, 400)) |> fetch
+            Desktop.on_viewer_thread(() -> Desktop.GLFW.SetWindowSize(screen.window.handle, 500, 400))
             @test eventually(() -> size(fig.scene) == size(screen) != (300, 200))
             resize!(fig, 320, 240)
             scale = Desktop.scale(screen.window)
             @test eventually(() -> (screen.window.surface.width, screen.window.surface.height) == round.(Int, (320, 240) .* scale))
+        end
+
+        if Desktop.HAS_THREAD
+            @testset "the window draws at a new size while Julia computes" begin
+                shown() = (screen.window.surface.width, screen.window.surface.height)
+                before = shown()
+                ## A computation that lets no task run. It ends when the window has drawn, or after 20 s.
+                compute() = (start = time(); while !(shown() != before && screen.drawn) && time() - start < 20 end)
+                Desktop.start!(Desktop.Job(() -> Desktop.GLFW.SetWindowSize(screen.window.handle, 360, 280), nothing, false, Base.Event()))
+                compute()
+                @test shown() != before && screen.drawn
+                @test eventually(() -> size(fig.scene) == round.(Int, shown() ./ Desktop.scale(screen.window)))
+            end
         end
 
         @testset "a picture of the figure shows its changes" begin
@@ -115,7 +128,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test !events(fig).window_open[]
             own = display(WgpuMakie.Screen(), fig)
             @test isopen(next) && own.window !== window
-            Desktop.GLFW.SetWindowShouldClose(own.window.handle, true)
+            Desktop.on_viewer_thread(() -> Desktop.closes(own.window.handle))
             wait(own)
             @test !isopen(own) && isopen(next)
             close(next)

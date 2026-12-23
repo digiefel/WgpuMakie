@@ -76,17 +76,17 @@ function completed(_, pointer)
     (; surface, fingers, moved, steps, stopped, scrolling) = WAYLAND_SCROLLS
     window = nothing
     for candidate in values(WINDOWS)
-        (@ccall libglfw.glfwGetWaylandWindow(candidate.handle::GLFW.Window)::Ptr{Cvoid}) == surface && (window = candidate)
+        GLFW.GetWaylandWindow(candidate.handle) == surface && (window = candidate)
     end
     if !isnothing(window)
         if moved != (0, 0)
             ## A device other than fingers and a wheel gives no steps: 10 points count as one, as in GLFW.
-            fingers ? push!(window.events, Scrolled(moved..., scrolling ? :moved : :started)) :
-                push!(window.events, Scrolled((steps == (0, 0) ? moved ./ 10 : steps)..., :wheel))
+            fingers ? note!(window, Scrolled(moved..., scrolling ? :moved : :started)) :
+                note!(window, Scrolled((steps == (0, 0) ? moved ./ 10 : steps)..., :wheel))
             fingers && (WAYLAND_SCROLLS.scrolling = true)
         end
         if stopped && WAYLAND_SCROLLS.scrolling
-            push!(window.events, Scrolled(0, 0, :ended))
+            note!(window, Scrolled(0, 0, :ended))
         end
     end
     stopped && (WAYLAND_SCROLLS.scrolling = false)
@@ -112,7 +112,7 @@ function listen_to_wayland!()
         @cfunction(stopped, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, UInt32, UInt32)),
         @cfunction(stepped, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, UInt32, Int32)),
     ))
-    display = @ccall libglfw.glfwGetWaylandDisplay()::Ptr{Cvoid}
+    display = GLFW.GetWaylandDisplay()
     registry = @ccall WAYLAND.wl_proxy_marshal_flags(display::Ptr{Cvoid}, GET_REGISTRY::UInt32, interface(:wl_registry_interface)::Ptr{Cvoid}, version(display)::UInt32, 0::UInt32;
         C_NULL::Ptr{Cvoid})::Ptr{Cvoid}
     listen!(registry, REGISTRY_EVENTS)

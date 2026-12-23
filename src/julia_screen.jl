@@ -10,9 +10,10 @@
 #                                           ▲                        │
 #     code of the user, such as `x[] = 3` ──┘                        └────▶ picture, for `save`
 #
-# One task, `show_windows`, does this for all windows, once for each picture that the screen shows. It draws a figure only if
-# something changed. The systems let a program use windows only on Julia's main thread, on which the REPL also computes, so
-# while the REPL is busy, the windows stand still.
+# One task, `show_windows`, does this for all figures with a window, once for each picture that the screen shows. It runs on
+# Julia's main thread, as the code of the user does, because that code can change a figure at any time. The viewer's thread
+# then draws the figures that changed: see `on_viewer_thread`. So while the REPL computes, zooming waits, and the window still
+# follows its size, shows its figure and closes. On macOS, all of it waits.
 
 """
     JuliaScreen
@@ -34,8 +35,17 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     window::Union{Nothing, Desktop.Window}
     # Where `colorbuffer` draws.
     picture::Union{Nothing, Desktop.Picture}
-    # Whether the window shows the figure as the viewer knows it. After a failure, the time of the next try.
+    # Whether the window shows the figure as the core knows it, and whether the graphics card still needs arrays from the bytes
+    # of the last description. The next description takes the place of those bytes, so it has to wait.
     drawn::Bool
+    waits_for_bytes::Bool
+    # The last size of the window in pixels that the figure heard of, and the one that the core knows the layout for.
+    told::NTuple{2, Int}
+    laid_out::NTuple{2, Int}
+    # Whether Julia was busy when the window last had a new size, so that waiting for a layout makes no sense.
+    busy::Bool
+    # Why the viewer's thread failed to draw, and the time of the next try.
+    failure::Union{Nothing, CapturedException}
     next_try::Float64
     # The times of the first and of the last tick of the figure, by `time_ns()`.
     opened::UInt64
@@ -47,7 +57,7 @@ mutable struct JuliaScreen <: Makie.MakieScreen
 end
 
 make_screen(::Val{:julia}, scene, config; shares_window) =
-    JuliaScreen(config, scene, nothing, Description(), ViewerCore.Core(), nothing, nothing, nothing, false, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
+    JuliaScreen(config, scene, nothing, Description(), ViewerCore.Core(), nothing, nothing, nothing, false, false, (0, 0), (0, 0), false, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::JuliaScreen) = screen.open
@@ -63,16 +73,13 @@ function Makie.apply_screen_config!(screen::JuliaScreen, config::ScreenConfig, s
     return screen
 end
 
-const MAIN_SCALE = Base.OncePerProcess{Float64}(() -> fetch(Desktop.on_main_thread(Desktop.main_scale)))
+const MAIN_SCALE = Base.OncePerProcess{Float64}(() -> Desktop.on_viewer_thread(Desktop.main_scale))
 
 function Makie.px_per_unit(screen::JuliaScreen)::Float64
     scale = screen.config.px_per_unit
     scale isa Makie.Automatic || return scale
-    return isnothing(screen.window) ? MAIN_SCALE() : on_main(() -> Desktop.scale(screen.window))
+    return isnothing(screen.window) ? MAIN_SCALE() : Desktop.scale(screen.window)
 end
-
-# `f()` on Julia's main thread.
-on_main(f) = Threads.threadid() == 1 ? f() : fetch(Desktop.on_main_thread(f))
 
 # ## Showing a figure
 
@@ -85,14 +92,15 @@ function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unuse
     @lock FIGURE_LOCK begin
         attach!(screen, scene, figure)
         screen.config.visible || return screen
-        on_main() do
-            isnothing(screen.window) && open_window!(screen)
-            Makie.events(scene).window_open[] = true
-            take_events!(screen)
-            draw_window!(screen)
-        end
+        isnothing(screen.window) && open_window!(screen)
+        Makie.events(scene).window_open[] = true
+        take_events!(screen)
+        ## The window shows the figure when `display` returns.
+        tell_core!(screen)
+        screen.drawn = false
+        Desktop.on_viewer_thread(() -> draw_window!(screen))
         if isnothing(SHOWING[]) || istaskdone(SHOWING[])
-            SHOWING[] = Desktop.on_main_thread(show_windows)
+            SHOWING[] = on_main_thread(show_windows)
         end
     end
     return screen
@@ -101,7 +109,6 @@ end
 function attach!(screen::JuliaScreen, scene::Scene, figure)
     figure = something(figure, screen.figure, Some(Makie.get_figure(scene)))
     if screen.scene !== scene && !isnothing(screen.host)
-        close(screen.host)
         start_viewer!(screen, screen.host.screen)
     end
     screen.scene, screen.figure = scene, figure
@@ -114,9 +121,13 @@ end
 # Start with an empty viewer, which draws on `target`.
 function start_viewer!(screen::JuliaScreen, target)
     forget!(screen.description)
-    screen.description, screen.core = Description(), ViewerCore.Core()
-    screen.host = Desktop.Host(Desktop.device(), target)
-    screen.drawn = false
+    screen.description = Description()
+    device = Desktop.device()
+    @lock Desktop.DEVICE_LOCK begin
+        isnothing(screen.host) || close(screen.host)
+        screen.core, screen.host = ViewerCore.Core(), Desktop.Host(device, target)
+        screen.drawn, screen.waits_for_bytes, screen.failure = false, false, nothing
+    end
     return
 end
 
@@ -124,21 +135,28 @@ function open_window!(screen::JuliaScreen)
     size = Base.size(screen.scene)
     other = screen.shares_window ? SHARED_JULIA_WINDOW[] : nothing
     if isnothing(other)
-        screen.window = Desktop.Window(Desktop.device(), screen.config.title, size...)
+        device = Desktop.device()
+        screen.window = Desktop.on_viewer_thread(() -> Desktop.Window(device, screen.config.title, size...))
     else
-        screen.window = other.window
+        window = screen.window = other.window
+        Desktop.on_viewer_thread() do
+            window.draw = window.resized = Returns(nothing)
+            Desktop.title!(window, screen.config.title)
+            resize!(window, size...)
+        end
         other.window = nothing
         close(other)
-        Desktop.title!(screen.window, screen.config.title)
-        resize!(screen.window, size...)
     end
     screen.shares_window && (SHARED_JULIA_WINDOW[] = screen)
     push!(JULIA_SCREENS, screen)
     ## A shader fits one format of colors, and the window may have another one than the pictures so far.
     surface = screen.window.surface
     if isnothing(screen.host) || Desktop.format(screen.host.screen) != Desktop.format(surface)
-        isnothing(screen.host) || close(screen.host)
         start_viewer!(screen, surface)
+    end
+    Desktop.on_viewer_thread() do
+        screen.window.draw = () -> draw_window!(screen)
+        screen.window.resized = () -> draw_new_size!(screen)
     end
     screen.closed = Base.Event()
     return
@@ -151,15 +169,18 @@ Base.delete!(::JuliaScreen, ::Scene) = nothing
 
 # Makie resized the figure, so the window gets the same size.
 function Base.resize!(screen::JuliaScreen, width::Integer, height::Integer)
-    isnothing(screen.window) || on_main(() -> resize!(screen.window, width, height))
+    isnothing(screen.window) || (window = screen.window; Desktop.on_viewer_thread(() -> resize!(window, width, height)))
     return
 end
 
 function Base.empty!(screen::JuliaScreen)
     @lock FIGURE_LOCK begin
-        isnothing(screen.host) || close(screen.host)
+        isnothing(screen.host) || @lock Desktop.DEVICE_LOCK begin
+            close(screen.host)
+            screen.host = nothing
+        end
         forget!(screen.description)
-        screen.host = screen.scene = screen.figure = nothing
+        screen.scene = screen.figure = nothing
     end
     return
 end
@@ -171,9 +192,9 @@ function Base.close(screen::JuliaScreen; reuse = false)
         scene, window = screen.scene, screen.window
         SHARED_JULIA_WINDOW[] === screen && (SHARED_JULIA_WINDOW[] = nothing)
         filter!(other -> other !== screen, JULIA_SCREENS)
-        empty!(screen)
         screen.window = nothing
-        isnothing(window) || on_main(() -> close(window))
+        isnothing(window) || Desktop.on_viewer_thread(() -> close(window))
+        empty!(screen)
         if !isnothing(scene)
             filter!(other -> other !== screen, scene.current_screens)
             Makie.events(scene).window_open[] = false
@@ -192,10 +213,22 @@ Base.wait(screen::JuliaScreen) = (isopen(screen) && !isnothing(screen.window) &&
 
 # ## The pictures of the windows
 
+# Start `f` as a task on Julia's main thread, where the user's code runs. The task waits while that code computes.
+function on_main_thread(f)
+    task = Task(f)
+    task.sticky = true
+    ccall(:jl_set_task_tid, Cint, (Any, Cint), task, 0) == 1 || error("Julia's main thread takes no task")
+    return schedule(task)
+end
+
+# A window has a new size, for which the figure needs a layout.
+const NEW_SIZE = Base.Event(true)
+
 function show_windows()
-    pause = 1 / Desktop.pictures_per_second()
+    pause = 1 / Desktop.on_viewer_thread(Desktop.pictures_per_second)
     while !isempty(JULIA_SCREENS)
         start = time()
+        Desktop.HAS_THREAD || Desktop.take_input!()
         ## While another task changes a figure, the windows keep their picture.
         if trylock(FIGURE_LOCK)
             try
@@ -204,11 +237,15 @@ function show_windows()
                 unlock(FIGURE_LOCK)
             end
         end
-        sleep(max(pause - (time() - start), 0.001))
+        Desktop.HAS_THREAD || Desktop.draw_windows!()
+        next = Timer(_ -> notify(NEW_SIZE), max(pause - (time() - start), 0.001))
+        wait(NEW_SIZE)
+        close(next)
     end
     return
 end
 
+# Take what the user did, and tell the core what changed in the figure.
 function show_changes!(screen::JuliaScreen)
     isopen(screen.window) || return close(screen)
     try
@@ -219,55 +256,112 @@ function show_changes!(screen::JuliaScreen)
         @error "A listener of the figure's events failed" exception = (error, catch_backtrace())
     end
     ## A listener can close the window.
-    (isnothing(screen.window) || time() < screen.next_try) && return
-    try
-        draw_window!(screen)
-    catch error
-        @error "Failed to draw the figure" exception = (error, catch_backtrace())
-        close(screen.host)
-        start_viewer!(screen, screen.window.surface)
-        screen.next_try = time() + 1
+    isnothing(screen.window) && return
+    if !isnothing(screen.failure)
+        @error "Failed to draw the figure" exception = screen.failure
+        try_later!(screen)
     end
+    (time() < screen.next_try || screen.waits_for_bytes) && return
+    try
+        tell_core!(screen)
+    catch error
+        @error "Failed to describe the figure" exception = (error, catch_backtrace())
+        try_later!(screen)
+    end
+    screen.drawn || Desktop.wake()
     return
 end
+# Start again after a failure. Until then the window keeps its picture.
+function try_later!(screen)
+    start_viewer!(screen, screen.window.surface)
+    screen.drawn, screen.next_try = true, time() + 1
+    return
+end
+
+# ## Drawing a window
+#
+# The viewer's thread runs these. They read no figure, except on macOS.
 
 function draw_window!(screen::JuliaScreen)
-    surface = screen.window.surface
-    ## A window that the user put aside has no size.
-    min(surface.width, surface.height) > 0 || return
-    ## The last frame could not be shown, and neither can this one.
-    screen.drawn || Desktop.is_ready!(surface) || return
-    tell_core!(screen) && (screen.drawn = false)
-    screen.drawn && return
-    px = Desktop.scale(screen.window)
-    if Desktop.is_ready!(surface)
-        draw!(screen, surface, surface.width, surface.height, px)
-        screen.drawn = true
-    else
-        ## The graphics card has to get the changes now, because the next description leaves them out.
-        picture = Desktop.Picture(Desktop.device(), surface.width, surface.height, Desktop.format(surface))
-        draw!(screen, picture, surface.width, surface.height, px)
-        close(picture)
+    window = screen.window
+    (isnothing(window) || (screen.drawn && !window.uncovered) || !isnothing(screen.failure)) && return
+    surface = window.surface
+    try
+        ## A window that the user put aside has no size, and one that others cover can give no texture to draw on. The graphics
+        ## card still needs the bytes.
+        shows = min(surface.width, surface.height) > 0 && Desktop.is_ready!(surface)
+        @lock Desktop.DEVICE_LOCK begin
+            isnothing(screen.host) && return
+            shows || return give_bytes!(screen)
+            draw!(screen, surface, surface.width, surface.height, Desktop.scale(window))
+            screen.drawn, window.uncovered = true, false
+        end
+    catch error
+        screen.failure = CapturedException(error, catch_backtrace())
     end
     return
 end
 
-# Tell the core what changed in the figure, and return whether anything did.
+# The user drags the edge of the window. Draw the figure at the new size as soon as Julia has laid it out, or as it is if
+# Julia takes longer than `LAYOUT_WAIT`, for example because the REPL computes.
+function draw_new_size!(screen::JuliaScreen)
+    window = screen.window
+    isnothing(window) && return
+    size = (window.surface.width, window.surface.height)
+    screen.drawn = false
+    if Desktop.HAS_THREAD
+        start = time()
+        notify(NEW_SIZE)
+        while screen.laid_out != size && !screen.busy
+            @ccall gc_safe = true uv_sleep(1::Cuint)::Cvoid
+            screen.busy = time() - start > LAYOUT_WAIT
+        end
+    elseif trylock(FIGURE_LOCK)
+        try
+            show_changes!(screen)
+        finally
+            unlock(FIGURE_LOCK)
+        end
+    end
+    draw_window!(screen)
+    return
+end
+const LAYOUT_WAIT = 0.05
+
+# ## Using the core
+
+# Tell the core what changed in the figure.
 function tell_core!(screen::JuliaScreen)
+    @lock Desktop.DEVICE_LOCK give_bytes!(screen)
     batch = screen.description.batch
     describe!(screen.description, screen.scene)
-    isempty(batch) && return false
-    ## The host reads arrays from the same bytes when it draws.
-    screen.host.arrays[1] = batch.bytes
-    ViewerCore.read!(screen.core, batch.bytes, 1, 1, batch.used)
-    return true
+    @lock Desktop.DEVICE_LOCK begin
+        if !isempty(batch)
+            ## The host reads arrays from the same bytes when it draws.
+            screen.host.arrays[1] = batch.bytes
+            ViewerCore.read!(screen.core, batch.bytes, 1, 1, batch.used)
+            screen.drawn, screen.waits_for_bytes = false, true
+        end
+        screen.laid_out, screen.busy = screen.told, false
+    end
+    return
 end
 
+# Under `DEVICE_LOCK`, like all that follows.
 function draw!(screen::JuliaScreen, target, width, height, px)
     screen.host.screen = target
     Desktop.run!(screen.host, ViewerCore.draw!(screen.core, width, height, Float32(px)))
+    screen.waits_for_bytes = false
     return
 end
+function draw_numbers!(screen::JuliaScreen, area)
+    width, height, px = shown_size(screen)
+    Desktop.run!(screen.host, ViewerCore.draw_numbers!(screen.core, width, height, Float32(px), area))
+    screen.waits_for_bytes = false
+    return
+end
+# Give the graphics card the arrays of the last description, without a picture.
+give_bytes!(screen::JuliaScreen) = screen.waits_for_bytes && draw_numbers!(screen, (0, 0, 1, 1))
 
 # ## What the user does
 
@@ -277,13 +371,12 @@ function take_events!(screen::JuliaScreen)
 end
 
 function take_event!(screen, events, event::Desktop.Resized)
-    screen.drawn = false
     min(event.width, event.height) > 0 || return
+    screen.told = (event.width, event.height)
     size = round.(Int, (event.width, event.height) ./ Desktop.scale(screen.window))
     size == widths(events.window_area[]) || (events.window_area[] = Makie.Rect2i(0, 0, size...))
     return
 end
-take_event!(screen, events, ::Desktop.Uncovered) = (screen.drawn = false; nothing)
 function take_event!(screen, events, event::Desktop.Moved)
     scale = Desktop.scale(screen.window)
     events.mouseposition[] = (event.x / scale, (screen.window.surface.height - event.y) / scale)
@@ -343,9 +436,11 @@ function Makie.colorbuffer(screen::JuliaScreen; update = true, px_per_unit = not
             picture = screen.picture = Desktop.Picture(Desktop.device(), width, height, format)
         end
         isnothing(screen.host) && start_viewer!(screen, picture)
-        tell_core!(screen) && (screen.drawn = false)
-        draw!(screen, picture, width, height, px)
-        colors = reinterpret(Colors.RGBA{FixedPointNumbers.N0f8}, Desktop.pixels(picture))
+        tell_core!(screen)
+        colors = @lock Desktop.DEVICE_LOCK begin
+            draw!(screen, picture, width, height, px)
+            reinterpret(Colors.RGBA{FixedPointNumbers.N0f8}, Desktop.pixels(picture))
+        end
         return Colors.RGB{FixedPointNumbers.N0f8}.(permutedims(colors))
     end
 end
@@ -358,14 +453,16 @@ function pieces_near(screen::JuliaScreen, xy, range)
     pieces = Tuple{AbstractPlot, Int}[]
     @lock FIGURE_LOCK begin
         isnothing(screen.host) && return pieces
-        tell_core!(screen) && (screen.drawn = false)
+        tell_core!(screen)
         width, height, px = shown_size(screen)
         x, y, reach = floor(Int, xy[1] * px), height - 1 - floor(Int, xy[2] * px), ceil(Int, range * px)
         left, top = max(x - reach, 0), max(y - reach, 0)
         area = (left, top, min(x + reach + 1, width) - left, min(y + reach + 1, height) - top)
         min(area[3], area[4]) > 0 || return pieces
-        Desktop.run!(screen.host, ViewerCore.draw_numbers!(screen.core, width, height, Float32(px), area))
-        numbers = Desktop.read_pixels(NTuple{2, UInt32}, screen.host.device, screen.host.textures[ViewerCore.PIECE_NUMBERS], area)
+        numbers = @lock Desktop.DEVICE_LOCK begin
+            draw_numbers!(screen, area)
+            Desktop.read_pixels(NTuple{2, UInt32}, screen.host.device, screen.host.textures[ViewerCore.PIECE_NUMBERS], area)
+        end
         distances = Dict{NTuple{2, UInt32}, Int}()
         for (place, number) in pairs(numbers)
             distance = (left + place[1] - 1 - x)^2 + (top + place[2] - 1 - y)^2
@@ -382,7 +479,7 @@ end
 # The size of the figure in pixels, and the pixels of a point, as the user sees it.
 function shown_size(screen::JuliaScreen)
     window = screen.window
-    isnothing(window) || return window.surface.width, window.surface.height, on_main(() -> Desktop.scale(window))
+    isnothing(window) || return max(window.surface.width, 1), max(window.surface.height, 1), Desktop.scale(window)
     px = Makie.px_per_unit(screen)
     return (max.(1, round.(Int, size(screen) .* px))..., px)
 end

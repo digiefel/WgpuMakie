@@ -131,8 +131,11 @@ function configure!(surface)
     min(surface.width, surface.height) > 0 || return
     settings = make(C.WGPUSurfaceConfiguration; device = surface.device.handle, surface.format, usage = DRAW_ON,
         surface.width, surface.height, alphaMode = C.WGPUCompositeAlphaMode_Auto, presentMode = C.WGPUPresentMode_Fifo)
-    C.wgpuSurfaceConfigure(surface.handle, Ref(settings))
-    check_faults()
+    ## wgpu refuses new settings while another thread gives work to the graphics card.
+    @lock DEVICE_LOCK begin
+        C.wgpuSurfaceConfigure(surface.handle, Ref(settings))
+        check_faults()
+    end
     return
 end
 
@@ -144,7 +147,8 @@ function is_ready!(surface::Surface)
     surface.view == C_NULL || return true
     for _ in 1:2
         next = Ref(zeroed(C.WGPUSurfaceTexture))
-        C.wgpuSurfaceGetCurrentTexture(surface.handle, next)
+        ## This waits until the screen has shown an earlier frame, and Julia's garbage collector may run meanwhile.
+        @ccall gc_safe = true libwgpu_native.wgpuSurfaceGetCurrentTexture(surface.handle::C.WGPUSurface, next::Ptr{C.WGPUSurfaceTexture})::Cvoid
         if next[].status in (C.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, C.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
             surface.texture = next[].texture
             surface.view = view_level(surface.texture, 0)
@@ -173,7 +177,7 @@ mutable struct NativeWindow{T}
 end
 @static if Sys.isapple()
     function native_window(window)
-        layer = metal_layer(ccall((:glfwGetCocoaWindow, libglfw), Ptr{Cvoid}, (GLFW.Window,), window))
+        layer = metal_layer(GLFW.GetCocoaWindow(window))
         return NativeWindow(C.WGPUSurfaceSourceMetalLayer(C.WGPUChainedStruct(C_NULL, C.WGPUSType_SurfaceSourceMetalLayer), layer))
     end
 elseif Sys.iswindows()
@@ -184,12 +188,12 @@ elseif Sys.iswindows()
 else
     function native_window(window)
         if GLFW.GetPlatform() == GLFW.PLATFORM_WAYLAND
-            display = ccall((:glfwGetWaylandDisplay, libglfw), Ptr{Cvoid}, ())
-            surface = ccall((:glfwGetWaylandWindow, libglfw), Ptr{Cvoid}, (GLFW.Window,), window)
+            display = GLFW.GetWaylandDisplay()
+            surface = GLFW.GetWaylandWindow(window)
             return NativeWindow(C.WGPUSurfaceSourceWaylandSurface(C.WGPUChainedStruct(C_NULL, C.WGPUSType_SurfaceSourceWaylandSurface), display, surface))
         end
-        display = ccall((:glfwGetX11Display, libglfw), Ptr{Cvoid}, ())
-        id = ccall((:glfwGetX11Window, libglfw), Culong, (GLFW.Window,), window)
+        display = GLFW.GetX11Display()
+        id = GLFW.GetX11Window(window)
         return NativeWindow(C.WGPUSurfaceSourceXlibWindow(C.WGPUChainedStruct(C_NULL, C.WGPUSType_SurfaceSourceXlibWindow), display, id))
     end
 end
