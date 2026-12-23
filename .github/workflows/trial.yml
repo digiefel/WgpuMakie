@@ -3,23 +3,12 @@ on: { push: { branches: [claude/viewer-library-macos-trial] } }
 permissions: { contents: read }
 jobs:
   macos:
-    runs-on: macos-latest
-    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { runner: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
-        with: { version: '1.13' }
-      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=gen/core gen/core/build.jl library library
-      - run: otool -L library/*.dylib; nm -gU library/*.dylib | head -40
-        if: always()
-      - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
-        if: always()
-      - run: julia --project=. test/library.jl library
-        if: always()
-      - run: julia --project=gen/core gen/core/build.jl web
-        if: always()
-      - run: julia --project=. test/web/pictures.jl /tmp/pictures
-        if: always()
-      - run: node test/web/check.mjs /tmp/pictures webkit
-        if: always()
+      - run: |
+          mkdir page; echo '<!doctype html><title>x</title>' > page/index.html
+          (cd page && python3 -m http.server 8123) & sleep 2
+          swift gpu.swift "$PWD/page/index.html"
