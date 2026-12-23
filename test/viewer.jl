@@ -512,6 +512,23 @@ difference(a, b) = sum(maximum(abs.(Int.(x) .- Int.(y))) for (x, y) in zip(a, b)
         @test after == picture(fig)
     end
 
+    @testset "What lies over an axis and disappears fades: $name" for (name, add!) in (
+            ("a legend", (fig, ax) -> axislegend(ax)),
+            ("an inset", (fig, ax) -> Axis(fig[1, 1]; width = 80, height = 60, tellwidth = false, tellheight = false, backgroundcolor = :orange)),
+        )
+        fig, ax = axis_figure()
+        lines!(ax, 0:10, 0:10; label = "Line")
+        block = add!(fig, ax)
+        player = Player(fig)
+        before = see(player, 0)
+        play!(() -> delete!(block), player)
+        @test difference(see(player, 0), before) < 1e-3
+        see(player, 0)
+        half, after = see(player, 0.5), see(player, 1.1)
+        @test difference(half, before) > 0.001 && difference(half, after) > 0.001
+        @test after == picture(fig)
+    end
+
     @testset "The moments are those between the two figures" begin
         fig, scene = pixels_scene()
         dot = scatter!(scene, [Point2f(20, 50)]; color = :black, markersize = 10, marker = :rect)
@@ -550,6 +567,9 @@ difference(a, b) = sum(maximum(abs.(Int.(x) .- Int.(y))) for (x, y) in zip(a, b)
             ("new values", (fig, ax, plots) -> (plots[1][2] = 10:-1:0; plots[2].color = :lime), (fig, ax, plots) -> (plots[1][2] = fill(5, 11); plots[2].markersize = 30)),
             ("a plot that goes", (fig, ax, plots) -> delete!(ax, plots[2]), (fig, ax, plots) -> limits!(ax, 0, 20, 0, 20)),
             ("a plot that comes, and goes again", (fig, ax, plots) -> push!(plots, barplot!(ax, 1:3, 4:6)), (fig, ax, plots) -> delete!(ax, plots[3])),
+            ("a legend that comes, and goes again", (fig, ax, plots) -> push!(plots, axislegend(ax, [plots[1]], ["Line"])), (fig, ax, plots) -> delete!(plots[3])),
+            ("a text whose axis zooms, and other letters", (fig, ax, plots) -> (push!(plots, text!(ax, 3, 3; text = "Text")); limits!(ax, 0, 6, 0, 8)), (fig, ax, plots) -> (plots[3].text = "Letters")),
+            ("an inset that comes, and another title", (fig, ax, plots) -> Axis(fig[1, 1]; width = 80, height = 60), (fig, ax, plots) -> (ax.title = "After")),
             ("another title", (fig, ax, plots) -> (ax.title = "Between"), (fig, ax, plots) -> (ax.title = "After")),
         )
         fig, ax = axis_figure()
