@@ -475,7 +475,7 @@ function strings(attr, places, outlines)
     blocks = filter(!isempty, attr[:text_blocks][])
     sizes, corners, shifts, turns = attr[:quad_scale][], attr[:quad_offset][], attr[:marker_offset][], attr[:text_rotation][]
     heads, letters = Float32[length(blocks)], Float32[]
-    first_letter = 1 + 8length(blocks)
+    first_letter = 1 + (8 + LEVEL_COLUMNS * LEVEL_SIZES) * length(blocks)
     for block in blocks
         area, long = 0.0f0, 0.0f0
         low, high = Vec2f(Inf), Vec2f(-Inf)
@@ -492,6 +492,7 @@ function strings(attr, places, outlines)
             long += ink[2]
         end
         append!(heads, (first(block) - 1, start, length(block), low..., high..., 2area / max(long, 1.0f-6)))
+        append!(heads, levels(outlines, view(letters, (start - first_letter + 1):length(letters)), low, high))
     end
     return append!(heads, letters)
 end
@@ -509,6 +510,98 @@ function ink_of(outlines, place, size)
         long += norm(b - a)
     end
     return abs(area), long
+end
+
+# ### How heavy a melting text looks
+#
+# `melting.wgsl` turns letters into drops: it computes for each pixel which share of its surroundings is ink, and where that is
+# more than a *level*, there is liquid. The drops look as heavy as the letters if they cover as much, so the level depends on
+# how thick and how close the letters are. To find it, look at many places in a part of the string, and count how many have how
+# much ink:
+#
+#     places    ▌
+#               ▌ ▖         ┊ the places with more ink than this
+#               ▌ ▌ ▖     ▗ ┊ ▗ ▖ ▖    are as many as all the ink fills
+#               ▌ ▌ ▌ ▌ ▌ ▌ ┊ ▌ ▌ ▌
+#     ink       0          level    1
+#
+# One level for the whole string would swallow a thin letter beside thick ones, so there is one for each of LEVEL_COLUMNS places
+# along the string, and for each of LEVEL_SIZES sizes of the drops. The shader has the same numbers.
+const LEVEL_COLUMNS, LEVEL_SIZES, LARGEST_DROP = 9, 4, 0.14f0
+
+function levels(outlines, letters, low, high)
+    all(isfinite, low) && all(high .> low) || return fill(0.5f0, LEVEL_COLUMNS * LEVEL_SIZES)
+    height = high[2] - low[2]
+    ## Squares around the string, with room for the drops.
+    room = LARGEST_DROP * height
+    side = (height + 2room) / 32
+    corner = low .- room
+    ink = ink_map(outlines, letters, corner, side, ceil(Int, (high[1] - low[1] + 2room) / side), 32)
+    sums = zeros(Float32, size(ink) .+ 1)
+    sums[2:end, 2:end] = cumsum(cumsum(ink; dims = 1); dims = 2)
+    found = Matrix{Float32}(undef, LEVEL_SIZES, LEVEL_COLUMNS)
+    part = (high[1] - low[1]) / (LEVEL_COLUMNS - 1) / side
+    for k in 1:LEVEL_SIZES
+        near = surroundings(sums, k / LEVEL_SIZES * room / side)
+        for column in 1:LEVEL_COLUMNS
+            middle = room / side + (column - 1) * part
+            columns = max(1, floor(Int, middle - part)):min(size(ink, 1), ceil(Int, middle + part))
+            filled = clamp(round(Int, sum(view(ink, columns, :))), 1, length(columns) * size(ink, 2))
+            found[k, column] = clamp(partialsort!(vec(near[columns, :]), filled; rev = true), 0.02f0, 0.5f0)
+        end
+    end
+    return vec(found)
+end
+
+# Which share of each square is ink, for `across` × `up` squares from `corner` on.
+function ink_map(outlines, letters, corner, side, across, up)
+    ## How the share changes from one square to the next one on the right.
+    changes = zeros(Float32, across + 1, up)
+    lines = 4
+    for letter in Iterators.partition(letters, 5)
+        from, size, place = Vec2f(letter[1], letter[2]), Vec2f(letter[3], letter[4]), Int(letter[5])
+        minimum(size) > 0 || continue
+        count, bands = Int(outlines[place + 1]), Int(outlines[place + 2])
+        for k in 0:(count - 1)
+            at = place + 2 + 2bands + 6k
+            ## An outline counts y from the top.
+            a, c, b = ((from + Vec2f(outlines[at + 2j + 1], 1 - outlines[at + 2j + 2]) .* size - corner) / side .* Vec2f(1, lines) for j in 0:2)
+            for line in max(1, ceil(Int, min(a[2], b[2]) + 0.5f0)):min(lines * up, ceil(Int, max(a[2], b[2]) - 0.5f0))
+                x = clamp(x_at(a, c, b, line - 0.5f0), 0, across - 0.001f0)
+                square, rest = floor(Int, x), x % 1
+                change = sign(b[2] - a[2]) / lines
+                changes[square + 1, cld(line, lines)] += change * (1 - rest)
+                changes[square + 2, cld(line, lines)] += change * rest
+            end
+        end
+    end
+    return clamp.(abs.(cumsum(changes; dims = 1)[1:across, :]), 0, 1)
+end
+# Where a parabola that goes only up or only down reaches the height `y`.
+function x_at(a, c, b, y)
+    k, h = a[2] - 2c[2] + b[2], c[2] - a[2]
+    root = sqrt(max(h^2 - k * (a[2] - y), 0))
+    q = h + (b[2] > a[2] ? root : -root)
+    t = q == 0 ? 0.0f0 : clamp((y - a[2]) / q, 0, 1)
+    return (1 - t)^2 * a[1] + 2t * (1 - t) * c[1] + t^2 * b[1]
+end
+
+# Which share of the surroundings of each square is ink, for drops that are `round` squares large. `sums` has the ink of all
+# squares to the left of and below each corner. One rectangle takes the place of the nine in `melting.wgsl`: with SPREAD, it
+# spreads the ink as far as they do.
+const SPREAD = 1.62f0
+function surroundings(sums, round)
+    across, up = size(sums) .- 1
+    half = SPREAD * round / 2
+    ## The ink up to each edge of the rectangles: first between two columns, then between two rows.
+    columns = [between(sums, clamp(i - 0.5f0 + side * half, 0, across), j) for i in 1:across, j in 1:(up + 1), side in (-1, 1)]
+    strips = columns[:, :, 2] .- columns[:, :, 1]
+    up_to(i, y) = (k = min(floor(Int, y), up - 1); (1 - y + k) * strips[i, k + 1] + (y - k) * strips[i, k + 2])
+    return [(up_to(i, clamp(j - 0.5f0 + half, 0, up)) - up_to(i, clamp(j - 0.5f0 - half, 0, up))) / (2half)^2 for i in 1:across, j in 1:up]
+end
+function between(sums, x, j)
+    i = min(floor(Int, x), size(sums, 1) - 2)
+    return (1 - x + i) * sums[i + 1, j] + (x - i) * sums[i + 2, j]
 end
 
 # ### Triangles
