@@ -278,8 +278,11 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
         text!(other, 50, 50; text = "off", fontsize = 40, align = (:center, :center), color = :black)
         amount(seen) = count_color(seen, :black)
         melts, written = transition(first, second), transition(empty, second)
-        ## Drops are thicker than strokes.
-        @test amount(melts(0.5)) > 1.2 * max(amount(melts(0)), amount(melts(1)))
+        ## The drops keep the ink of the letters, so that the text looks as heavy all the way.
+        ink(seen) = sum(pixel -> 1 - Float64(pixel[2]) / 255, seen)
+        rest = ink(melts(0)), ink(melts(1))
+        @test all(0.8 * minimum(rest) .< ink.(melts.(0.1:0.1:0.9)) .< 1.2 * maximum(rest))
+        @test melts(0.5) != melts(0)
         @test middle_of_ink(written(0.2))[3] > 0
         @test amount(written(0.4)) < amount(written(0.8)) < amount(written(1))
     end

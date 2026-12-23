@@ -417,6 +417,9 @@ function draw!(core::Core, group::Group, scene::Scene, area::Rectangle, numbers:
         pipeline = numbers ? pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) & ~HARD | NUMBERS) : plot.pipeline
         if kind.pieces == EACH_FACE
             draw_indexed!(core.commands, pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
+        elseif kind.pieces == EACH_STRING
+            ## As many corners as `melting.wgsl` counts.
+            draw!(core.commands, pipeline, plot.group, 22, pieces)
         else
             draw!(core.commands, pipeline, plot.group, 4, pieces)
         end
