@@ -126,6 +126,9 @@ mutable struct Window
     seen::Bool
     # Whether the figure should be looked at: the screen has refreshed since the last time, or the window has a new size.
     refreshed::Bool
+    # Whether the window looks at the figure less often, because nothing changes, and what ends the pause between two looks.
+    rests::Bool
+    const woken::Base.Event
     const clock::ScreenClock
     # On macOS, what draws the window at a new size.
     resized::Any
@@ -139,7 +142,7 @@ function Window(title, width, height; visible = true)
     window == C_NULL && check(device(), false)
     state = Ref(look(window))
     rate = @viewer viewer_main_rate(app::Address)::UInt32
-    opened = WINDOWS[window] = Window(window, state, Event[], nothing, true, true, ScreenClock(state[].native, rate), Returns(nothing))
+    opened = WINDOWS[window] = Window(window, state, Event[], nothing, true, true, false, Base.Event(true), ScreenClock(state[].native, rate), Returns(nothing))
     listen_to_scrolls!()
     start_on_main_thread(() -> follow_screen(opened))
     return opened
