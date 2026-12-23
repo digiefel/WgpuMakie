@@ -53,11 +53,15 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     services::NamedTuple
     # The tools over the figure, once the user has moved the pointer there.
     tools::Union{Nothing, Tools}
+    # The elevation and the azimuth of each 3D axis before the user turned it.
+    views::IdDict{Makie.Axis3, NTuple{2, Float64}}
+    # The Cmd keys that the user holds during a click, while Makie takes them for Ctrl.
+    cmd::Vector{Makie.Keyboard.Button}
 end
 
 function make_screen(::Val{:julia}, scene, config; shares_window)
     updated = Observable(nothing)
-    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated), nothing)
+    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated), nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
 end
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
@@ -183,6 +187,7 @@ function Base.empty!(screen::JuliaScreen)
         screen.drawing = screen.unseen = nothing
         forget!(screen.description)
         screen.scene = screen.figure = screen.tools = nothing
+        empty!(screen.views)
     end
     return
 end
@@ -332,9 +337,39 @@ function take_event!(screen, events, event::Desktop.Moved)
 end
 # Makie numbers the buttons of the mouse and the keys as GLFW does.
 function take_event!(screen, events, event::Desktop.ButtonPressed)
+    is_left = event.button == Int(Makie.Mouse.left)
+    is_left && event.pressed && remember_views!(screen)
+    ## Makie resets an axis at a click with Ctrl, which on macOS is a click with the right button. So during a
+    ## click with Cmd, Makie hears of Ctrl instead.
+    cmd = is_left && event.pressed ? filter(in(events.keyboardstate), [Keyboard.left_super, Keyboard.right_super]) : Keyboard.Button[]
+    if !isempty(cmd) && !(Keyboard.left_control in events.keyboardstate)
+        screen.cmd = cmd
+        foreach(key -> press!(events, key, Keyboard.release), cmd)
+        press!(events, Keyboard.left_control, Keyboard.press)
+    end
+    ## Makie resets the zoom of a 3D axis, and leaves how the user turned it. This turns it back.
+    is_reset = is_left && event.pressed && !isempty(intersect((Keyboard.left_control, Keyboard.right_control), events.keyboardstate))
+    is_reset && turn_back!(screen, events.mouseposition[])
     events.mousebutton[] = Makie.MouseButtonEvent(Makie.Mouse.Button(event.button), event.pressed ? Makie.Mouse.press : Makie.Mouse.release)
+    if is_left && !event.pressed && !isempty(screen.cmd)
+        press!(events, Keyboard.left_control, Keyboard.release)
+        foreach(key -> press!(events, key, Keyboard.press), screen.cmd)
+        screen.cmd = Keyboard.Button[]
+    end
     return
 end
+
+# The user turns a 3D axis with the left button. So before the first press, each axis is as the code left it.
+axes_3d(screen) = isnothing(screen.figure) ? Makie.Axis3[] : filter(block -> block isa Makie.Axis3, screen.figure.content)
+remember_views!(screen) = foreach(axis -> get!(() -> (axis.elevation[], axis.azimuth[]), screen.views, axis), axes_3d(screen))
+function turn_back!(screen, place)
+    for axis in axes_3d(screen)
+        place in Rect2f(place_of(axis.scene)[2]...) || continue
+        axis.elevation[], axis.azimuth[] = screen.views[axis]
+    end
+    return
+end
+
 take_event!(screen, events, event::Desktop.KeyPressed) = press!(events, Makie.Keyboard.Button(event.key), Makie.Keyboard.Action(Int(event.action)))
 press!(events, key, action) = (events.keyboardbutton[] = Makie.KeyEvent(key, action); nothing)
 take_event!(screen, events, event::Desktop.Typed) = (events.unicode_input[] = event.character; nothing)
