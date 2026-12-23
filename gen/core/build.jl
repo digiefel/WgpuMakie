@@ -65,8 +65,9 @@ if ARGS[1] == "web"
             }"""))
         merge_copies!(program)
     end
-    exports = ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]
-    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
+    ## A page has no functions of Julia, so one that the core still needs makes the build fail.
+    flags = ["--unresolved-symbols=report-all"; ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]]
+    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$flags`), retarget = true)
     folder = joinpath(ROOT, "web")
     path = compile_executable(ViewerCore.LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
 else

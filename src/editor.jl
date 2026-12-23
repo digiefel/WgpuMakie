@@ -4,7 +4,7 @@
 #     viewer ── "editor_command" ──▶ _handle_editor_command! ── editor(command) ──▶ the figure changes
 #     viewer ◀── "sync_editor_state" ── sync_editor_state! ◀── editor.state ◀── and so does the state
 #
-# A figure made by `Grafico.figure(plot)` has an editor, and any other figure has one after
+# A figure made by `Figure(plot)` has an editor, and any other figure has one after
 # `Grafico.editor(figure)`. WgpuMakie finds it in the attributes of the figure, so it needs no Grafico.
 
 function _editor(screen)
@@ -35,14 +35,10 @@ function _follow_editor!(screen::Screen)
     editor = _editor(screen)
     editor === nothing && return sync_editor_state!(screen, NO_EDITOR_STATE)
     weak = WeakRef(screen)
-    push!(screen.editor_observers, on(editor.state) do state
+    push!(screen.editor_observers, on(editor.state) do _
         screen = weak.value
-        ## `_handle_editor_command!` sends the changes of the figure and then the state.
-        (screen === nothing || !screen.open || screen.running_command[]) && return
-        ## An undo from code can also have failed or changed the layout.
-        flush_updates!(screen; include_axes = true, include_layout = true)
-        # TODO: hold back the editor state too while the client applies messages.
-        sync_editor_state!(screen, state)
+        ## `_handle_editor_command!` sends the changes itself.
+        (screen === nothing || !screen.open || screen.running_command[]) || _show_edit!(screen, editor)
     end)
     return sync_editor_state!(screen, editor(Dict{String, Any}("cmd" => "read_state")))
 end
@@ -70,17 +66,21 @@ function _handle_editor_command!(screen::Screen, command::AbstractDict)
         screen.defer_flush[] = deferred
         screen.running_command[] = false
     end
-    if kind == "request_code"
-        _reply!(screen, Dict{String, Any}(
-            "op" => "code_export_reply", "code" => answer,
-            "include_imports" => editor.include_imports, "include_figure" => editor.include_figure,
-        ))
-    else
-        ## An edit that failed can have changed values without telling anyone, and put them back.
-        isnothing(editor.error) || _mark_all_changed!(screen)
-        # TODO: an edit of one attribute, such as a drag of a mark, flushes every axis and the layout.
-        flush_updates!(screen; include_axes = true, include_layout = true)
-    end
+    kind == "request_code" || return _show_edit!(screen, editor)
+    _reply!(screen, Dict{String, Any}(
+        "op" => "code_export_reply", "code" => answer,
+        "include_imports" => editor.include_imports, "include_figure" => editor.include_figure,
+    ))
+    return sync_editor_state!(screen, editor.state[])
+end
+
+# Send what the edit changed in the figure, and then the state of the editor.
+function _show_edit!(screen::Screen, editor)
+    ## An edit that failed can have changed values without telling anyone, and put them back.
+    isnothing(editor.error) || _mark_all_changed!(screen)
+    # TODO: an edit of one attribute, such as a drag of a mark, flushes every axis and the layout.
+    flush_updates!(screen; include_axes = true, include_layout = true)
+    # TODO: hold back the editor state too while the client applies messages.
     return sync_editor_state!(screen, editor.state[])
 end
 
@@ -161,5 +161,34 @@ function _extract_layout_meta(screen, figure::Makie.Figure)
         "figure_size" => Float32[max.(1, Base.size(figure.scene))...],
         "blocks" => blocks,
         "splits" => handles["splits"],
+    )
+end
+
+# ── The panel ──
+
+# Makie's `events(fig).scroll` gives only the steps of a scroll. While its listeners run, this holds what
+# the viewer tells about two fingers on a touchpad: how far down they moved the contents, in points, and
+# whether they `:started`, `:moved` or `:ended`. In a browser, which doesn't tell, the phase is `:unknown`.
+const FINGERS = Base.ScopedValues.ScopedValue{Union{Nothing, @NamedTuple{phase::Symbol, points::Float64}}}(nothing)
+
+# What Grafico's panel of the plot editor asks of a window. Its file `window.jl` says what each one does.
+function window_services(screen::Screen)
+    weak = WeakRef(screen)
+    function update_once(change!)
+        screen = weak.value
+        screen === nothing && return change!()
+        deferred, screen.defer_flush[] = screen.defer_flush[], true
+        try
+            change!()
+        finally
+            screen.defer_flush[] = deferred
+        end
+        flush_updates!(screen)
+        return
+    end
+    return (;
+        lock = FIGURE_LOCK, start = on_main_thread!, update_once, screen.updated,
+        fingers = () -> FINGERS[], moves_scenes = true,
+        open = title -> Screen(; title, visible = true, toolbar = false),
     )
 end

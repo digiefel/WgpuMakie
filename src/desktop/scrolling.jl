@@ -74,6 +74,8 @@
         end
         return
     end
+    # What the library calls on the main thread: see `App` in `src/host/app.jl`.
+    functions_for_library() = (@cfunction(resized_window, Cvoid, (Address,)), @cfunction(metal_layer, Ptr{Cvoid}, (Ptr{Cvoid},)))
     dlopen_framework(name) = ccall(:dlopen, Ptr{Cvoid}, (Cstring, Cint), "/System/Library/Frameworks/$name.framework/$name", 1)
 
     # A block, a function of Objective-C as an object. AppKit calls `invoke` for each event.
@@ -144,3 +146,4 @@ else
     listen_to_scrolls!() = nothing
 end
 Sys.islinux() || (read_scrolls!() = nothing)
+Sys.isapple() || (functions_for_library() = (C_NULL, C_NULL))

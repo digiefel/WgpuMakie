@@ -142,7 +142,8 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
                 waits() = screen.description.plots[objectid(plot)].changed
                 Desktop.place!(screen.window, 100, 100)
                 cover = Desktop.Window("WgpuMakie test", 700, 600)
-                Desktop.place!(cover, 100, 100)
+                ## The corners of a window are round on macOS, so the cover has to reach past those of the window below.
+                Desktop.place!(cover, 60, 60)
                 @test eventually(() -> !screen.window.seen)
                 sleep(0.2)
                 plot.color = :blue

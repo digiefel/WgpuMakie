@@ -888,6 +888,19 @@ pub struct EditorDocumentSnapshot {
     pub colorbar: Vec<(String, EditorEntryValue)>,
     pub code: String,
     pub error: Option<String>,
+    /// The times on the timeline of the edits where undo and redo go, in seconds.
+    #[serde(default)]
+    pub previous_step: Option<f64>,
+    #[serde(default)]
+    pub next_step: Option<f64>,
+}
+
+/// A place on the timeline of a figure's edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimelinePlace {
+    PreviousStep,
+    NextStep,
 }
 
 /// The time, duration and playback settings that the timeline bar under the figure shows.
@@ -1040,14 +1053,12 @@ pub enum EditorCommand {
         seq: u64,
         changes: Vec<LayoutChange>,
     },
-    /// Change the layout, and keep the layout before the change under `undo_id`.
     ChangeLayout {
-        undo_id: u64,
         change: LayoutChange,
     },
-    /// Exchange the layout of the figure and the one kept under `undo_id`, for undo and for redo.
-    RestoreLayout {
-        undo_id: u64,
+    /// Move along the timeline of the edits: undo and redo.
+    Seek {
+        to: TimelinePlace,
     },
     SetLayoutAttr {
         key: String,
@@ -1419,6 +1430,8 @@ mod tests {
                 colorbar: vec![],
                 code: "@plot data(rows) * mapping(x = :x)".into(),
                 error: None,
+                previous_step: None,
+                next_step: None,
             },
         };
         let code_reply = ServerMessage::CodeExportReply {
@@ -1486,7 +1499,6 @@ mod tests {
 
         let move_msg = ClientMessage::EditorCommand {
             command: EditorCommand::ChangeLayout {
-                undo_id: 3,
                 change: LayoutChange::MoveBlock {
                     block_id: 99,
                     place: BlockPlace::Beside { target_id: 10, side: Side::Right },

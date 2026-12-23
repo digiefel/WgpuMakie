@@ -67,8 +67,7 @@ end
 "What all windows of this Julia process share. A computer without a screen gives an error."
 const app = Base.OncePerProcess{App}() do
     signal = Base.AsyncCondition(_ -> notify(LOOK))
-    resized, layer = @static HAS_THREAD ? (C_NULL, C_NULL) :
-        (@cfunction(resized_window, Cvoid, (Address,)), @cfunction(metal_layer, Ptr{Cvoid}, (Ptr{Cvoid},)))
+    resized, layer = functions_for_library()
     card, glfw = device().card, GLFW()
     app = @viewer viewer_app(card::Address, glfw::Ptr{Cvoid}, cglobal(:uv_async_send)::Ptr{Cvoid}, signal.handle::Ptr{Cvoid}, resized::Ptr{Cvoid}, layer::Ptr{Cvoid})::Address
     app == C_NULL && check(device(), false)

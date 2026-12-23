@@ -52,7 +52,6 @@ include("protocol.jl")
 include("batch.jl")
 include("transport.jl")
 include("primitives.jl")
-include("scroll_area.jl")
 include("scene_sync.jl")
 include("names.jl")
 include("describe.jl")
@@ -62,9 +61,6 @@ include("screen.jl")
 include("julia_screen.jl")
 include("offline.jl")
 include("editor.jl")
-include("editor_panel/EditorPanel.jl")
-using .EditorPanel: plot_editor
-include("letters.jl")
 
 const LAST_INLINE = Ref{Union{Makie.Automatic, Bool}}(false)
 
@@ -112,7 +108,6 @@ for name in names(Makie; all = true)
 end
 
 export Screen, ScreenConfig
-public ScrollArea, content_height!, scroll!, set_visible!
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]
@@ -156,32 +151,6 @@ public ScrollArea, content_height!, scroll!, set_visible!
         sc_plot.markersize = 10
         _collect_flush_msgs!(scr, empty!(msgs); include_axes = true, include_layout = false)
 
-        ## The panel of the plot editor, for a plot of two layers with a setting for each kind of control.
-        entry(expr) = Dict{String, Any}("expr" => expr, "is_literal" => true)
-        layer(id, settings...) = Dict{String, Any}("id" => UInt32(id), "name" => nothing, "visible" => true, "data_expr" => nothing,
-            "mapping" => Any[], "analysis_expr" => nothing, "plottype_expr" => "Scatter", "is_statement_only" => false,
-            "visual_kwargs" => Any[Any[key, entry(code)] for (key, code) in settings])
-        layers = Any[
-            layer(1, "markersize" => "9", "marker" => ":circle", "color" => ":red", "colormap" => ":viridis", "cycle" => "1"),
-            layer(2, "markersize" => "8", "marker" => ":rect", "color" => ":blue", "colormap" => ":plasma", "cycle" => "2"),
-            layer(3)]
-        state = merge(NO_EDITOR_STATE, Dict{String, Any}("has_grafico" => true, "layers" => layers, "error" => "No such name",
-            "columns" => Any[Dict{String, Any}("name" => "V", "kind" => "number", "samples" => ["1", "2"])],
-            "header_mapping" => Any[Dict{String, Any}("role" => "x", "value_expr" => ":V", "label" => nothing, "transform_expr" => nothing)]))
-        ## Grafico makes the editor of a figure. This one shows a state and makes no edits.
-        editor = (; history = (; done = [], undone = []), state = Observable{Any}(state), selection = Observable{Any}(nothing),
-            brush_selection = Observable{Any}(nothing), include_imports = false, include_figure = false)
-        panel = EditorPanel.PlotEditor(scr, editor, state)
-        window = Screen(nothing, ScreenConfig("Layers", false, 1.0f0, (300, 760), :zoom))
-        window.scene, window.figure, window.open = panel.figure.scene, panel.figure, true
-        ## There is no viewer, so the window only notes which plots come and go.
-        window.defer_flush[] = true
-        Makie.push_screen!(window.scene, window)
-        EditorPanel.click_through!(panel) do
-            _collect_flush_msgs!(window, empty!(window.batch); reconcile_tree = true)
-        end
-        _clear_observers!(window)
-        window.open = false
         _clear_observers!(scr)
         scr.open = false
 

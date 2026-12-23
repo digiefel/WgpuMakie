@@ -86,7 +86,10 @@ notify_clock(clock) = nothing
         screen == clock.screen || follow!(clock, screen)
         clock.link == C_NULL && return sleep(1 / clock.rate)
         @ccall(CORE_VIDEO.CVDisplayLinkIsRunning(clock.link::Ptr{Cvoid})::Bool) || @ccall CORE_VIDEO.CVDisplayLinkStart(clock.link::Ptr{Cvoid})::Cint
-        late = Timer(_ -> isopen(clock.signal) && refreshed_screen(C_NULL, C_NULL, C_NULL, 0, C_NULL, clock.signal.handle), LONGEST_WAIT)
+        ## The timer's function can still run after `close(late)`, and by then the clock may be closed.
+        late = Timer(LONGEST_WAIT) do _
+            isopen(clock.signal) && refreshed_screen(C_NULL, C_NULL, C_NULL, 0, C_NULL, clock.signal.handle)
+        end
         try
             wait(clock.signal)
         finally
