@@ -117,12 +117,15 @@ end
     end
 
     @testset "the figure follows the edge of the window while the user drags it" begin
-        ## AppKit keeps Julia's main thread until the user lets go, and only calls `window.resized` for each new size.
-        sizes, resized = Set{NTuple{2, Int}}(), window.resized
-        window.resized = () -> (push!(sizes, size(window)); resized())
-        post(mouse(window, LEFT_DOWN, 399, 100), (mouse(window, LEFT_DRAGGED, 399 + 5i, 100) for i in 1:20)..., mouse(window, LEFT_UP, 499, 100))
+        ## AppKit keeps Julia's main thread until the user lets go, and only calls `window.resized` for each new size. It skips places of the
+        ## mouse that wait in the queue together, so each new size brings the next one.
+        sizes, resized = NTuple{2, Int}[], window.resized
+        x = Ref(399)
+        next() = x[] < 499 ? mouse(window, LEFT_DRAGGED, x[] += 10, 100) : mouse(window, LEFT_UP, x[], 100)
+        window.resized = () -> (push!(sizes, size(window)); resized(); post(next()))
+        post(mouse(window, LEFT_DOWN, x[], 100), next())
         @test eventually(() -> size(fig.scene) == (500, 300) && window.is_drawn)
-        @test length(sizes) > 5
+        @test unique(sizes) == [round.(Int, (width, 300) .* window.scale) for width in 410:10:500]
         window.resized = resized
     end
     close(screen)
