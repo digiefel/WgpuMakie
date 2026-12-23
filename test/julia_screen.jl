@@ -98,6 +98,17 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test Makie.pick(fig, Point2f(75, 75)) == (meshes, 2)
     end
 
+    @testset "pick finds the square under the mouse, whatever its color comes from" begin
+        for color in (:red, [:red, :blue, :lime], 1:3), marker in (:rect, :diamond)
+            fig = Figure(size = (100, 100))
+            scene = Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = campixel!)
+            squares = scatter!(scene, [20, 50, 80], [50, 50, 50]; color, marker, markersize = 20)
+            Makie.colorbuffer(fig)
+            @test Makie.pick(fig, Point2f(50, 50)) == (squares, 2)
+            @test Makie.pick(fig, Point2f(35, 50)) == (nothing, 0)
+        end
+    end
+
     @testset "A window shows the figure and its changes" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])

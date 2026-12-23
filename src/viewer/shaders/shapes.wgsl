@@ -13,6 +13,9 @@ struct Corner {
   // Where the letter comes in its text, from 0 to 1.
   @location(3) @interpolate(flat) late: f32,
   //#end
+  //#if SQUARE
+  @location(3) @interpolate(flat) color: vec4f,
+  //#end
 }
 
 fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
@@ -62,8 +65,16 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   let right_px = 0.5 * scene.size * (right.xy - center.xy / center.w * right.w) / center.w;
   let up_px = 0.5 * scene.size * (up.xy - center.xy / center.w * up.w) / center.w;
   out.pixels = abs(size) * max(vec2f(length(right_px), length(up_px)), vec2f(1e-6));
+  //#if SQUARE
+  // The two triangles are the marker itself. So the graphics card finds which samples it covers, and all pixels of it have one color. The
+  // cost of a million small markers is in their pixels, so this makes them several times faster.
+  out.color = final_color(color_at(i));
+  if (out.color.a <= 0) { return out; }
+  let room = 0.5 * (plot.filled - 1) * out.pixels;
+  //#else
   // The room around the shape for its soft edge, its stroke and its glow.
-  let room = 1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth);
+  let room = vec2f(1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
+  //#end
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
   let local = (side - 0.5) * (1 + 2 * room / out.pixels);
   out.uv = 0.5 + vec2f(local.x, -local.y);
@@ -194,6 +205,13 @@ fn fill_color(in: Corner) -> vec4f {
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
+  //#if SQUARE
+  //#if NUMBERS
+  out.part = numbered(in.piece);
+  //#else
+  out.color = vec4f(in.color.rgb, 1);
+  //#end
+  //#else
   let fill = fill_color(in);
   // The stroke lies outside the shape, or inside it if its width is negative.
   let stroke = plot.strokewidth * scene.px;
@@ -252,6 +270,7 @@ fn fill_color(in: Corner) -> vec4f {
   out.part = numbered(in.piece);
   //#end
   paint(&out, color, in.at.z);
+  //#end
   //#end
   return out;
 }
