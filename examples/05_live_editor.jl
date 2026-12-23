@@ -19,7 +19,7 @@ spec = @plot data(rows) * mapping(:x => "Time (s)", :signal => "Signal (V)"; col
     Inspector(:series; title = "Signal Trace", digits = 4)
 end
 
-fig = Grafico.figure(spec)
+fig = Figure(spec)
 
 screen = display(fig; title = "WgpuMakie Live Editor")
 isinteractive() || wait(screen)

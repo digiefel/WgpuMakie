@@ -255,7 +255,7 @@ function place_of(scene::Scene)
     end
     around = place = nothing
     for each in reverse(path)
-        offset = Vec2f(scene_offset(each))
+        offset = scene_offset(each)
         if offset != Vec2f(0) && !isnothing(around)
             shown = isnothing(shown) ? around : intersect(shown, around)
         end
