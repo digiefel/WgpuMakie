@@ -38,7 +38,7 @@ jobs:
           version: "1.13"
       - uses: julia-actions/cache@v2
       - run: julia --project=. -e 'using Pkg; Pkg.test(test_args = ["desktop"])'
-      # The core as a library for programs without Julia.
+      # The viewer as a library for programs without Julia.
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl library library
       - run: julia --project=. test/library.jl library
@@ -77,7 +77,7 @@ jobs:
           run=""
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
           $run julia --project=. -e 'using Pkg; Pkg.test(test_args = ["native"])'
-      # The core as a library for programs without Julia.
+      # The viewer as a library for programs without Julia.
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl library library
       - run: julia --project=. test/library.jl library

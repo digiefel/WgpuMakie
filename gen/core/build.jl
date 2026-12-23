@@ -1,18 +1,21 @@
-# Compile the core of the viewer to a file that needs no Julia. StaticCompiler does it, which leaves out Julia's runtime: the
-# garbage collector, the compiler and the errors. So the build fails if the core needs one of them, and then says where.
+# Compile the viewer to one file that needs no Julia. StaticCompiler does it, which leaves out Julia's runtime: the garbage
+# collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-#     julia --project=gen/core gen/core/build.jl web               web/core.wasm, for web pages
-#     julia --project=gen/core gen/core/build.jl library <folder>  a library for this system, for programs in other languages
+#     julia --project=gen/core gen/core/build.jl web               web/core.wasm, for web pages: the core
+#     julia --project=gen/core gen/core/build.jl library <folder>  a library for this system, for programs in other languages:
+#                                                                  the core, the host and wgpu
 using StaticCompiler
 using StaticCompiler: @override, StaticTarget, LLDToolchain
 using StaticTools: StaticTools, StaticString
 using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
-import LLD_jll
+import LLD_jll, p7zip_jll
+using Downloads: download
+using SHA: sha256
 
 const ROOT = dirname(dirname(@__DIR__))
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
-using .ViewerCore: Address, LIBRARY
+using .ViewerCore: Address
 
 # A program without Julia has no errors, so it ends.
 @override @noinline ViewerCore.fault() = Base.llvmcall(("""
@@ -60,15 +63,16 @@ if ARGS[1] == "web"
             }"""))
         merge_copies!(program)
     end
-    exports = ["--export=$(nameof(f))" for (f, _) in LIBRARY]
+    exports = ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]
     target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
     folder = joinpath(ROOT, "web")
-    path = compile_executable(LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
+    path = compile_executable(ViewerCore.LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
 else
     @override ViewerCore.take(bytes::Int) = Address(StaticTools.malloc(bytes))
     @override ViewerCore.let_go(block::Address) = (StaticTools.free(Ptr{Cvoid}(block)); nothing)
+    include("host.jl")
     folder = mkpath(ARGS[2])
-    path = compile_shlib(LIBRARY, mktempdir(), "viewer_core"; llvm_finalize = merge_copies!)
+    path = compile_shlib([ViewerCore.LIBRARY; Desktop.LIBRARY; CALLBACKS], mktempdir(), "wgpu_makie_viewer"; llvm_finalize = merge_copies!, cflags = link_wgpu())
 end
 file = cp(path, joinpath(folder, basename(path)); force = true)
 println(file, ": ", filesize(file) ÷ 1000, " kB")
