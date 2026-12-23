@@ -113,6 +113,9 @@ try {
   await until('a character', async () => (await state()).keys?.includes('typed-@'))
   check('a character typed with AltGr reaches Makie', true)
   check('F5 stays with the browser', left)
+  await page.keyboard.press('Control+b')
+  await until('Ctrl + B', async () => (await state()).keys.split(',').includes('b'))
+  check('Ctrl + B is a command and types no letter', !(await state()).keys.includes('typed-b'))
 
   const send = await page.context().newCDPSession(page)
   const touch = (type, ...points) => send.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })

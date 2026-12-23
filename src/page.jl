@@ -10,6 +10,15 @@
 #
 # For Julia, a page is a window of a [`JuliaScreen`](@ref). It has no screen whose refreshes could say when to look for changes, so
 # a timer does.
+#
+# A message takes a while to the page, and its confirmation takes a while back. So Julia sends the next changes before the page has
+# confirmed the ones before:
+#
+#     Julia   ──1──2──3──4──5──6──7──▶      6 messages are under way when the first confirmation arrives
+#     page    ◀─────────────1──2──3──
+#
+# If the page or the connection can't keep up, messages queue, and each confirmation takes longer than for a message that travels alone.
+# Then Julia lets fewer messages be under way, so that the picture stays close to what the user does (see `confirm!`).
 
 "The page that shows a figure: `send` gets the bytes of each message for it."
 mutable struct Page
@@ -24,11 +33,16 @@ mutable struct Page
     # The number of messages that `send` got, and of those that the page has drawn.
     sent::Int
     drawn::Int
+    # When Julia sent each message that the page has not drawn yet, oldest first, and whether it was the only one under way.
+    const under_way::Vector{Tuple{Float64, Bool}}
+    # How many messages can be under way, and the seconds until the confirmation of the last one that travelled alone.
+    allowed::Int
+    alone::Float64
     # Whether Julia should look for changes.
     refreshed::Bool
     timer::Union{Nothing, Timer}
 end
-Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], ReentrantLock(), 0, 0, false, nothing)
+Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, nothing)
 
 "The times per second that Julia looks for changes of a figure in a page."
 const PAGE_RATE = 60
@@ -40,9 +54,9 @@ function Base.getproperty(page::Page, name::Symbol)
     return getfield(page, name)
 end
 Base.isopen(page::Page) = !isnothing(page.timer)
-# Changes wait until the page has drawn those before. So a slow page skips pictures and never falls behind.
+# Changes wait while enough messages are under way. So a slow page skips pictures.
 function look_again!(page::Page)
-    page.is_drawn || return
+    @lock(page.lock, length(page.under_way) < page.allowed) || return
     page.refreshed = true
     notify(Desktop.LOOK)
     return
@@ -71,7 +85,10 @@ Desktop.tell!(figure::PageFigure, bytes, arrays; last) = send!(figure.page, with
 # If `send` fails, for example because the connection is gone, the page is closed. The figures in other pages and windows go on.
 function send!(page::Page, bytes)
     isopen(page) || return
-    page.sent += 1
+    @lock page.lock begin
+        page.sent += 1
+        push!(page.under_way, (time(), isempty(page.under_way)))
+    end
     try
         ## `send` can be newer than the task that shows the figures.
         Base.invokelatest(page.send, bytes)
@@ -103,8 +120,19 @@ function receive!(page::Page, bytes::AbstractVector{UInt8})
     look_again!(page)
     return
 end
+# The page has drawn the first `count` messages. If they took hardly longer than a message that travels alone, one more can be under way
+# for each. Otherwise some waited for others, and half as many can be under way.
 function confirm!(page::Page, count::Integer)
-    page.drawn = max(page.drawn, Int(count))
+    now = time()
+    @lock page.lock begin
+        page.drawn = max(page.drawn, Int(count))
+        while length(page.under_way) > max(page.sent - page.drawn, 0)
+            sent, is_alone = popfirst!(page.under_way)
+            is_alone && (page.alone = now - sent)
+            waited = now - sent > 1.25 * page.alone + 2 / PAGE_RATE
+            page.allowed = waited ? max(page.allowed ÷ 2, 1) : min(page.allowed + 1, PAGE_RATE)
+        end
+    end
     look_again!(page)
     return
 end

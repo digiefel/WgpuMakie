@@ -50,23 +50,31 @@
 # color and the width have to be the same all along the line, and it can't have dashes, because they follow the
 # length through all points.
 
-# The fewest pieces of a plot that is drawn in parts, with layers and without them, and for a mesh scatter plot the triangles of all its
-# meshes. A smaller plot is drawn whole, because the test would take longer than drawing the hidden pieces. The Rust viewer got faster
-# from there on with an M1 Pro. TODO: measure it for this viewer.
-const LARGE_WITH_LAYERS, LARGE, LARGE_TRIANGLES = 250_000, 800_000, 19_200_000
-# The fewest points of a line that is drawn with fewer. TODO: measure where it gets faster.
+# The fewest pieces of a plot that is drawn in parts, and for a mesh scatter plot the triangles of all its meshes. A smaller plot is
+# drawn whole, because the test can take longer than drawing the hidden pieces. Milliseconds for a picture of 3000 x 1726 pixels, with an
+# M1 Pro:
+#
+#     markers      on a sphere         loose in space      in a plane, with layers
+#                  whole   in parts    whole   in parts    whole   in parts
+#     125,000        7.4        5.1      1.3        3.8      5.8        5.8
+#     250,000       12.6        7.6      3.7        6.2     10.6        7.2
+#     500,000       24.1       12.6      4.9        6.4     19.3       10.8
+#     1,000,000     52.9       23.7      8.7       10.1     39.5       18.2
+#
+# In a loose cloud, few markers hide others, so the test only costs time, and never more than 2.5 ms.
+const LARGE, LARGE_TRIANGLES = 250_000, 19_200_000
+# The fewest points of a line that is drawn with fewer. With 20,000 points both ways take 8 ms, and with 125,000 it is 50 ms against 17.
 const LARGE_LINE = 20_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
-# Whether a plot has at least as many pieces as `limit`, or as the limit of a test.
-function is_large(core::At{Core}, plot::At{Plot}, limit::Int)
+# Whether a plot has at least `LARGE` pieces, or as many as the limit of a test.
+function is_large(core::At{Core}, plot::At{Plot})
     kind, count = KINDS[plot.kind], count_pieces(core, plot)
     count <= MOST_PIECES || return false
-    core.fewest_pieces > 0 && (limit = core.fewest_pieces)
-    kind.pieces in (EACH_POINT, EACH_SEGMENT) && return count >= limit
+    kind.pieces in (EACH_POINT, EACH_SEGMENT) && return count >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE)
     kind.pieces == EACH_PLACE || return false
-    core.fewest_pieces > 0 && return count >= limit
+    core.fewest_pieces > 0 && return count >= core.fewest_pieces
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
 end
 
@@ -101,15 +109,11 @@ end
 
 # Decide it for the plots of a group, which are in the order of drawing.
 function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
-    in_parts = has_large(core, figure, plots, LARGE_WITH_LAYERS)
+    in_parts = has_large(core, figure, plots)
     layers = in_parts && find_depths!(core, figure, plots)
-    if in_parts && !layers
-        in_parts = has_large(core, figure, plots, LARGE)
-    end
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts
     in_parts && make_farthest!(core, figure)
-    limit = layers ? LARGE_WITH_LAYERS : LARGE
     if layers
         ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
@@ -121,7 +125,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     next = 0
     for k in plots
         plot = figure.plots[k]
-        way = is_thinned(core, figure.scenes[plot.scene], plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot, limit) ? IN_PARTS : ALL_PIECES
+        way = is_thinned(core, figure.scenes[plot.scene], plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : ALL_PIECES
         plot.changed |= way != plot.way || layers != plot.has_layers
         plot.way, plot.has_layers = way, layers
         layers || continue
@@ -136,11 +140,11 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     return nothing
 end
 
-is_part(core::At{Core}, plot::At{Plot}, limit::Int) = is_large(core, plot, limit) && (plot.see_through || hides(core, plot))
-function has_large(core::At{Core}, figure::At{Figure}, plots::List{Int}, limit::Int)
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || hides(core, plot))
+function has_large(core::At{Core}, figure::At{Figure}, plots::List{Int})
     for k in plots
         plot = figure.plots[k]
-        is_part(core, plot, limit) && !is_thinned(core, figure.scenes[plot.scene], plot) && return true
+        is_part(core, plot) && !is_thinned(core, figure.scenes[plot.scene], plot) && return true
     end
     return false
 end
@@ -167,7 +171,7 @@ function keeps_order(core::At{Core}, figure::At{Figure}, plots::List{Int}, layer
         hides(core, plot) || continue
         in_line = !layers && looks_along_axis(figure.scenes[plot.scene], plot)
         ## Two pieces of it can have one depth, and then the later one has to be on top.
-        in_line && is_large(core, plot, LARGE) && return false
+        in_line && is_large(core, plot) && return false
         for i in 1:(n - 1)
             before = figure.plots[plots[i]]
             (hides(core, before) || before.see_through) && continue

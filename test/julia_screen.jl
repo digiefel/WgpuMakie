@@ -216,6 +216,24 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "A tick tells whether the figure got a new picture" begin
+        fig = Figure(size = (300, 200))
+        points = Observable([Point2f(1, 1), Point2f(2, 2)])
+        scatter!(Axis(fig[1, 1]; limits = (0, 3, 0, 3)), points)
+        states, moves = Makie.TickState[], Ref(true)
+        on(events(fig).tick) do tick
+            push!(states, tick.state)
+            moves[] && (points[] = [Point2f(1, 1), Point2f(2, 1 + length(states) % 2)])
+        end
+        screen = WgpuMakie.display_in_client(identity, fig; size = (300, 200), viewer = :julia)
+        ## The page draws each message at once.
+        last_are(state) = (WgpuMakie.confirm!(screen, 1_000_000); length(states) > 10 && all(==(state), states[(end - 5):end]))
+        @test eventually(() -> last_are(Makie.RegularRenderTick))
+        moves[] = false
+        @test eventually(() -> last_are(Makie.SkippedRenderTick))
+        close(screen)
+    end
+
     @testset "A page gets the figure and its changes, one after the other" begin
         fig = Figure(size = (300, 200))
         color = Observable(:red)
@@ -233,6 +251,35 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test size(Makie.colorbuffer(screen)) == (600, 800) && length(messages) == 2
         close(screen)
         @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+    end
+
+    # Change a figure in a page for 3 seconds. `draw` gets the time when Julia sent a message, and returns once the page has drawn it. The
+    # result is how many messages were under way at most in the last second.
+    function most_under_way(draw)
+        color = Observable(:red)
+        arrived = Channel{Float64}(Inf)
+        screen = WgpuMakie.display_in_client(bytes -> Base.put!(arrived, time()), scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+        page = Threads.@spawn for (i, sent) in enumerate(arrived)
+            draw(sent)
+            WgpuMakie.confirm!(screen, i)
+        end
+        most, start = 0, time()
+        while time() - start < 3
+            color[] = color[] === :red ? :blue : :red
+            sleep(0.02)
+            time() - start > 2 && (most = max(most, length(screen.window.under_way)))
+        end
+        close(screen)
+        close(arrived)
+        wait(page)
+        return most
+    end
+
+    @testset "A page far away gets the next changes early, and a slow page waits for few" begin
+        ## The connection delays each message and its confirmation by 0.3 s together.
+        @test most_under_way(sent -> sleep(max(sent + 0.3 - time(), 0.001))) > 4
+        ## The page takes 0.1 s to draw a message, so the next ones wait for it.
+        @test most_under_way(sent -> sleep(0.1)) <= 3
     end
 
     @testset "A page whose connection fails closes, and the others go on" begin
@@ -596,6 +643,9 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         described() = length(describe!(description, fig)), sum(Desktop.count_bytes, values(description.new_arrays); init = 0)
         @test described()[2] > 80_000
         @test described() == (length(WgpuMakie.frame(empty!(WgpuMakie.Batch()))), 0)
+        ## A new size of the figure moves the axis and its ticks, and the points stay.
+        resize!(fig, 350, 220)
+        @test described()[2] < 10_000
         points.color = :red
         messages, arrays = described()
         @test messages < 3_000 && arrays == 0

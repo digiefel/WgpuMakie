@@ -108,7 +108,7 @@ julia --project=gen/core gen/core/build.jl library
 
 On Linux and Windows the windows have a thread of the library, so they follow their size, show their figure and close while the
 REPL computes or collects garbage. Makie answers the user on Julia's main thread, so zooming waits for the REPL. On macOS, the
-windows wait for the main thread, and the thread of the library only draws. The docstring of `WgpuMakie.JuliaScreen` says what the viewer lacks so far.
+windows wait for the main thread, and the thread of the library only draws.
 
 ## The Rust crates
 

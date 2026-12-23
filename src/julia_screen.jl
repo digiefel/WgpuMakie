@@ -23,8 +23,10 @@ in a window, in a web page ([`display_in_client`](@ref)) and into pictures.
 
 While the pointer is over a figure, a bar in its corner has tools to zoom, to select points and to read their values: see
 [`Tools`](@ref). The user can also drag the legends and plots of a figure to another place: see [`Move`](@ref).
+In a figure of Grafico, the plus button of the bar adds text and shapes.
 
-TODO: It lacks some of what the program in Rust adds to Makie: to add text and shapes with the mouse, and to move them.
+The plot editor in a panel of the window is only in the viewer in Rust. Here, a button of the bar opens Grafico's own editor. Only the
+viewer in Rust saves SVG files too.
 """
 mutable struct JuliaScreen <: Makie.MakieScreen
     config::ScreenConfig
@@ -43,6 +45,8 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     # The times of the first and of the last tick of the figure, by `time_ns()`.
     opened::UInt64
     ticked::UInt64
+    # Whether the figure got a new picture since its last tick, which the next tick tells.
+    is_new::Bool
     open::Bool
     closed::Base.Event
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
@@ -63,7 +67,7 @@ end
 
 function make_screen(::Val{:julia}, scene, config; shares_window)
     updated = Observable(nothing)
-    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
 end
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
@@ -120,6 +124,20 @@ function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unuse
         end
     end
     return screen
+end
+
+# Makie's own methods leave out the figure, so its editor and the setting `scroll` would not work.
+function Base.display(screen::Union{Screen, JuliaScreen}, figure::Makie.FigureLike; update = true, unused...)
+    update && Makie.update_state_before_display!(figure)
+    return display(screen, Makie.get_scene(figure); figure = Makie.get_figure(figure), unused...)
+end
+function Makie.colorbuffer(screen::JuliaScreen, format::Makie.ImageStorageFormat; settings...)
+    picture = Makie.colorbuffer(screen; settings...)
+    return format == Makie.GLNative ? Makie.jl_to_gl_format(picture) : picture
+end
+
+function Makie.backend_show(::JuliaScreen, ::IO, ::MIME"image/svg+xml", ::Scene, figure = nothing)
+    return error("The viewer in Julia saves no SVG files. Save the figure as a PNG, or as an SVG with `WgpuMakie.activate!(viewer = :rust)` or with CairoMakie.")
 end
 
 function attach!(screen::JuliaScreen, scene::Scene, figure)
@@ -247,7 +265,8 @@ function show_changes!(screen::JuliaScreen)
     screen.window.refreshed = false
     try
         take_events!(screen)
-        state = screen.window.is_drawn ? Makie.SkippedRenderTick : Makie.RegularRenderTick
+        state = screen.is_new ? Makie.RegularRenderTick : Makie.SkippedRenderTick
+        screen.is_new = false
         screen.ticked = Makie.next_tick!(Makie.events(screen.scene).tick, state, screen.opened, screen.ticked)
     catch error
         @error "A listener of the figure's events failed" exception = (error, catch_backtrace())
@@ -309,13 +328,13 @@ function tell_library!(screen::JuliaScreen)
         isempty(batch) && return
         Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = batch.used)
         empty!(screen.description.new_arrays)
+        screen.is_new = true
     catch
         ## An attribute can have a wrong value. By then the description counts changes as told that the library never got.
         start_drawing!(screen)
         rethrow()
     end
-    isnothing(screen.window) && return
-    wake(screen.window)
+    isnothing(screen.window) || wake(screen.window)
     notify(screen.updated)
     return
 end
