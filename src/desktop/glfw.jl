@@ -51,7 +51,7 @@ struct VideoMode
     red::Cint
     green::Cint
     blue::Cint
-    pictures_per_second::Cint
+    frames_per_second::Cint
 end
 
 # The numbers of `glfw3.h`.
@@ -102,7 +102,7 @@ GetVideoMode(monitor) = unsafe_load(ccall(address(:glfwGetVideoMode), Ptr{VideoM
 
 # Call the C functions of the windows for what happened. Julia's garbage collector runs while these wait.
 PollEvents() = @ccall gc_safe = true $(address(:glfwPollEvents))()::Cvoid
-WaitEvents(seconds) = @ccall gc_safe = true $(address(:glfwWaitEventsTimeout))(seconds::Cdouble)::Cvoid
+WaitEvents() = @ccall gc_safe = true $(address(:glfwWaitEvents))()::Cvoid
 "End `WaitEvents` on the thread that waits in it. Any thread can call this."
 PostEmptyEvent() = ccall(address(:glfwPostEmptyEvent), Cvoid, ())
 

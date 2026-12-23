@@ -26,6 +26,9 @@ inspector_meta(plot) = (batch = WgpuMakie.Batch(); batch.messages = 1; map = Wgp
 # What the viewer gets about an axis.
 axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); only(WgpuMakie.messages(batch))["axis"])
 
+"What the editor of the figure of `screen` shows."
+editor_state(screen) = WgpuMakie._editor(screen)(Dict("cmd" => "read_state"))
+
 @testset "WgpuMakie Phase 1A" begin
     @test Makie.current_backend() === WgpuMakie
     # The sizes below are in pixels, so one pixel for each unit of the figure.
@@ -281,7 +284,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         scr = Makie.getscreen(fig.scene)
         @test !isnothing(scr)
 
-        snap = WgpuMakie._build_editor_snapshot(scr)
+        snap = editor_state(scr)
         @test snap["has_grafico"] == true
         @test snap["available_columns"] == ["grp", "x", "y"]
         @test startswith(snap["code"], "@plot data(")
@@ -291,7 +294,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_visual", "layer_id" => 1, "key" => "markersize", "expr" => "6 * 4"),
         ))
-        @test scr.last_editor_error === nothing
+        @test WgpuMakie._editor(scr).error === nothing
         @test occursin("markersize = 24", repr(Grafico.graphic(fig)[]))
         img2 = Makie.colorbuffer(fig; update = true)
         @test img1 != img2
@@ -328,9 +331,9 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "op" => "editor_command",
             "command" => Dict("cmd" => "request_code", "include_imports" => true, "include_figure" => true),
         ))
-        @test scr.editor_include_imports == true
-        @test scr.editor_include_figure == true
-        full_code = WgpuMakie._build_editor_snapshot(scr)["code"]
+        @test WgpuMakie._editor(scr).include_imports == true
+        @test WgpuMakie._editor(scr).include_figure == true
+        full_code = editor_state(scr)["code"]
         @test startswith(full_code, "using Makie, Grafico")
         @test occursin("fig = figure(plot)", full_code)
 
@@ -339,14 +342,14 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_visual", "layer_id" => 1, "key" => "markersize", "expr" => "1 + * )"),
         ))
-        @test scr.last_editor_error !== nothing
+        @test WgpuMakie._editor(scr).error !== nothing
 
         # Valid edit clears error state; the Scatter line is now the second line
         WgpuMakie._handle_viewer_event!(scr, Dict(
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_visual", "layer_id" => 2, "key" => "markersize", "expr" => "12"),
         ))
-        @test scr.last_editor_error === nothing
+        @test WgpuMakie._editor(scr).error === nothing
         close(scr)
 
         # Plain Makie fallback editing (axes + plot attributes) + custom callback tooltip
@@ -354,9 +357,10 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         pax = Axis(pfig[1, 1]; title = "Before", xlabel = "t")
         pplt = scatter!(pax, [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]; markersize = 10, color = :steelblue,
             inspector_label = (_, idx, pos) -> "cb:$idx")
+        Grafico.editor(pfig)
         pimg1 = Makie.colorbuffer(pfig)
         pscr = Makie.getscreen(pfig.scene)
-        @test WgpuMakie._build_editor_snapshot(pscr)["has_grafico"] == false
+        @test editor_state(pscr)["has_grafico"] == false
 
         aid = UInt64(objectid(pax))
         pid = UInt64(objectid(pplt))
@@ -383,57 +387,32 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
 
     include("editor_panel.jl")
 
-    @testset "Undo and redo edits" begin
-        edit(screen, cmd; settings...) = WgpuMakie._handle_editor_command!(screen,
-            Dict{String, Any}("cmd" => cmd, (string(k) => v for (k, v) in settings)...))
+    @testset "An undo from code shows in the window and in the viewer's editor" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        dots = scatter!(ax, 1:3; color = :red)
+        Makie.colorbuffer(fig)
+        screen = Makie.getscreen(fig.scene)
+        ## The figure gets its editor after its display.
+        editor = Grafico.editor(fig)
+        first_picture = Makie.colorbuffer(fig)
+        WgpuMakie._handle_viewer_event!(screen, Dict("op" => "editor_command",
+            "command" => Dict("cmd" => "set_plot_attr", "plot_id" => objectid(dots), "key" => "color", "expr" => ":blue")))
+        @test Makie.colorbuffer(fig) != first_picture
+        @test Grafico.undo!(fig)
+        @test Makie.colorbuffer(fig) == first_picture
+        close(screen)
+    end
+
+    @testset "A figure without an editor shows how to get one" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1]; title = "Wind")
-        dots = scatter!(ax, 1:3; color = :red)
-        @test_throws ArgumentError WgpuMakie.undo!(fig)
         Makie.colorbuffer(fig)
         screen = Makie.getscreen(fig.scene)
-        @test !WgpuMakie.undo!(fig)
-        edit(screen, "set_axis_attr"; axis_id = objectid(ax), key = "title", expr = "\"Rain\"")
-        ## A drag sends many edits of one setting, and they are undone together.
-        for color in (":blue", ":green")
-            edit(screen, "set_plot_attr"; plot_id = objectid(dots), key = "color", expr = color)
-        end
-        edit(screen, "add_mark"; axis_id = objectid(ax), code = "hlines!(ax, 2)")
-        edit(screen, "set_layout_attr"; key = "colgaps", expr = "3")
-        ## An edit that fails is not in the history.
-        edit(screen, "set_plot_attr"; plot_id = objectid(dots), key = "color", expr = "no_such_name")
-        shown() = (ax.title[], dots.color[] == Makie.to_color(:red), length(ax.scene.plots))
-        @test shown() == ("Rain", false, 2)
-        foreach(_ -> @test(WgpuMakie.undo!(fig)), 1:2)
-        @test shown() == ("Rain", false, 1)
-        @test WgpuMakie.undo!(fig)
-        @test shown() == ("Rain", true, 1)
-        @test WgpuMakie.undo!(fig)
-        @test shown() == ("Wind", true, 1)
-        @test !WgpuMakie.undo!(fig)
-        foreach(_ -> WgpuMakie.redo!(fig), 1:4)
-        @test shown() == ("Rain", false, 2)
-        WgpuMakie.undo!(fig)
-        ## After a new edit, there is nothing to redo.
-        edit(screen, "set_axis_attr"; axis_id = objectid(ax), key = "title", expr = "\"Sun\"")
-        @test !WgpuMakie.redo!(fig)
-        close(screen)
-
-        fig = Grafico.figure(@plot data((; x = 1:3, y = 1:3)) * mapping(:x, :y) * visual(Scatter; markersize = 9))
-        Makie.colorbuffer(fig)
-        screen = Makie.getscreen(fig.scene)
-        source = Grafico.graphic(fig)
-        first_plot = source[]
-        edit(screen, "set_visual"; layer_id = 1, key = "markersize", expr = "20")
-        edit(screen, "add_layer"; plottype_expr = "Lines")
-        second_plot = source[]
-        WgpuMakie.undo!(fig); WgpuMakie.undo!(fig)
-        @test source[] === first_plot
-        WgpuMakie.redo!(fig); WgpuMakie.redo!(fig)
-        @test source[] === second_plot
-        ## The code changes the plot, which undo would take back without a trace.
-        source[] = first_plot
-        @test !WgpuMakie.undo!(fig)
+        @test_throws ArgumentError WgpuMakie.plot_editor(fig)
+        WgpuMakie._handle_viewer_event!(screen, Dict("op" => "editor_command",
+            "command" => Dict("cmd" => "set_axis_attr", "axis_id" => objectid(ax), "key" => "title", "expr" => "\"Rain\"")))
+        @test ax.title[] == "Wind"
         close(screen)
     end
 
@@ -702,6 +681,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         Legend(fig_m[1, 3], ax_l)
         Colorbar(fig_m[2, 1:2]; vertical = false, limits = (0, 1))
 
+        Grafico.editor(fig_m)
         mscr = WgpuMakie.Screen(fig_m.scene, WgpuMakie.ScreenConfig("M2-Layout", false, 1.0f0, (800, 480), :zoom))
         display(mscr, fig_m.scene; figure = fig_m)
         WgpuMakie.flush_updates!(mscr)
@@ -761,9 +741,9 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "rect" => [0.5, 1.0, 3.0, 5.0],
             "plot_indices" => Any[Any[UInt64(objectid(pl_s)), UInt32[0, 1]]],
         ))
-        @test !isnothing(mscr.brush_selection[])
-        @test mscr.brush_selection[].axis === ax_l
-        @test mscr.brush_selection[].plots[1].second == [1, 2]
+        @test !isnothing(Grafico.editor(fig_m).brush_selection[])
+        @test Grafico.editor(fig_m).brush_selection[].axis === ax_l
+        @test Grafico.editor(fig_m).brush_selection[].plots[1].second == [1, 2]
 
         # Legend click forwards pointer events and toggles series visibility cleanly
         lmeta_cur = WgpuMakie._extract_layout_meta(mscr, fig_m)
@@ -816,6 +796,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
 
     @testset "Camera interactions and decorations in AxisMeta" begin
         fig_i = Makie.Figure(size = (640, 480))
+        Grafico.editor(fig_i)
         ax_i = Makie.Axis(fig_i[1, 1])
         Makie.lines!(ax_i, 0.0:0.5:10.0, 0.0:0.5:10.0; color = :blue, linewidth = 12)
         scr_i = WgpuMakie.Screen(; visible = false)
@@ -849,57 +830,12 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
                 "expr" => "log10",
             ),
         ))
-        @test !isnothing(scr_i.last_editor_error)
+        @test !isnothing(WgpuMakie._editor(scr_i).error)
         @test ax_i.xscale[] === identity
         @test ax_i.scene.transformation.transform_func[] == (identity, identity)
         @test ax_i.finallimits[] == lims_before_log
 
         close(scr_i)
-    end
-
-    @testset "A block lands where its preview shows it, and undo moves it back" begin
-        fig_d = Makie.Figure(size = (900, 600))
-        ax_d = Makie.Axis(fig_d[1, 1])
-        Makie.lines!(ax_d, 1:5, 1:5; label = "a")
-        ax_e = Makie.Axis(fig_d[1, 2])
-        leg_d = Makie.Legend(fig_d[1, 3], ax_d)
-        cb_d = Makie.Colorbar(fig_d[2, 1:2]; vertical = false, limits = (0, 1))
-        scr_d = WgpuMakie.Screen(; visible = false)
-        display(scr_d, fig_d.scene; figure = fig_d)
-        id(blk) = UInt64(objectid(blk))
-        boxes() = [WgpuMakie._block_bbox_px(blk) for blk in fig_d.content]
-        command(; kw...) = WgpuMakie._handle_viewer_event!(scr_d, Dict(
-            "op" => "editor_command",
-            "command" => Dict{String, Any}(string(k) => v for (k, v) in kw),
-        ))
-
-        start = boxes()
-        places = [
-            (leg_d, Dict("at" => "edge", "side" => "right")),
-            (cb_d, Dict("at" => "edge", "side" => "bottom")),
-            (leg_d, Dict("at" => "inside", "target_id" => id(ax_e), "bbox_px" => Float32[600, 400, 60, 40])),
-            (leg_d, Dict("at" => "beside", "side" => "top", "target_id" => id(ax_d))),
-            (ax_d, Dict("at" => "swap", "target_id" => id(ax_e))),
-            (ax_d, Dict("at" => "beside", "side" => "bottom", "target_id" => id(ax_e))),
-            (cb_d, Dict("at" => "beside_all", "side" => "right")),
-        ]
-        for (undo_id, (blk, place)) in enumerate(places)
-            change = Dict("kind" => "move_block", "block_id" => id(blk), "place" => place)
-            preview = Dict(WgpuMakie._preview_boxes(scr_d, change))
-            command(; cmd = "change_layout", undo_id, change)
-            @test isnothing(scr_d.last_editor_error)
-            @test all(b -> maximum(abs.(preview[id(b)] .- WgpuMakie._block_bbox_px(b))) < 2.0f0, fig_d.content)
-            # Every row and column of the figure holds a block.
-            spans = [c.span for c in fig_d.layout.content]
-            @test all(row -> any(s -> row in s.rows, spans), 1:size(fig_d.layout)[1])
-            @test all(col -> any(s -> col in s.cols, spans), 1:size(fig_d.layout)[2])
-        end
-        moved = boxes()
-        foreach(undo_id -> command(; cmd = "restore_layout", undo_id), reverse(eachindex(places)))
-        @test boxes() ≈ start
-        foreach(undo_id -> command(; cmd = "restore_layout", undo_id), eachindex(places))
-        @test boxes() ≈ moved
-        close(scr_d)
     end
 
     @testset "Axis3 reset, child inspectability, and colormap names" begin
@@ -1084,10 +1020,10 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         scr_g = WgpuMakie.Screen(; visible = false)
         display(scr_g, fig_g.scene; figure = fig_g)
 
-        snap_g = WgpuMakie._build_editor_snapshot(scr_g)
+        snap_g = editor_state(scr_g)
         @test snap_g["has_grafico"] == true
-        @test WgpuMakie._editable_graphic(scr_g) !== nothing
-        @test isnothing(scr_g.last_editor_error)
+        @test Grafico.graphic(fig_g) !== nothing
+        @test isnothing(WgpuMakie._editor(scr_g).error)
 
         function _find_legend_label(gl::Makie.GridLayout, target::String)
             for gc in gl.content
@@ -1167,7 +1103,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_theme", "base" => "dark", "key" => nothing, "expr" => nothing),
         ))
-        @test isnothing(scr_g.last_editor_error)
+        @test isnothing(WgpuMakie._editor(scr_g).error)
         bg_dark = Makie.to_color(fig_g.scene.backgroundcolor[])
         @test Float64(Colors.red(bg_dark)) < 0.25
         ax_now = only(filter(b -> b isa Makie.Axis, fig_g.content))
@@ -1177,7 +1113,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_theme", "base" => "dark", "key" => "fontsize", "expr" => "20"),
         ))
-        @test isnothing(scr_g.last_editor_error)
+        @test isnothing(WgpuMakie._editor(scr_g).error)
         @test ax_now.xlabelsize[] == 20
         @test only(filter(b -> b isa Makie.Legend, fig_g.content)).labelsize[] == 20
 
@@ -1185,7 +1121,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_theme", "base" => nothing, "key" => "fontsize", "expr" => nothing),
         ))
-        @test isnothing(scr_g.last_editor_error)
+        @test isnothing(WgpuMakie._editor(scr_g).error)
         bg_reset = Makie.to_color(fig_g.scene.backgroundcolor[])
         @test Float64(Colors.red(bg_reset)) > 0.9
         @test Float64(Colors.red(Makie.to_color(ax_now.xticklabelcolor[]))) < 0.1
@@ -1193,7 +1129,10 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         close(scr_g)
 
         # Command queue coalescing in _enqueue_viewer_event!
+        fig_q = Figure()
+        Grafico.editor(fig_q)
         scr_q = WgpuMakie.Screen(; visible = false)
+        scr_q.figure = fig_q
         for i in 1:25
             WgpuMakie._enqueue_viewer_event!(scr_q, Dict(
                 "op" => "editor_command",
@@ -1290,7 +1229,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
                     "transform_expr" => nothing,
                 ),
             ))
-            @test isnothing(scr_m.last_editor_error)
+            @test isnothing(WgpuMakie._editor(scr_m).error)
             ax_cur = last(filter(b -> b isa Makie.Axis, fig_m.content))
             @test ax_cur.xlabel[] == col
         end
@@ -1325,7 +1264,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_layer_visible", "layer_id" => 1, "visible" => true),
         ))
-        @test isnothing(scr_m.last_editor_error)
+        @test isnothing(WgpuMakie._editor(scr_m).error)
         # Makie keeps the blocks that a new plot no longer uses, to reuse them; the same edits again
         # reuse them and add no scenes or plots to WgpuMakie's registries
         n_scenes_1, n_plots_1 = length(scr_m.id_to_scene), length(scr_m.id_to_plot)
@@ -1351,7 +1290,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
                     "transform_expr" => nothing,
                 ),
             ))
-            @test isnothing(scr_m.last_editor_error)
+            @test isnothing(WgpuMakie._editor(scr_m).error)
         end
 
         # Live :latexfonts font switch + reset
@@ -1375,7 +1314,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
             "op" => "editor_command",
             "command" => Dict("cmd" => "set_theme", "base" => "latexfonts", "key" => nothing, "expr" => nothing),
         ))
-        @test isnothing(scr_m.last_editor_error)
+        @test isnothing(WgpuMakie._editor(scr_m).error)
         ltx_fonts = _collect_selected_fonts(fig_m.scene)
         @test !isempty(ltx_fonts) && all(f -> occursin("NewComputerModern", f), ltx_fonts)
         WgpuMakie._handle_viewer_event!(scr_m, Dict(
@@ -1390,7 +1329,7 @@ axis_meta(ax) = (batch = WgpuMakie.Batch(); WgpuMakie.axis_message!(batch, ax); 
         function move_legend(undo_id, place)
             WgpuMakie._extract_layout_meta(scr_m, fig_m)
             change = Dict("kind" => "move_block", "block_id" => UInt64(objectid(legend_m())), "place" => place)
-            preview = Dict(WgpuMakie._preview_boxes(scr_m, change))[change["block_id"]]
+            preview = Dict(only(Grafico.editor(fig_m)(Dict("cmd" => "preview_layout", "changes" => [change]))))[change["block_id"]]
             WgpuMakie._handle_viewer_event!(scr_m, Dict(
                 "op" => "editor_command",
                 "command" => Dict("cmd" => "change_layout", "undo_id" => undo_id, "change" => change),

@@ -86,11 +86,17 @@ end
 
 # ## The surface of a window
 
-"""
-    Surface(device, window)
+# What each system calls a window, as wgpu takes it.
+mutable struct NativeWindow{T}
+    source::T
+end
 
-The part of a window of GLFW that a host draws on. `resize!(surface, width, height)` gives it a new size in
-pixels.
+"""
+    Surface(device, native, width, height)
+
+A part of the screen that a host draws on, of `width` × `height` pixels. `native` says what the system calls it. It can belong
+to a window of the viewer, for which [`native_window`](@ref) gives it, or to a window of another program part.
+`resize!(surface, width, height)` gives it a new size.
 """
 mutable struct Surface
     const device::Device
@@ -102,10 +108,9 @@ mutable struct Surface
     view::C.WGPUTextureView
 end
 
-function Surface(device::Device, window::GLFW.Window)
-    source = native_window(window)
-    handle = GC.@preserve source C.wgpuInstanceCreateSurface(device.instance,
-        Ref(make(C.WGPUSurfaceDescriptor; nextInChain = Ptr{C.WGPUChainedStruct}(pointer_from_objref(source)))))
+function Surface(device::Device, native::NativeWindow, width, height)
+    handle = GC.@preserve native C.wgpuInstanceCreateSurface(device.instance,
+        Ref(make(C.WGPUSurfaceDescriptor; nextInChain = Ptr{C.WGPUChainedStruct}(pointer_from_objref(native)))))
     check_faults()
     can = Ref(zeroed(C.WGPUSurfaceCapabilities))
     C.wgpuSurfaceGetCapabilities(handle, device.adapter, can)
@@ -116,9 +121,7 @@ function Surface(device::Device, window::GLFW.Window)
     format = first(plain)
     C.wgpuSurfaceCapabilitiesFreeMembers(can[])
     surface = Surface(device, handle, format, 0, 0, C_NULL, C_NULL)
-    size = GLFW.GetFramebufferSize(window)
-    resize!(surface, size.width, size.height)
-    return surface
+    return resize!(surface, width, height)
 end
 
 function Base.resize!(surface::Surface, width::Integer, height::Integer)
@@ -171,10 +174,8 @@ function show!(surface::Surface)
 end
 Base.close(surface::Surface) = C.wgpuSurfaceRelease(surface.handle)
 
-# What each system calls a window, as wgpu takes it.
-mutable struct NativeWindow{T}
-    source::T
-end
+"What the system calls a window of GLFW."
+function native_window end
 @static if Sys.isapple()
     function native_window(window)
         layer = metal_layer(GLFW.GetCocoaWindow(window))

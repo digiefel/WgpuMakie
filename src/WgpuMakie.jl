@@ -57,15 +57,12 @@ include("scroll_area.jl")
 include("scene_sync.jl")
 include("names.jl")
 include("describe.jl")
-include("layout.jl")
-include("annotations.jl")
-include("edit_history.jl")
 include("events.jl")
 include("scroll.jl")
 include("screen.jl")
 include("julia_screen.jl")
 include("offline.jl")
-include("editor_sync.jl")
+include("editor.jl")
 include("editor_panel/EditorPanel.jl")
 using .EditorPanel: plot_editor
 include("letters.jl")
@@ -138,7 +135,6 @@ public ScrollArea, content_height!, scroll!, set_visible!
         _collect_layout_meta_msg!(scr, fig, msgs)
         _collect_subtree_msgs!(scr, fig.scene, nothing, msgs)
         messages(_collect_flush_msgs!(scr, msgs; include_axes = true, include_layout = true))
-        _build_editor_snapshot(scr)
         _enqueue_viewer_event!(scr, Dict{String, Any}(
             "op" => "pointer_event",
             "x" => 10.0,
@@ -155,45 +151,10 @@ public ScrollArea, content_height!, scroll!, set_visible!
             update_layout = false,
             reconcile_tree = false,
         )
-        _handle_editor_command!(scr, Dict{String, Any}(
-            "cmd" => "set_axis_attr",
-            "axis_id" => UInt64(objectid(ax)),
-            "key" => "title",
-            "expr" => "\"Updated\"",
-        ))
-        _handle_editor_command!(scr, Dict{String, Any}(
-            "cmd" => "set_axis_attr",
-            "axis_id" => UInt64(objectid(ax)),
-            "key" => "xscale",
-            "expr" => "log10",
-        ))
-        _handle_editor_command!(scr, Dict{String, Any}(
-            "cmd" => "set_axis_attr",
-            "axis_id" => UInt64(objectid(ax)),
-            "key" => "xscale",
-            "expr" => "identity",
-        ))
-        _handle_editor_command!(scr, Dict{String, Any}(
-            "cmd" => "set_axis_attr",
-            "axis_id" => UInt64(objectid(ax)),
-            "key" => "xgridvisible",
-            "expr" => "false",
-        ))
-        if !isempty(scr.id_to_plot)
-            first_pid = first(keys(scr.id_to_plot))
-            _handle_editor_command!(scr, Dict{String, Any}(
-                "cmd" => "set_plot_attr",
-                "plot_id" => first_pid,
-                "key" => "alpha",
-                "expr" => "0.7",
-            ))
-            _handle_editor_command!(scr, Dict{String, Any}(
-                "cmd" => "set_plot_attr",
-                "plot_id" => UInt64(objectid(sc_plot)),
-                "key" => "markersize",
-                "expr" => "10",
-            ))
-        end
+        ax.title = "Updated"
+        ax.xgridvisible = false
+        sc_plot.alpha = 0.7
+        sc_plot.markersize = 10
         _collect_flush_msgs!(scr, empty!(msgs); include_axes = true, include_layout = false)
 
         ## The panel of the plot editor, for a plot of two layers with a setting for each kind of control.
@@ -205,11 +166,13 @@ public ScrollArea, content_height!, scroll!, set_visible!
             layer(1, "markersize" => "9", "marker" => ":circle", "color" => ":red", "colormap" => ":viridis", "cycle" => "1"),
             layer(2, "markersize" => "8", "marker" => ":rect", "color" => ":blue", "colormap" => ":plasma", "cycle" => "2"),
             layer(3)]
-        state = _build_editor_snapshot(scr)
-        merge!(state, Dict{String, Any}("has_grafico" => true, "layers" => layers, "error" => "No such name",
+        state = merge(NO_EDITOR_STATE, Dict{String, Any}("has_grafico" => true, "layers" => layers, "error" => "No such name",
             "columns" => Any[Dict{String, Any}("name" => "V", "kind" => "number", "samples" => ["1", "2"])],
             "header_mapping" => Any[Dict{String, Any}("role" => "x", "value_expr" => ":V", "label" => nothing, "transform_expr" => nothing)]))
-        panel = EditorPanel.PlotEditor(scr, state)
+        ## Grafico makes the editor of a figure. This one shows a state and makes no edits.
+        editor = (; history = (; done = [], undone = []), state = Observable{Any}(state), selection = Observable{Any}(nothing),
+            brush_selection = Observable{Any}(nothing), include_imports = false, include_figure = false)
+        panel = EditorPanel.PlotEditor(scr, editor, state)
         window = Screen(nothing, ScreenConfig("Layers", false, 1.0f0, (300, 760), :zoom))
         window.scene, window.figure, window.open = panel.figure.scene, panel.figure, true
         ## There is no viewer, so the window only notes which plots come and go.

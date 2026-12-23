@@ -10,7 +10,7 @@
 #                                           ▲                        │
 #     code of the user, such as `x[] = 3` ──┘                        └────▶ picture, for `save`
 #
-# One task, `show_windows`, does this for all figures with a window, once for each picture that the screen shows. It runs on
+# One task, `show_windows`, does this for all figures with a window, each time that its screen shows a new frame. It runs on
 # Julia's main thread, as the code of the user does, because that code can change a figure at any time. The viewer's thread
 # then draws the figures that changed: see `on_viewer_thread`. So while the REPL computes, zooming waits, and the window still
 # follows its size, shows its figure and closes. On macOS, all of it waits.
@@ -100,7 +100,7 @@ function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unuse
         screen.drawn = false
         Desktop.on_viewer_thread(() -> draw_window!(screen))
         if isnothing(SHOWING[]) || istaskdone(SHOWING[])
-            SHOWING[] = on_main_thread(show_windows)
+            SHOWING[] = Desktop.start_on_main_thread(show_windows)
         end
     end
     return screen
@@ -213,34 +213,19 @@ Base.wait(screen::JuliaScreen) = (isopen(screen) && !isnothing(screen.window) &&
 
 # ## The pictures of the windows
 
-# Start `f` as a task on Julia's main thread, where the user's code runs. The task waits while that code computes.
-function on_main_thread(f)
-    task = Task(f)
-    task.sticky = true
-    ccall(:jl_set_task_tid, Cint, (Any, Cint), task, 0) == 1 || error("Julia's main thread takes no task")
-    return schedule(task)
-end
-
-# A window has a new size, for which the figure needs a layout.
-const NEW_SIZE = Base.Event(true)
-
 function show_windows()
-    pause = 1 / Desktop.on_viewer_thread(Desktop.pictures_per_second)
     while !isempty(JULIA_SCREENS)
-        start = time()
-        Desktop.HAS_THREAD || Desktop.take_input!()
         ## While another task changes a figure, the windows keep their picture.
         if trylock(FIGURE_LOCK)
             try
+                Desktop.take_input!()
                 foreach(show_changes!, copy(JULIA_SCREENS))
             finally
                 unlock(FIGURE_LOCK)
             end
         end
         Desktop.HAS_THREAD || Desktop.draw_windows!()
-        next = Timer(_ -> notify(NEW_SIZE), max(pause - (time() - start), 0.001))
-        wait(NEW_SIZE)
-        close(next)
+        wait(Desktop.LOOK)
     end
     return
 end
@@ -248,6 +233,8 @@ end
 # Take what the user did, and tell the core what changed in the figure.
 function show_changes!(screen::JuliaScreen)
     isopen(screen.window) || return close(screen)
+    screen.window.refreshed || return
+    screen.window.refreshed = false
     try
         take_events!(screen)
         state = screen.drawn ? Makie.SkippedRenderTick : Makie.RegularRenderTick
@@ -293,6 +280,7 @@ function draw_window!(screen::JuliaScreen)
         @lock Desktop.DEVICE_LOCK begin
             isnothing(screen.host) && return
             shows || return give_bytes!(screen)
+            Desktop.expect_frame!(window.clock)
             draw!(screen, surface, surface.width, surface.height, Desktop.scale(window))
             screen.drawn, window.uncovered = true, false
         end
@@ -308,10 +296,10 @@ function draw_new_size!(screen::JuliaScreen)
     window = screen.window
     isnothing(window) && return
     size = (window.surface.width, window.surface.height)
-    screen.drawn = false
+    screen.drawn, window.refreshed = false, true
     if Desktop.HAS_THREAD
         start = time()
-        notify(NEW_SIZE)
+        notify(Desktop.LOOK)
         while screen.laid_out != size && !screen.busy
             @ccall gc_safe = true uv_sleep(1::Cuint)::Cvoid
             screen.busy = time() - start > LAYOUT_WAIT
