@@ -49,6 +49,8 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     is_new::Bool
     # The time of the last change of the figure and of the last input.
     changed::Float64
+    # When the last transition ends: see `play!`.
+    plays_until::Float64
     open::Bool
     closed::Base.Event
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
@@ -69,7 +71,7 @@ end
 
 function make_screen(::Val{:julia}, scene, config; shares_window)
     updated = Observable(nothing)
-    screen = JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    screen = JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
     screen.description = new_description(screen)
     return screen
 end
@@ -346,7 +348,9 @@ over(screen::JuliaScreen) = filter(!isnothing, (screen.tools, screen.rate))
 function tell_library!(screen::JuliaScreen)
     try
         batch = screen.description.batch
-        describe!(screen.description, screen.scene; over = over(screen))
+        describe!(screen.description, screen.scene; over = over(screen), screen.figure)
+        ## Names and ticks cost time, and only a transition needs them.
+        screen.description.transitions = time() < screen.plays_until
         isempty(batch) && return
         screen.changed = time()
         Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = batch.used)
@@ -361,6 +365,54 @@ function tell_library!(screen::JuliaScreen)
     notify(screen.updated)
     return
 end
+
+# ## Transitions
+
+"""
+    play!(change!, figure; duration = 1, ease = identity)
+
+Call `change!()`, which changes `figure`, and let the open windows of the Julia viewer turn the figure into its new version within `duration`
+seconds:
+
+```julia
+WgpuMakie.play!(fig; duration = 0.8) do
+    limits!(ax, 0, 5, 0, 1)
+    plot.color = :orange
+end
+```
+
+The function returns at once. The library plays the transition with its own thread, so it runs at the full rate of the screen also while Julia
+computes. For Makie, the figure is the new one from the start: a click finds what is coming. What changes meanwhile, for example because the user zooms, moves
+the end of the transition, and another `play!` goes on from what shows at that moment.
+
+`ease(share)` says how much of the change has happened after a `share` of the time, both from 0 to 1. [`part_name`](@ref) says which parts of the
+two versions belong together, and [`part_change`](@ref) how the others come and go. A window of the Rust viewer shows the new figure at once.
+"""
+function play!(change!, figure; duration::Real = 1, ease = identity)
+    duration >= 0 || throw(ArgumentError("A transition can't take $duration seconds."))
+    scene = Makie.get_scene(figure)
+    screens = filter(screen -> screen.scene === scene && !isnothing(screen.window) && isopen(screen), JULIA_SCREENS)
+    ## The windows wait until the change is complete.
+    return @lock FIGURE_LOCK begin
+        foreach(screens) do screen
+            name_all!(screen)
+            tell_library!(screen)
+        end
+        result = change!()
+        shares = Float32[ease(share) for share in range(0, 1; length = EASE_LENGTH)]
+        for screen in screens
+            name_all!(screen)
+            screen.plays_until = time() + duration
+            screen.description.play = (duration, shares)
+            mark!(screen.description)
+        end
+        result
+    end
+end
+const EASE_LENGTH = 101
+
+# Let the next description have all parts, with the names that they have now.
+name_all!(screen::JuliaScreen) = (screen.description.transitions = true; empty!(screen.description.names); nothing)
 
 # ## What the user does
 

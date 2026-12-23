@@ -22,8 +22,10 @@ struct ArrayPart <: Record
     dims::Int
     bytes::Int
     made::Int
+    # Whether a transition that plays still needs the values, so that new ones go to another buffer: see `play.jl`.
+    is_kept::Bool
 end
-ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0)
+ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0, false)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
 # The distances along a dashed line, and the three computations that find them: see `lengths.wgsl`. `count` is the number of
@@ -66,8 +68,10 @@ struct Ticks <: Record
     values::Items{Float64}
     counts::Items{Int}
     keys::Items{Int}
+    # How much of each tick shows, or empty if all do. Only ticks that a new transition has stopped between two figures have it.
+    shares::Items{Float32}
 end
-Ticks(region::At{Region}) = Ticks((0, 0), (0, 0), (0, 0), false, 0, Items{Float64}(region), Items{Int}(region), Items{Int}(region))
+Ticks(region::At{Region}) = Ticks((0, 0), (0, 0), (0, 0), false, 0, Items{Float64}(region), Items{Int}(region), Items{Int}(region), Items{Float32}(region))
 
 # How a plot appears, disappears, or turns into one that it can't be mixed with: see `part_change` in WgpuMakie's `names.jl`.
 @enum Change::UInt32 FADES SHRINKS MELTS WRITES
@@ -111,6 +115,8 @@ struct Plot <: Record
     drawn_with::Int
     uniform::UInt32
     lengths::Lengths
+    # Whether it was disappearing when a new transition stopped the one before.
+    leaves::Bool
 end
 
 # A scene: `area` is its left and bottom edge, its width and its height, in units of the figure. `shown` is the part of it
@@ -182,13 +188,15 @@ struct Mix
     plot::Int
 end
 
-# Ticks that move with their axis, and the buffers for their points and for how much of each shows. `alone` tells that the
-# other figure lacks the axis. A tick that `shrinks` gets shorter when it disappears.
+# The ticks of `plot`, which move with their axis, and the buffers for their points and for how much of each shows. `others` are the ticks of the
+# axis in the other figure. These are two lists if a new transition stopped the one before, where some ticks were coming and others going, and
+# otherwise the second is 0. `alone` tells that the other figure lacks the axis. A tick that `shrinks` gets shorter when it disappears.
 struct MovingTicks
+    plot::Int
     points::UInt32
     presence::UInt32
     own::At{Ticks}
-    other::At{Ticks}
+    others::NTuple{2, At{Ticks}}
     is_first::Bool
     alone::Bool
     shrinks::Bool
@@ -207,13 +215,31 @@ struct Between <: Record
     plots::Items{NTuple{2, Int}}
     mixes::Items{Mix}
     ticks::Items{MovingTicks}
-    # What it has on the graphics card.
+    # What it has on the graphics card. `arrays` are the buffers with the values of plots, and `buffers` all others.
+    arrays::Items{UInt32}
     buffers::Items{UInt32}
     groups::Items{UInt32}
 end
 Between(own::Region, region::At{Region}, figure::At{Figure}, first::Int, second::Int, versions::NTuple{2, Int}) =
     Between(own, figure, first, second, versions, Items{NTuple{2, Int}}(region), Items{NTuple{2, Int}}(region), Items{Mix}(region),
-        Items{MovingTicks}(region), Items{UInt32}(region), Items{UInt32}(region))
+        Items{MovingTicks}(region), Items{UInt32}(region), Items{UInt32}(region), Items{UInt32}(region))
+
+# A transition that the core plays by itself: see `play.jl`.
+struct Play <: Record
+    # The memory of all that follows.
+    region::Region
+    # What the figure looked like before, and the buffers that only this one still needs.
+    first::At{Figure}
+    buffers::Items{UInt32}
+    # How much of the change has happened after equal parts of the time, from 0 to 1.
+    ease::Items{Float32}
+    seconds::Float64
+    # When the second picture was drawn, in seconds, and how many there were so far, where 2 stands for all more.
+    began::Float64
+    pictures::Int
+    # The moment of the last picture.
+    moment::Float32
+end
 
 """
 The core of the viewer: everything that it keeps, at one place in memory. [`Viewer`](@ref) is a core for a Julia session, and
@@ -227,6 +253,9 @@ struct Core <: Record
     figure::At{Figure}
     states::Items{At{Figure}}
     between::Between
+    # The transition that plays, or 0, and the number of transitions so far.
+    play::At{Play}
+    plays::Int
     commands::Items{UInt32}
     # The pipelines that exist, each by the kind, the features and the arrays that its shader is for.
     pipelines::Index
@@ -270,7 +299,7 @@ function open_core()
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), 0, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), 0, false,
         Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
@@ -278,6 +307,7 @@ function open_core()
 end
 "Give all memory of a core back to the host."
 function close_core!(core::At{Core})
+    is_playing(core) && forget_play!(core)
     let_go!(core.between.region)
     let_go!(core.region)
     let_go(address(core))
@@ -339,6 +369,8 @@ function read_message!(core::At{Core}, r::At{Reader})
         read_scene!(core, r, count)
     elseif op == name"put_figure"
         read_figure!(core, r, count)
+    elseif op == name"play"
+        read_play!(core, r, count)
     elseif op == name"remove_array"
         skip!(r)
         remove_array!(core, whole!(r))
@@ -410,7 +442,8 @@ function read_array!(core::At{Core}, r::At{Reader})
     element = type == name"f32" ? DECIMAL : type == name"u32" ? WHOLE : BYTES
     array.source = Source(element, width)
     bytes = width * first * others * (element == BYTES ? 1 : 4)
-    if array.buffer == 0 || array.bytes != bytes
+    if array.buffer == 0 || array.bytes != bytes || array.is_kept
+        keep_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
         ## A buffer cannot be empty.
         buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX)
@@ -422,6 +455,7 @@ function read_array!(core::At{Core}, r::At{Reader})
 end
 function remove_array!(core::At{Core}, number::Int)
     array = core.figure.arrays[number]
+    keep_buffer!(core, array)
     array.buffer == 0 || drop_buffer!(core.commands, array.buffer)
     array.buffer = 0
     return nothing
@@ -439,7 +473,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, selection, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
-        true, 0, new_id!(core), 0, new_id!(core), lengths))
+        true, 0, new_id!(core), 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -452,7 +486,7 @@ function set_all!(list::List, value, count::Int)
     return nothing
 end
 function forget_plot!(region::At{Region}, plot::At{Plot})
-    foreach(give_back!, (plot.values, plot.arrays, plot.ticks.values, plot.ticks.counts, plot.ticks.keys))
+    foreach(give_back!, (plot.values, plot.arrays, plot.ticks.values, plot.ticks.counts, plot.ticks.keys, plot.ticks.shares))
     give_back!(region, plot)
     return nothing
 end

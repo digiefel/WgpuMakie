@@ -68,7 +68,9 @@ mutable struct Description
     const names::Names
     const changes::Changes
     const ticks::Dict{UInt64, Makie.LineAxis}
-    const transitions::Bool
+    transitions::Bool
+    # The transition that the next messages start: see `play!`.
+    play::Any
     @atomic changed::Bool
     const tell::Any
     # What listens to each scene, by the id of the scene.
@@ -77,7 +79,7 @@ end
 
 Description(; transitions = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
     Dict{UInt32, Many}(),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions, true, tell, Dict{UInt64, Vector{Any}}())
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions, nothing, true, tell, Dict{UInt64, Vector{Any}}())
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -130,16 +132,19 @@ function describe!(description::Description, figure::Union{Makie.Figure, Makie.F
     figure = Makie.get_figure(figure)
     Makie.update_state_before_display!(figure)
     root = Makie.get_scene(figure)
-    find_names!(description, root) do
-        merge!(description.names, part_names(figure, root))
-        merge!(description.changes, part_changes(figure))
-        merge!(description.ticks, plots_with_ticks(figure))
-    end
-    return describe_scenes!(description, root)
+    return describe!(description, root; figure)
 end
-function describe!(description::Description, root::Scene; over = ())
-    find_names!(() -> merge!(description.names, part_names(root)), description, root)
+# `figure` gives the parts better names than the scene alone.
+function describe!(description::Description, root::Scene; over = (), figure = nothing)
+    find_names!(() -> take_names!(description, root, figure), description, root)
     return describe_scenes!(description, root, over)
+end
+take_names!(description::Description, root::Scene, ::Any) = merge!(description.names, part_names(root))
+function take_names!(description::Description, root::Scene, figure::Makie.Figure)
+    merge!(description.names, part_names(figure, root))
+    merge!(description.changes, part_changes(figure))
+    merge!(description.ticks, plots_with_ticks(figure))
+    return
 end
 
 # Call `find!` if a part of the figure has no name yet.
@@ -161,6 +166,8 @@ function describe_scenes!(description::Description, root::Scene, over = ())
     batch = empty!(description.batch)
     empty!(description.new_arrays)
     @atomic description.changed = false
+    isnothing(description.play) || put_play!(batch, description.play...)
+    description.play = nothing
     scenes, plots = UInt32[], Set{UInt64}()
     @lock FIGURE_LOCK begin
         put_scenes!(description, root, 0, scenes, plots)
@@ -223,6 +230,15 @@ function remove_part!(description::Description, op, kind, number)
     field!(description.batch, "number", number)
     close!(description.batch, message)
     push!(description.free[kind], number)
+    return
+end
+
+# From now on, the core plays the change from the figure that it shows to the one that the next messages describe: see `play.jl` of the core.
+function put_play!(batch::Batch, seconds, ease)
+    message = open_message!(batch, "play")
+    field!(batch, "seconds", Float64(seconds))
+    floats!(batch, "ease", ease, length(ease))
+    close!(batch, message)
     return
 end
 
@@ -384,7 +400,9 @@ end
 # What says which plot of another figure this one turns into, and how.
 function put_identity!(description::Description, @nospecialize(plot), id)
     batch, attr = description.batch, plot.attributes
-    field!(batch, "name", description.names[id])
+    ## The tools over the figure have no names.
+    name = get(description.names, id, nothing)
+    isnothing(name) || field!(batch, "name", name)
     line = get(description.ticks, id, nothing)
     field!(batch, "change", string(get(() -> usual_change(line, plot), description.changes, id)))
     field!(batch, "letters", letters(attr))

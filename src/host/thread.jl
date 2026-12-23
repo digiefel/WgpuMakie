@@ -166,13 +166,13 @@ function live!(app::At{App})
         WINDOWS_HAVE_THREAD && do_tasks!(app)
         app.stops && return nothing
         ## Before the wait, because a task can change a window without an event: Wayland tells a new size within the call that asks for it.
-        all_drawn = draw_windows!(app)
+        pause = draw_windows!(app)
         if !WINDOWS_HAVE_THREAD
-            wait_for_work!(app)
-        elseif all_drawn
+            pause == PLAY || wait_for_work!(app)
+        elseif pause == 0
             @glfw app.glfw.glfwWaitEvents()::Cvoid
         else
-            @glfw app.glfw.glfwWaitEventsTimeout(RETRY::Cdouble)::Cvoid
+            @glfw app.glfw.glfwWaitEventsTimeout(pause::Cdouble)::Cvoid
         end
     end
 end
@@ -221,16 +221,22 @@ function escape_fault()
 end
 # When a window tries again to draw, in seconds. X11 gives no texture if the size changes at the same moment.
 const RETRY = 0.01
-# Returns whether every window shows its figure.
+# The wait for input between two pictures of a transition, in seconds. The screen sets their rate: wgpu gives a texture to draw on only when the screen
+# has shown an earlier one.
+const PLAY = 0.001
+# Returns for how many seconds to wait for input before the next try, or 0 if every window shows its figure.
 function draw_windows!(app::At{App})
-    all_drawn = true
+    pause = 0.0
     lock!(app.frames)
     for address in app.windows
         window = At{Window}(address)
-        window.resizes || (all_drawn &= draw_window!(window))
+        window.resizes && continue
+        draw_window!(window) || (pause = RETRY)
+        ## On Wayland, an event comes when the next picture is due.
+        pause == 0 && window.next_frame == C_NULL && min(window.screen.width, window.screen.height) > 0 && plays(window) && (pause = PLAY)
     end
     unlock!(app.frames)
-    return all_drawn
+    return pause
 end
 
 """

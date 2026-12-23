@@ -46,7 +46,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const listening = new AbortController(), { signal } = listening
 
   // All events until the next frame go to Julia as one message.
-  let events = [], count = 0, confirmed = 0, frame = 0, changed = false
+  let events = [], count = 0, confirmed = 0, frame = 0, changed = false, plays = false
   const tell = (kind, code = 0, x = 0, y = 0) => { events.push(kind, code, x, y); later() }
   const later = () => { frame ||= requestAnimationFrame(show) }
   // A new size clears the canvas, so the page draws at once with the last layout, and again when that of Julia comes.
@@ -64,8 +64,9 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const show = () => {
     frame = 0
     fit()
-    if (changed && count) figure.draw(devicePixelRatio)
+    if ((changed || plays) && count) plays = figure.draw(devicePixelRatio)
     changed = false
+    if (plays) later()
     if (count > confirmed) applied(confirmed = count)
     if (events.length) send(new Uint8Array(Float64Array.from(events).buffer))
     events = []

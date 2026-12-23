@@ -10,7 +10,8 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
 
 /**
  * Open a figure on `canvas`. `read` takes the bytes of a figure description, as `WgpuMakie.describe` gives them. `draw` draws the figure at the size of the canvas, with `px` pixels for each unit of the figure. The
- * figure draws itself again when a shader is ready.
+ * figure draws itself again when a shader is ready. After a message `play`, each `draw` shows a moment of the transition, and returns true
+ * as long as the next one is another moment.
  *
  * To turn a figure into another one, `read` both, each with a number for its `state`. `move(1, 2, 0.5)` then shows the
  * middle between the states 1 and 2 from the next `draw` on.
@@ -18,10 +19,12 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([load(), device(fail)])
   let px, shown, id, host, waiting = 0
+  // The time in the figure stops while the page compiles shaders for a transition.
+  let time, before, isNew, waits
   const core = (await WebAssembly.instantiate(module, {})).exports
   const start = () => {
     const own = id = core.viewer_open()
-    px = 1, shown = [1, 1, 0]
+    px = 1, shown = undefined, time = before = 0, isNew = waits = false
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
@@ -31,9 +34,9 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   }
   const stop = () => { host.close(); core.viewer_close(id); id = undefined }
   // The host reads the commands in the memory of the core.
-  const run = list => {
+  const run = (list, isHidden) => {
     const [start, count] = new BigUint64Array(core.memory.buffer, Number(list), 2)
-    host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)))
+    host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), isHidden)
   }
   const figure = {
     read(file, state = 1) {
@@ -48,13 +51,23 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
         at = end
       }
       run(core.viewer_read(id, messages.length, state))
+      isNew = true
       // The arrays are on the graphics card now.
       host.arrays.clear()
     },
     move(first, second, moment) { shown = [first, second, moment] },
     draw(ratio = px) {
       px = ratio
-      run(core.viewer_draw(id, ...shown, canvas.width, canvas.height, px))
+      if (shown) { run(core.viewer_draw(id, ...shown, canvas.width, canvas.height, px)); return false }
+      // A moment needs other shaders than the figure itself. Until they are compiled, plots would be missing, so the canvas keeps its picture.
+      if (waits && !isNew && host.isCompiling()) return true
+      const now = performance.now() / 1000
+      if (!waits) time += now - before
+      before = now
+      const list = core.viewer_draw_now(id, time, canvas.width, canvas.height, px), plays = !!core.viewer_plays(id)
+      run(list, plays && isNew)
+      waits = plays && isNew, isNew = false
+      return plays
     },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
