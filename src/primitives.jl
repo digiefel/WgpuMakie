@@ -543,6 +543,7 @@ end
 
 function prepare!(batch, screen, scene, @nospecialize(plot::Union{Heatmap, Image}), attr)
     haskey(attr, :model_f32c) || Makie.register_model_f32c!(attr.graph)
+    plot isa Heatmap && add_cells!(attr.graph)
     return add_mesh_computations!(attr)
 end
 
@@ -617,44 +618,53 @@ function picture_mesh(scene, @nospecialize(plot::Image), attr)
     return attr[:positions_transformed_f32c][], GeometryBasics.decompose(GeometryBasics.GLTriangleFace, rect), GeometryBasics.decompose_uv(rect), uvt
 end
 
-function picture_mesh(scene, @nospecialize(plot::Heatmap), attr)
-    uvt = Makie.uv_transform(:flip_y)
-    rect = attr[:data_limits][]
-    xs = attr[:x][]
-    ys = attr[:y][]
-    t = attr[:transform_func][]
-    z_img = attr[:image][]
-    if xs isa Makie.EndPoints && ys isa Makie.EndPoints && Makie.is_identity_transform(t)
-        faces = GeometryBasics.decompose(GeometryBasics.GLTriangleFace, GeometryBasics.Rect2f(rect))
-        uvs = GeometryBasics.decompose_uv(GeometryBasics.Rect2f(rect))
-        if haskey(attr, :positions_transformed_f32c)
-            positions = attr[:positions_transformed_f32c][]
-        else
-            pts = GeometryBasics.decompose(GeometryBasics.Point2d, GeometryBasics.Rect2d(rect))
-            pts_t = Makie.apply_transform(t, pts)
-            positions = isnothing(scene.float32convert) ? Point3f.(Makie.to_ndim.(Point3f, pts_t, 0)) : Makie.f32_convert(scene.float32convert, pts_t)
-        end
-    else
-        px = xs isa Makie.EndPoints ? collect(LinRange(xs..., size(z_img, 1) + 1)) : xs
-        py = ys isa Makie.EndPoints ? collect(LinRange(ys..., size(z_img, 2) + 1)) : ys
-        nx, ny = length(px), length(py)
-        grid_ps = Makie.matrix_grid(px, py, zeros(Float64, nx, ny))
-        pts_t = Makie.apply_transform(t, grid_ps)
-        positions = isnothing(scene.float32convert) ? Point3f.(Makie.to_ndim.(Point3f, pts_t, 0)) : Makie.f32_convert(scene.float32convert, pts_t)
-        idx_lin = LinearIndices((nx, ny))
-        faces = Vector{GeometryBasics.GLTriangleFace}(undef, 2 * (nx - 1) * (ny - 1))
-        fi = 1
-        @inbounds for j in 1:(ny - 1), i in 1:(nx - 1)
-            a, b, c, d = idx_lin[i, j], idx_lin[i + 1, j], idx_lin[i + 1, j + 1], idx_lin[i, j + 1]
-            faces[fi] = GeometryBasics.GLTriangleFace(a, b, c)
-            faces[fi + 1] = GeometryBasics.GLTriangleFace(a, c, d)
-            fi += 2
-        end
-        xr = LinRange(0.0f0, 1.0f0, nx)
-        yr = LinRange(1.0f0, 0.0f0, ny)
-        uvs = [Vec2f(u, v) for v in yr for u in xr]
+picture_mesh(scene, @nospecialize(plot::Heatmap), attr) =
+    attr[:cell_corners][], attr[:cell_triangles][], attr[:cell_places][], _to_mat3(Makie.uv_transform(:flip_y))
+
+# The triangles of a heatmap. If all cells have the same size, the heatmap is one rectangle, and the graphics card finds the cell of each
+# pixel in the picture of the values. Otherwise, each cell is a rectangle of its own:
+#
+#     x = 0:4                         x = [0, 1, 4]
+#     ┌───┬───┬───┬───┐               ┌───┬───────────┐
+#     │   ╎   ╎   ╎   │               │   │           │
+#     │   ╎   ╎   ╎   │  2 triangles  │   │           │  2 triangles for each cell
+#     └───┴───┴───┴───┘               └───┴───────────┘
+#
+# Makie keeps the triangles until the edges of the cells change, because a zoom or new values need no other ones.
+function add_cells!(graph)
+    haskey(graph, :cell_corners) && return
+    register! = Makie.ComputePipeline.register_computation!
+    register!((input, _, _) -> (size(input.image),), graph, [:image], [:cell_counts])
+    register!(graph, [:x, :y, :cell_counts, :transform_func, :f32c, :space], [:cell_corners, :cell_triangles, :cell_places]) do input, _, _
+        (; x, y, cell_counts, transform_func, f32c, space) = input
+        is_even = Makie.is_identity_transform(transform_func) && has_even_steps(x) && has_even_steps(y)
+        across, up = is_even ? ([first(x), last(x)], [first(y), last(y)]) : (cell_edges(x, cell_counts[1]), cell_edges(y, cell_counts[2]))
+        corners = Makie.apply_transform(transform_func, [Point2d(x, y) for x in across, y in up])
+        return (vec(Makie.to_ndim.(Point3f, Makie.f32_convert(f32c, corners, space), 0)), cell_triangles(length(across), length(up)),
+            vec([Vec2f(u, v) for u in LinRange(0, 1, length(across)), v in LinRange(1, 0, length(up))]))
     end
-    return positions, faces, uvs, _to_mat3(uvt)
+    return
+end
+
+has_even_steps(::Union{Makie.EndPoints, AbstractRange}) = true
+function has_even_steps(edges)
+    even = LinRange(first(edges), last(edges), length(edges))
+    ## Nobody sees a thousandth of a cell.
+    return all(((edge, other),) -> abs(edge - other) <= abs(step(even)) / 1000, zip(edges, even))
+end
+cell_edges(ends::Makie.EndPoints, count) = LinRange(ends..., count + 1)
+cell_edges(edges, count) = edges
+
+# `across` and `up` count the edges of the cells.
+function cell_triangles(across, up)
+    corner = LinearIndices((across, up))
+    triangles = Matrix{GeometryBasics.GLTriangleFace}(undef, 2, (across - 1) * (up - 1))
+    for (cell, at) in enumerate(CartesianIndices((across - 1, up - 1)))
+        i, j = Tuple(at)
+        triangles[1, cell] = (corner[i, j], corner[i + 1, j], corner[i + 1, j + 1])
+        triangles[2, cell] = (corner[i, j], corner[i + 1, j + 1], corner[i, j + 1])
+    end
+    return vec(triangles)
 end
 
 function prepare!(batch, screen, scene, @nospecialize(plot::MeshScatter), attr)

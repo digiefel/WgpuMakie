@@ -266,6 +266,36 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test eventually(() -> screen.window.is_drawn && screen.window.rests) && !screen.window.has_failed
         end
 
+        @testset "the window plays a timeline of Grafico" begin
+            line(y) = Grafico.data((; x = 1:4, y)) * Grafico.mapping(:x, :y) * Grafico.visual(Lines)
+            changing = Figure(line([1, 2, 3, 4]); size = (300, 200))
+            own = display(WgpuMakie.Screen(), changing)
+            @test eventually(() -> own.window.is_drawn)
+            timeline = Grafico.plan(Grafico.to(changing => line([4, 3, 2, 1]); duration = 1))
+            start = own.window.pictures
+            display(timeline)
+            ## The library plays the change, so Makie's figure is the new one from the start.
+            @test eventually(() -> 0 < timeline.time[] < 1)
+            drawn = only(filter(plot -> plot isa Lines, first(filter(block -> block isa Axis, changing.content)).scene.plots))
+            @test drawn[1][] == Point2d[(1, 4), (2, 3), (3, 2), (4, 1)]
+            @test own.plays_until > time()
+            @test eventually(() -> timeline.time[] == 1 && (Desktop.look_up!(own.window); own.window.is_drawn))
+            @test own.window.pictures > start + 5 && !own.window.has_failed
+            ## If the user stops the timeline, the window shows the figure of that time at once.
+            slower = Grafico.plan(Grafico.to(changing => line([1, 2, 3, 4]); duration = 60))
+            display(slower)
+            @test eventually(() -> slower.time[] > 0 && own.plays_until > time() + 30)
+            Grafico.seek!(slower, 30)
+            @test own.plays_until <= time()
+            @test eventually(() -> (Desktop.look_up!(own.window); own.window.is_drawn && own.window.rests))
+            ## From between two plots, Julia plays it on.
+            display(slower)
+            @test eventually(() -> slower.time[] > 30)
+            @test own.plays_until <= time() && !own.window.has_failed
+            Grafico.seek!(slower, 60)
+            close(own)
+        end
+
         @testset "the next figure takes the window" begin
             window = screen.window
             next = display(Figure(size = (200, 200)))

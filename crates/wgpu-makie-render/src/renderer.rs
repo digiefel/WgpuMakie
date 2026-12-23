@@ -1395,6 +1395,19 @@ fn root_clear_color(graph: &SceneGraph) -> [f32; 4] {
     [1.0, 1.0, 1.0, 1.0]
 }
 
+/// The limits of wgpu, but with textures and buffers as large as the graphics card allows. The
+/// points of a plot are one buffer, and so is a picture. A scene that the user scrolls can be far
+/// higher than the window.
+pub fn largest_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    let largest = adapter.limits();
+    wgpu::Limits {
+        max_texture_dimension_2d: largest.max_texture_dimension_2d,
+        max_buffer_size: largest.max_buffer_size,
+        max_storage_buffer_binding_size: largest.max_storage_buffer_binding_size,
+        ..Default::default()
+    }
+}
+
 /// Self-contained headless GPU renderer (no window system required).
 pub struct HeadlessRenderer {
     pub device: wgpu::Device,
@@ -1415,6 +1428,7 @@ impl HeadlessRenderer {
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("wgpu_makie_headless_device"),
+            required_limits: largest_limits(&adapter),
             ..Default::default()
         }))
         .map_err(|e| RenderError::DeviceRequest(e.to_string()))?;
