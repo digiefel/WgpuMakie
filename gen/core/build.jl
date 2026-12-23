@@ -64,10 +64,12 @@ if ARGS[1] == "web"
               ret i32 %page
             }"""))
         merge_copies!(program)
+        ## A page has no functions of the system or of Julia.
+        missing_functions = filter(!startswith("llvm."), [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
+        isempty(missing_functions) || error("A page does not have these functions, which the core calls: ", join(missing_functions, ", "))
     end
-    ## A page has no functions of Julia, so one that the core still needs makes the build fail.
-    flags = ["--unresolved-symbols=report-all"; ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]]
-    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$flags`), retarget = true)
+    exports = ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]
+    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
     folder = joinpath(ROOT, "web")
     path = compile_executable(ViewerCore.LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
 else
