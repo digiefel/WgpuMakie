@@ -53,7 +53,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-22.04, windows-latest]
+        # The graphics driver of Ubuntu 22.04 (Mesa 23.2) gives a shader for computations the wrong depths of a picture. The viewer then
+        # draws large plots whole, and the tests of the hidden pieces fail.
+        runner: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
