@@ -1,0 +1,17 @@
+[general]
+library_name = "libwgpu_native"
+output_file_path = "../src/desktop/C.jl"
+module_name = "C"
+jll_pkg_name = "wgpu_native_jll"
+export_symbol_prefixes = []
+use_julia_native_enum_type = false
+use_deterministic_symbol = true
+print_using_CEnum = true
+extract_c_comment_style = "doxygen"
+show_c_function_prototype = false
+auto_mutability = false
+prologue_file_path = "./prologue.jl"
+output_ignorelist = [".*_INIT", "WGPU_EXPORT", "WGPU_.*_ATTRIBUTE", "_wgpu_.*", "WGPU_NULLABLE", "WGPU_WHOLE_MAP_SIZE", "WGPU_STRLEN"]
+
+[codegen]
+use_ccall_macro = true

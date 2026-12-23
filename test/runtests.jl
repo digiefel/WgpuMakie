@@ -1,3 +1,7 @@
+# The test argument "desktop" runs only the tests of the desktop host of the Julia viewer, which need no Rust.
+include("desktop.jl")
+"desktop" in ARGS && exit()
+
 using Test
 using WgpuMakie
 using Colors
