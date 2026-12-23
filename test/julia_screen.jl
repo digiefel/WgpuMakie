@@ -201,6 +201,27 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             end
         end
 
+        @testset "the window rests until something changes" begin
+            waits() = screen.description.plots[objectid(plot)].changed
+            rested() = eventually(() -> screen.window.rests && screen.window.is_drawn)
+            @test rested()
+            plot.color = :green
+            @test !screen.window.rests
+            @test eventually(() -> !waits() && screen.window.is_drawn)
+            ## No plot tells about the color behind them.
+            @test rested()
+            color = fig.scene.backgroundcolor[]
+            fig.scene.backgroundcolor[] = RGBAf(0, 1, 0, 1)
+            @test eventually(() -> !screen.window.rests)
+            fig.scene.backgroundcolor[] = color
+            ## An animation gets each frame of the screen.
+            listener = on(tick -> nothing, events(fig).tick)
+            sleep(1.5)
+            @test !screen.window.rests
+            off(listener)
+            @test rested()
+        end
+
         @testset "the next figure takes the window" begin
             window = screen.window
             next = display(Figure(size = (200, 200)))
