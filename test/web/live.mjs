@@ -99,6 +99,20 @@ try {
   await page.keyboard.press('KeyA')
   await until('a key', async () => (await state()).keys?.includes('a'))
   check('a key reaches Makie', true)
+  // A German keyboard on Windows types @ with AltGr, which counts as Ctrl and Alt.
+  const left = await page.evaluate(() => {
+    const press = options => {
+      const [down, up] = ['keydown', 'keyup'].map(name => new KeyboardEvent(name, { cancelable: true, ...options })), canvas = document.querySelector('canvas')
+      const left = canvas.dispatchEvent(down)
+      canvas.dispatchEvent(up)
+      return left
+    }
+    press({ key: '@', code: 'KeyQ', ctrlKey: true, altKey: true, modifierAltGraph: true })
+    return press({ key: 'F5', code: 'F5' })
+  })
+  await until('a character', async () => (await state()).keys?.includes('typed-@'))
+  check('a character typed with AltGr reaches Makie', true)
+  check('F5 stays with the browser', left)
 
   const send = await page.context().newCDPSession(page)
   const touch = (type, ...points) => send.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
@@ -119,7 +133,7 @@ try {
   say('Y3 2 1')
   await until('the marker moves away', async () => { const { placeX, placeY } = await state(); return !(await isRed(placeX, placeY)) })
   check('the page follows the data', true)
-  await page.evaluate(() => window.viewer.close())
+  await page.evaluate(() => { window.viewer.close(); window.viewer.receive([new Uint8Array(4)]) })
   check('no errors in the page', errors.length === 0, errors)
 } catch (error) { failed++; console.log('FAIL ', error.message, errors); await shot('failed') }
 say('Q')

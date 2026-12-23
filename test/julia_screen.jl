@@ -211,6 +211,22 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
     end
 
+    @testset "A page whose connection fails closes, and the others go on" begin
+        color = Observable(:red)
+        connected = Ref(true)
+        messages = Vector{UInt8}[]
+        lost, other = map((_ -> connected[] || error("The connection is gone"), bytes -> push!(messages, bytes))) do send
+            WgpuMakie.display_in_client(send, scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+        end
+        connected[] = false
+        color[] = :blue
+        WgpuMakie.confirm!(lost, 1)
+        @test eventually(() -> !isopen(lost))
+        WgpuMakie.confirm!(other, 1)
+        @test eventually(() -> length(messages) == 2) && isopen(other)
+        close(other)
+    end
+
     @testset "A figure without a change needs no bytes, and a changed plot only its own" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])

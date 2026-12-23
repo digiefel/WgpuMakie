@@ -7,6 +7,7 @@ y = Observable([1.0, 3, 2])
 scatter!(ax, 1:3, y; markersize = 40, color = :red)
 pressed = String[]
 on(event -> event.action == Keyboard.press && push!(pressed, string(event.key)), events(fig).keyboardbutton)
+on(character -> push!(pressed, "typed-$character"), events(fig).unicode_input)
 
 say(letter, text = "") = (println(stdout, letter, text); flush(stdout))
 send(bytes) = say('M', base64encode(bytes))
