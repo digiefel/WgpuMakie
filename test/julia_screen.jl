@@ -331,6 +331,68 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "A drag moves a legend, a plot and the border between two plots" begin
+        fig = Figure(size = (800, 480))
+        left, right = Axis(fig[1, 1]), Axis(fig[1, 2])
+        points = scatter!(left, 1:3; label = "points")
+        lines!(right, 1:3)
+        legend = Legend(fig[1, 3], left)
+        editor = Grafico.editor(fig)
+        box(block) = block.layoutobservables.computedbbox[]
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools))
+            drag(from, to) = do!(screen, moved(fig, from), button(1), moved(fig, (from .+ to) ./ 2), moved(fig, to), button(0))
+            ## A click on the legend still hides its plot.
+            entry = middle(box(legend))
+            do!(screen, moved(fig, entry), button(1), button(0))
+            @test eventually(() -> !points.visible[])
+            do!(screen, button(1), button(0))
+            @test eventually(() -> points.visible[])
+
+            ## Until the user lets go, only outlines show where everything goes. Escape ends the drag.
+            before = box(left)
+            do!(screen, moved(fig, entry), button(1), moved(fig, middle(box(left))))
+            @test eventually(() -> screen.tools.parts[:dragged].visible[] && !isempty(screen.tools.parts[:outlines][1][]))
+            do!(screen, [4.0, Int(Keyboard.escape), 1, 0], button(0))
+            @test eventually(() -> !screen.tools.parts[:dragged].visible[]) && box(left) == before
+
+            drag(entry, middle(box(left)))
+            @test eventually(() -> middle(box(legend)) in box(left))
+            @test widths(box(left))[1] > widths(before)[1]
+
+            divider = only(WgpuMakie.read_layout(screen).dividers)
+            drag((divider.at, 240), (divider.at + 150, 240))
+            @test eventually(() -> widths(box(left))[1] > 1.5 * widths(box(right))[1])
+            @test abs(only(WgpuMakie.read_layout(screen).dividers).at - divider.at - 150) < 3
+
+            grip = WgpuMakie.grip_box(WgpuMakie.read_layout(screen), only(filter(block -> block.id == objectid(left), WgpuMakie.read_layout(screen).blocks)))
+            drag(middle(grip), middle(box(right)))
+            @test eventually(() -> minimum(box(left))[1] > minimum(box(right))[1]) && isnothing(editor.error)
+        end
+    end
+
+    @testset "A block goes where the pointer means" begin
+        block(id, kind, box) = WgpuMakie.BlockBox(id, kind, Rect2f(box...), nothing, kind === :legend, true)
+        ## Two plots, a legend at their right and a color bar below them.
+        blocks = [block(1, :axis, (50, 150, 350, 400)), block(2, :axis, (450, 150, 350, 400)), block(3, :legend, (840, 310, 100, 80)), block(4, :colorbar, (50, 60, 750, 16))]
+        layout = WgpuMakie.Layout(Vec2f(1000, 600), blocks, WgpuMakie.Divider[])
+        function drop(id, pointer)
+            place = WgpuMakie.place_of_drop(layout, blocks[id], Point2f(pointer), Rect2f(pointer, widths(blocks[id].box)))
+            return isnothing(place) ? nothing : (place["at"], (place[name] for name in ("target_id", "side") if haskey(place, name))...)
+        end
+        for (id, pointer, place) in [
+                (3, (200, 300), ("inside", 1)), (3, (820, 500), ("beside", 2, "right")), (3, (990, 300), ("edge", "right")), (3, (880, 350), nothing),
+                (4, (200, 120), ("beside", 1, "bottom")), (4, (425, 120), ("beside_all", "bottom")), (4, (870, 320), ("beside", 3, "left")),
+                (1, (625, 350), ("swap", 2)), (1, (625, 530), ("beside", 2, "top")), (1, (200, 300), nothing),
+            ]
+            @test drop(id, pointer) == place
+        end
+        ## The upper right corner of an inset follows the pointer, and stays in the plot.
+        inset = WgpuMakie.BlockBox(5, :inset, Rect2f(100, 200, 100, 100), 1, false, true)
+        grab = WgpuMakie.ResizeInset(inset, blocks[1], (true, true))
+        @test WgpuMakie.grab_box(grab, Point2f(200, 300), Point2f(250, 900)) == Rect2f(100, 200, 150, 350)
+    end
+
     @testset "A figure without a change needs no bytes, and a changed plot only its own" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])

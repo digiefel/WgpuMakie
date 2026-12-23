@@ -58,6 +58,8 @@ mutable struct Tools
     # The axis with the rectangle that the user is drawing.
     drags_in::Union{Nothing, Makie.Axis}
     selection::Union{Nothing, Selection}
+    # The part of the figure that the user drags: see `moving.jl`.
+    move::Union{Nothing, Move}
     # What the drawing of the selection was made for: see `place_selection!`.
     placed::Any
     # The screen with the plot editor that the button opened.
@@ -86,13 +88,16 @@ function Tools(screen)
     parts = Dict{Symbol, Any}()
     parts[:area] = poly!(scene, rectangle(Rect2f(0, 0, 1, 1)); color = (ACCENT, 0.12), strokecolor = ACCENT, strokewidth = 1, visible = false)
     parts[:rings] = scatter!(scene, Point2f[]; color = :transparent, strokecolor = ACCENT, strokewidth = 1.5, markersize = 11)
+    parts[:outlines] = lines!(scene, Point2f[]; color = ACCENT, linewidth = 1.5)
+    parts[:handles] = poly!(scene, [rectangle(Rect2f(0, 0, 1, 1))]; color = ACCENT, visible = false)
+    parts[:dragged] = poly!(scene, rectangle(Rect2f(0, 0, 1, 1)); color = (ACCENT, 0.25), visible = false)
     plate(scene) = poly!(scene, rounded(Rect2f(0, 0, 9, 9)); color = (:white, 0.94), strokecolor = RGBf(0.78, 0.8, 0.83), strokewidth = 1)
     parts[:bar] = plate(bar)
     parts[:lit] = [poly!(bar, rounded(Rect2f(0, 0, 9, 9)); color = :transparent) for _ in buttons]
     parts[:icons] = [lines!(bar, button.icon; color = INK, linewidth = 1.5) for button in buttons]
     parts[:note] = plate(note)
     parts[:text] = text!(note, [Point2f(0)]; text = [""], fontsize = 12, color = INK, align = (:left, :top), font = :regular)
-    return Tools(scene, bar, note, buttons, parts, false, false, nothing, false, nothing, false, nothing, nothing, nothing, nothing)
+    return Tools(scene, bar, note, buttons, parts, false, false, nothing, false, nothing, false, nothing, nothing, nothing, nothing, nothing)
 end
 
 # Lines around (0, 0), 14 points wide. NaN separates them.
@@ -336,6 +341,24 @@ function place_selection!(tools::Tools)
     return
 end
 
+# Draw what the user can drag under the pointer, or the drag and where all blocks go with it.
+function show_move!(tools::Tools, screen)
+    (; pointer, move) = tools
+    outlines, handles, dragged = Rect2f[], Rect2f[], nothing
+    if !isnothing(move) && move.has_moved && !isnothing(pointer)
+        move!(move, screen, pointer)
+        outlines, dragged = move.boxes, grab_box(move.grab, move.from, pointer)
+    elseif !tools.selects && !isnothing(pointer) && isnothing(tools.pressed) && isnothing(button_at(tools, pointer))
+        outlines, handles = marks_of(read_layout(screen), pointer)
+    end
+    change!(tools.parts[:outlines], reduce(vcat, [[rectangle(box); [minimum(box), PEN_UP]] for box in outlines]; init = Point2f[]))
+    change!(tools.parts[:handles]; visible = !isempty(handles))
+    isempty(handles) || change!(tools.parts[:handles], rectangle.(handles))
+    change!(tools.parts[:dragged]; visible = !isnothing(dragged))
+    isnothing(dragged) || change!(tools.parts[:dragged], rectangle(dragged))
+    return
+end
+
 # ## The plot editor of Grafico
 
 "Whether the user can open a plot editor for the figure of `screen`. The extension for Grafico says yes for a figure in a window."
@@ -387,6 +410,7 @@ end
 function use!(tools::Tools, screen, event::Desktop.Moved)
     tools.pointer = Point2f(event.x / screen.window.scale, (screen.window.height - event.y) / screen.window.scale)
     tools.moved = true
+    isnothing(tools.move) || move!(tools.move, screen, tools.pointer)
     return tools.on_bar
 end
 function use!(tools::Tools, screen, event::Desktop.ButtonPressed)
@@ -395,8 +419,13 @@ function use!(tools::Tools, screen, event::Desktop.ButtonPressed)
     return event.pressed ? press!(tools, screen, tools.pointer) : release!(tools, screen, tools.pointer)
 end
 function use!(tools::Tools, screen, event::Desktop.KeyPressed)
-    is_escape = event.key == Int(Keyboard.escape) && (tools.selects || !isnothing(tools.selection))
+    is_escape = event.key == Int(Keyboard.escape) && (tools.selects || !isnothing(tools.selection) || !isnothing(tools.move))
     is_escape || return false
+    if !isnothing(tools.move)
+        tools.move = tools.pressed = nothing
+        tools.moved = true
+        return true
+    end
     select!(tools, screen, nothing)
     tools.selects, tools.drags_in, tools.pressed = false, nothing, nothing
     return true
@@ -410,13 +439,26 @@ function press!(tools::Tools, screen, place)
         tools.buttons[button].press!(tools, screen)
         return true
     end
-    tools.drags_in = tools.selects ? axis_at(screen, place) : nothing
-    return !isnothing(tools.drags_in)
+    if tools.selects
+        tools.drags_in = axis_at(screen, place)
+        return !isnothing(tools.drags_in)
+    end
+    layout = read_layout(screen)
+    grab = grab_at(layout, place)
+    isnothing(grab) || (tools.move = Move(grab, place, layout))
+    return !isnothing(grab)
 end
 function release!(tools::Tools, screen, place)
     from, axis, on_bar = tools.pressed, tools.drags_in, tools.on_bar
     tools.pressed, tools.drags_in, tools.on_bar = nothing, nothing, false
     (on_bar || isnothing(from)) && return on_bar
+    if !isnothing(tools.move)
+        move, tools.move = tools.move, nothing
+        move.has_moved && return (drop!(move, screen); true)
+        ## A click, such as on an entry of a legend, is for Makie, which has not heard of the press yet.
+        take_event!(screen, Makie.events(screen.scene), Desktop.ButtonPressed(Int(Makie.Mouse.left), true))
+        return false
+    end
     is_click = norm(place - from) < 4
     if isnothing(axis)
         is_click && click!(screen, place)
@@ -440,6 +482,7 @@ function update_tools!(tools::Tools, screen)
     place_selection!(tools)
     if tools.moved || isnothing(tools.pointer) || !isnothing(tools.selection)
         tools.moved = false
+        show_move!(tools, screen)
         show_note!(tools, screen)
     end
     return
