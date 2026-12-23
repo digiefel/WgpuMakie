@@ -612,13 +612,12 @@ function update_tools!(tools::Tools, screen)
     return
 end
 
-is_of(::Nothing, plot) = false
-is_of(tools::Tools, plot) = Makie.root(Makie.parent_scene(plot)) === tools.scene
+scenes_of(tools::Tools) = [tools.scene, tools.bar, tools.note, tools.menu]
+scenes_of(part) = [part.scene]
 
-# Call `draw` while the tools are hidden.
-without_tools(draw, ::Nothing) = draw()
-function without_tools(draw, tools::Tools)
-    scenes = filter(scene -> scene.visible[], (tools.scene, tools.bar, tools.note, tools.menu))
+# Call `draw` while the figure shows alone, without the parts of the viewer `over` it.
+function show_alone(draw, over)
+    scenes = filter(scene -> scene.visible[], reduce(vcat, map(scenes_of, over); init = Scene[]))
     foreach(scene -> show!(scene, false), scenes)
     try
         return draw()

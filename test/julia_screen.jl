@@ -254,7 +254,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     # The events of a page: the pointer at `place` in the figure, and the left button going down or up.
     moved(fig, place) = [2.0, 0, place[1], size(fig.scene)[2] - place[2]]
     button(pressed) = [3.0, 0, pressed, 0]
-    do!(screen, events...) = (WgpuMakie.receive!(screen, reinterpret(UInt8, reduce(vcat, events))); WgpuMakie.confirm!(screen, 1_000_000))
+    do!(screen, events...) = (WgpuMakie.receive!(screen, reinterpret(UInt8, reduce(vcat, events; init = Float64[]))); WgpuMakie.confirm!(screen, 1_000_000))
     middle(area) = minimum(area) .+ widths(area) ./ 2
     # Show the figure in a page, and give the screen and a function that presses a button of the bar.
     function with_tools(use, fig; options...)
@@ -451,6 +451,31 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
                 before = inset()
                 drag(maximum(before), maximum(before) .- (40, 30))
                 @test eventually(() -> all(abs.(widths(inset()) .- widths(before) .+ (40, 30)) .<= 2))
+            end
+        end
+    end
+
+    @testset "`fps = true` shows how many pictures the window drew in the last second" begin
+        fig = scatter(1:3; figure = (; size = (300, 200)))
+        points, scene = fig.plot, Makie.get_scene(fig)
+        for (options, is_shown) in ((; fps = true) => true, (; fps = true, toolbar = false) => true, (;) => false)
+            with_tools(fig.figure; options...) do screen, press
+                shown() = parse(Int, chopsuffix(only(screen.rate.label.text[]), " FPS"))
+                @test is_shown ? eventually(() -> !isnothing(screen.rate) && !isempty(only(screen.rate.label.text[]))) : isnothing(screen.rate)
+                is_shown || return
+                ## A still figure needs no picture for the number.
+                sleep(1.2)
+                before = shown()
+                sleep(0.3)
+                @test shown() == before
+                for size in 1:10
+                    points.markersize = size
+                    sleep(0.03)
+                    do!(screen)
+                end
+                @test eventually(() -> 2 <= shown() <= 11)
+                px = Makie.px_per_unit(screen)
+                @test Makie.colorbuffer(screen; px_per_unit = px) == Makie.colorbuffer(fig; px_per_unit = px)
             end
         end
     end
