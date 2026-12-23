@@ -55,10 +55,13 @@ function drift(now, i)
     if place[1] < width && !is_covered
         return (; positions = Point2f(place[1], mod(place[2], height)), color = now.color[i])
     end
-    ## A particle that leaves at the right comes in again at the left, with the color of its new height. One that the cylinder covers comes
-    ## back anywhere before the cylinder.
-    ahead = is_covered ? now.cylinder[1] : now.steps * now.wind
-    place = Point2f(1 + ahead * random(i, place[1]), height * random(i, place[2]))
+    ## A particle that leaves at the right comes in again at the left, at the same height and with the color of that height. One that the
+    ## cylinder covers comes back anywhere before the cylinder.
+    if is_covered
+        place = Point2f(1 + now.cylinder[1] * random(i, place[1]), height * random(i, place[2]))
+    else
+        place = Point2f(1 + now.steps * now.wind * random(i, place[1]), mod(place[2], height))
+    end
     return (; positions = place, color = place[2])
 end
 # Whole numbers of 32 bits: those of 64 bits, such as 1, take the graphics card several operations.
@@ -78,9 +81,14 @@ function blow(now, x, y)
     velocity = now.wind * Vec2f(1, 0.3f0 * sinpi(6 * Float32(x) / size(now.cells, 1)))
     return (; cells = even(1.0f0, velocity), flow = velocity)
 end
+# Particles that come one after the other in the plot start near each other, in the same block of BLOCK x BLOCK cells. The graphics card draws
+# them faster than in a random order, because it works on a small part of the picture at a time.
+const BLOCK = Int32(8)
 function spread(now, i)
     width, height = size(now.flow)
-    place = Point2f(width * random(i, 1.0f0), height * random(i, 2.0f0))
+    columns, rows = width ÷ BLOCK, height ÷ BLOCK
+    block = min(unsafe_trunc(Int32, Float32(i - ONE) / length(now.positions) * (columns * rows)), columns * rows - ONE)
+    place = BLOCK * Point2f(block ÷ rows + random(i, 1.0f0), block % rows + random(i, 2.0f0))
     return (; positions = place, color = place[2])
 end
 
