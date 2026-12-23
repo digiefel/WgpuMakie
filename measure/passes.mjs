@@ -21,7 +21,7 @@ const browser = await chromium.launch(isSoftware ?
 const page = await browser.newPage()
 await page.goto(`http://localhost:${server.address().port}/`)
 console.log(await page.evaluate(async () => { const a = await navigator.gpu.requestAdapter(); return [a.info.vendor, a.info.architecture, a.info.device, a.info.description].join(' ') }))
-const measure = async ({ name, frames, moves, size }) => {
+const measure = async ({ name, frames, moves, size, warm }) => {
   // The device gets the feature that times passes, and each pass says when it begins and ends.
   if (!window.timing) {
     const T = (window.timing = { on: false, passes: [], set: null })
@@ -51,15 +51,18 @@ const measure = async ({ name, frames, moves, size }) => {
   figure.read(new Uint8Array(await new Response(name === 'blob' ? file.body.pipeThrough(new DecompressionStream('gzip')) : file.body).arrayBuffer()))
   figure.draw(2, 0)
   await figure.compiled()
-  for (let k = 1; k < 20; k++) { figure.draw(2, k / 60); await card.queue.onSubmittedWorkDone() }
+  // The time of an animation stands still until its shaders are compiled.
+  for (let k = 1; k < 20; k++) { figure.draw(2, k / 60); await figure.compiled(); await card.queue.onSubmittedWorkDone() }
+  let now = 20 / 60
+  for (let k = 0; k < warm; k++) { figure.draw(2, (now += 1 / 60)); if (k % 4 === 0) await card.queue.onSubmittedWorkDone() }
   const times = []
-  for (let k = 20; k < 20 + frames; k++) { const t = performance.now(); figure.draw(2, moves ? k / 60 : 19 / 60); await card.queue.onSubmittedWorkDone(); times.push(performance.now() - t) }
+  for (let k = 20; k < 20 + frames; k++) { const t = performance.now(); figure.draw(2, (now += moves ? 1.001 / 60 : 0)); await card.queue.onSubmittedWorkDone(); times.push(performance.now() - t) }
   times.sort((a, b) => a - b)
   T.set ??= card.createQuerySet({ type: 'timestamp', count: 256 })
   const sums = new Map()
   for (let k = 0; k < 20; k++) {
     T.on = true, T.passes = []
-    figure.draw(2, moves ? (20 + frames + k) / 60 : 19 / 60)
+    figure.draw(2, (now += moves ? 1.001 / 60 : 0))
     T.on = false
     const count = 2 * T.passes.length, a = card.createBuffer({ size: 8 * count, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), b = card.createBuffer({ size: 8 * count, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
     const encoder = card.createCommandEncoder()
@@ -74,9 +77,11 @@ const measure = async ({ name, frames, moves, size }) => {
   return { median: times[frames >> 1], passes: [...sums].map(([k, s]) => [k, median(s)]), errors }
 }
 const frames = isSoftware ? 3 : 60
-for (const [name, moves, size] of isSoftware ? [['100k', true, [600, 300]]] : [['1M', true, [2400, 1200]], ['1M', true, [240, 120]], ['100k', true, [2400, 1200]], ['blob', true, [1600, 1200]], ['1M', true, [2400, 1200]]]) {
-  const r = await page.evaluate(measure, { name, moves, size, frames })
-  console.log(`\n${name} ${size} ${moves ? 'moving' : 'standing still'}: ${r.median.toFixed(2)} ms for a picture`, ...r.errors)
+const cases = isSoftware ? [['100k', true, [300, 150], 0]] :
+  [['1M', true, [2400, 1200], 0], ['1M-ordered', true, [2400, 1200], 0], ['1M-ordered', true, [2400, 1200], 600], ['1M-ordered', true, [2400, 1200], 3000], ['blob', true, [1600, 1200], 0], ['blob', true, [1600, 1200], 600]]
+for (const [name, moves, size, warm] of cases) {
+  const r = await page.evaluate(measure, { name, moves, size, frames, warm })
+  console.log(`\n${name} ${size}, after ${warm} pictures: ${r.median.toFixed(2)} ms for a picture`, ...r.errors)
   for (const [key, ms] of r.passes) console.log(`  ${ms.toFixed(2).padStart(7)} ms  ${key}`)
 }
 await browser.close()
