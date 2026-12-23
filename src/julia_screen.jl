@@ -45,10 +45,16 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     closed::Base.Event
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
     shares_window::Bool
+    # Tells when the window or the page got a change of the figure.
+    updated::Observable{Nothing}
+    # What Grafico's panel of the plot editor asks of a window.
+    services::NamedTuple
 end
 
-make_screen(::Val{:julia}, scene, config; shares_window) =
-    JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
+function make_screen(::Val{:julia}, scene, config; shares_window)
+    updated = Observable(nothing)
+    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated))
+end
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::JuliaScreen) = screen.open
@@ -276,7 +282,9 @@ function tell_library!(screen::JuliaScreen)
         start_drawing!(screen)
         rethrow()
     end
-    isnothing(screen.window) || wake(screen.window)
+    isnothing(screen.window) && return
+    wake(screen.window)
+    notify(screen.updated)
     return
 end
 
@@ -314,7 +322,7 @@ take_event!(screen, events, event::Desktop.Dropped) = (events.dropped_files[] = 
 function take_event!(screen, events, event::Desktop.Scrolled)
     wheel = event.phase === :wheel
     steps = (event.x, event.y) .* (wheel ? 1.0 : screen.window.scale / PIXELS_PER_SCROLL_STEP)
-    Base.ScopedValues.with(() -> give_scroll!(screen, events, steps), FINGERS => wheel ? nothing : FingerScroll{event.phase}(event.y))
+    Base.ScopedValues.with(() -> give_scroll!(screen, events, steps), FINGERS => wheel ? nothing : (; event.phase, points = event.y))
     return
 end
 # Two fingers that move apart zoom as a scroll with Ctrl held does, by as much as they moved.

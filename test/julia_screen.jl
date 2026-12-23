@@ -115,6 +115,28 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test ax.finallimits[] == zoomed
         end
 
+        @testset "two fingers on a touchpad zoom too, and tell how they move" begin
+            before, fingers = widths(ax.finallimits[]), []
+            watch = on(_ -> push!(fingers, screen.services.fingers()), events(fig).scroll; priority = 100)
+            user!(screen, Desktop.Scrolled(0, 20, :started), Desktop.Scrolled(0, 20, :ended))
+            @test eventually(() -> length(fingers) == 2 && all(widths(ax.finallimits[]) .< before))
+            @test fingers == [(; phase, points = 20.0) for phase in (:started, :ended)]
+            off(watch)
+        end
+
+        @testset "a window shows several changes at once" begin
+            shown = Ref(0)
+            watch = on(_ -> shown[] += 1, screen.services.updated)
+            screen.services.update_once() do
+                for size in (25, 30, 20)
+                    plot.markersize = size
+                    sleep(0.05)
+                end
+            end
+            @test eventually(() -> shown[] == 1)
+            off(watch)
+        end
+
         @testset "buttons, keys and text reach Makie" begin
             key(action) = Desktop.KeyPressed(Int(Keyboard.a), action)
             user!(screen, Desktop.Entered(true), key(1), Desktop.Typed('a'))
