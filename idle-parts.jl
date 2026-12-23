@@ -10,10 +10,12 @@ const WAKES = Ref(0)
 # The same as in src/desktop/refresh.jl, but it counts.
 @eval Desktop function rest(clock::ScreenClock, window)
     clock.link == C_NULL && return wait_for_refresh(clock, window)
+    tell_place!(clock, window)
     set_rests!(clock, true)
     start!(clock)
     while (@atomic window.rests) && isopen(window)
         wait(clock.signal)
+        tell_place!(clock, window)
         $WAKES[] += 1
         notify(LOOK)
     end
@@ -36,6 +38,9 @@ screen = display(WgpuMakie.Screen(; viewer = :julia), fig)
 Desktop.place!(screen.window, 20, 60)
 sleep(4)
 measure("window at rest", 12)
+# As if another program had the keyboard, and the pointer were elsewhere or over the window.
+watch = screen.window.clock.watch
+println("the window has the keyboard: ", watch[].is_focused, ", the pointer was over it: ", watch[].is_over, ", it lies at ", (watch[].left, watch[].top, watch[].right, watch[].bottom))
 # The same window without the signal of the screen, so that nothing wakes Julia: this is what the window itself costs.
 Desktop.pause!(screen.window.clock)
 measure("window at rest, no screen signal", 8)
