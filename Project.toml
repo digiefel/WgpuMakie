@@ -31,7 +31,7 @@ Grafico = "8a9b0c1d-2e3f-4a5b-8c9d-0e1f2a3b4c5d"
 [sources]
 # The tests use Grafico at a fixed commit, so that a change on its main branch cannot break them.
 # Move the commit forward together with the tests.
-Grafico = {url = "https://github.com/digiefel/Grafico", rev = "1ba64692ab193dd421c8b9b2d654546880da7239"}
+Grafico = {url = "https://github.com/digiefel/Grafico", rev = "6e7bc7efeaff51e9918071f2c1726a7f324a00c7"}
 
 [extensions]
 WgpuMakieGraficoExt = "Grafico"

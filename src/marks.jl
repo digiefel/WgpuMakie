@@ -16,47 +16,77 @@
 
 """
 Something that the user can add. `title` is its name in the menu, and `shape` what the user draws: a `:point`, a `:line` or a
-`:rectangle`. `code(a, b, in_plot)` gives the line of code from the first and the last place on the axes. `in_plot` says whether the
-figure is from `@plot`.
+`:rectangle`. `dims` are the directions in which it has a place, 1 for x and 2 for y. `code(drawn, in_plot)` gives the line of code
+for a [`Drawn`](@ref). `in_plot` says whether the figure is from `@plot`.
 """
 struct NewMark
     title::String
     shape::Symbol
+    dims::Tuple{Vararg{Int}}
     code::Function
 end
 
-number(value) = string(round(Float64(value); sigdigits = 6))
+"What the user drew, on the axes and as code: each field has a number for x and one for y, such as `(\"2.13\", \"0.4\")`."
+struct Drawn
+    first::NTuple{2, String}
+    last::NTuple{2, String}
+    # From the first to the last place.
+    offset::NTuple{2, String}
+    low::NTuple{2, String}
+    high::NTuple{2, String}
+    middle::NTuple{2, String}
+    size::NTuple{2, String}
+end
+function Drawn(axis, from, to)
+    a, b = value_at(axis, from), value_at(axis, to)
+    ## A number has as many digits as a tenth of a pixel needs, so more on an axis from 10,000,000 to 10,000,005 than on one from
+    ## 0 to 5. On a log axis, a pixel is not the same everywhere.
+    digits(place, value) = map(step -> step > 0 && isfinite(step) ? 1 + ceil(Int, -log10(step)) : 6, abs.(value_at(axis, place .+ 1) .- value))
+    at_a, at_b = digits(from, a), digits(to, b)
+    code(values, digits) = Tuple(string(round(value; digits = count) + 0.0) for (value, count) in zip(values, digits))
+    finest = max.(at_a, at_b)
+    a_is_low = a .<= b
+    low, high = ifelse.(a_is_low, a, b), ifelse.(a_is_low, b, a)
+    return Drawn(code(a, at_a), code(b, at_b), code(b .- a, finest), code(low, ifelse.(a_is_low, at_a, at_b)), code(high, ifelse.(a_is_low, at_b, at_a)),
+        code((a .+ b) ./ 2, finest), code(high .- low, finest))
+end
+
 const FAINT = "color = (:gray50, 0.2)"
 const WITH_ARROW = "labelspace = :data, style = Ann.Styles.LineArrow()"
 
 const NEW_MARKS = [
-    NewMark("Text", :point, function ((_, _), (x, y), in_plot)
-        x, y = number(x), number(y)
+    NewMark("Text", :point, (1, 2), function (drawn, in_plot)
+        x, y = drawn.last
         return in_plot ? """T($x, $y) * visual(Makie.Text, 0, 0; text = "Note")""" : """text!(ax, $x, $y; text = "Note")"""
     end),
-    ## `R(0) *` makes the arrow a mark of Grafico, whose two ends can move.
-    NewMark("Arrow", :line, ((x, y), (u, v), in_plot) -> in_plot ? "R(0) * visual(Arrows2D, $(number(x)), $(number(y)), $(number(u - x)), $(number(v - y)))" :
-        "annotation!(ax, $(number(x)), $(number(y)), $(number(u)), $(number(v)); $WITH_ARROW)"),
-    NewMark("Callout", :line, ((x, y), (u, v), in_plot) -> in_plot ?
-        """T($(number(x)), $(number(y))) * (visual(Makie.Text, 0, 0; text = "Note") + visual(Arrows2D, 0, 0, $(number(u - x)), $(number(v - y))))""" :
-        """annotation!(ax, $(number(x)), $(number(y)), $(number(u)), $(number(v)); text = "Note", $WITH_ARROW)"""),
-    NewMark("Vertical span", :rectangle, ((x, _), (u, _), in_plot) -> span_code("VSpan", x, u, in_plot)),
-    NewMark("Horizontal span", :rectangle, ((_, y), (_, v), in_plot) -> span_code("HSpan", y, v, in_plot)),
-    NewMark("Rectangle", :rectangle, function ((x, y), (u, v), in_plot)
-        w, h = number(abs(u - x)), number(abs(v - y))
-        return in_plot ? "T($(number((x + u) / 2)), $(number((y + v) / 2))) * visual(RectMark; w = $w, h = $h, $FAINT)" :
-            "poly!(ax, Rect2d($(number(min(x, u))), $(number(min(y, v))), $w, $h); $FAINT)"
+    NewMark("Arrow", :line, (1, 2), function (drawn, in_plot)
+        (x, y), (u, v), (dx, dy) = drawn.first, drawn.last, drawn.offset
+        ## `R(0) *` makes the arrow a mark of Grafico, whose two ends can move.
+        return in_plot ? "R(0) * visual(Arrows2D, $x, $y, $dx, $dy)" : "annotation!(ax, $x, $y, $u, $v; $WITH_ARROW)"
     end),
-    NewMark("Horizontal line", :point, (_, (_, y), in_plot) -> in_plot ? "visual(HLines, $(number(y)))" : "hlines!(ax, $(number(y)))"),
-    NewMark("Vertical line", :point, (_, (x, _), in_plot) -> in_plot ? "visual(VLines, $(number(x)))" : "vlines!(ax, $(number(x)))"),
+    NewMark("Callout", :line, (1, 2), function (drawn, in_plot)
+        (x, y), (u, v), (dx, dy) = drawn.first, drawn.last, drawn.offset
+        return in_plot ? """T($x, $y) * (visual(Makie.Text, 0, 0; text = "Note") + visual(Arrows2D, 0, 0, $dx, $dy))""" :
+            """annotation!(ax, $x, $y, $u, $v; text = "Note", $WITH_ARROW)"""
+    end),
+    NewMark("Vertical span", :rectangle, (1,), (drawn, in_plot) -> in_plot ? "visual(VSpan, $(drawn.low[1]), $(drawn.high[1]); $FAINT)" :
+        "vspan!(ax, $(drawn.low[1]), $(drawn.high[1]); $FAINT)"),
+    NewMark("Horizontal span", :rectangle, (2,), (drawn, in_plot) -> in_plot ? "visual(HSpan, $(drawn.low[2]), $(drawn.high[2]); $FAINT)" :
+        "hspan!(ax, $(drawn.low[2]), $(drawn.high[2]); $FAINT)"),
+    NewMark("Rectangle", :rectangle, (1, 2), function (drawn, in_plot)
+        (x, y), (w, h) = in_plot ? drawn.middle : drawn.low, drawn.size
+        return in_plot ? "T($x, $y) * visual(RectMark; w = $w, h = $h, $FAINT)" : "poly!(ax, Rect2d($x, $y, $w, $h); $FAINT)"
+    end),
+    NewMark("Horizontal line", :point, (2,), (drawn, in_plot) -> in_plot ? "visual(HLines, $(drawn.last[2]))" : "hlines!(ax, $(drawn.last[2]))"),
+    NewMark("Vertical line", :point, (1,), (drawn, in_plot) -> in_plot ? "visual(VLines, $(drawn.last[1]))" : "vlines!(ax, $(drawn.last[1]))"),
 ]
-function span_code(name, a, b, in_plot)
-    low, high = number(min(a, b)), number(max(a, b))
-    return in_plot ? "visual($name, $low, $high; $FAINT)" : "$(lowercase(name))!(ax, $low, $high; $FAINT)"
-end
 # An axis inside the plot that shows the rectangle larger. Only a figure from `@plot` can have one.
 # TODO: insets in other figures.
-const INSET = NewMark("Zoom inset", :rectangle, (a, b, in_plot) -> "")
+const INSET = NewMark("Zoom inset", :rectangle, (1, 2), (drawn, in_plot) -> "")
+
+# Whether an axis takes numbers in the directions of `mark`. For an axis with dates or with units, Makie refuses a number.
+# TODO: write a date or a quantity in the code instead.
+fits(mark::NewMark, axis) = all(dim -> axis.scene.conversions[dim] isa Union{Nothing, Makie.NoDimConversion}, mark.dims)
 
 # What the editor says about the figure. Grafico keeps it up to date while something listens to it.
 function follow_editor!(tools, screen)
@@ -75,11 +105,14 @@ is_from_plot(tools) = get(tools.known, "has_grafico", false) === true
 new_marks(tools) = is_from_plot(tools) ? [NEW_MARKS; INSET] : NEW_MARKS
 added_marks(tools) = get(tools.known, "marks", Any[])
 
-# Let the editor make a change. If it fails, the figure stays as it was.
+# Let the editor make a change. If it fails, the figure stays as it was, and the note says so until the next press of a button. Grafico
+# refuses a number on an axis of an `@plot` with dates.
 function edit!(tools, screen, command)
     Base.invokelatest(_editor(screen), command)
     fault = get(tools.known, "error", nothing)
-    isnothing(fault) || isempty(fault) || @warn "The figure could not be changed" fault
+    (isnothing(fault) || isempty(fault)) && return
+    @warn "The figure could not be changed" fault
+    tools.refusal = "The plot can't take this, for example because an axis has dates"
     return
 end
 
@@ -92,15 +125,15 @@ end
 # Add what the user drew from `from` to `to`, and return its number, or nothing.
 function add!(tools, screen, mark::NewMark, axis, from, to)
     (mark.shape === :point || norm(to - from) >= 4) || return nothing
-    a, b = value_at(axis, from), value_at(axis, to)
     if mark === INSET
+        a, b = value_at(axis, from), value_at(axis, to)
         limits(i) = collect(minmax(a[i], b[i]))
         edit!(tools, screen, Dict{String, Any}("cmd" => "add_inset", "axis_id" => objectid(axis), "bbox" => inset_place(screen, axis),
             "xlimits" => limits(1), "ylimits" => limits(2)))
         return nothing
     end
     before = Set(known["id"] for known in added_marks(tools))
-    edit!(tools, screen, Dict{String, Any}("cmd" => "add_mark", "axis_id" => objectid(axis), "code" => mark.code(a, b, is_from_plot(tools))))
+    edit!(tools, screen, Dict{String, Any}("cmd" => "add_mark", "axis_id" => objectid(axis), "code" => mark.code(Drawn(axis, from, to), is_from_plot(tools))))
     added = findlast(known -> !(known["id"] in before), added_marks(tools))
     return isnothing(added) ? nothing : added_marks(tools)[added]["id"]
 end
