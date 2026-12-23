@@ -44,8 +44,8 @@ legend of a Grafico plot, and shows the code of the plot after each edit. The ed
 are the steps of a timeline, as in an animation: `Grafico.seek!(Grafico.timeline(fig), 0)` shows the
 figure from before the first one.
 
-The editor is also written in Julia, as a figure made of Makie blocks. Its panel opens in a window of
-its own: `display(WgpuMakie.plot_editor(fig))`. Ctrl+Z takes back the last edit there.
+Grafico also has the editor as a figure made of Makie blocks. Its panel opens in a window of
+its own: `display(Grafico.plot_editor(fig))`. Ctrl+Z takes back the last edit there.
 
 <img src="docs/pictures/style.png" alt="A Grafico plot, and the panel with its themes and an open color picker" width="700">
 
