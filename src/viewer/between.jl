@@ -374,7 +374,7 @@ function mix_array!(core::At{Core}, between::At{Between}, one::At{ArrayPart}, ot
     size = length(one) > length(other) ? one.size : other.size
     source = Source(other.source.element, max(one.source.width, other.source.width, plot == 0 ? 0 : 3))
     array = new_array!(core, between, source, size, other.dims)
-    features = source.element == BYTES ? COLORS : plot == 0 ? 0x00000000 : POINTS
+    features = source.element == BYTES ? COLORS : plot == 0 ? Features(0) : POINTS
     mix = Mix(new_id!(core), new_id!(core), mix_pipeline!(core, features), (length(one), length(other), length(array)),
         (one.source.width, other.source.width, source.width), plot)
     push!(between.mixes, mix)
@@ -385,7 +385,7 @@ function mix_array!(core::At{Core}, between::At{Between}, one::At{ArrayPart}, ot
     return share!(between.figure, array)
 end
 
-function mix_pipeline!(core::At{Core}, features::UInt32)
+function mix_pipeline!(core::At{Core}, features::Features)
     key = mixed(typemax(UInt64), UInt64(features))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
