@@ -255,6 +255,19 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
         @test amount(transition(first, second)) < 0.8 * melted
     end
 
+    @testset "Only a text that can melt is described for it" begin
+        ## Finding how heavy the drops of a string must be takes time, and a figure can have many labels.
+        fig = Figure()
+        ax = Axis(fig[1, 1]; title = "a title")
+        text!(ax, rand(Point2f, 500); text = string.(1:500))
+        description = Description(transitions = true)
+        describe!(description, fig)
+        texts = Makie.collect_atomic_plots(Makie.get_scene(fig))
+        with_strings = [k for k in keys(description.arrays) if k[2] == "strings"]
+        @test count(plot -> plot isa Makie.Text, texts) > 3
+        @test length(with_strings) == 1
+    end
+
     @testset "A tick keeps its value and moves with the axis" begin
         figures = map(((0, 10), (0, 5))) do limits
             fig = Figure(size = (300, 200), figure_padding = 30)

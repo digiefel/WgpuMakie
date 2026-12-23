@@ -234,9 +234,10 @@ function add_plot!(core::Core, between::Between, i::Int, k::Int, places, change:
     return nothing
 end
 
-# Whether a text can turn into another one: both have as many strings. `move_ticks!` moves the labels of ticks. A shader can
-# read eight arrays, and those of the two texts leave no room for clip planes.
-can_melt(p::Plot, q::Plot) = 0 < p.strings == q.strings && !has_ticks(p) && !has_ticks(q) && !is_clipped(p) && !is_clipped(q)
+# Whether a text can turn into another one: both have as many strings, and the array `strings` that the shader
+# needs. A shader can read eight arrays, and those of the two texts leave no room for clip planes.
+can_melt(p::Plot, q::Plot) = p.strings == q.strings && has_strings(p) && has_strings(q) && !is_clipped(p) && !is_clipped(q)
+has_strings(plot::Plot) = has_array(plot, KINDS[plot.kind].roles.strings)
 is_clipped(plot::Plot) = has_array(plot, KINDS[plot.kind].roles.clip_planes)
 
 function add_melting!(core::Core, between::Between, i::Int, k::Int, places)
