@@ -15,7 +15,7 @@
 # An array on the graphics card. `size` is the number of its values, the two sides of a picture, or one side of a volume and
 # the product of the two others. `made` counts how often
 # its buffer was made anew, because the plots that use it then need the new one. A `buffer` of 0 means that there is none.
-mutable struct ArrayPart
+struct ArrayPart <: Record
     buffer::UInt32
     source::Source
     size::NTuple{2, Int}
@@ -24,38 +24,37 @@ mutable struct ArrayPart
     made::Int
 end
 ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0)
-Base.length(array::ArrayPart) = array.size[1] * array.size[2]
+Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
 # The distances along a dashed line, and the three computations that find them: see `lengths.wgsl`. `count` is the number of
 # points that the buffer has room for.
-mutable struct Lengths
-    const buffer::UInt32
+struct Lengths <: Record
+    buffer::UInt32
     count::Int
-    const groups::NTuple{3, UInt32}
+    groups::NTuple{3, UInt32}
     pipelines::NTuple{3, UInt32}
 end
 
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
-struct Ticks
+struct Ticks <: Record
     limits::NTuple{2, Float64}
     place::NTuple{2, Float64}
     across::NTuple{2, Float64}
     vertical::Bool
     scale::Int
-    values::Vector{Float64}
-    counts::Vector{Int}
-    keys::Vector{Int}
+    values::Items{Float64}
+    counts::Items{Int}
+    keys::Items{Int}
 end
-const NO_TICKS = Ticks((0, 0), (0, 0), (0, 0), false, 0, Float64[], Int[], Int[])
+Ticks(region::At{Region}) = Ticks((0, 0), (0, 0), (0, 0), false, 0, Items{Float64}(region), Items{Int}(region), Items{Int}(region))
 
 # How a plot appears, disappears, or turns into one that it can't be mixed with: see `part_change` in WgpuMakie's `names.jl`.
-@enum Change FADES SHRINKS MELTS WRITES
-const CHANGES = ("fade", "shrink", "melt", "write")
+@enum Change::UInt32 FADES SHRINKS MELTS WRITES
 
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` is the sum of `made` of its
 # arrays when `group` was made.
-mutable struct Plot
+struct Plot <: Record
     exists::Bool
     kind::Int
     # A number made from its name, or 0.
@@ -75,19 +74,19 @@ mutable struct Plot
     strings::Int
     change::Change
     ticks::Ticks
-    const values::Vector{Float32}
-    const arrays::Vector{UInt32}
+    values::Items{Float32}
+    arrays::Items{UInt32}
     changed::Bool
     pipeline::UInt32
     group::UInt32
     drawn_with::Int
-    const uniform::UInt32
+    uniform::UInt32
     lengths::Lengths
 end
 
 # A scene: `area` is its left and bottom edge, its width and its height, in units of the figure. `shown` is the part of it
 # that shows, which is smaller for a scene in a `ScrollArea`. `z` is how high it lies.
-mutable struct Scene
+struct Scene <: Record
     exists::Bool
     name::UInt64
     parent::Int
@@ -101,14 +100,16 @@ mutable struct Scene
     projectionview::NTuple{16, Float32}
     ambient::NTuple{3, Float32}
     # `LIGHT` numbers for each light, as `put_lights!` in WgpuMakie explains them.
-    lights::Vector{Float32}
+    lights::Items{Float32}
     # The scene that starts its group: see `draw_groups!`.
     group::Int
     changed::Bool
+    # Which scene it is in the figure between two states: see `pair_scenes!`.
+    place_between::Int
     # Whether the buffer `uniform` exists.
     made::Bool
-    const uniform::UInt32
-    const plots::Vector{Int}
+    uniform::UInt32
+    plots::Items{Int}
 end
 
 # The scenes that share their depths, by the scene that starts the group, or the plots high above the whole figure: see
@@ -119,21 +120,24 @@ struct Group
 end
 
 "A figure as the core keeps it: its parts, each at the place of its number."
-mutable struct Figure
-    const arrays::Vector{ArrayPart}
-    const plots::Vector{Plot}
-    const scenes::Vector{Scene}
+struct Figure <: Record
+    # The memory of its parts.
+    region::At{Region}
+    arrays::Items{At{ArrayPart}}
+    plots::Items{At{Plot}}
+    scenes::Items{At{Scene}}
     # The scenes in the order in which they are drawn.
-    const order::Vector{Int}
+    order::Items{Int}
     # In the order in which they are drawn.
-    const groups::Vector{Group}
+    groups::Items{Group}
     size::NTuple{2, Float32}
     # Whether the order of the plots has to be found again.
     sorted::Bool
     # Changes with each message about the figure.
     version::Int
 end
-Figure() = Figure(ArrayPart[], Plot[], Scene[], Int[], Group[], (0, 0), false, 0)
+Figure(region::At{Region}) = Figure(region, Items{At{ArrayPart}}(region), Items{At{Plot}}(region), Items{At{Scene}}(region), Items{Int}(region), Items{Group}(region),
+    (0, 0), false, 0)
 
 # An array that a shader mixes for each moment between two figures: its `uniform`, the numbers of values and the widths of the
 # two arrays and of the mixed one, and the plot whose points it holds, or 0. See `between.jl`.
@@ -151,8 +155,8 @@ end
 struct MovingTicks
     points::UInt32
     presence::UInt32
-    own::Ticks
-    other::Ticks
+    own::At{Ticks}
+    other::At{Ticks}
     is_first::Bool
     alone::Bool
     shrinks::Bool
@@ -160,40 +164,40 @@ end
 
 # The figure between two states. `scenes` and `plots` say which part of the first and of the second state each part of `figure`
 # comes from, with 0 for none. `versions` are those of the two states when it was made.
-mutable struct Between
-    figure::Figure
+struct Between <: Record
+    # The memory of all that follows. It is emptied for each new pair of figures.
+    region::Region
+    figure::At{Figure}
     first::Int
     second::Int
     versions::NTuple{2, Int}
-    const scenes::Vector{NTuple{2, Int}}
-    const plots::Vector{NTuple{2, Int}}
-    const mixes::Vector{Mix}
-    const ticks::Vector{MovingTicks}
+    scenes::Items{NTuple{2, Int}}
+    plots::Items{NTuple{2, Int}}
+    mixes::Items{Mix}
+    ticks::Items{MovingTicks}
     # What it has on the graphics card.
-    const buffers::Vector{UInt32}
-    const groups::Vector{UInt32}
+    buffers::Items{UInt32}
+    groups::Items{UInt32}
 end
-Between() = Between(Figure(), 0, 0, (0, 0), [], [], [], [], [], [])
+Between(own::Region, region::At{Region}, figure::At{Figure}, first::Int, second::Int, versions::NTuple{2, Int}) =
+    Between(own, figure, first, second, versions, Items{NTuple{2, Int}}(region), Items{NTuple{2, Int}}(region), Items{Mix}(region),
+        Items{MovingTicks}(region), Items{UInt32}(region), Items{UInt32}(region))
 
 """
-The core of the viewer. `read!` a figure description, and then write a picture of it with `draw!`:
-
-```julia
-core = Core()
-read!(core, bytes, 1)
-draw!(core, width, height, px_per_unit)      # returns the commands for the host
-```
-
-A core can hold several figures, its *states*, and draw any moment between two of them: see [`draw_between!`](@ref).
+The core of the viewer: everything that it keeps, at one place in memory. [`Viewer`](@ref) is a core for a Julia session, and
+`library.jl` has the functions for programs without Julia and for web pages. A core can hold several figures, its *states*, and
+draw any moment between two of them: see [`draw_between!`](@ref).
 """
-mutable struct Core
+struct Core <: Record
+    # The memory of all lists and parts, but for those of `between`.
+    region::Region
     # The figure that is drawn, and all that the core was told about.
-    figure::Figure
-    const states::Vector{Figure}
+    figure::At{Figure}
+    states::Items{At{Figure}}
     between::Between
-    const commands::Commands
+    commands::Items{UInt32}
     # The pipelines that exist, each by the kind, the features and the arrays that its shader is for.
-    const pipelines::Dict{UInt64, UInt32}
+    pipelines::Index
     next::UInt32
     # The size of the picture in pixels, and the pixels of a unit of the figure.
     size::NTuple{2, Int}
@@ -204,17 +208,43 @@ mutable struct Core
     numbers_size::NTuple{2, Int}
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
-    # Lists that are written over again and again, so that a picture allocates nothing.
-    const shader::Vector{UInt8}
-    const numbers::Vector{Float32}
-    const resources::Vector{UInt32}
-    const sources::Vector{Source}
-    const bindings::Vector{Binding}
+    # Where the core is in the message that it reads.
+    reader::Reader
+    # Lists that are written over again and again, so that a picture needs no new memory.
+    shader::Items{UInt8}
+    numbers::Items{Float32}
+    shares::Items{Float32}
+    resources::Items{UInt32}
+    sources::Items{Source}
+    bindings::Items{Binding}
+    sorted_plots::Items{Int}
+    sorted_groups::Items{Group}
 end
-Core() = (figure = Figure(); Core(figure, Figure[figure], Between(), Commands(), Dict{UInt64, UInt32}(), FIRST_FREE, (0, 0), 0, (0, 0), (0, 0), false, UInt8[], Float32[], UInt32[], Source[], Binding[]))
+
+"Make a core in new memory from the host."
+function open_core()
+    core = At{Core}(take(sizeof(Core)))
+    address(core) == 0 && fault()
+    store!(address(core.region), Region())
+    region = core.region
+    figure = new!(region, Figure(region))
+    store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE, (0, 0), 0, (0, 0), (0, 0), false,
+        Reader(0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
+        Items{Binding}(region), Items{Int}(region), Items{Group}(region)))
+    push!(core.states, figure)
+    return core
+end
+"Give all memory of a core back to the host."
+function close_core!(core::At{Core})
+    let_go!(core.between.region)
+    let_go!(core.region)
+    let_go(address(core))
+    return nothing
+end
 
 # The list of commands, empty if the last one was complete.
-function open_list!(core::Core)
+function open_list!(core::At{Core})
     core.finished && empty!(core.commands)
     core.finished = false
     return core.commands
@@ -222,77 +252,78 @@ end
 
 # The ids of the textures that the core draws on, and the first id for all else.
 const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, FIRST_FREE = ntuple(UInt32, 8)
-new_id!(core::Core) = (id = core.next; core.next += UInt32(1); id)
+new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
 
 """
-Read the messages in `bytes`, one after the other. `source` is the number by which the host knows these bytes: the
-commands say from where in `source` to fill a buffer. The messages are about the figure `state`, where a new one is the
-next number.
+Read the messages in the `count` bytes at `bytes`, one after the other. `source` is the number by which the host knows these
+bytes: the commands say from where in `source` to fill a buffer. The messages are about the figure `state`, where a new one
+is the next number.
 """
-function read!(core::Core, bytes, source::Int, first::Int = 1, last::Int = length(bytes), state::Int = 1)
+function read!(core::At{Core}, bytes::Address, count::Int, source::Int, state::Int)
     open_list!(core)
     while length(core.states) < state
-        push!(core.states, Figure())
+        push!(core.states, new!(core.region, Figure(core.region)))
     end
     core.figure = core.states[state]
     core.figure.version += 1
-    r = Reader(bytes, first)
-    while r.at <= last
+    r = core.reader
+    r.at, r.stop = bytes, after(bytes, count)
+    while !is_done(r)
         ## A frame starts with its length in bytes.
-        r.at += 4
-        read_message!(core, r, source)
+        pass!(r, 4)
+        read_message!(core, r, bytes, source)
     end
     return nothing
 end
 
 # A message is a map whose first entry, `op`, says what it does.
-function read_message!(core::Core, r::Reader, source::Int)
+function read_message!(core::At{Core}, r::At{Reader}, bytes::Address, source::Int)
     count = map!(r)
-    text!(r)
-    op = text!(r)
+    skip!(r)
+    op = name!(r)
     count -= 1
-    if is(r, op, "batch")
-        text!(r)
+    if op == name"batch"
+        skip!(r)
         for _ in 1:list!(r)
-            read_message!(core, r, source)
+            read_message!(core, r, bytes, source)
         end
-    elseif is(r, op, "put_array")
-        read_array!(core, r, count, source)
-    elseif is(r, op, "put_plot")
+    elseif op == name"put_array"
+        read_array!(core, r, bytes, source)
+    elseif op == name"put_plot"
         read_plot!(core, r, count)
-    elseif is(r, op, "put_scene")
+    elseif op == name"put_scene"
         read_scene!(core, r, count)
-    elseif is(r, op, "put_figure")
+    elseif op == name"put_figure"
         read_figure!(core, r, count)
-    elseif is(r, op, "remove_array")
-        text!(r)
+    elseif op == name"remove_array"
+        skip!(r)
         remove_array!(core, whole!(r))
-    elseif is(r, op, "remove_plot")
-        text!(r)
+    elseif op == name"remove_plot"
+        skip!(r)
         remove_plot!(core, whole!(r))
-    elseif is(r, op, "remove_scene")
-        text!(r)
+    elseif op == name"remove_scene"
+        skip!(r)
         scene = core.figure.scenes[whole!(r)]
         scene.exists = false
     else
         for _ in 1:count
-            text!(r)
+            skip!(r)
             skip!(r)
         end
     end
     return nothing
 end
 
-function read_figure!(core::Core, r::Reader, count::Int)
+function read_figure!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
     for _ in 1:count
-        field = text!(r)
-        if is(r, field, "size")
+        field = name!(r)
+        if field == name"size"
             list!(r)
             figure.size = (Float32(number!(r)), Float32(number!(r)))
-        elseif is(r, field, "scenes")
+        elseif field == name"scenes"
             empty!(figure.order)
             for _ in 1:list!(r)
                 push!(figure.order, whole!(r))
@@ -306,34 +337,34 @@ function read_figure!(core::Core, r::Reader, count::Int)
 end
 
 # The part with this number. A new number is the next one, or one that was removed.
-function array_part!(figure::Figure, number::Int)
+function array_part!(figure::At{Figure}, number::Int)
     while length(figure.arrays) < number
-        push!(figure.arrays, ArrayPart())
+        push!(figure.arrays, new!(figure.region, ArrayPart()))
     end
     return figure.arrays[number]
 end
 
 # The fields of an array come in this order: `number`, `width`, `size`, and `data` with `dtype`, `len` and `bytes`.
-function read_array!(core::Core, r::Reader, count::Int, source::Int)
-    text!(r)
+function read_array!(core::At{Core}, r::At{Reader}, start::Address, source::Int)
+    skip!(r)
     array = array_part!(core.figure, whole!(r))
-    text!(r)
+    skip!(r)
     width = whole!(r)
-    text!(r)
+    skip!(r)
     array.dims = list!(r)
     first, others = whole!(r), 1
     for _ in 2:array.dims
         others *= whole!(r)
     end
     array.size = (first, others)
-    text!(r)
-    map!(r)
-    text!(r)
-    type = text!(r)
-    element = is(r, type, "f32") ? DECIMAL : is(r, type, "u32") ? WHOLE : BYTES
-    text!(r)
     skip!(r)
-    text!(r)
+    map!(r)
+    skip!(r)
+    type = name!(r)
+    element = type == name"f32" ? DECIMAL : type == name"u32" ? WHOLE : BYTES
+    skip!(r)
+    skip!(r)
+    skip!(r)
     bytes = bytes!(r)
     array.source = Source(element, width)
     if array.buffer == 0 || array.bytes != bytes
@@ -343,158 +374,164 @@ function read_array!(core::Core, r::Reader, count::Int, source::Int)
         array.bytes = bytes
         array.made += 1
     end
-    bytes > 0 && fill!(core.commands, array.buffer, 0, source, r.at - 1, bytes)
-    r.at += bytes
+    bytes > 0 && fill!(core.commands, array.buffer, 0, source, r.at - start, bytes)
+    pass!(r, bytes)
     return nothing
 end
-function remove_array!(core::Core, number::Int)
+function remove_array!(core::At{Core}, number::Int)
     array = core.figure.arrays[number]
     array.buffer == 0 || drop_buffer!(core.commands, array.buffer)
     array.buffer = 0
     return nothing
 end
 
-function find_kind(r::Reader, name::Text)
+function find_kind(name::UInt64)
     for i in 1:length(KINDS)
-        is(r, name, KINDS[i].name) && return i
+        KINDS[i].key == name && return i
     end
     return 0
 end
 
-function new_plot!(core::Core, kind::Int)
+function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    count = length(KINDS[kind].attributes)
-    return Plot(true, kind, 0, 0, 0, true, false, false, false, 0, 0, 0, FADES, NO_TICKS, zeros(Float32, 4 * KINDS[kind].rows), zeros(UInt32, count),
-        true, 0, new_id!(core), 0, new_id!(core), lengths)
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
+        true, 0, new_id!(core), 0, new_id!(core), lengths))
+    set_all!(plot.values, 0, 4 * KINDS[kind].rows)
+    set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
+    return plot
+end
+function set_all!(list::List, value, count::Int)
+    set_length!(list, count)
+    for i in 1:count
+        list[i] = value
+    end
+    return nothing
+end
+function forget_plot!(region::At{Region}, plot::At{Plot})
+    foreach(give_back!, (plot.values, plot.arrays, plot.ticks.values, plot.ticks.counts, plot.ticks.keys))
+    give_back!(region, plot)
+    return nothing
 end
 
 # The fields of a plot. `number` and `kind` come first, and `attributes` last.
-function read_plot!(core::Core, r::Reader, count::Int)
+function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
-    text!(r)
+    skip!(r)
     number = whole!(r)
-    text!(r)
-    kind = find_kind(r, text!(r))
+    skip!(r)
+    kind = find_kind(name!(r))
     while length(figure.plots) < number
-        push!(figure.plots, new_plot!(core, kind))
+        push!(figure.plots, new_plot!(core, figure.region, kind))
         figure.plots[end].exists = length(figure.plots) == number
     end
     plot = figure.plots[number]
-    plot.exists && plot.kind == kind || (plot = figure.plots[number] = new_plot!(core, kind))
-    order, scene = plot.order, plot.scene
-    plot.ticks = NO_TICKS
+    if !plot.exists || plot.kind != kind
+        forget_plot!(figure.region, plot)
+        plot = figure.plots[number] = new_plot!(core, figure.region, kind)
+    end
+    forget_ticks!(plot.ticks)
     plot.strings = 0
     plot.change = FADES
     for _ in 3:count
-        field = text!(r)
-        if is(r, field, "scene")
+        field = name!(r)
+        if field == name"scene"
             plot.scene = whole!(r)
-        elseif is(r, field, "name")
+        elseif field == name"name"
             plot.name = name!(r)
-        elseif is(r, field, "letters")
+        elseif field == name"letters"
             plot.letters = whole!(r)
-        elseif is(r, field, "change")
+        elseif field == name"change"
             plot.change = change!(r)
-        elseif is(r, field, "strings")
+        elseif field == name"strings"
             plot.strings = whole!(r)
-        elseif is(r, field, "ticks")
-            plot.ticks = read_ticks!(r)
-        elseif is(r, field, "order")
+        elseif field == name"ticks"
+            read_ticks!(plot.ticks, r)
+        elseif field == name"order"
             plot.order = whole!(r)
-        elseif is(r, field, "visible")
+        elseif field == name"visible"
             plot.visible = is_true!(r)
-        elseif is(r, field, "overdraw")
+        elseif field == name"overdraw"
             plot.overdraw = is_true!(r)
-        elseif is(r, field, "opaque")
+        elseif field == name"opaque"
             plot.opaque = is_true!(r)
-        elseif is(r, field, "see_through")
+        elseif field == name"see_through"
             plot.see_through = is_true!(r)
-        elseif is(r, field, "attributes")
+        elseif field == name"attributes"
             read_attributes!(plot, KINDS[kind], r)
         else
             skip!(r)
         end
     end
-    plot.values[4 * KINDS[kind].places[KINDS[kind].roles.number] + 1] = Float32(number)
-    plot.height = plot.values[4 * KINDS[kind].places[KINDS[kind].roles.model] + 15]
+    plot.values[4 * place(KINDS[kind], KINDS[kind].roles.number) + 1] = Float32(number)
+    plot.height = plot.values[4 * place(KINDS[kind], KINDS[kind].roles.model) + 15]
     plot.changed = true
     figure.sorted = false
     return nothing
 end
 
-function change!(r::Reader)
-    name = text!(r)
-    for i in 1:length(CHANGES)
-        is(r, name, CHANGES[i]) && return Change(i - 1)
-    end
-    return FADES
-end
+# Where attribute `i` begins in the values of a plot of this kind, as a number of rows of 4 values.
+place(kind::At{<:Kind}, i::Int) = kind.attributes[i].place
 
-# A number made from a text, which other texts practically never give.
-function name!(r::Reader)
-    text = text!(r)
-    name = 0xcbf29ce484222325
-    for i in 1:text.count
-        name = (name ⊻ byte(r.source, text.first + i - 1)) * 0x00000100000001b3
-    end
-    return name
+function change!(r::At{Reader})
+    name = name!(r)
+    return name == name"shrink" ? SHRINKS : name == name"melt" ? MELTS : name == name"write" ? WRITES : FADES
 end
 
 # The fields of the ticks come in the order of `Ticks`.
-function read_ticks!(r::Reader)
+function read_ticks!(ticks::At{Ticks}, r::At{Reader})
     map!(r)
-    limits, place, across = pair!(r), pair!(r), pair!(r)
-    text!(r)
-    vertical = is_true!(r)
-    text!(r)
-    scale = whole!(r)
-    text!(r)
-    values = Float64[]
+    ticks.limits, ticks.place, ticks.across = pair!(r), pair!(r), pair!(r)
+    skip!(r)
+    ticks.vertical = is_true!(r)
+    skip!(r)
+    ticks.scale = whole!(r)
+    skip!(r)
     for _ in 1:list!(r)
-        push!(values, number!(r))
+        push!(ticks.values, number!(r))
     end
-    counts, keys = Int[], Int[]
-    text!(r)
+    skip!(r)
     for _ in 1:list!(r)
-        push!(counts, whole!(r))
+        push!(ticks.counts, whole!(r))
     end
-    text!(r)
+    skip!(r)
     for _ in 1:list!(r)
-        push!(keys, whole!(r))
+        push!(ticks.keys, whole!(r))
     end
-    return Ticks(limits, place, across, vertical, scale, values, counts, keys)
+    return nothing
 end
-pair!(r::Reader) = (text!(r); list!(r); (number!(r), number!(r)))
+pair!(r::At{Reader}) = (skip!(r); list!(r); (number!(r), number!(r)))
+forget_ticks!(ticks::At{Ticks}) = (empty!(ticks.values); empty!(ticks.counts); empty!(ticks.keys); nothing)
 
-function read_attributes!(plot::Plot, kind::Kind, r::Reader)
+function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
     for i in 1:length(kind.attributes)
         plot.arrays[i] = 0
-        first = 4 * kind.places[i]
+        first = 4 * place(kind, i)
         for k in 1:4
             plot.values[first + k] = kind.attributes[i].value[k]
         end
     end
     for _ in 1:map!(r)
-        name = text!(r)
-        for i in 1:length(kind.attributes)
-            attribute = kind.attributes[i]
-            is(r, name, attribute.name) || continue
-            if is_map(peek(r))
-                map!(r)
-                text!(r)
-                plot.arrays[i] = whole!(r)
-            else
-                numbers!(r, plot.values, 4 * kind.places[i] + 1, attribute.width)
-            end
-            name = Text(0, 0)
-            break
-        end
-        name.first == 0 || skip!(r)
+        read_attribute!(plot, kind, r, name!(r))
     end
     return nothing
 end
+function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt64)
+    for i in 1:length(kind.attributes)
+        kind.attributes[i].key == name || continue
+        if is_map(peek(r))
+            map!(r)
+            skip!(r)
+            plot.arrays[i] = whole!(r)
+        else
+            numbers!(r, plot.values, 4 * place(kind, i) + 1, kind.attributes[i].width)
+        end
+        return nothing
+    end
+    skip!(r)
+    return nothing
+end
 
-function remove_plot!(core::Core, number::Int)
+function remove_plot!(core::At{Core}, number::Int)
     plot = core.figure.plots[number]
     plot.exists || return nothing
     plot.exists = false
@@ -508,48 +545,48 @@ function remove_plot!(core::Core, number::Int)
     return nothing
 end
 
-function floats!(r::Reader, ::Val{N}) where {N}
+function floats!(r::At{Reader}, ::Val{N}) where {N}
     list!(r)
     return ntuple(_ -> Float32(number!(r)), Val(N))
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
-new_scene!(core::Core) =
-    Scene(false, 0, 0, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), false, true, 0, NO_MATRIX, NO_MATRIX, (0, 0, 0), Float32[], 0, true, false, new_id!(core), Int[])
+new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene(false, 0, 0, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), false, true, 0, NO_MATRIX, NO_MATRIX,
+    (0, 0, 0), Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
 
-function read_scene!(core::Core, r::Reader, count::Int)
+function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
-    text!(r)
+    skip!(r)
     number = whole!(r)
     while length(figure.scenes) < number
-        push!(figure.scenes, new_scene!(core))
+        push!(figure.scenes, new_scene!(core, figure.region))
     end
     scene = figure.scenes[number]
     scene.exists = true
     for _ in 2:count
-        field = text!(r)
-        if is(r, field, "name")
+        field = name!(r)
+        if field == name"name"
             scene.name = name!(r)
-        elseif is(r, field, "parent")
+        elseif field == name"parent"
             scene.parent = whole!(r)
-        elseif is(r, field, "area")
+        elseif field == name"area"
             scene.area = floats!(r, Val(4))
-        elseif is(r, field, "shown")
+        elseif field == name"shown"
             scene.shown = floats!(r, Val(4))
-        elseif is(r, field, "color")
+        elseif field == name"color"
             scene.color = floats!(r, Val(4))
-        elseif is(r, field, "clear")
+        elseif field == name"clear"
             scene.clear = is_true!(r)
-        elseif is(r, field, "visible")
+        elseif field == name"visible"
             scene.visible = is_true!(r)
-        elseif is(r, field, "z")
+        elseif field == name"z"
             scene.z = Float32(number!(r))
-        elseif is(r, field, "projection")
+        elseif field == name"projection"
             scene.projection = floats!(r, Val(16))
-        elseif is(r, field, "projectionview")
+        elseif field == name"projectionview"
             scene.projectionview = floats!(r, Val(16))
-        elseif is(r, field, "ambient")
+        elseif field == name"ambient"
             scene.ambient = floats!(r, Val(3))
-        elseif is(r, field, "lights")
+        elseif field == name"lights"
             empty!(scene.lights)
             for _ in 1:list!(r)
                 push!(scene.lights, Float32(number!(r)))

@@ -1,19 +1,18 @@
 # # Reading the figure description
 #
 # The description comes in MessagePack, a format like JSON whose values are bytes: each value starts with a byte that says
-# its type. The core reads it byte by byte with `byte(source, i)`, because in a web page the bytes stay in the page.
+# its type. The core reads it byte by byte.
 
-"The byte `i` of a message, counted from 1. A host in a web page adds a method that asks the page."
-byte(bytes::Vector{UInt8}, i::Int) = bytes[i]
-
-mutable struct Reader{S}
-    const source::S
-    at::Int
+# Where the core is in a message that begins and ends at two addresses of memory.
+struct Reader <: Record
+    at::Address
+    stop::Address
 end
-peek(r::Reader) = byte(r.source, r.at)
-next!(r::Reader) = (b = peek(r); r.at += 1; b)
+is_done(r::At{Reader}) = r.at >= r.stop
+@inline peek(r::At{Reader}) = (r.at < r.stop || fault(); load(UInt8, r.at))
+@inline next!(r::At{Reader}) = (b = peek(r); r.at += 1; b)
 # A whole number of `count` bytes, the highest first.
-function next!(r::Reader, count::Int)
+function next!(r::At{Reader}, count::Int)
     value = UInt64(0)
     for _ in 1:count
         value = value << 8 | next!(r)
@@ -22,32 +21,32 @@ function next!(r::Reader, count::Int)
 end
 
 # The number of entries of a list or a map, or of bytes in a text or an array of bytes.
-function list!(r::Reader)
+function list!(r::At{Reader})
     b = next!(r)
     b & 0xf0 == 0x90 && return Int(b & 0x0f)
-    b == 0xdc && return Int(next!(r, 2))
-    b == 0xdd && return Int(next!(r, 4))
+    b == 0xdc && return next!(r, 2) % Int
+    b == 0xdd && return next!(r, 4) % Int
     return 0
 end
 is_list(b::UInt8) = b & 0xf0 == 0x90 || b == 0xdc || b == 0xdd
-function map!(r::Reader)
+function map!(r::At{Reader})
     b = next!(r)
     b & 0xf0 == 0x80 && return Int(b & 0x0f)
-    b == 0xde && return Int(next!(r, 2))
-    b == 0xdf && return Int(next!(r, 4))
+    b == 0xde && return next!(r, 2) % Int
+    b == 0xdf && return next!(r, 4) % Int
     return 0
 end
 is_map(b::UInt8) = b & 0xf0 == 0x80 || b == 0xde || b == 0xdf
-function bytes!(r::Reader)
+function bytes!(r::At{Reader})
     b = next!(r)
     b & 0xe0 == 0xa0 && return Int(b & 0x1f)
-    (b == 0xd9 || b == 0xc4) && return Int(next!(r, 1))
-    (b == 0xda || b == 0xc5) && return Int(next!(r, 2))
-    (b == 0xdb || b == 0xc6) && return Int(next!(r, 4))
+    (b == 0xd9 || b == 0xc4) && return next!(r, 1) % Int
+    (b == 0xda || b == 0xc5) && return next!(r, 2) % Int
+    (b == 0xdb || b == 0xc6) && return next!(r, 4) % Int
     return 0
 end
 
-function number!(r::Reader)
+function number!(r::At{Reader})
     b = next!(r)
     b < 0x80 && return Float64(b)
     b >= 0xe0 && return Float64(b) - 256
@@ -61,11 +60,11 @@ function number!(r::Reader)
     b == 0xd3 && return Float64(next!(r, 8) % Int64)
     return 0.0
 end
-whole!(r::Reader) = Int(round(number!(r)))
-is_true!(r::Reader) = number!(r) != 0
+whole!(r::At{Reader}) = unsafe_trunc(Int, round(number!(r)))
+is_true!(r::At{Reader}) = number!(r) != 0
 
 # Pass over a value.
-function skip!(r::Reader)
+function skip!(r::At{Reader})
     left = 1
     while left > 0
         left -= 1
@@ -75,7 +74,7 @@ function skip!(r::Reader)
         elseif is_list(b)
             left += list!(r)
         elseif b & 0xe0 == 0xa0 || 0xc4 <= b <= 0xc6 || 0xd9 <= b <= 0xdb
-            r.at += bytes!(r)
+            pass!(r, bytes!(r))
         else
             number!(r)
         end
@@ -83,8 +82,11 @@ function skip!(r::Reader)
     return nothing
 end
 
+# Pass over `count` bytes.
+pass!(r::At{Reader}, count::Int) = (count % Address <= r.stop - r.at || fault(); r.at += count; nothing)
+
 # Read a number, or a list of numbers, into `values` from the place `first` on, and return how many there were.
-function numbers!(r::Reader, values::Vector{Float32}, first::Int, most::Int)
+function numbers!(r::At{Reader}, values::List{Float32}, first::Int, most::Int)
     is_list(peek(r)) || (values[first] = Float32(number!(r)); return 1)
     count = list!(r)
     for i in 1:count
@@ -94,21 +96,11 @@ function numbers!(r::Reader, values::Vector{Float32}, first::Int, most::Int)
     return count
 end
 
-# A text in the message, which stays there: its first byte and its length.
-struct Text
-    first::Int
-    count::Int
-end
-function text!(r::Reader)
-    count = bytes!(r)
-    text = Text(r.at, count)
-    r.at += count
-    return text
-end
-function is(r::Reader, text::Text, name::String)
-    text.count == ncodeunits(name) || return false
-    for i in 1:text.count
-        byte(r.source, text.first + i - 1) == codeunit(name, i) || return false
+# The number of a text: see `name"scene"` in `memory.jl`.
+function name!(r::At{Reader})
+    name = NO_LETTERS
+    for _ in 1:bytes!(r)
+        name = add_letter(name, next!(r))
     end
-    return true
+    return name
 end
