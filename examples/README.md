@@ -15,6 +15,7 @@ Each script opens an interactive viewer window showing one `WgpuMakie` or `Grafi
 - `09_annotations_and_fit_labels.jl`: Declarative annotations (`:fit_label`, `:callout`, `:arrow`, `:vspan`, `:hline`, `:text`) that the editor changes like the rest of the plot.
 - `10_interactive_layout_insets_brush.jl`: Two plots with a zoom inset, a legend and a colorbar, which you can all drag to other places, and a `screen.brush_selection` callback.
 - `11_fluid.jl`: A fluid that carries a million particles, computed on the graphics card by functions written in Julia.
+- `12_blob.jl`: A scatter plot of a million points that turns into a ball of thick fluid, which holds together without gravity and moves by itself.
 
 ## Interactive Toolbar Modes
 

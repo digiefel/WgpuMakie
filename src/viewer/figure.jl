@@ -162,6 +162,9 @@ struct Program
     pipeline::UInt32
     reads::UInt32
     writes::UInt32
+    # The arrays to whose entries it adds, and the one that it runs for each entry of, or 0 if that is one that it writes.
+    adds::UInt32
+    over::Int
 end
 
 # An array of an animation: its number in the figure, and the spare buffer with its size.
