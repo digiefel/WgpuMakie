@@ -34,6 +34,14 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test !is_red(seen[200 - round(Int, 2y), round(Int, 2(x + 20))])
     end
 
+    @testset "A picture shows an open menu" begin
+        fig = Figure(size = (200, 200))
+        menu = Menu(fig[1, 1]; options = ["one", "two", "three"])
+        closed = Makie.colorbuffer(fig; px_per_unit = 1)
+        menu.is_open = true
+        @test Makie.colorbuffer(fig; px_per_unit = 1) != closed
+    end
+
     @testset "A picture shows all changes after an attribute had a wrong value" begin
         fig = Figure(size = (200, 100))
         ax = Axis(fig[1, 1])
@@ -101,6 +109,10 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             hover!(screen, ax, 2, 2)
             user!(screen, Desktop.Scrolled(0, 1, :wheel))
             @test eventually(() -> all(widths(ax.finallimits[]) .< before))
+            ## A picture of the window shows what the user zoomed to.
+            zoomed = ax.finallimits[]
+            Makie.colorbuffer(screen)
+            @test ax.finallimits[] == zoomed
         end
 
         @testset "buttons, keys and text reach Makie" begin

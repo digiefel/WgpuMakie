@@ -89,6 +89,8 @@ const SHOWING = Ref{Union{Nothing, Task}}(nothing)
 function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unused...)
     @lock FIGURE_LOCK begin
         attach!(screen, scene, figure)
+        ## This also takes back the user's zoom, so `colorbuffer` doesn't do it.
+        isnothing(screen.figure) || Makie.update_state_before_display!(screen.figure)
         screen.config.visible || return screen
         isnothing(screen.window) && open_window!(screen)
         Makie.events(scene).window_open[] = true
@@ -112,7 +114,7 @@ function attach!(screen::JuliaScreen, scene::Scene, figure)
     screen.scene, screen.figure = scene, figure
     screen.open = true
     Makie.push_screen!(scene, screen)
-    isnothing(figure) || Makie.update_state_before_display!(figure)
+    isnothing(figure) || foreach(block -> block isa Makie.Axis && _set_scroll!(block, Val(screen.config.scroll)), figure.content)
     return
 end
 

@@ -116,6 +116,19 @@ end
         @test [is_color(seen[x, 50], :black) for x in (25, 45, 55, 70, 80)] == [false, false, true, true, false]
     end
 
+    @testset "A plot of a scene outside of the picture shows when the scene comes into view" begin
+        fig = Figure(size = (100, 100))
+        area, color = Observable(Rect2i(0, 200, 100, 100)), Observable(:red)
+        scene = Scene(fig.scene; viewport = area, camera = campixel!)
+        scatter!(scene, [50], [50]; markersize = 40, marker = Rect, color)
+        viewer = TestViewer(fig)
+        @test is_color(draw!(viewer, fig).picture[50, 50], :white)
+        color[] = :blue
+        @test is_color(draw!(viewer, fig).picture[50, 50], :white)
+        area[] = Rect2i(0, 0, 100, 100)
+        @test is_color(draw!(viewer, fig).picture[50, 50], :blue)
+    end
+
     @testset "A see-through plot shows what is under it, and the highest plot is on top" begin
         fig, scene = pixels_scene()
         square(color) = poly!(scene, Rect2f(20, 20, 60, 60); color)
