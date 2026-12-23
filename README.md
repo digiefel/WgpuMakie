@@ -96,8 +96,9 @@ pages:
 WgpuMakie.activate!(viewer = :julia)
 ```
 
-[StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles it to one file for the desktop and to one for web pages.
-Neither contains Julia or its garbage collector, so other programs can use the viewer too. In a clone, build the one for the
+[StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles it to one file for the desktop, which draws with the
+library of [wgpu-native](https://github.com/gfx-rs/wgpu-native), and to one for web pages. Neither contains Julia or its garbage
+collector, so other programs can use the viewer too. In a clone, build the one for the
 desktop first, and again after each change in `src/viewer` or `src/host`:
 
 ```bash

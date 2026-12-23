@@ -23,6 +23,7 @@ PNGFiles = "f57f5aa1-a3ce-4bc8-8ab9-96f992907883"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Scratch = "6c6a2e73-6563-6170-7368-637461726353"
 ShaderAbstractions = "65257c39-d410-5151-9873-9b3e5be5013e"
+wgpu_native_jll = "161b41f7-ee2f-590d-9572-510c935f4ac1"
 
 [weakdeps]
 Grafico = "8a9b0c1d-2e3f-4a5b-8c9d-0e1f2a3b4c5d"
@@ -41,6 +42,7 @@ Makie = "0.24"
 PrecompileTools = "1"
 Scratch = "1"
 julia = "1.12"
+wgpu_native_jll = "~29.0.101"
 
 [extras]
 Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"

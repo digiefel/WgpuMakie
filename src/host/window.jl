@@ -165,9 +165,9 @@ end
 # sleep on. So wgpu gets a connection of its own.
 function connect_to_x11(app::At{App})
     @static if Sys.islinux()
-        library = @ccall libdl.dlopen(given!(app.own, t"libxcb.so.1\0")::Ptr{Cvoid}, Cint(2)::Cint)::Ptr{Cvoid}
+        library = @ccall libdl.dlopen(Ptr{Cvoid}(place_of(t"libxcb.so.1\0"))::Ptr{Cvoid}, Cint(2)::Cint)::Ptr{Cvoid}
         library == C_NULL && return C_NULL
-        connect = find_function(app.own, library, t"xcb_connect\0")
+        connect = find_function(library, t"xcb_connect\0")
         connect == C_NULL && return C_NULL
         return ccall(connect, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}), C_NULL, C_NULL)
     else
