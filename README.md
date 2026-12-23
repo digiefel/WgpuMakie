@@ -139,3 +139,6 @@ needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the ver
 and checks the size of the viewer and how fast the page shows the figure against target limits.
 You can also run it alone with
 `julia --project=. test/web.jl`.
+
+`julia --project=. test/ten_million.jl` checks the Julia viewer with plots of 10 million points. `Pkg.test` leaves it out, because
+it takes minutes without a graphics card.
