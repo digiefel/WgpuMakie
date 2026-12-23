@@ -40,6 +40,8 @@ mutable struct Device
     const adapter::C.WGPUAdapter
     const handle::C.WGPUDevice
     const queue::C.WGPUQueue
+    # The piece of an array that `fill_buffer!` is about to send.
+    const piece::Vector{UInt8}
     # The pipelines by the hash of the command that asked for them, and of the format of the screen.
     const pipelines::Dict{UInt64, Any}
 end
@@ -127,7 +129,7 @@ function Device()
     end
     isnothing(handle) && error("The graphics card refuses to work with wgpu")
     device = C.WGPUDevice(handle)
-    return Device(instance, adapter, device, C.wgpuDeviceGetQueue(device), Dict{UInt64, Any}())
+    return Device(instance, adapter, device, C.wgpuDeviceGetQueue(device), UInt8[], Dict{UInt64, Any}())
 end
 
 const DEVICE = Ref{Union{Nothing, Device}}(nothing)

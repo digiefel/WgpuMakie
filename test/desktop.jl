@@ -85,10 +85,10 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
     @testset "A computation fills a buffer that a shader draws from" begin
         picture = Desktop.Picture(DEVICE, 16, 16)
         host = Desktop.Host(DEVICE, picture)
-        host.arrays[7] = bytes(-1, -1, 1, -1, -1, 1, 1, 1)
+        arrays = Dict(0x00000007 => bytes(-1, -1, 1, -1, -1, 1, 1, 1))
         list = ViewerCore.Commands()
         ViewerCore.buffer!(list, 1, 32, ViewerCore.STORAGE)
-        ViewerCore.fill!(list, 1, 0, 7, 0, 32)
+        ViewerCore.fill!(list, 1, 7, 32)
         ViewerCore.buffer!(list, 2, 32, ViewerCore.STORAGE)
         ViewerCore.compute_pipeline!(list, 1, """
             @group(0) @binding(0) var<storage, read> given: array<vec2f>;
@@ -107,7 +107,7 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
         ViewerCore.draw!(list, 2, 2, 4)
         ViewerCore.finish!(list)
-        Desktop.run!(host, list)
+        Desktop.run!(host, list, arrays)
         colors = Desktop.pixels(picture)
         @test all(==((0x00, 0x00, 0xff, 0xff)), colors[1:8, :])
         @test all(==((0xff, 0xff, 0xff, 0xff)), colors[9:16, :])

@@ -8,8 +8,7 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
 }
 
 /**
- * Open a figure on `canvas`. `read` takes the bytes of a figure description, as `WgpuMakie.describe` gives them, and later
- * what changed. `draw` draws the figure at the size of the canvas, with `px` pixels for each unit of the figure. The
+ * Open a figure on `canvas`. `read` takes the bytes of a figure description, as `WgpuMakie.describe` gives them. `draw` draws the figure at the size of the canvas, with `px` pixels for each unit of the figure. The
  * figure draws itself again when a shader is ready.
  *
  * To turn a figure into another one, `read` both, each with a number for its `state`. `move(1, 2, 0.5)` then shows the
@@ -17,20 +16,31 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([load(), device(fail)])
-  let core, memory, px = 1, shown = [1, 1, 0], waiting = 0, messages = []
+  let core, memory, px = 1, shown = [1, 1, 0], waiting = 0, message
   const redraw = () => { core.ready(); waiting ||= requestAnimationFrame(() => { waiting = 0; figure.draw(px) }) }
-  const host = new Host(card, canvas, number => messages[number - 1], redraw, fail)
-  const gpu = { byte: (number, i) => messages[number - 1][i - 1], run: (start, count) => host.run(memory.buffer, start, count) }
+  const host = new Host(card, canvas, redraw, fail)
+  const gpu = { byte: i => message[i - 1], run: (start, count) => host.run(memory.buffer, start, count) }
   core = (await WebAssembly.instantiate(module, { gpu })).exports
   memory = core.memory
   const figure = {
-    read(message, state = 1) { core.read(messages.push(message), message.length, state) },
+    read(file, state = 1) {
+      // The arrays come after the messages, each with its number and its length.
+      const numbers = new DataView(file.buffer, file.byteOffset, file.length)
+      let at = 4 + numbers.getUint32(0, true)
+      message = file.subarray(0, at)
+      for (host.arrays.clear(); at < file.length; ) {
+        const start = at + 8, end = start + numbers.getUint32(at + 4, true)
+        host.arrays.set(numbers.getUint32(at, true), file.subarray(start, end))
+        at = end
+      }
+      core.read(message.length, state)
+      // The arrays are on the graphics card now.
+      host.arrays.clear()
+    },
     move(first, second, moment) { shown = [first, second, moment] },
     draw(ratio = px) {
       px = ratio
       core.draw(...shown, canvas.width, canvas.height, px)
-      // The arrays are on the graphics card now.
-      messages = []
     },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),

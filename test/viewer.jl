@@ -16,10 +16,10 @@ TestViewer(fig; px = 1) = TestViewer(Description(), ViewerCore.Core(), Desktop.H
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
 function draw!(viewer::TestViewer, fig; px = 1)
-    bytes = viewer.host.arrays[1] = copy(describe!(viewer.description, fig))
-    ViewerCore.read!(viewer.core, bytes, 1)
+    bytes = copy(describe!(viewer.description, fig))
+    Desktop.run!(viewer.host, ViewerCore.read!(viewer.core, bytes), viewer.description.new_arrays)
     Desktop.run!(viewer.host, ViewerCore.draw!(viewer.core, (px .* size(fig.scene))..., Float32(px)))
-    return (; picture = Desktop.pixels(viewer.host.screen), bytes = length(bytes))
+    return (; picture = Desktop.pixels(viewer.host.screen), bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
 picture(fig; px = 1) = draw!(TestViewer(fig; px), fig; px).picture
 
@@ -248,8 +248,9 @@ function transition(first, second; px = 1)
     core = ViewerCore.Core()
     host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(first.scene))...))
     for (state, fig) in enumerate((first, second))
-        bytes = host.arrays[state] = WgpuMakie.describe(fig)
-        ViewerCore.read!(core, bytes, state, 1, length(bytes), state)
+        description = Description(; transitions = true)
+        bytes = copy(describe!(description, fig))
+        Desktop.run!(host, ViewerCore.read!(core, bytes, state), description.new_arrays)
     end
     return function (moment)
         Desktop.run!(host, ViewerCore.draw_between!(core, 1, 2, Float32(moment), (px .* size(first.scene))..., Float32(px)))
@@ -384,20 +385,18 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
     end
 end
 
-@testset "The core works without a graphics card and never reads a large array" begin
-    fig, scene = pixels_scene()
-    lines!(scene, 1:10, 1:10)
-    small = WgpuMakie.describe(fig)
-    fig, scene = pixels_scene()
-    lines!(scene, range(0, 100; length = 1_000_000), rand(1_000_000))
-    large = WgpuMakie.describe(fig)
-    function allocated(bytes)
+@testset "The core works without a graphics card and never gets a large array" begin
+    function described(count)
+        fig, scene = pixels_scene()
+        lines!(scene, range(0, 100; length = count), rand(count))
+        description = Description()
+        bytes = copy(describe!(description, fig))
         core = ViewerCore.Core()
-        ViewerCore.read!(core, bytes, 1)
+        ViewerCore.read!(core, bytes)
         ViewerCore.draw!(core, 100, 100, 1.0f0)
-        return @allocated (ViewerCore.read!(core, bytes, 1); ViewerCore.draw!(core, 100, 100, 1.0f0))
+        return length(bytes), sum(Desktop.count_bytes, values(description.new_arrays))
     end
-    allocated(small)
-    @test length(large) > 100 * length(small)
-    @test allocated(large) == allocated(small)
+    (small, few), (large, many) = described(10), described(1_000_000)
+    @test large == small
+    @test many - few == 999_990 * sizeof(Point2f)
 end

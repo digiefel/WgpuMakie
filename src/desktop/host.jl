@@ -19,8 +19,6 @@ mutable struct Host
     const textures::Dict{UInt32, Texture}
     const pipelines::Dict{UInt32, Pipeline}
     const groups::Dict{UInt32, C.WGPUBindGroup}
-    # The arrays that `FILL` commands read, by their numbers.
-    const arrays::Dict{UInt32, Vector{UInt8}}
     # The commands of wgpu so far, and the pass that is open: a sequence of computations, or of drawings.
     encoder::C.WGPUCommandEncoder
     computing::C.WGPUComputePassEncoder
@@ -29,7 +27,7 @@ mutable struct Host
 end
 function Host(device::Device, screen)
     host = Host(device, screen, Dict{UInt32, C.WGPUBuffer}(), Dict{UInt32, Texture}(), Dict{UInt32, Pipeline}(), Dict{UInt32, C.WGPUBindGroup}(),
-        Dict{UInt32, Vector{UInt8}}(), C.WGPUCommandEncoder(0), C.WGPUComputePassEncoder(0), C.WGPURenderPassEncoder(0), true)
+        C.WGPUCommandEncoder(0), C.WGPUComputePassEncoder(0), C.WGPURenderPassEncoder(0), true)
     return finalizer(close, host)
 end
 
@@ -40,7 +38,7 @@ function Base.close(host::Host)
     foreach(free, values(host.groups))
     foreach(free, values(host.buffers))
     foreach(free, values(host.textures))
-    foreach(empty!, (host.groups, host.buffers, host.textures, host.pipelines, host.arrays))
+    foreach(empty!, (host.groups, host.buffers, host.textures, host.pipelines))
     return
 end
 free(buffer::C.WGPUBuffer) = (C.wgpuBufferDestroy(buffer); C.wgpuBufferRelease(buffer))
@@ -55,18 +53,25 @@ function replace!(things::Dict{UInt32}, id, thing)
 end
 drop!(things::Dict{UInt32}, id) = haskey(things, id) && free(pop!(things, id))
 
-"Run `commands` in their order. A fault in them throws an error, and the picture that they were drawing is lost."
-function run!(host::Host, commands::ViewerCore.Commands)
+"""
+    run!(host, commands, arrays = Dict())
+
+Run `commands` in their order. They fill buffers from `arrays`, which has each array by its number: see `fill_buffer!`. A fault
+in the commands throws an error, and the picture that they were drawing is lost.
+"""
+function run!(host::Host, commands::ViewerCore.Commands, arrays = NO_ARRAYS)
     words = ViewerCore.Words(commands)
     try
         while !isempty(words)
             start = words.at
             operation = ViewerCore.next!(words, ViewerCore.Operation)
             after = start + 8 + 4ViewerCore.next!(words, Int)
-            run!(host, words, operation, view(commands.bytes, start:(after - 1)))
+            run!(host, words, operation, view(commands.bytes, start:(after - 1)), arrays)
             words.at = after
         end
         check_faults()
+        ## A list that only fills buffers has nothing that submits them.
+        isempty(arrays) || send_pieces(host)
     catch
         give_up!(host)
         rethrow()
@@ -74,7 +79,7 @@ function run!(host::Host, commands::ViewerCore.Commands)
     return
 end
 
-function run!(host::Host, words, operation::ViewerCore.Operation, command)
+function run!(host::Host, words, operation::ViewerCore.Operation, command, arrays)
     number() = ViewerCore.next!(words, Int)
     id() = ViewerCore.next!(words, UInt32)
     if operation == ViewerCore.BUFFER
@@ -83,8 +88,7 @@ function run!(host::Host, words, operation::ViewerCore.Operation, command)
         buffer, offset, bytes = id(), number(), ViewerCore.next!(words, Vector{UInt8})
         write_buffer(host, buffer, offset, bytes)
     elseif operation == ViewerCore.FILL
-        buffer, offset, source, first, count = id(), number(), id(), number(), number()
-        write_buffer(host, buffer, offset, view(host.arrays[source], (first + 1):(first + count)))
+        fill_buffer!(host, id(), arrays[id()], number())
     elseif operation == ViewerCore.DROP_BUFFER
         drop!(host.buffers, id())
     elseif operation == ViewerCore.TEXTURE
@@ -144,6 +148,50 @@ function write_buffer(host, id, offset, bytes)
     C.wgpuQueueWriteBuffer(host.device.queue, host.buffers[id], offset + count - rest, last, 4)
     return
 end
+
+const NO_ARRAYS = Dict{UInt32, Vector{UInt8}}()
+
+# ### The arrays of a figure
+#
+# Makie has an array in the processor's memory, and a shader reads it from a buffer in the memory of the graphics card. Julia
+# hands the array to wgpu in pieces, so that no second copy of the whole array waits in the processor's memory:
+#
+#     Makie's array ──▶ a piece in wgpu ──▶ buffer
+#
+# The array is then there twice, once for Makie and once for the card. TODO: In some computers, such as a Mac, the processor and
+# the card share one memory, and the card could draw from Makie's array itself. But wgpu-native has no function that makes a
+# buffer of memory that is already there.
+
+# An array for `fill_buffer!` has these functions. `from` and `count` are whole values, counted in bytes.
+"The number of bytes of an array."
+count_bytes(bytes::Vector{UInt8}) = length(bytes)
+"Copy `count` bytes of an array to `to`, from the byte `from` on, counted from 0."
+copy_bytes!(to::Ptr{UInt8}, bytes::Vector{UInt8}, from, count) = (unsafe_copyto!(to, pointer(bytes, from + 1), count); nothing)
+"Where Julia keeps the bytes of an array, or null if `copy_bytes!` has to compute them."
+memory(array) = Ptr{UInt8}(C_NULL)
+
+# As many bytes as wgpu gets at a time. A value has up to 64, and 12 is not a power of two.
+const PIECE = 3 * 2^18
+
+function fill_buffer!(host::Host, id, array, count)
+    ## The figure can't change between its description and this.
+    count == count_bytes(array) || error("An array of the figure has another size than its description")
+    piece, start = host.device.piece, memory(array)
+    GC.@preserve array piece for from in 0:PIECE:(count - 1)
+        size = min(PIECE, count - from)
+        if start == C_NULL
+            resize!(piece, 4cld(size, 4))
+            copy_bytes!(pointer(piece), array, from, size)
+            write_buffer(host, id, from, piece)
+        else
+            write_buffer(host, id, from, unsafe_wrap(Array, start + from, size))
+        end
+        ## wgpu keeps each piece until it submits something.
+        size == PIECE && send_pieces(host)
+    end
+    return
+end
+send_pieces(host) = C.wgpuQueueSubmit(host.device.queue, 0, C_NULL)
 
 function format(host::Host, format::ViewerCore.Format)
     format == ViewerCore.SCREEN_FORMAT && return Desktop.format(host.screen)

@@ -178,10 +178,13 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         lines!(ax, 1:10_000, rand(10_000))
         points = scatter!(ax, 1:3, [0.5, 0.5, 0.5])
         description = Description()
-        @test length(describe!(description, fig)) > 80_000
-        @test length(describe!(description, fig)) < 100
+        ## How many bytes the messages have, and how many the arrays.
+        described() = length(describe!(description, fig)), sum(Desktop.count_bytes, values(description.new_arrays); init = 0)
+        @test described()[2] > 80_000
+        @test described() == (length(WgpuMakie.frame(empty!(WgpuMakie.Batch()))), 0)
         points.color = :red
-        @test length(describe!(description, fig)) < 3_000
+        messages, arrays = described()
+        @test messages < 3_000 && arrays == 0
         delete!(ax, points)
         @test 0 < length(describe!(description, fig)) < 3_000
         WgpuMakie.forget!(description)
