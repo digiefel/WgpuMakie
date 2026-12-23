@@ -260,7 +260,7 @@ function show_windows()
                 unlock(FIGURE_LOCK)
             end
         end
-        wait(Desktop.LOOK)
+        Desktop.step(() -> wait(Desktop.LOOK), "sleep")
     end
     return
 end
@@ -271,14 +271,14 @@ function show_changes!(screen::JuliaScreen)
     screen.window.refreshed || return
     screen.window.refreshed = false
     try
-        take_events!(screen)
+        Desktop.step(() -> (take_events!(screen)), "take events")
         state = screen.is_new ? Makie.RegularRenderTick : Makie.SkippedRenderTick
         screen.is_new = false
         ## The time of a rest is no step of an animation.
         is_rested = screen.window isa Desktop.Window && screen.window.rested
         is_rested && (screen.ticked = time_ns() - round(UInt64, 1.0e9 / screen.window.clock.rate))
         is_rested && (screen.window.rested = false)
-        screen.ticked = Makie.next_tick!(Makie.events(screen.scene).tick, state, screen.opened, screen.ticked)
+        Desktop.step(() -> (screen.ticked = Makie.next_tick!(Makie.events(screen.scene).tick, state, screen.opened, screen.ticked)), "tick")
     catch error
         @error "A listener of the figure's events failed" exception = (error, catch_backtrace())
     end
@@ -294,7 +294,7 @@ function show_changes!(screen::JuliaScreen)
     end
     time() < screen.next_try && return
     try
-        isnothing(screen.tools) || update_tools!(screen.tools, screen)
+        isnothing(screen.tools) || Desktop.step(() -> (update_tools!(screen.tools, screen)), "tools")
     catch error
         @error "The tools over the figure failed" exception = (error, catch_backtrace())
         unfollow!(screen.tools)
@@ -302,7 +302,7 @@ function show_changes!(screen::JuliaScreen)
     end
     isnothing(screen.rate) || (screen.rate.is_next[] = true)
     try
-        (@atomic screen.description.changed) && tell_library!(screen)
+        (@atomic screen.description.changed) && Desktop.step(() -> (tell_library!(screen)), "describe")
     catch error
         @error "Failed to describe the figure" exception = (error, catch_backtrace())
         try_later!(screen)

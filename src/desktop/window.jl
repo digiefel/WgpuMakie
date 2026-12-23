@@ -253,14 +253,17 @@ note!(window::Window, event::Event) = (push!(window.added, event); end_rest!(win
 """
 Take the input that doesn't come through the viewer's thread, for all windows, and look at them. Only Julia's main thread may call it.
 """
+# A trial on this branch alone: what Julia did, from when to when.
+const STEPS = Tuple{String, UInt64, UInt64}[]
+@inline step(f, name) = (start = time_ns(); result = f(); push!(STEPS, (name, start, time_ns())); result)
 function take_input!()
     if !WINDOWS_HAVE_THREAD && !isempty(WINDOWS)
         app = Desktop.app().app
         ## GLFW calls Julia here.
-        @ccall $(Libdl.dlsym(LIBRARY(), :viewer_poll))(app::Address)::Cvoid
+        step(() -> (@ccall $(Libdl.dlsym(LIBRARY(), :viewer_poll))(app::Address)::Cvoid), "poll")
     end
-    read_scrolls!()
-    foreach(look_up!, collect(values(WINDOWS)))
+    step(read_scrolls!, "read scrolls")
+    step(() -> foreach(look_up!, collect(values(WINDOWS))), "look up")
     return
 end
 
