@@ -174,8 +174,10 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
     @testset "A message that is no figure is an error, and the library goes on" begin
         picture = Desktop.Picture(DEVICE, 100, 100)
         figure = Desktop.Figure(DEVICE, picture)
-        for _ in 1:3
-            @test_throws ErrorException Desktop.tell!(figure, rand(UInt8, 100))
+        ## Messages of a real figure that end too early.
+        message = copy(describe!(Description(), Figure(size = (100, 100))))
+        for part in (4, 2, 1)
+            @test_throws ErrorException Desktop.tell!(figure, message[1:(end - 1) ÷ part])
         end
         close(figure)
         @test length(Desktop.pixels(picture)) == 100 * 100
@@ -241,6 +243,30 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         close(window)
         close(figure)
         @test !isopen(window)
+    end
+
+    @testset "A window lives on after its figure failed" begin
+        window = Desktop.Window("WgpuMakie test", 200, 100)
+        fig = Figure(size = (200, 100))
+        scatter!(Scene(fig.scene; viewport = Rect2i(0, 0, 200, 100), camera = campixel!), Point2f(50, 50))
+        description = Description()
+        message = copy(describe!(description, fig))
+        ## A scene that is its own parent. The core reads the message, and fails when the window has already begun a frame.
+        damaged = copy(message)
+        name = findfirst(codeunits("parent"), damaged)
+        damaged[last(name) + 5] = 1
+        shows(condition) = timedwait(() -> (Desktop.take_input!(); Desktop.look_up!(window); condition()), 20; pollint = 0.02) === :ok
+        bad, good = Desktop.Figure(DEVICE, window), Desktop.Figure(DEVICE, window)
+        Desktop.tell!(bad, damaged, description.new_arrays)
+        Desktop.show!(window, bad)
+        @test shows(() -> window.has_failed)
+        before = size(window)
+        resize!(window, 300, 150)
+        @test shows(() -> size(window) != before)
+        Desktop.tell!(good, message, description.new_arrays)
+        Desktop.show!(window, good)
+        @test shows(() -> window.is_drawn && !window.has_failed)
+        foreach(close, (window, bad, good))
     end
 
     @testset "A program can close a window while it ends" begin
