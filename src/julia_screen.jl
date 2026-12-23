@@ -19,7 +19,7 @@
     JuliaScreen
 
 A Makie screen that draws with the viewer written in Julia, for `WgpuMakie.activate!(viewer = :julia)`. It draws figures
-in a window and into pictures.
+in a window, in a web page ([`display_in_client`](@ref)) and into pictures.
 
 TODO: It lacks what the program in Rust adds to Makie: the toolbar, the plot editor, tooltips and the selection by a
 rectangle.
@@ -30,10 +30,12 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     figure::Union{Nothing, Makie.Figure}
     # What the library was told about the figure, and the figure there.
     description::Description
-    drawing::Union{Nothing, Desktop.Figure}
-    window::Union{Nothing, Desktop.Window}
+    drawing::Union{Nothing, Desktop.Figure, PageFigure}
+    window::Union{Nothing, Desktop.Window, Page}
     # Where `colorbuffer` draws.
     picture::Union{Nothing, Desktop.Picture}
+    # The screen that draws pictures of a figure in a web page, because Julia can't read those of the page.
+    unseen::Union{Nothing, JuliaScreen}
     # The time of the next try after the figure could not be drawn.
     next_try::Float64
     # The times of the first and of the last tick of the figure, by `time_ns()`.
@@ -46,7 +48,7 @@ mutable struct JuliaScreen <: Makie.MakieScreen
 end
 
 make_screen(::Val{:julia}, scene, config; shares_window) =
-    JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
+    JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::JuliaScreen) = screen.open
@@ -80,6 +82,7 @@ const SHOWING = Ref{Union{Nothing, Task}}(nothing)
 function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unused...)
     @lock FIGURE_LOCK begin
         attach!(screen, scene, figure)
+        Makie.push_screen!(scene, screen)
         ## This also takes back the user's zoom, so `colorbuffer` doesn't do it.
         isnothing(screen.figure) || Makie.update_state_before_display!(screen.figure)
         screen.config.visible || return screen
@@ -104,7 +107,6 @@ function attach!(screen::JuliaScreen, scene::Scene, figure)
     end
     screen.scene, screen.figure = scene, figure
     screen.open = true
-    Makie.push_screen!(scene, screen)
     isnothing(figure) || foreach(block -> block isa Makie.Axis && _set_scroll!(block, Val(screen.config.scroll)), figure.content)
     return
 end
@@ -113,11 +115,13 @@ end
 function start_drawing!(screen::JuliaScreen, target = something(screen.window, screen.picture))
     forget!(screen.description)
     screen.description = Description()
-    old, screen.drawing = screen.drawing, Desktop.Figure(Desktop.device(), target)
+    old, screen.drawing = screen.drawing, new_drawing(target)
     isnothing(screen.window) || Desktop.show!(screen.window, screen.drawing)
     isnothing(old) || close(old)
     return
 end
+
+new_drawing(target) = Desktop.Figure(Desktop.device(), target)
 
 function open_window!(screen::JuliaScreen)
     size = Base.size(screen.scene)
@@ -158,7 +162,8 @@ function Base.empty!(screen::JuliaScreen)
     @lock FIGURE_LOCK begin
         isnothing(screen.window) || Desktop.show!(screen.window, nothing)
         isnothing(screen.drawing) || close(screen.drawing)
-        screen.drawing = nothing
+        isnothing(screen.unseen) || empty!(screen.unseen)
+        screen.drawing = screen.unseen = nothing
         forget!(screen.description)
         screen.scene = screen.figure = nothing
     end
@@ -272,7 +277,7 @@ function tell_library!(screen::JuliaScreen)
         start_drawing!(screen)
         rethrow()
     end
-    isnothing(screen.window) || Desktop.wake()
+    isnothing(screen.window) || wake(screen.window)
     return
 end
 
@@ -339,6 +344,8 @@ function Makie.colorbuffer(screen::JuliaScreen; update = true, px_per_unit = not
     isnothing(scene) && error("The screen shows no figure")
     px = something(px_per_unit, Makie.px_per_unit(screen))
     @lock FIGURE_LOCK begin
+        Makie.push_screen!(scene, screen)
+        screen = for_pictures(screen, screen.window)
         attach!(screen, scene, figure)
         width, height = max.(1, round.(Int, size(scene) .* px))
         is_bgra = !isnothing(screen.drawing) && screen.drawing.is_bgra
@@ -363,8 +370,9 @@ function pieces_near(screen::JuliaScreen, xy, range)
     pieces = Tuple{AbstractPlot, Int}[]
     @lock FIGURE_LOCK begin
         isnothing(screen.drawing) && return pieces
-        tell_library!(screen)
         width, height, px = shown_size(screen)
+        screen = for_pictures(screen, screen.window)
+        tell_library!(screen)
         x, y, reach = floor(Int, xy[1] * px), height - 1 - floor(Int, xy[2] * px), ceil(Int, range * px)
         left, top = max(x - reach, 0), max(y - reach, 0)
         area = (left, top, min(x + reach + 1, width) - left, min(y + reach + 1, height) - top)
@@ -394,3 +402,28 @@ end
 Makie.pick(scene::Scene, screen::JuliaScreen, xy::Makie.VecTypes{2}) = Makie.pick_closest(scene, screen, xy, 0)
 Makie.pick_closest(scene::Scene, screen::JuliaScreen, xy, range) = something(iterate(pieces_near(screen, xy, range)), ((nothing, 0),))[1]
 Makie.pick_sorted(scene::Scene, screen::JuliaScreen, xy, range) = pieces_near(screen, xy, range)
+
+# ## In a web page
+
+function open_page!(screen::JuliaScreen, send)
+    page = Page(send, size(screen.scene)...)
+    screen.window, screen.shares_window = page, false
+    start_drawing!(screen)
+    push!(JULIA_SCREENS, screen)
+    open!(page)
+    return
+end
+receive!(screen::JuliaScreen, bytes::AbstractVector{UInt8}) = (page = screen.window; page isa Page && receive!(page, bytes); nothing)
+confirm!(screen::JuliaScreen, count::Integer) = (page = screen.window; page isa Page && confirm!(page, count); nothing)
+
+for_pictures(screen::JuliaScreen, window) = screen
+function for_pictures(screen::JuliaScreen, page::Page)
+    unseen = screen.unseen
+    if isnothing(unseen)
+        unseen = screen.unseen = make_screen(Val(:julia), screen.scene, screen.config; shares_window = false)
+        width, height, px = shown_size(screen)
+        unseen.picture = Desktop.Picture(Desktop.device(), width, height)
+        start_drawing!(unseen)
+    end
+    return unseen
+end

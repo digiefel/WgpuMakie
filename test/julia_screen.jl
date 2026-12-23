@@ -192,6 +192,41 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "A page gets the figure and its changes, one after the other" begin
+        fig = Figure(size = (300, 200))
+        color = Observable(:red)
+        scatter!(Axis(fig[1, 1]), 1:3; color)
+        messages = Vector{UInt8}[]
+        screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200))
+        @test length(messages) == 1
+        ## The page has 2 pixels for each point.
+        WgpuMakie.receive!(screen, reinterpret(UInt8, [0.0, 0, 2, 0, 1, 0, 800, 600]))
+        color[] = :blue
+        sleep(0.2)
+        @test length(messages) == 1 && size(fig.scene) == (300, 200)
+        WgpuMakie.confirm!(screen, 1)
+        @test eventually(() -> length(messages) == 2 && size(fig.scene) == (400, 300))
+        @test size(Makie.colorbuffer(screen)) == (600, 800) && length(messages) == 2
+        close(screen)
+        @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+    end
+
+    @testset "A page whose connection fails closes, and the others go on" begin
+        color = Observable(:red)
+        connected = Ref(true)
+        messages = Vector{UInt8}[]
+        lost, other = map((_ -> connected[] || error("The connection is gone"), bytes -> push!(messages, bytes))) do send
+            WgpuMakie.display_in_client(send, scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+        end
+        connected[] = false
+        color[] = :blue
+        WgpuMakie.confirm!(lost, 1)
+        @test eventually(() -> !isopen(lost))
+        WgpuMakie.confirm!(other, 1)
+        @test eventually(() -> length(messages) == 2) && isopen(other)
+        close(other)
+    end
+
     @testset "A figure without a change needs no bytes, and a changed plot only its own" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])
