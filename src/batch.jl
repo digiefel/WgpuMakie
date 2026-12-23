@@ -227,35 +227,36 @@ function array_of!(batch::Batch, name::String, ::Type{T}, values::AbstractArray,
     return
 end
 
-function copy_parts!(to::Ptr{Float32}, values, width)
+# Copy values to `to`, `width` numbers of type `T` each.
+function copy_parts!(to::Ptr{T}, values, width) where {T}
+    from = plain_memory(T, values, width)
+    from == C_NULL && return convert_parts!(to, values, width)
+    GC.@preserve values unsafe_copyto!(Ptr{UInt8}(to), from, sizeof(T) * width * length(values))
+    return
+end
+function convert_parts!(to::Ptr{Float32}, values, width)
     i = 0
     for value in values, k in 1:width
         unsafe_store!(to, part(value, k), i += 1)
     end
     return
 end
-function copy_parts!(to::Ptr{Float32}, values::Array{T}, width) where {T <: Union{Float32, Point3f, Vec3f, Vec4f, RGBAf}}
-    sizeof(T) == 4width || return @invoke copy_parts!(to, values::Any, width)
-    GC.@preserve values unsafe_copyto!(Ptr{T}(to), pointer(values), length(values))
-    return
-end
-function copy_parts!(to::Ptr{T}, values::Array{T}, width) where {T <: Union{UInt8, UInt32}}
-    GC.@preserve values unsafe_copyto!(to, pointer(values), length(values))
-    return
-end
-function copy_parts!(to::Ptr{UInt32}, faces::Array{GeometryBasics.GLTriangleFace}, width)
-    ## Such a face holds the numbers of its corners as the viewer counts them, from 0.
-    GC.@preserve faces unsafe_copyto!(Ptr{GeometryBasics.GLTriangleFace}(to), pointer(faces), length(faces))
-    return
-end
 # The colors of an image, as 8 bits for each of red, green, blue and opacity.
-function copy_parts!(to::Ptr{UInt8}, colors::AbstractArray{<:Colorant}, width)
+function convert_parts!(to::Ptr{UInt8}, colors::AbstractArray{<:Colorant}, width)
     i = 0
     for color in colors, k in 1:width
         unsafe_store!(to, round(UInt8, clamp(part(color, k), 0.0f0, 1.0f0) * 255.0f0), i += 1)
     end
     return
 end
+
+# Where Julia keeps the values as the viewer reads them, one number of type `T` after the other, or null if it doesn't. A face of
+# a triangle holds the numbers of its corners as the viewer counts them, from 0.
+const PlainValue{T} = Union{T, GeometryBasics.StaticVector{N, T} where N, RGBA{T}, GeometryBasics.NgonFace{3, GeometryBasics.OffsetInteger{-1, T}}}
+const InMemory{V} = Union{Array{V}, Base.FastContiguousSubArray{V, 1, <:Array}}
+plain_memory(::Type, values, width) = Ptr{UInt8}(C_NULL)
+plain_memory(::Type{T}, values::InMemory{<:PlainValue{T}}, width) where {T} =
+    sizeof(eltype(values)) == sizeof(T) * width ? Ptr{UInt8}(pointer(values)) : Ptr{UInt8}(C_NULL)
 
 # An attribute that has one value for the whole plot, or one for each point. Of a single value, the
 # viewer gets `width` numbers.
