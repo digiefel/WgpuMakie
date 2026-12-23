@@ -262,6 +262,8 @@ end
 function _glyph_outline(font::Makie.NativeFont, glyph::UInt64)
     FT = Makie.FreeTypeAbstraction.FreeType
     segments = Tuple{Symbol, Vector{Point2f}}[]
+    ## Makie shows nothing for a character that the font lacks, such as a line break. The font has a box for it.
+    glyph == 0 && return segments
     @lock font.lock begin
         ## CairoMakie leaves its last rotation in the font.
         FT.FT_Load_Glyph(font, glyph, FT.FT_LOAD_NO_SCALE | FT.FT_LOAD_IGNORE_TRANSFORM) == 0 || return segments
