@@ -13,8 +13,13 @@ struct Corner {
   @builtin(position) @invariant at: vec4f,
   // In pixels: along the segment from its first point, and to its side.
   @location(0) place: vec2f,
+  //#if VALUES
+  // The value that the colormap turns into the color.
+  @location(1) value: f32,
+  //#else
   // From 0 at the first point to 1 at the second one.
   @location(1) share: f32,
+  //#end
   // Half of the width in pixels, and how much of its color a line keeps that is thinner than what is drawn.
   @location(2) half_width: f32,
   @location(3) weight: f32,
@@ -123,7 +128,11 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#end
   out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, picture_depth(mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1), 1);
   out.place = vec2f(mix(-reach, length + reach, share), side * reach);
+  //#if VALUES
+  out.value = mix(color_at(i).x, color_at(i + 1).x, share);
+  //#else
   out.share = share;
+  //#end
   out.length = length;
   return out;
 }
@@ -195,7 +204,11 @@ fn coverage(in: Corner) -> f32 {
 }
 
 fn line_color(in: Corner) -> vec4f {
+  //#if VALUES
+  return final_color(vec4f(in.value));
+  //#else
   return final_color(mix(color_at(in.point), color_at(in.point + 1), in.share));
+  //#end
 }
 
 @fragment fn fs(in: Corner) -> Painted {
