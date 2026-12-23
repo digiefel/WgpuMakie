@@ -11,19 +11,12 @@ draw!(viewer, width, height, px_per_unit)      # returns the commands that draw 
 
 The core lies outside of the memory that Julia manages. It is given back when Julia finds that nothing uses the `Viewer` any
 more, or with `close(viewer)`.
-
-A plot of many pieces is drawn without the hidden ones: see `large.jl`. The environment variable `WGPUMAKIE_FEWEST_PIECES` says from how
-many pieces on, so that a test can use small plots.
 """
 mutable struct Viewer
     core::At{Core}
     # A copy of the last commands, so that they stay valid while the host runs them.
     const commands::Commands
-    function Viewer()
-        viewer = finalizer(close, new(open_core(), Commands()))
-        set_fewest_pieces!(viewer, parse(Int, get(ENV, "WGPUMAKIE_FEWEST_PIECES", "0")))
-        return viewer
-    end
+    Viewer() = finalizer(close, new(open_core(), Commands()))
 end
 function Base.close(viewer::Viewer)
     address(viewer.core) == 0 && return

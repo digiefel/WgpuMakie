@@ -69,26 +69,23 @@ function cairo_picture(p, s)::Picture
     return copy(Makie.colorbuffer(fig; backend = CairoMakie, px_per_unit = PIXELS[]))
 end
 
-# The Julia viewer as it lives through the steps of a figure: what it was told, its core, and its host.
+# The Julia viewer as it lives through the steps of a figure: what it was told, and the figure in its library.
 struct JuliaViewer
     description::WgpuMakie.Description
-    core::WgpuMakie.ViewerCore.Viewer
-    host::WgpuMakie.Desktop.Host
+    figure::WgpuMakie.Desktop.Figure
 end
-JuliaViewer(fig) = JuliaViewer(WgpuMakie.Description(), WgpuMakie.ViewerCore.Viewer(),
-    WgpuMakie.Desktop.Host(julia_device(), WgpuMakie.Desktop.Picture(julia_device(), size_in_pixels(fig)...)))
-size_in_pixels(fig) = round.(Int, size(fig.scene) .* PIXELS[])
-const JULIA_DEVICE = Ref{WgpuMakie.Desktop.Device}()
-julia_device() = isassigned(JULIA_DEVICE) ? JULIA_DEVICE[] : (JULIA_DEVICE[] = WgpuMakie.Desktop.device())
+function JuliaViewer(fig)
+    viewer = JuliaViewer(WgpuMakie.Description(), WgpuMakie.Desktop.Figure(WgpuMakie.Desktop.device(), empty_picture(fig)))
+    WgpuMakie.Desktop.set_fewest_pieces!(viewer.figure, parse(Int, ENV["WGPUMAKIE_FEWEST_PIECES"]))
+    return viewer
+end
+empty_picture(fig) = WgpuMakie.Desktop.Picture(WgpuMakie.Desktop.device(), round.(Int, size(fig.scene) .* PIXELS[])...)
 
 function picture(viewer::JuliaViewer, fig)::Picture
-    bytes = copy(WgpuMakie.describe!(viewer.description, fig))
-    WgpuMakie.Desktop.run!(viewer.host, WgpuMakie.ViewerCore.read!(viewer.core, bytes), viewer.description.new_arrays)
-    pixels = size_in_pixels(fig)
-    screen = viewer.host.screen
-    (screen.width, screen.height) == pixels || (viewer.host.screen = WgpuMakie.Desktop.Picture(julia_device(), pixels...))
-    WgpuMakie.Desktop.run!(viewer.host, WgpuMakie.ViewerCore.draw!(viewer.core, pixels..., Float32(PIXELS[])))
-    return permutedims([eltype(Picture)((c[1:3] ./ 255)...) for c in WgpuMakie.Desktop.pixels(viewer.host.screen)])
+    bytes, target = copy(WgpuMakie.describe!(viewer.description, fig)), empty_picture(fig)
+    WgpuMakie.Desktop.tell!(viewer.figure, bytes, viewer.description.new_arrays)
+    WgpuMakie.Desktop.draw!(viewer.figure, target, PIXELS[])
+    return permutedims([eltype(Picture)((c[1:3] ./ 255)...) for c in WgpuMakie.Desktop.pixels(target)])
 end
 
 channels(c) = (Float32(c.r), Float32(c.g), Float32(c.b))

@@ -1,16 +1,13 @@
 # # The refresh of a screen on Linux
 #
 # With X11, each window has a connection of its own to X11, which tells about the refreshes of its screen and whether other
-# windows cover it. With Wayland, the program asks before it shows a frame to be told when the next one is due. Wayland tells
+# windows cover it. With Wayland, the library asks before it shows a frame to be told when the next one is due. Wayland tells
 # nothing while the user can't see the window, so a frame then waits until they can.
 
 using FileWatching: poll_fd
 
 abstract type ScreenClock end
-function ScreenClock(handle::GLFW.Window, rate)
-    GLFW.GetPlatform() == GLFW.PLATFORM_WAYLAND && return WaylandClock(GLFW.GetWaylandWindow(handle), rate, Base.Event(true), false, false)
-    return X11Clock(GLFW.GetX11Window(handle), rate)
-end
+ScreenClock(native, rate) = on_wayland() ? WaylandClock(rate, Base.Event(true)) : X11Clock(UInt(native), rate)
 
 # ## X11
 
@@ -48,7 +45,7 @@ function X11Clock(window::Integer, rate)
     return X11Clock(window, rate, connection, refreshes, socket, true)
 end
 
-function wait_for_refresh(clock::X11Clock)
+function wait_for_refresh(clock::X11Clock, _)
     clock.connection == C_NULL && return sleep(1 / clock.rate)
     ## Ask for the next refresh, whatever its number.
     @ccall XCB_PRESENT.xcb_present_notify_msc(clock.connection::Ptr{Cvoid}, clock.window::UInt32, 0::UInt32, 0::UInt64, 1::UInt64, 0::UInt64)::Cuint
@@ -84,49 +81,19 @@ end
 
 # ## Wayland
 
-mutable struct WaylandClock <: ScreenClock
-    const surface::Ptr{Cvoid}
-    const rate::Int
-    # Wayland has told that the next frame is due.
-    const due::Base.Event
-    # Whether it still has to tell, and whether the window has closed.
-    waits::Bool
-    stopped::Bool
+struct WaylandClock <: ScreenClock
+    rate::Int
+    # The library has news of the window.
+    news::Base.Event
 end
-# The clocks by the number that Wayland gives a request.
-const WAITING_CLOCKS = Dict{Ptr{Cvoid}, WaylandClock}()
-
-# Wayland tells that the next frame is due.
-function frame_is_due(_, request, _)::Cvoid
-    clock = pop!(WAITING_CLOCKS, request)
-    @ccall WAYLAND.wl_proxy_destroy(request::Ptr{Cvoid})::Cvoid
-    clock.waits = false
-    notify(clock.due)
-    return
-end
-
-# Ask Wayland to tell when the frame after the one that `wgpuSurfacePresent` is about to show is due.
-function expect_frame!(clock::WaylandClock)
-    clock.waits && return
-    request = @ccall WAYLAND.wl_proxy_marshal_flags(clock.surface::Ptr{Cvoid}, SURFACE_FRAME::UInt32, interface(:wl_callback_interface)::Ptr{Cvoid}, version(clock.surface)::UInt32, 0::UInt32;
-        C_NULL::Ptr{Cvoid})::Ptr{Cvoid}
-    isempty(CALLBACK_EVENTS) && push!(CALLBACK_EVENTS, @cfunction(frame_is_due, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, UInt32)))
-    WAITING_CLOCKS[request] = clock
-    clock.waits = true
-    listen!(request, CALLBACK_EVENTS)
-    return
-end
-const SURFACE_FRAME = UInt32(3)
-const CALLBACK_EVENTS = Ptr{Cvoid}[]
-
 # While nothing changes, the window shows no frame, and Wayland has nothing to tell.
-function wait_for_refresh(clock::WaylandClock)
-    clock.waits || sleep(1 / clock.rate)
-    while clock.waits && !clock.stopped
-        wait(clock.due)
+function wait_for_refresh(clock::WaylandClock, window)
+    window.waits || sleep(1 / clock.rate)
+    while window.waits && isopen(window)
+        wait(clock.news)
     end
     return
 end
 is_seen(::WaylandClock) = true
-stop!(clock::WaylandClock) = (clock.stopped = true; notify(clock.due); nothing)
+notify_clock(clock::WaylandClock) = (notify(clock.news); nothing)
 Base.close(::WaylandClock) = nothing

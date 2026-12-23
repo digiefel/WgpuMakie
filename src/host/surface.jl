@@ -17,7 +17,7 @@ function open_texture!(region::At{Region}, card::At{Card}, width, height, format
     end
     return texture
 end
-give_back!(region::At{Region}, given::Ptr{T}) where {T} = ViewerCore.give_back!(region, Address(given), sizeof(T))
+give_back!(region::At{Region}, given::Ptr{T}) where {T} = give_back!(region, Address(given), sizeof(T))
 
 function view_level(region::At{Region}, texture, level)
     description = make(C.WGPUTextureViewDescriptor; dimension = C.WGPUTextureViewDimension_2D, baseMipLevel = level, mipLevelCount = 1, arrayLayerCount = 1,
@@ -33,8 +33,8 @@ function free!(region::At{Region}, texture::At{Texture})
     end
     C.wgpuTextureDestroy(texture.handle)
     C.wgpuTextureRelease(texture.handle)
-    ViewerCore.give_back!(texture.views)
-    ViewerCore.give_back!(region, texture)
+    give_back!(texture.views)
+    give_back!(region, texture)
     return nothing
 end
 
@@ -108,6 +108,8 @@ function resize_screen!(screen::At{Screen}, width::Int, height::Int)
 end
 function configure!(screen::At{Screen})
     min(screen.width, screen.height) > 0 || return nothing
+    ## A figure that failed left its frame unfinished, and wgpu ends the program if a surface changes while someone has its texture.
+    screen.view == C_NULL || forget_texture!(screen)
     settings = make(C.WGPUSurfaceConfiguration; device = screen.card.device, format = screen.format, usage = DRAW_ON,
         width = screen.width, height = screen.height, alphaMode = C.WGPUCompositeAlphaMode_Auto, presentMode = C.WGPUPresentMode_Fifo)
     given = given!(screen.region, settings)
@@ -116,12 +118,16 @@ function configure!(screen::At{Screen})
     return nothing
 end
 
-"Whether the screen has a texture for the next frame. macOS gives none while other windows cover this one."
-function has_texture!(screen::At{Screen})
+"""
+Whether the screen has a texture for the next frame. macOS gives none while other windows cover this one. This waits until the screen has
+shown an earlier frame, so the thread of the windows calls it without the lock of the card. Then `takes_lock` is true, because wgpu
+refuses new settings of a surface while another thread draws.
+"""
+function has_texture!(screen::At{Screen}, takes_lock::Bool = false)
     screen.view == C_NULL || return true
     next = given!(screen.region, zeroed(C.WGPUSurfaceTexture))
     for _ in 1:2
-        next_texture(screen.surface, next)
+        C.wgpuSurfaceGetCurrentTexture(screen.surface, next)
         given = unsafe_load(next)
         status = given.status
         if status == C.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal || status == C.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal
@@ -133,13 +139,13 @@ function has_texture!(screen::At{Screen})
         number = reinterpret(UInt32, status)
         (number == UInt32(C.WGPUSurfaceGetCurrentTextureStatus_Timeout) || number == UInt32(C.WGPUSurfaceGetCurrentTextureStatus_Occluded)) && break
         ## The window changed since the last frame.
+        takes_lock && lock!(screen.card.lock)
         configure!(screen)
+        takes_lock && unlock!(screen.card.lock)
     end
     give_back!(screen.region, next)
     return screen.view != C_NULL
 end
-# This waits until the screen has shown an earlier frame, and in a session Julia's garbage collector may run meanwhile.
-next_texture(surface, next) = @ccall gc_safe = true libwgpu_native.wgpuSurfaceGetCurrentTexture(surface::C.WGPUSurface, next::Ptr{C.WGPUSurfaceTexture})::Cvoid
 
 # The frame is ready.
 function show!(screen::At{Screen})
@@ -165,9 +171,6 @@ end
 
 # ## Reading pixels
 
-note_mapped(status, _, mapped::Ptr{Cvoid}, _)::Cvoid = (unsafe_store!(Ptr{Cuint}(mapped), status); nothing)
-mapped_callback() = @cfunction(note_mapped, Cvoid, (Cuint, C.WGPUStringView, Ptr{Cvoid}, Ptr{Cvoid}))
-
 """
 Copy the pixels of a texture in a rectangle to the address `to`, row by row from the top. A pixel has `bytes` bytes. Returns
 whether it worked: `faults` of the card says why not.
@@ -189,7 +192,7 @@ function read_pixels!(card::At{Card}, texture::C.WGPUTexture, bytes::Int, left::
     if !has_fault(card)
         C.wgpuQueueSubmit(card.queue, 1 % Csize_t, commands)
         mapped = given[4]
-        info = make(C.WGPUBufferMapCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, userdata1 = Ptr{Cvoid}(mapped), callback = mapped_callback())
+        info = make(C.WGPUBufferMapCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, userdata1 = Ptr{Cvoid}(mapped), callback = @exported(viewer_on_mapped))
         C.wgpuBufferMapAsync(buffer, MAP_READ % UInt64, Csize_t(0), size % Csize_t, info)
         C.wgpuDevicePoll(card.device, 0x00000001, C_NULL)
         if unsafe_load(mapped) == UInt32(C.WGPUMapAsyncStatus_Success)

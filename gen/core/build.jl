@@ -3,8 +3,9 @@
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 #     julia --project=gen/core gen/core/build.jl web               web/core.wasm, for web pages: the core
-#     julia --project=gen/core gen/core/build.jl library <folder>  a library for this system, for programs in other languages:
+#     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
 #                                                                  the core, the host and wgpu
+#     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
 using StaticCompiler
 using StaticCompiler: @override, StaticTarget, LLDToolchain
 using StaticTools: StaticTools, StaticString
@@ -18,8 +19,7 @@ const ROOT = dirname(dirname(@__DIR__))
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
 using .ViewerCore: Address
 
-# A program without Julia has no errors, so it ends.
-@override @noinline ViewerCore.fault() = Base.llvmcall(("""
+end_program() = Base.llvmcall(("""
     declare void @llvm.trap()
     define void @entry() #0 {
       call void @llvm.trap()
@@ -47,6 +47,8 @@ function merge_copies!(program::LLVM.Module)
 end
 
 if ARGS[1] == "web"
+    # A page has no errors of Julia, so its core ends.
+    @override @noinline ViewerCore.fault() = end_program()
     # The memory of a page's core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to
     # Julia, so the function `grow_memory` comes from a program in LLVM's language, which joins the core at the end.
     @override function ViewerCore.take(bytes::Int)
@@ -63,6 +65,9 @@ if ARGS[1] == "web"
               ret i32 %page
             }"""))
         merge_copies!(program)
+        ## A page has no functions of the system or of Julia.
+        missing_functions = filter(!startswith("llvm."), [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
+        isempty(missing_functions) || error("A page does not have these functions, which the core calls: ", join(missing_functions, ", "))
     end
     exports = ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]
     target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
@@ -71,9 +76,13 @@ if ARGS[1] == "web"
 else
     @override ViewerCore.take(bytes::Int) = Address(StaticTools.malloc(bytes))
     @override ViewerCore.let_go(block::Address) = (StaticTools.free(Ptr{Cvoid}(block)); nothing)
-    include("host.jl")
-    folder = mkpath(ARGS[2])
-    path = compile_shlib([ViewerCore.LIBRARY; Desktop.LIBRARY; CALLBACKS], mktempdir(), "wgpu_makie_viewer"; llvm_finalize = merge_copies!, cflags = link_wgpu())
+    include("link.jl")
+    function finish!(program)
+        LLVM.link!(program, parse(LLVM.Module, VARIABLES))
+        merge_copies!(program)
+    end
+    folder = mkpath(get(ARGS, 2, joinpath(ROOT, "native")))
+    path = compile_shlib([ViewerCore.LIBRARY; ViewerHost.LIBRARY], mktempdir(), "wgpu_makie_desktop"; llvm_finalize = finish!, cflags = link_wgpu())
 end
 file = cp(path, joinpath(folder, basename(path)); force = true)
 println(file, ": ", filesize(file) ÷ 1000, " kB")
