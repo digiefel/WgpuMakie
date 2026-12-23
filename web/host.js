@@ -78,6 +78,12 @@ export class Host {
   /** Resolves when all shaders that the figure asked for are compiled. */
   compiled() { return Promise.all([...this.pipelines.values()].map(pipeline => pipeline.compiled)) }
 
+  /** Give the memory on the graphics card back. */
+  close() {
+    for (const buffer of this.buffers.values()) buffer.destroy()
+    for (const { texture } of this.textures.values()) texture.destroy()
+  }
+
   view(id) { return id ? this.textures.get(id).view : this.context.getCurrentTexture().createView() }
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }

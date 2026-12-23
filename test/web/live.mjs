@@ -1,0 +1,142 @@
+// Use a figure in a page as a user does: draw it, zoom with the wheel, drag, pinch, press a key, change the size and the data. Chromium
+// draws it with the processor, and no window opens.
+//
+//     node test/web/live.mjs <Julia project with WgpuMakie> [<folder for pictures>]
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import { existsSync, readFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { createRequire } from 'node:module'
+
+const [, , project, pictures] = process.argv, root = new URL('../..', import.meta.url).pathname
+const { chromium } = createRequire(import.meta.url)('playwright')
+const TYPES = { js: 'text/javascript', wasm: 'application/wasm' }
+const server = createServer((request, response) => {
+  response.setHeader('content-type', TYPES[request.url.split('.').pop()] ?? 'text/html')
+  response.end(request.url === '/' ? '<!doctype html><body style="margin: 0"><div id="figure" style="width: 600px; height: 450px"></div>' : existsSync(root + request.url) ? readFileSync(root + request.url) : '')
+})
+await new Promise(resolve => server.listen(0, resolve))
+
+const software = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-sandbox']
+const browser = await chromium.launch({ args: software })
+const page = await (await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2, hasTouch: true })).newPage()
+const errors = []
+page.on('pageerror', error => errors.push(String(error)))
+page.on('console', message => message.type() === 'error' && errors.push(message.text()))
+
+const julia = spawn('julia', [`--project=${project}`, `${root}/test/web/live.jl`], { stdio: ['pipe', 'pipe', 'inherit'] })
+const say = line => julia.stdin.write(line + '\n')
+const first = []
+let opened = false, answer
+createInterface({ input: julia.stdout }).on('line', line => {
+  if (line[0] === 'S') return answer(line.slice(1).split(' '))
+  if (line[0] !== 'M') return console.log(line)
+  if (opened) page.evaluate(text => window.receive(text), line.slice(1)).catch(() => {})
+  else first.push(line.slice(1))
+})
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const until = async (what, test) => { for (let i = 0; i < 300; i++) { if (await test()) return; await wait(100) } throw new Error(`Never: ${what}`) }
+const state = async () => {
+  const numbers = await new Promise(resolve => { answer = resolve; say('S') })
+  const [width, height, x, y, w, h, mouseX, mouseY, placeX, placeY, piece] = numbers.map(Number)
+  return { width, height, x, y, w, h, mouseX, mouseY, placeX, placeY, piece, keys: numbers[11] }
+}
+let failed = 0
+const check = (name, ok, ...rest) => { failed += !ok; console.log(ok ? 'ok   ' : 'FAIL ', name, ...ok ? [] : rest) }
+const near = (a, b, tolerance = 1) => Math.abs(a - b) <= tolerance
+
+await until('the first messages', () => first.length > 0)
+await page.exposeFunction('tellJulia', say)
+await page.goto(`http://localhost:${server.address().port}/`)
+opened = true
+await page.evaluate(async first => {
+  const { openViewer } = await import('/web/page.js')
+  const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0))
+  const text = bytes => btoa(String.fromCharCode(...bytes))
+  const early = []
+  window.receive = message => early.push(message)
+  const viewer = window.viewer = await openViewer(document.getElementById('figure'), first.map(bytes), message => window.tellJulia('E' + text(message)), { applied: count => window.tellJulia('C' + count) })
+  viewer.receive(early.map(bytes))
+  window.receive = message => viewer.receive([bytes(message)])
+}, first)
+
+// Whether the page is red at a place of the figure in Julia, which counts from the lower left.
+const shot = async name => page.screenshot({ path: `${pictures ?? '/tmp'}/${name}.png` })
+const isRed = async (x, y) => {
+  const { width, height } = await page.evaluate(() => { const { width, height } = document.getElementById('figure').getBoundingClientRect(); return { width, height } })
+  const png = await page.screenshot({ clip: { x: Math.round(x), y: Math.round(height - y), width: 1, height: 1 } })
+  return page.evaluate(async data => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob())
+    const copy = new OffscreenCanvas(1, 1).getContext('2d')
+    copy.drawImage(picture, 0, 0)
+    const [r, g] = copy.getImageData(0, 0, 1, 1).data
+    return r > 200 && g < 60
+  }, png.toString('base64'))
+}
+const showsPoint = () => until('the second marker is red', async () => { const { placeX, placeY } = await state(); return isRed(placeX, placeY) })
+
+try {
+  const start = await state()
+  check('the page gives the figure its size', start.width === 600 && start.height === 450, start)
+  await showsPoint(); check('the page draws the figure', true); await shot('first')
+  check('Julia finds the marker under the pointer', start.piece === 2, start)
+
+  // The marker stays under the pointer while the user zooms.
+  const [x, y] = [start.placeX, 450 - start.placeY]
+  await page.mouse.move(x, y)
+  await until('the pointer moves', async () => { const { mouseX, mouseY } = await state(); return near(mouseX, start.placeX) && near(mouseY, start.placeY) })
+  check('the pointer is where the user sees it', true)
+  await page.mouse.wheel(0, -120)
+  await until('a zoom', async () => (await state()).w < 0.9 * start.w)
+  check('the wheel zooms', true); await showsPoint()
+
+  const zoomed = await state()
+  await page.mouse.down({ button: 'right' }); await page.mouse.move(x + 40, y, { steps: 4 }); await page.mouse.up({ button: 'right' })
+  await until('a pan', async () => (await state()).x < zoomed.x - 0.01)
+  check('the right button pans', near((await state()).w, zoomed.w, 1e-6)); await showsPoint()
+
+  await page.mouse.click(x, y)
+  await page.keyboard.press('KeyA')
+  await until('a key', async () => (await state()).keys?.includes('a'))
+  check('a key reaches Makie', true)
+  // A German keyboard on Windows types @ with AltGr, which counts as Ctrl and Alt.
+  const left = await page.evaluate(() => {
+    const press = options => {
+      const [down, up] = ['keydown', 'keyup'].map(name => new KeyboardEvent(name, { cancelable: true, ...options })), canvas = document.querySelector('canvas')
+      const left = canvas.dispatchEvent(down)
+      canvas.dispatchEvent(up)
+      return left
+    }
+    press({ key: '@', code: 'KeyQ', ctrlKey: true, altKey: true, modifierAltGraph: true })
+    return press({ key: 'F5', code: 'F5' })
+  })
+  await until('a character', async () => (await state()).keys?.includes('typed-@'))
+  check('a character typed with AltGr reaches Makie', true)
+  check('F5 stays with the browser', left)
+
+  const send = await page.context().newCDPSession(page)
+  const touch = (type, ...points) => send.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+  const before = await state()
+  await touch('touchStart', [280, 200]); await touch('touchStart', [280, 200], [320, 200])
+  for (const d of [10, 20, 30, 40]) await touch('touchMove', [280 - d, 200], [320 + d, 200])
+  await touch('touchEnd')
+  await until('a pinch', async () => (await state()).w < 0.7 * before.w)
+  check('two fingers zoom', true)
+  const tap = async () => { await touch('touchStart', [300, 200]); await touch('touchEnd') }
+  await tap(); await tap()
+  await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
+  check('two taps show the whole axis', true)
+
+  await page.evaluate(() => { const { style } = document.getElementById('figure'); style.width = '700px'; style.height = '500px' })
+  await until('a new size', async () => { const { width, height } = await state(); return width === 700 && height === 500 })
+  await showsPoint(); check('the figure follows the size of the page', true); await shot('resized')
+  say('Y3 2 1')
+  await until('the marker moves away', async () => { const { placeX, placeY } = await state(); return !(await isRed(placeX, placeY)) })
+  check('the page follows the data', true)
+  await page.evaluate(() => { window.viewer.close(); window.viewer.receive([new Uint8Array(4)]) })
+  check('no errors in the page', errors.length === 0, errors)
+} catch (error) { failed++; console.log('FAIL ', error.message, errors); await shot('failed') }
+say('Q')
+await browser.close()
+server.close()
+process.exit(failed ? 1 : 0)

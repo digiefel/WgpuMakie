@@ -98,13 +98,13 @@ The numbers and lengths have 4 bytes each, with the lowest one first.
 """
 function describe(figure)
     description = Description(; transitions = true)
-    bytes = with_arrays(describe!(description, figure), description)
+    bytes = with_arrays(describe!(description, figure), description.new_arrays)
     forget!(description)
     return bytes
 end
-function with_arrays(messages, description::Description)
-    file = copy(messages)
-    for (number, many) in description.new_arrays
+function with_arrays(messages, arrays)
+    file = Vector{UInt8}(messages)
+    for (number, many) in arrays
         count = Desktop.count_bytes(many)
         append!(file, reinterpret(UInt8, [htol(number), htol(UInt32(count))]))
         start = length(file)

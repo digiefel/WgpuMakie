@@ -7,7 +7,7 @@
 #     axis 1                        a block, by its type and its place among the blocks of that type
 #     axis 1/x axis/ticklabels      a part of the block, as Makie calls it
 #     axis 1/plots/2                the second plot of the axis
-#     legend 1/entry 2/marker       a part of the second entry of a legend
+#     legend 1/entry odd/marker     a part of the entry of a legend with the label "odd"
 #
 # A package that builds figures knows better what a block or a plot is, and adds methods of `part_name` and `part_change`.
 
@@ -129,25 +129,35 @@ function name_axis_line!(names::Names, line::Makie.LineAxis, name)
     return
 end
 
-# The scene of a legend has a plot for each element of an entry, in the order of the entries, and a scene for each label.
+# An entry of a legend has the name of its label, so it stays the same entry when another one comes before it. The scene of
+# the legend has a plot for each element of an entry, in the order of the entries, and a scene for each title and each label:
+#
+#     group     legend 1/title 1
+#     ● even    legend 1/entry even/marker     legend 1/entry even/label
+#     ● odd     legend 1/entry odd/marker      legend 1/entry odd/label
 function name_parts!(names::Names, legend::Legend, name)
     name_scene!(names, legend.blockscene, name)
-    entries = [entry for (_, entries) in legend.entrygroups[] for entry in entries]
-    markers = legend.scene.plots[2:end]
-    elements = [(i, k) for (i, entry) in enumerate(entries) for k in eachindex(entry.elements)]
-    if length(markers) == length(elements)
-        for ((i, k), plot) in zip(elements, markers)
-            name_plot!(names, plot, "$name/entry $i/marker$(k == 1 ? "" : " $k")")
+    counts = Dict{String, Int}()
+    markers, texts = String[], String[]
+    for (i, (title, entries)) in enumerate(legend.entrygroups[])
+        isnothing(title) || push!(texts, "$name/title $i")
+        for entry in entries
+            ## Makie draws nothing for an entry without a label.
+            isnothing(entry.label[]) && continue
+            part = once!(counts, "$name/entry $(label_text(entry.label[]))")
+            append!(markers, "$part/marker$(k == 1 ? "" : " $k")" for k in eachindex(entry.elements))
+            push!(texts, "$part/label")
         end
     end
+    ## The first plot is the box around the legend.
+    plots = legend.scene.plots[2:end]
     labels = filter(child -> !isempty(child.plots) && first(child.plots) isa Makie.Text, legend.scene.children)
-    titles = length(labels) - length(entries)
-    for (i, label) in enumerate(labels[max(titles + 1, 1):end])
-        ## With titles between the entries, the labels keep the names of their places.
-        titles == 0 && name_scene!(names, label, "$name/entry $i/label")
-    end
+    length(plots) == length(markers) && foreach((plot, part) -> name_plot!(names, plot, part), plots, markers)
+    length(labels) == length(texts) && foreach((label, part) -> name_scene!(names, label, part), labels, texts)
     return
 end
+label_text(label) = string(label)
+label_text(label::Makie.RichText) = String(label)
 
 # ## Ticks
 #

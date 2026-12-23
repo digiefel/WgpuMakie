@@ -529,22 +529,25 @@ Call [`confirm!`](@ref) once the viewer has applied messages. The changes made u
 applied all of them go to it together, in one update.
 
 Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
+
+With `viewer = :julia`, the page shows the figure with `openViewer` of `web/page.js`, and otherwise with that of `web/viewer.js`.
 """
 function display_in_client(send, fig::Makie.Figure; size = (800, 600), screen_config...)
     config = Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(:size => Tuple(size), screen_config...))
     @lock FIGURE_LOCK begin
         Makie.resize!(fig.scene, size...)
         screen = Screen(fig.scene, config)
-        _connect!(screen, fig.scene, ClientViewer(send))
+        open_page!(screen, send)
         return display(screen, fig.scene; figure = fig)
     end
 end
+open_page!(screen::Screen, send) = _connect!(screen, screen.scene, ClientViewer(send))
 
 """
     receive!(screen, bytes)
 
 Apply a message from the client that shows `screen`, such as a new size or the axis limits after a
-zoom. `bytes` is one of the messages that `drain_outbound_bytes` of the WebAssembly viewer gives.
+zoom. `bytes` is one of the messages that `openViewer` gives to its `send`.
 The call can return before the message is applied.
 """
 receive!(screen::Screen, bytes::AbstractVector{UInt8}) = _enqueue_viewer_event!(screen, MsgPack.unpack(bytes))

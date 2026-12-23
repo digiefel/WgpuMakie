@@ -17,10 +17,19 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([load(), device(fail)])
-  let px = 1, shown = [1, 1, 0], waiting = 0
-  const core = (await WebAssembly.instantiate(module, {})).exports, id = core.viewer_open()
-  const redraw = () => { core.viewer_ready(id); waiting ||= requestAnimationFrame(() => { waiting = 0; figure.draw(px) }) }
-  const host = new Host(card, canvas, redraw, fail)
+  let px, shown, id, host, waiting = 0
+  const core = (await WebAssembly.instantiate(module, {})).exports
+  const start = () => {
+    const own = id = core.viewer_open()
+    px = 1, shown = [1, 1, 0]
+    host = new Host(card, canvas, () => {
+      // A shader can be ready after the figure is closed.
+      if (own !== id) return
+      core.viewer_ready(id)
+      waiting ||= requestAnimationFrame(() => { waiting = 0; id && figure.draw(px) })
+    }, fail)
+  }
+  const stop = () => { host.close(); core.viewer_close(id); id = undefined }
   // The host reads the commands in the memory of the core.
   const run = list => {
     const [start, count] = new BigUint64Array(core.memory.buffer, Number(list), 2)
@@ -49,6 +58,11 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
+    /** Forget the figure, so that `read` can take another one. */
+    restart() { stop(); start() },
+    /** Give the memory of the figure back, also that on the graphics card. */
+    close: stop,
   }
+  start()
   return figure
 }

@@ -32,6 +32,17 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         x, y = place(ax, 1, 1)
         @test is_red(seen[200 - round(Int, 2y), round(Int, 2x)])
         @test !is_red(seen[200 - round(Int, 2y), round(Int, 2(x + 20))])
+        ## `scatter` gives the figure together with its axis and its plot.
+        save(file, scatter([1], [1]; figure = (; size = (200, 100))); px_per_unit = 2)
+        @test size(Makie.FileIO.load(file)) == (200, 400)
+    end
+
+    @testset "A picture shows an open menu" begin
+        fig = Figure(size = (200, 200))
+        menu = Menu(fig[1, 1]; options = ["one", "two", "three"])
+        closed = Makie.colorbuffer(fig; px_per_unit = 1)
+        menu.is_open = true
+        @test Makie.colorbuffer(fig; px_per_unit = 1) != closed
     end
 
     @testset "A picture shows all changes after an attribute had a wrong value" begin
@@ -101,6 +112,10 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             hover!(screen, ax, 2, 2)
             user!(screen, Desktop.Scrolled(0, 1, :wheel))
             @test eventually(() -> all(widths(ax.finallimits[]) .< before))
+            ## A picture of the window shows what the user zoomed to.
+            zoomed = ax.finallimits[]
+            Makie.colorbuffer(screen)
+            @test ax.finallimits[] == zoomed
         end
 
         @testset "buttons, keys and text reach Makie" begin
@@ -175,6 +190,41 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             close(next)
             @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
         end
+    end
+
+    @testset "A page gets the figure and its changes, one after the other" begin
+        fig = Figure(size = (300, 200))
+        color = Observable(:red)
+        scatter!(Axis(fig[1, 1]), 1:3; color)
+        messages = Vector{UInt8}[]
+        screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200))
+        @test length(messages) == 1
+        ## The page has 2 pixels for each point.
+        WgpuMakie.receive!(screen, reinterpret(UInt8, [0.0, 0, 2, 0, 1, 0, 800, 600]))
+        color[] = :blue
+        sleep(0.2)
+        @test length(messages) == 1 && size(fig.scene) == (300, 200)
+        WgpuMakie.confirm!(screen, 1)
+        @test eventually(() -> length(messages) == 2 && size(fig.scene) == (400, 300))
+        @test size(Makie.colorbuffer(screen)) == (600, 800) && length(messages) == 2
+        close(screen)
+        @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+    end
+
+    @testset "A page whose connection fails closes, and the others go on" begin
+        color = Observable(:red)
+        connected = Ref(true)
+        messages = Vector{UInt8}[]
+        lost, other = map((_ -> connected[] || error("The connection is gone"), bytes -> push!(messages, bytes))) do send
+            WgpuMakie.display_in_client(send, scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+        end
+        connected[] = false
+        color[] = :blue
+        WgpuMakie.confirm!(lost, 1)
+        @test eventually(() -> !isopen(lost))
+        WgpuMakie.confirm!(other, 1)
+        @test eventually(() -> length(messages) == 2) && isopen(other)
+        close(other)
     end
 
     @testset "A figure without a change needs no bytes, and a changed plot only its own" begin

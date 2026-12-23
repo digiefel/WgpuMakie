@@ -135,6 +135,19 @@ end
         @test [is_color(seen[x, 50], :black) for x in (25, 45, 55, 70, 80)] == [false, false, true, true, false]
     end
 
+    @testset "A plot of a scene outside of the picture shows when the scene comes into view" begin
+        fig = Figure(size = (100, 100))
+        area, color = Observable(Rect2i(0, 200, 100, 100)), Observable(:red)
+        scene = Scene(fig.scene; viewport = area, camera = campixel!)
+        scatter!(scene, [50], [50]; markersize = 40, marker = Rect, color)
+        viewer = TestViewer(fig)
+        @test is_color(draw!(viewer, fig).picture[50, 50], :white)
+        color[] = :blue
+        @test is_color(draw!(viewer, fig).picture[50, 50], :white)
+        area[] = Rect2i(0, 0, 100, 100)
+        @test is_color(draw!(viewer, fig).picture[50, 50], :blue)
+    end
+
     @testset "A see-through plot shows what is under it, and the highest plot is on top" begin
         fig, scene = pixels_scene()
         square(color) = poly!(scene, Rect2f(20, 20, 60, 60); color)
@@ -409,6 +422,22 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
         @test half ≈ (start + stop) / 2 atol = 2
     end
 
+    @testset "An entry of a legend stays the same entry when another one comes before it" begin
+        "The names of the markers of a legend with these labels, and those of its texts."
+        function parts(labels)
+            fig = Figure()
+            plots = [scatter!(Axis(fig[1, 1]), 1:2) for _ in labels]
+            legend = Legend(fig[1, 2], plots, labels, "Group")
+            names = WgpuMakie.part_names(fig)
+            texts = [names[objectid(scene)] for scene in legend.scene.children if first(scene.plots) isa Makie.Text]
+            return [names[objectid(plot)] for plot in legend.scene.plots[2:end]], texts
+        end
+        @test parts(["odd"]) == (["legend 1/entry odd/marker"], ["legend 1/title 1", "legend 1/entry odd/label"])
+        @test parts(["even", "odd"]) == (["legend 1/entry even/marker", "legend 1/entry odd/marker"],
+            ["legend 1/title 1", "legend 1/entry even/label", "legend 1/entry odd/label"])
+        @test parts([nothing, "odd"])[1] == ["legend 1/entry odd/marker"]
+        @test parts([rich("a", subscript("1")), "a1"])[1] == ["legend 1/entry a1/marker", "legend 1/entry a1 (2)/marker"]
+    end
     @testset "A text melts into another one, and a new one is written" begin
         (first, one), (second, other), (empty, _) = pixels_scene(), pixels_scene(), pixels_scene()
         text!(one, 50, 50; text = "on", fontsize = 40, align = (:center, :center), color = :black)
