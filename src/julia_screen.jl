@@ -186,6 +186,7 @@ function Base.empty!(screen::JuliaScreen)
         isnothing(screen.unseen) || empty!(screen.unseen)
         screen.drawing = screen.unseen = nothing
         forget!(screen.description)
+        unfollow!(screen.tools)
         screen.scene = screen.figure = screen.tools = nothing
         empty!(screen.views)
     end
@@ -263,6 +264,7 @@ function show_changes!(screen::JuliaScreen)
         isnothing(screen.tools) || update_tools!(screen.tools, screen)
     catch error
         @error "The tools over the figure failed" exception = (error, catch_backtrace())
+        unfollow!(screen.tools)
         screen.tools = nothing
     end
     try
