@@ -210,7 +210,9 @@ struct Core <: Record
     finished::Bool
     # Where the core is in the message that it reads.
     reader::Reader
-    # Lists that are written over again and again, so that a picture needs no new memory.
+    # Lists that are written over again and again, so that a picture needs no new memory. `message` is for a program without
+    # Julia: see `library.jl`.
+    message::Items{UInt8}
     shader::Items{UInt8}
     numbers::Items{Float32}
     shares::Items{Float32}
@@ -230,7 +232,7 @@ function open_core()
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE, (0, 0), 0, (0, 0), (0, 0), false,
-        Reader(0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
+        Reader(0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Int}(region), Items{Group}(region)))
     push!(core.states, figure)
     return core

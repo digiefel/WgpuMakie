@@ -1,4 +1,5 @@
-// Draw figures in a web page with the core of the viewer, `core.wasm`, which `gen/web/build.jl` makes from Julia code.
+// Draw figures in a web page with the core of the viewer, `core.wasm`, which `gen/core/build.jl` makes from Julia code.
+// `library.jl` explains the functions of the core.
 import { Host, device } from './host.js'
 
 let program
@@ -17,18 +18,23 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([load(), device(fail)])
-  let core, memory, px = 1, shown = [1, 1, 0], waiting = 0, messages = []
-  const redraw = () => { core.ready(); waiting ||= requestAnimationFrame(() => { waiting = 0; figure.draw(px) }) }
+  let px = 1, shown = [1, 1, 0], waiting = 0, messages = []
+  const core = (await WebAssembly.instantiate(module, {})).exports, id = core.viewer_open()
+  const redraw = () => { core.viewer_ready(id); waiting ||= requestAnimationFrame(() => { waiting = 0; figure.draw(px) }) }
   const host = new Host(card, canvas, number => messages[number - 1], redraw, fail)
-  const gpu = { byte: (number, i) => messages[number - 1][i - 1], run: (start, count) => host.run(memory.buffer, start, count) }
-  core = (await WebAssembly.instantiate(module, { gpu })).exports
-  memory = core.memory
   const figure = {
-    read(message, state = 1) { core.read(messages.push(message), message.length, state) },
+    read(message, state = 1) {
+      const place = Number(core.viewer_room(id, message.length))
+      new Uint8Array(core.memory.buffer, place, message.length).set(message)
+      core.viewer_read(id, message.length, messages.push(message), state)
+    },
     move(first, second, moment) { shown = [first, second, moment] },
     draw(ratio = px) {
       px = ratio
-      core.draw(...shown, canvas.width, canvas.height, px)
+      const list = Number(core.viewer_draw(id, ...shown, canvas.width, canvas.height, px))
+      // The host reads the commands in the memory of the core.
+      const [start, count] = new BigUint64Array(core.memory.buffer, list, 2)
+      host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)))
       // The arrays are on the graphics card now.
       messages = []
     },

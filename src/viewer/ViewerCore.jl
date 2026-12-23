@@ -15,8 +15,10 @@ The core manages its own memory (`memory.jl`), so it needs neither Julia's garba
 Julia. The same code runs in three places:
 
 - in a Julia session, as a [`Viewer`](@ref)
-- in a library for programs without Julia, which `gen/library/build.jl` compiles
-- in a web page, as WebAssembly, which `gen/web/build.jl` compiles
+- in a library for programs without Julia
+- in a web page, as WebAssembly
+
+`gen/core/build.jl` compiles the last two, whose functions are in `library.jl`.
 """
 module ViewerCore
 
@@ -30,5 +32,6 @@ include("figure.jl")
 include("frame.jl")
 include("between.jl")
 include("session.jl")
+include("library.jl")
 
 end

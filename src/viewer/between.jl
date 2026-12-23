@@ -274,7 +274,7 @@ function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
         for (m, other) in enumerate(from.attributes)
             if other.key == attribute.key
                 ## The space and the model are those of the second figure.
-                n <= length(EVERY_PLOT) ? take_attribute!(figure, plot, n, b, second, m, from) : take_attribute!(figure, plot, n, a, first, m, from)
+                n <= SHARED_ATTRIBUTES ? take_attribute!(figure, plot, n, b, second, m, from) : take_attribute!(figure, plot, n, a, first, m, from)
             elseif attribute.key == other.next
                 take_attribute!(figure, plot, n, b, second, m, from)
             end
@@ -376,11 +376,12 @@ end
 
 # From the units of a plot in one of the two states to the picture of its scene.
 function to_picture(core::At{Core}, between::At{Between}, number::Int, state::Int)
+    first, second = between.plots[number]
     figure = core.states[state == 1 ? between.first : between.second]
-    plot = figure.plots[between.plots[number][state]]
+    plot = figure.plots[state == 1 ? first : second]
     kind = KINDS[plot.kind]
-    first = 4 * place(kind, kind.roles.model)
-    model = ntuple(i -> Float64(plot.values[first + i]), Val(16))
+    before = 4 * place(kind, kind.roles.model)
+    model = ntuple(i -> Float64(plot.values[before + i]), Val(16))
     return times(camera(figure.scenes[plot.scene], unsafe_trunc(Int, value_of(plot, kind, kind.roles.space))), model)
 end
 times(a::Matrix4, b::Matrix4) = ntuple(Val(16)) do i

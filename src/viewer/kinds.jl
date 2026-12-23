@@ -119,6 +119,7 @@ const EVERY_PLOT = [
     # The number of the plot, which the core fills in.
     Attribute("number", 1, 0),
 ]
+const SHARED_ATTRIBUTES = length(EVERY_PLOT)
 
 # `cap` is the shape of the ends: 0 for a cut at the point, 1 for a cut half a width behind it, 2 for round. With `segments`,
 # each two points are a line of their own. `pattern` describes the dashes: see `distance_to_dash` in `lines.wgsl`.

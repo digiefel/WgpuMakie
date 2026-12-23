@@ -399,13 +399,13 @@ function measure_dashes!(core::At{Core})
         kind = KINDS[plot.kind]
         (scene.changed || plot.changed) && is_drawn(core, scene, plot) && has_array(plot, kind.roles.pattern) || continue
         value_of(plot, kind, kind.roles.segments) > 0 && continue
-        points = plot.lengths.count
+        points, groups = plot.lengths.count, plot.lengths.groups
         started || compute!(core.commands)
         started = true
-        for (step, feature, times) in ((1, FIRST, cld(points, 64BLOCK)), (2, SECOND, 1), (3, THIRD, cld(points, BLOCK)))
+        for (own, feature, times) in ((groups[1], FIRST, cld(points, 64BLOCK)), (groups[2], SECOND, 1), (groups[3], THIRD, cld(points, BLOCK)))
             pipeline = pipeline_for!(core, plot, kind, LENGTHS, feature)
-            group!(core.commands, plot.lengths.groups[step], pipeline, resources!(core, plot, kind, feature))
-            dispatch!(core.commands, pipeline, plot.lengths.groups[step], times)
+            group!(core.commands, own, pipeline, resources!(core, plot, kind, feature))
+            dispatch!(core.commands, pipeline, own, times)
         end
     end
     return nothing
