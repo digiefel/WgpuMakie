@@ -72,23 +72,39 @@ function sort_parts!(core::At{Core}, figure::At{Figure})
         plot.exists && push!(figure.scenes[plot.scene].plots, i)
     end
     ## `translate!` lifts a plot, and then the order in which the plots were added decides, as in the other backends.
-    height(i) = figure.plots[i].height
     for scene in figure.scenes
-        sort_list!((a, b) -> (height(a), figure.plots[a].order) < (height(b), figure.plots[b].order), scene.plots, core.sorted_plots)
+        ranked = empty!(core.ranked)
+        for i in scene.plots
+            push!(ranked, Ranked(figure.plots[i].height, figure.plots[i].order, i))
+        end
+        take_sorted!(scene.plots, core)
     end
     for i in figure.order
         scene = figure.scenes[i]
         scene.group = group_of(figure, i)
         scene.changed = true
     end
-    empty!(figure.groups)
+    ranked = empty!(core.ranked)
     for i in figure.order
-        figure.scenes[i].group == i && push!(figure.groups, Group(i, false))
-        figure.scenes[i].parent == 0 && push!(figure.groups, Group(i, true))
+        z = figure.scenes[i].z
+        figure.scenes[i].group == i && push!(ranked, Ranked(z > RAISED ? z : 0, 0, i))
+        ## The negative number stands for the raised plots of the figure itself.
+        figure.scenes[i].parent == 0 && push!(ranked, Ranked(Inf, 0, -i))
     end
-    height_of(group) = (z = figure.scenes[group.scene].z; group.raised ? Inf32 : z > RAISED ? z : 0.0f0)
-    sort_list!((a, b) -> height_of(a) < height_of(b), figure.groups, core.sorted_groups)
+    sort_list!(ranked, core.spare_ranked)
+    empty!(figure.groups)
+    for group in ranked
+        push!(figure.groups, Group(abs(group.number), group.number < 0))
+    end
     figure.sorted = true
+    return nothing
+end
+# Give `plots` the plots of `core.ranked`, sorted.
+function take_sorted!(plots::List{Int}, core::At{Core})
+    sort_list!(core.ranked, core.spare_ranked)
+    for (k, plot) in enumerate(core.ranked)
+        plots[k] = plot.number
+    end
     return nothing
 end
 

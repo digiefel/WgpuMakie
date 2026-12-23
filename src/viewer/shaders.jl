@@ -107,26 +107,21 @@ shorten(text::String, names) = replace(replace(text, NAME => name -> get(names, 
 
 # ## Text as bytes
 
-
-# Letters that the code itself writes, such as t"struct Plot".
-struct Letters{N}
-    letters::NTuple{N, UInt8}
-end
+# Letters that the code itself writes, such as t"struct Plot". They are a part of the type, so that they can become a constant.
+struct Letters{Bytes} end
+Letters(text::String) = Letters{Tuple(codeunits(text))}()
 macro t_str(text)
-    text = unescape_string(text)
-    return Letters(NTuple{ncodeunits(text), UInt8}(codeunits(text)))
+    return Letters(unescape_string(text))
 end
+@inline Base.length(::Letters{Bytes}) where {Bytes} = length(Bytes)
+@inline @generated place_of(::Letters{Bytes}) where {Bytes} = table_code(UInt8[Bytes...])
 
-function text!(bytes::List{UInt8}, text::Letters{N}) where {N}
-    count = length(bytes)
-    set_length!(bytes, count + N)
-    store!(place_of(bytes, count + 1), text.letters)
-    return nothing
-end
-function text!(bytes::List{UInt8}, text::Constants{UInt8})
-    count = length(bytes)
-    set_length!(bytes, count + length(text))
-    copy_bytes!(place_of(bytes, count + 1), place_of(text, 1), length(text))
+text!(bytes::List{UInt8}, text::Letters) = add_bytes!(bytes, place_of(text), length(text))
+text!(bytes::List{UInt8}, text::Constants{UInt8}) = add_bytes!(bytes, place_of(text, 1), length(text))
+@noinline function add_bytes!(bytes::List{UInt8}, from::Address, count::Int)
+    start = length(bytes) + 1
+    set_length!(bytes, start - 1 + count)
+    copy_bytes!(place_of(bytes, start), from, count)
     return nothing
 end
 function text!(bytes::List{UInt8}, number::Int)
@@ -136,7 +131,7 @@ function text!(bytes::List{UInt8}, number::Int)
 end
 # Write several, one after the other. Julia writes a line for each one here, because it would look up the methods of a loop
 # or a recursion over so many types only when it runs.
-@generated function text!(bytes::List{UInt8}, first, second, rest...)
+@inline @generated function text!(bytes::List{UInt8}, first, second, rest...)
     lines = [:(text!(bytes, rest[$i])) for i in 1:length(rest)]
     return quote
         text!(bytes, first)

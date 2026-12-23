@@ -246,7 +246,7 @@ function open_app(card::At{Card}, library::Ptr{Cvoid}, tell::Ptr{Cvoid}, listene
     set_up!(app.done)
     set_up!(app.frames)
     set_up!(app.work)
-    load_functions!(app.glfw, app.own, library)
+    load_functions!(app.glfw, library)
     store!(Address(@exported(viewer_app_address)), address(app))
     WINDOWS_HAVE_THREAD || start_glfw!(app) || return At{App}(0)
     app.thread = start_thread(app.region, @exported(viewer_live), Ptr{Cvoid}(address(app)))

@@ -90,8 +90,8 @@ end
 # ## Functions of other libraries
 
 "The address of the function `name` of a library that the program has loaded, or null if it has none. `name` ends with a 0."
-function find_function(region::At{Region}, library::Ptr{Cvoid}, name::Letters)
-    text = given!(region, name)
+function find_function(library::Ptr{Cvoid}, name::Letters)
+    text = Ptr{Cvoid}(place_of(name))
     @static if Sys.iswindows()
         return @ccall kernel32.GetProcAddress(library::Ptr{Cvoid}, text::Ptr{Cvoid})::Ptr{Cvoid}
     else
@@ -101,13 +101,13 @@ end
 
 "Make a record with a field for each function of a library, and `load_functions!`, which finds them. A field of a function has its name."
 macro functions(record, names...)
-    lines = [:(functions.$name = find_function(region, library, $(Letters(Tuple([codeunits(string(name)); 0x00]))))) for name in names]
+    lines = [:(functions.$name = find_function(library, $(Letters("$name\0")))) for name in names]
     return esc(quote
         struct $record <: Record
             $((:($name::Ptr{Cvoid}) for name in names)...)
         end
         $record() = $record($((C_NULL for _ in names)...))
-        function load_functions!(functions::At{$record}, region::At{Region}, library::Ptr{Cvoid})
+        function load_functions!(functions::At{$record}, library::Ptr{Cvoid})
             $(lines...)
             return nothing
         end

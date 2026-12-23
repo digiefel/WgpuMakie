@@ -254,8 +254,8 @@ struct Core <: Record
     resources::Items{UInt32}
     sources::Items{Source}
     bindings::Items{Binding}
-    sorted_plots::Items{Int}
-    sorted_groups::Items{Group}
+    ranked::Items{Ranked}
+    spare_ranked::Items{Ranked}
     group_plots::Items{Int}
 end
 
@@ -269,7 +269,7 @@ function open_core()
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), 0, false,
         Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Int}(region), Items{Group}(region), Items{Int}(region)))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
     return core
 end
@@ -563,7 +563,7 @@ function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
 end
 function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt64)
     for i in 1:length(kind.attributes)
-        kind.attributes[i].key == name || continue
+        key(kind.attributes[i]) == name || continue
         if is_map(peek(r))
             map!(r)
             skip!(r)

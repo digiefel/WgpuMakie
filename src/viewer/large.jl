@@ -112,9 +112,11 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     limit = layers ? LARGE_WITH_LAYERS : LARGE
     if layers
         ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
-        sort_list!(plots, core.sorted_plots) do a, b
-            (-figure.plots[a].depth, figure.plots[a].see_through) < (-figure.plots[b].depth, figure.plots[b].see_through)
+        ranked = empty!(core.ranked)
+        for i in plots
+            push!(ranked, Ranked(-figure.plots[i].depth, figure.plots[i].see_through, i))
         end
+        take_sorted!(plots, core)
     end
     next = 0
     for k in plots
@@ -261,7 +263,7 @@ end
 
 # A pipeline for a computation that knows nothing of the kinds of plots.
 function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::UInt32, bindings::Tuple)
-    key = mixed(code.start % UInt64, UInt64(features))
+    key = mixed(reinterpret(UInt64, code), UInt64(features))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)

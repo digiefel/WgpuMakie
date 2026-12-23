@@ -23,10 +23,8 @@ make(::Type{T}; fields...) where {T} = make(T, values(fields))
 end
 c_value(::Type{T}, value) where {T} = value isa T ? value : as(T, value)
 
-# A text for wgpu, which lies in `region`.
-function view_of(region::At{Region}, text::Letters{N}) where {N}
-    return C.WGPUStringView(Ptr{Cchar}(given!(region, text)), N % Csize_t)
-end
+# A text for wgpu.
+view_of(text::Letters) = C.WGPUStringView(Ptr{Cchar}(place_of(text)), length(text) % Csize_t)
 
 # The numbers of the C headers that the binding lacks, because the headers make them variables.
 const MAP_READ, COPY_TARGET = 0x0001, 0x0008    # what a buffer is for

@@ -278,10 +278,10 @@ function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
     from = KINDS[second.kind]
     for (n, attribute) in enumerate(KINDS[MELTING_KIND].attributes)
         for (m, other) in enumerate(from.attributes)
-            if other.key == attribute.key
+            if other.name == attribute.name
                 ## The space and the model are those of the second figure.
                 n <= SHARED_ATTRIBUTES ? take_attribute!(figure, plot, n, b, second, m, from) : take_attribute!(figure, plot, n, a, first, m, from)
-            elseif attribute.key == other.next
+            elseif attribute.next_of == other.name
                 take_attribute!(figure, plot, n, b, second, m, from)
             end
         end
