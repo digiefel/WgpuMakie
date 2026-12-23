@@ -49,6 +49,8 @@ struct Card <: Record
     pipelines::Index
     # Guards the card and all that draws with it: the figures and the screens. A thread holds it while it draws or reads a message.
     lock::Lock
+    # `fault()` is a C function of the program, or null: see `escape_fault`.
+    on_fault::Ptr{Cvoid}
     # What wgpu said about faults since they were last looked at. wgpu can say it while another thread holds the lock above.
     faults_lock::Lock
     faults_region::Region
@@ -132,7 +134,7 @@ function open_card()
     address(card) == 0 && fault()
     store!(address(card.region), Region())
     region = card.region
-    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, load(Region, address(region)), Index(region), Lock(), Lock(), Region(), Items{UInt8}(card.faults_region)))
+    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, load(Region, address(region)), Index(region), Lock(), C_NULL, Lock(), Region(), Items{UInt8}(card.faults_region)))
     set_up!(card.lock)
     set_up!(card.faults_lock)
     if !(find_adapter!(card, MODERN) || find_adapter!(card, EVERY_INTERFACE))

@@ -30,8 +30,10 @@ end
 
 include(joinpath(ROOT, "src", "host", "ViewerHost.jl"))
 
-# The variable for the address of the app.
-const VARIABLES = "@viewer_app_address = hidden global i64 0"
+# The variables of the library: see `the_app` and `escape_fault`.
+const VARIABLES = "@viewer_app_address = hidden global i64 0\n@viewer_drawing_address = hidden global i64 0"
+
+@override @noinline ViewerCore.fault() = (ViewerHost.escape_fault(); end_program())
 
 # `make` takes the fields of a struct as keyword arguments. Julia gives them a type for all their values, which nothing uses, and which
 # it finds only when the function runs.

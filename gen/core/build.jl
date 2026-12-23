@@ -18,8 +18,7 @@ const ROOT = dirname(dirname(@__DIR__))
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
 using .ViewerCore: Address
 
-# A program without Julia has no errors, so it ends.
-@override @noinline ViewerCore.fault() = Base.llvmcall(("""
+end_program() = Base.llvmcall(("""
     declare void @llvm.trap()
     define void @entry() #0 {
       call void @llvm.trap()
@@ -47,6 +46,8 @@ function merge_copies!(program::LLVM.Module)
 end
 
 if ARGS[1] == "web"
+    # A page has no errors of Julia, so its core ends.
+    @override @noinline ViewerCore.fault() = end_program()
     # The memory of a page's core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to
     # Julia, so the function `grow_memory` comes from a program in LLVM's language, which joins the core at the end.
     @override function ViewerCore.take(bytes::Int)

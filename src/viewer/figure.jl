@@ -232,7 +232,7 @@ function open_core()
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), Items{UInt32}(region), Index(region), FIRST_FREE, (0, 0), 0, (0, 0), (0, 0), false,
-        Reader(0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
+        Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Int}(region), Items{Group}(region)))
     push!(core.states, figure)
     return core
@@ -271,7 +271,7 @@ function read!(core::At{Core}, bytes::Address, count::Int, state::Int)
     core.figure = core.states[state]
     core.figure.version += 1
     r = core.reader
-    r.at, r.stop = bytes, after(bytes, count)
+    r.start, r.at, r.stop = bytes, bytes, after(bytes, count)
     while !is_done(r)
         ## A frame starts with its length in bytes.
         pass!(r, 4)
@@ -339,8 +339,13 @@ function read_figure!(core::At{Core}, r::At{Reader}, count::Int)
     return nothing
 end
 
+# New parts have the next numbers, and each takes at least a byte of the message. So a larger number is a mistake, for which there may be no
+# memory.
+check_number(r::At{Reader}, parts::List, number::Int) = number <= length(parts) + Int(r.stop - r.start) || fault()
+
 # The part with this number. A new number is the next one, or one that was removed.
-function array_part!(figure::At{Figure}, number::Int)
+function array_part!(figure::At{Figure}, r::At{Reader}, number::Int)
+    check_number(r, figure.arrays, number)
     while length(figure.arrays) < number
         push!(figure.arrays, new!(figure.region, ArrayPart()))
     end
@@ -351,7 +356,7 @@ end
 function read_array!(core::At{Core}, r::At{Reader})
     skip!(r)
     number = whole!(r)
-    array = array_part!(core.figure, number)
+    array = array_part!(core.figure, r, number)
     skip!(r)
     width = whole!(r)
     skip!(r)
@@ -418,6 +423,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     number = whole!(r)
     skip!(r)
     kind = find_kind(name!(r))
+    check_number(r, figure.plots, number)
     while length(figure.plots) < number
         push!(figure.plots, new_plot!(core, figure.region, kind))
         figure.plots[end].exists = length(figure.plots) == number
@@ -555,6 +561,7 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
     skip!(r)
     number = whole!(r)
+    check_number(r, figure.scenes, number)
     while length(figure.scenes) < number
         push!(figure.scenes, new_scene!(core, figure.region))
     end

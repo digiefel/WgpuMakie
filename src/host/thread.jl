@@ -116,14 +116,50 @@ function viewer_live(place::Address)
     app.runs, app.failed = works, !works
     signal!(app.done)
     unlock!(app.lock)
+    works && live!(app)
+    return C_NULL
+end
+viewer_go_on(place::Address) = live!(At{App}(place))
+function live!(app::At{App})
     all_drawn = true
-    while works && !app.stops
+    while !app.stops
         do_tasks!(app)
         app.stops && break
         all_drawn ? (@glfw app.glfw.glfwWaitEvents()::Cvoid) : (@glfw app.glfw.glfwWaitEventsTimeout(RETRY::Cdouble)::Cvoid)
         all_drawn = draw_windows!(app)
     end
-    return C_NULL
+    return nothing
+end
+
+"""
+Leave the work on a figure in which the core found a fault. The library has no errors as Julia does, and a fault must not end the program,
+so it goes on elsewhere, and the figure counts as failed:
+
+    thread                 goes on
+    ─────────────────────  ─────────────────────────────────────────────────────────────────────────────────────
+    of the windows         with the next event, further down on its stack, which only faults make longer
+    of the program         in the C function that it gave to `viewer_card`. In Julia, that throws an error
+
+If this returns, neither is possible, and the program ends. Nothing here may use a function that can fail, such as making a list longer,
+because StaticCompiler compiles each exported function on its own, and the copies of functions that call each other in a circle stay in the
+file.
+"""
+function escape_fault()
+    figure = At{Figure}(load(Address, Address(@exported(viewer_drawing_address))))
+    address(figure) == 0 && return nothing
+    figure.failed = true
+    on_fault, app = figure.card.on_fault, the_app()
+    draws_windows = address(app) != 0 && app.thread != 0 && is_this_thread(app.thread)
+    unlock_for!(figure)
+    if draws_windows
+        tell_program(app)
+        ## Called by its address in the app, because this function is a part of `viewer_go_on`: StaticCompiler can neither find the types of
+        ## a function that leads back to itself, nor look up the name of a function within that function.
+        app.go_on == C_NULL || ccall(app.go_on, Cvoid, (Address,), address(app))
+        end_this_thread()
+    end
+    on_fault == C_NULL || ccall(on_fault, Cvoid, ())
+    return nothing
 end
 # When a window tries again to draw, in seconds. X11 gives no texture if the size changes at the same moment.
 const RETRY = 0.01
@@ -143,7 +179,7 @@ the card says why. The other arguments are fields of the `App`.
 function open_app(card::At{Card}, library::Ptr{Cvoid}, tell::Ptr{Cvoid}, listener::Ptr{Cvoid}, resized::Ptr{Cvoid}, layer::Ptr{Cvoid})
     app = At{App}(take(sizeof(App)))
     address(app) == 0 && fault()
-    store!(address(app), App(card, Glfw(), Items{Address}(app.own), Region(), Lock(), Region(), Items{Address}(app.region), Signal(), 0,
+    store!(address(app), App(card, Glfw(), Items{Address}(app.own), Region(), Lock(), Region(), Items{Address}(app.region), Signal(), 0, @exported(viewer_go_on),
         false, false, false, false, false, C_NULL, 0, tell, listener, resized, layer))
     set_up!(app.lock)
     set_up!(app.done)

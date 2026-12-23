@@ -72,6 +72,24 @@ function join_thread(thread::Address)
     return nothing
 end
 
+"Whether this code runs on `thread`."
+function is_this_thread(thread::Address)
+    @static if Sys.iswindows()
+        return (@ccall kernel32.GetThreadId(Ptr{Cvoid}(thread)::Ptr{Cvoid})::UInt32) == (@ccall kernel32.GetCurrentThreadId()::UInt32)
+    else
+        return (@ccall libc.pthread_self()::UInt64) == thread
+    end
+end
+"End the thread that this code runs on."
+function end_this_thread()
+    @static if Sys.iswindows()
+        @ccall kernel32.ExitThread(0x00000000::UInt32)::Cvoid
+    else
+        @ccall libc.pthread_exit(C_NULL::Ptr{Cvoid})::Cvoid
+    end
+    return nothing
+end
+
 # ## Functions of other libraries
 
 "The address of the function `name` of a library that the program has loaded, or null if it has none. `name` ends with a 0."

@@ -171,6 +171,16 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         close(figure)
     end
 
+    @testset "A message that is no figure is an error, and the library goes on" begin
+        picture = Desktop.Picture(DEVICE, 100, 100)
+        figure = Desktop.Figure(DEVICE, picture)
+        for _ in 1:3
+            @test_throws ErrorException Desktop.tell!(figure, rand(UInt8, 100))
+        end
+        close(figure)
+        @test length(Desktop.pixels(picture)) == 100 * 100
+    end
+
     @static if Sys.isapple()
         @testset "macOS tells when the fingers touch the touchpad and leave it" begin
             ## A scroll event as the touchpad sends it. The numbers 88, 99 and 123 are fields of the event: whether it counts

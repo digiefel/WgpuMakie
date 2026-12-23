@@ -219,8 +219,7 @@ function draw_window!(window::At{Window})
     ## A window that the user put aside has no size.
     min(screen.width, screen.height) > 0 || return true
     has_texture!(screen, true) || return false
-    card = figure.card
-    lock!(card.lock)
+    lock_for!(figure)
     ## The program has told nothing about the figure so far.
     if !isempty(figure.core.states)
         expect_frame!(window)
@@ -228,7 +227,7 @@ function draw_window!(window::At{Window})
         figure.drawn, window.uncovered = true, false
         figure.failed && tell_program(window.app)
     end
-    unlock!(card.lock)
+    unlock_for!(figure)
     return true
 end
 

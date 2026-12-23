@@ -24,8 +24,11 @@ The graphics card. Every figure draws with the same one: see [`device`](@ref).
 struct Device
     card::Address
 end
+const CORE_FAULT = "The viewer has read outside of a list or a message."
+# The library calls this when the core finds a fault. The error leaves the call of the library.
+leave_library()::Cvoid = error(CORE_FAULT)
 function Device()
-    device = Device(@viewer viewer_card()::Address)
+    device = Device(@viewer viewer_card(@cfunction(leave_library, Cvoid, ())::Ptr{Cvoid})::Address)
     check(device, true)
     return device
 end
@@ -36,8 +39,8 @@ const device = Base.OncePerProcess{Device}(Device)
 function check(device::Device, works, figure::Address = C_NULL)
     text = Vector{UInt8}(undef, 2^16)
     count = @viewer viewer_faults(device.card::Address, figure::Address, text::Ptr{UInt8}, length(text)::UInt32)::UInt32
-    count == 0 && return works || error("The viewer failed")
-    error("wgpu: ", String(resize!(text, count)))
+    count == 0 && return works || error(CORE_FAULT)
+    error("The viewer failed: ", String(resize!(text, count)))
 end
 
 const INTERFACES = ("no interface", "no interface", "WebGPU", "Direct3D 11", "Direct3D 12", "Metal", "Vulkan", "OpenGL", "OpenGL ES")

@@ -4,7 +4,7 @@
 # and so can programs in other languages. This is the way of a figure into a window:
 #
 #     program                                         library
-#        │ viewer_card() ──────────────────────────────▶ │     connect to the graphics card, and return its address
+#        │ viewer_card(on_fault) ──────────────────────▶ │     connect to the graphics card, and return its address
 #        │ viewer_app(card, glfw, …) ──────────────────▶ │     start the thread of the windows
 #        │ viewer_open_window(app, 800, 600, title, 1) ▶ │     return the address of a window
 #        │ viewer_figure(card, screen of the window) ──▶ │     return the address of a figure
@@ -17,12 +17,17 @@
 # `viewer_picture` and `viewer_draw_figure` draw without a window. If a function returns 0 for something that did not work, `viewer_faults` says
 # why. Any thread can call these functions. `library.jl` of the core has the ones for a program with its own host.
 
-"Connect to the best graphics card. Returns its address, by which the other functions know it. If there is none, `viewer_faults` says so."
-viewer_card() = address(open_card())
+"""
+Connect to the best graphics card. Returns its address, by which the other functions know it. If there is none, `viewer_faults` says so.
+`on_fault()` is a C function that leaves the call of the library in which a message turned out to be wrong, for example with `longjmp`. If it
+is null, such a message ends the program.
+"""
+viewer_card(on_fault::Ptr{Cvoid}) = (card = open_card(); card.on_fault = on_fault; address(card))
 
 """
 Move what went wrong with a card, or with a figure, to the address `to`, a text of at most `room` bytes. Returns the number of its
-bytes, which is 0 if nothing went wrong. Give 0 for the figure to ask about the card.
+bytes, which is 0 if nothing went wrong with the card, or if the figure failed because the core has read outside of a list or a message: see
+`escape_fault`. Give 0 for the figure to ask about the card.
 """
 function viewer_faults(card::Address, figure::Address, to::Address, room::UInt32)
     lock = At{Card}(card).faults_lock
@@ -208,7 +213,7 @@ end
 
 # The functions with the types of their arguments, for the compiler, and the ones that GLFW, wgpu and the system call.
 const LIBRARY = [
-    (viewer_card, ()), (viewer_faults, (Address, Address, Address, UInt32)), (viewer_describe_card, (Address, Address, UInt32)),
+    (viewer_card, (Ptr{Cvoid},)), (viewer_faults, (Address, Address, Address, UInt32)), (viewer_describe_card, (Address, Address, UInt32)),
     (viewer_picture, (Address, UInt32, UInt32, UInt32)), (viewer_close_picture, (Address, Address)), (viewer_pixels, (Address, Address, Address)),
     (viewer_plain_format, (Ptr{C.WGPUTextureFormat}, UInt32)), (viewer_figure, (Address, Address)), (viewer_close_figure, (Address,)), (viewer_tell, (Address, UInt32, Address, UInt32, Address, UInt32, UInt32, UInt32)),
     (viewer_draw_figure, (Address, Address, UInt32, UInt32, Float32, Float32)), (viewer_numbers, (Address, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32, Address)),
@@ -218,5 +223,5 @@ const LIBRARY = [
     (viewer_ask_to_close, (Address, Address)), (viewer_close_window, (Address, Address)), (viewer_show, (Address, Address, Address)), (viewer_resize_window, (Address, Address, UInt32, UInt32)),
     (viewer_place_window, (Address, Address, Int32, Int32)), (viewer_title, (Address, Address, Address)), (viewer_events, (Address, Address, UInt32)),
     (viewer_let_go, (Address,)), (viewer_draw_window, (Address,)), (viewer_look, (Address, Ptr{WindowState})),
-    (viewer_live, (Address,)), CALLED_BY_WGPU..., CALLED_BY_GLFW..., CALLED_BY_WAYLAND...,
+    (viewer_live, (Address,)), (viewer_go_on, (Address,)), CALLED_BY_WGPU..., CALLED_BY_GLFW..., CALLED_BY_WAYLAND...,
 ]

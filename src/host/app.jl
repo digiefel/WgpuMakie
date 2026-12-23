@@ -17,6 +17,8 @@ struct App <: Record
     tasks::Items{Address}
     done::Signal
     thread::Address
+    # The address of `viewer_go_on`, for `escape_fault`.
+    go_on::Ptr{Cvoid}
     # Whether GLFW runs, and whether it could not start.
     runs::Bool
     failed::Bool
