@@ -82,18 +82,21 @@ function open_surface(card::At{Card}, source::Ptr{C.WGPUChainedStruct}, width::I
     can = given!(screen.region, zeroed(C.WGPUSurfaceCapabilities))
     C.wgpuSurfaceGetCapabilities(screen.surface, card.adapter, can)
     formats = unsafe_load(can)
-    ## The colors of a figure are those of the screen, so wgpu must not convert them as the formats named sRGB do.
-    found = false
-    for i in 1:(formats.formatCount % Int)
-        format = unsafe_load(formats.formats, i)
-        found || !(format == BGRA || format == RGBA) && continue
-        screen.format = format
-        found = true
-    end
-    found || fault!(card, t"The window has no format for colors of 8 bits")
+    screen.format = plain_format(formats.formats, formats.formatCount % Int)
+    screen.format == C.WGPUTextureFormat_Undefined && fault!(card, t"The window has no format for colors of 8 bits")
     C.wgpuSurfaceCapabilitiesFreeMembers(formats)
-    resize_screen!(screen, width, height)
+    has_fault(card) || resize_screen!(screen, width, height)
     return screen
+end
+
+# The first of the `count` formats of a window with 8 bits for each color. The colors of a figure are those of the screen, so wgpu
+# must not convert them as the formats named sRGB do.
+function plain_format(formats::Ptr{C.WGPUTextureFormat}, count::Int)
+    for i in 1:count
+        format = unsafe_load(formats, i)
+        (format == BGRA || format == RGBA) && return format
+    end
+    return C.WGPUTextureFormat_Undefined
 end
 
 "Give a surface a new size in pixels."

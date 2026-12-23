@@ -84,8 +84,8 @@ function link_wgpu()
     bytes2hex(open(sha256, file)) == WGPU_ARCHIVES[name] || error("The file of wgpu-native for $name is not the one that is known")
     run(pipeline(`$(p7zip_jll.p7zip()) x $file -o$folder -y`; stdout = devnull))
     archive = joinpath(folder, "lib", "libwgpu_native.a")
-    Sys.isapple() && return `-Wl,-load_hidden,$archive -Wl,-dead_strip $(split("-framework Metal -framework QuartzCore -framework CoreGraphics -framework Foundation -lobjc"))`
+    Sys.isapple() && return `-Wl,-load_hidden,$archive -Wl,-dead_strip $(split("-framework Metal -framework QuartzCore -framework Foundation -framework CoreFoundation -lobjc -liconv"))`
     left_out = `-Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-s`
-    Sys.iswindows() && return `$archive $left_out $(split("-ld3dcompiler -lws2_32 -luserenv -lbcrypt -lntdll -lopengl32 -lgdi32 -lole32 -loleaut32 -lruntimeobject -lpropsys"))`
+    Sys.iswindows() && return `$archive $left_out -static-libgcc $(split("-ld3dcompiler -lws2_32 -luserenv -lbcrypt -lntdll -lopengl32 -lgdi32 -lole32 -loleaut32 -lruntimeobject -lpropsys"))`
     return `$archive $left_out -lm -lpthread -ldl`
 end
