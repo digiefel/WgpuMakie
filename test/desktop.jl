@@ -149,6 +149,13 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         close(host)
     end
 
+    @testset "A window takes its first format of 8 bits that converts no colors" begin
+        plain(formats...) = (list = collect(formats); GC.@preserve list Desktop.plain_format(pointer(list), length(list)))
+        wide, converted = Desktop.C.WGPUTextureFormat_RGBA16Float, Desktop.C.WGPUTextureFormat_BGRA8UnormSrgb
+        @test plain(converted, Desktop.BGRA, Desktop.RGBA, wide) == Desktop.BGRA
+        @test plain(converted, wide) == Desktop.C.WGPUTextureFormat_Undefined
+    end
+
     @testset "A fault in a shader is an error, and the host goes on" begin
         host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, 400, 200))
         faulty = ViewerCore.Commands()
