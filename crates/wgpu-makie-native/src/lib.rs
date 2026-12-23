@@ -1071,7 +1071,7 @@ impl ViewerApp {
                             if self.graph.editor_visible {
                                 if let Some(id) = self.editor.selected_mark.take() {
                                     let mut acts = Vec::new();
-                                    self.editor.push_remove_mark(&mut acts, id);
+                                    self.editor.push_command(&mut acts, EditorCommand::RemoveLayer { layer_id: id });
                                     for act in acts {
                                         if let EditorAction::Send(m) = act {
                                             self.send(m);
@@ -1351,23 +1351,8 @@ impl ViewerApp {
                                 } else if let Some(br) = mo.brush {
                                     self.editor.brush = Some(br);
                                 }
-                                if let Some((fwd, inv)) = mo.undo_pair {
-                                    self.editor.push_undo_pair(
-                                        ClientMessage::EditorCommand { command: fwd },
-                                        ClientMessage::EditorCommand { command: inv },
-                                    );
-                                }
                                 let created = !mo.messages.is_empty();
                                 for msg in mo.messages {
-                                    match &msg {
-                                        ClientMessage::EditorCommand {
-                                            command: cmd @ EditorCommand::AddMark { .. },
-                                        } => self.editor.record_pending_add_mark(cmd.clone()),
-                                        ClientMessage::EditorCommand {
-                                            command: cmd @ EditorCommand::AddInset { .. },
-                                        } => self.editor.record_pending_add_inset(cmd.clone()),
-                                        _ => {}
-                                    }
                                     self.send(msg);
                                 }
                                 if created

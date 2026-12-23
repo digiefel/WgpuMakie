@@ -131,7 +131,7 @@ function inspector!(batch, plot::AbstractPlot)
     return
 end
 
-# What the plot editor and the tooltips show about a point of `plot`: the label of the plot, the
+# What the tooltips show about a point of `plot`: the label of the plot, the
 # labels of the coordinates, and `fields`, pairs of a column's name and its values.
 function point_labels(plot::AbstractPlot)
     hidden = haskey(plot, :inspectable) && plot.inspectable[] === false
@@ -168,7 +168,6 @@ Collect SDF glyph patches that have not yet been uploaded to the Rust viewer
 and return `UploadGlyphAtlas` message(s) for them.
 """
 function _collect_atlas_patches!(tracker::Set{UInt32}, atlas::Makie.TextureAtlas, glyphs, fonts)
-    insert_drawn_letters!(atlas, glyphs, fonts)
     _, new_glyphs = Makie.get_glyph_data(atlas, tracker, glyphs, fonts)
     isempty(new_glyphs) && return nothing
 
