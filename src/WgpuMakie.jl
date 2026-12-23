@@ -184,5 +184,13 @@ precompile(Tuple{typeof(show_changes!), JuliaScreen})
 precompile(Tuple{typeof(open_window!), JuliaScreen})
 precompile(Tuple{typeof(attach!), JuliaScreen, Makie.Scene, Makie.Figure})
 precompile(Tuple{typeof(Desktop.device)})
+precompile(Tuple{typeof(show_windows)})
+precompile(Tuple{Type{Screen}, Makie.Scene, ScreenConfig, IOStream, MIME"image/png"})
+for Figure in (Makie.Figure, Makie.FigureAxisPlot)
+    precompile(Tuple{typeof(Makie.backend_show), JuliaScreen, IOStream, MIME"image/png", Makie.Scene, Figure})
+    precompile(Tuple{typeof(FileIO.save), String, Figure})
+    precompile(Tuple{typeof(FileIO.save), FileIO.File{FileIO.DataFormat{:PNG}, String}, Figure})
+end
+precompile(Tuple{typeof(Core.kwcall), @NamedTuple{dpi::Float64}, typeof(PNGFiles.save), IOStream, Matrix{RGB{N0f8}}})
 
 end # module WgpuMakie
