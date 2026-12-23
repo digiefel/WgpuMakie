@@ -67,7 +67,14 @@ function Makie.apply_screen_config!(screen::JuliaScreen, config::ScreenConfig, s
         return Screen(scene, config)
     end
     screen.config = config
+    set_scroll!(screen)
     return screen
+end
+# Let a scroll over the axes zoom or pan, as the setting `scroll` says.
+function set_scroll!(screen::JuliaScreen)
+    isnothing(screen.figure) && return
+    foreach(block -> block isa Makie.Axis && _set_scroll!(block, Val(screen.config.scroll)), screen.figure.content)
+    return
 end
 
 const MAIN_SCALE = Base.OncePerProcess{Float64}(Desktop.main_scale)
@@ -112,7 +119,7 @@ function attach!(screen::JuliaScreen, scene::Scene, figure)
     end
     screen.scene, screen.figure = scene, figure
     screen.open = true
-    isnothing(figure) || foreach(block -> block isa Makie.Axis && _set_scroll!(block, Val(screen.config.scroll)), figure.content)
+    set_scroll!(screen)
     return
 end
 
@@ -337,9 +344,7 @@ end
 const ZOOM_PER_STEP = 0.1
 
 function give_scroll!(screen::JuliaScreen, events, steps)
-    if !isnothing(screen.figure)
-        foreach(block -> block isa Makie.Axis && _set_scroll!(block, Val(screen.config.scroll)), screen.figure.content)
-    end
+    set_scroll!(screen)
     events.scroll[] = clamp.(steps, -5.0, 5.0)
     return
 end
