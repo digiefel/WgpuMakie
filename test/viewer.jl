@@ -445,6 +445,24 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
         @test half ≈ (start + stop) / 2 atol = 2
     end
 
+    @testset "What disappears from an axis that turns around stays where it was" begin
+        figures = map((true, false)) do is_first
+            fig = Figure(size = (300, 200), figure_padding = 30)
+            ax = Axis(fig[1, 1]; limits = is_first ? (-180, 180, 0, 1) : (0, 2, 0, 1), xreversed = is_first, xticks = is_first ? [90] : [1.5], xgridcolor = :red, xgridwidth = 5)
+            hideydecorations!(ax)
+            hidexdecorations!(ax; grid = false)
+            hidespines!(ax)
+            is_first && scatter!(ax, 90, 0.5; marker = :rect, markersize = 20, color = :blue)
+            fig
+        end
+        at = transition(figures...)
+        ## Halfway to white, both colors have most of their red or blue left.
+        is_like((red, _, blue), color) = color === :blue ? blue > 230 && red < 180 : red > 230 && blue < 180
+        center(moment, color) = (places = findall(pixel -> is_like(pixel, color), at(moment)); sum(i -> i[1], places) / length(places))
+        @test center(0.4, :blue) ≈ center(0, :blue) atol = 1
+        @test center(0.1, :red) ≈ center(0, :red) atol = 1
+    end
+
     @testset "An entry of a legend stays the same entry when another one comes before it" begin
         "The names of the markers of a legend with these labels, and those of its texts."
         function parts(labels)
