@@ -51,12 +51,15 @@ function drift(now, i)
     flow(east, north) = now.flow[clamp(x + east, 1, width), mod1(y + north, height)]
     velocity = (1 - up) * ((1 - right) * flow(ZERO, ZERO) + right * flow(ONE, ZERO)) + up * ((1 - right) * flow(ZERO, ONE) + right * flow(ONE, ONE))
     place += now.steps * velocity
-    ## A particle that leaves at the right, or that the cylinder covers, comes in again at the left with the color of its new height.
-    if place[1] < width && sum(abs2, place - now.cylinder) > now.radius^2
+    is_covered = sum(abs2, place - now.cylinder) < now.radius^2
+    if place[1] < width && !is_covered
         return (; positions = Point2f(place[1], mod(place[2], height)), color = now.color[i])
     end
-    height_there = height * random(i, place[2])
-    return (; positions = Point2f(1 + 4 * random(i, place[1]), height_there), color = height_there)
+    ## A particle that leaves at the right comes in again at the left, with the color of its new height. One that the cylinder covers comes
+    ## back anywhere before the cylinder.
+    ahead = is_covered ? now.cylinder[1] : now.steps * now.wind
+    place = Point2f(1 + ahead * random(i, place[1]), height * random(i, place[2]))
+    return (; positions = place, color = place[2])
 end
 # Whole numbers of 32 bits: those of 64 bits, such as 1, take the graphics card several operations.
 const ZERO, ONE = Int32(0), Int32(1)
@@ -97,4 +100,5 @@ function wind_tunnel(particles = 1_000_000; width = 512, height = 256, size = (1
 end
 
 figure, playing = wind_tunnel()
-display(figure)
+screen = display(figure)
+isinteractive() || wait(screen)

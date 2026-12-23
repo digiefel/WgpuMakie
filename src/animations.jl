@@ -34,7 +34,8 @@
 # points and vectors, or tuples of them. Colors have to be numbers that take their color from a colormap.
 #
 # The first values are those of the arrays. The steps in `start` compute them instead, once and in the same way. Then the values never leave the
-# graphics card, and a web page doesn't have to load them. Julia keeps the first values: `plot.positions` does not change. After a change of the
+# graphics card, and a web page doesn't have to load them. They can run more than once before the first step, so they may not read what they write
+# themselves. Julia keeps the first values: `plot.positions` does not change. After a change of the
 # number of points, call `animate!` again. The viewer in Rust shows only the first values.
 #
 # The graphics card has only decimal numbers of 32 bits: `0.5f0` and not `0.5`. A function has to be defined with a name, and can't use variables

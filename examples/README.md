@@ -14,6 +14,7 @@ Each script opens an interactive viewer window showing one `WgpuMakie` or `Grafi
 - `08_linked_axes_and_3d_compose.jl`: Multi-panel figure with linked linear and `log10` 2D axes, a colorbar, and a 3D `Axis3` scene.
 - `09_annotations_and_fit_labels.jl`: Declarative annotations (`:fit_label`, `:callout`, `:arrow`, `:vspan`, `:hline`, `:text`) that the editor changes like the rest of the plot.
 - `10_interactive_layout_insets_brush.jl`: Two plots with a zoom inset, a legend and a colorbar, which you can all drag to other places, and a `screen.brush_selection` callback.
+- `11_fluid.jl`: A fluid that carries a million particles, computed on the graphics card by functions written in Julia.
 
 ## Interactive Toolbar Modes
 
