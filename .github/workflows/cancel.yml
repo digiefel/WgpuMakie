@@ -1,0 +1,20 @@
+# Cancel the outdated test runs of the Julia viewer that Davide approved on 23 December. This branch is deleted afterwards.
+name: cancel outdated runs
+on:
+  push:
+    branches: [claude/cancel-outdated-runs]
+permissions:
+  actions: write
+jobs:
+  cancel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          for id in 51256477948 51256491099 51256504766 51256499515 51260513707 51260508112 51261121603 51261116981 \
+                    51261447677 51261440600 51265846899 51265838496 51267350096 51267343869 51268245041 51268236962; do
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .status)" = completed ]; then continue; fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" && echo "cancelled $id" || echo "failed $id"
+          done
