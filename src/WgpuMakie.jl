@@ -159,18 +159,33 @@ export Screen, ScreenConfig
         _clear_observers!(scr)
         scr.open = false
 
-        ## The Julia viewer, as far as it gets without a graphics card.
-        Makie.heatmap(fig[2, 1], rand(Float32, 3, 3))
+        ## The Julia viewer, as far as it gets without a graphics card. Makie computes an attribute anew with other code than the first time,
+        ## a method for each type of array. Without the changes here, the first zoom in a new Julia waits a quarter of a second for them.
+        image = Makie.heatmap(fig[2, 1], rand(Float32, 3, 3)).plot
         Makie.poly!(ax, Makie.Rect2f(0, 0, 1, 1); color = :red, strokewidth = 1)
         Makie.text!(ax, 1, 1; text = "Text")
+        joined = Makie.scatterlines!(ax, xs, ys)
         deep = Makie.Figure(size = (400, 300))
-        Makie.surface(deep[1, 1], xs, ys, rand(Float32, 4, 4))
-        Makie.meshscatter(deep[1, 2], xs, ys, xs; color = ys)
-        Makie.volume(deep[1, 3], rand(Float32, 3, 3, 3))
-        for (figure, changes) in ((fig, sc_plot), (deep, nothing))
+        surface = Makie.surface(deep[1, 1], xs, ys, rand(Float32, 4, 4)).plot
+        meshes = Makie.meshscatter(deep[1, 2], xs, ys, xs; color = ys).plot
+        volume = Makie.volume(deep[1, 3], rand(Float32, 3, 3, 3)).plot
+        change_flat!(i) = begin
+            sc_plot.color = (:red, :blue)[i]
+            Makie.limits!(ax, 0, 1, 0, i)
+            ax.title = ("One", "Two")[i]
+            joined.arg2 = ys .+ i
+            image.arg3 = rand(Float32, 3, 3)
+            fig.scene.backgroundcolor[] = Makie.RGBAf(i / 2, 1, 1, 1)
+        end
+        change_deep!(i) = begin
+            surface.arg3 = rand(Float32, 4, 4)
+            meshes.arg3 = xs .+ i
+            volume.arg4 = rand(Float32, 3, 3, 3)
+        end
+        for (figure, change!) in ((fig, change_flat!), (deep, change_deep!))
             viewer = make_screen(Val(:julia), figure.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
-            for color in (:red, :blue)
-                isnothing(changes) || (changes.color = color)
+            for i in 1:2
+                change!(i)
                 describe!(viewer.description, figure)
             end
             forget!(viewer.description)
@@ -181,9 +196,18 @@ end
 precompile(Tuple{typeof(tell_library!), JuliaScreen})
 precompile(Tuple{typeof(Makie.colorbuffer), JuliaScreen})
 precompile(Tuple{typeof(show_changes!), JuliaScreen})
+precompile(Tuple{typeof(show_windows)})
 precompile(Tuple{typeof(open_window!), JuliaScreen})
 precompile(Tuple{typeof(name_all!), JuliaScreen})
 precompile(Tuple{typeof(attach!), JuliaScreen, Makie.Scene, Makie.Figure})
 precompile(Tuple{typeof(Desktop.device)})
+precompile(Tuple{typeof(show_windows)})
+precompile(Tuple{Type{Screen}, Makie.Scene, ScreenConfig, IOStream, MIME"image/png"})
+for Figure in (Makie.Figure, Makie.FigureAxisPlot)
+    precompile(Tuple{typeof(Makie.backend_show), JuliaScreen, IOStream, MIME"image/png", Makie.Scene, Figure})
+    precompile(Tuple{typeof(FileIO.save), String, Figure})
+    precompile(Tuple{typeof(FileIO.save), FileIO.File{FileIO.DataFormat{:PNG}, String}, Figure})
+end
+precompile(Tuple{typeof(Core.kwcall), @NamedTuple{dpi::Float64}, typeof(PNGFiles.save), IOStream, Matrix{RGB{N0f8}}})
 
 end # module WgpuMakie
