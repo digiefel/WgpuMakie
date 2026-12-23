@@ -53,6 +53,8 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     services::NamedTuple
     # The tools over the figure, once the user has moved the pointer there.
     tools::Union{Nothing, Tools}
+    # How many pictures the window draws in a second, if the user wants to see it.
+    rate::Union{Nothing, FrameRate}
     # The elevation and the azimuth of each 3D axis before the user turned it.
     views::IdDict{Makie.Axis3, NTuple{2, Float64}}
     # The Cmd keys that the user holds during a click, while Makie takes them for Ctrl.
@@ -61,7 +63,7 @@ end
 
 function make_screen(::Val{:julia}, scene, config; shares_window)
     updated = Observable(nothing)
-    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated), nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
 end
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
@@ -127,6 +129,7 @@ function attach!(screen::JuliaScreen, scene::Scene, figure)
         start_drawing!(screen)
     end
     screen.scene, screen.figure = scene, figure
+    screen.config.fps && isnothing(screen.rate) && (screen.rate = FrameRate(size(scene)))
     screen.open = true
     set_scroll!(screen)
     return
@@ -187,7 +190,7 @@ function Base.empty!(screen::JuliaScreen)
         screen.drawing = screen.unseen = nothing
         forget!(screen.description)
         unfollow!(screen.tools)
-        screen.scene = screen.figure = screen.tools = nothing
+        screen.scene = screen.figure = screen.tools = screen.rate = nothing
         empty!(screen.views)
     end
     return
@@ -267,6 +270,7 @@ function show_changes!(screen::JuliaScreen)
         unfollow!(screen.tools)
         screen.tools = nothing
     end
+    isnothing(screen.rate) || (screen.rate.is_next[] = true)
     try
         tell_library!(screen)
     catch error
@@ -294,11 +298,14 @@ function lay_out!(screen::JuliaScreen)
     return
 end
 
+# What the viewer draws over the figure.
+over(screen::JuliaScreen) = filter(!isnothing, (screen.tools, screen.rate))
+
 # Tell the library what changed in the figure. The library's thread then draws it.
 function tell_library!(screen::JuliaScreen)
     try
         batch = screen.description.batch
-        describe!(screen.description, screen.scene; over = isnothing(screen.tools) ? nothing : screen.tools.scene)
+        describe!(screen.description, screen.scene; over = over(screen))
         isempty(batch) && return
         Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = batch.used)
         empty!(screen.description.new_arrays)
@@ -422,7 +429,7 @@ function Makie.colorbuffer(screen::JuliaScreen; update = true, px_per_unit = not
         end
         isnothing(screen.drawing) && start_drawing!(screen)
         ## The window can show one picture without the tools, too.
-        without_tools(screen.tools) do
+        show_alone(over(screen)) do
             tell_library!(screen)
             Desktop.draw!(screen.drawing, picture, px)
         end
@@ -456,8 +463,10 @@ function pieces_near(screen::JuliaScreen, xy, range)
         plots = Dict(known.number => known.plot for known in values(screen.description.plots) if known.shows)
         for (number, piece) in sort!(collect(keys(distances)); by = number -> (distances[number], number))
             plot = get(plots, number, nothing)
+            isnothing(plot) && continue
             ## The tools are over the figure, and no part of it.
-            (isnothing(plot) || is_of(screen.tools, plot)) && continue
+            root = Makie.root(Makie.parent_scene(plot))
+            any(part -> part.scene === root, over(screen)) && continue
             push!(pieces, (plot, Int(piece) + 1))
         end
     end
