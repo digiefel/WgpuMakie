@@ -564,7 +564,8 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), at
         "outline" => outlines!(description.outlines, attr, :glyphindices, :font_per_char),
         "outlines" => all_outlines(description),
     )
-    if description.transitions
+    ## The labels of ticks move with their axis, so they don't melt. A text with more strings than the limit fades.
+    if description.transitions && !haskey(description.ticks, objectid(plot)) && count(!isempty, attr[:text_blocks][]) <= MOST_STRINGS
         places = Dict(attributes)["outline"]
         changes = version(attr, :marker_offset, :quad_offset, :quad_scale, :glyphindices, :text_blocks, :text_rotation)
         push!(attributes, "strings" => Many{Float32}(strings(attr, places.values, description.outlines.values), 1, changes))
@@ -572,6 +573,8 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), at
     return "shapes", attributes
 end
 
+# How many strings a text can have to melt. Their levels take a moment to compute.
+const MOST_STRINGS = 50
 # The strings of a text, for `melting.wgsl`, which explains the numbers.
 function strings(attr, places, outlines)
     blocks = filter(!isempty, attr[:text_blocks][])
@@ -629,16 +632,17 @@ end
 #
 # One level for the whole string would swallow a thin letter beside thick ones, so there is one for each of LEVEL_COLUMNS places
 # along the string, and for each of LEVEL_SIZES sizes of the drops. The shader has the same numbers.
-const LEVEL_COLUMNS, LEVEL_SIZES, LARGEST_DROP = 9, 4, 0.14f0
+# ROWS is how many rows of places cover the height of a string.
+const LEVEL_COLUMNS, LEVEL_SIZES, LARGEST_DROP, ROWS = 9, 4, 0.14f0, 32
 
 function levels(outlines, letters, low, high)
     all(isfinite, low) && all(high .> low) || return fill(0.5f0, LEVEL_COLUMNS * LEVEL_SIZES)
     height = high[2] - low[2]
     ## Squares around the string, with room for the drops.
     room = LARGEST_DROP * height
-    side = (height + 2room) / 32
+    side = (height + 2room) / ROWS
     corner = low .- room
-    ink = ink_map(outlines, letters, corner, side, ceil(Int, (high[1] - low[1] + 2room) / side), 32)
+    ink = ink_map(outlines, letters, corner, side, ceil(Int, (high[1] - low[1] + 2room) / side), ROWS)
     sums = zeros(Float32, size(ink) .+ 1)
     sums[2:end, 2:end] = cumsum(cumsum(ink; dims = 1); dims = 2)
     found = Matrix{Float32}(undef, LEVEL_SIZES, LEVEL_COLUMNS)
