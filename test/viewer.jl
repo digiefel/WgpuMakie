@@ -192,6 +192,27 @@ end
         @test !occursin("voxels", String(copy(WgpuMakie.describe(fig))))
     end
 
+    @testset "Each side of a voxel shows its part of a picture" begin
+        ## Four colors, the first index to the right and the second one up.
+        colors = Makie.to_color.([:red :blue; :lime :yellow])
+        part(i, j) = (Point2f((i - 1) / 2, (j - 1) / 2), Vec2f(0.5))
+        function seen(parts; options...)
+            fig, scene = pixels_scene()
+            voxels!(scene, 0 .. 100, 0 .. 100, 0 .. 100, reshape(UInt8[1, 2, 2, 0], 2, 2, 1); color = colors, uv_transform = parts, shading = false, options...)
+            return picture(fig)
+        end
+        ## Number 1 shows the whole picture, and number 2 its lower right quarter.
+        whole = seen([(Point2f(0), Vec2f(1)), part(2, 1)])
+        @test [whole[x, y] for x in (12, 37), y in (88, 62)] .|> (pixel -> Tuple(pixel[1:3])) == Tuple.(rgb.(colors))
+        @test is_color(whole[75, 75], :lime) && is_color(whole[25, 25], :lime) && is_color(whole[75, 25], :white)
+        ## The camera looks at the side +z, which is the last one.
+        parts = [part(1, 1) for number in 1:2, side in 1:6]
+        parts[1, 6], parts[2, 6] = part(1, 2), part(2, 2)
+        sides = seen(parts; gap = 0.2)
+        @test is_color(sides[25, 75], :blue) && is_color(sides[75, 75], :yellow) && is_color(sides[50, 75], :white)
+        @test count_color(sides, :red) == 0
+    end
+
     @testset "See-through plots look the same in any order" begin
         function seen(order)
             fig, scene = pixels_scene()

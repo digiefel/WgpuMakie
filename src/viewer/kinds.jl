@@ -234,6 +234,9 @@ const VOXELS = Kind("voxels", ONE_BOX, [
     Attribute("high", 3, (1, 1, 1)),
     Attribute("counts", 3, (1, 1, 1)),
     Attribute("gap", 1, 0),
+    # A picture for the sides of the voxels, and the part of it for each side: see `voxels.wgsl`.
+    Attribute("color", 4, 0, FRAGMENT),
+    Attribute("sides", 2, 0, FRAGMENT),
     IN_LIGHT...,
 ], [shader_parts("lights.wgsl"); shader_parts("boxes.wgsl"); shader_parts("voxels.wgsl")])
 
