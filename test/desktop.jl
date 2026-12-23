@@ -59,6 +59,9 @@ function draw_all!(list, width = 400, height = 200)
     return list
 end
 
+# The library of macOS that makes events, for the test of the touchpad.
+const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+
 @testset "Desktop host" begin
     @testset "Triangles, lines, markers and curves in a picture" begin
         picture = Desktop.Picture(DEVICE, 400, 200)
@@ -123,13 +126,12 @@ end
 
     @static if Sys.isapple()
         @testset "macOS tells when the fingers touch the touchpad and leave it" begin
-            graphics = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
             ## A scroll event as the touchpad sends it. The numbers 88, 99 and 123 are fields of the event: whether it counts
             ## points, the phase of the fingers, and that of the movement after them.
             function scroll(points, fingers, movement)
-                event = @ccall graphics.CGEventCreateScrollWheelEvent2(C_NULL::Ptr{Cvoid}, 0::UInt32, 1::UInt32, points::Int32, 0::Int32, 0::Int32)::Ptr{Cvoid}
+                event = @ccall CORE_GRAPHICS.CGEventCreateScrollWheelEvent2(C_NULL::Ptr{Cvoid}, 0::UInt32, 1::UInt32, points::Int32, 0::Int32, 0::Int32)::Ptr{Cvoid}
                 for (field, value) in ((88, 1), (99, fingers), (123, movement))
-                    @ccall graphics.CGEventSetIntegerValueField(event::Ptr{Cvoid}, field::UInt32, value::Int64)::Cvoid
+                    @ccall CORE_GRAPHICS.CGEventSetIntegerValueField(event::Ptr{Cvoid}, field::UInt32, value::Int64)::Cvoid
                 end
                 return Desktop.touch_event(Desktop.send(Ptr{Cvoid}, Desktop.class("NSEvent"), "eventWithCGEvent:", event))
             end
