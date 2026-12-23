@@ -43,11 +43,11 @@ function motion_frames(screen, fig, next, back; rate = 30)
     out = Vector{UInt8}[]
     for target in (next, back)
         playback = Grafico.plan(Grafico.to(fig => target; duration = 1.2))
-        for t in range(0, playback.seconds; step = 1 / rate)
+        for t in range(0, Grafico.duration(playback); step = 1 / rate)
             Grafico.seek!(playback, t)
             push!(out, changes(screen))
         end
-        Grafico.seek!(playback, playback.seconds)
+        Grafico.seek!(playback, Grafico.duration(playback))
         push!(out, changes(screen))
     end
     return out
@@ -58,7 +58,7 @@ rows = [(x = Float64(i), y = 0.8i + 0.6sin(i), parity = isodd(i) ? "odd" : "even
 
 cells = Any[]
 function cell!(name, plot; edit = nothing)
-    fig = Grafico.figure(plot)
+    fig = Makie.Figure(plot)
     screen = W.offline_screen(fig; size = SIZE)
     parts = [frames(W.drawn_messages(screen); hello = screen)]
     entry = Dict{String,Any}("name" => name, "code" => repr(plot))

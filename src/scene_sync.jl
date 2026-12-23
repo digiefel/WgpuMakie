@@ -1,5 +1,12 @@
 # Reactive Scene, Axis, and Plot synchronization from Julia to the Rust viewer.
 
+# How far the viewer moves the scene, and the scenes inside it, to the right and up. The contents of the
+# scene stay the same, so a scroll sends one number. A camera with the field `scroll_offset`, such as that
+# of a `ScrollArea` of Grafico, sets it.
+scroll_offset(scene::Scene) = scroll_offset(Makie.cameracontrols(scene))
+scroll_offset(camera) = hasproperty(camera, :scroll_offset) ? camera.scroll_offset : nothing
+scene_offset(scene::Scene) = (offset = scroll_offset(scene); isnothing(offset) ? Vec2f(0) : Vec2f(offset[]))
+
 function scene_message!(batch::Batch, scene::Scene)
     camera, controls = scene.camera, Makie.cameracontrols(scene)
     area = Makie.viewport(scene)[]
@@ -309,7 +316,8 @@ function _register_scene_observers!(screen, scene::Scene, parent_id::Union{Nothi
         on(_SceneDirtyHook(screen, scene, parent_id, false), scene.compute.onchange),
     ]
     camera = Makie.cameracontrols(scene)
-    camera isa ScrollCamera && push!(obs_list, on(_SceneDirtyHook(screen, scene, parent_id, true), camera.offset))
+    offset = scroll_offset(camera)
+    offset === nothing || push!(obs_list, on(_SceneDirtyHook(screen, scene, parent_id, true), offset))
     screen.scene_observers[sid] = obs_list
     return nothing
 end
