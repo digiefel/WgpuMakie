@@ -47,7 +47,6 @@ figure = @lock WgpuMakie.FIGURE_LOCK scatter(1:10)
 const FIGURE_LOCK = ReentrantLock()
 
 include("viewers.jl")
-include("viewer/ViewerCore.jl")
 include("desktop/Desktop.jl")
 include("protocol.jl")
 include("batch.jl")
@@ -196,26 +195,20 @@ public ScrollArea, content_height!, scroll!, set_visible!
         Makie.volume(deep[1, 3], rand(Float32, 3, 3, 3))
         for (figure, changes) in ((fig, sc_plot), (deep, nothing))
             viewer = make_screen(Val(:julia), figure.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
-            core = viewer.core
             for color in (:red, :blue)
                 isnothing(changes) || (changes.color = color)
-                bytes = copy(describe!(viewer.description, figure))
-                ViewerCore.read!(core, bytes)
-                ViewerCore.draw!(core, 400, 300, 1.0f0)
-                ViewerCore.draw_numbers!(core, 400, 300, 1.0f0, (0, 0, 10, 10))
+                describe!(viewer.description, figure)
             end
             forget!(viewer.description)
         end
     end
 end
 # What needs a graphics card or a window.
-precompile(Tuple{typeof(Desktop.run!), Desktop.Host, ViewerCore.Commands})
-precompile(Tuple{typeof(Desktop.run!), Desktop.Host, ViewerCore.Commands, Dict{UInt32, Many}})
+precompile(Tuple{typeof(tell_library!), JuliaScreen})
 precompile(Tuple{typeof(Makie.colorbuffer), JuliaScreen})
 precompile(Tuple{typeof(show_changes!), JuliaScreen})
 precompile(Tuple{typeof(open_window!), JuliaScreen})
-precompile(Tuple{typeof(draw_window!), JuliaScreen})
-precompile(Tuple{typeof(draw_new_size!), JuliaScreen})
+precompile(Tuple{typeof(attach!), JuliaScreen, Makie.Scene, Makie.Figure})
 precompile(Tuple{typeof(Desktop.device)})
 
 end # module WgpuMakie

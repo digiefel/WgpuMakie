@@ -1,25 +1,29 @@
-# The Julia viewer draws figures from their description: `describe!` writes it, `ViewerCore` reads it and decides what to
-# draw, and `Desktop` runs the commands. The stress plots compare more pictures: see test/stress/README.md.
+# The Julia viewer draws figures from their description: `describe!` writes it, and the viewer's library, which `Desktop` calls, reads it
+# and draws. The stress plots compare more pictures: see test/stress/README.md.
 using Test
 using WgpuMakie
-using WgpuMakie: Description, describe!, ViewerCore, Desktop
+using WgpuMakie: Description, describe!, Desktop
+include("core.jl")
 
 @isdefined(DEVICE) || (const DEVICE = Desktop.device())
 
 # A viewer that lives through the changes of a figure.
 struct TestViewer
     description::Description
-    core::ViewerCore.Viewer
-    host::Desktop.Host
+    figure::Desktop.Figure
+    picture::Desktop.Picture
 end
-TestViewer(fig; px = 1) = TestViewer(Description(), ViewerCore.Viewer(), Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(fig.scene))...)))
+function TestViewer(fig; px = 1)
+    picture = Desktop.Picture(DEVICE, (px .* size(fig.scene))...)
+    return TestViewer(Description(), Desktop.Figure(DEVICE, picture), picture)
+end
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
 function draw!(viewer::TestViewer, fig; px = 1)
     bytes = copy(describe!(viewer.description, fig))
-    Desktop.run!(viewer.host, ViewerCore.read!(viewer.core, bytes), viewer.description.new_arrays)
-    Desktop.run!(viewer.host, ViewerCore.draw!(viewer.core, (px .* size(fig.scene))..., Float32(px)))
-    return (; picture = Desktop.pixels(viewer.host.screen), bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
+    Desktop.tell!(viewer.figure, bytes, viewer.description.new_arrays)
+    Desktop.draw!(viewer.figure, viewer.picture, px)
+    return (; picture = Desktop.pixels(viewer.picture), bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
 picture(fig; px = 1) = draw!(TestViewer(fig; px), fig; px).picture
 
@@ -245,16 +249,16 @@ end
 
 # The picture of a moment between two figures, for a function that gives it for each moment.
 function transition(first, second; px = 1)
-    core = ViewerCore.Viewer()
-    host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, (px .* size(first.scene))...))
+    picture = Desktop.Picture(DEVICE, (px .* size(first.scene))...)
+    figure = Desktop.Figure(DEVICE, picture)
     for (state, fig) in enumerate((first, second))
         description = Description(; transitions = true)
         bytes = copy(describe!(description, fig))
-        Desktop.run!(host, ViewerCore.read!(core, bytes, state), description.new_arrays)
+        Desktop.tell!(figure, bytes, description.new_arrays; state)
     end
     return function (moment)
-        Desktop.run!(host, ViewerCore.draw_between!(core, 1, 2, Float32(moment), (px .* size(first.scene))..., Float32(px)))
-        return Desktop.pixels(host.screen)
+        Desktop.draw_between!(figure, picture, 1, 2, moment, px)
+        return Desktop.pixels(picture)
     end
 end
 # The middle of all pixels that are not white, and how many there are.

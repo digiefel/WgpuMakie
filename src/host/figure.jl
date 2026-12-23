@@ -1,0 +1,119 @@
+# # A figure
+#
+# A figure has a core, which decides what to draw, and a runner, which draws it with wgpu. Any thread can use a figure and the graphics
+# card: each function here takes the lock of the card, does its work and gives the lock back.
+#
+#     Julia's main thread                       viewer's thread
+#        │ tell!(figure, message, arrays)          │
+#        │ └─ lock: core, runner ──┐               │
+#        │                         └──────────────▶│ lock: draw the figure in its window
+#        │ draw!(figure, picture)                  │
+#        │ └─ lock: draw, for `save`               │
+#
+# If wgpu finds a fault, the function returns false, and `faults` of the figure says what it was.
+
+struct Figure <: Record
+    card::At{Card}
+    core::At{Core}
+    runner::At{Runner}
+    region::Region
+    faults::Items{UInt8}
+    # Whether the window shows the figure as the core knows it, and whether drawing it failed.
+    drawn::Bool
+    failed::Bool
+    # The size of the window in pixels that the last message was made for.
+    width::Int
+    height::Int
+end
+
+"Make a figure for windows and pictures with the format of `screen`."
+function open_figure(card::At{Card}, screen::At{Screen})
+    figure = At{Figure}(take(sizeof(Figure)))
+    address(figure) == 0 && fault()
+    store!(address(figure.region), Region())
+    store!(address(figure), Figure(card, open_core(), open_runner(card, screen), Region(), Items{UInt8}(figure.region), false, false, 0, 0))
+    return figure
+end
+"Give back all that the figure has. No window may show it any more."
+function close_figure!(figure::At{Figure})
+    card = figure.card
+    lock!(card.lock)
+    close_runner!(figure.runner)
+    close_core!(figure.core)
+    unlock!(card.lock)
+    let_go!(figure.region)
+    let_go(address(figure))
+    return nothing
+end
+
+# Run the commands in `list` under the lock. What they draw goes to `screen`.
+function run!(figure::At{Figure}, screen::At{Screen}, list::At{Items{UInt32}}, arrays::Address = Address(0), count::Int = 0)
+    runner = figure.runner
+    runner.screen, runner.arrays, runner.array_count = screen, arrays, count
+    works = run!(runner, list.first, list.length)
+    works || take_faults!(figure)
+    return works
+end
+# The card says which faults there were. They belong to the figure that was drawn, so that the others go on.
+function take_faults!(figure::At{Figure})
+    card, faults = figure.card, figure.faults
+    lock!(card.faults_lock)
+    if isempty(faults)
+        count = length(card.faults)
+        set_length!(faults, count)
+        copy_bytes!(faults.items.first, card.faults.items.first, count)
+    end
+    empty!(card.faults)
+    unlock!(card.faults_lock)
+    figure.failed = true
+    return nothing
+end
+
+"""
+Read a message of `bytes` bytes about the figure `state`. `arrays` is the address of `count` [`GivenArray`](@ref)s. The program made the
+message for a window of `width` x `height` pixels.
+"""
+function tell!(figure::At{Figure}, state::Int, message::Address, bytes::Int, arrays::Address, count::Int, width::Int, height::Int)
+    lock!(figure.card.lock)
+    works = true
+    if bytes > 0
+        works = run!(figure, At{Screen}(0), read!(figure.core, message, bytes, state).items, arrays, count)
+        figure.drawn = false
+    end
+    figure.width, figure.height = width, height
+    unlock!(figure.card.lock)
+    return works
+end
+
+"Draw a moment between two states of the figure, as `draw_between!` of the core does."
+function draw!(figure::At{Figure}, screen::At{Screen}, first::Int, second::Int, moment::Float32, px::Float32)
+    lock!(figure.card.lock)
+    works = run!(figure, screen, draw_between!(figure.core, first, second, moment, screen.width, screen.height, px).items)
+    unlock!(figure.card.lock)
+    return works
+end
+
+"""
+Copy the numbers of the plots and of their pieces in the rectangle `area` of the figure to the address `to`: see `draw_numbers!` of the core.
+"""
+function copy_numbers!(figure::At{Figure}, width::Int, height::Int, px::Float32, area::NTuple{4, Int}, to::Address)
+    lock!(figure.card.lock)
+    works = run!(figure, At{Screen}(0), draw_numbers!(figure.core, width, height, px, area).items)
+    if works
+        works = read_pixels!(figure.card, texture(figure.runner, ViewerCore.PIECE_NUMBERS).handle, 8, area[1], area[2], area[3], area[4], to)
+        works || take_faults!(figure)
+    end
+    unlock!(figure.card.lock)
+    return works
+end
+
+"Run any commands of the core, whose `count` words are at the address `words`."
+function run_words!(figure::At{Figure}, screen::At{Screen}, words::Address, count::Int, arrays::Address, array_count::Int)
+    lock!(figure.card.lock)
+    runner = figure.runner
+    runner.screen, runner.arrays, runner.array_count = screen, arrays, array_count
+    works = run!(runner, words, count)
+    works || take_faults!(figure)
+    unlock!(figure.card.lock)
+    return works
+end

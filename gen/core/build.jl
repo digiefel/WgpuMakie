@@ -70,9 +70,13 @@ if ARGS[1] == "web"
 else
     @override ViewerCore.take(bytes::Int) = Address(StaticTools.malloc(bytes))
     @override ViewerCore.let_go(block::Address) = (StaticTools.free(Ptr{Cvoid}(block)); nothing)
-    include("host.jl")
-    folder = mkpath(ARGS[2])
-    path = compile_shlib([ViewerCore.LIBRARY; Desktop.LIBRARY; CALLBACKS], mktempdir(), "wgpu_makie_viewer"; llvm_finalize = merge_copies!, cflags = link_wgpu())
+    include("link.jl")
+    function finish!(program)
+        LLVM.link!(program, parse(LLVM.Module, VARIABLES))
+        merge_copies!(program)
+    end
+    folder = mkpath(get(ARGS, 2, joinpath(ROOT, "native")))
+    path = compile_shlib([ViewerCore.LIBRARY; ViewerHost.LIBRARY], mktempdir(), "wgpu_makie_desktop"; llvm_finalize = finish!, cflags = link_wgpu())
 end
 file = cp(path, joinpath(folder, basename(path)); force = true)
 println(file, ": ", filesize(file) ÷ 1000, " kB")
