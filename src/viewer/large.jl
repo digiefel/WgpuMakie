@@ -325,10 +325,9 @@ test_features(core::At{Core}, plot::At{Plot}, features::UInt32) = TESTS | featur
 # Whether only the nearest marker with its center in a pixel is drawn. The markers have to look the same but for their colors.
 function keeps_highest(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
-    kind.pieces == EACH_POINT && hides(core, plot) || return false
-    return !(has_array(plot, SIZE_PLACE) || has_array(plot, ROTATION_PLACE))
+    kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) || return false
+    return !(has_array(plot, kind.roles.size) || has_array(plot, kind.roles.rotation) || has_array(plot, kind.roles.outline))
 end
-const SIZE_PLACE, ROTATION_PLACE = 3, 6
 
 function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))

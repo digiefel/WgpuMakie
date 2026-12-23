@@ -716,6 +716,34 @@ end
     end
 end
 
+@testset "Many markers look the same with only the nearest one at each place" begin
+    count = 300_000
+    wave = [Point2f(x, sin(20x) + 0.2 * sinpi(2 * mod(i * 0.618034, 1))) for (i, x) in enumerate(range(0, 1; length = count))]
+    ball = [Point3f((sqrt(1 - z^2) .* sincos(2.399963 * i))..., z) for (i, z) in enumerate(range(-1, 1; length = count))]
+    shades = range(0, 1; length = count)
+    plane(options) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); scatter!(ax, wave; options...); (fig, k -> limits!(ax, 0.01k, 1 - 0.02k, -1.5, 1.5)))
+    space(options) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]; show_axis = false); scatter!(ax, ball; options...); (fig, k -> Makie.rotate_cam!(ax.scene, 0.0, 0.1, 0.0)))
+    @testset "$name" for (name, (fig, move!)) in (
+            "sorted by x" => plane((; color = shades, markersize = 8)), "squares with a stroke" => plane((; marker = Rect, strokewidth = 1, markersize = 12)),
+            "on a ball" => space((; color = shades, markersize = 8)),
+        )
+        one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+        for k in 0:2
+            k > 0 && move!(k)
+            seen, expected = draw!(other, fig), draw!(one, fig)
+            ## A marker that is left out sticks out by at most half a pixel to each side.
+            differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
+            @test differ < 0.001 * length(seen)
+            visible, missing = first(count_drawn(other))
+            @test 0 < visible < 4 * length(seen) && visible < 0.7count && missing < 0.7count
+        end
+    end
+    @testset "$name keep all that are visible" for (name, options) in ("markers of several sizes" => (; markersize = 4 .+ 4 .* shades), "turned markers" => (; marker = Rect, rotation = collect(3 .* shades)))
+        fig, _ = plane((; color = shades, options...))
+        @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+    end
+end
+
 @testset "A large line looks the same with fewer points" begin
     count = 100_000
     x = range(0, 1; length = count)
