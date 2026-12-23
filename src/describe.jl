@@ -34,19 +34,19 @@ mutable struct KnownPlot
     @atomic changed::Bool
     listener::Any
 end
-function KnownPlot(plot)
+function KnownPlot(plot, tell)
     known = KnownPlot(plot, 0, 0, 0, false, true, nothing)
     ## Before the listener of Makie, which removes most of the names.
-    known.listener = on(_ -> (@atomic known.changed = true; nothing), plot.attributes.onchange; priority = 1000)
+    known.listener = on(_ -> (@atomic known.changed = true; tell(); nothing), plot.attributes.onchange; priority = 1000)
     return known
 end
 
 """
-    Description(; transitions = false)
+    Description(; transitions = false, tell = Returns(nothing))
 
 What the viewer knows of a figure: the number of each scene and plot, and the version of each array. See
 [`describe!`](@ref). With `transitions`, it also gets what it needs to turn the figure into another one: the names of the
-parts, the values of ticks, and the strings of texts.
+parts, the values of ticks, and the strings of texts. When a plot changes, Makie calls `tell()`, on the thread that changes it.
 """
 mutable struct Description
     const batch::Batch
@@ -67,11 +67,12 @@ mutable struct Description
     const changes::Changes
     const ticks::Dict{UInt64, Makie.LineAxis}
     const transitions::Bool
+    const tell::Any
 end
 
-Description(; transitions = false) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
+Description(; transitions = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
     Dict{UInt32, Many}(),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions)
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions, tell)
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -305,7 +306,7 @@ function put_plots!(description::Description, scene::Scene, number, @nospecializ
     if drawn_by_viewer(plot)
         id = UInt64(objectid(plot))
         push!(plots, id)
-        known = get!(() -> KnownPlot(plot), description.plots, id)
+        known = get!(() -> KnownPlot(plot, description.tell), description.plots, id)
         order[] += 1
         changed = @atomicswap known.changed = false
         ## The ticks of a plot can change without the plot.
