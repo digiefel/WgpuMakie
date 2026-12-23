@@ -227,16 +227,22 @@ public ScrollArea, content_height!, scroll!, set_visible!
         Makie.heatmap(fig[2, 1], rand(Float32, 3, 3))
         Makie.poly!(ax, Makie.Rect2f(0, 0, 1, 1); color = :red, strokewidth = 1)
         Makie.text!(ax, 1, 1; text = "Text")
-        viewer = make_screen(Val(:julia), fig.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
-        core = viewer.core
-        for x in (0.0f0, 1.0f0)
-            sc_plot.color = x == 0 ? :red : :blue
-            bytes = copy(describe!(viewer.description, fig))
-            ViewerCore.read!(core, bytes, 1)
-            ViewerCore.draw!(core, 400, 300, 1.0f0)
-            ViewerCore.draw_numbers!(core, 400, 300, 1.0f0, (0, 0, 10, 10))
+        deep = Makie.Figure(size = (400, 300))
+        Makie.surface(deep[1, 1], xs, ys, rand(Float32, 4, 4))
+        Makie.meshscatter(deep[1, 2], xs, ys, xs; color = ys)
+        Makie.volume(deep[1, 3], rand(Float32, 3, 3, 3))
+        for (figure, changes) in ((fig, sc_plot), (deep, nothing))
+            viewer = make_screen(Val(:julia), figure.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
+            core = viewer.core
+            for color in (:red, :blue)
+                isnothing(changes) || (changes.color = color)
+                bytes = copy(describe!(viewer.description, figure))
+                ViewerCore.read!(core, bytes, 1)
+                ViewerCore.draw!(core, 400, 300, 1.0f0)
+                ViewerCore.draw_numbers!(core, 400, 300, 1.0f0, (0, 0, 10, 10))
+            end
+            forget!(viewer.description)
         end
-        forget!(viewer.description)
     end
 end
 # What needs a graphics card or a window.
@@ -244,6 +250,8 @@ precompile(Tuple{typeof(Desktop.run!), Desktop.Host, ViewerCore.Commands})
 precompile(Tuple{typeof(Makie.colorbuffer), JuliaScreen})
 precompile(Tuple{typeof(show_changes!), JuliaScreen})
 precompile(Tuple{typeof(open_window!), JuliaScreen})
+precompile(Tuple{typeof(draw_window!), JuliaScreen})
+precompile(Tuple{typeof(draw_new_size!), JuliaScreen})
 precompile(Tuple{typeof(Desktop.device)})
 
 end # module WgpuMakie
