@@ -354,6 +354,20 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     end
     note(screen) = screen.tools.note.visible[] ? only(screen.tools.parts[:text].text[]) : ""
 
+    @testset "The bar shows as soon as the pointer comes, before anything else changes" begin
+        messages = Vector{UInt8}[]
+        fig = scatter(1:3; figure = (; size = (300, 200))).figure
+        screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200), viewer = :julia)
+        @test eventually(() -> !isempty(messages))
+        do!(screen)
+        sleep(0.2)
+        count = length(messages)
+        do!(screen, moved(fig, (100, 100)))
+        @test eventually(() -> length(messages) > count)
+        close(screen)
+        @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+    end
+
     @testset "The bar comes with the pointer, and no picture has it" begin
         fig = scatter(1:3; figure = (; size = (300, 200))).figure
         without = Makie.colorbuffer(fig)

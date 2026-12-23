@@ -299,6 +299,7 @@ function show_changes!(screen::JuliaScreen)
         @error "The tools over the figure failed" exception = (error, catch_backtrace())
         unfollow!(screen.tools)
         screen.tools = nothing
+        mark!(screen.description)
     end
     isnothing(screen.rate) || (screen.rate.is_next[] = true)
     try
@@ -369,6 +370,8 @@ function take_events!(screen::JuliaScreen)
         screen.changed = time()
         if isnothing(screen.tools) && screen.config.toolbar && event isa Desktop.Moved
             screen.tools = Tools(screen)
+            ## Their scenes are new, so nothing else tells the description about them.
+            mark!(screen.description)
         end
         (!isnothing(screen.tools) && use!(screen.tools, screen, event)) && continue
         take_event!(screen, Makie.events(screen.scene), event)
