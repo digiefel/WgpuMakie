@@ -259,11 +259,11 @@ new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 # ## Reading the parts
 
 """
-Read the messages in the `count` bytes at `bytes`, one after the other. `source` is the number by which the host knows these
-bytes: the commands say from where in `source` to fill a buffer. The messages are about the figure `state`, where a new one
-is the next number.
+Read the messages in the `count` bytes at `bytes`, one after the other. They are about the figure `state`, where a new one is the
+next number. Returns the commands that fill buffers from the arrays that belong to these messages. Run them before the next call of
+`read!` or `draw!`, which starts a new list.
 """
-function read!(core::At{Core}, bytes::Address, count::Int, source::Int, state::Int)
+function read!(core::At{Core}, bytes::Address, count::Int, state::Int)
     open_list!(core)
     while length(core.states) < state
         push!(core.states, new!(core.region, Figure(core.region)))
@@ -275,13 +275,14 @@ function read!(core::At{Core}, bytes::Address, count::Int, source::Int, state::I
     while !is_done(r)
         ## A frame starts with its length in bytes.
         pass!(r, 4)
-        read_message!(core, r, bytes, source)
+        read_message!(core, r)
     end
-    return nothing
+    core.finished = true
+    return core.commands
 end
 
 # A message is a map whose first entry, `op`, says what it does.
-function read_message!(core::At{Core}, r::At{Reader}, bytes::Address, source::Int)
+function read_message!(core::At{Core}, r::At{Reader})
     count = map!(r)
     skip!(r)
     op = name!(r)
@@ -289,10 +290,10 @@ function read_message!(core::At{Core}, r::At{Reader}, bytes::Address, source::In
     if op == name"batch"
         skip!(r)
         for _ in 1:list!(r)
-            read_message!(core, r, bytes, source)
+            read_message!(core, r)
         end
     elseif op == name"put_array"
-        read_array!(core, r, bytes, source)
+        read_array!(core, r)
     elseif op == name"put_plot"
         read_plot!(core, r, count)
     elseif op == name"put_scene"
@@ -346,10 +347,11 @@ function array_part!(figure::At{Figure}, number::Int)
     return figure.arrays[number]
 end
 
-# The fields of an array come in this order: `number`, `width`, `size`, and `data` with `dtype`, `len` and `bytes`.
-function read_array!(core::At{Core}, r::At{Reader}, start::Address, source::Int)
+# The fields of an array come in this order: `number`, `width`, `size` and `dtype`. The host has its values.
+function read_array!(core::At{Core}, r::At{Reader})
     skip!(r)
-    array = array_part!(core.figure, whole!(r))
+    number = whole!(r)
+    array = array_part!(core.figure, number)
     skip!(r)
     width = whole!(r)
     skip!(r)
@@ -360,15 +362,10 @@ function read_array!(core::At{Core}, r::At{Reader}, start::Address, source::Int)
     end
     array.size = (first, others)
     skip!(r)
-    map!(r)
-    skip!(r)
     type = name!(r)
     element = type == name"f32" ? DECIMAL : type == name"u32" ? WHOLE : BYTES
-    skip!(r)
-    skip!(r)
-    skip!(r)
-    bytes = bytes!(r)
     array.source = Source(element, width)
+    bytes = width * first * others * (element == BYTES ? 1 : 4)
     if array.buffer == 0 || array.bytes != bytes
         array.buffer == 0 && (array.buffer = new_id!(core))
         ## A buffer cannot be empty.
@@ -376,8 +373,7 @@ function read_array!(core::At{Core}, r::At{Reader}, start::Address, source::Int)
         array.bytes = bytes
         array.made += 1
     end
-    bytes > 0 && fill!(core.commands, array.buffer, 0, source, r.at - start, bytes)
-    pass!(r, bytes)
+    bytes > 0 && fill!(core.commands, array.buffer, number, bytes)
     return nothing
 end
 function remove_array!(core::At{Core}, number::Int)

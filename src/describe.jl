@@ -56,6 +56,8 @@ mutable struct Description
     const sent::Dict{UInt32, Vector{UInt8}}
     # The number and the version of each array, by the id of its plot and the name of its attribute.
     const arrays::Dict{Tuple{UInt64, String}, Tuple{UInt32, UInt64}}
+    # The arrays that the last messages are about, by their numbers. The graphics card gets their values straight from Makie.
+    const new_arrays::Dict{UInt32, Many}
     # The numbers that removed parts had, and the highest number so far, for each kind of part.
     const free::Dict{Symbol, Vector{UInt32}}
     const highest::Dict{Symbol, UInt32}
@@ -68,6 +70,7 @@ mutable struct Description
 end
 
 Description(; transitions = false) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
+    Dict{UInt32, Many}(),
     Dict(kind => UInt32[] for kind in (:scene, :plot, :array)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), transitions)
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
@@ -83,15 +86,39 @@ end
 """
     describe(figure) -> Vector{UInt8}
 
-The description of `figure` as bytes, from which the viewer draws it without Makie, and turns it into another figure that it
-has the description of.
+The description of `figure` as bytes, from which a page draws it without Makie, and turns it into another figure that it
+has the description of. The arrays follow the messages:
+
+    ┌─────────┬──────────┬────────────────────────────┬────────────────────────────┐
+    │ how long│ messages │ array 1: number, how long, │ array 2: number, how long, │ …
+    │ they are│          │          values            │          values            │
+    └─────────┴──────────┴────────────────────────────┴────────────────────────────┘
+
+The numbers and lengths have 4 bytes each, with the lowest one first.
 """
-describe(figure) = copy(describe!(Description(; transitions = true), figure))
+function describe(figure)
+    description = Description(; transitions = true)
+    bytes = with_arrays(describe!(description, figure), description)
+    forget!(description)
+    return bytes
+end
+function with_arrays(messages, description::Description)
+    file = copy(messages)
+    for (number, many) in description.new_arrays
+        count = Desktop.count_bytes(many)
+        append!(file, reinterpret(UInt8, [htol(number), htol(UInt32(count))]))
+        start = length(file)
+        resize!(file, start + count)
+        GC.@preserve file Desktop.copy_part!(pointer(file, start + 1), many, 0, count)
+    end
+    return file
+end
 
 """
     describe!(description, figure) -> bytes
 
 Write the parts of `figure` that changed since the last call with `description`. The bytes stay valid until the next call.
+`description.new_arrays` then has the arrays that they are about.
 """
 function describe!(description::Description, figure::Union{Makie.Figure, Makie.FigureAxisPlot})
     figure = Makie.get_figure(figure)
@@ -125,6 +152,7 @@ end
 
 function describe_scenes!(description::Description, root::Scene)
     batch = empty!(description.batch)
+    empty!(description.new_arrays)
     scenes, plots = UInt32[], Set{UInt64}()
     @lock FIGURE_LOCK put_scenes!(description, root, 0, scenes, plots)
     remove_missing!(description, scenes, plots)
@@ -370,20 +398,28 @@ function put_array!(description::Description, key, many::Many)
     isnothing(known) || known[2] != many.version || return
     number = isnothing(known) ? new_number!(description, :array) : known[1]
     description.arrays[key] = (number, many.version)
-    put_array!(description.batch, number, many)
+    description.new_arrays[number] = many
+    message = open_message!(description.batch, "put_array")
+    field!(description.batch, "number", number)
+    field!(description.batch, "width", UInt32(many.width))
+    name!(description.batch, "size")
+    list!(description.batch, ndims(many.values))
+    foreach(count -> value!(description.batch, UInt32(count)), size(many.values))
+    field!(description.batch, "dtype", type_name(number_type(many)))
+    close!(description.batch, message)
     return
 end
-function put_array!(batch::Batch, number::UInt32, many::Many{T}) where {T}
-    message = open_message!(batch, "put_array")
-    field!(batch, "number", number)
-    field!(batch, "width", UInt32(many.width))
-    name!(batch, "size")
-    list!(batch, ndims(many.values))
-    foreach(count -> value!(batch, UInt32(count)), size(many.values))
-    array_of!(batch, "data", T, many.values, many.width)
-    close!(batch, message)
+
+# How the host reads an array: see `Desktop.fill_buffer!`.
+number_type(::Many{T}) where {T} = T
+value_bytes(many::Many{T}) where {T} = sizeof(T) * many.width
+Desktop.count_bytes(many::Many) = value_bytes(many) * length(many.values)
+function Desktop.copy_part!(to::Ptr{UInt8}, many::Many{T}, from, count) where {T}
+    size = value_bytes(many)
+    copy_parts!(Ptr{T}(to), view(many.values, (from ÷ size + 1):((from + count) ÷ size)), many.width)
     return
 end
+Desktop.memory(many::Many{T}) where {T} = plain_memory(T, many.values, many.width)
 
 function put_attribute!(description, plot, name, ::Many)
     reference = open!(description.batch, name)
@@ -564,7 +600,8 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), at
         "outline" => outlines!(description.outlines, attr, :glyphindices, :font_per_char),
         "outlines" => all_outlines(description),
     )
-    if description.transitions
+    ## The labels of ticks move with their axis, so they don't melt. A text with more strings than the limit fades.
+    if description.transitions && !haskey(description.ticks, objectid(plot)) && count(!isempty, attr[:text_blocks][]) <= MOST_STRINGS
         places = Dict(attributes)["outline"]
         changes = version(attr, :marker_offset, :quad_offset, :quad_scale, :glyphindices, :text_blocks, :text_rotation)
         push!(attributes, "strings" => Many{Float32}(strings(attr, places.values, description.outlines.values), 1, changes))
@@ -572,6 +609,8 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), at
     return "shapes", attributes
 end
 
+# How many strings a text can have to melt. Their levels take a moment to compute.
+const MOST_STRINGS = 50
 # The strings of a text, for `melting.wgsl`, which explains the numbers.
 function strings(attr, places, outlines)
     blocks = filter(!isempty, attr[:text_blocks][])
@@ -629,16 +668,17 @@ end
 #
 # One level for the whole string would swallow a thin letter beside thick ones, so there is one for each of LEVEL_COLUMNS places
 # along the string, and for each of LEVEL_SIZES sizes of the drops. The shader has the same numbers.
-const LEVEL_COLUMNS, LEVEL_SIZES, LARGEST_DROP = 9, 4, 0.14f0
+# ROWS is how many rows of places cover the height of a string.
+const LEVEL_COLUMNS, LEVEL_SIZES, LARGEST_DROP, ROWS = 9, 4, 0.14f0, 32
 
 function levels(outlines, letters, low, high)
     all(isfinite, low) && all(high .> low) || return fill(0.5f0, LEVEL_COLUMNS * LEVEL_SIZES)
     height = high[2] - low[2]
     ## Squares around the string, with room for the drops.
     room = LARGEST_DROP * height
-    side = (height + 2room) / 32
+    side = (height + 2room) / ROWS
     corner = low .- room
-    ink = ink_map(outlines, letters, corner, side, ceil(Int, (high[1] - low[1] + 2room) / side), 32)
+    ink = ink_map(outlines, letters, corner, side, ceil(Int, (high[1] - low[1] + 2room) / side), ROWS)
     sums = zeros(Float32, size(ink) .+ 1)
     sums[2:end, 2:end] = cumsum(cumsum(ink; dims = 1); dims = 2)
     found = Matrix{Float32}(undef, LEVEL_SIZES, LEVEL_COLUMNS)

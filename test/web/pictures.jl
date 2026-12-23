@@ -4,7 +4,7 @@
 #
 #     julia --project=. test/web/pictures.jl <folder>
 using WgpuMakie, Random
-using WgpuMakie: Description, describe, describe!, ViewerCore, Desktop
+using WgpuMakie: Description, with_arrays, describe!, ViewerCore, Desktop
 
 const FOLDER = mkpath(ARGS[1])
 const DEVICE = Desktop.device()
@@ -44,15 +44,18 @@ function depths()
     return fig, () -> (heights[] = -heights[])
 end
 
+# Where the messages of a description end, and its arrays begin.
+messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
+
 for figure in (lines_and_letters, pictures_and_points, depths)
     fig, change! = figure()
     description, core, size = Description(), ViewerCore.Viewer(), 2 .* widths(viewport(fig.scene)[])
     host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, size...))
     for step in 0:1
         step == 1 && change!()
-        bytes = host.arrays[1] = copy(describe!(description, fig))
+        bytes = with_arrays(describe!(description, fig), description)
         write(joinpath(FOLDER, "$figure-$step.description"), bytes)
-        ViewerCore.read!(core, bytes, 1)
+        Desktop.run!(host, ViewerCore.read!(core, bytes, 1, 1, messages(bytes)), description.new_arrays)
         Desktop.run!(host, ViewerCore.draw!(core, size..., 2.0f0))
         write(joinpath(FOLDER, "$figure-$step.pixels"), Desktop.pixels(host.screen))
     end
@@ -73,9 +76,10 @@ end
 let (first, second) = transition(), moments = (0.2, 0.45, 0.8), core = ViewerCore.Viewer(), size = 2 .* widths(viewport(first.scene)[])
     host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, size...))
     for (state, fig) in enumerate((first, second))
-        bytes = host.arrays[state] = describe(fig)
+        description = Description(; transitions = true)
+        bytes = with_arrays(describe!(description, fig), description)
         write(joinpath(FOLDER, "transition-$state.state"), bytes)
-        ViewerCore.read!(core, bytes, state, 1, length(bytes), state)
+        Desktop.run!(host, ViewerCore.read!(core, bytes, state, 1, messages(bytes)), description.new_arrays)
     end
     write(joinpath(FOLDER, "transition.json"), "[$(join(moments, ", "))]")
     for (step, moment) in enumerate(moments)

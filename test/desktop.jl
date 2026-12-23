@@ -10,6 +10,13 @@ println(DEVICE)
 shader(name) = read(joinpath(@__DIR__, "desktop", name * ".wgsl"), String)
 bytes(values...) = collect(reinterpret(UInt8, Float32[number for value in values for number in value]))
 
+# An array for `Desktop.run!` whose bytes Julia keeps in one place. Those of a plain vector count as computed.
+struct InPlace
+    bytes::Vector{UInt8}
+end
+Desktop.count_bytes(array::InPlace) = length(array.bytes)
+Desktop.memory(array::InPlace) = pointer(array.bytes)
+
 # The values that all pieces of a plot share, as `Uniforms` in the shaders has them, for a plot in the units of a picture
 # of 200 x 100 points with 2 pixels each. `cap` is the shape of the ends of a line, and `segments` tells whether a line is
 # made of separate segments.
@@ -85,10 +92,10 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
     @testset "A computation fills a buffer that a shader draws from" begin
         picture = Desktop.Picture(DEVICE, 16, 16)
         host = Desktop.Host(DEVICE, picture)
-        host.arrays[7] = bytes(-1, -1, 1, -1, -1, 1, 1, 1)
+        arrays = Dict(0x00000007 => bytes(-1, -1, 1, -1, -1, 1, 1, 1))
         list = ViewerCore.Commands()
         ViewerCore.buffer!(list, 1, 32, ViewerCore.STORAGE)
-        ViewerCore.fill!(list, 1, 0, 7, 0, 32)
+        ViewerCore.fill!(list, 1, 7, 32)
         ViewerCore.buffer!(list, 2, 32, ViewerCore.STORAGE)
         ViewerCore.compute_pipeline!(list, 1, """
             @group(0) @binding(0) var<storage, read> given: array<vec2f>;
@@ -107,10 +114,42 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
         ViewerCore.draw!(list, 2, 2, 4)
         ViewerCore.finish!(list)
-        Desktop.run!(host, list)
+        Desktop.run!(host, list, arrays)
         colors = Desktop.pixels(picture)
         @test all(==((0x00, 0x00, 0xff, 0xff)), colors[1:8, :])
         @test all(==((0xff, 0xff, 0xff, 0xff)), colors[9:16, :])
+        close(host)
+    end
+
+    @testset "An array reaches its buffer whole, whichever way it takes" begin
+        ## Each pixel shows the four bytes of one number. The array is longer than the pieces that wgpu gets at a time.
+        width, height = 700, 501
+        host = Desktop.Host(DEVICE, Desktop.Picture(DEVICE, width, height))
+        count = 4 * width * height - 3
+        list = ViewerCore.Commands()
+        ViewerCore.buffer!(list, 1, count, ViewerCore.STORAGE)
+        ViewerCore.pipeline!(list, 1, """
+            @group(0) @binding(0) var<storage, read> numbers: array<u32>;
+            @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(vec2f(vec2u(i & 1, i >> 1)) * 2 - 1, 0, 1); }
+            @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f { return unpack4x8unorm(numbers[u32(at.y) * $(width) + u32(at.x)]); }
+            """, (ViewerCore.Binding(ViewerCore.READS_BUFFER, ViewerCore.FRAGMENT),); targets = (ViewerCore.Target(ViewerCore.SCREEN_FORMAT, ViewerCore.REPLACE),))
+        ViewerCore.group!(list, 1, 1, 1)
+        Desktop.run!(host, list)
+        list = ViewerCore.Commands()
+        ViewerCore.fill!(list, 1, 3, count)
+        ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
+        ViewerCore.draw!(list, 1, 1, 4)
+        ViewerCore.finish!(list)
+        card = DEVICE.card
+        shares_memory = card.writes_buffers
+        for direct in unique((shares_memory, false)), kind in (identity, InPlace)
+            card.writes_buffers = direct
+            values = rand(UInt8, count)
+            Desktop.run!(host, list, Dict(0x00000003 => kind(values)))
+            @test reinterpret(UInt8, vec(Desktop.pixels(host.screen)))[1:count] == values
+        end
+        card.writes_buffers = shares_memory
+        @test_throws ErrorException Desktop.run!(host, list, Dict(0x00000003 => zeros(UInt8, 4)))
         close(host)
     end
 

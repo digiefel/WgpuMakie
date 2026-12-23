@@ -27,12 +27,12 @@ export function device(fail = console.error) {
 }
 
 /**
- * Runs lists of commands for one canvas. `source(number)` returns the bytes of an array that a command fills a buffer from.
+ * Runs lists of commands for one canvas. `arrays` has the bytes of the arrays that the commands fill buffers from, by number.
  * `ready` is called when a shader is compiled, so that the figure can be drawn again with what was left out until then.
  */
 export class Host {
-  constructor(device, canvas, source, ready, fail) {
-    Object.assign(this, { device, canvas, source, ready, fail, buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map() })
+  constructor(device, canvas, ready, fail) {
+    Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format: this.format })
@@ -92,11 +92,11 @@ const OPERATIONS = [
   function WRITE(words) {
     this.device.queue.writeBuffer(this.buffers.get(words[0]), words[1], words.subarray(3, 3 + Math.ceil(words[2] / 4)))
   },
-  function FILL([id, offset, source, first, count]) {
-    const bytes = this.source(source), whole = count & ~3
-    this.device.queue.writeBuffer(this.buffers.get(id), offset, bytes, first, whole)
+  function FILL([id, array, count]) {
+    const bytes = this.arrays.get(array), whole = count & ~3
+    this.device.queue.writeBuffer(this.buffers.get(id), 0, bytes, 0, whole)
     // WebGPU writes whole words only.
-    if (whole < count) { const rest = new Uint8Array(4); rest.set(bytes.subarray(first + whole, first + count)); this.device.queue.writeBuffer(this.buffers.get(id), offset + whole, rest) }
+    if (whole < count) { const rest = new Uint8Array(4); rest.set(bytes.subarray(whole, count)); this.device.queue.writeBuffer(this.buffers.get(id), whole, rest) }
   },
   function DROP_BUFFER([id]) { this.buffers.get(id)?.destroy(); this.buffers.delete(id) },
   function TEXTURE([id, width, height, format, sampleCount, usage, mipLevelCount]) {

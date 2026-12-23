@@ -1,7 +1,7 @@
 # The core manages its own memory: see `src/viewer/memory.jl`.
 using Test
 using WgpuMakie
-using WgpuMakie: Description, describe, describe!, ViewerCore
+using WgpuMakie: Description, describe!, ViewerCore
 using WgpuMakie.ViewerCore: List, Region, new_list!, new!, give_back!, sort_list!, find, put!, let_go!
 
 # A region on its own, in memory that Julia keeps for it.
@@ -84,15 +84,14 @@ end
         points = Observable(rand(Point2f, 100))
         scatter!(ax, points)
         description, viewer = Description(), ViewerCore.Viewer()
-        other = describe(fig)
-        ViewerCore.read!(viewer, other, 2, 1, length(other), 2)
+        ViewerCore.read!(viewer, copy(describe!(Description(; transitions = true), fig)), 2)
         ## Plots come and go, and the figure moves into another one.
         function change!()
             plot = lines!(ax, rand(Point2f, 10))
             points[] = rand(Point2f, 100)
             for _ in 1:2
                 message = copy(describe!(description, fig))
-                ViewerCore.read!(viewer, message, 1)
+                ViewerCore.read!(viewer, message)
                 ViewerCore.draw!(viewer, 400, 300, 1.0f0)
                 ViewerCore.draw_between!(viewer, 1, 2, 0.5f0, 400, 300, 1.0f0)
                 plot in ax.scene.plots && delete!(ax, plot)

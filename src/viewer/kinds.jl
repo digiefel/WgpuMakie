@@ -48,6 +48,7 @@ struct Roles <: Record
     color::Int
     colormap::Int
     clip_planes::Int
+    strings::Int
     faces::Int
     segments::Int
     pattern::Int

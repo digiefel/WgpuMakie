@@ -157,40 +157,57 @@ end
 """
     Host(device, screen)
 
-What one figure has on the graphics card. `run!(host, commands)` runs the commands of the viewer core, and what
-they draw on the screen goes to `host.screen`: a [`Picture`](@ref), or a [`Surface`](@ref) of a window. It can change
+What one figure has on the graphics card. [`run!`](@ref) runs the commands of the viewer core, and what they draw on the screen goes to `host.screen`: a [`Picture`](@ref), or a [`Surface`](@ref) of a window. It can change
 from one picture to the next, as long as both have the same format.
 """
 mutable struct Host
     const device::Device
     screen::Union{Picture, Surface}
     runner::At{Runner}
-    # The arrays that `FILL` commands read, by their numbers.
-    const arrays::Dict{UInt32, Vector{UInt8}}
 end
-Host(device::Device, screen) = finalizer(close, Host(device, screen, open_runner(device.card, screen.screen), Dict{UInt32, Vector{UInt8}}()))
+Host(device::Device, screen) = finalizer(close, Host(device, screen, open_runner(device.card, screen.screen)))
 
 # Let go of everything on the graphics card.
 function Base.close(host::Host)
     address(host.runner) == 0 || close_runner!(host.runner)
     host.runner = At{Runner}(0)
-    empty!(host.arrays)
     return
 end
 
-"Run `commands` in their order. A fault in them throws an error, and the picture that they were drawing is lost."
-function run!(host::Host, commands::ViewerCore.Commands)
-    words, runner, screen, arrays = commands.words, host.runner, host.screen, host.arrays
+"""
+    run!(host, commands, arrays = Dict())
+
+Run `commands` in their order. They fill buffers from `arrays`, which has each array by its number. A fault in the commands
+throws an error, and the picture that they were drawing is lost.
+"""
+function run!(host::Host, commands::ViewerCore.Commands, arrays = NO_ARRAYS)
+    words, runner, screen = commands.words, host.runner, host.screen
     address(runner) == 0 && error("The host is closed.")
-    GC.@preserve arrays words screen host begin
-        given = [ArrayBytes(number, Address(pointer(bytes)), length(bytes)) for (number, bytes) in arrays]
+    runner.screen = screen.screen
+    owners = collect(Any, values(arrays))
+    GC.@preserve arrays owners words screen host begin
+        given = [given_array(number, array, pointer(owners, i)) for (i, (number, array)) in enumerate(arrays)]
         GC.@preserve given begin
-            runner.screen, runner.arrays, runner.array_count = screen.screen, Address(pointer(given)), length(given)
+            runner.arrays, runner.array_count = Address(pointer(given)), length(given)
             run!(runner, Address(pointer(words)), length(words))
         end
     end
     check_faults(host.device)
     return
 end
+const NO_ARRAYS = Dict{UInt32, Vector{UInt8}}()
+
+# An array for `run!` has these functions. `from` and `count` are whole values, counted in bytes.
+"The number of bytes of an array."
+count_bytes(bytes::Vector{UInt8}) = length(bytes)
+"Copy `count` bytes of an array to `to`, from the byte `from` on, counted from 0."
+copy_part!(to::Ptr{UInt8}, bytes::Vector{UInt8}, from, count) = (unsafe_copyto!(to, pointer(bytes, from + 1), count); nothing)
+"Where Julia keeps the bytes of an array, or null if `copy_part!` has to compute them."
+memory(array) = Ptr{UInt8}(C_NULL)
+
+# `owner` is where Julia has the reference to the array.
+give_part(to, owner, from, count)::Cvoid = copy_part!(to, unsafe_load(owner), from, count)
+given_array(number, array, owner) = GivenArray(number, count_bytes(array), Address(memory(array)),
+    @cfunction(give_part, Cvoid, (Ptr{UInt8}, Ptr{Any}, Int, Int)), Ptr{Cvoid}(owner))
 
 read_pixels(::Type{T}, host::Host, id::Integer, area) where {T} = read_pixels(T, host.device, texture(host.runner, UInt32(id)).handle, area)

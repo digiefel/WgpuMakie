@@ -117,10 +117,10 @@ function write!(list, buffer, offset, numbers)
 end
 
 """
-Write `count` bytes of the array `source` into a buffer, from the byte `offset` on. The host has the array: a
-large array never passes through the core. `first` is where the bytes begin in it, counted from 0.
+Fill a buffer with the `count` bytes of an array of the figure. The host has the arrays, by their numbers: a large array never
+passes through the core.
 """
-fill!(list, buffer, offset, source, first, count) = command!(list, FILL, buffer, offset, source, first, count)
+fill!(list, buffer, array, count) = command!(list, FILL, buffer, array, count)
 
 drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 

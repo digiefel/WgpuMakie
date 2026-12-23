@@ -5,8 +5,8 @@ A core of the viewer for a Julia session. `read!` a figure description, and then
 
 ```julia
 viewer = Viewer()
-read!(viewer, bytes, 1)
-draw!(viewer, width, height, px_per_unit)      # returns the commands for the host
+read!(viewer, bytes)                           # returns the commands that fill buffers from the arrays of the figure
+draw!(viewer, width, height, px_per_unit)      # returns the commands that draw it
 ```
 
 The core lies outside of the memory that Julia manages. It is given back when Julia finds that nothing uses the `Viewer` any
@@ -33,16 +33,17 @@ function copy_commands!(viewer::Viewer, list::List{UInt32})
 end
 
 """
-Read the messages in `bytes[first:last]`, one after the other. `source` is the number by which the host knows these bytes: the
-commands say from where in `source` to fill a buffer. The messages are about the figure `state`, where a new one is the next number.
+    read!(viewer, bytes, state = 1, first = 1, last = length(bytes)) -> commands
+
+Read the messages in `bytes[first:last]`, one after the other. They are about the figure `state`, where a new one is the next
+number. The commands fill buffers from the arrays that belong to these messages.
 """
-function read!(viewer::Viewer, bytes::Vector{UInt8}, source::Int, first::Int = 1, last::Int = length(bytes), state::Int = 1)
+function read!(viewer::Viewer, bytes::Vector{UInt8}, state::Int = 1, first::Int = 1, last::Int = length(bytes))
     checkbounds(bytes, first:last)
-    GC.@preserve viewer bytes read!(core_of(viewer), Address(pointer(bytes, first)), last - first + 1, source, state)
-    return
+    return GC.@preserve viewer bytes copy_commands!(viewer, read!(core_of(viewer), Address(pointer(bytes, first)), last - first + 1, state))
 end
 
-# These return the commands as `Commands`, which the next call with this viewer writes over.
+# These return the commands as `Commands`, and so does `read!`. The next call with this viewer writes over them.
 draw!(viewer::Viewer, width::Int, height::Int, px::Float32, state::Int = 1) =
     GC.@preserve viewer copy_commands!(viewer, draw!(core_of(viewer), width, height, px, state))
 draw_between!(viewer::Viewer, first::Int, second::Int, moment::Float32, width::Int, height::Int, px::Float32) =

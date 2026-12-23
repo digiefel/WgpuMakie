@@ -200,7 +200,7 @@ public ScrollArea, content_height!, scroll!, set_visible!
             for color in (:red, :blue)
                 isnothing(changes) || (changes.color = color)
                 bytes = copy(describe!(viewer.description, figure))
-                ViewerCore.read!(core, bytes, 1)
+                ViewerCore.read!(core, bytes)
                 ViewerCore.draw!(core, 400, 300, 1.0f0)
                 ViewerCore.draw_numbers!(core, 400, 300, 1.0f0, (0, 0, 10, 10))
             end
@@ -210,6 +210,7 @@ public ScrollArea, content_height!, scroll!, set_visible!
 end
 # What needs a graphics card or a window.
 precompile(Tuple{typeof(Desktop.run!), Desktop.Host, ViewerCore.Commands})
+precompile(Tuple{typeof(Desktop.run!), Desktop.Host, ViewerCore.Commands, Dict{UInt32, Many}})
 precompile(Tuple{typeof(Makie.colorbuffer), JuliaScreen})
 precompile(Tuple{typeof(show_changes!), JuliaScreen})
 precompile(Tuple{typeof(open_window!), JuliaScreen})

@@ -9,8 +9,7 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
 }
 
 /**
- * Open a figure on `canvas`. `read` takes the bytes of a figure description, as `WgpuMakie.describe` gives them, and later
- * what changed. `draw` draws the figure at the size of the canvas, with `px` pixels for each unit of the figure. The
+ * Open a figure on `canvas`. `read` takes the bytes of a figure description, as `WgpuMakie.describe` gives them. `draw` draws the figure at the size of the canvas, with `px` pixels for each unit of the figure. The
  * figure draws itself again when a shader is ready.
  *
  * To turn a figure into another one, `read` both, each with a number for its `state`. `move(1, 2, 0.5)` then shows the
@@ -18,25 +17,35 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([load(), device(fail)])
-  let px = 1, shown = [1, 1, 0], waiting = 0, messages = []
+  let px = 1, shown = [1, 1, 0], waiting = 0
   const core = (await WebAssembly.instantiate(module, {})).exports, id = core.viewer_open()
   const redraw = () => { core.viewer_ready(id); waiting ||= requestAnimationFrame(() => { waiting = 0; figure.draw(px) }) }
-  const host = new Host(card, canvas, number => messages[number - 1], redraw, fail)
+  const host = new Host(card, canvas, redraw, fail)
+  // The host reads the commands in the memory of the core.
+  const run = list => {
+    const [start, count] = new BigUint64Array(core.memory.buffer, Number(list), 2)
+    host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)))
+  }
   const figure = {
-    read(message, state = 1) {
-      const place = Number(core.viewer_room(id, message.length))
-      new Uint8Array(core.memory.buffer, place, message.length).set(message)
-      core.viewer_read(id, message.length, messages.push(message), state)
+    read(file, state = 1) {
+      // The arrays come after the messages, each with its number and its length.
+      const numbers = new DataView(file.buffer, file.byteOffset, file.length)
+      let at = 4 + numbers.getUint32(0, true)
+      const messages = file.subarray(0, at), place = Number(core.viewer_room(id, at))
+      new Uint8Array(core.memory.buffer, place, at).set(messages)
+      for (host.arrays.clear(); at < file.length; ) {
+        const start = at + 8, end = start + numbers.getUint32(at + 4, true)
+        host.arrays.set(numbers.getUint32(at, true), file.subarray(start, end))
+        at = end
+      }
+      run(core.viewer_read(id, messages.length, state))
+      // The arrays are on the graphics card now.
+      host.arrays.clear()
     },
     move(first, second, moment) { shown = [first, second, moment] },
     draw(ratio = px) {
       px = ratio
-      const list = Number(core.viewer_draw(id, ...shown, canvas.width, canvas.height, px))
-      // The host reads the commands in the memory of the core.
-      const [start, count] = new BigUint64Array(core.memory.buffer, list, 2)
-      host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)))
-      // The arrays are on the graphics card now.
-      messages = []
+      run(core.viewer_draw(id, ...shown, canvas.width, canvas.height, px))
     },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),

@@ -35,10 +35,8 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     window::Union{Nothing, Desktop.Window}
     # Where `colorbuffer` draws.
     picture::Union{Nothing, Desktop.Picture}
-    # Whether the window shows the figure as the core knows it, and whether the graphics card still needs arrays from the bytes
-    # of the last description. The next description takes the place of those bytes, so it has to wait.
+    # Whether the window shows the figure as the core knows it.
     drawn::Bool
-    waits_for_bytes::Bool
     # The last size of the window in pixels that the figure heard of, and the one that the core knows the layout for.
     told::NTuple{2, Int}
     laid_out::NTuple{2, Int}
@@ -57,7 +55,7 @@ mutable struct JuliaScreen <: Makie.MakieScreen
 end
 
 make_screen(::Val{:julia}, scene, config; shares_window) =
-    JuliaScreen(config, scene, nothing, Description(), ViewerCore.Viewer(), nothing, nothing, nothing, false, false, (0, 0), (0, 0), false, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
+    JuliaScreen(config, scene, nothing, Description(), ViewerCore.Viewer(), nothing, nothing, nothing, false, (0, 0), (0, 0), false, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window)
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
 Base.isopen(screen::JuliaScreen) = screen.open
@@ -126,7 +124,7 @@ function start_viewer!(screen::JuliaScreen, target)
     @lock Desktop.DEVICE_LOCK begin
         isnothing(screen.host) || close(screen.host)
         screen.core, screen.host = ViewerCore.Viewer(), Desktop.Host(device, target)
-        screen.drawn, screen.waits_for_bytes, screen.failure = false, false, nothing
+        screen.drawn, screen.failure = false, nothing
     end
     return
 end
@@ -248,7 +246,7 @@ function show_changes!(screen::JuliaScreen)
         @error "Failed to draw the figure" exception = screen.failure
         try_later!(screen)
     end
-    (time() < screen.next_try || screen.waits_for_bytes) && return
+    time() < screen.next_try && return
     try
         tell_core!(screen)
     catch error
@@ -274,12 +272,10 @@ function draw_window!(screen::JuliaScreen)
     (isnothing(window) || (screen.drawn && !window.uncovered) || !isnothing(screen.failure)) && return
     surface = window.surface
     try
-        ## A window that the user put aside has no size, and one that others cover can give no texture to draw on. The graphics
-        ## card still needs the bytes.
-        shows = min(surface.width, surface.height) > 0 && Desktop.is_ready!(surface)
+        ## A window that the user put aside has no size, and one that others cover can give no texture to draw on.
+        min(surface.width, surface.height) > 0 && Desktop.is_ready!(surface) || return
         @lock Desktop.DEVICE_LOCK begin
             isnothing(screen.host) && return
-            shows || return give_bytes!(screen)
             Desktop.expect_frame!(window.clock)
             draw!(screen, surface, surface.width, surface.height, Desktop.scale(window))
             screen.drawn, window.uncovered = true, false
@@ -320,15 +316,14 @@ const LAYOUT_WAIT = 0.05
 
 # Tell the core what changed in the figure.
 function tell_core!(screen::JuliaScreen)
-    @lock Desktop.DEVICE_LOCK give_bytes!(screen)
     batch = screen.description.batch
     describe!(screen.description, screen.scene)
     @lock Desktop.DEVICE_LOCK begin
         if !isempty(batch)
-            ## The host reads arrays from the same bytes when it draws.
-            screen.host.arrays[1] = batch.bytes
-            ViewerCore.read!(screen.core, batch.bytes, 1, 1, batch.used)
-            screen.drawn, screen.waits_for_bytes = false, true
+            commands = ViewerCore.read!(screen.core, batch.bytes, 1, 1, batch.used)
+            Desktop.run!(screen.host, commands, screen.description.new_arrays)
+            empty!(screen.description.new_arrays)
+            screen.drawn = false
         end
         screen.laid_out, screen.busy = screen.told, false
     end
@@ -339,17 +334,13 @@ end
 function draw!(screen::JuliaScreen, target, width, height, px)
     screen.host.screen = target
     Desktop.run!(screen.host, ViewerCore.draw!(screen.core, width, height, Float32(px)))
-    screen.waits_for_bytes = false
     return
 end
 function draw_numbers!(screen::JuliaScreen, area)
     width, height, px = shown_size(screen)
     Desktop.run!(screen.host, ViewerCore.draw_numbers!(screen.core, width, height, Float32(px), area))
-    screen.waits_for_bytes = false
     return
 end
-# Give the graphics card the arrays of the last description, without a picture.
-give_bytes!(screen::JuliaScreen) = screen.waits_for_bytes && draw_numbers!(screen, (0, 0, 1, 1))
 
 # ## What the user does
 

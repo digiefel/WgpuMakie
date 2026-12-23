@@ -75,20 +75,19 @@ struct JuliaViewer
     core::WgpuMakie.ViewerCore.Viewer
     host::WgpuMakie.Desktop.Host
 end
-pixels_of(fig) = round.(Int, size(fig.scene) .* PIXELS[])
 JuliaViewer(fig) = JuliaViewer(WgpuMakie.Description(), WgpuMakie.ViewerCore.Viewer(),
-    WgpuMakie.Desktop.Host(julia_device(), WgpuMakie.Desktop.Picture(julia_device(), pixels_of(fig)...)))
+    WgpuMakie.Desktop.Host(julia_device(), WgpuMakie.Desktop.Picture(julia_device(), size_in_pixels(fig)...)))
+size_in_pixels(fig) = round.(Int, size(fig.scene) .* PIXELS[])
 const JULIA_DEVICE = Ref{WgpuMakie.Desktop.Device}()
 julia_device() = isassigned(JULIA_DEVICE) ? JULIA_DEVICE[] : (JULIA_DEVICE[] = WgpuMakie.Desktop.device())
 
 function picture(viewer::JuliaViewer, fig)::Picture
-    bytes = viewer.host.arrays[1] = copy(WgpuMakie.describe!(viewer.description, fig))
-    WgpuMakie.ViewerCore.read!(viewer.core, bytes, 1)
-    ## The figure can change its size.
-    width, height = pixels_of(fig)
+    bytes = copy(WgpuMakie.describe!(viewer.description, fig))
+    WgpuMakie.Desktop.run!(viewer.host, WgpuMakie.ViewerCore.read!(viewer.core, bytes), viewer.description.new_arrays)
+    pixels = size_in_pixels(fig)
     screen = viewer.host.screen
-    (screen.width, screen.height) == (width, height) || (viewer.host.screen = WgpuMakie.Desktop.Picture(julia_device(), width, height))
-    WgpuMakie.Desktop.run!(viewer.host, WgpuMakie.ViewerCore.draw!(viewer.core, width, height, Float32(PIXELS[])))
+    (screen.width, screen.height) == pixels || (viewer.host.screen = WgpuMakie.Desktop.Picture(julia_device(), pixels...))
+    WgpuMakie.Desktop.run!(viewer.host, WgpuMakie.ViewerCore.draw!(viewer.core, pixels..., Float32(PIXELS[])))
     return permutedims([eltype(Picture)((c[1:3] ./ 255)...) for c in WgpuMakie.Desktop.pixels(viewer.host.screen)])
 end
 
