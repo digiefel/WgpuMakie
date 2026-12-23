@@ -46,6 +46,14 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test_throws Exception picture()
         second.color = :red
         @test all(is_red, colors(picture()))
+        ## The same with pictures of other sizes, for each of which the screen makes a new one.
+        second.color = :nonsense
+        for px_per_unit in (2, 3)
+            @test_throws Exception Makie.colorbuffer(fig; px_per_unit)
+        end
+        second.color = :red
+        @test size(Makie.colorbuffer(fig; px_per_unit = 2)) == (200, 400)
+        @test all(is_red, colors(picture()))
     end
 
     @testset "`pick` finds the plot and its element" begin
