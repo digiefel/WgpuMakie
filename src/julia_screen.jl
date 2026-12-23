@@ -146,7 +146,7 @@ function Makie.colorbuffer(screen::JuliaScreen, format::Makie.ImageStorageFormat
 end
 
 function Makie.backend_show(::JuliaScreen, ::IO, ::MIME"image/svg+xml", ::Scene, figure = nothing)
-    return error("The viewer in Julia saves no SVG files. Save the figure as a PNG, or as an SVG with `WgpuMakie.activate!(viewer = :rust)` or with CairoMakie.")
+    return error("The viewer in Julia saves no SVG files. Save the figure as a PNG, or as an SVG with CairoMakie or with `WgpuMakie.activate!(viewer = :rust)`. On macOS, the latter needs a new Julia session.")
 end
 
 function attach!(screen::JuliaScreen, scene::Scene, figure)

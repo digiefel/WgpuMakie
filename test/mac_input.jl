@@ -141,6 +141,11 @@ end
         window.resized = resized
     end
     close(screen)
+
+    @testset "the viewer in Rust asks for a new session" begin
+        @test_throws "Start a new session" save(tempname() * ".png", fig; viewer = :rust)
+        @test Makie.colorbuffer(display(fig)) isa Matrix
+    end
 end
 
 end

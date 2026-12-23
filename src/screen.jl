@@ -34,6 +34,7 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 - `toolbar::Bool = true`: Show the bar with the tools above the figure in a window.
 - `viewer::Symbol = :julia`: The program that draws. `:julia` is the viewer written in Julia: see
   [`JuliaScreen`](@ref). `:rust` is the one written in Rust, which alone saves SVG files.
+  On macOS, a Julia session can use only one of them.
 - `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
   when something changes, so the number is the speed of a zoom or a scroll while it goes on.
 """
