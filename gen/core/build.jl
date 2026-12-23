@@ -9,7 +9,8 @@ using StaticCompiler
 using StaticCompiler: @override, StaticTarget, LLDToolchain
 using StaticTools: StaticTools, StaticString
 using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
-import LLD_jll, p7zip_jll
+# StaticCompiler links with the compiler of Clang_jll and the linker of LLD_jll if they are loaded.
+import Clang_jll, LLD_jll, p7zip_jll
 using Downloads: download
 using SHA: sha256
 
