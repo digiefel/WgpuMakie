@@ -22,12 +22,17 @@ struct Corner {
   @location(5) @interpolate(flat) point: u32,
   // Whether another segment joins at the first point, and at the second one.
   @location(6) @interpolate(flat) joined: vec2f,
+  //#if HARD
+  // Segments that join may both draw a pixel, so there is nothing to compare. A graphics card keeps all these numbers for each corner
+  // until it has drawn the picture, so fewer of them make a long line faster.
+  //#else
   // On the screen: the point before the segment and its first point, then its second point and the next one.
   @location(7) @interpolate(flat) before_first: vec4f,
   @location(8) @interpolate(flat) second_after: vec4f,
   // Whether to compare with the segment before and with the one after, and whether those two join another one.
   @location(9) @interpolate(flat) neighbors: vec4f,
   @location(10) pixel: vec2f,
+  //#end
 }
 
 // The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
@@ -80,6 +85,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
 
   var a = to_clip(first);
   var b = to_clip(second);
+  //#if HARD
+  //#else
   let before = to_clip(point_at(select(i, i - 1, has_before)));
   let after = to_clip(point_at(select(i + 1, i + 2, has_after)));
   // Compare with the neighbors, unless a point is behind the camera or each point has its own width.
@@ -92,6 +99,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   ));
   out.before_first = vec4f(to_pixels(before), to_pixels(a));
   out.second_after = vec4f(to_pixels(b), to_pixels(after));
+  //#end
 
   // A point behind the camera moves along the segment to just before it.
   if (a.w <= 1e-5 && b.w <= 1e-5) { return out; }
@@ -108,8 +116,12 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   out.half_width = 0.5 * max(width, 0.8);
   let reach = out.half_width + 1;
 
-  out.pixel = mix(from_px, to_px, share) + along * (2 * share - 1) * reach + across * side * reach;
-  out.at = vec4f(2 * out.pixel / scene.size - 1, piece_depth(piece, picture_depth(mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1), 1);
+  let pixel = mix(from_px, to_px, share) + along * (2 * share - 1) * reach + across * side * reach;
+  //#if HARD
+  //#else
+  out.pixel = pixel;
+  //#end
+  out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, picture_depth(mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1), 1);
   out.place = vec2f(mix(-reach, length + reach, share), side * reach);
   out.share = share;
   out.length = length;
@@ -121,6 +133,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
 const PIECE_CORNERS = 4u;
 fn piece_count() -> u32 { return select(position_count() - 1, position_count() / 2, plot.segments > 0); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
+//#else
+//#if HARD
 //#else
 // The distance from `p` to the segment between `joint`, where it joins another one, and `other`.
 fn distance_from_joint(p: vec2f, joint: vec2f, other: vec2f, other_joined: bool, half_width: f32) -> f32 {
@@ -145,6 +159,7 @@ fn neighbor_draws(in: Corner) -> bool {
   return (in.neighbors.x > 0.5 && distance_from_joint(p, first, second, joined.y, w) >= distance_from_joint(p, first, in.before_first.xy, far.x, w))
     || (in.neighbors.y > 0.5 && distance_from_joint(p, second, in.second_after.zw, far.y, w) < distance_from_joint(p, second, first, joined.x, w));
 }
+//#end
 
 // The distance to the segment at places that lie `beyond` its end: round where the line goes on, and else as `cap` says.
 fn past_end(beyond: vec4f, y: vec4f, joined: bool, half_width: f32) -> vec4f {
