@@ -80,6 +80,14 @@ end
         @test 300 < count_color(picture(fig), :red) < 2500
     end
 
+    @testset "A line break shows nothing" begin
+        (one_line, scene), (two_lines, other) = pixels_scene(), pixels_scene()
+        text!(scene, [10, 10], [50, 20]; text = ["ab", "cd"], fontsize = 20)
+        text!(other, 10, 20; text = "ab\ncd", fontsize = 20)
+        count_ink(fig) = count(pixel -> !is_color(pixel, :white), picture(fig))
+        @test count_ink(two_lines) ≈ count_ink(one_line) rtol = 0.05
+    end
+
     @testset "A letter stays upright when another program, such as CairoMakie, has turned its font" begin
         FreeType = Makie.FreeTypeAbstraction.FreeType
         font = Makie.to_font(Makie.theme(:fonts).regular[])
