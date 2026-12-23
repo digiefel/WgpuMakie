@@ -3,7 +3,7 @@ on: push
 jobs:
   timing:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

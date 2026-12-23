@@ -3,17 +3,19 @@
 #     WGPUMAKIE_FEWEST_PIECES=<limit> julia --project=<environment with WgpuMakie> large-plots.jl <rust or julia> [<part of a figure's name>]
 #
 # A limit of 4000000000 draws every plot whole, and 1000 draws every plot in parts. Each line gives the median time of a picture of 3000 x 1726
-# pixels in milliseconds, without the time that a picture with one marker takes, which is mostly for reading the pixels back.
+# pixels in milliseconds, and in brackets the times below and above which a quarter of the pictures lie. Reading a picture back can take longer than
+# drawing it, and changes with the load of the computer. So each time is a difference: right before each picture, the script times one with a single marker.
 using WgpuMakie, WgpuMakie.Makie, Statistics
 
 const VIEWER = Symbol(ARGS[1])
 const ONLY = get(ARGS, 2, "")
 WgpuMakie.activate!()
 
-# A function that draws `fig` in the viewer and reads the picture back.
+# Three functions: draw `fig` in the viewer and wait for it, give its picture, and close it. The Rust viewer can only give the whole picture, and the
+# Julia viewer waits for one pixel.
 function drawer(::Val{:rust}, fig)
     screen = display(WgpuMakie.Screen(; visible = false, px_per_unit = 2), fig.scene; figure = fig)
-    return () -> Makie.colorbuffer(screen), () -> close(screen)
+    return () -> Makie.colorbuffer(screen), () -> Makie.colorbuffer(screen), () -> close(screen)
 end
 const DEVICE = Ref{Any}(nothing)
 function drawer(::Val{:julia}, fig)
@@ -26,9 +28,9 @@ function drawer(::Val{:julia}, fig)
         bytes = copy(WgpuMakie.describe!(description, fig))
         Desktop.run!(host, ViewerCore.read!(core, bytes), description.new_arrays)
         Desktop.run!(host, ViewerCore.draw!(core, pixels..., 2.0f0))
-        Desktop.pixels(host.screen)
+        Desktop.read_pixels(NTuple{4, UInt8}, device, host.screen.screen.texture, (0, 0, 1, 1))
     end
-    return draw!, () -> nothing
+    return draw!, () -> Desktop.pixels(host.screen), () -> nothing
 end
 
 # 100 trajectories on the Aizawa attractor, as in the figure of 22 December.
@@ -67,7 +69,7 @@ function lines_in_space(count)
     return space(ax -> lines!(ax, gap(points, Point3f(NaN)); color = gap(speeds, NaN32), linewidth = 1.5))
 end
 on_sphere(count) = () -> space(ax -> scatter!(ax, [Point3f(sin(2.4k) * sqrt(1 - z^2), cos(2.4k) * sqrt(1 - z^2), z) for (k, z) in enumerate(range(-1, 1; length = count))]; color = 1:count, markersize = 9))
-balls(count) = () -> space(ax -> ((p, s) = attractor(count); meshscatter!(ax, p; color = s, markersize = 0.01, marker = Makie.uv_normal_mesh(Tessellation(Sphere(Point3f(0), 1.0f0), 8)))))
+balls(count) = () -> space(ax -> ((p, s) = attractor(count); meshscatter!(ax, p; color = s, markersize = 0.01, marker = Makie.uv_normal_mesh(Makie.Tessellation(Sphere(Point3f(0), 1.0f0), 8)))))
 
 figures = Any["one marker" => in_space(100)]
 for (label, count) in ("125,000" => 125_000, "250,000" => 250_000, "500,000" => 500_000, "1M" => 1_000_000, "3M" => 3_000_000)
@@ -83,21 +85,29 @@ push!(figures, "100,000 balls" => balls(100_000), "1M see-through markers" => in
 upright(picture::AbstractMatrix{<:Makie.Colorant}) = picture
 upright(picture) = permutedims([Makie.RGBf((c[1:3] ./ 255)...) for c in picture])
 
-function time_figure(name, make; frames = 24)
+milliseconds(draw!) = 1000 * @elapsed draw!()
+one_marker, move_one! = in_space(100)()
+draw_one!, _, _ = drawer(Val(VIEWER), one_marker)
+function time_figure(name, make; frames = 30)
     fig, move! = make()
-    draw!, close! = drawer(Val(VIEWER), fig)
-    ms = map(1:frames) do k
+    draw!, picture, close! = drawer(Val(VIEWER), fig)
+    differences = map(1:frames) do k
+        move_one!(k)
+        base = milliseconds(draw_one!)
         move!(k)
-        1000 * @elapsed draw!()
+        milliseconds(draw!) - base
     end
-    haskey(ENV, "PICTURES") && save(joinpath(ENV["PICTURES"], "$VIEWER-$(replace(name, ' ' => '_', ',' => "")).png"), upright(draw!()))
+    haskey(ENV, "PICTURES") && save(joinpath(ENV["PICTURES"], "$VIEWER-$(replace(name, ' ' => '_', ',' => "")).png"), upright(picture()))
     close!()
-    return median(ms[(frames ÷ 3):end])
+    ## The first pictures also compile shaders and copy the arrays to the graphics card.
+    return round.(quantile(differences[11:end], (0.5, 0.25, 0.75)); digits = 1)
 end
-base = time_figure(figures[1]...)
-println("viewer $VIEWER, limit ", get(ENV, "WGPUMAKIE_FEWEST_PIECES", "its own"), ", reading a picture takes ", round(base; digits = 1), " ms")
-for (name, make) in figures[2:end]
-    occursin(ONLY, name) || continue
-    println(rpad(name, 34), round(time_figure(name, make) - base; digits = 1))
+foreach(k -> (move_one!(k); draw_one!()), 1:10)
+println("viewer $VIEWER, limit ", get(ENV, "WGPUMAKIE_FEWEST_PIECES", "its own"), ", one marker takes ",
+    round(median(milliseconds(draw_one!) for _ in 1:10); digits = 1), " ms")
+for (name, make) in figures
+    name != "one marker" && !occursin(ONLY, name) && continue
+    middle, low, high = time_figure(name, make)
+    println(rpad(name, 34), lpad(middle, 8), "  (", low, " to ", high, ")")
     flush(stdout)
 end
