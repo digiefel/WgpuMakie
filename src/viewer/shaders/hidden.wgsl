@@ -5,9 +5,9 @@
 // then what `lists.wgsl` needs. `farthest` is that of `farthest.wgsl`.
 
 //#if NEAREST
-// Of the markers whose centers lie in one pixel, only the nearest one, the *highest*, is drawn. The others stick out by less than a pixel.
-// After the squares, `farthest` has the depth of the highest marker for each pixel, tile by tile. This is the place of the pixel in which
-// the marker has its center, or 0 if that lies outside of the picture.
+// Of the markers whose centers lie in one place, a quarter of a pixel, only the nearest one is drawn: see `large.jl`. After the squares,
+// `farthest` has the depth of that marker for each place, tile by tile. `at` is where the place of the marker's center is in `farthest`, or
+// 0 if the marker is drawn in any case. The bits of depths have the same order as the depths, because none is negative.
 struct Center { at: u32, depth: u32 }
 fn center_of(piece: u32) -> Center {
   let corner = corner_of(piece, 0);
@@ -18,10 +18,10 @@ fn center_of(piece: u32) -> Center {
   if (min(corner.pixels.x, corner.pixels.y) * plot.filled < 2) { return Center(0, 0); }
   let place = (vec2f(0.25, -0.25) * (a.xy + b.xy) / a.w + 0.5) * scene.size;
   if (any(place < vec2f(0)) || any(place >= scene.size)) { return Center(0, 0); }
-  let pixel = vec2u(2 * (scene.corner + place));
+  let half = vec2u(2 * (scene.corner + place));
   let columns = tile_columns();
-  let tile = pixel >> vec2u(7);
-  let own = pixel & vec2u(127);
+  let tile = half >> vec2u(7);
+  let own = half & vec2u(127);
   let tiles = (arrayLength(&farthest) - 1) / (1365 + 16384);
   return Center(1 + 1365 * tiles + 16384 * (tile.y * columns + tile.x) + 128 * own.y + own.x, bitcast<u32>(a.z / a.w));
 }
@@ -53,7 +53,7 @@ fn farthest_at(at: vec2u, k: u32) -> f32 {
 fn is_visible(piece: u32) -> bool {
   //#if NEAREST
   let center = center_of(piece);
-  // The two computations may round a depth in two ways.
+  // The computation that found the nearest one may round a depth in another way.
   if (center.at > 0 && center.depth > bitcast<u32>(farthest[center.at]) + 2) { return false; }
   //#end
   // The rectangle around the piece in pixels of the scene, and the depth of its nearest corner.

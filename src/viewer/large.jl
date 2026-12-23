@@ -19,6 +19,33 @@
 # A piece is left out only if everything in the rectangle around it is nearer than its nearest corner (`hidden.wgsl`), so the picture is
 # the same as with all pieces.
 #
+# ## Markers in the same place
+#
+# That rule leaves out few markers of a time series. Each one lies a bit to the right of the one before, so of nearly every marker a rim
+# stays visible that is much narrower than a pixel. So of the markers whose centers lie in the same quarter of a pixel, a *place*, only the
+# nearest is drawn:
+#
+#     ┌─────────┬─────────┐
+#     │ ·3      │         │      one pixel with its four places, and the centers of five markers:
+#     │     ·7  │     ·4  │      of 3 and 7, only 7 is drawn, because it is nearer.
+#     ├─────────┼─────────┤      4, 5 and 9 are alone in their places
+#     │   ·9    │         │
+#     │         │  ·5     │
+#     └─────────┴─────────┘
+#
+# A marker that is left out would stick out by at most the diagonal of a place, 0.7 pixels, so the picture changes a little at edges. This
+# holds only if all markers have the same size, turn and outline (`keeps_nearest`). Two kinds of markers always stay: those of less than two
+# pixels, because many of them in one pixel cover more of it than one does, and those under a marker that has no color.
+#
+# ## Markers in order
+#
+# In a 2D axis the visible markers are drawn in the order of their places on the screen (`sorted.wgsl`), which a graphics card does faster.
+# With an M1 Pro, a zoom of 10 million markers at 3000 x 1726 pixels takes, in milliseconds:
+#
+#     markers of 16 pixels       hidden ones left out    and one for each place    and in order
+#     sorted by x                448                     100                       57
+#     in no order                 90                      87                       75
+#
 # Only a tie can come out differently. Where two meshes cross, a place in a pixel can have the same depth in both, and then the one that
 # is drawn later is on top. That can be the other one for a single picture, in which one of them comes into sight.
 #
@@ -121,7 +148,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     layers = in_parts && find_depths!(core, figure, plots)
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts
-    in_parts && make_farthest!(core, figure)
+    in_parts && make_farthest!(core, figure, plots)
     if layers
         ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
@@ -258,11 +285,15 @@ const CELLS = 64                     # as in `sorted.wgsl`
 tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
 
 # Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
-function make_farthest!(core::At{Core}, figure::At{Figure})
-    core.farthest_size == core.size && return nothing
-    core.farthest_size = core.size
+function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
+    has_places = core.has_places
+    for k in plots
+        has_places |= keeps_nearest(core, figure.plots[k])
+    end
+    core.farthest_size == core.size && core.has_places == has_places && return nothing
+    core.farthest_size, core.has_places = core.size, has_places
     list, (columns, rows) = core.commands, tiles(core)
-    buffer!(list, core.farthest, 4 * (1 + (TILE_DEPTHS + 4 * TILE^2) * columns * rows), STORAGE)
+    buffer!(list, core.farthest, 4 * (1 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * columns * rows), STORAGE)
     pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
@@ -324,7 +355,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
 end
 test_features(core::At{Core}, plot::At{Plot}, features::Features) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (keeps_nearest(core, plot) ? NEAREST : Features(0))
 
-# Whether only the nearest marker with its center in a pixel is drawn. The markers have to look the same but for their colors.
+# Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors.
 function keeps_nearest(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) || return false
@@ -365,7 +396,7 @@ function choose_points!(core::At{Core})
     return nothing
 end
 
-# Find the nearest marker for each pixel.
+# Find the nearest marker for each place.
 function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, (columns, rows) = core.commands, tiles(core)
     dispatch!(list, shared_pipeline!(core, FARTHEST, NEAREST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)

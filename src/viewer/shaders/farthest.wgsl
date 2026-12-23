@@ -24,7 +24,7 @@ fn farthest_pixel(at: vec2u) -> f32 {
 }
 
 //#if NEAREST
-// Make room for `center_of` in `hidden.wgsl`: a depth beyond all others for each pixel.
+// Give each place a depth beyond all others, before `hidden.wgsl` finds the nearest marker there.
 @compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) tiles: vec3u) {
   let first = 1 + 1365 * tiles.x * tiles.y + 64 * (256 * (tile.y * tiles.x + tile.x) + local);
   for (var i = first; i < first + 64; i++) { farthest[i] = 2; }
