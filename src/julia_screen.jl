@@ -45,6 +45,8 @@ mutable struct JuliaScreen <: Makie.MakieScreen
     # The times of the first and of the last tick of the figure, by `time_ns()`.
     opened::UInt64
     ticked::UInt64
+    # Whether the figure got a new picture since its last tick, which the next tick tells.
+    is_new::Bool
     open::Bool
     closed::Base.Event
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
@@ -65,7 +67,7 @@ end
 
 function make_screen(::Val{:julia}, scene, config; shares_window)
     updated = Observable(nothing)
-    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    return JuliaScreen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
 end
 
 Base.show(io::IO, screen::JuliaScreen) = print(io, "WgpuMakie.JuliaScreen(", isopen(screen) ? "open" : "closed", ")")
@@ -263,7 +265,8 @@ function show_changes!(screen::JuliaScreen)
     screen.window.refreshed = false
     try
         take_events!(screen)
-        state = screen.window.is_drawn ? Makie.SkippedRenderTick : Makie.RegularRenderTick
+        state = screen.is_new ? Makie.RegularRenderTick : Makie.SkippedRenderTick
+        screen.is_new = false
         screen.ticked = Makie.next_tick!(Makie.events(screen.scene).tick, state, screen.opened, screen.ticked)
     catch error
         @error "A listener of the figure's events failed" exception = (error, catch_backtrace())
@@ -325,6 +328,7 @@ function tell_library!(screen::JuliaScreen)
         isempty(batch) && return
         Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = batch.used)
         empty!(screen.description.new_arrays)
+        screen.is_new = true
     catch
         ## An attribute can have a wrong value. By then the description counts changes as told that the library never got.
         start_drawing!(screen)
