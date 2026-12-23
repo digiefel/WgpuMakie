@@ -42,13 +42,16 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     choose_ways!(core, figure)
     for i in figure.order
         scene = figure.scenes[i]
+        is_shown(core, scene) || continue
         for k in scene.plots
             update!(core, figure.plots[k])
         end
     end
     measure_dashes!(core)
     choose_points!(core)
+    ## A scene outside of the picture keeps its changes until it comes into view, such as an item of a list that scrolls.
     for i in figure.order
+        is_shown(core, figure.scenes[i]) || continue
         figure.scenes[i].changed = false
         for k in figure.scenes[i].plots
             figure.plots[k].changed = false
