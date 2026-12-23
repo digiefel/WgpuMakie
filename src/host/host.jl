@@ -27,7 +27,9 @@ What one figure has on the graphics card. `run!` runs the commands of the viewer
 """
 struct Runner <: Record
     card::At{Card}
+    # Where to draw, or 0 while the commands only fill buffers, and the format of all screens of this host.
     screen::At{Screen}
+    screen_format::C.WGPUTextureFormat
     region::Region
     # What wgpu reads while a command runs, such as the structs of C. The memory is taken back after each command.
     scratch::Region
@@ -46,13 +48,13 @@ struct Runner <: Record
     drawing::C.WGPURenderPassEncoder
 end
 
-"Make a host for the screens of `card`."
+"Make a host that draws on screens with the format of `screen`."
 function open_runner(card::At{Card}, screen::At{Screen})
     host = At{Runner}(take(sizeof(Runner)))
     address(host) == 0 && fault()
     store!(address(host.region), Region())
     region = host.region
-    store!(address(host), Runner(card, screen, Region(), Region(), Index(region), Index(region), Index(region), Index(region), 0, 0, Words(0, 0), C_NULL, C_NULL, C_NULL))
+    store!(address(host), Runner(card, screen, screen.format, Region(), Region(), Index(region), Index(region), Index(region), Index(region), 0, 0, Words(0, 0), C_NULL, C_NULL, C_NULL))
     return host
 end
 "Let go of everything on the graphics card, and give the memory back."
@@ -225,7 +227,7 @@ function fill_buffer!(host::At{Runner}, id::UInt32, number::UInt32, count::Int)
         size == PIECE && send_pieces(host)
         from += size
     end
-    spare == 0 || ViewerCore.give_back!(card.region, spare, min(PIECE, count))
+    spare == 0 || give_back!(card.region, spare, min(PIECE, count))
     return nothing
 end
 send_pieces(host::At{Runner}) = C.wgpuQueueSubmit(host.card.queue, Csize_t(0), Ptr{C.WGPUCommandBuffer}(0))
@@ -246,7 +248,7 @@ function find_array(host::At{Runner}, number::UInt32)
 end
 
 function format(host::At{Runner}, format::ViewerCore.Format)
-    format == ViewerCore.SCREEN_FORMAT && return host.screen.format
+    format == ViewerCore.SCREEN_FORMAT && return host.screen_format
     format == ViewerCore.RGBA8 && return C.WGPUTextureFormat_RGBA8Unorm
     format == ViewerCore.DEPTH32 && return C.WGPUTextureFormat_Depth32Float
     format == ViewerCore.R32 && return C.WGPUTextureFormat_R32Float
@@ -260,7 +262,7 @@ end
 
 # Make a pipeline, or take the one that another figure made from the same command.
 function make_pipeline!(host::At{Runner}, id::UInt32, operation, stop::Address)
-    key = mixed(reinterpret(UInt32, operation) % UInt64, reinterpret(UInt32, host.screen.format) % UInt64)
+    key = mixed(reinterpret(UInt32, operation) % UInt64, reinterpret(UInt32, host.screen_format) % UInt64)
     place = host.words.at
     while place < stop
         key = mixed(key, load(UInt32, place) % UInt64)
@@ -398,7 +400,7 @@ end
 function target_view(host::At{Runner}, id::UInt32)
     id == ViewerCore.NOTHING && return C.WGPUTextureView(0)
     id == ViewerCore.SCREEN || return texture(host, id).views[1]
-    has_texture!(host.screen) || fault!(host.card, t"The window gives no texture to draw on")
+    address(host.screen) != 0 && has_texture!(host.screen) || fault!(host.card, t"The window gives no texture to draw on")
     return host.screen.view
 end
 
@@ -443,6 +445,6 @@ function finish!(host::At{Runner})
     ## wgpu ends the whole process if it gets faulty commands here.
     has_fault(host.card) || C.wgpuQueueSubmit(host.card.queue, 1 % Csize_t, commands)
     C.wgpuCommandBufferRelease(unsafe_load(commands))
-    has_fault(host.card) || show!(host.screen)
+    (has_fault(host.card) || address(host.screen) == 0) || show!(host.screen)
     return nothing
 end

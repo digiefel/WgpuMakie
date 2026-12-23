@@ -27,9 +27,9 @@ mutable struct ScreenClock
     looked::Float64
     seen::Bool
 end
-ScreenClock(handle, rate) = ScreenClock(GLFW.GetWin32Window(handle), rate, C_NULL, nothing, 0.0, true)
+ScreenClock(native, rate) = ScreenClock(native, rate, C_NULL, nothing, 0.0, true)
 
-function wait_for_refresh(clock::ScreenClock)
+function wait_for_refresh(clock::ScreenClock, _)
     nearest = 2
     monitor = @ccall "user32".MonitorFromWindow(clock.window::Ptr{Cvoid}, nearest::UInt32)::Ptr{Cvoid}
     monitor == clock.monitor || follow!(clock, monitor)
