@@ -14,20 +14,22 @@
 # or clip planes, plots that are see-through in any order (`draw_transparent!`), depths that the shader finds itself, voxels, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
 # are places in the colormap, and surfaces inside each other. The last row is for large plots (`large.jl`): depths by the order of
-# drawing, a list of the pieces to draw, a list of the points of a line, and three computations: which pieces are hidden, the blocks of a
-# line, and the choice of its points.
+# drawing, a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
+# line, and the choice of its points; and at last a marker with sharp edges that is a plain rectangle.
+# A bit for each feature of a plot.
+const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
     "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES")
+    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SQUARE")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES = ntuple(i -> UInt32(1) << (i - 1), length(FEATURES))
+    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
 # `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.
 struct ShaderPart{Text} <: Record
-    with::UInt32
-    without::UInt32
+    with::Features
+    without::Features
     text::Text
 end
 
@@ -35,7 +37,7 @@ end
 function shader_parts(name)
     path = joinpath(@__DIR__, "shaders", name)
     include_dependency(path)
-    parts, open = ShaderPart{String}[], [(UInt32(0), UInt32(0))]
+    parts, open = ShaderPart{String}[], [(Features(0), Features(0))]
     text = IOBuffer()
     function cut!()
         size = position(text)
@@ -46,7 +48,7 @@ function shader_parts(name)
         line = strip(line)
         if startswith(line, "//#if ")
             cut!()
-            bit = UInt32(1) << (findfirst(==(line[7:end]), FEATURES)::Int - 1)
+            bit = Features(1) << (findfirst(==(line[7:end]), FEATURES)::Int - 1)
             push!(open, (open[end][1] | bit, open[end][2]))
         elseif line == "//#else"
             cut!()
@@ -141,7 +143,7 @@ end
     end
 end
 
-function text!(bytes::List{UInt8}, parts::Constants{<:ShaderPart}, features::UInt32)
+function text!(bytes::List{UInt8}, parts::Constants{<:ShaderPart}, features::Features)
     for part in parts
         part.with & ~features == 0 && part.without & features == 0 && text!(bytes, part.text)
     end

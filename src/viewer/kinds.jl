@@ -323,7 +323,7 @@ Write the text of the shader for a plot of `kind` with these `sources` and `feat
 in the order of the attributes, but a computation has only those that say where the pieces are. After them come the buffers that the
 core makes: see `added_buffers`. `covers` says that the colors of the plot replace what is behind them.
 """
-function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::UInt32, covers::Bool)
+function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::Features, covers::Bool)
     covers ? text!(bytes, t"const COVERS = true;\n") : text!(bytes, t"const COVERS = false;\n")
     text!(bytes, t"struct Plot {\n")
     for attribute in kind.attributes
@@ -356,7 +356,13 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
 end
 
 const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES
-is_read(attribute::At{Attribute}, features::UInt32) = attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
+# The parts of a shader that read an attribute, for a plot with these features. A plain rectangle has its color from its corners.
+function stages_of(attribute::At{Attribute}, features::Features)
+    features & COMPUTES != 0 && return UInt8(COMPUTING)
+    has_color = features & SQUARE != 0 && (key(attribute) == name"color" || key(attribute) == name"colormap")
+    return has_color ? UInt8(VERTEX) : attribute.stages & UInt8(VERTEX | FRAGMENT)
+end
+is_read(attribute::At{Attribute}, features::Features) = attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
@@ -366,7 +372,7 @@ struct AddedBuffer
     access::Access
     stages::UInt8
 end
-function added_buffers(features::UInt32)
+function added_buffers(features::Features)
     reads(name, mask, stages) = AddedBuffer(name, features & mask != 0 ? READS_BUFFER : NO_ACCESS, UInt8(stages))
     writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
     return (
