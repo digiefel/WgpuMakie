@@ -55,13 +55,13 @@ function desktop_viewer_path()
 end
 
 """
-    web_viewer_folder() -> String
+    web_viewer_folder(; viewer = :julia) -> String
 
-The folder of the web viewers. A web page imports `page.js` to draw figures with the viewer in Julia, which
-loads `core.wasm`, or `viewer.js` for the viewer in Rust, which loads the WebAssembly module in `module`.
+The folder of the web viewer. A web page imports `page.js` from it to draw figures with the viewer in Julia, which
+loads `core.wasm`. With `viewer = :rust`, it imports `viewer.js`, which loads the WebAssembly module in `module`.
 """
-function web_viewer_folder()
+function web_viewer_folder(; viewer::Symbol = :julia)
     built = joinpath(pkgdir(@__MODULE__), "web")
-    isdir(joinpath(built, "module")) && return built
+    ispath(joinpath(built, viewer === :julia ? "core.wasm" : "module")) && return built
     return artifact"wgpu_makie_web"
 end

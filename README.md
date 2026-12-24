@@ -63,8 +63,8 @@ On Linux and Windows the windows have a thread of the library, so they follow th
 REPL computes or collects garbage. Makie answers the user on Julia's main thread, so zooming waits for the REPL. On macOS, the
 windows wait for the main thread, and the thread of the library only draws.
 
-Pkg installs the web viewers too. `WgpuMakie.web_viewer_folder()` gives their folder. A web page imports
-`openViewer` from `page.js`, or from `viewer.js` for the viewer in Rust.
+Pkg installs the web viewers too. `WgpuMakie.web_viewer_folder()` gives the folder of the one in Julia, and a web page
+imports `openViewer` from its `page.js`. With `viewer = :rust`, it gives the folder of the other one, with `viewer.js`.
 
 ## The viewer in Rust
 
@@ -113,7 +113,7 @@ The viewer is a set of crates in [`crates/`](crates/):
 | `wgpu-makie-scene` | the scene of a figure: cameras, axis ticks, hit testing, linked axes, simplified lines for very many points |
 | `wgpu-makie-render` | drawing with `wgpu`: lines, markers, meshes, surfaces, volumes, and a picking pass that tells which plot is under the pointer |
 | `wgpu-makie-editor` | the editor's panels and tools, drawn with `egui` |
-| `wgpu-makie-svg` | the SVG writer that `save("x.svg", fig)` uses |
+| `wgpu-makie-svg` | the figure as an SVG, which goes away with these crates |
 | `wgpu-makie-native` | the windows of the viewer, one event loop for all of them, a drawing thread for each figure, and drawing without a window for `save` |
 | `wgpu-makie-library` | the viewer as the C library `wgpu_makie_viewer`, which Julia loads |
 | `wgpu-makie-embed` | the viewer without a window of its own, for an application that gives it one |

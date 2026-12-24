@@ -15,7 +15,7 @@ const MAX_WARM_MS = 300
 const MAX_COLD_MS = 500
 const STARTS = 3  # page loads of each kind; the test checks their median
 
-const WEB = WgpuMakie.web_viewer_folder()
+const WEB = WgpuMakie.web_viewer_folder(; viewer = :rust)
 const BUILT = joinpath(WEB, "module")
 
 # The newest Chrome for Testing that Playwright installed.
