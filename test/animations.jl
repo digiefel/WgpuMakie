@@ -1,7 +1,7 @@
 # Animations: the graphics card has to compute what the same functions compute in Julia. `animate!` never changes the arrays in Julia, so the
 # expected picture is that of a figure whose plots have the arrays that the functions gave in Julia.
 using WebGPU
-using WgpuMakie: Description, Desktop, describe!, animate!, change_parameters!, stop!
+using WgpuMakie: Add, Description, Each, Desktop, describe!, animate!, change_parameters!, stop!
 
 const CARD = Desktop.device()
 
@@ -63,6 +63,11 @@ function spread(now, x, y)
     return (; heat = heat(x, y) + 0.2f0 * (heat(x - 1, y) + heat(x + 1, y) + heat(x, y - 1) + heat(x, y + 1) - 4 * heat(x, y)))
 end
 show_heat(now, i) = (; color = now.heat[mod1(i, 8), (i - 1) ÷ 8 + 1])
+# How many points are in each tenth of the axis, which their colors show.
+empty_cells(now, x, y) = (; counts = (Int32(0), Int32(0)))
+count_points(now, i) = (; counts = (Add((column(now, i), 1), (Int32(1), Int32(i))), Add((column(now, i), 2), (Int32(2), Int32(0)))))
+show_counts(now, i) = (; color = Float32(sum(now.counts[column(now, i), 1]) + now.counts[column(now, i), 2][1]))
+column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(1), Int32(10))
 
 @testset "Animations" begin
     points = [Point2f(mod(0.37i, 1), mod(0.61i, 1)) for i in 1:40]
@@ -130,6 +135,17 @@ show_heat(now, i) = (; color = now.heat[mod1(i, 8), (i - 1) ÷ 8 + 1])
         film(0)
         now = after((; positions = points, color = zeros(Float32, 40), heat), repeat([spread, spread, show_heat], 2)...)
         @test film(2 / 60) == picture_of(colored(now.color)[1])
+    end
+
+    @testset "Many points add to one entry" begin
+        colored(color) = dots(points; color, colorrange = (0, 200), colormap = :viridis)
+        fig, plot = colored(zeros(Float32, 40))
+        animate!(plot, empty_cells, Each(:positions, count_points), show_counts; state = (; counts = fill((Int32(5), Int32(5)), 10, 2)))
+        film = Film(fig)
+        film(0)
+        columns = [column((; positions = points), i) for i in 1:40]
+        @test film(2 / 60) == picture_of(colored([Float32(sum(k -> 3 + k, findall(==(c), columns))) for c in columns])[1])
+        @test_throws ArgumentError animate!(plot, count_points; state = (; counts = fill((Int32(5), Int32(5)), 10, 2)))
     end
 
     @testset "It goes on after a change of the figure" begin
@@ -204,6 +220,9 @@ show_heat(now, i) = (; color = now.heat[mod1(i, 8), (i - 1) ÷ 8 + 1])
         @test_throws ArgumentError animate!(plot, (now, i) -> now.positions[i])
         @test_throws ArgumentError animate!(plot, (now, i) -> (; speed = now.positions[i]))
         @test_throws ArgumentError animate!(plot, drift; state = (; velocity = zeros(3)))
+        ## Nine arrays: eight that it reads, and the new one. A browser allows eight.
+        many = NamedTuple{ntuple(k -> Symbol(:extra, k), 8)}(ntuple(_ -> zeros(Float32, 40), 8))
+        @test_throws ArgumentError animate!(plot, (now, i) -> (; extra1 = sum(ntuple(k -> now[k + 1][i], 8))); state = many)
         playing = animate!(plot, drift; parameters = (; velocity))
         @test_throws ArgumentError change_parameters!(playing; speed = 1)
     end

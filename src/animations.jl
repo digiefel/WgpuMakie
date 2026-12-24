@@ -34,6 +34,12 @@
 # points and vectors, or tuples of them. On an axis with a scale, the positions are those after the scale: on a `log10` axis, a point at x = 100
 # has the position 2. Colors have to be numbers that take their color from a colormap.
 #
+# A step can also add to entries of arrays with whole numbers, many pieces to the same entry. `Each(:positions, count_particles)` calls
+# `count_particles(now, i)` for each entry of `positions`, and the function returns where and what to add, one or a tuple of `Add`s for an array:
+#
+#     empty_cells(now, x, y) = (; count = Int32(0))
+#     count_particles(now, i) = (; count = Add(cell_of(now.positions[i]), Int32(1)))
+#
 # The first values are those of the arrays. The steps in `start` compute them instead, once and in the same way. Then the values never leave the
 # graphics card, and a web page doesn't have to load them. They can run more than once before the first step, so they may not read what they write
 # themselves. Julia keeps the first values: `plot.positions` does not change. After a change of the
@@ -65,11 +71,28 @@ end
 # A step in WGSL, the language for shaders of web browsers. `reads` and `writes` have the names of its arrays, in the order of its buffers, each
 # an `array<u32>`. Buffer 0 is a uniform `array<vec4<u32>, n>` with the parameters, one after the other, and then the lengths of the sides of all
 # arrays. The shader computes 64 entries together. Beyond 65,536 of them, the number of the entry is `id.x + 65536 * id.y`.
+#
+# The arrays in `adds` come last, each an `array<atomic<u32>>`. The shader gets them as they are, and not a second buffer. `over` is the array that
+# it runs for each entry of, if it writes none.
 struct Shader
     text::String
     reads::Vector{Symbol}
     writes::Vector{Symbol}
+    adds::Vector{Symbol}
+    over::Union{Symbol, Nothing}
 end
+Shader(text, reads, writes) = Shader(text, reads, writes, Symbol[], nothing)
+
+# A step that adds: see `animate!`. `entry` has the numbers of an entry of an array, and `value` is what to add to it.
+struct Each{F}
+    over::Symbol
+    step::F
+end
+struct Add{I <: Tuple, T}
+    entry::I
+    value::T
+end
+Add(entry::Integer, value) = Add((entry,), value)
 
 # An animation that plays with a plot.
 mutable struct Playing
@@ -262,6 +285,8 @@ function put_animation!(description::Description, playing::Playing, id)
         map = open!(batch)
         field!(batch, "reads", bits(shader.reads))
         field!(batch, "writes", bits(shader.writes))
+        field!(batch, "adds", bits(shader.adds))
+        field!(batch, "over", isnothing(shader.over) ? UInt32(0) : UInt32(findfirst(==(shader.over), names)))
         field!(batch, "text", shader.text)
         close!(batch, map)
     end

@@ -21,6 +21,9 @@
 #     cells        A ───────────▶ B  ───────────▶ A
 #     positions    C ───────────────────────────────────────────────▶ D ──▶ the plot draws D
 #
+# A program can also add to the entries of an array, many pieces to the same entry, for example to count the particles in each cell. For this it
+# has the array itself and not the spare, and needs no order among the pieces.
+#
 # The animation runs by the time that the host tells with each picture, as transitions do. While a transition plays, the
 # kept figure still needs its buffers, so an array that both figures have gets another one, as when a message changes it. The transition then
 # goes from the values that the array had to those that the animation gives it meanwhile.
@@ -90,7 +93,7 @@ function read_parameters!(core::At{Core}, animation::At{Animation}, r::At{Reader
     return nothing
 end
 
-# The fields of a program come in this order: `reads`, `writes` and `text`.
+# The fields of a program come in this order: `reads`, `writes`, `adds`, `over` and `text`.
 function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     map!(r)
     skip!(r)
@@ -98,12 +101,16 @@ function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     skip!(r)
     writes = whole!(r) % UInt32
     skip!(r)
+    adds = whole!(r) % UInt32
+    skip!(r)
+    over = whole!(r)
+    skip!(r)
     count = bytes!(r)
     text = r.at
     pass!(r, count)
     code = set_length!(core.shader, count)
     copy_bytes!(place_of(code, 1), text, count)
-    key = mixed(mixed(NO_LETTERS, UInt64(reads)), UInt64(writes))
+    key = mixed(mixed(mixed(NO_LETTERS, UInt64(reads)), UInt64(writes)), UInt64(adds))
     for letter in code
         key = add_letter(key, letter)
     end
@@ -114,14 +121,14 @@ function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
         for _ in 1:count_ones(reads)
             push!(bindings, Binding(READS_BUFFER, COMPUTING))
         end
-        for _ in 1:count_ones(writes)
+        for _ in 1:(count_ones(writes) + count_ones(adds))
             push!(bindings, Binding(WRITES_BUFFER, COMPUTING))
         end
         known = Int(new_id!(core))
         put!(core.pipelines, key, known)
         compute_pipeline!(core.commands, known % UInt32, code, bindings)
     end
-    push!(animation.programs, Program(known % UInt32, reads, writes))
+    push!(animation.programs, Program(known % UInt32, reads, writes, adds, over))
     return nothing
 end
 
@@ -213,6 +220,10 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
             push!(resources, arrays[k].spare)
             pieces = length(part)
         end
+        for (k, array) in enumerate(arrays)
+            is_in(program.adds, k) && push!(resources, figure.arrays[array.number].buffer)
+        end
+        program.over == 0 || (pieces = length(figure.arrays[arrays[program.over].number]))
         pieces == 0 && continue
         group!(list, animation.group, program.pipeline, resources)
         groups = cld(pieces, TOGETHER_PIECES)
