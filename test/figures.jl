@@ -134,6 +134,13 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
         end
     end
 
+    @testset "The marker `FastPixel()` is a square" begin
+        fig = Figure(size = (200, 200))
+        scatter!(Axis(fig[1, 1]), [Point2f(0, 0)]; marker = Makie.FastPixel(), markersize = 20, color = :red)
+        @test 340 < count(c -> c.r > 0.8 && c.g < 0.2, Makie.colorbuffer(fig)) <= 400
+        close(Makie.getscreen(fig.scene))
+    end
+
     @testset "Heatmap and Image" begin
         fig = Figure(size = (400, 240))
         ax1 = Axis(fig[1, 1])
