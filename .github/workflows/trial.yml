@@ -1,73 +1,8 @@
-# Build and install a release of WgpuMakie as a user would, without publishing it. Only on this branch.
+# Install the release of WgpuMakie as a user would. Only on this branch.
 name: trial
 on: push
 jobs:
-  native:
-    strategy:
-      matrix:
-        include:
-          - runner: macos-latest
-            platform: aarch64-apple-darwin
-            library: libwgpu_makie_viewer.dylib
-            desktop: wgpu_makie_desktop.dylib
-          - runner: ubuntu-22.04
-            platform: x86_64-linux-gnu
-            library: libwgpu_makie_viewer.so
-            desktop: wgpu_makie_desktop.so
-          - runner: windows-latest
-            platform: x86_64-w64-mingw32
-            library: wgpu_makie_viewer.dll
-            desktop: wgpu_makie_desktop.dll
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates
-      - run: cargo build --release --locked -p wgpu-makie-library
-        working-directory: crates
-      - run: tar -czf wgpu-makie-viewer-${{ matrix.platform }}.tar.gz -C crates/target/release ${{ matrix.library }}
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: "1.13"
-      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=gen/core gen/core/build.jl library
-      - run: tar -czf wgpu-makie-desktop-${{ matrix.platform }}.tar.gz -C native ${{ matrix.desktop }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: viewer-${{ matrix.platform }}
-          path: wgpu-makie-*-${{ matrix.platform }}.tar.gz
-
-  web:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates
-      - run: rustup target add wasm32-unknown-unknown
-      - name: Install wasm-bindgen-cli at the version in Cargo.lock
-        run: |
-          version=$(grep -A1 '^name = "wasm-bindgen"$' crates/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
-          cargo install wasm-bindgen-cli --version "$version" --locked
-      - run: sh web/build.sh web-viewer
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: "1.13"
-      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=gen/core gen/core/build.jl web
-      - run: cp web/page.js web/core.js web/host.js web/core.wasm web-viewer/
-      - run: tar -czf wgpu-makie-web.tar.gz -C web-viewer .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web
-          path: wgpu-makie-web.tar.gz
-
   install:
-    needs: [native, web]
     strategy:
       fail-fast: false
       matrix:
@@ -79,28 +14,15 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: files
-          merge-multiple: true
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
-      - name: Serve the files of the release
-        run: (cd files && nohup python3 -m http.server 8123 > /dev/null 2>&1 &) ; sleep 2; ls -l files
-      - run: julia --startup-file=no .github/artifacts.jl files "http://127.0.0.1:8123" && cat Artifacts.toml
-      - run: |
-          git config user.name trial
-          git config user.email trial@example.com
-          git checkout -q -B install
-          git add Artifacts.toml && git commit -qm "Use the viewers of the trial"
       - name: Install a display server and lavapipe
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
       - run: |
-          (cd files && nohup python3 -m http.server 8123 > /dev/null 2>&1 &) ; sleep 2
           mkdir ../user
-          JULIA_PKG_SERVER_REGISTRY_PREFERENCE=eager julia --project=../user -e 'using Pkg; Pkg.add(url = pwd(), rev = "install")' 2>&1 | grep -v jlopt | tail -15
+          julia --project=../user -e 'using Pkg; Pkg.add(url = "https://github.com/digiefel/WgpuMakie", rev = "v0.8.0")' 2>&1 | grep -v jlopt | tail -15
       - run: |
           run="perl -e 'alarm shift; exec @ARGV' 150"
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
