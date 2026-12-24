@@ -98,6 +98,17 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test Makie.pick(fig, Point2f(75, 75)) == (meshes, 2)
     end
 
+    @testset "pick finds the square under the mouse, whatever its color comes from" begin
+        for color in (:red, [:red, :blue, :lime], 1:3), marker in (:rect, :diamond)
+            fig = Figure(size = (100, 100))
+            scene = Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = campixel!)
+            squares = scatter!(scene, [20, 50, 80], [50, 50, 50]; color, marker, markersize = 20)
+            Makie.colorbuffer(fig)
+            @test Makie.pick(fig, Point2f(50, 50)) == (squares, 2)
+            @test Makie.pick(fig, Point2f(35, 50)) == (nothing, 0)
+        end
+    end
+
     @testset "A window shows the figure and its changes" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])
@@ -264,6 +275,36 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             sleep(0.2)
             WgpuMakie.play!(() -> limits!(ax, limits), fig; duration = 0.2)
             @test eventually(() -> screen.window.is_drawn && screen.window.rests) && !screen.window.has_failed
+        end
+
+        @testset "the window plays a timeline of Grafico" begin
+            line(y) = Grafico.data((; x = 1:4, y)) * Grafico.mapping(:x, :y) * Grafico.visual(Lines)
+            changing = Figure(line([1, 2, 3, 4]); size = (300, 200))
+            own = display(WgpuMakie.Screen(), changing)
+            @test eventually(() -> own.window.is_drawn)
+            timeline = Grafico.plan(Grafico.to(changing => line([4, 3, 2, 1]); duration = 1))
+            start = own.window.pictures
+            display(timeline)
+            ## The library plays the change, so Makie's figure is the new one from the start.
+            @test eventually(() -> 0 < timeline.time[] < 1)
+            drawn = only(filter(plot -> plot isa Lines, first(filter(block -> block isa Axis, changing.content)).scene.plots))
+            @test drawn[1][] == Point2d[(1, 4), (2, 3), (3, 2), (4, 1)]
+            @test own.plays_until > time()
+            @test eventually(() -> timeline.time[] == 1 && (Desktop.look_up!(own.window); own.window.is_drawn))
+            @test own.window.pictures > start + 5 && !own.window.has_failed
+            ## If the user stops the timeline, the window shows the figure of that time at once.
+            slower = Grafico.plan(Grafico.to(changing => line([1, 2, 3, 4]); duration = 60))
+            display(slower)
+            @test eventually(() -> slower.time[] > 0 && own.plays_until > time() + 30)
+            Grafico.seek!(slower, 30)
+            @test own.plays_until <= time()
+            @test eventually(() -> (Desktop.look_up!(own.window); own.window.is_drawn && own.window.rests))
+            ## From between two plots, Julia plays it on.
+            display(slower)
+            @test eventually(() -> slower.time[] > 30)
+            @test own.plays_until <= time() && !own.window.has_failed
+            Grafico.seek!(slower, 60)
+            close(own)
         end
 
         @testset "the next figure takes the window" begin

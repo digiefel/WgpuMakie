@@ -262,7 +262,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure})
     core.farthest_size = core.size
     list, (columns, rows) = core.commands, tiles(core)
     buffer!(list, core.farthest, 4 * (1 + TILE_DEPTHS * columns * rows), STORAGE)
-    pipeline = shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+    pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
@@ -274,7 +274,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure})
 end
 
 # A pipeline for a computation that knows nothing of the kinds of plots.
-function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::UInt32, bindings::Tuple)
+function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::Features, bindings::Tuple)
     key = mixed(reinterpret(UInt64, code), UInt64(features))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
@@ -285,7 +285,7 @@ function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, feature
     return id
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
-list_pipeline!(core::At{Core}, feature::UInt32) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
+list_pipeline!(core::At{Core}, feature::Features) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
@@ -303,7 +303,7 @@ function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
 end
 
 # Bring the groups up to date that decide which of its pieces are drawn.
-function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32)
+function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
     corners = kind.pieces == EACH_PLACE ? 3 * length(array_of(core, plot, kind.roles.faces)) : 4
     write_whole!(list, selection.draws, 0, (corners,))
@@ -319,7 +319,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     end
     return nothing
 end
-test_features(features::UInt32) = TESTS | features & (CUT | LAYERS | SEE_THROUGH)
+test_features(features::Features) = TESTS | features & (CUT | LAYERS | SEE_THROUGH)
 
 function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
@@ -359,7 +359,7 @@ end
 function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
     compute!(list)
-    dispatch!(list, shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    dispatch!(list, shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
