@@ -144,7 +144,7 @@ function Makie.colorbuffer(screen::JuliaScreen, format::Makie.ImageStorageFormat
     return format == Makie.GLNative ? Makie.jl_to_gl_format(picture) : picture
 end
 
-function Makie.backend_show(::JuliaScreen, ::IO, ::MIME"image/svg+xml", ::Scene, figure = nothing)
+function Makie.backend_show(::Union{Screen, JuliaScreen}, ::IO, ::MIME"image/svg+xml", ::Scene, figure = nothing)
     return error("WgpuMakie saves figures as PNG files.")
 end
 
