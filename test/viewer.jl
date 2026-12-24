@@ -786,6 +786,19 @@ end
             @test settled(viewer) == settled(OpenViewer(fig, 0))
         end
     end
+    ## The nearest markers need more memory the larger the picture is, and some graphics cards allow only 128 MB in a buffer.
+    @testset "a picture for a 5K screen" begin
+        fig = Figure(size = (5120, 2880))
+        scatter!(Axis(fig[1, 1]), wave; markersize = 20)
+        viewer = OpenViewer(fig, 0)
+        draw!(viewer, fig)
+        picture = draw!(viewer, fig)
+        Desktop.close(viewer.figure)
+        @test sum(picture .!= picture[1:1]) > 100_000
+        core = ViewerCore.core_of(viewer.core)
+        @test only(plot for plot in core.states[1].plots if plot.exists && plot.selection.count > 0).keeps_nearest == (ViewerCore.farthest_bytes(core, true) <= 2^27)
+    end
+
     @testset "a marker without a color leaves the one under it" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])

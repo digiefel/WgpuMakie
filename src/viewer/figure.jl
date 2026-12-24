@@ -280,6 +280,8 @@ struct Core <: Record
     nearest_of::UInt32
     # The fewest pieces of a plot that is drawn in parts, or 0 for the limits in `large.jl`. Tests use small plots.
     fewest_pieces::Int
+    # The most bytes that a buffer can have on this graphics card.
+    largest_buffer::Int
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -298,15 +300,15 @@ struct Core <: Record
     group_plots::Items{Int}
 end
 
-"Make a core in new memory from the host."
-function open_core()
+"Make a core in new memory from the host, whose graphics card allows `largest_buffer` bytes in a buffer."
+function open_core(largest_buffer::Int)
     core = At{Core}(take(sizeof(Core)))
     address(core) == 0 && fault()
     store!(address(core.region), Region())
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, false,
         Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)

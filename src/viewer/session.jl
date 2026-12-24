@@ -16,7 +16,8 @@ mutable struct Viewer
     core::At{Core}
     # A copy of the last commands, so that they stay valid while the host runs them.
     const commands::Commands
-    Viewer() = finalizer(close, new(open_core(), Commands()))
+    # Every graphics card allows 128 MB in a buffer.
+    Viewer(largest_buffer = 2^27) = finalizer(close, new(open_core(largest_buffer), Commands()))
 end
 function Base.close(viewer::Viewer)
     address(viewer.core) == 0 && return

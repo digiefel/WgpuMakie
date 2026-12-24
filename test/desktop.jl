@@ -365,7 +365,7 @@ function busy_figure(title, color)
 end
 
 @testset "The library writes the same commands as the core in Julia" begin
-    viewer, core = ViewerCore.Viewer(), ccall(symbol(:viewer_open), Ptr{Cvoid}, ())
+    viewer, core = ViewerCore.Viewer(), ccall(symbol(:viewer_open), Ptr{Cvoid}, (UInt32,), 2^27)
     for (state, fig) in enumerate((busy_figure("Before", :blue), busy_figure("After it", :red)))
         message = copy(describe!(Description(; transitions = true), fig))
         @test words(read_message(core, message, state)) == ViewerCore.read!(viewer, message, state).words

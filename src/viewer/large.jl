@@ -292,6 +292,8 @@ const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
 tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
+# The size of the buffer for the depths of the squares of the picture, with or without the nearest marker at each place.
+farthest_bytes(core::At{Core}, has_places::Bool) = 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * prod(tiles(core)))
 
 # Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
 function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
@@ -301,8 +303,8 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     end
     core.farthest_size == core.size && core.has_places == has_places && return nothing
     core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
-    list, (columns, rows) = core.commands, tiles(core)
-    buffer!(list, core.farthest, 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * columns * rows), STORAGE)
+    list = core.commands
+    buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
     pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
@@ -373,6 +375,8 @@ function can_keep_nearest(core::At{Core}, plot::At{Plot})
     kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) && features_of(core, plot) & (RIM | PICTURE) == 0 || return false
     has_array(plot, roles.color) && !plot.has_layers && return false
     (has_array(plot, roles.size) || has_array(plot, roles.rotation) || has_array(plot, roles.outline)) && return false
+    ## A picture of 4000 x 2500 pixels needs 180 MB, and some graphics cards allow only 128 in a buffer.
+    farthest_bytes(core, true) <= core.largest_buffer || return false
     ## In most plots the size of the markers is in pixels of the figure. If all are tiny, the shader would keep each of them.
     space_of(plot, roles.markerspace) == PIXELS && value_of(plot, kind, roles.transform_marker) == 0 || return true
     first = 4 * place(kind, roles.size)

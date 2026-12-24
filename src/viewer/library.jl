@@ -5,7 +5,7 @@
 # Both share the memory of the core with the program that uses it, so that no command is copied:
 #
 #     program                                      core
-#        │ viewer_open() ──────────────────────────▶ │     make a core, and return its address
+#        │ viewer_open(largest buffer) ───────────▶ │     make a core, and return its address
 #        │ viewer_room(core, 5000) ────────────────▶ │     return an address with room for a message of 5000 bytes
 #        │ write the message there                   │
 #        │ viewer_read(core, 5000, 1) ─────────────▶ │     read it, and return the address of commands
@@ -18,7 +18,7 @@
 # ends the program, or the page's core.
 
 "Make a core for one figure, or for several between which it moves. Returns the address by which the other functions know it."
-viewer_open() = address(open_core())
+viewer_open(largest_buffer::UInt32) = address(open_core(Int(largest_buffer)))
 
 "Give the memory of the core back."
 viewer_close(core::Address) = close_core!(At{Core}(core))
@@ -70,7 +70,7 @@ end
 
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
-    (viewer_open, ()), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
+    (viewer_open, (UInt32,)), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
     (viewer_ready, (Address,)), (viewer_draw, (Address, UInt32, UInt32, Float32, UInt32, UInt32, Float32)),
     (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)), (viewer_plays, (Address,)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32)),
