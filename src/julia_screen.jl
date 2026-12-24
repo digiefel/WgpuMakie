@@ -25,8 +25,7 @@ While the pointer is over a figure, a bar in its corner has tools to zoom, to se
 [`Tools`](@ref). The user can also drag the legends and plots of a figure to another place: see [`Move`](@ref).
 In a figure of Grafico, the plus button of the bar adds text and shapes.
 
-The plot editor in a panel of the window is only in the viewer in Rust. Here, a button of the bar opens Grafico's own editor. Only the
-viewer in Rust saves SVG files too.
+The plot editor in a panel of the window is only in the viewer in Rust. Here, a button of the bar opens Grafico's own editor.
 """
 mutable struct JuliaScreen <: Makie.MakieScreen
     config::ScreenConfig
@@ -146,7 +145,7 @@ function Makie.colorbuffer(screen::JuliaScreen, format::Makie.ImageStorageFormat
 end
 
 function Makie.backend_show(::JuliaScreen, ::IO, ::MIME"image/svg+xml", ::Scene, figure = nothing)
-    return error("The viewer in Julia saves no SVG files. Save the figure as a PNG, or as an SVG with CairoMakie or with `WgpuMakie.activate!(viewer = :rust)`. On macOS, the latter needs a new Julia session.")
+    return error("WgpuMakie saves figures as PNG files.")
 end
 
 function attach!(screen::JuliaScreen, scene::Scene, figure)

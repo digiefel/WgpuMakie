@@ -13,14 +13,6 @@ display(fig)              # opens a window
 save("points.png", fig)
 ```
 
-To save a figure as an SVG, a file that holds its shapes, use the viewer in Rust. On macOS, this needs a new Julia session,
-because a session there can use only one of the viewers:
-
-```julia
-WgpuMakie.activate!(viewer = :rust)
-save("points.svg", fig)   # one group of shapes for each plot
-```
-
 As in GLMakie, `display` shows each new figure in the window that is already open, which draws it
 at once. `display(WgpuMakie.Screen(), fig)` opens a window of its own for `fig`.
 
