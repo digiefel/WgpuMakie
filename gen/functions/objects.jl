@@ -82,6 +82,10 @@ function payload(objects, memory::GenericMemory{K, T}, address) where {K, T}
         place = UInt(pointer(memory)) + (i - 1) * Base.elsize(memory)
         append!(entries, field(objects, T, place, Base.elsize(memory)))
     end
+    ## After such entries, one byte for each says which of the types it has.
+    if T isa Union && Base.allocatedinline(T)
+        append!(entries, bytes_at(UInt(pointer(memory)) + length(memory) * Base.elsize(memory), length(memory)))
+    end
     return [int(length(memory)); wide(at(objects.globals[address], HEAD + 16)); entries]
 end
 
@@ -110,6 +114,9 @@ end
 function reference(objects, place)
     entry, memory = unsafe_load(Ptr{UInt}(place), 1), unsafe_load(Ptr{UInt}(place), 2)
     start = object!(objects, memory)
+    ## Entries that are one of several types, or have no bytes, are found by their number.
+    counted = entry < UInt(1) << 32
+    counted && return [int(entry); wide(start)]
     return [wide(at(start, 16 + Int(entry - UInt(pointer(object_at(memory)))))); wide(start)]
 end
 
@@ -160,11 +167,14 @@ end
 function place(objects::Objects, word::UInt; inside = false)
     haskey(objects.values, word) && return object!(objects, word)
     inside || return nothing
+    ## The word before an object, with its type.
+    haskey(objects.values, word + 8) && !is_opaque(objects.values[word + 8]) && return at(object!(objects, word + 8), -8)
     i = searchsortedlast(objects.order, word)
     i == 0 && return nothing
     start = objects.order[i]
     value = objects.values[start]
-    word - start >= size_of(value) && return nothing
+    ## Code that chooses between two kinds of objects first adds an offset for each kind, and that place can lie behind the object.
+    word - start >= size_of(value) + 32 && return nothing
     is_opaque(value) && return const_inttoptr(int(number!(objects, start) + word - start), LLVM.PointerType())
     return at(object!(objects, start), Int(word - start))
 end

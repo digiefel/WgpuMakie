@@ -125,6 +125,14 @@ end
 
 function simplify!(program)
     @dispose passes = PassBuilder() begin
+        ## An argument that a function never reads goes. So an object that Julia passes along but that nobody reads, such as the plot in
+        ## one of Makie's functions, stays out of the file. Calls stay calls: LLVM would misread the runtime's code within Julia's, because
+        ## both describe the same memory in different ways.
+        add!(passes, IPSCCPPass())
+        add!(passes, CGSCCPassManager()) do group
+            add!(group, ArgumentPromotionPass())
+        end
+        add!(passes, DeadArgumentEliminationPass())
         add!(passes, FunctionPassManager()) do each
             for pass in [SimplifyCFGPass(), SROAPass(), InstCombinePass(), GVNPass(), DSEPass(), SimplifyCFGPass(), InstCombinePass()]
                 add!(each, pass)
@@ -133,6 +141,50 @@ function simplify!(program)
         add!(passes, GlobalDCEPass())
         run!(passes, program)
     end
+end
+
+# ## Code that can only end in an error
+#
+# An error ends the calculation, so nobody sees what the code before it did, such as writing the message:
+#
+#     block 1 ──▶ block 2 ──▶ returns
+#        └──────▶ block 3 (writes a message) ──▶ throws        block 3 becomes: end the calculation
+#
+# Most objects and most of Julia's library in a program serve such messages. `ends` has the names of the functions that end the
+# calculation, and gets those of the program that always call one of them. Returns whether anything changed.
+function drop_errors!(program, ends)
+    bodies = [f for f in program.functions if !LLVM.isdeclaration(f)]
+    ends_here(block) = any(inst -> called_name(inst) in ends, block.instructions)
+    dropped, changed = Dict{LLVM.Function, Vector{BasicBlock}}(), true
+    while changed # A function that never returns ends the functions that call it.
+        changed = false
+        for f in bodies
+            f.name in ends && continue
+            returning = Set(block for block in f.blocks if last(block.instructions) isa LLVM.RetInst && !ends_here(block))
+            grown = true
+            while grown
+                more = [block for block in f.blocks if !(block in returning) && !ends_here(block) && any(in(returning), last(block.instructions).successors)]
+                union!(returning, more)
+                grown = !isempty(more)
+            end
+            dropped[f] = [block for block in f.blocks if !(block in returning)]
+            f.entry in returning || (push!(ends, f.name); changed = true)
+        end
+    end
+    trap = LLVM.Function(program, LLVM.Intrinsic("llvm.trap"))
+    found = false
+    @dispose builder = IRBuilder() begin
+        for (f, blocks) in dropped, block in blocks
+            any(inst -> called_name(inst) == "llvm.trap", block.instructions) && continue
+            first(block.instructions) isa LLVM.UnreachableInst && continue
+            start = first(inst for inst in block.instructions if !(inst isa LLVM.PHIInst))
+            ## `simplify!` removes what follows.
+            position!(builder, LLVM.before(start))
+            call!(builder, trap.function_type, trap, LLVM.Value[])
+            found = true
+        end
+    end
+    return found
 end
 
 # Julia calls functions of C through a type with any number of arguments. WebAssembly checks the type, so each call gets its own.
@@ -160,9 +212,18 @@ end
 # A function that the runtime lacks ends the calculation. Most of them only make the message of an error.
 const ERRORS = ["ijl_throw", "ijl_rethrow", "jl_argument_error", "ijl_bounds_error_int", "ijl_bounds_error_unboxed_int", "ijl_type_error",
                 "ijl_undefined_var_error", "jl_f_throw_methoderror", "exit"]
+
+"The missing functions that the functions with these names may call, also through others."
+function missing_names(program, names)
+    reached = collect(names)
+    for name in reached, block in program.functions[name].blocks, inst in block.instructions
+        called = called_name(inst)
+        called == "" || called in reached || push!(reached, called)
+    end
+    return filter(name -> LLVM.isdeclaration(program.functions[name]) && !startswith(name, "llvm.") && !(name in PROVIDED), reached)
+end
 function end_missing!(program)
     missing_functions = [f for f in program.functions if LLVM.isdeclaration(f) && !startswith(f.name, "llvm.")]
-    names = [f.name for f in missing_functions]
     for old in collect(missing_functions)
         ## The type of the first call is the type of the function.
         uses = [use.user for use in old.uses if use.user isa LLVM.CallInst && use.user.called_operand == old]
@@ -177,7 +238,7 @@ function end_missing!(program)
         end
         f.linkage = LLVM.Linkage.Internal
     end
-    return filter(!in(ERRORS), names)
+    return
 end
 
 # ## Compiling
@@ -236,6 +297,10 @@ const MULTIPLY = """
       ret i128 %product
     }"""
 
+const LIBRARIES = [StaticCompiler.LINUX_INT128_BUILTINS, StaticCompiler.LINUX_INT128_SHIFT_BUILTINS, StaticCompiler.LINUX_INT128_FLOAT_BUILTINS, MULTIPLY]
+"The functions that `compile_for_page` adds at the end."
+const PROVIDED = Set(String(name[1]) for code in [VARIABLES; LIBRARIES] for name in eachmatch(r"define [^@]*@([\w.]+)", code))
+
 """
     compile_for_page(path, [(f, Tuple{…}), …])
 
@@ -246,7 +311,8 @@ A page calls `free_all()`, then `take_memory(bytes)` for each list of arguments 
 ends the calculation, the page gets a `WebAssembly.RuntimeError`, and can go on with the next call.
 
 - Julia has to find the types of all values in the function while it compiles. Code that makes a type or chooses a method when it
-  runs ends the calculation. One example is Makie's automatic labels with raised exponents.
+  runs ends the calculation. One example is Makie's automatic labels with raised exponents. If the function always gets there, this
+  function throws an error.
 - An error always ends the calculation, also within a `try`.
 - A function can't keep a vector or a text for its next call, because `free_all` gives back all memory.
 """
@@ -257,8 +323,18 @@ function compile_for_page(path, functions; debug = false)
         foreach(relocations -> merge!(values, relocations.resolved), RELOCATIONS)
         remove_collection!(program)
         simplify!(program)
-        while read_types!(program, values)
+        ends = Set(ERRORS)
+        while drop_errors!(program, ends) | read_types!(program, values)
             simplify!(program)
+        end
+        ## What is left are the missing functions that do more than write the message of an error.
+        append!(left_out, setdiff(missing_names(program, [string(nameof(f)) for (f, _) in functions]), ERRORS))
+        union!(ends, left_out)
+        while drop_errors!(program, ends)
+            simplify!(program)
+        end
+        for (f, _) in functions
+            string(nameof(f)) in ends && error("`$(nameof(f))` always ends with an error in a page. It calls ", join(left_out, ", "), ".")
         end
         fix_calls!(program)
         objects = move_objects!(program, values)
@@ -267,13 +343,13 @@ function compile_for_page(path, functions; debug = false)
         write_lists!(objects)
         isempty(UNKNOWN) || @error "The code has addresses that belong to no known object" UNKNOWN
         LLVM.link!(program, parse(LLVM.Module, VARIABLES))
-        for code in [StaticCompiler.LINUX_INT128_BUILTINS, StaticCompiler.LINUX_INT128_SHIFT_BUILTINS, StaticCompiler.LINUX_INT128_FLOAT_BUILTINS, MULTIPLY]
+        for code in LIBRARIES
             library = parse(LLVM.Module, code)
             library.triple = program.triple
             foreach(f -> LLVM.isdeclaration(f) || (f.linkage = LLVM.Linkage.WeakODR), library.functions)
             LLVM.link!(program, library)
         end
-        append!(left_out, end_missing!(program))
+        end_missing!(program)
         debug && write("program.ll", string(program))
         run!(GlobalDCEPass(), program)
         LLVM.verify(program)
