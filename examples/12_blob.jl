@@ -11,7 +11,6 @@
 # the particles around them, wander through it.
 using WgpuMakie, WebGPU
 using WgpuMakie: Add, Each
-WgpuMakie.activate!(viewer = :julia)
 
 # The grid has SIDE cells along each side, and covers REACH in each direction from the middle of the blob.
 const SIDE, REACH = Int32(64), 1.5f0
