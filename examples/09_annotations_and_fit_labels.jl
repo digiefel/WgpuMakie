@@ -1,25 +1,34 @@
 # Plot annotations and a live fit label, which the editor changes like the rest of the plot.
-# Switch to the Edit, Text, Arrow, or Callout tools in the top bar to modify overlays.
+# Open the editor with its button in the bar at the corner of the figure to change them.
 
 using Grafico
 using WgpuMakie
 
-damped_decay(x; A = 1.0, tau = 1.0, y0 = 0.0) = A * exp(-x / tau) + y0
+# Fit A * exp(-t / tau) to what is above the baseline. The logarithm of it is a straight line.
+function decay(t, v; baseline = 0.35)
+    logs = log.(v .- baseline)
+    away = t .- sum(t) / length(t)
+    slope = sum(away .* logs) / sum(abs2, away)
+    A = exp(sum(logs) / length(logs) - slope * sum(t) / length(t))
+    return (; t, v = @.(A * exp(slope * t) + baseline), A, tau = -1 / slope)
+end
 
 xs = collect(range(0.0, 10.0; length = 65))
-ys = [2.4 * exp(-x / 3.2) + 0.35 + 0.06 * sin(2.5 * x) for x in xs]
+ys = [2.4 * exp(-x / 3.2) + 0.35 + 0.06 * exp(-x / 3.2) * sin(2.5 * x) for x in xs]
 df = (t = xs, v = ys)
 
 p = @plot data(df) * mapping(:t => "Time (ms)", :v => "Voltage (V)") begin
-    f = fit(damped_decay, (A = 2.0, tau = 2.5, y0 = 0.2))
+    f = apply([:t, :v] => decay)
     visual(Scatter; color = :steelblue, markersize = 10)
     f * visual(Lines; color = :crimson, linewidth = 2.5)
-    annotate(:fit_label, f; x = 0.70, y = 0.94, space = :relative, digits = 3, title = "Exponential Fit")
-    annotate(:vspan, "Pulse Window"; xmin = 1.6, xmax = 3.2, y = 2.74, color = (:gold, 0.22), strokecolor = :goldenrod, strokewidth = 1.0)
-    annotate(:hline, "Baseline"; y = 0.35, x = 8.4, color = :gray45, linestyle = :dash, linewidth = 1.5)
-    annotate(:callout, "Peak t = 0"; x = 0.0, y = 2.75, tx = 0.55, ty = 2.48, color = :navy)
-    annotate(:arrow, "Decay"; x = 3.4, y = 1.48, x2 = 5.6, y2 = 0.96, color = :darkgreen, linewidth = 2.0)
-    annotate(:text, "Steady tail"; x = 7.8, y = 0.72, color = :gray25)
+    annotate(LabelBox, f; x = relative(0.70), y = relative(0.94), digits = 3, title = "Exponential Fit")
+    annotate(VSpan, 1.6, 3.2; color = (:gold, 0.22), strokecolor = :goldenrod, strokewidth = 1)
+    annotate(Makie.Text, 1.7, 2.74; text = "Pulse window")
+    annotate(HLines, 0.35; color = :gray45, linestyle = :dash, linewidth = 1.5)
+    annotate(Makie.Text, 8.4, 0.38; text = "Baseline", color = :gray45)
+    annotate(Callout, 0.0, 2.75; text = "Peak t = 0", tx = 0.55, ty = 2.48, color = :navy)
+    annotate(Arrows2D, 3.4, 1.48, 2.2, -0.52; color = :darkgreen)
+    annotate(Makie.Text, 7.8, 0.72; text = "Steady tail", color = :gray25)
 end
 
 fig = Figure(p; size = (980, 620))

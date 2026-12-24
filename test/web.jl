@@ -15,7 +15,7 @@ const MAX_WARM_MS = 300
 const MAX_COLD_MS = 500
 const STARTS = 3  # page loads of each kind; the test checks their median
 
-const WEB = WgpuMakie.web_viewer_folder()
+const WEB = WgpuMakie.web_viewer_folder(; viewer = :rust)
 const BUILT = joinpath(WEB, "module")
 
 # The newest Chrome for Testing that Playwright installed.
@@ -35,7 +35,7 @@ end
 # WIP: a saved figure would come from `save("x.html", fig)`, which does not exist yet.
 function web_page(fig; size, then = "")
     messages = Vector{UInt8}[]
-    screen = WgpuMakie.display_in_client(b -> push!(messages, copy(b)), fig; size)
+    screen = WgpuMakie.display_in_client(b -> push!(messages, copy(b)), fig; size, viewer = :rust)
     n = -1
     while n != length(messages)  # wait until the figure is complete
         n = length(messages)

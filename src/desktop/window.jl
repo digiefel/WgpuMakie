@@ -64,8 +64,21 @@ struct App
     # The library wakes Julia with this.
     signal::Base.AsyncCondition
 end
+# On macOS, the windows of a process belong to one library: GLFW for the viewer in Julia, or winit for the one in Rust. If both start
+# in one process, the second waits forever or ends Julia. So the viewer that starts first keeps the windows.
+const WINDOWS_BELONG_TO = Threads.Atomic{UInt8}(0)
+"Start using the windows of macOS for `viewer`, `:julia` or `:rust`. If the other viewer has them, throw an error."
+function take_windows!(viewer::Symbol)
+    Sys.isapple() || return
+    number = viewer === :julia ? 0x1 : 0x2
+    Threads.atomic_cas!(WINDOWS_BELONG_TO, 0x0, number) in (0x0, number) && return
+    other = viewer === :julia ? :rust : :julia
+    error("On macOS, one Julia session can draw with only one of the viewers of WgpuMakie, and this one uses `viewer = :$other`. Start a new session to draw with `viewer = :$viewer`.")
+end
+
 "What all windows of this Julia process share. A computer without a screen gives an error."
-const app = Base.OncePerProcess{App}() do
+app() = (take_windows!(:julia); shared_app())
+const shared_app = Base.OncePerProcess{App}() do
     signal = Base.AsyncCondition(_ -> notify(LOOK))
     resized, layer = functions_for_library()
     card, glfw = device().card, GLFW()
