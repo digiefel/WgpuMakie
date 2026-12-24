@@ -1,0 +1,19 @@
+# Why a move of the pointer sometimes does not reach a window on macOS. Only on this branch.
+name: trial
+on: push
+jobs:
+  trial:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl library
+      - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=. -e 'using WgpuMakie' 2>&1 | grep -v jlopt | tail -3
+      - run: |
+          for i in $(seq 1 14); do perl -e 'alarm 90; exec @ARGV' julia --project=. test/pointer_trial.jl $i 2>&1 | grep --line-buffered -v jlopt || true; done
