@@ -5,7 +5,7 @@
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
-- `title::String = "WgpuMakie"`: Window title for interactive displays.
+- `title::String = "WgpuMakie"`: The title of the window, and of a web page that `save` writes.
 - `visible::Bool = true`: Show the native viewer window when true; run offscreen when false.
 - `px_per_unit = automatic`: The pixels for each unit of the figure in `colorbuffer` and in saved
   images. `automatic` takes the scale of the screen: of the window when the figure has one, else of

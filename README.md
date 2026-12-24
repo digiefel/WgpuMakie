@@ -53,6 +53,27 @@ its own: `display(Grafico.plot_editor(fig))`. Ctrl+Z takes back the last edit th
 
 <img src="docs/pictures/style.png" alt="A Grafico plot, and the panel with its themes and an open color picker" width="700">
 
+## A figure in a web page
+
+`save` also writes a figure as a web page:
+
+```julia
+save("points.html", fig; title = "Ten points")
+```
+
+The page is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
+The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn the 3D scenes of `LScene` by dragging them.
+An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
+
+To show the figure inside another page, put both files on the same website, and give the frame the width and height of the figure:
+
+```html
+<iframe src="points.html" title="Ten points" style="width: 100%; aspect-ratio: 600 / 450; border: 0" loading="lazy"></iframe>
+```
+
+The viewer draws with WebGPU, which browsers allow in files on the computer and on websites with `https`. Where it is missing, the page shows
+the picture. The setting `px_per_unit` of `save` chooses how many pixels the picture has.
+
 ## How it runs
 
 Julia keeps the figure, and the viewer draws it. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the

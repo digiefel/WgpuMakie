@@ -1,5 +1,7 @@
 module WgpuMakie
 
+using Base64: base64encode
+using CodecZlib: GzipCompressor
 using Colors
 using ComputePipeline
 using FileIO
@@ -62,6 +64,7 @@ include("marks.jl")
 include("tools.jl")
 include("frame_rate.jl")
 include("julia_screen.jl")
+include("html.jl")
 include("offline.jl")
 include("editor.jl")
 
@@ -221,6 +224,7 @@ precompile(Tuple{typeof(show_windows)})
 precompile(Tuple{Type{Screen}, Makie.Scene, ScreenConfig, IOStream, MIME"image/png"})
 for Figure in (Makie.Figure, Makie.FigureAxisPlot)
     precompile(Tuple{typeof(Makie.backend_show), JuliaScreen, IOStream, MIME"image/png", Makie.Scene, Figure})
+    precompile(Tuple{typeof(Makie.backend_show), JuliaScreen, IOStream, MIME"text/html", Makie.Scene, Figure})
     precompile(Tuple{typeof(FileIO.save), String, Figure})
     precompile(Tuple{typeof(FileIO.save), FileIO.File{FileIO.DataFormat{:PNG}, String}, Figure})
 end

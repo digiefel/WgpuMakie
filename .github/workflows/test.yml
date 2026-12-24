@@ -34,6 +34,8 @@ jobs:
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - run: node test/web/check.mjs /tmp/pictures
       - run: node test/web/live.mjs .
+      - run: julia --project=. test/web/saved.jl /tmp/saved
+      - run: node test/web/saved.mjs /tmp/saved
 
   # The Julia viewer, without the Rust code. The other job runs these tests on Linux and Windows.
   desktop:

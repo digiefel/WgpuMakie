@@ -102,6 +102,13 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
         !isnothing(scr) && close(scr)
     end
 
+    @testset "`save` writes a figure as a web page" begin
+        page = tempname() * ".html"
+        save(page, scatter(1:3); title = "Three points")
+        @test startswith(read(page, String), "<!doctype html>")
+        @test occursin("<title>Three points</title>", read(page, String))
+    end
+
     @testset "One number as the color takes its color from the colormap" begin
         # At 0.5 the colormap is green, below its range `lowclip` holds, and NaN has its own color.
         colors = (; colormap = [:red, :lime, :blue], colorrange = (0, 1), lowclip = :magenta, nan_color = :yellow)
