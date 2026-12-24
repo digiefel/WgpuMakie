@@ -67,6 +67,16 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
     # The sizes below are in pixels, so one pixel for each unit of the figure.
     WgpuMakie.activate!(; viewer = VIEWER, visible = false, px_per_unit = 1)
 
+    @testset "A figure can be shown in each format that it offers" begin
+        fig = scatter(1:3)
+        offered = filter(format -> showable(format, fig), ["image/png", "image/jpeg", "image/svg+xml", "application/pdf", "text/html"])
+        @test "image/png" in offered
+        for format in offered
+            @test !isempty(sprint(show, MIME(format), fig))
+        end
+        @test_throws "saves figures as PNG" save(tempname() * ".svg", fig)
+    end
+
     @testset "2D Axis + Lines + LineSegments + Scatter + Text + PNG save" begin
         fig = Figure(size = (400, 300))
         ax = Axis(fig[1, 1]; title = "2D Test", xlabel = "X", ylabel = "Y")
