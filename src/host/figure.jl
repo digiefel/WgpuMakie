@@ -98,6 +98,14 @@ function draw!(figure::At{Figure}, screen::At{Screen}, first::Int, second::Int, 
     return works
 end
 
+"Draw the figure at the time `now`, in seconds from any start: see `draw_now!` of the core."
+function ViewerCore.draw_now!(figure::At{Figure}, screen::At{Screen}, now::Float64, px::Float32)
+    lock_for!(figure)
+    works = run!(figure, screen, ViewerCore.draw_now!(figure.core, now, screen.width, screen.height, px).items)
+    unlock_for!(figure)
+    return works
+end
+
 """
 Copy the numbers of the plots and of their pieces in the rectangle `area` of the figure to the address `to`: see `draw_numbers!` of the core.
 """

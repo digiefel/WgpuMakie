@@ -1,7 +1,7 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, duration, framerate, interpolate, toolbar, fps, viewer)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, viewer)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -28,10 +28,6 @@ mutable struct ScreenConfig
     px_per_unit::Union{Makie.Automatic, Float32}
     size::Tuple{Int, Int}
     scroll::Symbol
-    # `duration`, `framerate` and `interpolate` belong to the viewer in Rust, and go with its code.
-    duration::Float64
-    framerate::Float64
-    interpolate::Bool
     toolbar::Bool
     fps::Bool
     viewer::Symbol
@@ -42,25 +38,18 @@ mutable struct ScreenConfig
         px_per_unit::Union{Makie.Automatic, Real},
         size::Tuple{Integer, Integer},
         scroll::Symbol,
-        duration::Real = 0,
-        framerate::Real = 30,
-        interpolate::Bool = true,
         toolbar::Bool = true,
         fps::Bool = false,
         viewer::Symbol = :julia,
     )
         viewer in (:rust, :julia) || throw(ArgumentError("viewer must be :rust or :julia, not :$viewer"))
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
-        framerate > 0 || throw(ArgumentError("framerate must be positive, not $framerate"))
         return new(
             String(title),
             visible,
             px_per_unit isa Real ? Float32(px_per_unit) : px_per_unit,
             (Int(size[1]), Int(size[2])),
             scroll,
-            Float64(duration),
-            Float64(framerate),
-            interpolate,
             toolbar,
             fps,
             viewer,
@@ -644,35 +633,6 @@ end
 
 Makie.backend_showable(::Type{Screen}, ::MIME"image/png") = true
 Makie.backend_showable(::Type{Screen}, ::MIME"image/jpeg") = true
-Makie.backend_showable(::Type{Screen}, ::MIME"image/svg+xml") = true
-
-# The viewer draws the figure as an SVG, one SVG unit for each unit of the figure's size. For an
-# animation, the viewer saves a frame after each tick.
-function Makie.backend_show(screen::Screen, io::IO, ::MIME"image/svg+xml", scene::Scene, figure = nothing)
-    figure isa Makie.Figure && (screen.figure = figure)
-    if isnothing(screen.viewer) || !screen.viewer.open[]
-        display(screen, scene; figure = screen.figure)
-    end
-    (; duration, framerate, interpolate) = screen.config
-    # With blending, one more frame at `duration` gives the frame before it a value to blend into.
-    frames = duration > 0 ? round(Int, duration * framerate) + (interpolate ? 1 : 0) : 0
-    if frames > 0
-        # Step the ticks as `record` does. While saving, the controller blocks every other tick.
-        controller = Makie.TickController(scene, 1 / framerate)
-        try
-            for i in 0:frames-1
-                i > 0 && Makie.next_tick!(controller)
-                flush_updates!(screen; include_axes = true, reconcile_tree = false)
-                send_msg!(screen.viewer, Dict{String, Any}("op" => "add_svg_frame", "time" => i / framerate))
-            end
-        finally
-            Makie.stop!(controller)
-        end
-    end
-    flush_updates!(screen; include_axes = true, reconcile_tree = false)
-    print(io, request_svg(screen.viewer, duration, interpolate))
-    return
-end
 
 function Makie.pick(screen::Screen, scene::Scene, xy::Makie.VecTypes{2})
     return Makie.pick_closest(scene, screen, xy, 1)

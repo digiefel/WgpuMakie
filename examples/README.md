@@ -14,6 +14,8 @@ Each script opens an interactive viewer window showing one `WgpuMakie` or `Grafi
 - `08_linked_axes_and_3d_compose.jl`: Multi-panel figure with linked linear and `log10` 2D axes, a colorbar, and a 3D `Axis3` scene.
 - `09_annotations_and_fit_labels.jl`: The result of a fit, a callout, an arrow, a span, a line and texts in a plot, which the editor changes like the rest of the plot.
 - `10_interactive_layout_insets_brush.jl`: Two plots with a zoom inset, a legend and a colorbar, and a function that runs when the user selects points.
+- `11_fluid.jl`: A fluid that carries a million particles, computed on the graphics card by functions written in Julia.
+- `12_blob.jl`: A scatter plot of a million points that turns into a ball of thick fluid, which holds together without gravity and moves by itself.
 
 ## The editor of the viewer in Rust
 

@@ -376,13 +376,19 @@ function mix_array!(core::At{Core}, between::At{Between}, one::At{ArrayPart}, ot
     array = new_array!(core, between, source, size, other.dims)
     features = source.element == BYTES ? COLORS : plot == 0 ? Features(0) : POINTS
     mix = Mix(new_id!(core), new_id!(core), mix_pipeline!(core, features), (length(one), length(other), length(array)),
-        (one.source.width, other.source.width, source.width), plot)
+        (one.source.width, other.source.width, source.width), plot, (one, other, array), one.made + other.made)
     push!(between.mixes, mix)
     push!(between.buffers, mix.uniform)
     push!(between.groups, mix.group)
     buffer!(core.commands, mix.uniform, 160, UNIFORM)
-    group!(core.commands, mix.group, mix.pipeline, mix.uniform, one.buffer, other.buffer, array.buffer)
+    group_mix!(core, mix)
     return share!(between.figure, array)
+end
+
+function group_mix!(core::At{Core}, mix::Mix)
+    one, other, array = mix.arrays
+    group!(core.commands, mix.group, mix.pipeline, mix.uniform, one.buffer, other.buffer, array.buffer)
+    return nothing
 end
 
 function mix_pipeline!(core::At{Core}, features::Features)
@@ -401,7 +407,13 @@ function mix_arrays!(core::At{Core}, between::At{Between}, moment::Float32)
     isempty(between.mixes) && return nothing
     list, numbers = core.commands, core.numbers
     whole_number(value) = push!(numbers, reinterpret(Float32, value % UInt32))
-    for mix in between.mixes
+    for (n, mix) in enumerate(between.mixes)
+        ## An animation gives an array another buffer with each step.
+        made = mix.arrays[1].made + mix.arrays[2].made
+        if made != mix.made
+            between.mixes[n] = Mix(mix.uniform, mix.group, mix.pipeline, mix.counts, mix.widths, mix.plot, mix.arrays, made)
+            group_mix!(core, mix)
+        end
         empty!(numbers)
         for state in 1:2
             append_matrix!(numbers, mix.plot == 0 ? NO_CHANGE : to_picture(core, between, mix.plot, state))

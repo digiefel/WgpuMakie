@@ -124,6 +124,12 @@ viewer_draw_figure(figure::Address, screen::Address, first::UInt32, second::UInt
     draw!(At{Figure}(figure), At{Screen}(screen), first % Int, second % Int, moment, px) % UInt32
 
 """
+Draw the figure on a screen as it is at the time `now`, in seconds from any start, so that its transition and its animations go on. Returns 1 if
+it worked.
+"""
+viewer_draw_at(figure::Address, screen::Address, now::Float64, px::Float32) = draw_now!(At{Figure}(figure), At{Screen}(screen), now, px) % UInt32
+
+"""
 Say what lies in a rectangle of the figure, which is `width` x `height` pixels large. For each pixel, row by row from the top, two
 numbers of 32 bits go to the address `to`: that of the plot, or 0, and that of its piece, counted from 0. Returns 1 if it worked.
 """
@@ -227,7 +233,7 @@ const LIBRARY = [
     (viewer_picture, (Address, UInt32, UInt32, UInt32)), (viewer_close_picture, (Address, Address)), (viewer_pixels, (Address, Address, Address)),
     (viewer_plain_format, (Ptr{C.WGPUTextureFormat}, UInt32)), (viewer_figure, (Address, Address)), (viewer_close_figure, (Address,)), (viewer_tell, (Address, UInt32, Address, UInt32, Address, UInt32)),
     (viewer_fewest_pieces, (Address, UInt32)), (viewer_draw_figure, (Address, Address, UInt32, UInt32, Float32, Float32)), (viewer_numbers, (Address, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32, Address)),
-    (viewer_run, (Address, Address, Address, UInt32, Address, UInt32)),
+    (viewer_run, (Address, Address, Address, UInt32, Address, UInt32)), (viewer_draw_at, (Address, Address, Float64, Float32)),
     (viewer_app, (Address, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid})), (viewer_stop, (Address,)), (viewer_poll, (Address,)), (viewer_wake, (Address,)),
     (viewer_is_on_wayland, (Address,)), (viewer_reads_scrolls, (Address,)), (viewer_main_scale, (Address,)), (viewer_main_rate, (Address,)), (viewer_open_window, (Address, UInt32, UInt32, Address, UInt32)),
     (viewer_ask_to_close, (Address, Address)), (viewer_close_window, (Address, Address)), (viewer_show, (Address, Address, Address)), (viewer_resize_window, (Address, Address, UInt32, UInt32)),

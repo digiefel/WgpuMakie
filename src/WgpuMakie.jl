@@ -22,9 +22,6 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     px_per_unit = Makie.automatic,
     size = (800, 600),
     scroll = :zoom,
-    duration = 0.0,
-    framerate = 30.0,
-    interpolate = true,
     toolbar = true,
     fps = false,
     viewer = :julia,
@@ -55,6 +52,7 @@ include("primitives.jl")
 include("scene_sync.jl")
 include("names.jl")
 include("describe.jl")
+include("animations.jl")
 include("events.jl")
 include("scroll.jl")
 include("screen.jl")

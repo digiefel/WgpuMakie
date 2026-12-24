@@ -21,6 +21,8 @@ state_of(core::At{Core}, number::Int) = number == KEPT ? core.play.first : core.
 
 "Whether a transition plays, so that the next picture is another one although no message came."
 is_playing(core::At{Core}) = address(core.play) != 0
+"Whether the figure moves by itself: a transition plays, or the figure has an animation."
+is_moving(core::At{Core}) = is_playing(core) || is_animated(core)
 
 # The fields of `play`: the `seconds` that it takes, and `ease`, which says how much of the change has happened after equal parts of that time.
 function read_play!(core::At{Core}, r::At{Reader}, count::Int)
@@ -154,11 +156,14 @@ end
 
 """
 Write the commands for the picture at the time `now`, in seconds from any start, and return them. The other arguments are those of
-[`draw!`](@ref). Without a transition, this is the same as `draw!`.
+[`draw!`](@ref). Without a transition and an animation, this is the same as `draw!`.
 """
 function draw_now!(core::At{Core}, now::Float64, width::Int, height::Int, px::Float32)
     open_list!(core)
-    is_playing(core) || return draw!(core, width, height, px)
+    isempty(core.states) || advance!(core, core.states[1], now)
+    if !is_playing(core)
+        return draw!(core, width, height, px)
+    end
     play = core.play
     ## The first picture can take long, because it may need new shaders. So the time runs from the second one on.
     play.pictures < 2 && (play.began = now)
