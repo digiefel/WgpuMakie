@@ -1,0 +1,253 @@
+# # Animations
+#
+# Most arrays of a figure are data from the program. An *animation* is a part of the figure whose arrays the graphics card computes: at each
+# refresh of the screen, a shader makes the next values from the present ones. The core only says which shaders run, so an animation of a
+# million particles costs it as little as one of ten, and it goes on while the program does something else.
+#
+# This animation has a fluid, in 512 x 256 cells, that carries a million particles. The particles are the points of a plot:
+#
+#     put array         number 7    1,000,000 positions
+#     put array         number 8    512 x 256 cells
+#     put plot          number 3    kind shapes    position = array 7
+#     put animation     number 1    arrays [7, 8]    rate 60    parameters …
+#                       programs: 1 reads cells, writes cells    2 reads positions and cells, writes positions
+#                       steps [1, 1, 1, 1, 2]
+#
+# A shader can't change an array that it reads, because other pieces still need the old values. So each array that a program writes has a second
+# buffer, its *spare*. The program writes the spare, and then the two change places. The plots use the array as always, and get the new buffer
+# with their next picture:
+#
+#                      program 1         program 1         program 2
+#     cells        A ───────────▶ B  ───────────▶ A
+#     positions    C ───────────────────────────────────────────────▶ D ──▶ the plot draws D
+#
+# A program can also add to the entries of an array, many pieces to the same entry, for example to count the particles in each cell. For this it
+# has the array itself and not the spare, and needs no order among the pieces.
+#
+# The animation runs by the time that the host tells with each picture, as transitions do. While a transition plays, the
+# kept figure still needs its buffers, so an array that both figures have gets another one, as when a message changes it. The transition then
+# goes from the values that the array had to those that the animation gives it meanwhile.
+
+# The most rounds for one picture. A graphics card that can't keep up shows a slower animation, and not ever fewer pictures.
+const MOST_ROUNDS = 4
+# The pieces that a shader computes together, and the most of such groups in a row: see `WgpuMakieWebGPUExt`.
+const TOGETHER_PIECES, MOST_GROUPS = 64, 1024
+
+# ## Reading
+
+function read_animation!(core::At{Core}, r::At{Reader}, count::Int)
+    figure = core.figure
+    skip!(r)
+    number = whole!(r)
+    check_number(r, figure.animations, number)
+    while length(figure.animations) < number
+        region = figure.region
+        push!(figure.animations, new!(region, Animation(false, 0, Items{AnimatedArray}(region), Items{Program}(region), Items{Int}(region), Items{Int}(region),
+            Items{UInt32}(region), new_id!(core), true, new_id!(core), -1, 0, 0)))
+    end
+    animation = figure.animations[number]
+    animation.exists && remove_animation!(core, number)
+    animation.exists, animation.last, animation.due, animation.rounds = true, -1, 0, 0
+    for _ in 2:count
+        field = name!(r)
+        if field == name"rate"
+            animation.rate = number!(r)
+        elseif field == name"parameters"
+            read_parameters!(core, animation, r)
+        elseif field == name"arrays"
+            for _ in 1:list!(r)
+                push!(animation.arrays, AnimatedArray(whole!(r), 0, 0))
+            end
+        elseif field == name"programs"
+            for _ in 1:list!(r)
+                read_program!(core, animation, r)
+            end
+        elseif field == name"start"
+            read_order!(animation.start, r)
+        elseif field == name"steps"
+            read_order!(animation.steps, r)
+        else
+            skip!(r)
+        end
+    end
+    return nothing
+end
+function read_order!(order::List{Int}, r::At{Reader})
+    for _ in 1:list!(r)
+        push!(order, whole!(r))
+    end
+    return nothing
+end
+function read_parameters!(core::At{Core}, animation::At{Animation}, r::At{Reader})
+    before = length(animation.parameters)
+    empty!(animation.parameters)
+    for _ in 1:list!(r)
+        push!(animation.parameters, whole!(r))
+    end
+    ## A uniform buffer has rows of 4 words, and can't be empty.
+    while length(animation.parameters) & 3 != 0 || isempty(animation.parameters)
+        push!(animation.parameters, 0)
+    end
+    length(animation.parameters) == before || buffer!(core.commands, animation.uniform, 4 * length(animation.parameters), UNIFORM)
+    animation.changed = true
+    return nothing
+end
+
+# The fields of a program come in this order: `reads`, `writes`, `adds`, `over` and `text`.
+function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
+    map!(r)
+    skip!(r)
+    reads = whole!(r) % UInt32
+    skip!(r)
+    writes = whole!(r) % UInt32
+    skip!(r)
+    adds = whole!(r) % UInt32
+    skip!(r)
+    over = whole!(r)
+    skip!(r)
+    count = bytes!(r)
+    text = r.at
+    pass!(r, count)
+    code = set_length!(core.shader, count)
+    copy_bytes!(place_of(code, 1), text, count)
+    key = mixed(mixed(mixed(NO_LETTERS, UInt64(reads)), UInt64(writes)), UInt64(adds))
+    for letter in code
+        key = add_letter(key, letter)
+    end
+    known = find(core.pipelines, key)
+    if known == 0
+        bindings = empty!(core.bindings)
+        push!(bindings, Binding(READS_UNIFORM, COMPUTING))
+        for _ in 1:count_ones(reads)
+            push!(bindings, Binding(READS_BUFFER, COMPUTING))
+        end
+        for _ in 1:(count_ones(writes) + count_ones(adds))
+            push!(bindings, Binding(WRITES_BUFFER, COMPUTING))
+        end
+        known = Int(new_id!(core))
+        put!(core.pipelines, key, known)
+        compute_pipeline!(core.commands, known % UInt32, code, bindings)
+    end
+    push!(animation.programs, Program(known % UInt32, reads, writes, adds, over))
+    return nothing
+end
+
+function remove_animation!(core::At{Core}, number::Int)
+    animation = core.figure.animations[number]
+    animation.exists || return nothing
+    animation.exists = false
+    for array in animation.arrays
+        array.spare == 0 || drop_buffer!(core.commands, array.spare)
+    end
+    animation.rounds > 0 && drop_group!(core.commands, animation.group)
+    isempty(animation.parameters) || drop_buffer!(core.commands, animation.uniform)
+    foreach(empty!, (animation.arrays, animation.programs, animation.start, animation.steps, animation.parameters))
+    return nothing
+end
+
+"Give the parameter at `place` of an animation, counted from 0 in words of 32 bits, another value. The arrays go on from what they are."
+function set_parameter!(core::At{Core}, number::Int, place::Int, value::Float32)
+    animation = core.states[1].animations[number]
+    animation.parameters[place + 1] = reinterpret(UInt32, value)
+    animation.changed = true
+    return nothing
+end
+
+# ## Running
+
+"Whether the figure has an animation, so that the next picture is another one although no message came."
+function is_animated(core::At{Core})
+    isempty(core.states) && return false
+    for animation in core.states[1].animations
+        animation.exists && return true
+    end
+    return false
+end
+
+# Bring the animations of a figure to the time `now`.
+function advance!(core::At{Core}, figure::At{Figure}, now::Float64)
+    for animation in figure.animations
+        animation.exists || continue
+        animation.last >= 0 && (animation.due += max(now - animation.last, 0.0) * animation.rate)
+        animation.last = now
+        ## A picture of the transition needs the first values at once.
+        animation.rounds == 0 && is_playing(core) && start_animation!(core, figure, animation)
+        ## The time between two refreshes is never quite the same. With a part of a round to spare, a screen with 60 refreshes per second still
+        ## gets one round for each, and not none and then two.
+        rounds = unsafe_trunc(Int, min(animation.due + 0.3, Float64(MOST_ROUNDS)))
+        rounds > 0 || continue
+        animation.due = rounds == MOST_ROUNDS ? 0.0 : animation.due - rounds
+        compute!(core.commands)
+        animation.rounds == 0 && run!(core, figure, animation, animation.start)
+        for _ in 1:rounds
+            run!(core, figure, animation, animation.steps)
+        end
+        animation.rounds += rounds
+    end
+    return nothing
+end
+# Until the first round, each picture computes the first values anew: the host may not have had the shaders for the picture before.
+function start_animations!(core::At{Core}, figure::At{Figure})
+    for animation in figure.animations
+        animation.exists && animation.rounds == 0 && start_animation!(core, figure, animation)
+    end
+    return nothing
+end
+function start_animation!(core::At{Core}, figure::At{Figure}, animation::At{Animation})
+    isempty(animation.start) && return nothing
+    compute!(core.commands)
+    return run!(core, figure, animation, animation.start)
+end
+
+# Run programs one after the other. Each reads what the ones before have written.
+function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, order::List{Int})
+    list = core.commands
+    ## The programs can move the markers of a large plot, so other ones may be the nearest in their places: see `large.jl`.
+    core.nearest_of = NOTHING
+    if animation.changed
+        animation.changed = false
+        write_words!(list, animation.uniform, animation.parameters)
+    end
+    for number in order
+        program, arrays = animation.programs[number], animation.arrays
+        resources, pieces = empty!(core.resources), 0
+        push!(resources, animation.uniform)
+        for (k, array) in enumerate(arrays)
+            is_in(program.reads, k) && push!(resources, figure.arrays[array.number].buffer)
+        end
+        for k in 1:length(arrays)
+            is_in(program.writes, k) || continue
+            part = figure.arrays[arrays[k].number]
+            make_spare!(core, arrays, k, part.bytes)
+            push!(resources, arrays[k].spare)
+            pieces = length(part)
+        end
+        for (k, array) in enumerate(arrays)
+            is_in(program.adds, k) && push!(resources, figure.arrays[array.number].buffer)
+        end
+        program.over == 0 || (pieces = length(figure.arrays[arrays[program.over].number]))
+        pieces == 0 && continue
+        group!(list, animation.group, program.pipeline, resources)
+        groups = cld(pieces, TOGETHER_PIECES)
+        dispatch!(list, program.pipeline, animation.group, min(groups, MOST_GROUPS), cld(groups, MOST_GROUPS))
+        for k in 1:length(arrays)
+            is_in(program.writes, k) || continue
+            array, part = arrays[k], figure.arrays[arrays[k].number]
+            old = part.is_kept ? UInt32(0) : part.buffer
+            keep_buffer!(core, part)
+            arrays[k] = AnimatedArray(array.number, old, array.bytes)
+            part.buffer = array.spare
+            part.made += 1
+        end
+    end
+    return nothing
+end
+is_in(bits::UInt32, k::Int) = bits >> (k - 1) & 1 != 0
+function make_spare!(core::At{Core}, arrays::List{AnimatedArray}, k::Int, bytes::Int)
+    array = arrays[k]
+    array.spare != 0 && array.bytes == bytes && return nothing
+    spare = array.spare == 0 ? new_id!(core) : array.spare
+    buffer!(core.commands, spare, max(bytes, 4), STORAGE | INDEX)
+    arrays[k] = AnimatedArray(array.number, spare, bytes)
+    return nothing
+end
