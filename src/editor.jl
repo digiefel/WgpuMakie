@@ -189,7 +189,7 @@ function window_services(screen::Screen)
     return (;
         lock = FIGURE_LOCK, start = on_main_thread!, update_once, screen.updated,
         fingers = () -> FINGERS[], moves_scenes = true,
-        open = title -> Screen(; title, visible = true, toolbar = false),
+        open = title -> Screen(; title, visible = true, toolbar = false, viewer = :rust),
     )
 end
 # A `JuliaScreen` looks for changes only while no other task has the lock.

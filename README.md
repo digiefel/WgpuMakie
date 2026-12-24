@@ -11,23 +11,27 @@ WgpuMakie.activate!()
 fig = scatter(1:10, rand(10))
 display(fig)              # opens a window
 save("points.png", fig)
-save("points.svg", fig)   # vector shapes, one group for each plot
 ```
 
 As in GLMakie, `display` shows each new figure in the window that is already open, which draws it
 at once. `display(WgpuMakie.Screen(), fig)` opens a window of its own for `fig`.
 
-The viewer, the Rust library that draws the figure, comes prebuilt: Pkg installs it with
-WgpuMakie, for macOS on Apple silicon, Linux on x86-64 and Windows on x86-64. To work on the Rust
-code, develop WgpuMakie from a clone of this repository and build the viewers there. WgpuMakie then
-loads those builds in place of the prebuilt ones:
+The *viewer*, the library that draws the figure, comes prebuilt: Pkg installs it with
+WgpuMakie, for macOS on Apple silicon, Linux on x86-64 and Windows on x86-64. It is written in Julia. WgpuMakie also
+has an older one in Rust, for `viewer = :rust`. To work on the code of either, develop WgpuMakie from a clone of this
+repository and build the viewers there. WgpuMakie then loads those builds in place of the prebuilt ones:
 
 ```bash
+julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+julia --project=gen/core gen/core/build.jl library          # the viewer in windows and image files
+julia --project=gen/core gen/core/build.jl web              # the web viewer
+
+# The same two in Rust
 cd crates && cargo build --release -p wgpu-makie-library   # the viewer in windows and image files
-sh web/build.sh                                             # the web viewer
+sh web/build.sh
 ```
 
-Rebuild after each change to the Rust code: WgpuMakie loads an old build without a warning, and
+Rebuild after each change in `src/viewer` or `src/host`, or to the Rust code: WgpuMakie loads an old build without a warning, and
 with no build it loads the prebuilt viewer.
 
 To publish new viewers, raise the version in `Project.toml` and push it to `main`. The workflow
@@ -51,8 +55,20 @@ its own: `display(Grafico.plot_editor(fig))`. Ctrl+Z takes back the last edit th
 
 ## How it runs
 
-Julia keeps the figure, and the viewer draws it. The viewer is a Rust library, `wgpu_makie_viewer`,
-that Julia loads into its own process. Julia hands it messages by calling its C functions: each
+Julia keeps the figure, and the viewer draws it. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the
+viewer to one file for the desktop, which draws with the library of [wgpu-native](https://github.com/gfx-rs/wgpu-native), and
+to one for web pages. Neither contains Julia or its garbage collector, so other programs can use the viewer too.
+
+On Linux and Windows the windows have a thread of the library, so they follow their size, show their figure and close while the
+REPL computes or collects garbage. Makie answers the user on Julia's main thread, so zooming waits for the REPL. On macOS, the
+windows wait for the main thread, and the thread of the library only draws.
+
+Pkg installs the web viewers too. `WgpuMakie.web_viewer_folder()` gives the folder of the one in Julia, and a web page
+imports `openViewer` from its `page.js`. With `viewer = :rust`, it gives the folder of the other one, with `viewer.js`.
+
+## The viewer in Rust
+
+With `viewer = :rust`, the viewer is the library `wgpu_makie_viewer`, which Julia loads into its own process. Julia hands it messages by calling its C functions: each
 message starts with its length in 4 bytes, little-endian, and holds MessagePack. The viewer replies
 with messages of the same form, which wait in a queue until Julia takes them.
 
@@ -87,29 +103,6 @@ be handled on the main thread, which is the REPL's: a task there hands them to t
 but its figure still draws every change that Julia sends from another thread. The same messages
 reach a viewer in a desktop client or a web page.
 
-## The viewer in Julia
-
-A second viewer, written in Julia, is going to replace the Rust library. It draws figures in windows, pictures and web
-pages:
-
-```julia
-WgpuMakie.activate!(viewer = :julia)
-```
-
-[StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles it to one file for the desktop, which draws with the
-library of [wgpu-native](https://github.com/gfx-rs/wgpu-native), and to one for web pages. Neither contains Julia or its garbage
-collector, so other programs can use the viewer too. In a clone, build the one for the
-desktop first, and again after each change in `src/viewer` or `src/host`:
-
-```bash
-julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-julia --project=gen/core gen/core/build.jl library
-```
-
-On Linux and Windows the windows have a thread of the library, so they follow their size, show their figure and close while the
-REPL computes or collects garbage. Makie answers the user on Julia's main thread, so zooming waits for the REPL. On macOS, the
-windows wait for the main thread, and the thread of the library only draws.
-
 ## The Rust crates
 
 The viewer is a set of crates in [`crates/`](crates/):
@@ -120,15 +113,13 @@ The viewer is a set of crates in [`crates/`](crates/):
 | `wgpu-makie-scene` | the scene of a figure: cameras, axis ticks, hit testing, linked axes, simplified lines for very many points |
 | `wgpu-makie-render` | drawing with `wgpu`: lines, markers, meshes, surfaces, volumes, and a picking pass that tells which plot is under the pointer |
 | `wgpu-makie-editor` | the editor's panels and tools, drawn with `egui` |
-| `wgpu-makie-svg` | the SVG writer that `save("x.svg", fig)` uses |
+| `wgpu-makie-svg` | the figure as an SVG, which goes away with these crates |
 | `wgpu-makie-native` | the windows of the viewer, one event loop for all of them, a drawing thread for each figure, and drawing without a window for `save` |
 | `wgpu-makie-library` | the viewer as the C library `wgpu_makie_viewer`, which Julia loads |
 | `wgpu-makie-embed` | the viewer without a window of its own, for an application that gives it one |
 | `wgpu-makie-web` | the viewer compiled to WebAssembly, which draws with WebGPU in a page |
 
-Pkg installs the web viewer too. `WgpuMakie.web_viewer_folder()` gives its folder, which holds
-`viewer.js`, `pixels.js` and the WebAssembly module; a web page imports `openViewer` from
-`viewer.js`. To build it in a clone, run [`web/build.sh`](web/build.sh), as shown above. It
+To build the web viewer in Rust in a clone, run [`web/build.sh`](web/build.sh), as shown above. It
 needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the version in
 `crates/Cargo.lock`.
 

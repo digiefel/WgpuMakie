@@ -19,6 +19,39 @@
 # A piece is left out only if everything in the rectangle around it is nearer than its nearest corner (`hidden.wgsl`), so the picture is
 # the same as with all pieces.
 #
+# ## Markers in the same place
+#
+# That rule leaves out few markers of a time series. Each one lies a bit to the right of the one before, so of nearly every marker a rim
+# stays visible that is much narrower than a pixel. So of the markers whose centers lie in the same quarter of a pixel, a *place*, only the
+# nearest is drawn:
+#
+#     ┌─────────┬─────────┐
+#     │ ·3      │         │      one pixel with its four places, and the centers of five markers:
+#     │     ·7  │     ·4  │      of 3 and 7, only 7 is drawn, because it is nearer.
+#     ├─────────┼─────────┤      4, 5 and 9 are alone in their places
+#     │   ·9    │         │
+#     │         │  ·5     │
+#     └─────────┴─────────┘
+#
+# A marker that is left out would stick out by at most the diagonal of a place, 0.7 pixels, so the picture changes a little at the edges of
+# a cloud of markers. To change nothing else, all these markers are drawn as well:
+#
+#   - all of a plot that has several colors in one place: red and blue markers in turn look purple only if the rims of all are there, and
+#     a rare color would show too much if the markers around it were missing
+#   - those with a stroke, for the same reason
+#   - those of less than two pixels, because many of them in one pixel cover more of it than one does
+#   - those under a marker that has no color
+#   - those of a plot whose markers differ in size, turn or outline
+#
+# ## Markers in order
+#
+# In a 2D axis the visible markers are drawn in the order of their places on the screen (`sorted.wgsl`), which a graphics card does faster.
+# With an M1 Pro, a zoom of 10 million markers at 3000 x 1726 pixels takes, in milliseconds:
+#
+#     markers of 16 pixels       hidden ones left out    and one for each place    and in order
+#     sorted by x                448                     100                       57
+#     in no order                 90                      87                       75
+#
 # Only a tie can come out differently. Where two meshes cross, a place in a pixel can have the same depth in both, and then the one that
 # is drawn later is on top. That can be the other one for a single picture, in which one of them comes into sight.
 #
@@ -121,7 +154,6 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     layers = in_parts && find_depths!(core, figure, plots)
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts
-    in_parts && make_farthest!(core, figure)
     if layers
         ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
@@ -136,6 +168,9 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         way = is_thinned(core, figure.scenes[plot.scene], plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : ALL_PIECES
         plot.changed |= way != plot.way || layers != plot.has_layers
         plot.way, plot.has_layers = way, layers
+        keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
+        plot.changed |= keeps_nearest != plot.keeps_nearest
+        plot.keeps_nearest = keeps_nearest
         layers || continue
         first = 4 * place(KINDS[plot.kind], KINDS[plot.kind].roles.layers)
         numbers = (Float32(next >> 16), Float32(next & 0xffff), Float32(plot.depth))
@@ -145,6 +180,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         end
         next += count_layers(core, plot)
     end
+    in_parts && make_farthest!(core, figure, plots)
     return nothing
 end
 
@@ -253,16 +289,21 @@ end
 # Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
 const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 32 * 341
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
+const CELLS = 64                     # as in `sorted.wgsl`
 
 tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
 
 # Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
-function make_farthest!(core::At{Core}, figure::At{Figure})
-    core.farthest_size == core.size && return nothing
-    core.farthest_size = core.size
+function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
+    has_places = core.has_places
+    for k in plots
+        has_places |= figure.plots[k].keeps_nearest
+    end
+    core.farthest_size == core.size && core.has_places == has_places && return nothing
+    core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
     list, (columns, rows) = core.commands, tiles(core)
-    buffer!(list, core.farthest, 4 * (1 + (TILE_DEPTHS + 4 * TILE^2) * columns * rows), STORAGE)
-    pipeline = shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+    buffer!(list, core.farthest, 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * columns * rows), STORAGE)
+    pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
@@ -274,7 +315,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure})
 end
 
 # A pipeline for a computation that knows nothing of the kinds of plots.
-function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::UInt32, bindings::Tuple)
+function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::Features, bindings::Tuple)
     key = mixed(reinterpret(UInt64, code), UInt64(features))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
@@ -285,7 +326,7 @@ function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, feature
     return id
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
-list_pipeline!(core::At{Core}, feature::UInt32) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
+list_pipeline!(core::At{Core}, feature::Features) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
@@ -295,7 +336,7 @@ function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     ## A new buffer is full of zeros. So nothing counts as visible in the last picture, and the next one draws all that is visible.
     selection.count, selection.is_line, selection.is_outdated = count, is_line, false
     buffer!(list, selection.bits, 4 * 66 * cld(count, TESTED), STORAGE)
-    buffer!(list, selection.lists[1], 4 * (count + 1), STORAGE)
+    buffer!(list, selection.lists[1], 4 * (count + 1 + 2 * CELLS^2), STORAGE)
     buffer!(list, selection.lists[2], 4 * (is_line ? 1 : count + 1), STORAGE)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
     buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4, STORAGE)
@@ -303,7 +344,7 @@ function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
 end
 
 # Bring the groups up to date that decide which of its pieces are drawn.
-function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32)
+function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
     corners = kind.pieces == EACH_PLACE ? 3 * length(array_of(core, plot, kind.roles.faces)) : 4
     write_whole!(list, selection.draws, 0, (corners,))
@@ -313,26 +354,35 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
-        tests = test_features(core, plot, features)
+        tests = test_features(plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
-        keeps_highest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, tests | DEPTH), resources!(core, plot, kind, tests | DEPTH))
+        plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
+        is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | FIRST), resources!(core, plot, kind, tests | SORTS))
         group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
 end
-test_features(core::At{Core}, plot::At{Plot}, features::UInt32) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (keeps_highest(core, plot) ? HIGHEST : 0x00000000)
+test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (plot.keeps_nearest ? NEAREST : Features(0))
+find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
 
-# Whether only the nearest marker with its center in a pixel is drawn. The markers have to look the same but for their colors.
-function keeps_highest(core::At{Core}, plot::At{Plot})
+# Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
+# all that shows of many markers in a row, so each of them counts. Without layers, the shader can't compare the colors.
+function can_keep_nearest(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
-    kind.pieces == EACH_POINT && hides(core, plot) || return false
-    return !(has_array(plot, SIZE_PLACE) || has_array(plot, ROTATION_PLACE))
+    roles = kind.roles
+    kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) && features_of(core, plot) & (RIM | PICTURE) == 0 || return false
+    has_array(plot, roles.color) && !plot.has_layers && return false
+    (has_array(plot, roles.size) || has_array(plot, roles.rotation) || has_array(plot, roles.outline)) && return false
+    ## In most plots the size of the markers is in pixels of the figure. If all are tiny, the shader would keep each of them.
+    space_of(plot, roles.markerspace) == PIXELS && value_of(plot, kind, roles.transform_marker) == 0 || return true
+    first = 4 * place(kind, roles.size)
+    return min(abs(plot.values[first + 1]), abs(plot.values[first + 2])) * value_of(plot, kind, roles.filled) * core.px >= 2
 end
-const SIZE_PLACE, ROTATION_PLACE = 3, 6
+const PIXELS = 1   # as in `Scene` in `common.wgsl`
 
 function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
-    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.rest...))
+    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.rest...))
     selection.count = 0
     return nothing
 end
@@ -364,11 +414,14 @@ function choose_points!(core::At{Core})
     return nothing
 end
 
-# Find the nearest marker for each pixel.
-function find_highest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::UInt32)
+# Find the nearest marker for each place, and whether a place has several colors.
+function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
+    core.nearest_of = plot.selection.bits
     list, (columns, rows) = core.commands, tiles(core)
-    dispatch!(list, shared_pipeline!(core, FARTHEST, HIGHEST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    dispatch!(list, shared_pipeline!(core, FARTHEST, NEAREST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
+    has_array(plot, kind.roles.color) &&
+        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
     return nothing
 end
 
@@ -376,7 +429,7 @@ end
 function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
     compute!(list)
-    dispatch!(list, shared_pipeline!(core, FARTHEST, 0x00000000, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    dispatch!(list, shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
@@ -384,11 +437,23 @@ function test_pieces!(core::At{Core}, group::Group)
             plot = figure.plots[k]
             plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             kind = KINDS[plot.kind]
-            tests = test_features(core, plot, features_of(core, plot))
-            keeps_highest(core, plot) && find_highest!(core, plot, kind, tests | DEPTH)
+            tests = test_features(plot, features_of(core, plot))
+            plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, plot, kind, find_features(core, plot, tests))
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
+            is_sorted(plot) && sort_visible!(core, plot, kind, tests)
         end
+    end
+    return nothing
+end
+
+# Whether the visible markers are drawn in the order of their places on the screen. In 3D two of them can have the same depth, and then the
+# later one of the plot has to stay on top.
+is_sorted(plot::At{Plot}) = plot.has_layers && KINDS[plot.kind].pieces == EACH_POINT
+function sort_visible!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, tests::Features)
+    groups = cld(plot.selection.count, TESTED)
+    for (step, count) in ((FIRST, groups), (SECOND, 1), (THIRD, groups))
+        dispatch!(core.commands, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | step), plot.selection.sort_group, count)
     end
     return nothing
 end

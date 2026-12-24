@@ -1,6 +1,6 @@
 name = "WgpuMakie"
 uuid = "7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d"
-version = "0.3.2"
+version = "0.8.0"
 authors = ["Davide Lombardo <dlombardo32@gmail.com>"]
 
 [deps]
@@ -31,7 +31,7 @@ Grafico = "8a9b0c1d-2e3f-4a5b-8c9d-0e1f2a3b4c5d"
 [sources]
 # The tests use Grafico at a fixed commit, so that a change on its main branch cannot break them.
 # Move the commit forward together with the tests.
-Grafico = {url = "https://github.com/digiefel/Grafico", rev = "6e7bc7efeaff51e9918071f2c1726a7f324a00c7"}
+Grafico = {url = "https://github.com/digiefel/Grafico", rev = "1bcd0d4a6379b9ae75e06b63f18f6770702682d8"}
 
 [extensions]
 WgpuMakieGraficoExt = "Grafico"

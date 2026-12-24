@@ -1032,5 +1032,5 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
         end
     end
 
-    WgpuMakie.activate!(; viewer = :rust)
+    WgpuMakie.activate!(; viewer = :julia)
 end
