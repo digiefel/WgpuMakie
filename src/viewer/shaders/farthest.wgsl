@@ -28,7 +28,10 @@ fn farthest_pixel(at: vec2u) -> f32 {
 @compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) tiles: vec3u) {
   let first = 1 + 1365 * tiles.x * tiles.y + 64 * (256 * (tile.y * tiles.x + tile.x) + local);
   for (var i = first; i < first + 64; i++) { farthest[i] = 2; }
-  if (all(tile.xy == vec2u(0)) && local == 0) { farthest[arrayLength(&farthest) - 1] = 0; }
+  if (all(tile.xy == vec2u(0)) && local == 0) {
+    farthest[0] = f32(tiles.x);
+    farthest[arrayLength(&farthest) - 1] = 0;
+  }
 }
 //#else
 @compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_id) id: vec3u, @builtin(num_workgroups) tiles: vec3u) {

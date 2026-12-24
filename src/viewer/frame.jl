@@ -489,6 +489,7 @@ function draw_groups!(core::At{Core})
         see_through = has_plots(core, group, true)
         resolved = see_through ? NOTHING : shown_in
         if is_in_parts(core, group)
+            drop_covered!(core, group)
             render!(list, Attachment(PICTURE_COLORS, NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
             draw!(core, group, HIDING_PASS)
             test_pieces!(core, group)

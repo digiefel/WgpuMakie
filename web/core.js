@@ -23,7 +23,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   let time, before, isNew, waits
   const core = (await WebAssembly.instantiate(module, {})).exports
   const start = () => {
-    const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1))
+    const own = id = core.viewer_open()
+    core.viewer_allow(id, Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1))
     px = 1, shown = undefined, time = before = 0, isNew = waits = false
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.

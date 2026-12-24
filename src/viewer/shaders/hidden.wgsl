@@ -63,11 +63,27 @@ fn farthest_at(at: vec2u, k: u32) -> f32 {
   return farthest[1 + 1365 * (tile.y * u32(farthest[0]) + tile.x) + before + (place.y << (6 - k)) + place.x];
 }
 
-fn is_visible(piece: u32) -> bool {
-  //#if NEAREST
+//#if NEAREST
+// Whether a nearer marker has its center in the same place, and all markers there have one color.
+fn is_covered(piece: u32) -> bool {
   let center = center_of(piece);
   // The computation that found the nearest one may round a depth in another way.
-  if (center.at > 0 && farthest[arrayLength(&farthest) - 1] == 0 && center.depth > bitcast<u32>(farthest[center.at]) + 2) { return false; }
+  return center.at > 0 && farthest[arrayLength(&farthest) - 1] == 0 && center.depth > bitcast<u32>(farthest[center.at]) + 2;
+}
+//#end
+
+//#if DROPS
+// Drop the markers of the last picture that are no longer the nearest in their places. Each invocation looks at 16 of them.
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  let first = 1 + 16 * (64 * group.x + local);
+  for (var i = first; i < min(first + 16, 1 + list[0]); i++) {
+    if (is_covered(list[i])) { list[i] = DROPPED; }
+  }
+}
+//#else
+fn is_visible(piece: u32) -> bool {
+  //#if NEAREST
+  if (is_covered(piece)) { return false; }
   //#end
   // The rectangle around the piece in pixels of the scene, and the depth of its nearest corner.
   var low = vec2f(1e30);
@@ -125,4 +141,5 @@ fn is_visible(piece: u32) -> bool {
   //#end
   bits[word] = now;
 }
+//#end
 //#end

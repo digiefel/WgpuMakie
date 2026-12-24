@@ -33,6 +33,9 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   var out: Corner;
   out.at = NOWHERE;
   out.piece = i;
+  //#if LISTED
+  if (i == DROPPED) { return out; }
+  //#end
   //#if WRITTEN
   out.late = f32(i) / f32(position_count());
   //#end

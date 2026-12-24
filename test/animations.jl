@@ -176,8 +176,7 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         fig, plot = dots(wave)
         animate!(plot, drift; parameters = (; velocity))
         film = Film(fig)
-        ## The picture of a change also has the markers of the picture before, so the next one is compared.
-        foreach(film, (0, 1 / 60, 2 / 60, 3 / 60))
+        foreach(film, (0, 1 / 60, 2 / 60))
         expected = Film(dots(after((; positions = wave, velocity), fill(drift, 3)...).positions)[1])
         expected(0)
         @test film(3 / 60) == expected(0)

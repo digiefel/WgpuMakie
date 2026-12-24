@@ -53,6 +53,7 @@ struct Selection <: Record
     block_group::UInt32
     list_group::UInt32
     sort_group::UInt32
+    drop_group::UInt32
     rest::NTuple{2, UInt32}
 end
 
@@ -341,6 +342,8 @@ struct Core <: Record
     group_plots::Items{Int}
 end
 
+# Every graphics card allows 128 MB in a buffer.
+const EVERY_CARD_ALLOWS = 2^27
 "Make a core in new memory from the host, whose graphics card allows `largest_buffer` bytes in a buffer."
 function open_core(largest_buffer::Int)
     core = At{Core}(take(sizeof(Core)))
@@ -533,7 +536,7 @@ end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))

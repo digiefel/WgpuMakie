@@ -382,11 +382,11 @@ end
 function added_buffers(features::Features)
     reads(name, mask, stages) = AddedBuffer(name, features & mask != 0 ? READS_BUFFER : NO_ACCESS, UInt8(stages))
     writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
-    ## `FINDS` and `SORTS` need where the pieces are, as `TESTS` do, but other buffers.
+    ## `FINDS`, `SORTS` and `DROPS` need where the pieces are, as `TESTS` do, but other buffers.
     tests, lengths = features & (FINDS | SORTS) == 0 ? TESTS : Features(0), features & SORTS == 0 ? FIRST | SECOND | THIRD : Features(0)
     return (
         reads(LENGTHS_BUFFER, DASHES, FRAGMENT), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, tests | CHOOSES | SORTS), writes(LIST_BUFFER, SORTS),
+        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS), writes(LIST_BUFFER, SORTS | DROPS),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)
