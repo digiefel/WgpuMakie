@@ -95,6 +95,12 @@ jobs:
           version=$(grep -A1 '^name = "wasm-bindgen"$' crates/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
           cargo install wasm-bindgen-cli --version "$version" --locked
       - run: sh web/build.sh web-viewer
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl web
+      - run: cp web/page.js web/core.js web/host.js web/core.wasm web-viewer/
       - run: tar -czf wgpu-makie-web.tar.gz -C web-viewer .
       - uses: actions/upload-artifact@v4
         with:

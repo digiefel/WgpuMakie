@@ -27,6 +27,7 @@ const VIEWER_LIBRARY_LOCK = ReentrantLock()
 function viewer_library()
     @lock VIEWER_LIBRARY_LOCK begin
         isnothing(VIEWER_LIBRARY[]) || return VIEWER_LIBRARY[]
+        Desktop.take_windows!(:rust)
         handle = Libdl.dlopen(viewer_library_path())
         f(name) = Libdl.dlsym(handle, name)
         lib = ViewerLibrary(f(:wm_start), f(:wm_pump), f(:wm_open), f(:wm_send), f(:wm_next_length), f(:wm_take), f(:wm_close), f(:wm_take_released), nothing, nothing)

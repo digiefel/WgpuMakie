@@ -12,12 +12,12 @@ Each script opens an interactive viewer window showing one `WgpuMakie` or `Grafi
 - `06_10m_points_lod.jl`: 10,000,000-point curve drawn as a simplified line that keeps its spikes.
 - `07_live_streaming_60hz.jl`: Live 2-channel `Observable` waveform and peak marker updated at 60 Hz.
 - `08_linked_axes_and_3d_compose.jl`: Multi-panel figure with linked linear and `log10` 2D axes, a colorbar, and a 3D `Axis3` scene.
-- `09_annotations_and_fit_labels.jl`: Declarative annotations (`:fit_label`, `:callout`, `:arrow`, `:vspan`, `:hline`, `:text`) that the editor changes like the rest of the plot.
-- `10_interactive_layout_insets_brush.jl`: Two plots with a zoom inset, a legend and a colorbar, which you can all drag to other places, and a `screen.brush_selection` callback.
+- `09_annotations_and_fit_labels.jl`: The result of a fit, a callout, an arrow, a span, a line and texts in a plot, which the editor changes like the rest of the plot.
+- `10_interactive_layout_insets_brush.jl`: Two plots with a zoom inset, a legend and a colorbar, and a function that runs when the user selects points.
 
-## Interactive Toolbar Modes
+## The editor of the viewer in Rust
 
-While the editor is open, drag any of these to change the layout of the figure:
+This editor is a panel of the window, with `WgpuMakie.activate!(viewer = :rust)`. While it is open, drag any of these to change the layout of the figure:
 
 - **A plot**: drag it by the tab on its top edge. While the pointer is over a plot, the editor outlines its box, so the tab shows where the plot is even when its spines are hidden. With the `Edit` tool, you can also drag it by any point inside it. Drop it near a side of another plot to put it on that side, or in the middle to swap the two plots.
 - **A legend, colorbar or label**: drop it beside a plot, or beside another legend, colorbar or label. To place it along several plots, drop it just outside them, near the gap between two plots. You can also drop a legend inside any plot.
@@ -44,8 +44,9 @@ julia -i --project=examples examples/01_lines_scatter_2d.jl
 ## WebAssembly Viewer
 
 Build the viewer for web pages. A page draws a figure with `openViewer` of
-`web/viewer.js`, from the messages of `WgpuMakie.display_in_client`:
+`web/page.js`, from the messages of `WgpuMakie.display_in_client`:
 
 ```bash
-sh web/build.sh
+julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+julia --project=gen/core gen/core/build.jl web
 ```
