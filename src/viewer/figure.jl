@@ -157,6 +157,40 @@ struct Group
     raised::Bool
 end
 
+# A shader of an animation. The bits of `reads` and `writes` say which arrays of the animation it uses, the lowest bit for the first one.
+struct Program
+    pipeline::UInt32
+    reads::UInt32
+    writes::UInt32
+end
+
+# An array of an animation: its number in the figure, and the spare buffer with its size.
+struct AnimatedArray
+    number::Int
+    spare::UInt32
+    bytes::Int
+end
+
+struct Animation <: Record
+    exists::Bool
+    # How often per second all `steps` run.
+    rate::Float64
+    arrays::Items{AnimatedArray}
+    programs::Items{Program}
+    # The numbers of the programs that compute the first values, and of those that compute the next ones, in their order.
+    start::Items{Int}
+    steps::Items{Int}
+    # What all programs read, as words of 32 bits, and its buffer.
+    parameters::Items{UInt32}
+    uniform::UInt32
+    changed::Bool
+    group::UInt32
+    # The time of the last picture, or -1, how much of the next round has passed since the last one, and the number of rounds so far.
+    last::Float64
+    due::Float64
+    rounds::Int
+end
+
 "A figure as the core keeps it: its parts, each at the place of its number."
 struct Figure <: Record
     # The memory of its parts.
@@ -164,6 +198,7 @@ struct Figure <: Record
     arrays::Items{At{ArrayPart}}
     plots::Items{At{Plot}}
     scenes::Items{At{Scene}}
+    animations::Items{At{Animation}}
     # The scenes in the order in which they are drawn.
     order::Items{Int}
     # In the order in which they are drawn.
@@ -174,7 +209,7 @@ struct Figure <: Record
     # Changes with each message about the figure.
     version::Int
 end
-Figure(region::At{Region}) = Figure(region, Items{At{ArrayPart}}(region), Items{At{Plot}}(region), Items{At{Scene}}(region), Items{Int}(region), Items{Group}(region),
+Figure(region::At{Region}) = Figure(region, Items{At{ArrayPart}}(region), Items{At{Plot}}(region), Items{At{Scene}}(region), Items{At{Animation}}(region), Items{Int}(region), Items{Group}(region),
     (0, 0), false, 0)
 
 # An array that a shader mixes for each moment between two figures: its `uniform`, the numbers of values and the widths of the
@@ -186,6 +221,9 @@ struct Mix
     counts::NTuple{3, Int}
     widths::NTuple{3, Int}
     plot::Int
+    # The arrays that it mixes and the one with the result, and how often the first two had another buffer when the group was made.
+    arrays::NTuple{3, At{ArrayPart}}
+    made::Int
 end
 
 # The ticks of `plot`, which move with their axis, and the buffers for their points and for how much of each shows. `others` are the ticks of the
@@ -362,7 +400,19 @@ function read_message!(core::At{Core}, r::At{Reader})
             read_message!(core, r)
         end
     elseif op == name"put_array"
-        read_array!(core, r)
+        read_array!(core, r, true)
+    elseif op == name"make_array"
+        read_array!(core, r, false)
+    elseif op == name"put_animation"
+        read_animation!(core, r, count)
+    elseif op == name"put_parameters"
+        skip!(r)
+        animation = core.figure.animations[whole!(r)]
+        skip!(r)
+        read_parameters!(core, animation, r)
+    elseif op == name"remove_animation"
+        skip!(r)
+        remove_animation!(core, whole!(r))
     elseif op == name"put_plot"
         read_plot!(core, r, count)
     elseif op == name"put_scene"
@@ -423,8 +473,9 @@ function array_part!(figure::At{Figure}, r::At{Reader}, number::Int)
     return figure.arrays[number]
 end
 
-# The fields of an array come in this order: `number`, `width`, `size` and `dtype`. The host has its values.
-function read_array!(core::At{Core}, r::At{Reader})
+# The fields of an array come in this order: `number`, `width`, `size` and `dtype`. The host has its values, if it `has_values`. Otherwise a new
+# array is full of zeros, until an animation computes its values.
+function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     skip!(r)
     number = whole!(r)
     array = array_part!(core.figure, r, number)
@@ -450,7 +501,7 @@ function read_array!(core::At{Core}, r::At{Reader})
         array.bytes = bytes
         array.made += 1
     end
-    bytes > 0 && fill!(core.commands, array.buffer, number, bytes)
+    has_values && bytes > 0 && fill!(core.commands, array.buffer, number, bytes)
     return nothing
 end
 function remove_array!(core::At{Core}, number::Int)

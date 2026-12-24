@@ -226,14 +226,14 @@ function needs_frame(window::At{Window})
     figure, screen = window.figure, window.screen
     address(figure) == 0 && return false
     (figure.failed || (figure.drawn && !window.uncovered)) && return false
-    ## Wayland tells when the next picture of a transition is due.
+    ## Wayland tells when the next picture of a figure that moves is due.
     window.next_frame != C_NULL && plays(window) && return false
     ## A window that the user put aside has no size.
     return min(screen.width, screen.height) > 0
 end
 
-# Whether a transition plays in the window.
-plays(window::At{Window}) = address(window.figure) != 0 && !window.figure.failed && is_playing(window.figure.core)
+# Whether a transition or an animation runs in the window.
+plays(window::At{Window}) = address(window.figure) != 0 && !window.figure.failed && is_moving(window.figure.core)
 
 "Draw the figure of a window if it changed. Returns false if the window has to try again, because it gives no texture to draw on now."
 function draw_window!(window::At{Window})
@@ -244,10 +244,10 @@ function draw_window!(window::At{Window})
     ## The program has told nothing about the figure so far.
     if !isempty(figure.core.states)
         expect_frame!(window)
-        played = is_playing(figure.core)
+        played = is_moving(figure.core)
         run!(figure, screen, draw_now!(figure.core, now(window.app), screen.width, screen.height, Float32(window.scale)).items)
-        ## While a transition plays, the next picture is another one.
-        figure.drawn, window.uncovered = !is_playing(figure.core), false
+        ## While a transition or an animation runs, the next picture is another one.
+        figure.drawn, window.uncovered = !is_moving(figure.core), false
         window.pictures += 1
         ## The program may wait until the window shows the figure.
         (figure.failed || played && figure.drawn) && tell_program(window.app)
