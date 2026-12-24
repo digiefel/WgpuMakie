@@ -15,25 +15,10 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   fingers on a touchpad. `:zoom` zooms around the pointer, and `:pan` moves the axis in the
   direction of the scroll. A scroll with Cmd or Ctrl held and a pinch on a touchpad always zoom.
   Holding x or y limits a zoom or a pan to that direction.
-- `duration::Float64 = 0`: The seconds of animation in a saved SVG. With 0, the SVG is still.
-  Otherwise `save` sets the time of the figure, `events(fig).tick`, at each frame, and the SVG
-  plays the frames in turn, again and again:
-
-  ```julia
-  fig, ax, p = lines(x, sin.(x))
-  on(events(fig).tick) do tick
-      p[2] = sin.(x .+ tick.time)
-  end
-  save("wave.svg", fig; duration = 2, framerate = 30)
-  ```
-- `framerate::Float64 = 30`: The frames for each second of animation in a saved SVG.
-- `interpolate::Bool = true`: Blend each frame of a saved SVG into the next. Positions, sizes and
-  colors then change smoothly between frames, so fewer frames are enough. With `false`, the SVG
-  shows each frame unchanged until the next one, as for a counter. Text and changes in the shape of
-  a path always switch from frame to frame.
 - `toolbar::Bool = true`: Show the bar with the tools above the figure in a window.
-- `viewer::Symbol = :rust`: The program that draws. `:rust` is the viewer written in Rust, and
-  `:julia` the one written in Julia, which is going to replace it: see [`JuliaScreen`](@ref).
+- `viewer::Symbol = :julia`: The program that draws. `:julia` is the viewer written in Julia: see
+  [`JuliaScreen`](@ref). `:rust` is the one written in Rust.
+  On macOS, a Julia session can use only one of them.
 - `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
   when something changes, so the number is the speed of a zoom or a scroll while it goes on.
 """
@@ -43,6 +28,7 @@ mutable struct ScreenConfig
     px_per_unit::Union{Makie.Automatic, Float32}
     size::Tuple{Int, Int}
     scroll::Symbol
+    # `duration`, `framerate` and `interpolate` belong to the viewer in Rust, and go with its code.
     duration::Float64
     framerate::Float64
     interpolate::Bool
@@ -61,7 +47,7 @@ mutable struct ScreenConfig
         interpolate::Bool = true,
         toolbar::Bool = true,
         fps::Bool = false,
-        viewer::Symbol = :rust,
+        viewer::Symbol = :julia,
     )
         viewer in (:rust, :julia) || throw(ArgumentError("viewer must be :rust or :julia, not :$viewer"))
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
@@ -530,7 +516,7 @@ viewer and the connection can keep up with. Changes that have to wait go togethe
 
 Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
 
-With `viewer = :julia`, the page shows the figure with `openViewer` of `web/page.js`, and otherwise with that of `web/viewer.js`.
+The page shows the figure with `openViewer` of `web/page.js`, or with that of `web/viewer.js` if `viewer = :rust`.
 """
 function display_in_client(send, fig::Makie.Figure; size = (800, 600), screen_config...)
     config = Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(:size => Tuple(size), screen_config...))

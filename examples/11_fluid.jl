@@ -8,7 +8,6 @@
 #
 # These two rules together give the flow of a real fluid, such as the row of vortices behind the cylinder. This is the lattice Boltzmann method.
 using WgpuMakie, WebGPU
-WgpuMakie.activate!(viewer = :julia)
 
 # The nine directions, and the share of a fluid at rest that moves in each.
 const EAST = Int32.((0, 1, 0, -1, 0, 1, -1, -1, 1))

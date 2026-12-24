@@ -1,5 +1,5 @@
 # The live editor of a Grafico plot: each edit in the panel changes the plot, and the panel shows its code.
-# Open the editor panel in the toolbar to edit layers, scales, theme, or copy Grafico code.
+# Open the editor with its button in the bar at the corner of the figure, to change layers, scales and the theme, or to copy the code.
 
 using Grafico
 using WgpuMakie
