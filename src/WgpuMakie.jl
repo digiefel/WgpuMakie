@@ -27,7 +27,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     interpolate = true,
     toolbar = true,
     fps = false,
-    viewer = :rust,
+    viewer = :julia,
 )
 
 """
@@ -125,7 +125,7 @@ export Screen, ScreenConfig
         Makie.Legend(fig[1, 2], ax)
         Makie.update_state_before_display!(fig)
 
-        scr = Screen(nothing, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom))
+        scr = make_screen(Val(:rust), nothing, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
         scr.scene = fig.scene
         scr.figure = fig
         scr.open = true

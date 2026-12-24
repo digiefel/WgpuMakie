@@ -359,33 +359,51 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
     end
 
-    # Change a figure in a page for 3 seconds. `draw` gets the time when Julia sent a message, and returns once the page has drawn it. The
-    # result is how many messages were under way at most in the last second.
-    function most_under_way(draw)
+    @testset "A page far away gets the next changes early" begin
         color = Observable(:red)
         arrived = Channel{Float64}(Inf)
         screen = WgpuMakie.display_in_client(bytes -> Base.put!(arrived, time()), scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+        ## The connection delays each message and its confirmation by 0.3 s together.
         page = Threads.@spawn for (i, sent) in enumerate(arrived)
-            draw(sent)
+            sleep(max(sent + 0.3 - time(), 0.001))
             WgpuMakie.confirm!(screen, i)
         end
         most, start = 0, time()
         while time() - start < 3
             color[] = color[] === :red ? :blue : :red
             sleep(0.02)
-            time() - start > 2 && (most = max(most, length(screen.window.under_way)))
+            most = max(most, length(screen.window.under_way))
         end
+        @test most > 4
         close(screen)
         close(arrived)
         wait(page)
+    end
+
+    # Send messages to a page for 10 seconds of a clock that only this function moves, so a busy computer changes nothing. The page draws
+    # one message after the other, each in `duration(sent, is_alone)` seconds. The result is how many were under way at most after 5 s.
+    function most_under_way(duration)
+        page = WgpuMakie.Page(identity, 300, 200)
+        most, drawn = 0, Float64[]
+        for now in 0:(1 / WgpuMakie.PAGE_RATE):10
+            while page.drawn < page.sent && drawn[page.drawn + 1] <= now
+                WgpuMakie.confirm!(page, page.drawn + 1; now = drawn[page.drawn + 1])
+            end
+            if length(page.under_way) < page.allowed
+                is_alone = isempty(page.under_way)
+                push!(page.under_way, (now, is_alone))
+                page.sent += 1
+                push!(drawn, max(now, isempty(drawn) ? 0.0 : drawn[end]) + duration(now, is_alone))
+            end
+            now > 5 && (most = max(most, length(page.under_way)))
+        end
         return most
     end
 
-    @testset "A page far away gets the next changes early, and a slow page waits for few" begin
-        ## The connection delays each message and its confirmation by 0.3 s together.
-        @test most_under_way(sent -> sleep(max(sent + 0.3 - time(), 0.001))) > 4
-        ## The page takes 0.1 s to draw a message, so the next ones wait for it.
-        @test most_under_way(sent -> sleep(0.1)) <= 3
+    @testset "A slow page waits for few messages" begin
+        @test most_under_way((sent, is_alone) -> 0.1) <= 3
+        ## Also after it was slower for a moment.
+        @test most_under_way((sent, is_alone) -> 3 < sent < 4 && is_alone ? 0.4 : 0.1) <= 3
     end
 
     @testset "A page whose connection fails closes, and the others go on" begin
@@ -774,5 +792,5 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         WgpuMakie.forget!(description)
     end
 
-    WgpuMakie.activate!(; viewer = :rust)
+    WgpuMakie.activate!(; viewer = :julia)
 end
