@@ -31,7 +31,8 @@
 # more than once: `animate!(plot, fluid, fluid, drift)`.
 #
 # `now` has the arrays of the plot by their names in Makie, the arrays in `state`, which only the animation uses, and the `parameters`: numbers,
-# points and vectors, or tuples of them. Colors have to be numbers that take their color from a colormap.
+# points and vectors, or tuples of them. On an axis with a scale, the positions are those after the scale: on a `log10` axis, a point at x = 100
+# has the position 2. Colors have to be numbers that take their color from a colormap.
 #
 # The first values are those of the arrays. The steps in `start` compute them instead, once and in the same way. Then the values never leave the
 # graphics card, and a web page doesn't have to load them. They can run more than once before the first step, so they may not read what they write
@@ -53,7 +54,7 @@ function animate!(plot::AbstractPlot, steps...; start = (), state = (;), paramet
     isempty(both) || throw(ArgumentError("`$(first(both))` is the name of an array and of a parameter."))
     functions = unique((starts..., steps...))
     shaders = Shader[shader(step, arrays, parameters) for step in functions]
-    playing = Playing(plot, arrays, parameters, shaders, indexin(collect(starts), functions), indexin(collect(steps), functions), Float64(rate), next_version(), next_version())
+    playing = Playing(WeakRef(plot), arrays, parameters, shaders, indexin(collect(starts), functions), indexin(collect(steps), functions), Float64(rate), next_version(), next_version())
     @lock FIGURE_LOCK begin
         ANIMATED[plot] = playing
         notify(plot.attributes.onchange)
@@ -72,7 +73,8 @@ end
 
 # An animation that plays with a plot.
 mutable struct Playing
-    const plot::AbstractPlot
+    # The plot. `ANIMATED` holds the animation for as long as its plot exists, so a strong reference from here would keep both forever.
+    const plot::WeakRef
     # All arrays, with their first values.
     const arrays::NamedTuple
     parameters::NamedTuple
@@ -89,8 +91,12 @@ const ANIMATED = WeakKeyDict{AbstractPlot, Playing}()
 animation_of(plot) = get(ANIMATED, plot, nothing)
 next_version() = Threads.atomic_add!(VERSION, UInt64(1))
 
+# The function of Makie that makes such a plot, for example `scatter`.
+kind_name(plot) = nameof(Makie.plotfunc(plot))
+
 function Base.show(io::IO, ::MIME"text/plain", playing::Playing)
-    println(io, "Animation of a $(nameof(typeof(playing.plot))) plot, $(playing.rate) times per second")
+    plot = playing.plot.value
+    println(io, "Animation of a $(isnothing(plot) ? "deleted" : kind_name(plot)) plot, $(playing.rate) times per second")
     for (name, array) in pairs(playing.arrays)
         println(io, "  ", name, ": ", join(size(array), " x "), " ", eltype(array))
     end
@@ -108,7 +114,8 @@ function change_parameters!(playing::Playing; parameters...)
     @lock FIGURE_LOCK begin
         playing.parameters = merge(playing.parameters, given)
         playing.parameters_version = next_version()
-        notify(playing.plot.attributes.onchange)
+        plot = playing.plot.value
+        isnothing(plot) || notify(plot.attributes.onchange)
     end
     return playing
 end
@@ -117,9 +124,10 @@ end
 # `play!(() -> stop!(playing), figure)`.
 function stop!(playing::Playing)
     @lock FIGURE_LOCK begin
-        animation_of(playing.plot) === playing || return
-        delete!(ANIMATED, playing.plot)
-        notify(playing.plot.attributes.onchange)
+        plot = playing.plot.value
+        (isnothing(plot) || animation_of(plot) !== playing) && return
+        delete!(ANIMATED, plot)
+        notify(plot.attributes.onchange)
     end
     return
 end
@@ -142,7 +150,7 @@ has_words(::Type) = false
 # The names that Makie and the description of the figure have for the arrays of a plot.
 const ARRAY_NAMES = (positions = "position", color = "color", markersize = "size", linewidth = "width", rotation = "rotation")
 function plot_arrays(plot)
-    drawn_by_viewer(plot) || throw(ArgumentError("The viewer draws a $(nameof(typeof(plot))) as other plots. Animate one of `plot.plots`."))
+    drawn_by_viewer(plot) || throw(ArgumentError("The viewer draws a $(kind_name(plot)) plot as other plots. Animate one of `plot.plots`."))
     scene, attr = Makie.parent_scene(plot), plot.attributes
     @lock FIGURE_LOCK begin
         add_computations!(scene, plot, attr)

@@ -190,6 +190,13 @@ show_heat(now, i) = (; color = now.heat[mod1(i, 8), (i - 1) ÷ 8 + 1])
         @test film(2.1) == picture_of(dots(points)[1])
     end
 
+    @testset "A figure is freed with its animation when nobody uses it any more" begin
+        @noinline forgotten() = (plot = dots(points)[2]; animate!(plot, drift; parameters = (; velocity)); WeakRef(plot))
+        plots = [forgotten() for _ in 1:10]
+        ## Julia can still have the last figure somewhere, but not all of them.
+        @test eventually(() -> (GC.gc(); count(plot -> !isnothing(plot.value), plots) <= 1))
+    end
+
     @testset "What can't run says why" begin
         plot = dots(points)[2]
         speed = 0.1f0
