@@ -4,7 +4,7 @@
 #     event ──▶ queue of the program ──▶ AppKit ──▶ `scrolling.jl` or GLFW ──▶ viewer ──▶ Makie
 #
 # An event goes only into the queue of this program. So the pointer of the user stays where it is, and macOS asks for no permission.
-
+module MacInput
 
 using Test
 using WgpuMakie
@@ -84,31 +84,68 @@ function pinch(window, growth, phase)
     return touch(window, event, GESTURE => ZOOM, GROWTH => growth, GESTURE_PHASE => phase)
 end
 
-app() = send(Object, class("NSApplication"), "sharedApplication")
-state(window) = (key = send(Bool, window.native, "isKeyWindow"), active = send(Bool, app(), "isActive"))
-WgpuMakie.activate!(; viewer = :julia)
-function open_window()
-    fig = Figure(size = (400, 300)); ax = Axis(fig[1, 1]); lines!(ax, 1:10)
+@testset "What the user does with a window on macOS reaches the figure" begin
+    WgpuMakie.activate!(; viewer = :julia)
+    fig = Figure(size = (400, 300))
+    ax = Axis(fig[1, 1])
+    lines!(ax, 1:10)
     screen = display(WgpuMakie.Screen(), fig)
-    seen = Any[]; t0 = time()
-    note(name) = x -> push!(seen, (round(time() - t0; digits = 3), name, x))
-    on(note(:at), events(fig).mouseposition; priority = 1000)
-    on(note(:inside), events(fig).entered_window); on(note(:focus), events(fig).hasfocus)
-    return fig, screen, seen, note
-end
-function attempt(name, fig, screen, seen, note; ready = () -> true)
     window = screen.window
-    eventually(() -> window.is_drawn); timedwait(ready, 5; pollint = 0.01)
-    before = state(window); empty!(seen); note(:post)(before)
+    @test eventually(() -> window.is_drawn)
+    start = ax.finallimits[]
+    width() = widths(ax.finallimits[])[1]
+    ## Move the pointer to the middle of the axis.
     post(mouse(window, 5, 200, 150))
-    sleep(1.0)
-    came = any(s -> s[2] === :at && s[3] == (200, 150), seen)
-    println("TRIAL ", ARGS[1], " ", name, " came=", came, " last=", events(fig).mouseposition[], " before=", before, " after=", state(window), " ", seen)
+    @test eventually(() -> events(fig).mouseposition[] == (200, 150))
+
+    @testset "a scroll zooms, and runs out after the fingers leave" begin
+        phases = Symbol[]
+        watch = on(_ -> push!(phases, screen.services.fingers().phase), events(fig).scroll; priority = 100)
+        post((scroll(window, 5, phases...) for phases in ((1, 0), (2, 0), (4, 0), (0, 1), (0, 2), (0, 3)))...)
+        @test eventually(() -> length(phases) == 6)
+        @test phases == [:started, :moved, :ended, :started, :moved, :ended]
+        @test width() < widths(start)[1]
+        off(watch)
+    end
+
+    @testset "two fingers that move apart zoom in" begin
+        before = width()
+        post(pinch(window, 0.25, 1), pinch(window, 0.25, 2), pinch(window, 0.0, 4))
+        @test eventually(() -> width() < 0.8 * before)
+    end
+
+    @testset "a click with Cmd shows the whole axis again" begin
+        post(key(window, MODIFIER, CMD_KEY; holds = HOLDS_CMD), mouse(window, LEFT_DOWN, 200, 150; holds = HOLDS_CMD),
+            mouse(window, LEFT_UP, 200, 150; holds = HOLDS_CMD), key(window, MODIFIER, CMD_KEY))
+        @test eventually(() -> ax.finallimits[] == start)
+        @test eventually(() -> isempty(events(fig).keyboardstate))
+    end
+
+    @testset "a key types its letter" begin
+        typed = Char[]
+        watch = on(letter -> push!(typed, letter), events(fig).unicode_input)
+        post(key(window, KEY_DOWN, A_KEY, "a"), key(window, KEY_UP, A_KEY, "a"))
+        @test eventually(() -> typed == ['a'])
+        off(watch)
+    end
+
+    @testset "the figure follows the edge of the window while the user drags it" begin
+        ## AppKit keeps Julia's main thread until the user lets go, so a timer of macOS moves the mouse meanwhile.
+        sizes, resized = Set{NTuple{2, Int}}(), window.resized
+        window.resized = () -> (push!(sizes, size(window)); resized())
+        post(mouse(window, LEFT_DOWN, 399, 100))
+        moves = every(0.05, [(() -> mouse(window, LEFT_DRAGGED, x, 100) for x in 409:10:499)..., () -> mouse(window, LEFT_UP, 499, 100)])
+        @test eventually(() -> size(fig.scene) == (500, 300) && window.is_drawn)
+        @test length(sizes) > 5
+        stop(moves)
+        window.resized = resized
+    end
+    close(screen)
+
+    @testset "the viewer in Rust asks for a new session" begin
+        @test_throws "Start a new session" save(tempname() * ".png", fig; viewer = :rust)
+        @test Makie.colorbuffer(display(fig)) isa Matrix
+    end
 end
-a = open_window(); attempt("first", a...)
-b = open_window(); attempt("second", b...)
-attempt("behind", a...)
-attempt("again", b...)
-close(a[2]); close(b[2])
-c = open_window(); attempt("key", c...; ready = () -> state(c[2].window).key)
-close(c[2])
+
+end

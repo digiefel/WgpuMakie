@@ -16,4 +16,4 @@ jobs:
       - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=. -e 'using WgpuMakie' 2>&1 | grep -v jlopt | tail -3
       - run: |
-          for i in $(seq 1 14); do perl -e 'alarm 90; exec @ARGV' julia --project=. test/pointer_trial.jl $i 2>&1 | grep --line-buffered -v jlopt || true; done
+          for i in 1 2 3; do for f in old_input mac_input; do echo "TRIAL $f"; perl -e 'alarm 170; exec @ARGV' julia --project=. test/repeat.jl $f.jl 2>&1 | grep --line-buffered -v jlopt || true; done; done
