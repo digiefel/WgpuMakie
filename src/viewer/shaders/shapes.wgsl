@@ -33,6 +33,9 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   var out: Corner;
   out.at = NOWHERE;
   out.piece = i;
+  //#if LISTED
+  if (i == DROPPED) { return out; }
+  //#end
   //#if WRITTEN
   out.late = f32(i) / f32(position_count());
   //#end
@@ -70,13 +73,20 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   // cost of a million small markers is in their pixels, so this makes them several times faster.
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
-  let room = 0.5 * (plot.filled - 1) * out.pixels;
+  let room = vec2f(0);
   //#else
   // The room around the shape for its soft edge, its stroke and its glow.
   let room = vec2f(1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
   //#end
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
-  let local = (side - 0.5) * (1 + 2 * room / out.pixels);
+  //#if CURVES
+  let shape = 1f;
+  //#else
+  // The rectangle fits the shape tightly, which leaves fewer empty pixels: with many markers above each other, that halves the time. The
+  // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
+  let shape = plot.filled;
+  //#end
+  let local = (side - 0.5) * (shape + 2 * room / out.pixels);
   out.uv = 0.5 + vec2f(local.x, -local.y);
   out.at = center + right * local.x * size.x + up * local.y * size.y;
   out.at.z = piece_depth(i, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);

@@ -54,9 +54,12 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     ## A scene outside of the picture keeps its changes until it comes into view, such as an item of a list that scrolls.
     for i in figure.order
         is_shown(core, figure.scenes[i]) || continue
+        has_moved = figure.scenes[i].changed
         figure.scenes[i].changed = false
         for k in figure.scenes[i].plots
-            figure.plots[k].changed = false
+            plot = figure.plots[k]
+            (has_moved || plot.changed) && core.nearest_of == plot.selection.bits && (core.nearest_of = NOTHING)
+            plot.changed = false
         end
     end
     return nothing
@@ -486,6 +489,7 @@ function draw_groups!(core::At{Core})
         see_through = has_plots(core, group, true)
         resolved = see_through ? NOTHING : shown_in
         if is_in_parts(core, group)
+            drop_covered!(core, group)
             render!(list, Attachment(PICTURE_COLORS, NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
             draw!(core, group, HIDING_PASS)
             test_pieces!(core, group)

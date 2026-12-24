@@ -169,6 +169,19 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         @test film(3 / 60) == picture_of(expected)
     end
 
+    ## Of a large plot, only the nearest marker at each place is drawn, and which one that is changes when the markers move.
+    @testset "The markers of a large plot move" begin
+        count = 300_000
+        wave = [Point2f(x, 0.5 + 0.3 * sinpi(4x) + 0.05 * sinpi(2 * mod(0.618034i, 1))) for (i, x) in enumerate(range(0, 1; length = count))]
+        fig, plot = dots(wave)
+        animate!(plot, drift; parameters = (; velocity))
+        film = Film(fig)
+        foreach(film, (0, 1 / 60, 2 / 60))
+        expected = Film(dots(after((; positions = wave, velocity), fill(drift, 3)...).positions)[1])
+        expected(0)
+        @test film(3 / 60) == expected(0)
+    end
+
     @testset "Another animation and a plot less" begin
         fig, plot = dots(points)
         animate!(plot, drift; parameters = (; velocity))

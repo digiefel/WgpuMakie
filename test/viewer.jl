@@ -705,11 +705,15 @@ end
     end
 
     ## The graphics card allows more on the desktop, so a plot with too many would fail only in a browser.
-    @testset "the test for hidden pieces reads no more than the 8 arrays that a browser allows" begin
-        own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(ViewerCore.TESTS))
-        for kind in ViewerCore.KINDS
+    @testset "the computations for large plots use no more than the 8 arrays that a browser allows" begin
+        for step in (ViewerCore.TESTS, ViewerCore.TESTS | ViewerCore.FINDS, ViewerCore.TESTS | ViewerCore.SORTS), kind in ViewerCore.KINDS
+            ## Only markers have the last two.
+            step == ViewerCore.TESTS || kind.pieces == ViewerCore.EACH_POINT || continue
+            own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
             attributes = kind.attributes
-            @test own + sum(i -> ViewerCore.is_read(attributes[i], ViewerCore.TESTS), 1:length(attributes)) <= 8
+            ## `FINDS` runs only if all markers have the same size and rotation.
+            shared = step & ViewerCore.FINDS != 0 ? (kind.roles.size, kind.roles.rotation) : ()
+            @test own + sum(i -> !(i in shared) && ViewerCore.is_read(attributes[i], step), 1:length(attributes)) <= 8
         end
     end
 
@@ -726,6 +730,91 @@ end
         viewer = OpenViewer(fig, count)
         draw!(viewer, fig)
         @test isempty(count_drawn(viewer))
+    end
+end
+
+@testset "Many markers look the same with only the nearest one at each place" begin
+    count = 300_000
+    wave = [Point2f(x, sin(20x) + 0.2 * sinpi(2 * mod(i * 0.618034, 1))) for (i, x) in enumerate(range(0, 1; length = count))]
+    ball = [Point3f((sqrt(1 - z^2) .* sincos(2.399963 * i))..., z) for (i, z) in enumerate(range(-1, 1; length = count))]
+    shades = range(0, 1; length = count)
+    plane(options) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); scatter!(ax, wave; options...); (fig, k -> limits!(ax, 0.01k, 1 - 0.02k, -1.5, 1.5)))
+    space(options) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]; show_axis = false); scatter!(ax, ball; options...); (fig, k -> Makie.rotate_cam!(ax.scene, 0.0, 0.1, 0.0)))
+    @testset "$name" for (name, (fig, move!)) in (
+            "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
+            "on a ball" => space((; markersize = 8)),
+        )
+        one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+        for k in 0:2
+            k > 0 && move!(k)
+            seen, expected = draw!(other, fig), draw!(one, fig)
+            ## A marker that is left out sticks out by at most half a pixel to each side.
+            differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
+            @test differ < 0.001 * length(seen)
+            visible, missing = first(count_drawn(other))
+            @test 0 < visible < 4 * length(seen) && visible < 0.7count && missing < 0.7count
+        end
+    end
+    ## Many tiny markers in one pixel cover more of it together than one of them does.
+    @testset "$name keep all that are visible" for (name, options) in (
+            "markers of several sizes" => (; markersize = 4 .+ 4 .* shades), "turned markers" => (; marker = Rect, rotation = collect(3 .* shades)),
+            "tiny markers" => (; markersize = 1), "tiny squares" => (; marker = Rect, markersize = 0.5),
+            "markers with a stroke" => (; strokewidth = 1, markersize = 12),
+        )
+        fig, _ = plane((; color = shades, options...))
+        @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+    end
+    @testset "mixed colors stay so: $name" for (name, colors) in ("in turn" => repeat([:red, :blue], count ÷ 2), "a rare one" => [i % 50 == 0 ? :red : :gray for i in 1:count])
+        fig, _ = plane((; color = colors, markersize = 9))
+        @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+    end
+    ## The viewer searches for the nearest markers again only if the plot or its camera changed.
+    @testset "a picture after each change is that of a new viewer" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        plot = scatter!(ax, wave; markersize = 8, color = fill(0.0f0, count), colorrange = (0, count))
+        other = scatter!(ax, [Point2f(0.5, 0)]; markersize = 60, color = :red)
+        viewer = OpenViewer(fig, 0)
+        settled(viewer) = (draw!(viewer, fig); draw!(viewer, fig))
+        changes = [
+            "nothing" => () -> nothing, "another plot moves" => () -> (other[1] = [Point2f(0.2, 0.3)]), "a zoom" => () -> limits!(ax, 0.1, 0.9, -1, 1),
+            "new points" => () -> (plot[1] = reverse(wave) ./ 2), "tiny markers" => () -> (plot.markersize = 2), "large markers" => () -> (plot.markersize = 12),
+            "mixed colors" => () -> (plot.color = repeat(Float32[0, count], count ÷ 2)), "a second large plot" => () -> scatter!(ax, wave ./ 3; markersize = 9),
+            "another zoom" => () -> limits!(ax, 0.2, 0.8, -1, 1),
+        ]
+        @testset "$name" for (name, change!) in changes
+            change!()
+            first_picture = draw!(viewer, fig)
+            @test first_picture == draw!(viewer, fig) == settled(OpenViewer(fig, 0))
+        end
+        ## The size of a 5K screen needs more memory for the nearest markers than some graphics cards allow.
+        @testset "a figure of $width x $height" for (width, height) in ((400, 260), (300, 200), (5120, 2880), (320, 200))
+            resize!(fig, width, height)
+            viewer = OpenViewer(viewer.description, viewer.core, viewer.figure, Desktop.Picture(DEVICE, width, height))
+            first_picture, expected = draw!(viewer, fig), OpenViewer(fig, 0)
+            @test first_picture == draw!(viewer, fig) == settled(expected)
+            Desktop.close(expected.figure)
+        end
+    end
+    ## The nearest markers need more memory the larger the picture is, and some graphics cards allow only 128 MB in a buffer.
+    @testset "a picture for a 5K screen" begin
+        fig = Figure(size = (5120, 2880))
+        scatter!(Axis(fig[1, 1]), wave; markersize = 20)
+        viewer = OpenViewer(fig, 0)
+        draw!(viewer, fig)
+        picture = draw!(viewer, fig)
+        Desktop.close(viewer.figure)
+        @test sum(picture .!= picture[1:1]) > 100_000
+        core = ViewerCore.core_of(viewer.core)
+        @test only(plot for plot in core.states[1].plots if plot.exists && plot.selection.count > 0).keeps_nearest == (ViewerCore.farthest_bytes(core, true) <= 2^27)
+    end
+
+    @testset "a marker without a color leaves the one under it" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        scatter!(ax, [wave; wave]; color = [shades; fill(NaN, count)], markersize = 8)
+        seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
+        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
     end
 end
 
