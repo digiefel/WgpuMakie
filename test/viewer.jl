@@ -764,10 +764,9 @@ end
         fig, _ = plane((; color = shades, options...))
         @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
     end
-    @testset "colors that are mixed stay so" begin
-        fig, _ = plane((; color = repeat([:red, :blue], count ÷ 2), markersize = 9))
-        seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
-        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 30, zip(seen, expected)) < 0.002 * length(seen)
+    @testset "mixed colors stay so: $name" for (name, colors) in ("in turn" => repeat([:red, :blue], count ÷ 2), "a rare one" => [i % 50 == 0 ? :red : :gray for i in 1:count])
+        fig, _ = plane((; color = colors, markersize = 9))
+        @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
     end
     @testset "a marker without a color leaves the one under it" begin
         fig = Figure(size = (300, 200))

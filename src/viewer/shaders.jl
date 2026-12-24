@@ -16,7 +16,7 @@
 # are places in the colormap, and surfaces inside each other. The last row is for large plots (`large.jl`): depths by the order of
 # drawing, a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
 # line, and the choice of its points; a marker with sharp edges that is a plain rectangle; and at last a plot of which only the nearest
-# marker at each place is drawn, the two computations that find those (the second one finds places with several colors), and the three of `sorted.wgsl`.
+# marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), and the three of `sorted.wgsl`.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",

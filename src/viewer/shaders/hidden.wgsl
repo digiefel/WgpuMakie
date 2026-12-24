@@ -7,7 +7,7 @@
 //#if NEAREST
 // Of the markers whose centers lie in one place, a quarter of a pixel, only the nearest one is drawn: see `large.jl`. After the squares,
 // `farthest` has the depth of that marker for each place, tile by tile. `at` is where the place of the marker's center is in `farthest`, or
-// 0 if the marker is drawn in any case. The bits of depths have the same order as the depths, because none is negative.
+// 0 if the marker is drawn in any case. The last number of `farthest` is 2 if a place has several colors, and then all markers are drawn. The bits of depths have the same order as the depths, because none is negative.
 struct Center { at: u32, depth: u32 }
 fn center_of(piece: u32) -> Center {
   let corner = corner_of(piece, 0);
@@ -28,23 +28,24 @@ fn center_of(piece: u32) -> Center {
 //#end
 
 //#if FINDS
-// The bits of the depth 2.
+// The bits of the number 2.
 const MIXED = 0x40000000u;
 fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
 
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   // Each invocation has 16 pieces.
   let first = 16 * (64 * group.x + local);
+  //#if MIXES
+  if (atomicLoad(&farthest[arrayLength(&farthest) - 1]) == MIXED) { return; }
+  //#end
   for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
     let center = center_of(piece);
     if (center.at == 0 || shows_nothing(color_at(piece))) { continue; }
     //#if MIXES
-    // If the colors in a place differ, all of its markers are drawn. So it gets a depth beyond all others. The depth of the nearest marker
-    // is its layer, which says which marker it is.
+    // The depth of the nearest marker is its layer, which says which marker it is.
     let nearest = atomicLoad(&farthest[center.at]);
-    if (nearest >= MIXED) { continue; }
     let color = color_at(piece + (center.depth - nearest + 2) / 4);
-    if (any(abs(final_color(color_at(piece)) - final_color(color)) > vec4f(0.03))) { atomicMax(&farthest[center.at], MIXED); }
+    if (any(abs(final_color(color_at(piece)) - final_color(color)) > vec4f(0.03))) { atomicStore(&farthest[arrayLength(&farthest) - 1], MIXED); }
     //#else
     atomicMin(&farthest[center.at], center.depth);
     //#end
@@ -66,7 +67,7 @@ fn is_visible(piece: u32) -> bool {
   //#if NEAREST
   let center = center_of(piece);
   // The computation that found the nearest one may round a depth in another way.
-  if (center.at > 0 && center.depth > bitcast<u32>(farthest[center.at]) + 2) { return false; }
+  if (center.at > 0 && farthest[arrayLength(&farthest) - 1] == 0 && center.depth > bitcast<u32>(farthest[center.at]) + 2) { return false; }
   //#end
   // The rectangle around the piece in pixels of the scene, and the depth of its nearest corner.
   var low = vec2f(1e30);

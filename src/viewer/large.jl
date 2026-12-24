@@ -36,7 +36,8 @@
 # A marker that is left out would stick out by at most the diagonal of a place, 0.7 pixels, so the picture changes a little at the edges of
 # a cloud of markers. To change nothing else, all these markers are drawn as well:
 #
-#   - those in a place with several colors: red and blue markers in turn look purple only if the rims of all are there
+#   - all of a plot that has several colors in one place: red and blue markers in turn look purple only if the rims of all are there, and
+#     a rare color would show too much if the markers around it were missing
 #   - those with a stroke, for the same reason
 #   - those of less than two pixels, because many of them in one pixel cover more of it than one does
 #   - those under a marker that has no color
@@ -298,7 +299,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     core.farthest_size == core.size && core.has_places == has_places && return nothing
     core.farthest_size, core.has_places = core.size, has_places
     list, (columns, rows) = core.commands, tiles(core)
-    buffer!(list, core.farthest, 4 * (1 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * columns * rows), STORAGE)
+    buffer!(list, core.farthest, 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * columns * rows), STORAGE)
     pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
@@ -405,7 +406,7 @@ function choose_points!(core::At{Core})
     return nothing
 end
 
-# Find the nearest marker for each place, and the places with several colors.
+# Find the nearest marker for each place, and whether a place has several colors.
 function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, (columns, rows) = core.commands, tiles(core)
     dispatch!(list, shared_pipeline!(core, FARTHEST, NEAREST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
