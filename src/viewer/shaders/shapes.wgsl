@@ -79,6 +79,8 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   //#if CURVES
   let shape = 1f;
   //#else
+  // The rectangle fits the shape tightly, which leaves fewer empty pixels: with many markers above each other, that halves the time. The
+  // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
   let shape = plot.filled;
   //#end
   let local = (side - 0.5) * (shape + 2 * room / out.pixels);
