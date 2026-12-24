@@ -147,6 +147,16 @@ function write_whole!(list, buffer, offset, numbers)
     end
 end
 
+"Write a list of words into a buffer."
+function write_words!(list::List{UInt32}, buffer, words::List{UInt32})
+    return command!(list, WRITE, (buffer, 0)) do
+        word!(list, 4 * length(words))
+        start = length(list) + 1
+        set_length!(list, start - 1 + length(words))
+        copy_bytes!(place_of(list, start), place_of(words, 1), 4 * length(words))
+    end
+end
+
 """
 Fill a buffer with the `count` bytes of an array of the figure. The host has the arrays, by their numbers: a large array never
 passes through the core.

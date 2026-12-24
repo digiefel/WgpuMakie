@@ -29,7 +29,7 @@ function open_figure(card::At{Card}, screen::At{Screen})
     figure = At{Figure}(take(sizeof(Figure)))
     address(figure) == 0 && fault()
     store!(address(figure.region), Region())
-    store!(address(figure), Figure(card, open_core(), open_runner(card, screen), Region(), Items{UInt8}(figure.region), false, false))
+    store!(address(figure), Figure(card, open_core(card.largest_buffer), open_runner(card, screen), Region(), Items{UInt8}(figure.region), false, false))
     return figure
 end
 "Give back all that the figure has. No window may show it any more."
@@ -94,6 +94,14 @@ end
 function draw!(figure::At{Figure}, screen::At{Screen}, first::Int, second::Int, moment::Float32, px::Float32)
     lock_for!(figure)
     works = run!(figure, screen, draw_between!(figure.core, first, second, moment, screen.width, screen.height, px).items)
+    unlock_for!(figure)
+    return works
+end
+
+"Draw the figure at the time `now`, in seconds from any start: see `draw_now!` of the core."
+function ViewerCore.draw_now!(figure::At{Figure}, screen::At{Screen}, now::Float64, px::Float32)
+    lock_for!(figure)
+    works = run!(figure, screen, ViewerCore.draw_now!(figure.core, now, screen.width, screen.height, px).items)
     unlock_for!(figure)
     return works
 end

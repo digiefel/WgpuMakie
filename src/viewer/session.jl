@@ -16,7 +16,7 @@ mutable struct Viewer
     core::At{Core}
     # A copy of the last commands, so that they stay valid while the host runs them.
     const commands::Commands
-    Viewer() = finalizer(close, new(open_core(), Commands()))
+    Viewer(largest_buffer = EVERY_CARD_ALLOWS) = finalizer(close, new(open_core(largest_buffer), Commands()))
 end
 function Base.close(viewer::Viewer)
     address(viewer.core) == 0 && return
@@ -50,6 +50,7 @@ draw_between!(viewer::Viewer, first::Int, second::Int, moment::Float32, width::I
     GC.@preserve viewer copy_commands!(viewer, draw_between!(core_of(viewer), first, second, moment, width, height, px))
 draw_now!(viewer::Viewer, now::Float64, width::Int, height::Int, px::Float32) =
     GC.@preserve viewer copy_commands!(viewer, draw_now!(core_of(viewer), now, width, height, px))
+is_moving(viewer::Viewer) = GC.@preserve viewer is_moving(core_of(viewer))
 is_playing(viewer::Viewer) = GC.@preserve viewer is_playing(core_of(viewer))
 set_fewest_pieces!(viewer::Viewer, pieces::Int) = GC.@preserve viewer set_fewest_pieces!(core_of(viewer), pieces)
 draw_numbers!(viewer::Viewer, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1) =

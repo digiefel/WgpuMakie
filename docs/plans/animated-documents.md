@@ -164,6 +164,9 @@ and may be replaced.
   shrink, melt or are written.
 - **A slider joins Typst and Julia by its name**: a value `k` in Julia and a slider `k` in Typst are the same value, the way
   two parts with the same name are the same object.
+- TODO: a public way to write an animation of WgpuMakie. Today, internal functions let the graphics card run a function of
+  Julia on the arrays of a plot at each refresh, without end (`src/animations.jl`). The transitions that WgpuMakie brings, such
+  as mixing, fading and melting, are shaders too, so both should be written in one way.
 - TODO: the light description of a transition (how a new part enters, how long it takes) belongs to Tanim, written in
   Typst next to the slide. To settle: which of the two wins if Grafico chose another way for the same part.
 - TODO: printing a document, and reading it in a browser without WebGPU. The saved picture could serve both.

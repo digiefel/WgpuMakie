@@ -190,6 +190,12 @@ function draw_between!(figure::Figure, picture::Picture, first, second, moment, 
     return check(figure, works)
 end
 
+"Draw the figure into a picture as it is at the time `now`, in seconds from any start. Its transition and its animations go on to that time."
+function draw_now!(figure::Figure, picture::Picture, now, px)
+    works = GC.@preserve picture @viewer viewer_draw_at(figure.figure::Address, picture.screen::Address, now::Float64, px::Float32)::UInt32
+    return check(figure, works)
+end
+
 """
     piece_numbers(figure, width, height, px, area) -> Matrix
 

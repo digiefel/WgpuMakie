@@ -780,12 +780,35 @@ end
             "nothing" => () -> nothing, "another plot moves" => () -> (other[1] = [Point2f(0.2, 0.3)]), "a zoom" => () -> limits!(ax, 0.1, 0.9, -1, 1),
             "new points" => () -> (plot[1] = reverse(wave) ./ 2), "tiny markers" => () -> (plot.markersize = 2), "large markers" => () -> (plot.markersize = 12),
             "mixed colors" => () -> (plot.color = repeat(Float32[0, count], count ÷ 2)), "a second large plot" => () -> scatter!(ax, wave ./ 3; markersize = 9),
+            "another zoom" => () -> limits!(ax, 0.2, 0.8, -1, 1),
         ]
         @testset "$name" for (name, change!) in changes
             change!()
-            @test settled(viewer) == settled(OpenViewer(fig, 0))
+            first_picture = draw!(viewer, fig)
+            @test first_picture == draw!(viewer, fig) == settled(OpenViewer(fig, 0))
+        end
+        ## The size of a 5K screen needs more memory for the nearest markers than some graphics cards allow.
+        @testset "a figure of $width x $height" for (width, height) in ((400, 260), (300, 200), (5120, 2880), (320, 200))
+            resize!(fig, width, height)
+            viewer = OpenViewer(viewer.description, viewer.core, viewer.figure, Desktop.Picture(DEVICE, width, height))
+            first_picture, expected = draw!(viewer, fig), OpenViewer(fig, 0)
+            @test first_picture == draw!(viewer, fig) == settled(expected)
+            Desktop.close(expected.figure)
         end
     end
+    ## The nearest markers need more memory the larger the picture is, and some graphics cards allow only 128 MB in a buffer.
+    @testset "a picture for a 5K screen" begin
+        fig = Figure(size = (5120, 2880))
+        scatter!(Axis(fig[1, 1]), wave; markersize = 20)
+        viewer = OpenViewer(fig, 0)
+        draw!(viewer, fig)
+        picture = draw!(viewer, fig)
+        Desktop.close(viewer.figure)
+        @test sum(picture .!= picture[1:1]) > 100_000
+        core = ViewerCore.core_of(viewer.core)
+        @test only(plot for plot in core.states[1].plots if plot.exists && plot.selection.count > 0).keeps_nearest == (ViewerCore.farthest_bytes(core, true) <= 2^27)
+    end
+
     @testset "a marker without a color leaves the one under it" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])

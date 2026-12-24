@@ -43,6 +43,9 @@
 #   - those under a marker that has no color
 #   - those of a plot whose markers differ in size, turn or outline
 #
+# When the markers move on the screen, others are the nearest. So the nearest ones are found before the first drawing, and of the markers
+# that were visible in the last picture, those that are covered now are dropped from the list.
+#
 # ## Markers in order
 #
 # In a 2D axis the visible markers are drawn in the order of their places on the screen (`sorted.wgsl`), which a graphics card does faster.
@@ -292,17 +295,19 @@ const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
 tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
+# The size of the buffer for the depths of the squares of the picture, with or without the nearest marker at each place.
+farthest_bytes(core::At{Core}, has_places::Bool) = 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * prod(tiles(core)))
 
 # Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
 function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
-    has_places = core.has_places
+    has_places = core.farthest_size == core.size && core.has_places
     for k in plots
         has_places |= figure.plots[k].keeps_nearest
     end
     core.farthest_size == core.size && core.has_places == has_places && return nothing
     core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
-    list, (columns, rows) = core.commands, tiles(core)
-    buffer!(list, core.farthest, 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * columns * rows), STORAGE)
+    list = core.commands
+    buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
     pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
@@ -357,6 +362,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         tests = test_features(plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
         plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
+        plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
         is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | FIRST), resources!(core, plot, kind, tests | SORTS))
         group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
     end
@@ -373,6 +379,8 @@ function can_keep_nearest(core::At{Core}, plot::At{Plot})
     kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) && features_of(core, plot) & (RIM | PICTURE) == 0 || return false
     has_array(plot, roles.color) && !plot.has_layers && return false
     (has_array(plot, roles.size) || has_array(plot, roles.rotation) || has_array(plot, roles.outline)) && return false
+    ## A picture of 4000 x 2500 pixels needs 180 MB, and some graphics cards allow only 128 in a buffer.
+    farthest_bytes(core, true) <= core.largest_buffer || return false
     ## In most plots the size of the markers is in pixels of the figure. If all are tiny, the shader would keep each of them.
     space_of(plot, roles.markerspace) == PIXELS && value_of(plot, kind, roles.transform_marker) == 0 || return true
     first = 4 * place(kind, roles.size)
@@ -382,7 +390,7 @@ const PIXELS = 1   # as in `Scene` in `common.wgsl`
 
 function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
-    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.rest...))
+    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.rest...))
     selection.count = 0
     return nothing
 end
@@ -422,6 +430,27 @@ function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, feature
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
     has_array(plot, kind.roles.color) &&
         dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
+    return nothing
+end
+
+# After a change, find the nearest markers before the first pass. It then draws only those of the last picture that are still the nearest, so
+# that a picture doesn't depend on the one before.
+function drop_covered!(core::At{Core}, group::Group)
+    figure, list, started = core.figure, core.commands, false
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            plot.keeps_nearest && core.nearest_of != plot.selection.bits && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
+            started || compute!(list)
+            started = true
+            kind = KINDS[plot.kind]
+            tests = test_features(plot, features_of(core, plot))
+            find_nearest!(core, plot, kind, find_features(core, plot, tests))
+            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), plot.selection.drop_group, cld(plot.selection.count, TESTED))
+        end
+    end
     return nothing
 end
 

@@ -27,6 +27,7 @@ wgpu_native_jll = "161b41f7-ee2f-590d-9572-510c935f4ac1"
 
 [weakdeps]
 Grafico = "8a9b0c1d-2e3f-4a5b-8c9d-0e1f2a3b4c5d"
+WebGPU = "dad199e3-5799-4fab-9790-d33d234725f6"
 
 [sources]
 # The tests use Grafico at a fixed commit, so that a change on its main branch cannot break them.
@@ -35,12 +36,14 @@ Grafico = {url = "https://github.com/digiefel/Grafico", rev = "1bcd0d4a6379b9ae7
 
 [extensions]
 WgpuMakieGraficoExt = "Grafico"
+WgpuMakieWebGPUExt = "WebGPU"
 
 [compat]
 GLFW_jll = "3.5"
 Makie = "0.24"
 PrecompileTools = "1"
 Scratch = "1"
+WebGPU = "~0.1.1"
 julia = "1.12"
 wgpu_native_jll = "~29.0.101"
 
@@ -48,6 +51,7 @@ wgpu_native_jll = "~29.0.101"
 Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 Grafico = "8a9b0c1d-2e3f-4a5b-8c9d-0e1f2a3b4c5d"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+WebGPU = "dad199e3-5799-4fab-9790-d33d234725f6"
 
 [targets]
-test = ["Base64", "Grafico", "Test"]
+test = ["Base64", "Grafico", "Test", "WebGPU"]

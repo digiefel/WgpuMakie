@@ -53,6 +53,7 @@ struct Selection <: Record
     block_group::UInt32
     list_group::UInt32
     sort_group::UInt32
+    drop_group::UInt32
     rest::NTuple{2, UInt32}
 end
 
@@ -160,6 +161,43 @@ struct Group
     raised::Bool
 end
 
+# A shader of an animation. The bits of `reads` and `writes` say which arrays of the animation it uses, the lowest bit for the first one.
+struct Program
+    pipeline::UInt32
+    reads::UInt32
+    writes::UInt32
+    # The arrays to whose entries it adds, and the one that it runs for each entry of, or 0 if that is one that it writes.
+    adds::UInt32
+    over::Int
+end
+
+# An array of an animation: its number in the figure, and the spare buffer with its size.
+struct AnimatedArray
+    number::Int
+    spare::UInt32
+    bytes::Int
+end
+
+struct Animation <: Record
+    exists::Bool
+    # How often per second all `steps` run.
+    rate::Float64
+    arrays::Items{AnimatedArray}
+    programs::Items{Program}
+    # The numbers of the programs that compute the first values, and of those that compute the next ones, in their order.
+    start::Items{Int}
+    steps::Items{Int}
+    # What all programs read, as words of 32 bits, and its buffer.
+    parameters::Items{UInt32}
+    uniform::UInt32
+    changed::Bool
+    group::UInt32
+    # The time of the last picture, or -1, how much of the next round has passed since the last one, and the number of rounds so far.
+    last::Float64
+    due::Float64
+    rounds::Int
+end
+
 "A figure as the core keeps it: its parts, each at the place of its number."
 struct Figure <: Record
     # The memory of its parts.
@@ -167,6 +205,7 @@ struct Figure <: Record
     arrays::Items{At{ArrayPart}}
     plots::Items{At{Plot}}
     scenes::Items{At{Scene}}
+    animations::Items{At{Animation}}
     # The scenes in the order in which they are drawn.
     order::Items{Int}
     # In the order in which they are drawn.
@@ -177,7 +216,7 @@ struct Figure <: Record
     # Changes with each message about the figure.
     version::Int
 end
-Figure(region::At{Region}) = Figure(region, Items{At{ArrayPart}}(region), Items{At{Plot}}(region), Items{At{Scene}}(region), Items{Int}(region), Items{Group}(region),
+Figure(region::At{Region}) = Figure(region, Items{At{ArrayPart}}(region), Items{At{Plot}}(region), Items{At{Scene}}(region), Items{At{Animation}}(region), Items{Int}(region), Items{Group}(region),
     (0, 0), false, 0)
 
 # An array that a shader mixes for each moment between two figures: its `uniform`, the numbers of values and the widths of the
@@ -189,6 +228,9 @@ struct Mix
     counts::NTuple{3, Int}
     widths::NTuple{3, Int}
     plot::Int
+    # The arrays that it mixes and the one with the result, and how often the first two had another buffer when the group was made.
+    arrays::NTuple{3, At{ArrayPart}}
+    made::Int
 end
 
 # The ticks of `plot`, which move with their axis, and the buffers for their points and for how much of each shows. `others` are the ticks of the
@@ -280,6 +322,8 @@ struct Core <: Record
     nearest_of::UInt32
     # The fewest pieces of a plot that is drawn in parts, or 0 for the limits in `large.jl`. Tests use small plots.
     fewest_pieces::Int
+    # The most bytes that a buffer can have on this graphics card.
+    largest_buffer::Int
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -298,15 +342,17 @@ struct Core <: Record
     group_plots::Items{Int}
 end
 
-"Make a core in new memory from the host."
-function open_core()
+# Every graphics card allows 128 MB in a buffer.
+const EVERY_CARD_ALLOWS = 2^27
+"Make a core in new memory from the host, whose graphics card allows `largest_buffer` bytes in a buffer."
+function open_core(largest_buffer::Int)
     core = At{Core}(take(sizeof(Core)))
     address(core) == 0 && fault()
     store!(address(core.region), Region())
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, false,
         Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
@@ -369,7 +415,19 @@ function read_message!(core::At{Core}, r::At{Reader})
             read_message!(core, r)
         end
     elseif op == name"put_array"
-        read_array!(core, r)
+        read_array!(core, r, true)
+    elseif op == name"make_array"
+        read_array!(core, r, false)
+    elseif op == name"put_animation"
+        read_animation!(core, r, count)
+    elseif op == name"put_parameters"
+        skip!(r)
+        animation = core.figure.animations[whole!(r)]
+        skip!(r)
+        read_parameters!(core, animation, r)
+    elseif op == name"remove_animation"
+        skip!(r)
+        remove_animation!(core, whole!(r))
     elseif op == name"put_plot"
         read_plot!(core, r, count)
     elseif op == name"put_scene"
@@ -430,8 +488,9 @@ function array_part!(figure::At{Figure}, r::At{Reader}, number::Int)
     return figure.arrays[number]
 end
 
-# The fields of an array come in this order: `number`, `width`, `size` and `dtype`. The host has its values.
-function read_array!(core::At{Core}, r::At{Reader})
+# The fields of an array come in this order: `number`, `width`, `size` and `dtype`. The host has its values, if it `has_values`. Otherwise a new
+# array is full of zeros, until an animation computes its values.
+function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     skip!(r)
     number = whole!(r)
     array = array_part!(core.figure, r, number)
@@ -457,7 +516,7 @@ function read_array!(core::At{Core}, r::At{Reader})
         array.bytes = bytes
         array.made += 1
     end
-    bytes > 0 && fill!(core.commands, array.buffer, number, bytes)
+    has_values && bytes > 0 && fill!(core.commands, array.buffer, number, bytes)
     return nothing
 end
 function remove_array!(core::At{Core}, number::Int)
@@ -477,7 +536,7 @@ end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))

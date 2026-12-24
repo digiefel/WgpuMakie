@@ -42,6 +42,8 @@ struct Card <: Record
     adapter::C.WGPUAdapter
     device::C.WGPUDevice
     queue::C.WGPUQueue
+    # The most bytes that a shader can use of a buffer.
+    largest_buffer::Int
     region::Region
     # The pipelines, by the hash of the command that asked for them, and of the format of the screen.
     pipelines::Index
@@ -132,7 +134,7 @@ function open_card()
     address(card) == 0 && fault()
     store!(address(card.region), Region())
     region = card.region
-    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, load(Region, address(region)), Index(region), Lock(), C_NULL, Lock(), Region(), Items{UInt8}(card.faults_region)))
+    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, 0, load(Region, address(region)), Index(region), Lock(), C_NULL, Lock(), Region(), Items{UInt8}(card.faults_region)))
     set_up!(card.lock)
     set_up!(card.faults_lock)
     if !(find_adapter!(card, MODERN) || find_adapter!(card, EVERY_INTERFACE))
@@ -142,6 +144,8 @@ function open_card()
     ## Without this, a buffer could have only the 128 MB that every graphics card allows.
     limits = given!(region, zeroed(C.WGPULimits))
     C.wgpuAdapterGetLimits(card.adapter, limits)
+    allowed = unsafe_load(limits)
+    card.largest_buffer = min(allowed.maxStorageBufferBindingSize, allowed.maxBufferSize, UInt64(1) << 40) % Int
     faults = make(C.WGPUUncapturedErrorCallbackInfo; callback = @exported(viewer_on_fault), userdata1 = Ptr{Cvoid}(address(card)))
     description = make(C.WGPUDeviceDescriptor; requiredLimits = limits, uncapturedErrorCallbackInfo = faults)
     answer = new!(region, Answer(false, C_NULL))

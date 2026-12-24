@@ -10,8 +10,8 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
 
 /**
  * Open a figure on `canvas`. `read` takes the bytes of a figure description, as `WgpuMakie.describe` gives them. `draw` draws the figure at the size of the canvas, with `px` pixels for each unit of the figure. The
- * figure draws itself again when a shader is ready. After a message `play`, each `draw` shows a moment of the transition, and returns true
- * as long as the next one is another moment.
+ * figure draws itself again when a shader is ready. After a message `play`, each `draw` shows a moment of the transition, and with an
+ * animation each `draw` also computes it up to the present. `draw` returns true as long as the next picture is another one.
  *
  * To turn a figure into another one, `read` both, each with a number for its `state`. `move(1, 2, 0.5)` then shows the
  * middle between the states 1 and 2 from the next `draw` on.
@@ -19,11 +19,12 @@ export function load(source = new URL('./core.wasm', import.meta.url)) {
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([load(), device(fail)])
   let px, shown, id, host, waiting = 0
-  // The time in the figure stops while the page compiles shaders for a transition.
+  // The time in the figure stops while the page compiles shaders for a transition or an animation.
   let time, before, isNew, waits
   const core = (await WebAssembly.instantiate(module, {})).exports
   const start = () => {
     const own = id = core.viewer_open()
+    core.viewer_allow(id, Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1))
     px = 1, shown = undefined, time = before = 0, isNew = waits = false
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
@@ -56,19 +57,22 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       host.arrays.clear()
     },
     move(first, second, moment) { shown = [first, second, moment] },
-    draw(ratio = px) {
+    draw(ratio = px, now = performance.now() / 1000) {
       px = ratio
       if (shown) { run(core.viewer_draw(id, ...shown, canvas.width, canvas.height, px)); return false }
       // A moment needs other shaders than the figure itself. Until they are compiled, plots would be missing, so the canvas keeps its picture.
       if (waits && !isNew && host.isCompiling()) return true
-      const now = performance.now() / 1000
-      if (!waits) time += now - before
+      if (!waits && !host.isCompiling()) time += now - before
       before = now
-      const list = core.viewer_draw_now(id, time, canvas.width, canvas.height, px), plays = !!core.viewer_plays(id)
-      run(list, plays && isNew)
-      waits = plays && isNew, isNew = false
-      return plays
+      // 1 is a transition, 2 is an animation.
+      const list = core.viewer_draw_now(id, time, canvas.width, canvas.height, px), moves = core.viewer_plays(id)
+      const isHidden = moves === 1 && isNew
+      run(list, isHidden)
+      waits = isHidden, isNew = false
+      return moves > 0
     },
+    /** Change a parameter of an animation: the one at `place`, as `WgpuMakie.parameter_place` gives it. */
+    set(animation, place, value) { core.viewer_set(id, animation, place, value) },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
     /** Forget the figure, so that `read` can take another one. */
