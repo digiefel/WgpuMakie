@@ -129,18 +129,24 @@ end
 
 # Give parameters of an animation other values while it plays. The arrays go on from what they are.
 function change_parameters!(playing::Playing; parameters...)
-    given = map(for_card, NamedTuple(parameters))
-    for (name, value) in pairs(given)
-        old = get(playing.parameters, name, nothing)
-        typeof(old) == typeof(value) || throw(ArgumentError(isnothing(old) ? "The animation has no parameter `$name`." : "`$name` has to be a $(typeof(old))."))
-    end
+    changed = change(playing.parameters, NamedTuple(parameters))
     @lock FIGURE_LOCK begin
-        playing.parameters = merge(playing.parameters, given)
+        playing.parameters = changed
         playing.parameters_version = next_version()
         plot = playing.plot.value
         isnothing(plot) || notify(plot.attributes.onchange)
     end
     return playing
+end
+
+# The parameters with the other values that are given. The shader is for their types, so these stay.
+function change(parameters::NamedTuple, given::NamedTuple)
+    given = map(for_card, given)
+    for (name, value) in pairs(given)
+        old = get(parameters, name, nothing)
+        typeof(old) == typeof(value) || throw(ArgumentError(isnothing(old) ? "There is no parameter `$name`." : "`$name` has to be a $(typeof(old))."))
+    end
+    return merge(parameters, given)
 end
 
 # End an animation. The plot shows again what its arrays in Julia have. In a transition, it moves there from where the animation has brought it:
@@ -162,7 +168,7 @@ for_card(value::AbstractFloat) = Float32(value)
 for_card(value::Integer) = Int32(value)
 for_card(value::Union{Float32, Int32, UInt32}) = value
 for_card(value::Tuple) = map(for_card, value)
-for_card(value::Makie.VecTypes{N, <:AbstractFloat}) where {N} = Base.typename(typeof(value)).wrapper{N, Float32}(value)
+for_card(value::Union{Point{N, <:AbstractFloat}, Vec{N, <:AbstractFloat}}) where {N} = Base.typename(typeof(value)).wrapper{N, Float32}(value)
 for_card(value) = has_words(typeof(value)) ? value : throw(ArgumentError("The graphics card can't have a parameter of the type $(typeof(value))."))
 
 # Whether a value consists of numbers with 32 bits.
@@ -202,13 +208,16 @@ parameter_words(playing) = [words(playing.parameters); [UInt32(count) for array 
 
 # Where the parameter `name` begins among the parameters on the graphics card, counted from 0 in numbers of 32 bits. A web page without Julia
 # changes one with `figure.set(1, place, value)`, where 1 is the number of the animation in the figure.
-parameter_place(playing::Playing, name::Symbol) = Int(fieldoffset(typeof(playing.parameters), Base.fieldindex(typeof(playing.parameters), name))) ÷ 4
+parameter_place(playing::Playing, name::Symbol) = parameter_place(playing.parameters, name)
+parameter_place(parameters::NamedTuple, name::Symbol) = Int(fieldoffset(typeof(parameters), Base.fieldindex(typeof(parameters), name))) ÷ 4
 
 shader(step::Shader, arrays, parameters) = step
-function shader(step, arrays, parameters)
+shader(step, arrays, parameters) = Base.invokelatest(compiler().shader, step, card_types(arrays, parameters)...)
+# The extension that turns functions into shaders.
+function compiler()
     extension = Base.get_extension(@__MODULE__, :WgpuMakieWebGPUExt)
     isnothing(extension) && error("WgpuMakie needs WebGPU.jl to turn a function of Julia into a shader. Add it with `Pkg.add(\"WebGPU\")`, and load it with `using WebGPU`.")
-    return Base.invokelatest(extension.shader, step, card_types(arrays, parameters)...)
+    return extension
 end
 
 # ## Description

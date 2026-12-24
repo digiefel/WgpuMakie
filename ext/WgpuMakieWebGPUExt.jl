@@ -1,5 +1,6 @@
-# Turn a function of an animation into a shader: see `animations.jl` in WgpuMakie. The compiler of WebGPU.jl translates the function from Julia to WGSL,
-# the language of shaders. This file only says how the function gets its arrays and parameters, and where its result goes:
+# Turn a function of an animation or of a transition into a shader: see `animations.jl` and `transitions.jl` in WgpuMakie. The compiler of WebGPU.jl
+# translates the function from Julia to WGSL, the language of shaders. This file only says how the function gets its
+# arrays and parameters, and where its result goes:
 #
 #     drift(now, i)                          in the shader
 #     now.positions[i]                       now1[2 * i - 2], now1[2 * i - 1]
@@ -7,7 +8,8 @@
 #     returns (; positions = …)              next1[2 * i - 2] = …
 module WgpuMakieWebGPUExt
 
-using WgpuMakie: WgpuMakie, Add, CardArray, Each, Shader, count_words
+using WgpuMakie: WgpuMakie, Add, CardArray, Each, Shader, StateArray, StepShader, count_words
+using WgpuMakie.Makie: Mat4f, Vec2f
 using WebGPU: WebGPU
 using WebGPU.Compiler: Compiler, @intrinsic, Emitter, WGSL, Unit, def!, line!, operands, leaves, construct, fieldpaths, helpercode, emit_body, compile_llvm,
     device_return_type
@@ -98,12 +100,7 @@ function shader(@nospecialize(f), over, Arrays, Parameters)
     F, world = typeof(f), Base.get_world_counter()
     Base.issingletontype(F) || throw(ArgumentError("`$f` uses variables from around it. Give them to the animation as parameters."))
     names, sums = written_names(f, over, Arrays, Parameters, world)
-    source = GPUCompiler.methodinstance(typeof(compute), Tuple{Type{F}, Type{Arrays}, Type{Parameters}, Val{isnothing(over) ? first(names) : over}}, world)
-    body, others = GPUCompiler.JuliaContext() do _
-        unit = Unit{WGSL}()
-        body, _ = emit_body(unit, compile_llvm(source, world)[2])
-        (body, [unit.structdecls; helpercode(unit)])
-    end
+    body, others = translate(typeof(compute), Tuple{Type{F}, Type{Arrays}, Type{Parameters}, Val{isnothing(over) ? first(names) : over}}, world)
     slots = [name => slot for (slot, name) in enumerate(fieldnames(Arrays))]
     reads = filter(((_, slot),) -> contains(body, "now$slot["), slots)
     writes = filter(((name, _),) -> name in names, slots)
@@ -121,10 +118,20 @@ function shader(@nospecialize(f), over, Arrays, Parameters)
         "@compute @workgroup_size($TOGETHER)"
         "fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {"
         "  let piece = id.x + id.y * groups.x * $(TOGETHER)u;"
-        ## WebGPU.jl notes an error of Julia in the first word of its own memory, which this shader lacks.
-        replace(body, "heap[0] = 1u;" => "") * "}"
+        body * "}"
     ]
     return Shader(join(lines, "\n"), first.(reads), first.(writes), first.(adds), over)
+end
+
+# The body of a function in WGSL, and the lines that belong before it.
+function translate(F, Arguments, world)
+    source = GPUCompiler.methodinstance(F, Arguments, world)
+    return GPUCompiler.JuliaContext() do _
+        unit = Unit{WGSL}()
+        body, _ = emit_body(unit, compile_llvm(source, world)[2])
+        ## WebGPU.jl notes an error of Julia in the first word of its own memory, which these shaders lack.
+        (replace(body, "heap[0] = 1u;" => ""), [unit.structdecls; helpercode(unit)])
+    end
 end
 
 # The names of the arrays whose values the function returns, and of those to which it adds.
@@ -150,6 +157,136 @@ function written_names(f, over, Arrays, Parameters, world)
     all(array -> ndims(array) == length(first(fitting).parameters) - 1, written) ||
         throw(ArgumentError("`$f` gets the numbers of an entry for another kind of array than those that it returns values for."))
     return names, sums
+end
+
+# ## Steps between two figures
+#
+#     bend(now, i)                           in the shader
+#     now.first.positions[i]                 first1(i - 1).xyz, and as another number of points has its value there
+#     now.moment                             parameters[8].x
+#     returns (; positions = …)              result1 = …
+
+@intrinsic state_word(state::UInt32, slot::UInt32, place::UInt32, part::UInt32)::UInt32 "memory(none) speculatable"
+@intrinsic result_word(slot::UInt32, part::UInt32, value::UInt32)::Nothing "memory(inaccessiblemem: write)"
+const STATES = ("first", "second")
+state_name(inst) = STATES[convert(Int, operands(inst)[1])] * string(convert(Int, operands(inst)[2]))
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:state_word}, a) = def!(E, inst, "bitcast<u32>($(state_name(inst))_at($(a[3]))[$(a[4])])")
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:result_word}, a) = line!(E, "result$(slot(inst))[$(a[2])] = bitcast<f32>($(a[3]));")
+
+# Where the moment, the number of points, the sizes of the arrays and the parameters begin in the uniform, in words, as `between.jl` of the core says.
+const MOMENT_WORD, COUNT_WORD, SIZES_WORD, STEP_WORDS = 32, 33, 34, 54
+Base.size(::StateArray) = (parameter_word(UInt32(COUNT_WORD)) % Int32,)
+@generated function Base.getindex(::StateArray{T, State, Slot}, i::Integer) where {T, State, Slot}
+    word(offset, P) = :(reinterpret($P, state_word($(UInt32(State)), $(UInt32(Slot)), place, $(UInt32(offset ÷ 4)))))
+    return :(place = i % UInt32 - 0x00000001; $(construct(T, 0, word)))
+end
+
+# What the function gets as `now`: `Types` has the names and the types of the arrays.
+@generated function between(::Type{Types}, ::Type{Parameters}) where {Types, Parameters}
+    names = fieldnames(Types)
+    word(first) = (offset, P) -> :(reinterpret($P, parameter_word($(UInt32(first + offset ÷ 4)))))
+    state(number) = :(NamedTuple{$((names..., :camera))}(($((StateArray{type, number, slot}() for (slot, type) in enumerate(fieldtypes(Types)))...),
+        $(construct(Mat4f, 0, word(16 * (number - 1)))))))
+    return :(merge((; first = $(state(1)), second = $(state(2)), moment = $(word(MOMENT_WORD)(0, Float32))), $(construct(Parameters, 0, word(STEP_WORDS)))))
+end
+function compute_step(::Type{F}, ::Type{Types}, ::Type{Parameters}) where {F, Types, Parameters}
+    now, i = between(Types, Parameters), Int32(1) + piece_number() % Int32
+    set_results!(Types, with_corner(now, i, F.instance(now, i)))
+    return
+end
+# A marker has its lower left corner at `corner` from its point, which grows with its size.
+with_corner(now, i, values) = values
+function with_corner(now, i, values::NamedTuple{Names}) where {Names}
+    :markersize in Names || return values
+    size, corner = now.second.markersize[i], now.second.corner[i]
+    share(k) = size[k] == 0 ? 0.0f0 : corner[k] / size[k]
+    new = convert(Vec2f, values.markersize)
+    return (; values..., corner = Vec2f(new[1] * share(1), new[2] * share(2)))
+end
+@generated function set_results!(::Type{Types}, values::NamedTuple{Names}) where {Types, Names}
+    writes = Expr[]
+    for name in Names
+        type, number = fieldtype(Types, name), UInt32(Base.fieldindex(Types, name))
+        push!(writes, :(value = convert($type, values.$name)))
+        append!(writes, [:(result_word($number, $(UInt32(offset ÷ 4)), reinterpret(UInt32, $part))) for (offset, _, part) in fieldpaths(type, :value)])
+    end
+    return :($(writes...); nothing)
+end
+
+"""
+    step_shader(f, Types, Parameters, colors) -> StepShader
+
+The shader of a function between two figures: see `change_by!`. `Types` is the type of a named tuple with a value of each array, and `colors` the
+names of the arrays with colors of 4 bytes.
+"""
+function step_shader(@nospecialize(f), Types, Parameters, colors)
+    F, world = typeof(f), Base.get_world_counter()
+    Base.issingletontype(F) || throw(ArgumentError("`$f` uses variables from around it. Give them to it as parameters."))
+    hasmethod(f, Tuple{Any, Int32}; world) || throw(ArgumentError("`$f` needs a method `$f(now, i)`."))
+    names = fieldnames(Types)
+    returned = device_return_type(F, Tuple{device_return_type(typeof(between), Tuple{Type{Types}, Type{Parameters}}, world), Int32}, world)
+    returned <: NamedTuple && isconcretetype(returned) && fieldcount(returned) > 0 ||
+        throw(ArgumentError("`$f` has to return new values by the names of their arrays, such as `(; positions = …)`, always with the same types. It returns $returned."))
+    results, known = fieldnames(returned), filter(!=(:corner), names)
+    for name in results
+        name in known || throw(ArgumentError("`$f` returns `$name`, but it can give this plot only $(join(known, ", ", " and "))."))
+    end
+    :markersize in results && (results = (results..., :corner))
+    body, others = translate(typeof(compute_step), Tuple{Type{F}, Type{Types}, Type{Parameters}}, world)
+    reads = [filter(slot -> contains(body, "$state$(slot)_at("), eachindex(names)) for state in STATES]
+    writes = filter(slot -> names[slot] in results, eachindex(names))
+    used = sum(length, reads) + length(writes)
+    used <= MOST_ARRAYS || throw(ArgumentError("`$f` uses $used arrays, counting those of the first figure, of the second one, and the new ones. Browsers allow $MOST_ARRAYS."))
+    binding = 0
+    lines = [others; "@group(0) @binding(0) var<uniform> parameters: array<vec4<u32>, $(cld(STEP_WORDS + count_words(Parameters), 4))>;"
+        "var<private> piece: u32;"; STEP_START]
+    for (state, slots) in zip(STATES, reads), slot in slots
+        push!(lines, "@group(0) @binding($(binding += 1)) var<storage, read> $state$slot: array<u32>;")
+        push!(lines, read_state(state, slot, SIZES_WORD + 4 * (slot - 1) + (state == "first" ? 0 : 2), names[slot] in colors))
+    end
+    for slot in writes
+        push!(lines, "@group(0) @binding($(binding += 1)) var<storage, read_write> next$slot: array<u32>;", "var<private> result$slot: vec4f;")
+    end
+    stores = map(writes) do slot
+        names[slot] in colors && return "  next$slot[piece] = pack4x8unorm(result$slot);"
+        width = count_words(fieldtype(Types, slot))
+        join(("  next$slot[$(width)u * piece + $(k)u] = bitcast<u32>(result$slot[$k]);" for k in 0:(width - 1)), "\n")
+    end
+    append!(lines, ["fn step() {"; body * "}"
+        "@compute @workgroup_size($TOGETHER) fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {"
+        "  piece = id.x + id.y * groups.x * $(TOGETHER)u;"
+        "  if (piece >= word($COUNT_WORD)) { return; }"
+        "  step();"; stores; "}"])
+    return StepShader(join(lines, "\n"), reads..., writes)
+end
+
+# An array with another number of values than the result has gives the value that lies as far along it, as in `mix.wgsl`.
+const STEP_START = """
+fn word(place: u32) -> u32 { return parameters[place >> 2u][place & 3u]; }
+fn along(i: u32, count: u32) -> f32 { return f32(i) * f32(count - 1u) / f32(word($COUNT_WORD) - 1u); }"""
+function read_state(state, slot, sizes, is_color)
+    name = "$state$slot"
+    value = is_color ? "return unpack4x8unorm($name[i]);" : """
+        let width = word($(sizes + 1));
+          var value = vec4f(bitcast<f32>($name[width * i]), 0, 0, 0);
+          if (width > 1u) { value.y = bitcast<f32>($name[width * i + 1u]); }
+          if (width > 2u) { value.z = bitcast<f32>($name[width * i + 2u]); }
+          if (width > 3u) { value.w = bitcast<f32>($name[width * i + 3u]); }
+          return value;"""
+    return """
+        fn $(name)_value(i: u32) -> vec4f {
+          $value
+        }
+        fn $(name)_at(i: u32) -> vec4f {
+          let count = word($sizes);
+          if (count == word($COUNT_WORD)) { return $(name)_value(i); }
+          let at = along(i, count);
+          let low = min(u32(at), count - 1u);
+          let share = at - f32(low);
+          let value = $(name)_value(low);
+          if (share <= 0) { return value; }
+          return mix(value, $(name)_value(min(low + 1u, count - 1u)), share);
+        }"""
 end
 
 end

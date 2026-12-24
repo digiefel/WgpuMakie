@@ -105,12 +105,18 @@ function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     skip!(r)
     over = whole!(r)
     skip!(r)
+    pipeline = read_shader!(core, r, mixed(mixed(mixed(NO_LETTERS, UInt64(reads)), UInt64(writes)), UInt64(adds)), count_ones(reads), count_ones(writes) + count_ones(adds))
+    push!(animation.programs, Program(pipeline, reads, writes, adds, over))
+    return nothing
+end
+# Read the text of a shader that computes. It has a uniform, `reads` arrays that it only reads, and then `writes` others. `key` differs for shaders
+# with the same text and other arrays. Returns the pipeline.
+function read_shader!(core::At{Core}, r::At{Reader}, key::UInt64, reads::Int, writes::Int)
     count = bytes!(r)
     text = r.at
     pass!(r, count)
     code = set_length!(core.shader, count)
     copy_bytes!(place_of(code, 1), text, count)
-    key = mixed(mixed(mixed(NO_LETTERS, UInt64(reads)), UInt64(writes)), UInt64(adds))
     for letter in code
         key = add_letter(key, letter)
     end
@@ -118,18 +124,17 @@ function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     if known == 0
         bindings = empty!(core.bindings)
         push!(bindings, Binding(READS_UNIFORM, COMPUTING))
-        for _ in 1:count_ones(reads)
+        for _ in 1:reads
             push!(bindings, Binding(READS_BUFFER, COMPUTING))
         end
-        for _ in 1:(count_ones(writes) + count_ones(adds))
+        for _ in 1:writes
             push!(bindings, Binding(WRITES_BUFFER, COMPUTING))
         end
         known = Int(new_id!(core))
         put!(core.pipelines, key, known)
         compute_pipeline!(core.commands, known % UInt32, code, bindings)
     end
-    push!(animation.programs, Program(known % UInt32, reads, writes, adds, over))
-    return nothing
+    return known % UInt32
 end
 
 function remove_animation!(core::At{Core}, number::Int)

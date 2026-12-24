@@ -78,6 +78,20 @@ Ticks(region::At{Region}) = Ticks((0, 0), (0, 0), (0, 0), false, 0, Items{Float6
 # How a plot appears, disappears, or turns into one that it can't be mixed with: see `part_change` in WgpuMakie's `names.jl`.
 @enum Change::UInt32 FADES SHRINKS MELTS WRITES
 
+# A function that computes arrays of a plot between two figures, as a shader: see `between.jl`. `pipeline` is 0 if the plot has none.
+# `attributes` are the numbers of the attributes that it can use. The bits of `first`, `second` and `writes` say which of those it reads in the first
+# and in the second figure, and which it computes.
+struct Step <: Record
+    pipeline::UInt32
+    first::UInt32
+    second::UInt32
+    writes::UInt32
+    attributes::Items{Int}
+    # The numbers that its writer gave it, as words of 32 bits.
+    parameters::Items{UInt32}
+end
+Step(region::At{Region}) = Step(0, 0, 0, 0, Items{Int}(region), Items{UInt32}(region))
+
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` is the sum of `made` of its
 # arrays when `group` was made.
@@ -111,6 +125,7 @@ struct Plot <: Record
     strings::Int
     change::Change
     ticks::Ticks
+    step::Step
     values::Items{Float32}
     arrays::Items{UInt32}
     changed::Bool
@@ -233,6 +248,18 @@ struct Mix
     made::Int
 end
 
+# A plot of the figure between, some of whose arrays a function computes. Its arrays are in `parts` of the figure between, from `start` on: for each
+# attribute of the function that of the first figure, that of the second one, and the one with the result, or 0 for those that the function does not
+# use. `count` is the number of points, and `made` is as in `Mix`.
+struct StepBetween
+    plot::Int
+    uniform::UInt32
+    group::UInt32
+    start::Int
+    count::Int
+    made::Int
+end
+
 # The ticks of `plot`, which move with their axis, and the buffers for their points and for how much of each shows. `others` are the ticks of the
 # axis in the other figure. These are two lists if a new transition stopped the one before, where some ticks were coming and others going, and
 # otherwise the second is 0. `alone` tells that the other figure lacks the axis. A tick that `shrinks` gets shorter when it disappears.
@@ -259,6 +286,8 @@ struct Between <: Record
     scenes::Items{NTuple{2, Int}}
     plots::Items{NTuple{2, Int}}
     mixes::Items{Mix}
+    steps::Items{StepBetween}
+    parts::Items{At{ArrayPart}}
     ticks::Items{MovingTicks}
     # What it has on the graphics card. `arrays` are the buffers with the values of plots, and `buffers` all others.
     arrays::Items{UInt32}
@@ -267,7 +296,7 @@ struct Between <: Record
 end
 Between(own::Region, region::At{Region}, figure::At{Figure}, first::Int, second::Int, versions::NTuple{2, Int}) =
     Between(own, figure, first, second, versions, Items{NTuple{2, Int}}(region), Items{NTuple{2, Int}}(region), Items{Mix}(region),
-        Items{MovingTicks}(region), Items{UInt32}(region), Items{UInt32}(region), Items{UInt32}(region))
+        Items{StepBetween}(region), Items{At{ArrayPart}}(region), Items{MovingTicks}(region), Items{UInt32}(region), Items{UInt32}(region), Items{UInt32}(region))
 
 # A transition that the core plays by itself: see `play.jl`.
 struct Play <: Record
@@ -538,7 +567,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, Ticks(region), Step(region), Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
@@ -552,7 +581,7 @@ function set_all!(list::List, value, count::Int)
     return nothing
 end
 function forget_plot!(region::At{Region}, plot::At{Plot})
-    foreach(give_back!, (plot.values, plot.arrays, plot.ticks.values, plot.ticks.counts, plot.ticks.keys, plot.ticks.shares))
+    foreach(give_back!, (plot.values, plot.arrays, plot.ticks.values, plot.ticks.counts, plot.ticks.keys, plot.ticks.shares, plot.step.attributes, plot.step.parameters))
     give_back!(region, plot)
     return nothing
 end
@@ -575,6 +604,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
         plot = figure.plots[number] = new_plot!(core, figure.region, kind)
     end
     forget_ticks!(plot.ticks)
+    plot.step.pipeline = 0
     plot.strings = 0
     plot.is_flat = false
     plot.change = FADES
@@ -592,6 +622,8 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             plot.strings = whole!(r)
         elseif field == name"ticks"
             read_ticks!(plot.ticks, r)
+        elseif field == name"step"
+            read_step!(core, plot, KINDS[kind], r)
         elseif field == name"order"
             plot.order = whole!(r)
         elseif field == name"plane"
@@ -664,13 +696,21 @@ function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
     end
     return nothing
 end
-function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt64)
+# The number of the attribute with this name in a kind, or 0.
+@noinline function find_attribute(kind::At{<:Kind}, name::UInt64)
     number = 0
     for (i, known) in enumerate(NAMES)
         known.key == name && (number = i)
     end
     for (i, attribute) in enumerate(kind.attributes)
-        attribute.name == number || continue
+        attribute.name == number && return i
+    end
+    return 0
+end
+function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt64)
+    i = find_attribute(kind, name)
+    if i != 0
+        attribute = kind.attributes[i]
         if is_map(peek(r))
             map!(r)
             skip!(r)

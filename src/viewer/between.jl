@@ -15,6 +15,14 @@
 # numbers of points, all else has to have the same number. Two that don't mix pass over into each other: one disappears
 # while the other appears. The `change` of the second one says how: they fade, shrink, melt (`melting.wgsl`), or are written,
 # and what disappears does the same backwards.
+#
+# Mixed points move on straight lines. For any other way, the second plot can bring a *step*: a function that computes the arrays of the plot from
+# those of both figures and the moment, for each point on its own. `transitions.jl` in WgpuMakie explains how to write one in Julia.
+#
+#     mixed        first ●───────●───────● second        the shader `mix.wgsl`
+#
+#     with a step  first ●──╮        ╭───● second        the shader that comes with the plot
+#                           ╰───●────╯
 
 """
 Write the commands that draw the moment `moment` between the figures `first` and `second`, from 0 to 1, and return them. The
@@ -284,13 +292,14 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
         first.arrays[n] == from.arrays[n] == 0 && continue
         if n in (roles.faces, roles.pattern, roles.outline, roles.outlines, roles.clip_planes)
             from.arrays[n] == 0 || (plot.arrays[n] = share!(figure, b.arrays[from.arrays[n]]))
-        else
+        elseif !(from.step.pipeline != 0 && writes(from.step, n))
             one = array_or_value!(core, between, a, first, n, b, from)
             other = array_or_value!(core, between, b, from, n, a, first)
             number = n == roles.position && in_picture ? length(figure.plots) : 0
             plot.arrays[n] = mix_array!(core, between, one, other, number)
         end
     end
+    from.step.pipeline == 0 || add_step!(core, between, a, first, b, from)
     return nothing
 end
 
@@ -344,10 +353,11 @@ function new_array!(core::At{Core}, between::At{Between}, source::Source, size::
     return array
 end
 
-# The array of attribute `n`, or one with a single value if the plot has only that. `other` has an array then.
+# The array of attribute `n`, or one with a single value if the plot has only that. It has the kind of numbers that `other` has.
 function array_or_value!(core::At{Core}, between::At{Between}, figure::At{Figure}, plot::At{Plot}, n::Int, other_figure::At{Figure}, other::At{Plot})
     has_array(plot, n) && return figure.arrays[plot.arrays[n]]
-    like, width = other_figure.arrays[other.arrays[n]].source, KINDS[plot.kind].attributes[n].width
+    width = KINDS[plot.kind].attributes[n].width
+    like = has_array(other, n) ? other_figure.arrays[other.arrays[n]].source : Source(DECIMAL, width)
     array = new_array!(core, between, Source(like.element, like.element == BYTES ? 4 : width), (1, 1), 1)
     first = 4 * place(KINDS[plot.kind], n)
     numbers = empty!(core.numbers)
@@ -404,7 +414,7 @@ function mix_pipeline!(core::At{Core}, features::Features)
 end
 
 function mix_arrays!(core::At{Core}, between::At{Between}, moment::Float32)
-    isempty(between.mixes) && return nothing
+    isempty(between.mixes) && isempty(between.steps) && return nothing
     list, numbers = core.commands, core.numbers
     whole_number(value) = push!(numbers, reinterpret(Float32, value % UInt32))
     for (n, mix) in enumerate(between.mixes)
@@ -423,8 +433,123 @@ function mix_arrays!(core::At{Core}, between::At{Between}, moment::Float32)
         foreach(whole_number, mix.widths)
         write!(list, mix.uniform, 0, numbers)
     end
+    foreach(n -> prepare_step!(core, between, n, moment), 1:length(between.steps))
     compute!(list)
     foreach(mix -> dispatch!(list, mix.pipeline, mix.group, cld(mix.counts[3], 256)), between.mixes)
+    for step in between.steps
+        groups = cld(step.count, TOGETHER_PIECES)
+        dispatch!(list, step_of(core, between, step).pipeline, step.group, min(groups, MOST_GROUPS), cld(groups, MOST_GROUPS))
+    end
+    return nothing
+end
+
+# ### Steps
+
+# The attributes that a step can use: positions, colors, sizes, widths and rotations.
+const STEP_ATTRIBUTES = 5
+# What a step gets in its uniform, in words of 32 bits: two matrices from the units of the plot to the picture, one for each figure, the moment, the
+# number of points, and for each attribute the number of values and their width, in the first and in the second figure. Its own parameters follow.
+const STEP_WORDS = 2 * 16 + 2 + 4 * STEP_ATTRIBUTES
+
+# The fields come in this order: `attributes`, `first`, `second`, `writes`, `parameters` and `text`.
+function read_step!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
+    step = plot.step
+    empty!(step.attributes)
+    empty!(step.parameters)
+    map!(r)
+    skip!(r)
+    for _ in 1:list!(r)
+        push!(step.attributes, find_attribute(kind, name!(r)))
+    end
+    length(step.attributes) <= STEP_ATTRIBUTES || fault()
+    skip!(r)
+    step.first = whole!(r) % UInt32
+    skip!(r)
+    step.second = whole!(r) % UInt32
+    skip!(r)
+    step.writes = whole!(r) % UInt32
+    skip!(r)
+    for _ in 1:list!(r)
+        push!(step.parameters, whole!(r) % UInt32)
+    end
+    skip!(r)
+    key = mixed(mixed(mixed(~NO_LETTERS, UInt64(step.first)), UInt64(step.second)), UInt64(step.writes))
+    step.pipeline = read_shader!(core, r, key, count_ones(step.first) + count_ones(step.second), count_ones(step.writes))
+    return nothing
+end
+function writes(step::At{Step}, n::Int)
+    for (k, attribute) in enumerate(step.attributes)
+        attribute == n && is_in(step.writes, k) && return true
+    end
+    return false
+end
+step_of(core::At{Core}, between::At{Between}, step::StepBetween) = state_of(core, between.second).plots[between.plots[step.plot][2]].step
+
+# Let the step of plot `q` compute the arrays of the last plot of the figure between, from those of `p` and `q`. Its points are places in the picture.
+function add_step!(core::At{Core}, between::At{Between}, a::At{Figure}, p::At{Plot}, b::At{Figure}, q::At{Plot})
+    figure, step, roles = between.figure, q.step, KINDS[q.kind].roles
+    plot, start = figure.plots[end], length(between.parts) + 1
+    count_points(own, plot) = has_array(plot, roles.position) ? length(own.arrays[plot.arrays[roles.position]]) : 1
+    points = max(count_points(a, p), count_points(b, q))
+    for (k, n) in enumerate(step.attributes)
+        push!(between.parts, is_in(step.first, k) ? array_or_value!(core, between, a, p, n, b, q) : At{ArrayPart}(0))
+        push!(between.parts, is_in(step.second, k) ? array_or_value!(core, between, b, q, n, a, p) : At{ArrayPart}(0))
+        if is_in(step.writes, k)
+            like = has_array(q, n) ? b.arrays[q.arrays[n]].source : Source(DECIMAL, KINDS[q.kind].attributes[n].width)
+            array = new_array!(core, between, n == roles.position ? Source(DECIMAL, 3) : like, (points, 1), 1)
+            push!(between.parts, array)
+            plot.arrays[n] = share!(figure, array)
+        else
+            push!(between.parts, At{ArrayPart}(0))
+        end
+    end
+    ## Clip planes are in the units of the plot.
+    roles.clip_planes == 0 || (plot.arrays[roles.clip_planes] = 0)
+    added = StepBetween(length(figure.plots), new_id!(core), new_id!(core), start, points, -1)
+    push!(between.steps, added)
+    push!(between.buffers, added.uniform)
+    push!(between.groups, added.group)
+    buffer!(core.commands, added.uniform, 16 * cld(STEP_WORDS + length(step.parameters), 4), UNIFORM)
+    return nothing
+end
+# The array of a step for its attribute `k`: `which` is 1 for the first figure, 2 for the second one, and 3 for the result.
+part_of(between::At{Between}, added::StepBetween, k::Int, which::Int) = between.parts[added.start + 3(k - 1) + which - 1]
+
+# Give a step what it needs for a moment.
+function prepare_step!(core::At{Core}, between::At{Between}, number::Int, moment::Float32)
+    added = between.steps[number]
+    step, list, numbers = step_of(core, between, added), core.commands, empty!(core.numbers)
+    foreach(state -> append_matrix!(numbers, to_picture(core, between, added.plot, state)), 1:2)
+    whole_number(value) = push!(numbers, reinterpret(Float32, value % UInt32))
+    push!(numbers, moment)
+    whole_number(added.count)
+    made = 0
+    for k in 1:STEP_ATTRIBUTES, which in 1:2
+        part = k <= length(step.attributes) ? part_of(between, added, k, which) : At{ArrayPart}(0)
+        exists = address(part) != 0
+        whole_number(exists ? length(part) : 0)
+        whole_number(exists ? part.source.width : 0)
+        exists && (made += part.made)
+    end
+    foreach(whole_number, step.parameters)
+    write!(list, added.uniform, 0, numbers)
+    made == added.made && return nothing
+    ## The first moment, or an animation has given an array another buffer.
+    between.steps[number] = StepBetween(added.plot, added.uniform, added.group, added.start, added.count, made)
+    resources = empty!(core.resources)
+    push!(resources, added.uniform)
+    for (which, used) in ((1, step.first), (2, step.second), (3, step.writes))
+        for k in 1:length(step.attributes)
+            is_in(used, k) && push!(resources, part_of(between, added, k, which).buffer)
+        end
+    end
+    group!(list, added.group, step.pipeline, resources)
+    return nothing
+end
+
+"Give the parameter at `place` of the step of a plot, counted from 0 in words of 32 bits, another value."
+function set_step_parameter!(core::At{Core}, state::Int, plot::Int, place::Int, value::Float32)
+    core.states[state].plots[plot].step.parameters[place + 1] = reinterpret(UInt32, value)
     return nothing
 end
 
@@ -493,7 +618,7 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             continue
         end
         mix!(place_of(plot.values, 1), place_of(one.values, 1), place_of(other.values, 1), length(plot.values), moment)
-        if has_one_place(a, one) && has_one_place(b, other)
+        if other.step.pipeline != 0 || has_one_place(a, one) && has_one_place(b, other)
             ## The points are places in the picture already.
             first = 4 * place(kind, roles.model)
             for m in 1:16
