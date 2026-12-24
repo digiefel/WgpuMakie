@@ -19,7 +19,7 @@ struct Place
 end
 
 # The numbers of AppKit for the kinds of events, and for a key that the user holds.
-const LEFT_DOWN, LEFT_UP, LEFT_DRAGGED, KEY_DOWN, KEY_UP, MODIFIER = 1, 2, 6, 10, 11, 12
+const LEFT_DOWN, LEFT_UP, MOVED, LEFT_DRAGGED, KEY_DOWN, KEY_UP, MODIFIER = 1, 2, 5, 6, 10, 11, 12
 const HOLDS_CMD = 1 << 20
 const CMD_KEY, A_KEY = 55, 0
 # A number that an event has for each of these: its window, whether a scroll counts points, the phase of the fingers and of the movement
@@ -58,6 +58,10 @@ mouse(window, kind, x, y; holds = 0) = ccall(:objc_msgSend, Object, (Object, Obj
     selector("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
     kind, Place(x, y), holds, seconds(), window_number(window), C_NULL, 0, 1, 1)
 
+# The pointer moves to the middle of the axis. After a window opens, macOS may send the place of the user's real pointer at any moment, and the
+# figure then has that one. So the test moves the pointer again right before each gesture.
+to_axis(window) = mouse(window, MOVED, 200, 150)
+
 function key(window, kind, code, letters = ""; holds = 0)
     text = ccall(:objc_msgSend, Object, (Object, Object, Cstring), class("NSString"), selector("stringWithUTF8String:"), letters)
     return ccall(:objc_msgSend, Object, (Object, Object, Culong, Place, Culong, Cdouble, Clong, Object, Object, Object, Bool, UInt16), class("NSEvent"),
@@ -94,14 +98,12 @@ end
     @test eventually(() -> window.is_drawn)
     start = ax.finallimits[]
     width() = widths(ax.finallimits[])[1]
-    ## Move the pointer to the middle of the axis.
-    post(mouse(window, 5, 200, 150))
-    @test eventually(() -> events(fig).mouseposition[] == (200, 150))
+    @test eventually(() -> (post(to_axis(window)); events(fig).mouseposition[] == (200, 150)))
 
     @testset "a scroll zooms, and runs out after the fingers leave" begin
         phases = Symbol[]
         watch = on(_ -> push!(phases, screen.services.fingers().phase), events(fig).scroll; priority = 100)
-        post((scroll(window, 5, phases...) for phases in ((1, 0), (2, 0), (4, 0), (0, 1), (0, 2), (0, 3)))...)
+        post(to_axis(window), (scroll(window, 5, phases...) for phases in ((1, 0), (2, 0), (4, 0), (0, 1), (0, 2), (0, 3)))...)
         @test eventually(() -> length(phases) == 6)
         @test phases == [:started, :moved, :ended, :started, :moved, :ended]
         @test width() < widths(start)[1]
@@ -110,12 +112,12 @@ end
 
     @testset "two fingers that move apart zoom in" begin
         before = width()
-        post(pinch(window, 0.25, 1), pinch(window, 0.25, 2), pinch(window, 0.0, 4))
+        post(to_axis(window), pinch(window, 0.25, 1), pinch(window, 0.25, 2), pinch(window, 0.0, 4))
         @test eventually(() -> width() < 0.8 * before)
     end
 
     @testset "a click with Cmd shows the whole axis again" begin
-        post(key(window, MODIFIER, CMD_KEY; holds = HOLDS_CMD), mouse(window, LEFT_DOWN, 200, 150; holds = HOLDS_CMD),
+        post(to_axis(window), key(window, MODIFIER, CMD_KEY; holds = HOLDS_CMD), mouse(window, LEFT_DOWN, 200, 150; holds = HOLDS_CMD),
             mouse(window, LEFT_UP, 200, 150; holds = HOLDS_CMD), key(window, MODIFIER, CMD_KEY))
         @test eventually(() -> ax.finallimits[] == start)
         @test eventually(() -> isempty(events(fig).keyboardstate))
