@@ -37,6 +37,8 @@ jobs:
       - run: julia --project=gen/functions -e 'using Pkg; Pkg.instantiate()'
       - run: mkdir /tmp/functions && julia --project=gen/functions gen/functions/test.jl /tmp/functions
       - run: node gen/functions/test.mjs /tmp/functions
+      - run: mkdir /tmp/zooms && julia --project=gen/functions gen/functions/test_zoom.jl /tmp/zooms
+      - run: node gen/functions/test_zoom.mjs /tmp/zooms
 
   # The Julia viewer, without the Rust code. The other job runs these tests on Linux and Windows.
   desktop:
