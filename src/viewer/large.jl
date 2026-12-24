@@ -168,6 +168,9 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         way = is_thinned(core, figure.scenes[plot.scene], plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : ALL_PIECES
         plot.changed |= way != plot.way || layers != plot.has_layers
         plot.way, plot.has_layers = way, layers
+        keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
+        plot.changed |= keeps_nearest != plot.keeps_nearest
+        plot.keeps_nearest = keeps_nearest
         layers || continue
         first = 4 * place(KINDS[plot.kind], KINDS[plot.kind].roles.layers)
         numbers = (Float32(next >> 16), Float32(next & 0xffff), Float32(plot.depth))
@@ -294,10 +297,10 @@ tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
 function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     has_places = core.has_places
     for k in plots
-        has_places |= keeps_nearest(core, figure.plots[k])
+        has_places |= figure.plots[k].keeps_nearest
     end
     core.farthest_size == core.size && core.has_places == has_places && return nothing
-    core.farthest_size, core.has_places = core.size, has_places
+    core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
     list, (columns, rows) = core.commands, tiles(core)
     buffer!(list, core.farthest, 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * columns * rows), STORAGE)
     pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
@@ -351,26 +354,31 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
-        tests = test_features(core, plot, features)
+        tests = test_features(plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
-        keeps_nearest(core, plot) && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
+        plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
         is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | FIRST), resources!(core, plot, kind, tests | SORTS))
         group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
 end
-test_features(core::At{Core}, plot::At{Plot}, features::Features) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (keeps_nearest(core, plot) ? NEAREST : Features(0))
+test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (plot.keeps_nearest ? NEAREST : Features(0))
 find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
 
 # Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
 # all that shows of many markers in a row, so each of them counts. Without layers, the shader can't compare the colors.
-function keeps_nearest(core::At{Core}, plot::At{Plot})
+function can_keep_nearest(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) && features_of(core, plot) & (RIM | PICTURE) == 0 || return false
     has_array(plot, roles.color) && !plot.has_layers && return false
-    return !(has_array(plot, roles.size) || has_array(plot, roles.rotation) || has_array(plot, roles.outline))
+    (has_array(plot, roles.size) || has_array(plot, roles.rotation) || has_array(plot, roles.outline)) && return false
+    ## In most plots the size of the markers is in pixels of the figure. If all are tiny, the shader would keep each of them.
+    space_of(plot, roles.markerspace) == PIXELS && value_of(plot, kind, roles.transform_marker) == 0 || return true
+    first = 4 * place(kind, roles.size)
+    return min(abs(plot.values[first + 1]), abs(plot.values[first + 2])) * value_of(plot, kind, roles.filled) * core.px >= 2
 end
+const PIXELS = 1   # as in `Scene` in `common.wgsl`
 
 function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
@@ -408,6 +416,7 @@ end
 
 # Find the nearest marker for each place, and whether a place has several colors.
 function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
+    core.nearest_of = plot.selection.bits
     list, (columns, rows) = core.commands, tiles(core)
     dispatch!(list, shared_pipeline!(core, FARTHEST, NEAREST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
@@ -428,8 +437,8 @@ function test_pieces!(core::At{Core}, group::Group)
             plot = figure.plots[k]
             plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             kind = KINDS[plot.kind]
-            tests = test_features(core, plot, features_of(core, plot))
-            keeps_nearest(core, plot) && find_nearest!(core, plot, kind, find_features(core, plot, tests))
+            tests = test_features(plot, features_of(core, plot))
+            plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, plot, kind, find_features(core, plot, tests))
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
             is_sorted(plot) && sort_visible!(core, plot, kind, tests)

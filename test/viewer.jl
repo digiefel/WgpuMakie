@@ -768,6 +768,24 @@ end
         fig, _ = plane((; color = colors, markersize = 9))
         @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
     end
+    ## The viewer searches for the nearest markers again only if the plot or its camera changed.
+    @testset "a picture after each change is that of a new viewer" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        plot = scatter!(ax, wave; markersize = 8, color = fill(0.0f0, count), colorrange = (0, count))
+        other = scatter!(ax, [Point2f(0.5, 0)]; markersize = 60, color = :red)
+        viewer = OpenViewer(fig, 0)
+        settled(viewer) = (draw!(viewer, fig); draw!(viewer, fig))
+        changes = [
+            "nothing" => () -> nothing, "another plot moves" => () -> (other[1] = [Point2f(0.2, 0.3)]), "a zoom" => () -> limits!(ax, 0.1, 0.9, -1, 1),
+            "new points" => () -> (plot[1] = reverse(wave) ./ 2), "tiny markers" => () -> (plot.markersize = 2), "large markers" => () -> (plot.markersize = 12),
+            "mixed colors" => () -> (plot.color = repeat(Float32[0, count], count ÷ 2)), "a second large plot" => () -> scatter!(ax, wave ./ 3; markersize = 9),
+        ]
+        @testset "$name" for (name, change!) in changes
+            change!()
+            @test settled(viewer) == settled(OpenViewer(fig, 0))
+        end
+    end
     @testset "a marker without a color leaves the one under it" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])

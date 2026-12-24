@@ -69,6 +69,7 @@ struct Roles <: Record
     glowwidth::Small{UInt8}
     size::Small{UInt8}
     rotation::Small{UInt8}
+    filled::Small{UInt8}
     presence::Small{UInt8}
     model::Small{UInt8}
     space::Small{UInt8}
