@@ -79,7 +79,18 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   //#if CURVES
   let shape = 1f;
   //#else
-  let shape = plot.filled;
+  // A tight rectangle has fewer empty pixels. But then the graphics card rounds `uv` differently, and a sample exactly on the rim of the
+  // shape can change. So a plot has it only if its edges can change anyway, or if no picture comes from it, as in a test.
+  var shape = 1f;
+  //#if SQUARE
+  shape = plot.filled;
+  //#end
+  //#if NEAREST
+  shape = plot.filled;
+  //#end
+  //#if TESTS
+  shape = plot.filled;
+  //#end
   //#end
   let local = (side - 0.5) * (shape + 2 * room / out.pixels);
   out.uv = 0.5 + vec2f(local.x, -local.y);

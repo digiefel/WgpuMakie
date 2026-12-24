@@ -306,6 +306,8 @@ function features_of(core::At{Core}, plot::At{Plot})
         features |= LIT
     end
     plot.has_layers && (features |= LAYERS)
+    ## A plot with an array of colors may have several in one place, and then all its markers are drawn: only the graphics card knows.
+    plot.keeps_nearest && !has_array(plot, roles.color) && (features |= NEAREST)
     plot.way == IN_PARTS && (features |= LISTED)
     plot.way == WITH_FEWER_POINTS && (features |= THINNED)
     features & (LIT | CUT) != 0 && (features |= WORLD)
