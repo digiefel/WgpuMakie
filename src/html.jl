@@ -34,7 +34,7 @@ function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"t
         page, folder = folder_of(io), screen.config.folder
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
         arrays, files = save_arrays(description.new_arrays, page, folder)
-        contents = object(; size = size(scene), files, structure(description, scene, figure)...)
+        contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
         write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture), structure = json(contents),
             description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
     end
@@ -208,11 +208,8 @@ function attribute_part(description, plot, name, values)
     takes = name == "color" ? (haskey(values, "colormap") ? (; f32 = 1, u8 = 4) : (; u8 = 4)) : (; f32 = name == "position" ? 3 : 1)
     value isa Many || return object(; name, takes, value = value isa Colorant ? [red(value), green(value), blue(value), Colors.alpha(value)] : value)
     array = first(description.arrays[(UInt64(objectid(plot)), name)])
-    many = get(description.new_arrays, array, nothing)
-    ## The graphics card computes the first values.
-    isnothing(many) && return object(; name, takes, value = nothing)
-    name == "position" && (takes = (; f32 = many.width))
-    return object(; name, takes, array, type = type_name(number_type(many)), many.width, size = size(many.values))
+    name == "position" && (takes = (; f32 = value.width))
+    return object(; name, takes, array, type = type_name(number_type(value)), size = size(value.values), is_computed = !has_values(value))
 end
 
 animation_part(description, ::Nothing, id) = nothing

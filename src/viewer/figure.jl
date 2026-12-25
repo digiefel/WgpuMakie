@@ -524,7 +524,7 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
         keep_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
         ## A buffer cannot be empty.
-        buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX)
+        buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX | READ_BACK)
         array.bytes = bytes
         array.made += 1
     end

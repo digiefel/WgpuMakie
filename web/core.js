@@ -119,6 +119,11 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       for (const moment of moments) run(saved(...moment), () => true)
       await host.compiled()
     },
+    /** The bytes of the array `number` of the saved figure `state`, from the graphics card. */
+    async array(state, number) {
+      const place = core.viewer_array(id, state, number), bytes = Number(place >> 32n)
+      return (await host.read(Number(place & 0xffffffffn), Math.ceil(bytes / 4))).buffer.slice(0, bytes)
+    },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
     /** Forget the figure, so that `read` can take another one. */

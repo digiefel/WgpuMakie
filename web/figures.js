@@ -23,7 +23,7 @@ import { load, openFigure, unpackFigure } from './core.js'
 export async function open(canvas) {
   // `html.jl` writes the two constants: the core of the viewer and the functions of Makie.
   load(await unpack(CORE))
-  const camera = cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas), files = new Map()
+  const camera = cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas)
   let count = 0
   return {
     /**
@@ -33,9 +33,9 @@ export async function open(canvas) {
      * @returns {Promise<Figure>}
      */
     async load(source) {
-      const file = await readPage(source, files), state = ++count
+      const file = await readPage(source), state = ++count
       core.take(file.messages, file.arrays, state)
-      return new Figure(file, state, (messages, arrays) => core.take(messages, arrays, state), camera)
+      return new Figure(file, state, core, camera)
     },
     /**
      * Draw a figure, or the moment between two: `first` at 0, `second` at 1. The page sets `width` and `height` of the canvas, the number of its pixels.
@@ -71,9 +71,9 @@ export async function open(canvas) {
  * `scene` is the scene of the whole figure.
  */
 class Figure {
-  constructor({ size, scene, content, arrays }, state, write, camera) {
-    // `lastArray` is the highest number of an array, so that a new one gets another.
-    const viewer = { write, camera, arrays, lastArray: Math.max(...arrays.keys()) }, scenes = []
+  constructor({ size, scene, content, free_array }, state, core, camera) {
+    // `freeArray` is the number for the next new array.
+    const viewer = { core, state, camera, freeArray: free_array }, scenes = []
     Object.assign(this, { state, size, scene: new Scene(scene, viewer, scenes) })
     this.content = content.map(block => new Block(block, scenes))
   }
@@ -113,11 +113,15 @@ class Scene {
     Object.assign(this, values)
     const { number, settings, lens } = this.#camera, { limits, eyeposition, lookat, upvector, area } = this
     const matrices = this.#viewer.camera(settings, [...limits ?? [...eyeposition, ...lookat, ...upvector], ...lens, area[2], area[3]])
-    this.#viewer.write(messages([{ op: 'put_scene', number, ...matrices }]), new Map())
+    this.#viewer.core.take(messages([{ op: 'put_scene', number, ...matrices }]), new Map(), this.#viewer.state)
   }
 }
 
-/** A plot: its `type`, such as `Scatter`, the present values of what can change, and `plots`, the simpler ones that it consists of. */
+/**
+ * A plot: its `type`, such as `Scatter`, the present values of what can change, and `plots`, the simpler ones that it consists of.
+ *
+ * Values of all points, such as `positions`, are only on the graphics card. The page gets a copy of them with `await plot.positions`, a typed array.
+ */
 class Plot {
   #viewer
   #own
@@ -126,7 +130,7 @@ class Plot {
     this.#viewer = viewer
     this.#own = own
     Object.assign(this, { type, visible })
-    for (const [name, { value, array, type, width }] of Object.entries(own.attributes ?? {})) this[name] = array ? { values: numbersOf(viewer.arrays.get(array), type), width } : value
+    for (const [name, attribute] of Object.entries(own.attributes ?? {})) this.#show(name, attribute.value)
     if (own.animation) own.animation.words = Uint32Array.from(own.animation.words)
     for (const [name, parameter] of Object.entries(own.animation?.parameters ?? {})) {
       const numbers = wordsOf(parameter, own.animation.words).map(([words, at]) => words[at])
@@ -153,7 +157,6 @@ class Plot {
     check(`This ${this.type}`, values, this.#known)
     for (const [name, value] of Object.entries(values)) {
       const parameter = animation?.parameters[name], attribute = attributes[name]
-      let present = value
       if (parameter) {
         const given = [value].flat(), places = wordsOf(parameter, animation.words)
         if (given.length !== places.length) fail(`"${name}" of this ${this.type} has ${places.length} numbers, and not ${given.length}.`)
@@ -165,17 +168,23 @@ class Plot {
         sent.push({ op: 'put_array', number: array, ...shape })
         arrays.set(array, new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
         changed[attribute.name] = { array }
-        present = { values: value, width: shape.width }
       } else if (attribute) {
         changed[attribute.name] = value
       }
-      this[name] = present
+      this.#show(name, ArrayBuffer.isView(value) ? undefined : value)
     }
     // Something shows through a color with an alpha below 1, so the viewer has to draw what is behind it.
     const clear = values.color && isClear(values.color) ? { opaque: false } : {}
     sent.push({ op: 'change_plot', number, visible: this.visible, ...clear, attributes: changed })
     if (animation) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
-    this.#viewer.write(messages(sent), arrays)
+    this.#viewer.core.take(messages(sent), arrays, this.#viewer.state)
+  }
+
+  // Show a value. Without one, it is an array, which only the graphics card has.
+  #show(name, value) {
+    const { core, state } = this.#viewer, attribute = this.#own.attributes?.[name]
+    const read = async () => new TYPES[attribute.type](await core.array(state, attribute.array))
+    Object.defineProperty(this, name, { enumerable: true, configurable: true, ...value === undefined ? { get: read } : { value } })
   }
 
   // The number and the shape of the array that gives an attribute the numbers of `value`.
@@ -185,7 +194,10 @@ class Plot {
     if (value.length % width) fail(`"${name}" of this ${this.type} has ${width} numbers for each point, so ${value.length} are not a whole number of points.`)
     // A picture keeps its rows and columns if it still has as many values.
     const size = attribute.size?.reduce((a, b) => a * b) === count ? attribute.size : [count]
-    return { array: attribute.array ??= ++this.#viewer.lastArray, width, size, dtype }
+    // An animation writes into the array that it computes, so the new values need another.
+    if (!attribute.array || attribute.is_computed) Object.assign(attribute, { array: this.#viewer.freeArray++, is_computed: false })
+    Object.assign(attribute, { type: dtype, size })
+    return { array: attribute.array, width, size, dtype }
   }
 }
 
@@ -201,12 +213,6 @@ const isClear = color => color instanceof Uint8Array ? color.some((value, i) => 
 const WORDS = { f: Float32Array, i: Int32Array, u: Uint32Array }
 const wordsOf = ({ place, types }, { buffer }) => [...types].map((type, i) => [new WORDS[type](buffer), place + i])
 
-// An array of the file as numbers. It can begin at any byte, but numbers of 4 bytes need a multiple of 4.
-function numbersOf(bytes, type) {
-  const { buffer, byteOffset, byteLength } = bytes.byteOffset % 4 ? bytes.slice() : bytes
-  return new TYPES[type](buffer, byteOffset, byteLength / TYPES[type].BYTES_PER_ELEMENT)
-}
-
 // Makie's function for the matrices of a camera with these settings. It reads and writes the numbers in its memory: see `gen/core/makie.jl`.
 function cameraOf(makie) {
   const place = makie.memory.grow(1) * 65536
@@ -220,20 +226,18 @@ function cameraOf(makie) {
 
 // ## Reading
 
-const get = async url => { const answer = await fetch(url); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
+const get = async (url, settings) => { const answer = await fetch(url, settings); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
 
 // A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
-// in files of their own, which `files` keeps by their addresses: figures with the same array share its file.
-async function readPage(source, files) {
+// in files of their own. The name of such a file comes from its bytes, so the browser can always take it from its cache.
+async function readPage(source) {
   const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
   const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
   const structure = page.getElementById('structure'), description = page.getElementById('description')
   if (!structure || !description) fail(`${url} is not a page that WgpuMakie saved.`)
   const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
   await Promise.all(Object.entries(figure.files).map(async ([number, name]) => {
-    const file = new URL(name, url).href
-    if (!files.has(file)) files.set(file, get(file).then(async answer => new Uint8Array(await answer.arrayBuffer())))
-    arrays.set(Number(number), await files.get(file))
+    arrays.set(Number(number), new Uint8Array(await (await get(new URL(name, url), { cache: 'force-cache' })).arrayBuffer()))
   }))
   return { ...figure, messages, arrays }
 }

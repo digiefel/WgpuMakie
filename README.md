@@ -116,7 +116,14 @@ space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // the camer
 flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, right, low and high
 ```
 
-A plot also shows its present values, such as `ax.scene.plots[0].markersize`. A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
+A plot also shows its present values, such as `ax.scene.plots[0].markersize`. Values of all points, such as `positions`, are only on the graphics
+card, and `await` gives the page a copy, also of points that an animation has moved:
+
+```js
+const points = await ax.scene.plots[0].positions                    // a Float32Array: x, y, x, y, …
+```
+
+A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
 and the page changes those.
 
 New data can also come from the page. Save the figure with an empty plot and fixed limits:

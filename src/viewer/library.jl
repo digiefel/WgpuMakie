@@ -90,9 +90,18 @@ function viewer_draw_numbers(core::Address, state::UInt32, width::UInt32, height
     return answer!(core, draw_numbers!(core, width % Int, height % Int, px, (x % Int, y % Int, columns % Int, rows % Int), state, corner))
 end
 
+"""
+Where the graphics card has the array `number` of the figure `state`: the lower 32 bits are the number of its buffer, and the upper ones how many bytes the
+array has.
+"""
+function viewer_array(core::Address, state::UInt32, number::UInt32)
+    array = At{Core}(core).states[state % Int].arrays[number % Int]
+    return UInt64(array.bytes) << 32 | array.buffer
+end
+
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
     (viewer_open, (UInt32,)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
-    (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)),
+    (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
 ]

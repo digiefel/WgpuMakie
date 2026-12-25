@@ -239,7 +239,7 @@ function make_spare!(core::At{Core}, arrays::List{AnimatedArray}, k::Int, bytes:
     array = arrays[k]
     array.spare != 0 && array.bytes == bytes && return nothing
     spare = array.spare == 0 ? new_id!(core) : array.spare
-    buffer!(core.commands, spare, max(bytes, 4), STORAGE | INDEX)
+    buffer!(core.commands, spare, max(bytes, 4), STORAGE | INDEX | READ_BACK)
     arrays[k] = AnimatedArray(array.number, spare, bytes)
     return nothing
 end

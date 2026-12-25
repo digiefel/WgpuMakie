@@ -113,7 +113,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     }
   })
   /** Draw what a function of the page returns, after it has changed something. */
-  const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...(${code})()) })()`), 'base64')
+  const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...await (${code})()) })()`), 'base64')
 
   check('two figures with the same points share their files', readdirSync(`${folder}/figures`).filter(file => file.endsWith('.bin')).length === 2, readdirSync(`${folder}/figures`))
   await matches('the first figure', await show('() => [before]'), 'before')
@@ -128,9 +128,9 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await matches('a figure lies in the middle of a wider canvas', Buffer.from(wide, 'base64'), 'after')
   const between = await show('() => [before, after, 0.5]')
   check('a moment between two figures', await difference(between, saved('before')) > 0.01 && await difference(between, saved('after')) > 0.01)
-  await matches('arrays, a color, a width and a size change', await show(`() => {
-    const [dots, line] = before.content[0].scene.plots, { positions, color } = dots
-    dots.change({ positions: positions.values.map((_, i, all) => all[i ^ 1]), color: color.values.map(value => 1 - value), markersize: 14 })
+  await matches('arrays, a color, a width and a size change', await show(`async () => {
+    const [dots, line] = before.content[0].scene.plots, positions = await dots.positions, color = await dots.color
+    dots.change({ positions: positions.map((_, i) => positions[i ^ 1]), color: color.map(value => 1 - value), markersize: 14 })
     line.change({ linewidth: 5, color: [1, 0, 0, 1] })
     return [before]
   }`), 'before-changed')
@@ -143,6 +143,10 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     }
     return [empty]
   }`), 'filled')
+  check('the page reads the points that it sent', await page.evaluate(async () => {
+    const points = await figures.empty.content[0].scene.plots[0].positions
+    return points.length === 42 && points.every((value, i) => value === Math.fround(i % 2 ? Math.sin((i - 1) / 4) : i / 4))
+  }))
   await matches('the limits of a flat scene change', await show(`() => {
     figures['flat-scene'].content[0].scene.change({ limits: [2, 5, -2, 2] })
     return [figures['flat-scene']]
@@ -153,6 +157,12 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     return [cameras]
   }`), 'cameras-changed')
   const wait = () => page.waitForTimeout(300)
+  const point = 'figures.animation.content[0].scene.plots[0].positions.then(points => [points[0], points[1]])', [x, y] = await page.evaluate(point)
+  await show('() => [animation]')
+  await wait()
+  await show('() => [animation]')
+  const moved = await page.evaluate(point)
+  check('the page reads the points that a shader has moved', moved[0] !== x && moved[1] === y, [x, y], moved)
   const still = await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }")
   await wait()
   check('a parameter stops a shader', await difference(still, await show('() => [animation]')) === 0)
