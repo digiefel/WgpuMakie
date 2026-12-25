@@ -109,10 +109,12 @@ function move_variables!(objects::Objects)
     for variable in collect(objects.program.globals)
         variable in known && continue
         variable.name == "next_free" && continue
-        (startswith(variable.name, "object") || startswith(variable.name, "list") || variable.name == "type_lists") && continue
+        (startswith(variable.name, "object") || startswith(variable.name, "list") || variable.name in ("type_lists", "type_names", "jl_small_typeof")) && continue
         initializer = variable.initializer
         ## A variable of Julia itself, such as the handle of its library, is only passed on.
-        contents = isnothing(initializer) ? LLVM.Constant[int(0)] : parts(objects, initializer, layout)
+        known_object = variable.name in ("jl_nothing", "jl_true", "jl_false", "jl_emptytuple", "jl_emptysvec")
+        contents = isnothing(initializer) && known_object ? wide(object!(objects, unsafe_load(dlsym_julia(variable.name)))) :
+            isnothing(initializer) ? LLVM.Constant[int(0)] : parts(objects, initializer, layout)
         length(contents) == 1 && contents[1] == initializer && continue
         new = constant!(objects.program, "variable", contents)
         replace_uses!(variable, new)
@@ -122,3 +124,5 @@ function move_variables!(objects::Objects)
     end
     return
 end
+
+dlsym_julia(name) = Ptr{UInt}(Libdl.dlsym(Libdl.dlopen("libjulia-internal"), name))

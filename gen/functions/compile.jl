@@ -16,6 +16,7 @@ using StaticCompiler, LLVM, LLVM.IR, LLVM.Build, LLVM.Passes
 using StaticCompiler: GPUCompiler
 using StaticCompiler: @override, StaticTarget, LLDToolchain
 using Logging: with_logger, ConsoleLogger, Error
+using Libdl
 import Clang_jll, LLD_jll, StaticTools
 include("runtime.jl")
 include("objects.jl")
@@ -222,6 +223,18 @@ function missing_names(program, names)
     end
     return filter(name -> LLVM.isdeclaration(program.functions[name]) && !startswith(name, "llvm.") && !(name in PROVIDED), reached)
 end
+# The linker gives a function of `choices` another name, such as `ijl_apply_generic.12`, if the program already calls it.
+function use_choice!(program, name)
+    for f in collect(program.functions)
+        occursin(Regex("^$name\\.\\d+\$"), f.name) && haskey(program.functions, name) || continue
+        called = program.functions[name]
+        called.name = ""
+        f.name = name
+        replace_uses!(called, f)
+        erase!(called)
+    end
+    return
+end
 function end_missing!(program)
     missing_functions = [f for f in program.functions if LLVM.isdeclaration(f) && !startswith(f.name, "llvm.")]
     for old in collect(missing_functions)
@@ -313,14 +326,19 @@ ends the calculation, the page gets a `WebAssembly.RuntimeError`, and can go on 
 - Julia has to find the types of all values in the function while it compiles. Code that makes a type or chooses a method when it
   runs ends the calculation. One example is Makie's automatic labels with raised exponents. If the function always gets there, this
   function throws an error.
+- `choices` are functions that stand in for the choice of a method at run time (see choices.jl).
 - An error always ends the calculation, also within a `try`.
 - A function can't keep a vector or a text for its next call, because `free_all` gives back all memory.
 """
-function compile_for_page(path, functions; debug = false)
+function compile_for_page(path, functions; debug = false, choices = [])
     left_out = String[]
     function finish!(program)
         values = Dict{UInt, Any}(UInt(pointer_from_objref(Memory{UInt8})) => Memory{UInt8})
+        for x in (true, false, nothing)
+            values[UInt(ccall(:jl_value_ptr, Ptr{Cvoid}, (Any,), x))] = x
+        end
         foreach(relocations -> merge!(values, relocations.resolved), RELOCATIONS)
+        foreach(((f, _),) -> use_choice!(program, string(nameof(f))), choices)
         remove_collection!(program)
         simplify!(program)
         ends = Set(ERRORS)
@@ -355,13 +373,14 @@ function compile_for_page(path, functions; debug = false)
         LLVM.verify(program)
     end
     empty!(RELOCATIONS)
+    ## The first 65536 bytes stay free of variables: `free_all` writes the names of types there.
     exports = ["--export=$(nameof(f))" for (f, _) in [functions; (Runtime.take_memory, 0); (Runtime.free_all, 0)]]
     debug || push!(exports, "--strip-all")
-    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --unresolved-symbols=report-all`), retarget = true)
+    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --global-base=65536 --unresolved-symbols=report-all`), retarget = true)
     params = PageParams()
     ## StaticCompiler warns about each address of an object, which `move_objects!` replaces.
     built = with_logger(ConsoleLogger(stderr, Error)) do
-        compile_executable([Runtime.LIBRARY; functions], mktempdir(), "page"; target, params, llvm_finalize = finish!)
+        compile_executable([Runtime.LIBRARY; choices; functions], mktempdir(), "page"; target, params, llvm_finalize = finish!)
     end
     cp(built, path; force = true)
     return left_out

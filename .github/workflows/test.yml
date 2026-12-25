@@ -39,6 +39,8 @@ jobs:
       - run: node gen/functions/test.mjs /tmp/functions
       - run: mkdir /tmp/zooms && julia --project=gen/functions gen/functions/test_zoom.jl /tmp/zooms
       - run: node gen/functions/test_zoom.mjs /tmp/zooms
+      - run: mkdir /tmp/layouts && julia --project=gen/functions gen/functions/test_layout.jl /tmp/layouts
+      - run: node gen/functions/test_zoom.mjs /tmp/layouts
 
   # The Julia viewer, without the Rust code. The other job runs these tests on Linux and Windows.
   desktop:
