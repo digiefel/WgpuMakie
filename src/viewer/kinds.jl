@@ -358,7 +358,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
     return nothing
 end
 
-const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES
+const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | MERGES
 # The parts of a shader that read an attribute, for a plot with these features. A plain rectangle has its color from its corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
@@ -397,7 +397,7 @@ function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == LIST_BUFFER && return text!(bytes, t"list: array<u32>")
     name == FARTHEST_BUFFER && features & FINDS != 0 && return text!(bytes, t"farthest: array<atomic<u32>>")
     name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")
-    name == PIXELS_BUFFER && features & COMPUTES == 0 && return text!(bytes, t"pixels: array<u32>")
+    name == PIXELS_BUFFER && (features & COMPUTES == 0 || features & MERGES != 0) && return text!(bytes, t"pixels: array<u32>")
     name == PIXELS_BUFFER && features & FIRST != 0 && return text!(bytes, t"pixels: array<vec4u>")
     name == PIXELS_BUFFER && return text!(bytes, t"pixels: array<atomic<u32>>")
     name == BITS_BUFFER && features & SOME_LARGE != 0 && features & FIRST == 0 && return text!(bytes, t"bits: array<atomic<u32>>")

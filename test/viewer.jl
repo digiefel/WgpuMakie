@@ -828,7 +828,7 @@ end
     random = Makie.Random.Xoshiro(1)
     spots, colors = rand(random, Point2f, count), rand(random, Makie.RGBf, count)
     cloud = randn(random, Point3f, count)
-    options = (; marker = Makie.FastPixel(), markersize = 3)
+    options = (; marker = Makie.FastPixel(), markersize = 2)
     axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, 0.2, 0.7, 0.3, 0.8)))
     space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
     figures = [
@@ -842,15 +842,19 @@ end
             mesh!(ax, Rect3f(Vec3f(-1), Vec3f(2)); color = :green)
         end,
         "values without a color" => () -> space(ax -> scatter!(ax, cloud; color = last.(cloud), colorrange = (0, 1), lowclip = :transparent, options...)),
+        "markers of 7 pixels in 2D" => () -> axis(ax -> scatter!(ax, spots; color = colors, marker = Makie.FastPixel(), markersize = 7)),
+        "markers of 7 pixels in 3D" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 7)),
         "two plots" => () -> axis(ax -> foreach(c -> scatter!(ax, reverse.(spots) .* c; color = colors, options...), (0.9, 1))),
         "sizes in the units of the data" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 0.5, markerspace = :data)),
     ]
     ## The places of the rectangles are not whole pixels, so their edges are mixed colors. This is the share of pixels that differ clearly.
     differ(one, other) = Base.count(((a, b),) -> maximum(abs.(Int.(a[1:3]) .- Int.(b[1:3]))) > 130, zip(one, other)) / length(one)
-    for (name, make) in figures
-        @testset "$name" begin
+    ## A viewer draws markers in another way if it has many of them, so one that counts 180 as many draws these 3000 like a very large plot.
+    for (name, make) in figures, fewest in (count, 180)
+        fewest == count && contains(name, "7 pixels") && continue
+        @testset "$name, $fewest" begin
             (rectangles, move_one), (pixels, move_other) = make(), make()
-            one, other = OpenViewer(rectangles, typemax(Int)), OpenViewer(pixels, count)
+            one, other = OpenViewer(rectangles, typemax(Int)), OpenViewer(pixels, fewest)
             seen = draw!(other, pixels)
             @test differ(draw!(one, rectangles), seen) < 0.03
             @test any(plot -> ViewerCore.is_as_pixels(plot), ViewerCore.core_of(other.core).states[1].plots)
@@ -861,7 +865,7 @@ end
             move_other()
             moved = draw!(other, pixels)
             @test differ(draw!(one, rectangles), moved) < 0.03
-            @test moved == draw!(OpenViewer(pixels, count), pixels) != seen
+            @test moved == draw!(OpenViewer(pixels, fewest), pixels) != seen
         end
     end
 
@@ -878,10 +882,15 @@ end
     end
 
     @testset "each marker covers as many pixels as its size, and the later one is on top" begin
-        fig, scene = pixels_scene()
-        scatter!(scene, [Point2f(20.3, 50.3), Point2f(60.7, 50.7), Point2f(62.7, 50.7)]; color = [:red, :lime, :blue], options...)
-        seen = draw!(OpenViewer(fig, 1), fig)
-        @test [count_color(seen, color) for color in (:red, :lime, :blue)] == [9, 6, 9]
+        points, names = [Point2f(20.3, 50.3), Point2f(60.7, 50.7), Point2f(61.7, 50.7)], [:red, :lime, :blue]
+        for (side, fewest) in ((2, 48), (2, 3), (3, 3), (16, 3))
+            fig, scene = pixels_scene()
+            scatter!(scene, repeat(points, 16); color = repeat(names, 16), marker = Makie.FastPixel(), markersize = side)
+            viewer = OpenViewer(fig, fewest)
+            seen = draw!(viewer, fig)
+            @test ViewerCore.is_as_pixels(only(ViewerCore.core_of(viewer.core).states[1].plots))
+            @test [count_color(seen, color) for color in names] == [side^2, side, side^2]
+        end
     end
 end
 
