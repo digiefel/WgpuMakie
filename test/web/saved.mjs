@@ -103,7 +103,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await page.evaluate(async () => {
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
-    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'empty', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'arc-1', 'arc-2', 'arc-higher', 'empty', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
     /** Draw as a page does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
@@ -184,6 +184,10 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await show("() => { animation.content[0].scene.plots[0].change({ speed: 0.01 }); return [animation] }")
   await wait()
   check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
+  const higher = await show("() => [figures['arc-1'], figures['arc-higher'], 0.5]"), lower = await show("() => [figures['arc-1'], figures['arc-2'], 0.5]")
+  check('a function moves the markers', await difference(lower, higher) > 0.01)
+  const changed = await show("() => { figures['arc-2'].content[0].scene.plots[0].change({ height: 0.5 }); return [figures['arc-1'], figures['arc-2'], 0.5] }")
+  check('a parameter changes a transition', await difference(changed, higher) === 0)
   check('a plot disappears', await difference(still, await show("() => { animation.content[0].scene.plots[0].change({ visible: false }); return [animation] }")) > 0.01)
   // The graphics card finishes a picture when the test says so.
   const busy = await page.evaluate(async () => {

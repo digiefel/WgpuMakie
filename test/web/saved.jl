@@ -1,7 +1,8 @@
 # Save the web pages that `saved.mjs` opens in a browser, or loads into a page of its own, and the pictures that they have to show:
 #
-#     julia --project=. test/web/saved.jl <folder>
-using WgpuMakie, Random
+#     julia --project=test/web test/web/saved.jl <folder>
+using WgpuMakie, WebGPU, Random
+using WgpuMakie: Shader, Transition, Animation, play!
 
 const FOLDER = mkpath(ARGS[1])
 page(name, fig; settings...) = save(joinpath(FOLDER, "$name.html"), fig; settings...)
@@ -33,13 +34,8 @@ end
 # Points that a shader moves to the right, with a parameter for their speed.
 let fig = Figure(size = (400, 300))
     plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
-    WgpuMakie.animate!(plot, WgpuMakie.Shader("""
-        @group(0) @binding(0) var<uniform> parameters: array<vec4<u32>, 1>;
-        @group(0) @binding(1) var<storage, read> positions: array<vec2<f32>>;
-        @group(0) @binding(2) var<storage, read_write> next: array<vec2<f32>>;
-        @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-          if (id.x < parameters[0].y) { next[id.x] = fract(positions[id.x] + vec2(bitcast<f32>(parameters[0].x), 0.0)); }
-        }""", [:positions], [:positions]); parameters = (; speed = 0.01))
+    drift(now, i) = (; positions = Point2f(mod(now.positions[i][1] + now.speed, 1), now.positions[i][2]))
+    play!(fig, Shader(plot => Animation(; elements = drift, parameters = (; speed = 0.01))))
     page("animation", fig)
 end
 
@@ -100,4 +96,14 @@ let fig = Figure(size = (600, 300)), settings = [(; projectiontype, clipping_mod
     picture("cameras", fig)
     foreach(((; scene),) -> Makie.update_cam!(scene, Vec3d(6, -3, 1), Vec3d(0.5, 0, 0), Vec3d(0, 1, 1)), scenes)
     picture("cameras-changed", fig)
+end
+
+# Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the page.
+let fig = Figure(size = (400, 300)), plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), 0.1:0.1:0.9, fill(0.2, 9); markersize = 20), height = Observable(0.2)
+    arc(before, after, moment, i) = (; positions = (1 - moment) * before.positions[i] + moment * after.positions[i] + Vec3f(0, after.height * sinpi(moment), 0))
+    page("arc-1", fig; folder = "figures")
+    play!(() -> plot.color = :red, fig, Shader(plot => Transition(; elements = arc, parameters = (; height))))
+    page("arc-2", fig; folder = "figures")
+    height[] = 0.5
+    page("arc-higher", fig; folder = "figures")
 end

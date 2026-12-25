@@ -66,7 +66,7 @@ end
 
 # The left, lower, right and upper limit of the points on the card, or nothing if no figure shows the plot with the points that it has now.
 function limits_on_card(plot, (left, right))
-    is_animated = !isnothing(animation_of(plot))
+    is_animated = !isnothing(animation_of(plot).playing)
     is_animated || length(plot.positions[]) >= MANY_POINTS || return nothing
     scene = Makie.parent_scene(plot)
     isnothing(scene) && return nothing

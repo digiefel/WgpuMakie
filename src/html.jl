@@ -14,7 +14,8 @@
 #
 #     sky.html ─────┬──▶ figures/viewer.js
 #     diagram.html ┤
-#                  └──▶ figures/3f0c92….bin        a large array. Its name comes from its content, so two figures with the same array share the file
+#                  ├──▶ figures/3f0c92….bin        a large array. Its name comes from its content, so two figures with the same array share the file
+#                  └──▶ figures/a51c07….png        the picture of a figure
 #
 # The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
 # reader can turn the 3D scenes of `LScene` by dragging them, and the shaders of an animation run: see `animations.jl`. Another page can
@@ -35,7 +36,7 @@ function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"t
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
         arrays, files = save_arrays(description, page, folder)
         contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
-        write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture), structure = json(contents),
+        write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = save_picture(take!(picture), page, folder), structure = json(contents),
             description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
     end
     forget!(description)
@@ -66,7 +67,7 @@ function write_page(io::IO; size, title, color, picture, structure, description,
     #figure { position: relative; width: min(100vw, 100vh * $width / $height); width: min(100vw, 100dvh * $width / $height); aspect-ratio: $width / $height }
     #figure > * { position: absolute; width: 100%; height: 100% }
     </style>
-    <div id="figure"><img alt="$title" src="data:image/png;base64,$(base64encode(picture))"></div>
+    <div id="figure"><img alt="$title" src="$picture"></div>
     <script type="application/json" id="structure">$structure</script>
     <script type="text/plain" id="description">$(compressed(description))</script>
     <script type="importmap">{ "imports": { "viewer": "$viewer" } }</script>
@@ -104,18 +105,32 @@ end
 # From how many bytes on an array gets a file of its own.
 const LARGE_ARRAY = 16 * 1024
 
+# The address of the picture: the picture itself, or a file in the folder. A page that draws the figure itself then doesn't load it.
+save_picture(png, page, folder::Nothing) = "data:image/png;base64,$(base64encode(png))"
+function save_picture(png, page, folder)
+    file = joinpath(folder, bytes2hex(sha256(png))[1:16] * ".png")
+    write(file, png)
+    return address(file, page)
+end
+
 # Save the large arrays. Returns those that stay in the page, and the addresses of the files of the others by their numbers.
-save_arrays(description, page, folder::Nothing) = description.new_arrays, Dict{String, String}()
+save_arrays(description, page, folder::Nothing) = description.new_arrays, Dict{String, Any}()
+# Entries that lie next to each other have similar bytes at the same places, so an array is much smaller after compression if the file has all first bytes
+# of its entries, then all second bytes, and so on. `figures.js` puts them back.
+#
+#     entries    a₁a₂a₃  b₁b₂b₃  c₁c₂c₃
+#     file       a₁b₁c₁  a₂b₂c₂  a₃b₃c₃
 function save_arrays(description, page, folder)
     arrays, own = description.new_arrays, sums(description)
     goes_out(number, many) = Desktop.count_bytes(many) >= LARGE_ARRAY && number ∉ own
-    files = Dict{String, String}()
+    files = Dict{String, Any}()
     for (number, many) in arrays
         goes_out(number, many) || continue
         bytes = array_bytes(many)
         file = joinpath(folder, bytes2hex(sha256(bytes))[1:16] * ".bin")
-        isfile(file) || write(file, bytes)
-        files[string(number)] = address(file, page)
+        width = length(bytes) ÷ length(many.values)
+        isfile(file) || write(file, transcode(GzipCompressor, vec(permutedims(reshape(bytes, width, :)))))
+        files[string(number)] = (; file = address(file, page), width)
     end
     return filter(((number, many),) -> !goes_out(number, many), arrays), files
 end
@@ -123,9 +138,9 @@ end
 function sums(description)
     numbers = Set{UInt32}()
     for (id, known) in description.plots
-        playing = animation_of(known.plot)
+        (; playing) = animation_of(known.plot)
         isnothing(playing) && continue
-        for shader in playing.shaders, name in shader.adds
+        for program in playing.programs, name in program.adds
             push!(numbers, first(description.arrays[array_key(id, name)]))
         end
     end
@@ -202,7 +217,7 @@ function change_part(description::Description, known::KnownPlot)
     attributes = Dict{Symbol, Any}(name => attribute_part(description, plot, ARRAY_NAMES[name], values) for name in names if haskey(values, ARRAY_NAMES[name]))
     size = size_part(plot, values)
     isnothing(size) || (attributes[:markersize] = size)
-    return object(; known.number, attributes, animation = animation_part(description, animation_of(plot), UInt64(objectid(plot))))
+    return object(; known.number, attributes, shader = shader_part(description, plot))
 end
 
 # The viewer knows a marker by its rectangle, whose size and corner grow with `markersize`. `each` has both for a `markersize` of 1. Markers of
@@ -225,11 +240,19 @@ function attribute_part(description, plot, name, values)
     return object(; name, takes, array, type = type_name(number_type(value)), size = size(value.values), is_computed = !has_values(value))
 end
 
-animation_part(description, ::Nothing, id) = nothing
-function animation_part(description, playing::Playing, id)
-    parameters = Dict(name => (; place = parameter_place(playing, name), types = word_types(typeof(value))) for (name, value) in pairs(playing.parameters))
-    return object(; number = first(description.animations[id]), words = parameter_words(playing), parameters)
+# The parameters of the functions of a plot, whether these belong to an animation or to the transition to this figure. `number` is that of the
+# animation, if it has a function for elements.
+function shader_part(description, plot)
+    playing, transition = animation_of(plot).playing, transition_of(plot)
+    shader = something(playing, animation_of(plot).painter, transition.step, transition.painter, Some(nothing))
+    isnothing(shader) && return nothing
+    (; values) = shader.parameters
+    parameters = Dict(name => (; place = parameter_place(values, name), types = word_types(typeof(value))) for (name, value) in pairs(values))
+    isnothing(playing) && return object(; words = words(values), parameters)
+    return object(; number = first(description.animations[UInt64(objectid(plot))]), words = parameter_words(playing), parameters)
 end
+# Where the parameter `name` begins among all of them on the graphics card, counted from 0 in numbers of 32 bits.
+parameter_place(values::NamedTuple, name::Symbol) = Int(fieldoffset(typeof(values), Base.fieldindex(typeof(values), name))) ÷ 4
 # A letter for the type of each number that a parameter consists of.
 word_types(::Type{Float32}) = "f"
 word_types(::Type{Int32}) = "i"

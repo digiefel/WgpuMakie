@@ -184,7 +184,11 @@ fn fullness(ink: vec2f, liquid: Liquid) -> f32 {
   }
   var color = mix(color_at(a.first), next_color_at(b.first), moment.mixed);
   color.a *= plot.presence;
-  if (color.a * edge <= 0.001) { discard; }
-  paint(&out, vec4f(color.rgb, color.a * edge), in.at.z);
+  color = vec4f(color.rgb, color.a * edge);
+  //#if PAINTED
+  color = repaint(color, color.a, in.at, vec2f(0), in.string);
+  //#end
+  if (color.a <= 0.001) { discard; }
+  paint(&out, color, in.at.z);
   return out;
 }

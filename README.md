@@ -103,8 +103,10 @@ viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other:
 The page sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
 
 The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns true while an animation
-runs, and the page then draws again in the next frame. The first picture of a figure needs new shaders, and until they are ready, the canvas keeps
-the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
+runs, and the page then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
+stays the same.
+
+The first picture of a figure needs new shaders, and until they are ready, the canvas keeps the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
 
 A loaded figure has the same structure as in Makie. `content` has its blocks, such as an `Axis` or an `LScene`, and each of these has a `scene` with its `plots`.
 `change` gives a scene or a plot other values, which the next picture shows:
@@ -115,6 +117,13 @@ ax.scene.plots[0].change({ color: [1, 0, 0, 1], markersize: 12 })
 ax.scene.plots[0].change({ positions: new Float32Array([0, 0, 1, 2]) })
 space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // the camera
 flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, right, low and high
+```
+
+A plot with an animation, or with a [transition of your own](#figures-that-move), also takes the parameters of its functions, by the names that they
+have in Julia:
+
+```js
+ax.scene.plots[0].change({ height: 0.5 })
 ```
 
 A plot also shows its present values, such as `ax.scene.plots[0].markersize`. Values of all points, such as `positions`, are only on the graphics
@@ -170,6 +179,46 @@ end
 ```
 
 <img src="docs/pictures/data-limits.png" alt="A line of a million points, a part of 40,000 and a part of 1,000. In each, the y axis has the limits of the points in view" width="800">
+
+## Figures that move
+
+`play!` turns a figure into its next version. A *shader*, a function that the graphics card runs, says how each plot gets there.
+WgpuMakie brings some, such as `Shaders.Write`, and with WebGPU.jl you can write others in Julia:
+
+```julia
+using WgpuMakie, WebGPU
+using WgpuMakie: Shader, Shaders, Transition, play!
+
+# Each marker flies on an arc, and is red on the way.
+function bend(before, after, moment, i)
+    straight = (1 - moment) * before.positions[i] + moment * after.positions[i]
+    return (; positions = straight + Vec3f(0, 0.4f0 * sinpi(moment), 0))
+end
+function flash(now, moment, i)
+    red = sinpi(moment)
+    return Vec4f(now.color[1] + red, (1 - red) * now.color[2], (1 - red) * now.color[3], now.color[4])
+end
+
+x = range(0, 10; length = 40)
+fig = Figure()
+ax = Axis(fig[1, 1]; title = "Measured", limits = (-0.5, 10.5, -1.6, 2.3))
+points = scatter!(ax, x, sin.(x) .+ 0.3 .* randn(40); markersize = 14, color = :royalblue)
+display(fig)
+
+shader = Shader(
+    Makie.Text => Shaders.Write,
+    points => Transition(elements = bend, pixels = flash),
+)
+play!(fig, shader; duration = 1) do
+    points[2] = sin.(x)
+    ax.title = "Fitted"
+end
+```
+
+<img src="docs/pictures/shader.png" alt="The moments 0.2, 0.5 and 0.8: markers with noise, then higher and bright red, then near a sine curve, while a pen writes the title Fitted over Measured" width="800">
+
+An `Animation` in place of the `Transition` moves a plot without end: see `examples/11_fluid.jl`. The docstrings of `WgpuMakie.Shader`,
+`WgpuMakie.Transition` and `WgpuMakie.Animation` say what the functions get and return.
 
 ## How it runs
 
