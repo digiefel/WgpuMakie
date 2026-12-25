@@ -56,6 +56,11 @@ take_memory(bytes::Int32) = new_object(bytes % Int64, Address(0))
 "Give back all memory. A page calls this after it has read the result."
 function free_all()
     unsafe_store!(@variable(next_free), Int64(UInt(ccall("extern heap_start", llvmcall, Ptr{UInt8}, ()))))
+    ## A type is only a number, but `x isa GridContent` reads the name of the type at that place.
+    names = @variable(type_names)
+    for i in 1:unsafe_load(names)
+        unsafe_store!(Ptr{Int64}(1024 + 16i), unsafe_load(names, i + 1))
+    end
     return nothing
 end
 
@@ -68,7 +73,7 @@ end
 
 "The list of the type of `object` (see objects.jl)."
 function type_list(object::Address)
-    number = (unsafe_load(Ptr{Int64}(object - 8)) & -16 - 0xf0000000) >> 4
+    number = (unsafe_load(Ptr{Int64}(object - 8)) & -16 - 1024) >> 4
     number < 0 && end_calculation()
     list = Ptr{Int64}(unsafe_load(@variable(type_lists), number + 1))
     list == C_NULL && end_calculation()
@@ -146,6 +151,8 @@ ijl_box_int64(value::Int64) = box(value)
 ijl_box_int32(value::Int32) = box(value)
 ijl_box_uint64(value::UInt64) = box(value)
 ijl_box_uint32(value::UInt32) = box(value)
+ijl_box_float32(value::Float32) = (object = new_object(4, type_address(Float32)); unsafe_store!(Ptr{Float32}(object), value); object)
+ijl_box_float64(value::Float64) = (object = new_object(8, type_address(Float64)); unsafe_store!(Ptr{Float64}(object), value); object)
 ijl_box_char(value::UInt32) = box(reinterpret(Char, value))
 
 # ## Tuples
@@ -155,6 +162,7 @@ function ijl_get_nth_field_checked(tuple::Address, i::Int64)
     list = type_list(tuple)
     0 <= i < unsafe_load(list) || end_calculation()
     offset, bytes, entry_type = unsafe_load(list, 3i + 2), unsafe_load(list, 3i + 3), unsafe_load(list, 3i + 4)
+    bytes == -1 && return Address(entry_type)
     bytes == 0 && return Address(unsafe_load(Ptr{Int64}(tuple + offset)))
     entry_type == 0 && end_calculation()
     object = new_object(bytes, Address(entry_type))
@@ -171,6 +179,6 @@ const LIBRARY = [
     (ijl_alloc_string, Tuple{Int64}), (jl_string_to_genericmemory, Tuple{Address}), (jl_genericmemory_to_string, Tuple{Address, Int64}),
     (ijl_pchar_to_string, Tuple{Address, Int64}),
     (memcmp, Tuple{Address, Address, UInt64}), (jl_egal__unboxed, Tuple{Address, Address, UInt64}),
-    (ijl_box_int64, Tuple{Int64}), (ijl_box_int32, Tuple{Int32}), (ijl_box_uint64, Tuple{UInt64}), (ijl_box_uint32, Tuple{UInt32}), (ijl_box_char, Tuple{UInt32}),
+    (ijl_box_int64, Tuple{Int64}), (ijl_box_int32, Tuple{Int32}), (ijl_box_uint64, Tuple{UInt64}), (ijl_box_uint32, Tuple{UInt32}), (ijl_box_char, Tuple{UInt32}), (ijl_box_float32, Tuple{Float32}), (ijl_box_float64, Tuple{Float64}),
 ]
 end

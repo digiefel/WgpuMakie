@@ -26,7 +26,7 @@ mutable struct Objects
 end
 Objects(program, values) = Objects(program, values, sort!(collect(keys(values))), Dict(), [])
 
-const FIRST_NUMBER = 0xf0000000
+const FIRST_NUMBER = 1024 # smaller numbers are Julia's own for the types that occur most
 function number!(objects::Objects, address)
     i = findfirst(==(address), objects.numbered)
     isnothing(i) && (push!(objects.numbered, address); i = length(objects.numbered))
@@ -67,7 +67,7 @@ for value in Any[true, 'a', "", :a, Int8(0), Int16(0), Int32(0), Int64(0), UInt8
     word = header(UInt(ccall(:jl_value_ptr, Ptr{Cvoid}, (Any,), value)))
     word < 64 << 4 && (SMALL[typeof(value)] = word)
 end
-is_opaque(value) = value isa Union{Type, Core.TypeName, Module, Method, Core.MethodInstance, Core.CodeInstance, Core.Binding, Core.SimpleVector, Task} || Base.issingletontype(typeof(value))
+is_opaque(value) = value isa Union{Type, Core.TypeName, Module, Method, Core.MethodInstance, Core.CodeInstance, Core.Binding, Core.SimpleVector, Task}
 type_word(objects, address::UInt) = header(address) < 64 << 4 ? LLVM.Constant[int(header(address))] : wide(object!(objects, header(address)))
 
 data(bytes) = isempty(bytes) ? LLVM.Constant[] : LLVM.Constant[ConstantDataArray(LLVM.IntType(8), collect(UInt8, bytes))]
@@ -133,6 +133,10 @@ function entry_list(objects, type::Type{<:Tuple})
     entries = LLVM.Constant[int(fieldcount(type))]
     for i in 1:fieldcount(type)
         T = fieldtype(type, i)
+        if Base.issingletontype(T) # The entry has no bytes: the list gives the object itself.
+            append!(entries, [int(0); int(-1); wide(object!(objects, UInt(ccall(:jl_value_ptr, Ptr{Cvoid}, (Any,), T.instance))))])
+            continue
+        end
         inline = Base.allocatedinline(T)
         append!(entries, [int(fieldoffset(type, i)); int(inline ? sizeof_inline(T) : 0)])
         append!(entries, inline && T isa DataType ? type_word(objects, T) : [int(0)])
@@ -142,18 +146,30 @@ end
 
 "Write the variable `type_lists`, with the address of a list for each number. An object without a list has 0."
 function write_lists!(objects::Objects)
-    contents, i = LLVM.Constant[int(0)], 0
+    if haskey(objects.program.globals, "jl_small_typeof")
+        small = LLVM.Constant[]
+        for i in 1:128
+            type = unsafe_load(cglobal(:jl_small_typeof, UInt), i)
+            append!(small, type == 0 ? [int(0)] : wide(object!(objects, type)))
+        end
+        constant!(objects.program, "jl_small_typeof", small)
+    end
+    contents, i, names = LLVM.Constant[int(0)], 0, LLVM.Constant[]
     while (i += 1) <= length(objects.numbered) # A list can bring in more types.
+        value = object_at(objects.numbered[i])
+        push!(names, int(value isa DataType ? number!(objects, UInt(pointer_from_objref(value.name))) : 0))
         list = entry_list(objects, object_at(objects.numbered[i]))
         append!(contents, isnothing(list) ? [int(0)] : wide(constant!(objects.program, "list", list)))
     end
     constant!(objects.program, "type_lists", contents).linkage = LLVM.Linkage.External
+    length(names) < 4032 || error("The code refers to too many types: ", length(names))
+    constant!(objects.program, "type_names", [int(length(names)); names]).linkage = LLVM.Linkage.External
     return
 end
 function constant!(program, name, contents)
     constant = ConstantStruct(convert(Vector{LLVM.Constant}, contents); packed = true)
     variable = LLVM.GlobalVariable(program, constant.value_type, "")
-    haskey(program.globals, name) && name == "type_lists" && (old = program.globals[name]; replace_uses!(old, variable); erase!(old))
+    haskey(program.globals, name) && name in ("type_lists", "type_names", "jl_small_typeof") && (old = program.globals[name]; replace_uses!(old, variable); erase!(old))
     variable.name = name
     variable.initializer = constant
     variable.linkage = LLVM.Linkage.Internal

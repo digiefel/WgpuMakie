@@ -1,4 +1,4 @@
-// Run the compiled functions of `test_zoom.jl` in Chromium, and compare the points with those of Makie. Playwright has to be installed.
+// Run the compiled functions of `test_zoom.jl` or `test_layout.jl` in Chromium, and compare the results with those of Makie. Playwright has to be installed.
 import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(process.cwd() + '/')('playwright')
@@ -15,7 +15,8 @@ const run = async ({ name, file, cases }) => {
     free_all()
     const input = take_memory(limits.length / 2), out = take_memory(1 << 12)
     new Uint8Array(memory.buffer).set(bytes(limits), input)
-    const found = new Uint8Array(memory.buffer, out, f(input, out))
+    const length = f(input, out) // This can replace `memory.buffer` by a larger one.
+    const found = new Uint8Array(memory.buffer, out, length)
     return bytes(expected).every((byte, i) => byte === found[i]) && found.length === expected.length / 2
   }).length
 }
