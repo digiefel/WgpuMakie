@@ -71,11 +71,11 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       waits = isHidden, isNew = false
       return moves > 0
     },
-    /** Change a parameter of an animation: the one at `place`, as `WgpuMakie.parameter_place` gives it. */
+    /** Change a parameter of the functions for elements in an animation: the one at `place`, as `WgpuMakie.parameter_place` gives it. */
     set(animation, place, value) { core.viewer_set(id, animation, place, value) },
     /**
-     * Change a parameter of the step of a plot, the function that computes the way to it from the state before: the one at `place`, as
-     * `WgpuMakie.parameter_place` gives it. `plot` is the number of the plot in the description of the state.
+     * Change a parameter of the functions of a plot: those of the transition to it, and the one for pixels in an animation. `place` is where
+     * `WgpuMakie.parameter_place` says that the parameter begins, and `plot` is the number of the plot in the description of the state.
      */
     setStep(plot, place, value, state = 1) { core.viewer_set_step(id, state, plot, place, value) },
     /** Resolves when all shaders are compiled that the last picture needs. */

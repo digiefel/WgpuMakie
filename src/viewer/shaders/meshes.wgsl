@@ -94,6 +94,15 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   //#if LIT
   color = vec4f(lit(color.rgb, in.place, in.normal), color.a);
   //#end
+  //#if PAINTED
+  //#if PRESENCE
+  let shown = max(presence_at(in.piece), 1e-6);
+  //#else
+  let shown = 1f;
+  //#end
+  color = repaint(color, color.a / shown, in.at, vec2f(0), in.piece);
+  if (color.a <= 0) { discard; }
+  //#end
   paint(&out, color, in.at.z);
   return out;
 }

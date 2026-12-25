@@ -274,6 +274,14 @@ fn fill_color(in: Corner) -> vec4f {
   color.a *= presence_at(in.piece);
   //#end
   //#end
+  //#if PAINTED
+  //#if RIM
+  let own = 1f;
+  //#else
+  let own = fill.a;
+  //#end
+  color = repaint(color, own, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
+  //#end
   if (color.a <= 0.001) { discard; }
   //#if NUMBERS
   if (color.a <= FAINT) { discard; }

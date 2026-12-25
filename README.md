@@ -53,6 +53,46 @@ its own: `display(Grafico.plot_editor(fig))`. Ctrl+Z takes back the last edit th
 
 <img src="docs/pictures/style.png" alt="A Grafico plot, and the panel with its themes and an open color picker" width="700">
 
+## Figures that move
+
+`play!` turns a figure into its next version. A *shader*, a function that the graphics card runs, says how each plot gets there.
+WgpuMakie brings some, such as `Shaders.Write`, and with WebGPU.jl you can write others in Julia:
+
+```julia
+using WgpuMakie, WebGPU
+using WgpuMakie: Shader, Shaders, Transition, play!
+
+# Each marker flies on an arc, and is red on the way.
+function bend(before, after, moment, i)
+    straight = (1 - moment) * before.positions[i] + moment * after.positions[i]
+    return (; positions = straight + Vec3f(0, 0.4f0 * sinpi(moment), 0))
+end
+function flash(now, moment, i)
+    red = sinpi(moment)
+    return Vec4f(now.color[1] + red, (1 - red) * now.color[2], (1 - red) * now.color[3], now.color[4])
+end
+
+x = range(0, 10; length = 40)
+fig = Figure()
+ax = Axis(fig[1, 1]; title = "Measured", limits = (-0.5, 10.5, -1.6, 2.3))
+points = scatter!(ax, x, sin.(x) .+ 0.3 .* randn(40); markersize = 14, color = :royalblue)
+display(fig)
+
+shader = Shader(
+    Makie.Text => Shaders.Write,
+    points => Transition(elements = bend, pixels = flash),
+)
+play!(fig, shader; duration = 1) do
+    points[2] = sin.(x)
+    ax.title = "Fitted"
+end
+```
+
+<img src="docs/pictures/shader.png" alt="The moments 0.2, 0.5 and 0.8: markers with noise, then higher and bright red, then near a sine curve, while a pen writes the title Fitted over Measured" width="800">
+
+An `Animation` in place of the `Transition` moves a plot without end: see `examples/11_fluid.jl`. The docstrings of `WgpuMakie.Shader`,
+`WgpuMakie.Transition` and `WgpuMakie.Animation` say what the functions get and return.
+
 ## How it runs
 
 Julia keeps the figure, and the viewer draws it. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the

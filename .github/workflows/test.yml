@@ -29,11 +29,11 @@ jobs:
       - run: julia --project=gen/core gen/core/build.jl web
       - run: julia --project=gen/core gen/core/build.jl library
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
-      - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=. test/web/pictures.jl /tmp/pictures
+      - run: julia --project=test/web -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=test/web test/web/pictures.jl /tmp/pictures
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - run: node test/web/check.mjs /tmp/pictures
-      - run: node test/web/live.mjs .
+      - run: node test/web/live.mjs test/web
 
   # The Julia viewer, without the Rust code. The other job runs these tests on Linux and Windows.
   desktop:

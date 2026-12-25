@@ -65,7 +65,7 @@ viewer_plays(core::Address) = is_playing(At{Core}(core)) ? UInt32(1) : is_animat
 "Change a parameter of an animation: see `set_parameter!`."
 viewer_set(core::Address, animation::UInt32, place::UInt32, value::Float32) = set_parameter!(At{Core}(core), animation % Int, place % Int, value)
 
-"Change a parameter of the step of a plot in the figure `state`: see `set_step_parameter!`."
+"Change a parameter of the functions of a plot in the figure `state`: see `set_step_parameter!`."
 viewer_set_step(core::Address, state::UInt32, plot::UInt32, place::UInt32, value::Float32) = set_step_parameter!(At{Core}(core), state % Int, plot % Int, place % Int, value)
 
 """

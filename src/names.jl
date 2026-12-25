@@ -9,7 +9,7 @@
 #     axis 1/plots/2                the second plot of the axis
 #     legend 1/entry odd/marker     a part of the entry of a legend with the label "odd"
 #
-# A package that builds figures knows better what a block or a plot is, and adds methods of `part_name` and `part_change`.
+# A package that builds figures knows better what a block or a plot is, and adds methods of `part_name`.
 
 """
     part_name(part) -> Union{String, Nothing}
@@ -18,48 +18,6 @@ The name of a block or a plot of a figure among the parts around it, for example
 `nothing`, the part gets its name from its type and its place.
 """
 part_name(part) = nothing
-
-"""
-    part_change(part) -> Union{Symbol, Nothing}
-
-How a block or a plot of a figure appears and disappears, and how it turns into the part with its name in the next figure if
-the two can't be mixed, such as two lines of which one is dashed:
-
-- `:fade`: it becomes transparent.
-- `:shrink`: a line gets thin, a marker or a text gets small, and a tick gets short. A mesh, a band and an image fade.
-- `:melt`: a text melts and becomes solid again as the other one. Without another one, it is written. All else fades.
-- `:write`: a pen draws the outlines of a text, which then fill. All else fades.
-
-A block decides for all its plots, and a plot for the plots that it consists of. With `nothing`, ticks shrink, their labels
-fade, other texts melt, and all else fades.
-"""
-part_change(part) = nothing
-
-const Changes = Dict{UInt64, Symbol}
-
-"What `part_change` says about the plots of `figure`, by their `objectid`."
-function part_changes(figure::Makie.Figure)
-    changes = Changes()
-    change_scene!(changes, Makie.get_scene(figure), nothing)
-    for block in figure.content
-        block isa Makie.Block || continue
-        change = part_change(block)
-        isnothing(change) && continue
-        change_scene!(changes, block.blockscene, change)
-    end
-    return changes
-end
-function change_scene!(changes::Changes, scene::Scene, change)
-    foreach(plot -> change_plot!(changes, plot, change), scene.plots)
-    foreach(child -> change_scene!(changes, child, change), scene.children)
-    return
-end
-function change_plot!(changes::Changes, @nospecialize(plot), change)
-    change = something(part_change(plot), Some(change))
-    isnothing(change) || (changes[UInt64(objectid(plot))] = change)
-    foreach(child -> change_plot!(changes, child, change), plot.plots)
-    return
-end
 
 const Names = Dict{UInt64, String}
 

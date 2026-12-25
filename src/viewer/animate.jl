@@ -160,13 +160,13 @@ end
 
 # ## Running
 
-"Whether the figure has an animation, so that the next picture is another one although no message came."
+"Whether the figure has an animation or a painter, so that the next picture is another one although no message came."
 function is_animated(core::At{Core})
     isempty(core.states) && return false
     for animation in core.states[1].animations
         animation.exists && return true
     end
-    return false
+    return has_painter(core.states[1])
 end
 
 # Bring the animations of a figure to the time `now`.

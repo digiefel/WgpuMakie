@@ -139,6 +139,15 @@ fn march(ray: Ray) -> Seen {
   out.part = numbered(0);
   //#end
   out.depth = depth_of(ray.start + seen.t * ray.way);
+  //#if PAINTED
+  //#if PRESENCE
+  let shown = max(plot.presence, 1e-6);
+  //#else
+  let shown = 1f;
+  //#end
+  color = repaint(color, color.a / shown, in.at, vec2f(0), 0);
+  if (color.a <= 0) { discard; }
+  //#end
   paint(&out, color, out.depth);
   return out;
 }

@@ -69,6 +69,15 @@ struct Corner {
   //#if LIT
   out.color = vec4f(lit(out.color.rgb, in.place, in.normal), out.color.a);
   //#end
+  //#if PAINTED
+  //#if PRESENCE
+  let shown = max(plot.presence, 1e-6);
+  //#else
+  let shown = 1f;
+  //#end
+  out.color = repaint(out.color, out.color.a / shown, in.at, vec2f(0), 0);
+  if (out.color.a <= 0) { discard; }
+  //#end
   paint(&out, out.color, in.at.z);
   return out;
 }

@@ -16,8 +16,9 @@
 # while the other appears. The `change` of the second one says how: they fade, shrink, melt (`melting.wgsl`), or are written,
 # and what disappears does the same backwards.
 #
-# Mixed points move on straight lines. For any other way, the second plot can bring a *step*: a function that computes the arrays of the plot from
-# those of both figures and the moment, for each point on its own. `transitions.jl` in WgpuMakie explains how to write one in Julia.
+# Mixed points move on straight lines. For any other way, the plot can bring a *step*: a function that computes the arrays of the plot from
+# those of both figures and the moment, for each point on its own. `transitions.jl` in WgpuMakie explains how to write one in Julia. For a plot that
+# appears or disappears, the arrays of both figures are those of the figure that has it, and its presence is 0 in the other one.
 #
 #     mixed        first ●───────●───────● second        the shader `mix.wgsl`
 #
@@ -63,6 +64,7 @@ function pair_parts!(core::At{Core}, between::At{Between})
     pair_plots!(core, between, a, b)
     for plot in figure.plots
         push!(between.buffers, plot.uniform)
+        push!(between.buffers, plot.paint)
         push!(between.buffers, plot.lengths.buffer)
         push!(between.groups, plot.group)
         foreach(group -> push!(between.groups, group), plot.lengths.groups)
@@ -278,12 +280,17 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
         plot.values[n] = from.values[n]
     end
     kind = KINDS[plot.kind]
+    take_painter!(plot, from)
+    ## For a new transition that begins at a moment of this one.
+    copy_step!(plot.step, from.step)
     if i == 0 || k == 0
         for n in 1:length(plot.arrays)
             from.arrays[n] == 0 || (plot.arrays[n] = share!(figure, (k == 0 ? a : b).arrays[from.arrays[n]]))
         end
         ## The labels of ticks come and go one by one, so the pen can't write them.
         change in (MELTS, WRITES) && kind.roles.written != 0 && from.strings > 0 && !has_ticks(from) && (plot.values[4 * place(kind, kind.roles.written) + 1] = 1)
+        own = k == 0 ? a : b
+        from.step.pipeline == 0 || has_ticks(from) || add_step!(core, between, own, from, own, from, i != 0, k != 0)
         return nothing
     end
     first, roles = a.plots[i], kind.roles
@@ -299,7 +306,7 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
             plot.arrays[n] = mix_array!(core, between, one, other, number)
         end
     end
-    from.step.pipeline == 0 || add_step!(core, between, a, first, b, from)
+    from.step.pipeline == 0 || add_step!(core, between, a, first, b, from, true, true)
     return nothing
 end
 
@@ -317,6 +324,7 @@ function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
     push!(between.plots, (i, k))
     plot.scene, plot.order, plot.overdraw, plot.strings = b.scenes[second.scene].place_between, 2second.order, second.overdraw, second.strings
     plot.name = second.name
+    take_painter!(plot, second)
     from = KINDS[second.kind]
     for (n, attribute) in enumerate(KINDS[MELTING_KIND].attributes)
         for (m, other) in enumerate(from.attributes)
@@ -445,8 +453,8 @@ end
 
 # ### Steps
 
-# The attributes that a step can use: positions, colors, sizes, widths and rotations.
-const STEP_ATTRIBUTES = 5
+# The attributes that a step can use: positions, colors, sizes or widths, the corners of markers, rotations and the presence.
+const STEP_ATTRIBUTES = 6
 # What a step gets in its uniform, in words of 32 bits: two matrices from the units of the plot to the picture, one for each figure, the moment, the
 # number of points, and for each attribute the number of values and their width, in the first and in the second figure. Its own parameters follow.
 const STEP_WORDS = 2 * 16 + 2 + 4 * STEP_ATTRIBUTES
@@ -483,34 +491,49 @@ function writes(step::At{Step}, n::Int)
     end
     return false
 end
-step_of(core::At{Core}, between::At{Between}, step::StepBetween) = state_of(core, between.second).plots[between.plots[step.plot][2]].step
+function step_of(core::At{Core}, between::At{Between}, step::StepBetween)
+    i, k = between.plots[step.plot]
+    return k == 0 ? state_of(core, between.first).plots[i].step : state_of(core, between.second).plots[k].step
+end
 
-# Let the step of plot `q` compute the arrays of the last plot of the figure between, from those of `p` and `q`. Its points are places in the picture.
-function add_step!(core::At{Core}, between::At{Between}, a::At{Figure}, p::At{Plot}, b::At{Figure}, q::At{Plot})
+# Let the step of plot `q` compute the arrays of the last plot of the figure between, from those of `p` and `q`. New points are places in the picture.
+# If only one figure has the plot, `p` and `q` are the same, and `in_first` or `in_second` is false.
+function add_step!(core::At{Core}, between::At{Between}, a::At{Figure}, p::At{Plot}, b::At{Figure}, q::At{Plot}, in_first::Bool, in_second::Bool)
     figure, step, roles = between.figure, q.step, KINDS[q.kind].roles
     plot, start = figure.plots[end], length(between.parts) + 1
     count_points(own, plot) = has_array(plot, roles.position) ? length(own.arrays[plot.arrays[roles.position]]) : 1
     points = max(count_points(a, p), count_points(b, q))
+    values(exists, n, own, plot, other, partner) = exists || n != roles.presence ? array_or_value!(core, between, own, plot, n, other, partner) : zero_array!(core, between)
     for (k, n) in enumerate(step.attributes)
-        push!(between.parts, is_in(step.first, k) ? array_or_value!(core, between, a, p, n, b, q) : At{ArrayPart}(0))
-        push!(between.parts, is_in(step.second, k) ? array_or_value!(core, between, b, q, n, a, p) : At{ArrayPart}(0))
+        push!(between.parts, is_in(step.first, k) ? values(in_first, n, a, p, b, q) : At{ArrayPart}(0))
+        push!(between.parts, is_in(step.second, k) ? values(in_second, n, b, q, a, p) : At{ArrayPart}(0))
         if is_in(step.writes, k)
             like = has_array(q, n) ? b.arrays[q.arrays[n]].source : Source(DECIMAL, KINDS[q.kind].attributes[n].width)
             array = new_array!(core, between, n == roles.position ? Source(DECIMAL, 3) : like, (points, 1), 1)
             push!(between.parts, array)
             plot.arrays[n] = share!(figure, array)
+            ## The new colors can be see-through.
+            (n == roles.presence || n == roles.color && array.source.width == 4) && (plot.opaque = false)
         else
             push!(between.parts, At{ArrayPart}(0))
         end
     end
     ## Clip planes are in the units of the plot.
-    roles.clip_planes == 0 || (plot.arrays[roles.clip_planes] = 0)
+    roles.clip_planes == 0 || !writes(step, roles.position) || (plot.arrays[roles.clip_planes] = 0)
     added = StepBetween(length(figure.plots), new_id!(core), new_id!(core), start, points, -1)
     push!(between.steps, added)
     push!(between.buffers, added.uniform)
     push!(between.groups, added.group)
     buffer!(core.commands, added.uniform, 16 * cld(STEP_WORDS + length(step.parameters), 4), UNIFORM)
     return nothing
+end
+# An array with a single 0, for the presence of a plot in the figure that lacks it.
+function zero_array!(core::At{Core}, between::At{Between})
+    array = new_array!(core, between, Source(DECIMAL, 1), (1, 1), 1)
+    numbers = empty!(core.numbers)
+    push!(numbers, 0.0f0)
+    write!(core.commands, array.buffer, 0, numbers)
+    return array
 end
 # The array of a step for its attribute `k`: `which` is 1 for the first figure, 2 for the second one, and 3 for the result.
 part_of(between::At{Between}, added::StepBetween, k::Int, which::Int) = between.parts[added.start + 3(k - 1) + which - 1]
@@ -547,18 +570,29 @@ function prepare_step!(core::At{Core}, between::At{Between}, number::Int, moment
     return nothing
 end
 
-"Give the parameter at `place` of the step of a plot, counted from 0 in words of 32 bits, another value."
+"""
+Give the parameter at `place` of the functions of a plot another value, counted from 0 in words of 32 bits. The functions are its step and its painters,
+which all have the same parameters.
+"""
 function set_step_parameter!(core::At{Core}, state::Int, plot::Int, place::Int, value::Float32)
-    core.states[state].plots[plot].step.parameters[place + 1] = reinterpret(UInt32, value)
+    own, word = core.states[state].plots[plot], reinterpret(UInt32, value)
+    place < length(own.step.parameters) && (own.step.parameters[place + 1] = word)
+    place < length(own.passing.parameters) && (own.passing.parameters[place + 1] = word)
+    place < length(own.painter.parameters) && (own.painter.parameters[place + 1] = word)
     return nothing
 end
 
-# From the units of a plot in one of the two states to the picture of its scene.
+# From the units of a plot in one of the two states to the picture of its scene. A plot that this state lacks has its points where they would be
+# there, so it moves with its axis.
 function to_picture(core::At{Core}, between::At{Between}, number::Int, state::Int)
     first, second = between.plots[number]
-    figure = state_of(core, state == 1 ? between.first : between.second)
-    plot = figure.plots[state == 1 ? first : second]
-    return plot_to_picture(figure.scenes[plot.scene], plot)
+    a, b = state_of(core, between.first), state_of(core, between.second)
+    in_first = second == 0 || first != 0 && state == 1
+    own = in_first ? a.plots[first] : b.plots[second]
+    (first == 0 || second == 0) || return plot_to_picture((state == 1 ? a : b).scenes[own.scene], own)
+    i, k = between.scenes[between.figure.plots[number].scene]
+    scene = state == 1 ? (i == 0 ? b.scenes[k] : a.scenes[i]) : (k == 0 ? a.scenes[i] : b.scenes[k])
+    return plot_to_picture(scene, own)
 end
 
 # ## The values at a moment
@@ -598,6 +632,7 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
         kind = KINDS[plot.kind]
         roles = kind.roles
         plot.changed = true
+        plot.moment < 0 || (plot.moment = moment)
         presence = 4 * place(kind, roles.presence) + 1
         if i == 0 || k == 0
             own = k == 0 ? a.plots[i] : b.plots[k]
@@ -608,7 +643,11 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             else
                 plot.values[presence] = share * own.values[presence]
             end
-            turns_around(core, between, plot) && has_one_place(k == 0 ? a : b, own) && stay_in_picture!(plot, own, kind, k == 0 ? a : b)
+            if moves_by_step(own, kind)
+                are_in_picture!(plot, kind)
+            elseif turns_around(core, between, plot) && has_one_place(k == 0 ? a : b, own)
+                stay_in_picture!(plot, own, kind, k == 0 ? a : b)
+            end
             continue
         end
         one, other = a.plots[i], b.plots[k]
@@ -618,17 +657,22 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             continue
         end
         mix!(place_of(plot.values, 1), place_of(one.values, 1), place_of(other.values, 1), length(plot.values), moment)
-        if other.step.pipeline != 0 || has_one_place(a, one) && has_one_place(b, other)
-            ## The points are places in the picture already.
-            first = 4 * place(kind, roles.model)
-            for m in 1:16
-                plot.values[first + m] = Float32(NO_CHANGE[m])
-            end
-            plot.values[4 * place(kind, roles.space) + 1] = 3
-        end
+        (moves_by_step(other, kind) || has_one_place(a, one) && has_one_place(b, other)) && are_in_picture!(plot, kind)
     end
     foreach(ticks -> move_ticks!(core, between, ticks, moment), between.ticks)
     between.figure.sorted = false
+    return nothing
+end
+
+# Whether a step computes the points of a plot.
+moves_by_step(plot::At{Plot}, kind::At{<:Kind}) = plot.step.pipeline != 0 && !has_ticks(plot) && writes(plot.step, kind.roles.position)
+# The points of `plot` are places in the picture already.
+function are_in_picture!(plot::At{Plot}, kind::At{<:Kind})
+    first = 4 * place(kind, kind.roles.model)
+    for m in 1:16
+        plot.values[first + m] = Float32(NO_CHANGE[m])
+    end
+    plot.values[4 * place(kind, kind.roles.space) + 1] = 3
     return nothing
 end
 

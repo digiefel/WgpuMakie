@@ -352,10 +352,6 @@ function middle_of_ink(picture)
     return isempty(ink) ? (NaN, NaN, 0) : (sum(i -> i[1], ink) / length(ink), sum(i -> i[2], ink) / length(ink), length(ink))
 end
 
-# How the plots of the tests change, for those that chose.
-const CHOSEN = IdDict{Any, Symbol}()
-WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = get(CHOSEN, plot, nothing)
-
 @testset "A figure turns into another one" begin
     @testset "It starts as the first figure and ends as the second" begin
         first, second = Figure(size = (300, 200)), Figure(size = (300, 200))
@@ -402,13 +398,13 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
         @test is_color(transition(second, first)(0.25)[50, 50], Makie.RGBf(0.25, 0.25, 0.25))
     end
 
-    @testset "The figure chooses how a part appears" begin
+    @testset "A shader says how a part appears" begin
         (empty, _), (full, scene) = pixels_scene(), pixels_scene()
-        changes(plot, change) = (CHOSEN[plot] = change; plot)
-        changes(lines!(scene, [0, 100], [80, 80]; linewidth = 10, color = :black), :shrink)
-        changes(linesegments!(scene, [0, 100], [60, 60]; linewidth = [10, 10], color = :black), :shrink)
-        changes(scatter!(scene, [30], [30]; markersize = 40, marker = :rect, color = :red), :shrink)
-        changes(text!(scene, 80, 30; text = "o", fontsize = 60, align = (:center, :center), color = :blue), :shrink)
+        lines!(scene, [0, 100], [80, 80]; linewidth = 10, color = :black)
+        linesegments!(scene, [0, 100], [60, 60]; linewidth = [10, 10], color = :black)
+        scatter!(scene, [30], [30]; markersize = 40, marker = :rect, color = :red)
+        text!(scene, 80, 30; text = "o", fontsize = 60, align = (:center, :center), color = :blue)
+        WgpuMakie.set_transitions!(full, WgpuMakie.Shader(WgpuMakie.Shaders.Shrink))
         for (at, share) in ((transition(empty, full), 0.5), (transition(full, empty), 0.5), (transition(empty, full), 1))
             seen = at(share)
             @test count_color(seen[50, 1:50], :black) ≈ 20share atol = 2
@@ -418,13 +414,13 @@ WgpuMakie.part_change(plot::Union{Lines, LineSegments, Scatter, Makie.Text}) = g
         @test 0.1 < letter(0.5) / letter(1) < 0.35
     end
 
-    @testset "A text that melts by default is written if the figure chose so" begin
+    @testset "A text that melts by default is written if a shader says so" begin
         (first, one), (second, other) = pixels_scene(), pixels_scene()
         text!(one, 50, 50; text = "on", fontsize = 40, align = (:center, :center), color = :black)
         plot = text!(other, 50, 50; text = "off", fontsize = 40, align = (:center, :center), color = :black)
         amount(at) = count_color(at(0.5), :black)
         melted = amount(transition(first, second))
-        CHOSEN[plot] = :write
+        WgpuMakie.set_transitions!(second, WgpuMakie.Shader(plot => WgpuMakie.Shaders.Write))
         @test amount(transition(first, second)) < 0.8 * melted
     end
 

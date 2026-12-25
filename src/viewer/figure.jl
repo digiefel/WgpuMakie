@@ -75,7 +75,7 @@ struct Ticks <: Record
 end
 Ticks(region::At{Region}) = Ticks((0, 0), (0, 0), (0, 0), false, 0, Items{Float64}(region), Items{Int}(region), Items{Int}(region), Items{Float32}(region))
 
-# How a plot appears, disappears, or turns into one that it can't be mixed with: see `part_change` in WgpuMakie's `names.jl`.
+# How a plot appears, disappears, or turns into one that it can't be mixed with: see `Shaders` in WgpuMakie's `shaders.jl`.
 @enum Change::UInt32 FADES SHRINKS MELTS WRITES
 
 # A function that computes arrays of a plot between two figures, as a shader: see `between.jl`. `pipeline` is 0 if the plot has none.
@@ -91,6 +91,18 @@ struct Step <: Record
     parameters::Items{UInt32}
 end
 Step(region::At{Region}) = Step(0, 0, 0, 0, Items{Int}(region), Items{UInt32}(region))
+
+# A function that computes the color of each pixel of a plot, as a part of the plot's shader: see `paint.jl`. `key` is a number made from its
+# `text`, or 0 if there is none.
+struct Painter <: Record
+    key::UInt64
+    text::Items{UInt8}
+    # The numbers that its writer gave it, as words of 32 bits.
+    parameters::Items{UInt32}
+    # The time of its first picture, or -1.
+    began::Float64
+end
+Painter(region::At{Region}) = Painter(0, Items{UInt8}(region), Items{UInt32}(region), -1)
 
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` is the sum of `made` of its
@@ -126,6 +138,14 @@ struct Plot <: Record
     change::Change
     ticks::Ticks
     step::Step
+    # What colors its pixels: `painter` always, and `passing` in its place while a transition brings the plot here.
+    painter::Painter
+    passing::Painter
+    # The moment of the transition if the plot is one between two figures that `passing` colors, and else -1.
+    moment::Float32
+    # The buffer with the parameters of the painter, and its size in bytes.
+    paint::UInt32
+    paint_bytes::Int
     values::Items{Float32}
     arrays::Items{UInt32}
     changed::Bool
@@ -330,6 +350,8 @@ struct Core <: Record
     # The transition that plays, or 0, and the number of transitions so far.
     play::At{Play}
     plays::Int
+    # The time of the last picture, in seconds from any start.
+    now::Float64
     commands::Items{UInt32}
     # The pipelines that exist, each by the kind, the features and the arrays that its shader is for.
     pipelines::Index
@@ -381,7 +403,7 @@ function open_core(largest_buffer::Int)
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, false,
         Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
@@ -567,7 +589,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, Ticks(region), Step(region), Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
@@ -581,7 +603,8 @@ function set_all!(list::List, value, count::Int)
     return nothing
 end
 function forget_plot!(region::At{Region}, plot::At{Plot})
-    foreach(give_back!, (plot.values, plot.arrays, plot.ticks.values, plot.ticks.counts, plot.ticks.keys, plot.ticks.shares, plot.step.attributes, plot.step.parameters))
+    foreach(give_back!, (plot.values, plot.arrays, plot.ticks.values, plot.ticks.counts, plot.ticks.keys, plot.ticks.shares, plot.step.attributes, plot.step.parameters,
+        plot.painter.text, plot.painter.parameters, plot.passing.text, plot.passing.parameters))
     give_back!(region, plot)
     return nothing
 end
@@ -605,6 +628,9 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     end
     forget_ticks!(plot.ticks)
     plot.step.pipeline = 0
+    ## A painter without a change goes on from its time.
+    before = plot.painter.key
+    plot.painter.key = plot.passing.key = 0
     plot.strings = 0
     plot.is_flat = false
     plot.change = FADES
@@ -624,6 +650,10 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             read_ticks!(plot.ticks, r)
         elseif field == name"step"
             read_step!(core, plot, KINDS[kind], r)
+        elseif field == name"painter"
+            read_painter!(plot.painter, r)
+        elseif field == name"passing"
+            read_painter!(plot.passing, r)
         elseif field == name"order"
             plot.order = whole!(r)
         elseif field == name"plane"
@@ -645,6 +675,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     end
     plot.values[4 * place(KINDS[kind], KINDS[kind].roles.number) + 1] = Float32(number)
     plot.height = plot.values[4 * place(KINDS[kind], KINDS[kind].roles.model) + 15]
+    plot.painter.key == before || (plot.painter.began = -1)
     plot.changed = true
     figure.sorted = false
     return nothing
@@ -730,6 +761,7 @@ function remove_plot!(core::At{Core}, number::Int)
     plot.exists = false
     drop_group!(core.commands, plot.group)
     drop_buffer!(core.commands, plot.uniform)
+    plot.paint_bytes > 0 && drop_buffer!(core.commands, plot.paint)
     if plot.lengths.count > 0
         foreach(group -> drop_group!(core.commands, group), plot.lengths.groups)
         drop_buffer!(core.commands, plot.lengths.buffer)

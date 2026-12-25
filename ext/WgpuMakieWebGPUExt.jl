@@ -1,4 +1,4 @@
-# Turn a function of an animation or of a transition into a shader: see `animations.jl` and `transitions.jl` in WgpuMakie. The compiler of WebGPU.jl
+# Turn a function of an animation or of a transition into a shader: see `shaders.jl` in WgpuMakie. The compiler of WebGPU.jl
 # translates the function from Julia to WGSL, the language of shaders. This file only says how the function gets its
 # arrays and parameters, and where its result goes:
 #
@@ -8,8 +8,8 @@
 #     returns (; positions = …)              next1[2 * i - 2] = …
 module WgpuMakieWebGPUExt
 
-using WgpuMakie: WgpuMakie, Add, CardArray, Each, Shader, StateArray, StepShader, count_words
-using WgpuMakie.Makie: Mat4f, Vec2f
+using WgpuMakie: WgpuMakie, Add, CardArray, Each, Program, StateArray, StepProgram, count_words, @compile_workload
+using WgpuMakie.Makie: Makie, Mat4f, Point, Point2f, Point3f, Point4f, Vec, Vec2f, Vec3f, Vec4f
 using WebGPU: WebGPU
 using WebGPU.Compiler: Compiler, @intrinsic, Emitter, WGSL, Unit, def!, line!, operands, leaves, construct, fieldpaths, helpercode, emit_body, compile_llvm,
     device_return_type
@@ -55,6 +55,39 @@ end
     return :(first = place * $(UInt32(count_words(T))); $(adds...); nothing)
 end
 
+# ## What has been translated
+#
+# A figure can have many plots with the same function, and `play!` looks at them before and after the change. So each shader is translated once, until
+# Julia gets a new method, which can change what a function does.
+
+const TRANSLATED, TRANSLATED_IN = Dict{Any, Any}(), Ref(UInt(0))
+function once(translate, key)
+    return @lock WgpuMakie.FIGURE_LOCK begin
+        world = Base.get_world_counter()
+        world == TRANSLATED_IN[] || empty!(TRANSLATED)
+        TRANSLATED_IN[] = world
+        get!(translate, TRANSLATED, key)
+    end
+end
+
+check_function(f) = Base.issingletontype(typeof(f)) || throw(ArgumentError("`$f` uses variables from around it. Give them to it as `parameters`."))
+
+# The type of what a function returns. If it can't be known because the function uses an array that the plot lacks, the error names the array.
+function returned_type(f, Arguments, world)
+    returned = device_return_type(typeof(f), Arguments, world)
+    returned === Union{} || return returned
+    for code in code_lowered(f, Arguments), line in code.code
+        line isa Expr && line.head === :call && length(line.args) == 3 || continue
+        called, value, name = line.args
+        called isa GlobalRef && called.name === :getproperty && value isa Core.SlotNumber && name isa QuoteNode || continue
+        value.id - 1 in 1:length(Arguments.parameters) || continue
+        type = fieldtype(Arguments, value.id - 1)
+        type <: NamedTuple && !hasfield(type, name.value) &&
+            throw(ArgumentError("`$f` uses `$(name.value)`, which this plot lacks. It has $(join(fieldnames(type), ", ", " and "))."))
+    end
+    throw(ArgumentError("`$f` always fails. It gets the arguments $(join(Arguments.parameters, ", "))."))
+end
+
 # ## The shader
 
 # What the function gets as `now`.
@@ -90,15 +123,15 @@ const TOGETHER = 64
 const MOST_ARRAYS = 8
 
 """
-    shader(f, Arrays, Parameters) -> Shader
+    program(f, Arrays, Parameters) -> Program
 
 The shader of a function for `now` with these types of its arrays and parameters: see `card_types`.
 """
-shader(@nospecialize(f), Arrays, Parameters) = shader(f, nothing, Arrays, Parameters)
-shader(each::Each, Arrays, Parameters) = shader(each.step, each.over, Arrays, Parameters)
-function shader(@nospecialize(f), over, Arrays, Parameters)
+program(@nospecialize(f), Arrays, Parameters) = once(() -> make_program(f, nothing, Arrays, Parameters), (:program, f, Arrays, Parameters))
+program(each::Each, Arrays, Parameters) = once(() -> make_program(each.step, each.over, Arrays, Parameters), (:program, each, Arrays, Parameters))
+function make_program(@nospecialize(f), over, Arrays, Parameters)
     F, world = typeof(f), Base.get_world_counter()
-    Base.issingletontype(F) || throw(ArgumentError("`$f` uses variables from around it. Give them to the animation as parameters."))
+    check_function(f)
     names, sums = written_names(f, over, Arrays, Parameters, world)
     body, others = translate(typeof(compute), Tuple{Type{F}, Type{Arrays}, Type{Parameters}, Val{isnothing(over) ? first(names) : over}}, world)
     slots = [name => slot for (slot, name) in enumerate(fieldnames(Arrays))]
@@ -120,7 +153,7 @@ function shader(@nospecialize(f), over, Arrays, Parameters)
         "  let piece = id.x + id.y * groups.x * $(TOGETHER)u;"
         body * "}"
     ]
-    return Shader(join(lines, "\n"), first.(reads), first.(writes), first.(adds), over)
+    return Program(join(lines, "\n"), first.(reads), first.(writes), first.(adds), over)
 end
 
 # The body of a function in WGSL, and the lines that belong before it.
@@ -142,7 +175,7 @@ function written_names(f, over, Arrays, Parameters, world)
     isnothing(over) || filter!(types -> length(types.parameters) == 1 + ndims(fieldtype(Arrays, over)), arguments)
     fitting = filter(types -> hasmethod(f, types; world), arguments)
     isempty(fitting) && throw(ArgumentError("`$f` needs a method `$f(now, i)`, or `$f(now, x, y)` for the entries of a matrix."))
-    returned = device_return_type(typeof(f), first(fitting), world)
+    returned = returned_type(f, first(fitting), world)
     returned <: NamedTuple && isconcretetype(returned) && fieldcount(returned) > 0 ||
         throw(ArgumentError("`$f` has to return new values by the names of their arrays, such as `(; positions = …)`, always with the same types. It returns $returned."))
     for name in fieldnames(returned)
@@ -161,9 +194,10 @@ end
 
 # ## Steps between two figures
 #
-#     bend(now, i)                           in the shader
-#     now.first.positions[i]                 first1(i - 1).xyz, and as another number of points has its value there
-#     now.moment                             parameters[8].x
+#     bend(before, after, moment, i)         in the shader
+#     before.presence[i]                     first4_at(i - 1)[0], and as another number of points has its value there
+#     before.positions[i]                    the same for first1, and then times the matrix of the camera
+#     moment                                 parameters[8].x
 #     returns (; positions = …)              result1 = …
 
 @intrinsic state_word(state::UInt32, slot::UInt32, place::UInt32, part::UInt32)::UInt32 "memory(none) speculatable"
@@ -174,31 +208,50 @@ Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:state_word}, a) = def!(E, ins
 Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:result_word}, a) = line!(E, "result$(slot(inst))[$(a[2])] = bitcast<f32>($(a[3]));")
 
 # Where the moment, the number of points, the sizes of the arrays and the parameters begin in the uniform, in words, as `between.jl` of the core says.
-const MOMENT_WORD, COUNT_WORD, SIZES_WORD, STEP_WORDS = 32, 33, 34, 54
+const MOMENT_WORD, COUNT_WORD, SIZES_WORD, STEP_WORDS = 32, 33, 34, 58
 Base.size(::StateArray) = (parameter_word(UInt32(COUNT_WORD)) % Int32,)
 @generated function Base.getindex(::StateArray{T, State, Slot}, i::Integer) where {T, State, Slot}
     word(offset, P) = :(reinterpret($P, state_word($(UInt32(State)), $(UInt32(Slot)), place, $(UInt32(offset ÷ 4)))))
     return :(place = i % UInt32 - 0x00000001; $(construct(T, 0, word)))
 end
 
-# What the function gets as `now`: `Types` has the names and the types of the arrays.
-@generated function between(::Type{Types}, ::Type{Parameters}) where {Types, Parameters}
-    names = fieldnames(Types)
+# The points as places in the picture.
+struct Places{A, C}
+    points::A
+    camera::C
+end
+Base.length(places::Places) = length(places.points)
+Base.size(places::Places) = size(places.points)
+# What is behind the camera gets a place outside of the picture.
+@inline function Base.getindex(places::Places, i::Integer)
+    point = places.points[i]
+    x, y, z, w = places.camera * Point4f(point[1], point[2], point[3], 1)
+    return w > 0 ? Point3f(x / w, y / w, z / w) : Point3f(3, 3, 0)
+end
+
+# What the function gets for each figure: `Types` has the names and the types of the arrays. `corner` is only for the shader.
+@generated function state(::Type{Types}, ::Type{Parameters}, ::Val{Number}) where {Types, Parameters, Number}
     word(first) = (offset, P) -> :(reinterpret($P, parameter_word($(UInt32(first + offset ÷ 4)))))
-    state(number) = :(NamedTuple{$((names..., :camera))}(($((StateArray{type, number, slot}() for (slot, type) in enumerate(fieldtypes(Types)))...),
-        $(construct(Mat4f, 0, word(16 * (number - 1)))))))
-    return :(merge((; first = $(state(1)), second = $(state(2)), moment = $(word(MOMENT_WORD)(0, Float32))), $(construct(Parameters, 0, word(STEP_WORDS)))))
+    arrays = [name => StateArray{type, Number, slot}() for (slot, (name, type)) in enumerate(zip(fieldnames(Types), fieldtypes(Types))) if name !== :corner]
+    fields = [name === :positions ? :(Places($array, camera)) : array for (name, array) in arrays]
+    names = (first.(arrays)..., :data_positions, :camera)
+    return quote
+        camera = $(construct(Mat4f, 0, word(16 * (Number - 1))))
+        merge(NamedTuple{$names}(($(fields...), $(last(arrays[1])), camera)), $(construct(Parameters, 0, word(STEP_WORDS))))
+    end
 end
 function compute_step(::Type{F}, ::Type{Types}, ::Type{Parameters}) where {F, Types, Parameters}
-    now, i = between(Types, Parameters), Int32(1) + piece_number() % Int32
-    set_results!(Types, with_corner(now, i, F.instance(now, i)))
+    i = Int32(1) + piece_number() % Int32
+    values = F.instance(state(Types, Parameters, Val(1)), state(Types, Parameters, Val(2)), reinterpret(Float32, parameter_word(UInt32(MOMENT_WORD))), i)
+    set_results!(Types, with_corner(Types, i, values))
     return
 end
 # A marker has its lower left corner at `corner` from its point, which grows with its size.
-with_corner(now, i, values) = values
-function with_corner(now, i, values::NamedTuple{Names}) where {Names}
+with_corner(Types, i, values) = values
+function with_corner(::Type{Types}, i, values::NamedTuple{Names}) where {Types, Names}
     :markersize in Names || return values
-    size, corner = now.second.markersize[i], now.second.corner[i]
+    array(name) = StateArray{fieldtype(Types, name), 2, Base.fieldindex(Types, name)}()
+    size, corner = array(:markersize)[i], array(:corner)[i]
     share(k) = size[k] == 0 ? 0.0f0 : corner[k] / size[k]
     new = convert(Vec2f, values.markersize)
     return (; values..., corner = Vec2f(new[1] * share(1), new[2] * share(2)))
@@ -214,17 +267,19 @@ end
 end
 
 """
-    step_shader(f, Types, Parameters, colors) -> StepShader
+    step_program(f, Types, Parameters, colors) -> StepProgram
 
-The shader of a function between two figures: see `change_by!`. `Types` is the type of a named tuple with a value of each array, and `colors` the
+The shader of a function between two figures: see `Transition`. `Types` is the type of a named tuple with a value of each array, and `colors` the
 names of the arrays with colors of 4 bytes.
 """
-function step_shader(@nospecialize(f), Types, Parameters, colors)
+step_program(@nospecialize(f), Types, Parameters, colors) = once(() -> make_step_program(f, Types, Parameters, colors), (:step, f, Types, Parameters, colors))
+function make_step_program(@nospecialize(f), Types, Parameters, colors)
     F, world = typeof(f), Base.get_world_counter()
-    Base.issingletontype(F) || throw(ArgumentError("`$f` uses variables from around it. Give them to it as parameters."))
-    hasmethod(f, Tuple{Any, Int32}; world) || throw(ArgumentError("`$f` needs a method `$f(now, i)`."))
+    check_function(f)
+    hasmethod(f, Tuple{Any, Any, Float32, Int32}; world) || throw(ArgumentError("`$f` needs a method `$f(before, after, moment, i)`."))
     names = fieldnames(Types)
-    returned = device_return_type(F, Tuple{device_return_type(typeof(between), Tuple{Type{Types}, Type{Parameters}}, world), Int32}, world)
+    States = [device_return_type(typeof(state), Tuple{Type{Types}, Type{Parameters}, Val{number}}, world) for number in 1:2]
+    returned = returned_type(f, Tuple{States..., Float32, Int32}, world)
     returned <: NamedTuple && isconcretetype(returned) && fieldcount(returned) > 0 ||
         throw(ArgumentError("`$f` has to return new values by the names of their arrays, such as `(; positions = …)`, always with the same types. It returns $returned."))
     results, known = fieldnames(returned), filter(!=(:corner), names)
@@ -257,7 +312,7 @@ function step_shader(@nospecialize(f), Types, Parameters, colors)
         "  piece = id.x + id.y * groups.x * $(TOGETHER)u;"
         "  if (piece >= word($COUNT_WORD)) { return; }"
         "  step();"; stores; "}"])
-    return StepShader(join(lines, "\n"), reads..., writes)
+    return StepProgram(join(lines, "\n"), reads..., writes)
 end
 
 # An array with another number of values than the result has gives the value that lies as far along it, as in `mix.wgsl`.
@@ -287,6 +342,79 @@ function read_state(state, slot, sizes, is_color)
           if (share <= 0) { return value; }
           return mix(value, $(name)_value(min(low + 1u, count - 1u)), share);
         }"""
+end
+
+# ## Colors of pixels
+#
+#     glow(now, i), flash(now, moment, i)    in the shader of the plot
+#     now.color                              the argument `color` of `painted`
+#     now.time, moment                       painter[0].x
+#     returns a color                        out[0] = …
+
+@intrinsic pixel_number(place::UInt32)::Float32 "memory(none) speculatable"
+@intrinsic painter_word(place::UInt32)::UInt32 "memory(none) speculatable"
+@intrinsic color_part(place::UInt32, value::Float32)::Nothing "memory(inaccessiblemem: write)"
+const PIXEL_NUMBERS = ("color.x", "color.y", "color.z", "color.w", "place.x", "place.y", "within.x", "within.y")
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:pixel_number}, a) = def!(E, inst, PIXEL_NUMBERS[slot(inst)])
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:painter_word}, a) = def!(E, inst, "painter[$(a[1]) >> 2u][$(a[1]) & 3u]")
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:color_part}, a) = line!(E, "out[$(a[1])] = $(a[2]);")
+
+# What the function gets as `now`. Only in an animation, it has the `time`.
+@generated function pixel(::Val{Time}, ::Val{HasWithin}, ::Type{Parameters}) where {Time, HasWithin, Parameters}
+    number(k) = :(pixel_number($(UInt32(k))))
+    word(offset, P) = :(reinterpret($P, painter_word($(UInt32(1 + offset ÷ 4)))))
+    fields = Any[:color => :(Vec4f($(number(1)), $(number(2)), $(number(3)), $(number(4)))), :place => :(Vec2f($(number(5)), $(number(6))))]
+    HasWithin && push!(fields, :within => :(Vec2f($(number(7)), $(number(8)))))
+    Time === :time && push!(fields, :time => :(painter_time()))
+    now = :(NamedTuple{$(Tuple(first.(fields)))}(($(last.(fields)...),)))
+    return :(merge($now, $(construct(Parameters, 0, word))))
+end
+@inline painter_time() = reinterpret(Float32, painter_word(0x00000000))
+@inline paint(f, now, ::Val{:time}, i) = f(now, i)
+@inline paint(f, now, ::Val{:moment}, i) = f(now, painter_time(), i)
+function paint_pixel(::Type{F}, time::Val, has_within::Val, ::Type{Parameters}) where {F, Parameters}
+    set_color!(paint(F.instance, pixel(time, has_within, Parameters), time, Int32(1) + piece_number() % Int32))
+    return
+end
+@inline set_color!(color) = foreach(k -> color_part(k % UInt32 - 0x00000001, Float32(color[k])), ntuple(identity, Val(4)))
+
+"""
+    pixel_shader(f, Time, has_within, Parameters) -> String
+
+The part of a plot's shader that gives each pixel the color that `f` returns: see `paint.jl` of the core, which writes the start of the first line. `Time`
+is `:time` in an animation and `:moment` in a transition, and `has_within` says whether `f` gets the place within a marker or line.
+"""
+pixel_shader(@nospecialize(f), Time, has_within, Parameters) = once(() -> make_pixel_shader(f, Time, has_within, Parameters), (:pixels, f, Time, has_within, Parameters))
+function make_pixel_shader(@nospecialize(f), Time, has_within, Parameters)
+    F, world = typeof(f), Base.get_world_counter()
+    check_function(f)
+    rest, arguments = Time === :time ? ((Int32,), "now, i") : ((Float32, Int32), "now, moment, i")
+    hasmethod(f, Tuple{Any, rest...}; world) || throw(ArgumentError("`$f` needs a method `$f($arguments)`."))
+    Now = device_return_type(typeof(pixel), Tuple{Val{Time}, Val{has_within}, Type{Parameters}}, world)
+    returned = returned_type(f, Tuple{Now, rest...}, world)
+    returned <: Union{Vec{4}, Point{4}, NTuple{4, Any}} && isconcretetype(returned) ||
+        throw(ArgumentError("`$f` has to return a color as `Vec4f(red, green, blue, opacity)`. It returns $returned."))
+    body, others = translate(typeof(paint_pixel), Tuple{Type{F}, Val{Time}, Val{has_within}, Type{Parameters}}, world)
+    return join(["painter: array<vec4<u32>, $(cld(1 + count_words(Parameters), 4))>;"; others
+        "var<private> out: array<f32, 4>;"
+        "fn paint_pixel(color: vec4f, place: vec2f, within: vec2f, piece: u32) {"; body * "}"
+        "fn painted(color: vec4f, place: vec2f, within: vec2f, piece: u32) -> vec4f {"
+        "  paint_pixel(color, place, within, piece);"
+        "  return vec4f(out[0], out[1], out[2], out[3]);"; "}\n"], "\n")
+end
+
+# ## Precompilation
+
+# The compiler itself is most of the time that the first function takes, so compile it with the package.
+shift(now, i) = (; positions = now.positions[i] + Point2f(now.speed * sin(now.positions[i][1]), 0))
+lift(before, after, moment, i) = (; positions = (1 - moment) * before.positions[i] + moment * after.positions[i] + Vec3f(0, sinpi(moment), 0))
+shine(now, i) = Vec4f(now.color[1], now.color[2] * sin(now.time), now.color[3], now.color[4])
+@compile_workload begin
+    figure, _, plot = Makie.scatter([Point2f(0), Point2f(1)]; color = [0.0f0, 1.0f0])
+    close(WgpuMakie.play!(figure, WgpuMakie.Animation(elements = shift, pixels = shine, parameters = (; speed = 1))))
+    WgpuMakie.set_transitions!(figure, WgpuMakie.Shader(plot => WgpuMakie.Transition(elements = lift)))
+    WgpuMakie.clear_transitions!(figure)
+    empty!(TRANSLATED)
 end
 
 end
