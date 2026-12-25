@@ -116,8 +116,8 @@ const LARGE_LINE = 20_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
-# The longest side in pixels of a marker that is drawn as pixels, as in `pixels.wgsl`. A plot needs `LARGE` markers for it, because the
-# rectangle over the scene takes about 2 ms by itself. The milliseconds for a picture of 2560 x 1440 pixels on an Apple M1 Pro, for a scan
+# The longest side in pixels of a marker that is drawn as pixels, as in `pixels.wgsl`. A plot needs `LARGE` markers for it, because
+# emptying the pixels and the rectangle over the scene take about 1 ms by themselves. The milliseconds for a picture of 2560 x 1440 pixels on an Apple M1 Pro, for a scan
 # of a city seen from above:
 #
 #     markers       2 pixels: rectangles   as pixels      4 pixels: rectangles   as pixels
