@@ -64,9 +64,8 @@ mutable struct Description
     const free::Dict{Symbol, Vector{UInt32}}
     const highest::Dict{Symbol, UInt32}
     const outlines::Outlines
-    # The names of the parts, how they change, and the axis of each plot of ticks. All are found again when a new part comes.
+    # The names of the parts, and the axis of each plot of ticks. All are found again when a new part comes.
     const names::Names
-    const changes::Changes
     const ticks::Dict{UInt64, Makie.LineAxis}
     # The number of each animation, and the versions of it and of its parameters, by the id of its plot.
     const animations::Dict{UInt64, NTuple{3, UInt64}}
@@ -81,7 +80,7 @@ end
 
 Description(; transitions = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
     Dict{UInt32, Many}(),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Changes(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), transitions, nothing, true, tell, Dict{UInt64, Vector{Any}}())
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), transitions, nothing, true, tell, Dict{UInt64, Vector{Any}}())
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -94,10 +93,11 @@ function new_number!(description::Description, kind::Symbol)
 end
 
 """
-    describe(figure) -> Vector{UInt8}
+    describe(figure, shader = Shader()) -> Vector{UInt8}
 
 The description of `figure` as bytes, from which a page draws it without Makie, and turns it into another figure that it
-has the description of. The arrays follow the messages:
+has the description of. `shader` says how its plots get there from the other figure: see [`Shader`](@ref). An animation that [`play!`](@ref) started
+runs in the page too. The arrays follow the messages:
 
     ┌─────────┬──────────┬────────────────────────────┬────────────────────────────┐
     │ how long│ messages │ array 1: number, how long, │ array 2: number, how long, │ …
@@ -106,11 +106,21 @@ has the description of. The arrays follow the messages:
 
 The numbers and lengths have 4 bytes each, with the lowest one first.
 """
-function describe(figure)
+function describe(figure, shader = Shader())
+    shader, figure = Shader(shader), Makie.get_figure(figure)
+    is_animation(shader) && throw(ArgumentError("Start an animation with `play!(figure, shader)` before you describe the figure."))
+    check_parts(shader, figure)
     description = Description(; transitions = true)
-    bytes = with_arrays(describe!(description, figure), description.new_arrays)
-    forget!(description)
-    return bytes
+    return @lock FIGURE_LOCK begin
+        Makie.update_state_before_display!(figure)
+        set_transitions!(figure, shader)
+        try
+            with_arrays(describe!(description, figure), description.new_arrays)
+        finally
+            clear_transitions!(figure)
+            forget!(description)
+        end
+    end
 end
 function with_arrays(messages, arrays)
     file = Vector{UInt8}(messages)
@@ -144,7 +154,6 @@ end
 take_names!(description::Description, root::Scene, ::Any) = merge!(description.names, part_names(root))
 function take_names!(description::Description, root::Scene, figure::Makie.Figure)
     merge!(description.names, part_names(figure, root))
-    merge!(description.changes, part_changes(figure))
     merge!(description.ticks, plots_with_ticks(figure))
     return
 end
@@ -157,7 +166,6 @@ function find_names!(find!, description::Description, root::Scene)
     scenes_have(scene) = has_name(scene) && plots_have(scene.plots) && all(scenes_have, scene.children)
     scenes_have(root) && return
     empty!(description.names)
-    empty!(description.changes)
     empty!(description.ticks)
     find!()
     return
@@ -382,9 +390,9 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     end
     append!(attributes, every_plot(attr))
     batch, id = description.batch, UInt64(objectid(plot))
-    animation = animation_of(plot)
-    is_current(description, animation, id) || remove_animation!(description, id)
-    isnothing(animation) || (attributes = animated(animation, attributes))
+    (; playing, painter) = animation_of(plot)
+    is_current(description, playing, id) || remove_animation!(description, id)
+    isnothing(playing) || (attributes = animated(playing, attributes))
     ## The outlines go last, when all plots have added theirs.
     foreach(((name, value),) -> name == "outlines" || put_array!(description, (id, name), value), attributes)
     message = open_message!(batch, "put_plot")
@@ -393,17 +401,23 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     field!(batch, "scene", known.scene)
     field!(batch, "order", UInt32(known.order))
     description.transitions && put_identity!(description, plot, id)
+    put_painter!(batch, "painter", painter)
+    if description.transitions
+        transition = transition_of(plot)
+        put_step!(batch, transition.step)
+        put_painter!(batch, "passing", transition.painter)
+    end
     field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     field!(batch, "opaque", hides_background(plot, Dict(attributes)))
     field!(batch, "see_through", Bool(attr[:transparency][]))
     plane = plane_of(kind, Dict(attributes))
-    isnothing(plane) || !isnothing(animation) && leaves_plane(animation) || field!(batch, "plane", plane)
+    isnothing(plane) || !isnothing(playing) && leaves_plane(playing) || field!(batch, "plane", plane)
     list = open!(batch, "attributes")
     foreach(((name, value),) -> put_attribute!(description, id, name, value), attributes)
     close!(batch, list)
     close!(batch, message)
-    isnothing(animation) || put_animation!(description, animation, id)
+    isnothing(playing) || put_animation!(description, playing, id)
     return
 end
 
@@ -414,7 +428,7 @@ function put_identity!(description::Description, @nospecialize(plot), id)
     name = get(description.names, id, nothing)
     isnothing(name) || field!(batch, "name", name)
     line = get(description.ticks, id, nothing)
-    field!(batch, "change", string(get(() -> usual_change(line, plot), description.changes, id)))
+    field!(batch, "change", string(change_of(line, plot)))
     field!(batch, "letters", letters(attr))
     plot isa Makie.Text && field!(batch, "strings", UInt32(count(!isempty, attr[:text_blocks][])))
     ticks = isnothing(line) ? nothing : ticks_of(line, plot)

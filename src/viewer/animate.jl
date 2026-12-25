@@ -80,10 +80,7 @@ function read_order!(order::List{Int}, r::At{Reader})
 end
 function read_parameters!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     before = length(animation.parameters)
-    empty!(animation.parameters)
-    for _ in 1:list!(r)
-        push!(animation.parameters, whole!(r))
-    end
+    read_words!(animation.parameters, r)
     ## A uniform buffer has rows of 4 words, and can't be empty.
     while length(animation.parameters) & 3 != 0 || isempty(animation.parameters)
         push!(animation.parameters, 0)
@@ -105,31 +102,48 @@ function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     skip!(r)
     over = whole!(r)
     skip!(r)
+    pipeline = read_shader!(core, r, mixed(mixed(mixed(NO_LETTERS, UInt64(reads)), UInt64(writes)), UInt64(adds)), count_ones(reads), count_ones(writes) + count_ones(adds))
+    push!(animation.programs, Program(pipeline, reads, writes, adds, over))
+    return nothing
+end
+# Read a text into `letters`, and return a number made from `key` and the text.
+function read_text!(letters::List{UInt8}, r::At{Reader}, key::UInt64 = NO_LETTERS)
     count = bytes!(r)
     text = r.at
     pass!(r, count)
-    code = set_length!(core.shader, count)
-    copy_bytes!(place_of(code, 1), text, count)
-    key = mixed(mixed(mixed(NO_LETTERS, UInt64(reads)), UInt64(writes)), UInt64(adds))
-    for letter in code
+    copy_bytes!(place_of(set_length!(letters, count), 1), text, count)
+    for letter in letters
         key = add_letter(key, letter)
     end
+    return key
+end
+function read_words!(words::List{UInt32}, r::At{Reader})
+    empty!(words)
+    for _ in 1:list!(r)
+        push!(words, whole!(r) % UInt32)
+    end
+    return nothing
+end
+# Read the text of a shader that computes. It has a uniform, `reads` arrays that it only reads, and then `writes` others. `key` differs for shaders
+# with the same text and other arrays. Returns the pipeline.
+function read_shader!(core::At{Core}, r::At{Reader}, key::UInt64, reads::Int, writes::Int)
+    code = core.shader
+    key = read_text!(code, r, key)
     known = find(core.pipelines, key)
     if known == 0
         bindings = empty!(core.bindings)
         push!(bindings, Binding(READS_UNIFORM, COMPUTING))
-        for _ in 1:count_ones(reads)
+        for _ in 1:reads
             push!(bindings, Binding(READS_BUFFER, COMPUTING))
         end
-        for _ in 1:(count_ones(writes) + count_ones(adds))
+        for _ in 1:writes
             push!(bindings, Binding(WRITES_BUFFER, COMPUTING))
         end
         known = Int(new_id!(core))
         put!(core.pipelines, key, known)
         compute_pipeline!(core.commands, known % UInt32, code, bindings)
     end
-    push!(animation.programs, Program(known % UInt32, reads, writes, adds, over))
-    return nothing
+    return known % UInt32
 end
 
 function remove_animation!(core::At{Core}, number::Int)
@@ -155,13 +169,13 @@ end
 
 # ## Running
 
-"Whether the figure has an animation, so that the next picture is another one although no message came."
+"Whether the figure has an animation or a painter, so that the next picture is another one although no message came."
 function is_animated(core::At{Core})
     isempty(core.states) && return false
     for animation in core.states[1].animations
         animation.exists && return true
     end
-    return false
+    return has_painter(core.states[1])
 end
 
 # Bring the animations of a figure to the time `now`.
@@ -202,8 +216,6 @@ end
 # Run programs one after the other. Each reads what the ones before have written.
 function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, order::List{Int})
     list = core.commands
-    ## The programs can move the markers of a large plot, so other ones may be the nearest in their places: see `large.jl`.
-    core.nearest_of = NOTHING
     if animation.changed
         animation.changed = false
         write_words!(list, animation.uniform, animation.parameters)

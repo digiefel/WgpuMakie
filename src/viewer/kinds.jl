@@ -324,9 +324,9 @@ end
 """
 Write the text of the shader for a plot of `kind` with these `sources` and `features`. The arrays follow the two uniforms
 in the order of the attributes, but a computation has only those that say where the pieces are. After them come the buffers that the
-core makes: see `added_buffers`. `covers` says that the colors of the plot replace what is behind them.
+core makes: see `added_buffers`, and the numbers of the `painter`, whose text follows. `covers` says that the colors of the plot replace what is behind them.
 """
-function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::Features, covers::Bool)
+function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::Features, covers::Bool, painter::List{UInt8})
     covers ? text!(bytes, t"const COVERS = true;\n") : text!(bytes, t"const COVERS = false;\n")
     text!(bytes, t"struct Plot {\n")
     for attribute in kind.attributes
@@ -347,6 +347,10 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
         name!(bytes, added.name, features)
         text!(bytes, t";\n")
         binding += 1
+    end
+    if features & PAINTED != 0
+        text!(bytes, t"@group(0) @binding(", binding, t") var<uniform> ")
+        add_bytes!(bytes, place_of(painter, 1), length(painter))
     end
     if features & PICTURE != 0
         ## A picture has no single color, so its size is there instead.

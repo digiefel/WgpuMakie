@@ -52,7 +52,10 @@ include("primitives.jl")
 include("scene_sync.jl")
 include("names.jl")
 include("describe.jl")
+include("shaders.jl")
+include("painters.jl")
 include("animations.jl")
+include("transitions.jl")
 include("events.jl")
 include("scroll.jl")
 include("screen.jl")
@@ -111,6 +114,7 @@ for name in names(Makie; all = true)
 end
 
 export Screen, ScreenConfig
+public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimation, describe, parameter_place, part_name
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]
