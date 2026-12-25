@@ -130,22 +130,16 @@ for (name, (first, second, shaders...)) in ("transition" => transition(), "funct
 end
 
 # Points that a shader moves in steps, from first values that another one computes. Another shader colors them by their height.
+scatter_evenly(now, i) = (; positions = Point2f(((i - 1) % 400) / 400.0f0, ((i - 1) ÷ 400) / 250.0f0))
+function move(now, i)
+    x, y = now.positions[i]
+    return (; positions = Point2f(mod(x + now.velocity[1] * (0.5f0 + y), 1), mod(y + now.velocity[2] * (0.5f0 + x), 1)))
+end
+color_by_height(now, i) = (; color = now.positions[i][2])
 let picture = Desktop.Picture(DEVICE, 800, 600), times = (0, 1 / 60, 0.1, 0.3)
     fig = Figure(size = (400, 300))
     plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), zeros(Point2f, 100_000); color = zeros(Float32, 100_000), colorrange = (0, 1), markersize = 2)
-    text(position, body) = """
-    @group(0) @binding(0) var<uniform> parameters: array<vec4<u32>, 1>;
-    @group(0) @binding(1) var<storage, read> positions: array<vec2<f32>>;
-    @group(0) @binding(2) var<storage, read_write> next: array<$position>;
-    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-      let i = id.x + 65536u * id.y;
-      if (i < parameters[0].z) { next[i] = $body; }
-    }"""
-    velocity = "bitcast<vec2<f32>>(parameters[0].xy)"
-    scatter = WgpuMakie.Program(replace(text("vec2<f32>", "vec2<f32>(f32(i % 400u) / 400.0, f32(i / 400u) / 250.0)"), r".*var<storage, read> .*\n" => "", "binding(2)" => "binding(1)"), [], [:positions])
-    move = WgpuMakie.Program(text("vec2<f32>", "fract(positions[i] + $velocity * (0.5 + positions[i].yx))"), [:positions], [:positions])
-    paint = WgpuMakie.Program(text("f32", "positions[i].y"), [:positions], [:color])
-    WgpuMakie.play!(fig, WgpuMakie.Animation(elements = (move, paint), start = (scatter, paint), parameters = (; velocity = Vec2f(0.01, 0.003))))
+    play!(fig, Animation(elements = (move, color_by_height), start = (scatter_evenly, color_by_height), parameters = (; velocity = Vec2f(0.01, 0.003))))
     description, drawing = Description(), Desktop.Figure(DEVICE, picture)
     bytes = with_arrays(describe!(description, fig), description.new_arrays)
     write(joinpath(FOLDER, "animation-0.description"), bytes)

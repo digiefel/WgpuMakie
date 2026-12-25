@@ -544,7 +544,6 @@ const STEP_WORDS = 2 * 16 + 2 + 4 * STEP_ATTRIBUTES
 function read_step!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
     step = plot.step
     empty!(step.attributes)
-    empty!(step.parameters)
     map!(r)
     skip!(r)
     for _ in 1:list!(r)
@@ -558,9 +557,7 @@ function read_step!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, r::At{Read
     skip!(r)
     step.writes = whole!(r) % UInt32
     skip!(r)
-    for _ in 1:list!(r)
-        push!(step.parameters, whole!(r) % UInt32)
-    end
+    read_words!(step.parameters, r)
     skip!(r)
     key = mixed(mixed(mixed(~NO_LETTERS, UInt64(step.first)), UInt64(step.second)), UInt64(step.writes))
     step.pipeline = read_shader!(core, r, key, count_ones(step.first) + count_ones(step.second), count_ones(step.writes))

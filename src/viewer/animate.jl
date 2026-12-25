@@ -80,10 +80,7 @@ function read_order!(order::List{Int}, r::At{Reader})
 end
 function read_parameters!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     before = length(animation.parameters)
-    empty!(animation.parameters)
-    for _ in 1:list!(r)
-        push!(animation.parameters, whole!(r))
-    end
+    read_words!(animation.parameters, r)
     ## A uniform buffer has rows of 4 words, and can't be empty.
     while length(animation.parameters) & 3 != 0 || isempty(animation.parameters)
         push!(animation.parameters, 0)
@@ -109,17 +106,29 @@ function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     push!(animation.programs, Program(pipeline, reads, writes, adds, over))
     return nothing
 end
-# Read the text of a shader that computes. It has a uniform, `reads` arrays that it only reads, and then `writes` others. `key` differs for shaders
-# with the same text and other arrays. Returns the pipeline.
-function read_shader!(core::At{Core}, r::At{Reader}, key::UInt64, reads::Int, writes::Int)
+# Read a text into `letters`, and return a number made from `key` and the text.
+function read_text!(letters::List{UInt8}, r::At{Reader}, key::UInt64 = NO_LETTERS)
     count = bytes!(r)
     text = r.at
     pass!(r, count)
-    code = set_length!(core.shader, count)
-    copy_bytes!(place_of(code, 1), text, count)
-    for letter in code
+    copy_bytes!(place_of(set_length!(letters, count), 1), text, count)
+    for letter in letters
         key = add_letter(key, letter)
     end
+    return key
+end
+function read_words!(words::List{UInt32}, r::At{Reader})
+    empty!(words)
+    for _ in 1:list!(r)
+        push!(words, whole!(r) % UInt32)
+    end
+    return nothing
+end
+# Read the text of a shader that computes. It has a uniform, `reads` arrays that it only reads, and then `writes` others. `key` differs for shaders
+# with the same text and other arrays. Returns the pipeline.
+function read_shader!(core::At{Core}, r::At{Reader}, key::UInt64, reads::Int, writes::Int)
+    code = core.shader
+    key = read_text!(code, r, key)
     known = find(core.pipelines, key)
     if known == 0
         bindings = empty!(core.bindings)

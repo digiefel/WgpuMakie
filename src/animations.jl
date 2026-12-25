@@ -26,7 +26,6 @@ struct Program
     adds::Vector{Symbol}
     over::Union{Symbol, Nothing}
 end
-Program(text, reads, writes) = Program(text, reads, writes, Symbol[], nothing)
 
 # A step that adds: see [`Animation`](@ref). `entry` has the numbers of an entry of an array, and `value` is what to add to it.
 struct Each{F}
@@ -52,15 +51,14 @@ struct Playing
     # It changes with the animation.
     version::UInt64
 end
-# The functions of an `Animation` that run on one plot. Each is a function of Julia or a `Program`.
+# The functions of an `Animation` that run on one plot.
 function Playing(plot::AbstractPlot, animation::Animation, parameters::Parameters)
     arrays = merge(plot_arrays(plot), animation.state)
     for (name, array) in pairs(arrays)
         array isa AbstractArray || throw(ArgumentError("`$name` in the state is no array. Give a single value as a parameter."))
         has_words(eltype(array)) || throw(ArgumentError("The graphics card can't have an array of $(eltype(array)). `$name` needs entries of numbers with 32 bits."))
     end
-    both = intersect(keys(arrays), keys(parameters.values))
-    isempty(both) || throw(ArgumentError("`$(first(both))` is the name of an array and of a parameter."))
+    check_names(parameters, keys(arrays))
     functions = unique((animation.start..., animation.elements...))
     programs = Program[program(step, arrays, parameters.values) for step in functions]
     places(steps) = indexin(collect(Any, steps), functions)
@@ -80,7 +78,7 @@ function PlotAnimation(plot::AbstractPlot, animation::Animation)
 end
 # The animation of each plot, for as long as the plot exists. So it may not refer to the plot, which would keep both forever.
 const ANIMATED = WeakKeyDict{AbstractPlot, PlotAnimation}()
-animation_of(plot) = get(ANIMATED, plot, nothing)
+animation_of(plot) = get(ANIMATED, plot, PlotAnimation(nothing, nothing))
 next_version() = Threads.atomic_add!(VERSION, UInt64(1))
 
 # The function of Makie that makes such a plot, for example `scatter`.
@@ -136,13 +134,16 @@ has_words(::Type) = false
 # The names that Makie and the description of the figure have for the arrays of a plot.
 const ARRAY_NAMES = (positions = "position", color = "color", markersize = "size", linewidth = "width", rotation = "rotation")
 function plot_arrays(plot)
-    drawn_by_viewer(plot) || throw(ArgumentError("The viewer draws a $(kind_name(plot)) plot as other plots. Choose one of `plot.plots`."))
+    attributes = described(plot)
+    arrays = (name => attributes[given].values for (name, given) in pairs(ARRAY_NAMES) if get(attributes, given, nothing) isa Many{Float32})
+    return (; (name => array for (name, array) in arrays if has_words(eltype(array)))...)
+end
+# The attributes of a plot as the viewer gets them, by their names there.
+function described(plot)
     scene, attr = Makie.parent_scene(plot), plot.attributes
-    @lock FIGURE_LOCK begin
+    return @lock FIGURE_LOCK begin
         add_computations!(scene, plot, attr)
-        attributes = Dict(plot_attributes(Description(), scene, plot, attr)[2])
-        arrays = (name => attributes[given].values for (name, given) in pairs(ARRAY_NAMES) if get(attributes, given, nothing) isa Many{Float32})
-        return (; (name => array for (name, array) in arrays if has_words(eltype(array)))...)
+        Dict(plot_attributes(Description(), scene, plot, attr)[2])
     end
 end
 
@@ -163,7 +164,6 @@ count_words(type) = sizeof(type) ÷ 4
 words(value) = isempty(value) ? UInt32[] : collect(reinterpret(UInt32, [value]))
 parameter_words(playing) = [words(playing.parameters.values); [UInt32(count) for array in playing.arrays for count in size(array)]]
 
-program(step::Program, arrays, parameters) = step
 program(step, arrays, parameters) = Base.invokelatest(compiler().program, step, card_types(arrays, parameters)...)
 # The extension that turns functions into shaders.
 function compiler()
@@ -234,7 +234,7 @@ function put_animation!(description::Description, playing::Playing, id)
     end
     names = keys(playing.arrays)
     foreach(name -> haskey(ARRAY_NAMES, name) || put_array!(description, array_key(id, name), card_array(playing, name)), names)
-    bits(used) = reduce(|, (UInt32(1) << (findfirst(==(name), names) - 1) for name in used); init = UInt32(0))
+    bits(used) = place_bits(indexin(used, collect(names)))
     message = open_message!(batch, "put_animation")
     field!(batch, "number", UInt32(number))
     field!(batch, "rate", playing.rate)
@@ -256,6 +256,8 @@ function put_animation!(description::Description, playing::Playing, id)
     close!(batch, message)
     return
 end
+# A number with a bit for each of these places, which count from 1.
+place_bits(places) = reduce(|, (UInt32(1) << (place - 1) for place in places); init = UInt32(0))
 function list_field!(batch::Batch, name, values)
     name!(batch, name)
     list!(batch, length(values))

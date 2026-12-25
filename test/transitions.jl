@@ -137,8 +137,8 @@ looks_like(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 60, zi
         height = 0.1f0
         @test_throws ArgumentError moves_by(fig, plot, (before, after, moment, i) -> (; positions = before.positions[i] * height))
         @test_throws ArgumentError moves_by(fig, plot, (before, after, moment, i) -> before.positions[i])
-        @test_throws "color" moves_by(fig, plot, (before, after, moment, i) -> (; color = Vec4f(1)))
-        @test_throws "rotation" moves_by(fig, plot, (before, after, moment, i) -> (; markersize = Vec2f(before.rotation[i])))
+        @test_throws ArgumentError moves_by(fig, plot, (before, after, moment, i) -> (; color = Vec4f(1)))
+        @test_throws ArgumentError moves_by(fig, plot, (before, after, moment, i) -> (; markersize = Vec2f(before.rotation[i])))
         @test_throws ArgumentError moves_by(fig, plot, (now, i) -> (; positions = now.positions[i]))
         @test_throws ArgumentError moves_by(fig, plot, straight; parameters = (; presence = 1))
         @test_throws ArgumentError moves_by(fig, mesh!(Makie.parent_scene(plot), Rect2f(0, 0, 1, 1)), straight)

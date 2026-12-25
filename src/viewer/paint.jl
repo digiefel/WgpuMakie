@@ -13,23 +13,11 @@
 
 # The fields come in this order: `parameters` and `text`.
 function read_painter!(painter::At{Painter}, r::At{Reader})
-    empty!(painter.parameters)
     map!(r)
     skip!(r)
-    for _ in 1:list!(r)
-        push!(painter.parameters, whole!(r) % UInt32)
-    end
+    read_words!(painter.parameters, r)
     skip!(r)
-    count = bytes!(r)
-    text = r.at
-    pass!(r, count)
-    set_length!(painter.text, count)
-    copy_bytes!(place_of(painter.text, 1), text, count)
-    key = NO_LETTERS
-    for letter in painter.text
-        key = add_letter(key, letter)
-    end
-    painter.key = key
+    painter.key = read_text!(painter.text, r)
     return nothing
 end
 function copy_painter!(to::At{Painter}, from::At{Painter})

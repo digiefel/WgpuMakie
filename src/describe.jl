@@ -109,6 +109,7 @@ The numbers and lengths have 4 bytes each, with the lowest one first.
 function describe(figure, shader = Shader())
     shader, figure = Shader(shader), Makie.get_figure(figure)
     is_animation(shader) && throw(ArgumentError("Start an animation with `play!(figure, shader)` before you describe the figure."))
+    check_parts(shader, figure)
     description = Description(; transitions = true)
     return @lock FIGURE_LOCK begin
         Makie.update_state_before_display!(figure)
@@ -389,7 +390,7 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     end
     append!(attributes, every_plot(attr))
     batch, id = description.batch, UInt64(objectid(plot))
-    transition, (; playing, painter) = description.transitions ? transition_of(plot) : nothing, something(animation_of(plot), PlotAnimation(nothing, nothing))
+    (; playing, painter) = animation_of(plot)
     is_current(description, playing, id) || remove_animation!(description, id)
     isnothing(playing) || (attributes = animated(playing, attributes))
     ## The outlines go last, when all plots have added theirs.
@@ -400,9 +401,12 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     field!(batch, "scene", known.scene)
     field!(batch, "order", UInt32(known.order))
     description.transitions && put_identity!(description, plot, id)
-    isnothing(transition) || put_step!(batch, transition.way)
     put_painter!(batch, "painter", painter)
-    isnothing(transition) || put_painter!(batch, "passing", transition.painter)
+    if description.transitions
+        transition = transition_of(plot)
+        put_step!(batch, transition.step)
+        put_painter!(batch, "passing", transition.painter)
+    end
     field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     field!(batch, "opaque", hides_background(plot, Dict(attributes)))

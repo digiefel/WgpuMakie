@@ -186,7 +186,7 @@ fn fullness(ink: vec2f, liquid: Liquid) -> f32 {
   color.a *= plot.presence;
   color = vec4f(color.rgb, color.a * edge);
   //#if PAINTED
-  color = repaint(color, 1, in.at, vec2f(0), in.string);
+  color = repaint(color, color.a, in.at, vec2f(0), in.string);
   //#end
   if (color.a <= 0.001) { discard; }
   paint(&out, color, in.at.z);

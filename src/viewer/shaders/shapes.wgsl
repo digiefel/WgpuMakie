@@ -276,11 +276,11 @@ fn fill_color(in: Corner) -> vec4f {
   //#end
   //#if PAINTED
   //#if RIM
-  let own = 1f;
+  let shown = color.a;
   //#else
-  let own = fill.a;
+  let shown = color.a / max(fill.a, 1e-6);
   //#end
-  color = repaint(color, own, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
+  color = repaint(color, shown, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
   //#end
   if (color.a <= 0.001) { discard; }
   //#if NUMBERS

@@ -159,12 +159,13 @@ fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
 }
 
 //#if PAINTED
-// The color of a pixel after the painter of the plot: see `paint.jl`. `own` is the opacity of `color` without the soft edge of the piece, and the
-// edge stays as it is. `within` goes from -1 to 1 along and across the piece, and `at` is the pixel in the picture.
-fn repaint(color: vec4f, own: f32, at: vec4f, within: vec2f, piece: u32) -> vec4f {
+// The color of a pixel after the painter of the plot: see `paint.jl`. `shown` is the share of the opacity of `color` that the painter doesn't see and that
+// stays as it is, such as the soft edge of the piece. `within` goes from -1 to 1 along and across the piece, and `at` is the pixel in the picture.
+fn repaint(color: vec4f, shown: f32, at: vec4f, within: vec2f, piece: u32) -> vec4f {
   let share = 2 * (at.xy - scene.corner) / scene.size - 1;
-  let next = painted(vec4f(color.rgb, own), vec2f(share.x, -share.y), within, piece);
-  return vec4f(next.rgb, clamp(next.a, 0, 1) * color.a / max(own, 1e-6));
+  let next = painted(vec4f(color.rgb, color.a / max(shown, 1e-6)), vec2f(share.x, -share.y), within, piece);
+  if (next.a <= 0) { discard; }
+  return vec4f(next.rgb, min(next.a, 1) * shown);
 }
 //#end
 

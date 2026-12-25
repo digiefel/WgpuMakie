@@ -44,11 +44,14 @@ nearly(a, b) = all(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) <= 2, zip(a, b
     @test isempty(intersect(keys(chosen(paint)), only(ax.scene.children).plots))
 
     other = lines(1:3).plot
-    @test_throws ArgumentError chosen(other => Fade)
+    @test_throws ArgumentError WgpuMakie.play!(() -> nothing, fig, Shader(other => Fade))
     @test_throws ArgumentError Shader(Scatter => Fade, Lines => Animation(pixels = red_and_blue_change_places))
     @test_throws ArgumentError Shader(:scatter => Fade)
     @test_throws ArgumentError WgpuMakie.play!(fig, Fade)
     @test_throws ArgumentError WgpuMakie.play!(() -> nothing, fig, Animation(pixels = red_and_blue_change_places))
+
+    ## The change can remove the plot of an entry.
+    @test WgpuMakie.play!(() -> (delete!(ax, line); :removed), fig, Shader(line => Fade)) === :removed
 end
 
 @testset "A function gives the pixels their colors" begin

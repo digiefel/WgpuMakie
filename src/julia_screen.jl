@@ -396,6 +396,7 @@ function play!(change!, figure, shader = Shader(); duration::Real = 1, ease = id
     duration >= 0 || throw(ArgumentError("A transition can't take $duration seconds."))
     shader, figure = Shader(shader), Makie.get_figure(figure)
     is_animation(shader) && throw(ArgumentError("An animation has no end that a change of the figure could give. Start it with `play!(figure, shader)`."))
+    check_parts(shader, figure)
     scene = Makie.get_scene(figure)
     screens = filter(screen -> screen.scene === scene && !isnothing(screen.window) && isopen(screen), JULIA_SCREENS)
     ## The windows wait until the change is complete.
@@ -435,6 +436,7 @@ It shows in the windows of the Julia viewer and in web pages. The viewer in Rust
 function play!(figure, shader::Union{Shader, Transition, Animation})
     shader, figure = Shader(shader), Makie.get_figure(figure)
     is_animation(shader) || throw(ArgumentError("A transition needs a change of the figure: `play!(figure, shader) do … end`."))
+    check_parts(shader, figure)
     return @lock FIGURE_LOCK begin
         plots = [plot => PlotAnimation(plot, animation) for (plot, animation) in choose_shaders(shader, figure)]
         isempty(plots) && throw(ArgumentError("The figure has no plot for this shader."))

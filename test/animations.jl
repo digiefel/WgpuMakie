@@ -240,7 +240,7 @@ animate(fig, plot, steps...; settings...) = WgpuMakie.play!(fig, Shader(plot => 
         ## Nine arrays: eight that it reads, and the new one. A browser allows eight.
         many = NamedTuple{ntuple(k -> Symbol(:extra, k), 8)}(ntuple(_ -> zeros(Float32, 40), 8))
         @test_throws ArgumentError animate(fig, plot, (now, i) -> (; extra1 = sum(ntuple(k -> now[k + 1][i], 8))); state = many)
-        @test_throws "speed" animate(fig, plot, (now, i) -> (; positions = now.positions[i] .+ now.speed))
+        @test_throws ArgumentError animate(fig, plot, (now, i) -> (; positions = now.positions[i] .+ now.speed))
         changing = Observable{Any}(0.1)
         animate(fig, plot, (now, i) -> (; positions = now.positions[i] .+ now.changing); parameters = (; changing))
         @test_throws ArgumentError changing[] = velocity

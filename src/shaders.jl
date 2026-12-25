@@ -49,7 +49,8 @@ The `parameters` are numbers, points or vectors. Both functions find them by the
 `Observable` can change while the transition plays.
 
 The graphics card has only numbers with 32 bits: `0.5f0` and not `0.5`. A function has to be defined with a name, and can't use variables from around
-it. Browsers allow it eight arrays, counting those before, those after and the new ones.
+it. Browsers allow `elements` eight arrays, counting those before, those after and the new ones. That is enough for positions and colors, or for positions and
+sizes, and not for all three.
 """
 struct Transition
     elements::Any
@@ -167,8 +168,8 @@ struct Shader
             part isa Union{AbstractPlot, Makie.Block} || part isa Type && part <: AbstractPlot ||
                 throw(ArgumentError("`$part` is no part of a figure. Give a plot, a block such as an axis, or a type of plots such as `Scatter`."))
         end
-        all = Any[last.(entries); isnothing(default) ? [] : [default]]
-        any(shader -> shader isa Transition, all) && any(shader -> shader isa Animation, all) &&
+        given = isnothing(default) ? last.(entries) : [last.(entries); default]
+        allequal(each -> each isa Animation, given) ||
             throw(ArgumentError("A shader has transitions or animations, and not both. Play them one after the other."))
         return new(default, entries)
     end
@@ -183,42 +184,30 @@ is_animation(shader::Shader) = shader.default isa Animation || any(((_, each),) 
 
 # The entry of `shader` for each plot of `figure` that the viewer draws. Plots without one are missing.
 function choose_shaders(shader::Shader, figure::Makie.Figure)
-    chosen = Pair{AbstractPlot, Union{Transition, Animation}}[]
-    blocks, around, ticks = blocks_of_plots(figure)..., plots_with_ticks(figure)
-    found = Base.IdSet{Any}()
-    function look(plot, path)
-        path = [plot; path]
+    chosen, ticks = Pair{AbstractPlot, Union{Transition, Animation}}[], plots_with_ticks(figure)
+    blocks = IdDict{Scene, Makie.Block}(block.blockscene => block for block in figure.content if block isa Makie.Block)
+    ## `path` has the plots that a plot is a part of, and `is_around` says whether it is around the data of its block, such as a frame.
+    function look(plot::AbstractPlot, path, block, is_around)
+        path = (plot, path...)
         if drawn_by_viewer(plot)
-            id = UInt64(objectid(last(path)))
-            is_around, is_tick = id in around, haskey(ticks, UInt64(objectid(plot)))
-            entry = find_entry(shader, path, get(blocks, id, nothing), is_around, is_tick)
+            entry = find_entry(shader, path, block, is_around, haskey(ticks, UInt64(objectid(plot))))
             ## The lines in a formula are a plot in the plot of the text. A function for letters doesn't fit them, so they only fade.
-            fits = !isnothing(entry) && (is_predefined(last(entry)) || !any(part -> part isa Makie.Text, path[2:end]))
-            fits && push!(chosen, plot => last(entry))
+            fits = !isnothing(entry) && (is_predefined(entry) || !any(part -> part isa Makie.Text, path[2:end]))
+            fits && push!(chosen, plot => entry)
         end
-        push!(found, plot)
-        foreach(child -> look(child, path), plot.plots)
+        foreach(child -> look(child, path, block, is_around), plot.plots)
         return
     end
-    each_plot(plot -> look(plot, AbstractPlot[]), Makie.get_scene(figure))
-    for (part, _) in shader.entries
-        part isa Type || part in found || any(block -> block === part, figure.content) || throw(ArgumentError("$(nameof(typeof(part))) is no part of the figure."))
-    end
-    return chosen
-end
-each_plot(f, scene::Scene) = (foreach(f, scene.plots); foreach(child -> each_plot(f, child), scene.children))
-
-# The block of each plot that has one, by the `objectid` of the plot, and the plots that are around the data of a block, such as its frame.
-function blocks_of_plots(figure)
-    blocks, around = Dict{UInt64, Makie.Block}(), Set{UInt64}()
-    for block in figure.content
-        block isa Makie.Block || continue
-        each_plot(plot -> (blocks[UInt64(objectid(plot))] = block; push!(around, UInt64(objectid(plot)))), block.blockscene)
+    function look(scene::Scene, block, is_around)
+        haskey(blocks, scene) && ((block, is_around) = (blocks[scene], true))
+        has_data = block isa Union{Makie.AbstractAxis, LScene} && scene === block.scene
+        foreach(plot -> look(plot, (), block, is_around && !has_data), scene.plots)
         ## The scene in the scene of an axis has the rectangle that the user drags to zoom.
-        block isa Union{Makie.AbstractAxis, LScene} && foreach(plot -> delete!(around, UInt64(objectid(plot))), block.scene.plots)
-        block isa LScene && foreach(scene -> each_plot(plot -> delete!(around, UInt64(objectid(plot))), scene), block.scene.children)
+        foreach(child -> look(child, block, is_around && !(has_data && block isa LScene)), scene.children)
+        return
     end
-    return blocks, around
+    look(Makie.get_scene(figure), nothing, false)
+    return chosen
 end
 
 # The entry for a plot. `path` has the plot, the plot that it is a part of, and so on.
@@ -226,19 +215,29 @@ function find_entry(shader::Shader, path, block, is_around, is_tick)
     for part in (path..., block)
         ## The last of two entries for the same part wins.
         n = findlast(((other, _),) -> other === part, shader.entries)
-        isnothing(n) || return shader.entries[n]
+        isnothing(n) || return last(shader.entries[n])
     end
     is_around && (is_tick || !(first(path) isa Makie.Text)) && return nothing
     for plot in path
         fitting = filter(((type, _),) -> type isa Type && plot isa type, shader.entries)
-        isempty(fitting) && continue
-        return reduce((best, other) -> first(other) <: first(best) ? other : best, fitting)
+        isempty(fitting) || return last(reduce((best, other) -> first(other) <: first(best) ? other : best, fitting))
     end
-    isnothing(shader.default) || is_around && !is_predefined(shader.default) || return nothing => shader.default
-    return nothing
+    return is_around && !is_predefined(shader.default) ? nothing : shader.default
 end
+
 is_predefined(shader::Transition) = !isnothing(shader.predefined)
-is_predefined(shader::Animation) = false
+is_predefined(::Union{Animation, Nothing}) = false
+
+# Every entry has to be for something in the figure.
+function check_parts(shader::Shader, figure::Makie.Figure)
+    is_in_figure(::Type) = true
+    is_in_figure(plot::AbstractPlot) = Makie.root(Makie.parent_scene(plot)) === Makie.get_scene(figure)
+    is_in_figure(block::Makie.Block) = any(other -> other === block, figure.content)
+    for (part, _) in shader.entries
+        is_in_figure(part) || throw(ArgumentError("$(nameof(typeof(part))) is no part of the figure."))
+    end
+    return
+end
 
 # ## Parameters
 
@@ -250,13 +249,19 @@ mutable struct Parameters
     listeners::Vector{Any}
 end
 function Parameters(plot::AbstractPlot, given::NamedTuple)
-    parameters = Parameters(map(value -> for_card(to_value(value)), given), next_version(), [])
+    parameters = Parameters(map(for_card ∘ to_value, given), next_version(), [])
     own, shown = WeakRef(parameters), WeakRef(plot)
     for (name, value) in pairs(given)
         value isa Observable || continue
         push!(parameters.listeners, on(value -> change_parameter!(own.value, shown.value, name, value), value; weak = true))
     end
     return parameters
+end
+# Both the parameters and what the function gets besides them are found by their names. `taken` are those of the latter.
+function check_names(parameters::Parameters, taken)
+    both = intersect(keys(parameters.values), taken)
+    isempty(both) || throw(ArgumentError("`$(first(both))` can't be the name of a parameter: the function finds something else by it."))
+    return
 end
 change_parameter!(::Any, ::Any, name, value) = nothing
 function change_parameter!(parameters::Parameters, plot::AbstractPlot, name, value)
@@ -278,6 +283,6 @@ Where the parameter `name` of a [`Transition`](@ref) or [`Animation`](@ref) begi
 of 32 bits. A web page without Julia changes it there, with `figure.setStep` or `figure.set` of `core.js`.
 """
 function parameter_place(shader::Union{Transition, Animation}, name::Symbol)
-    type = typeof(map(value -> for_card(to_value(value)), shader.parameters))
+    type = typeof(map(for_card ∘ to_value, shader.parameters))
     return Int(fieldoffset(type, Base.fieldindex(type, name))) ÷ 4
 end
