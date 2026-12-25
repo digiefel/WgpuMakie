@@ -96,20 +96,23 @@ import { open } from './figures/viewer.js'
 const viewer = await open(document.getElementById('canvas'))
 const sky = await viewer.load('sky.html'), diagram = await viewer.load('diagram.html')
 
-viewer.draw(sky)                   // the figure, as wide as the canvas
+viewer.draw(sky)                   // the figure, in the middle of the canvas
 viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other: 0 is the first, and 1 the second
 </script>
 ```
 
-The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns whether a shader
-moves something, and the page then draws again in the next frame. The first picture of a figure needs new shaders. The canvas keeps the picture
-before until they are ready, and `await viewer.compiled()` waits for them.
+The page sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
+
+The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns true while an animation
+runs, and the page then draws again in the next frame. The first picture of a figure needs new shaders, and until they are ready, the canvas keeps
+the picture before. `await viewer.prepare(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
 
 `change` gives a part of a figure other values, which the next picture shows. `sky.parts` has all parts by their names, with their present values:
 
 ```js
 sky.change('lscene 1/scene 1', { eyeposition: [4, 0, 2], lookat: [0, 0, 0] })                // the camera of a 3D scene
-sky.change('axis 1/plots/1', { positions: new Float32Array([0, 0, 1, 2]), color: [1, 0, 0, 1] })   // the points and the color of a plot
+sky.change('lscene 2/scene 1', { limits: [0, 10, -1, 1] })                                   // left, right, low and high of a scene with `cam2d!`
+sky.change('axis 1/plots/1', { positions: new Float32Array([0, 0, 1, 2]), color: [1, 0, 0, 1], markersize: 12 })   // a plot
 ```
 
 A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie

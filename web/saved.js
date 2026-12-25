@@ -12,14 +12,13 @@ function draw() {
   const sharpness = Math.min(devicePixelRatio, 2), size = [box.clientWidth, box.clientHeight].map(length => Math.max(Math.round(length * sharpness), 1))
   // A new size clears the canvas.
   if (canvas.width !== size[0] || canvas.height !== size[1]) [canvas.width, canvas.height] = size
-  // A shader that moves something needs a picture for each frame.
+  // An animation needs a picture for each frame.
   if (viewer.draw(figure)) later()
 }
 const later = () => { if (isSeen) frame ||= requestAnimationFrame(draw) }
 
-// The picture of the figure stays until the viewer has drawn all plots.
-draw()
-await viewer.compiled()
+// The picture of the figure stays until the viewer can draw it.
+await viewer.prepare(figure)
 draw()
 box.replaceChildren(canvas)
 new ResizeObserver(later).observe(box)

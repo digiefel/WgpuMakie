@@ -30,11 +30,11 @@ const draw = async ({ name, steps, moments, times, width, height }) => {
   if (moments) for (const state of [1, 2]) figure.read(await bytes(`${name}-${state}.state`), state)
   for (let step = 0; step < steps; step++) {
     if (times) { if (!step) figure.read(await bytes(`${name}-0.description`)) }
-    else if (moments) figure.move(1, 2, moments[step])
-    else figure.read(await bytes(`${name}-${step}.description`))
-    figure.draw(2, times?.[step])
+    else if (!moments) figure.read(await bytes(`${name}-${step}.description`))
+    const show = () => moments ? figure.drawSaved(1, 2, moments[step]) : figure.draw(2, times?.[step])
+    show()
     await figure.compiled()
-    figure.draw(2, times?.[step])
+    show()
     copy.drawImage(canvas, 0, 0)
     const got = copy.getImageData(0, 0, width, height).data, expected = await bytes(`${name}-${step}.pixels`)
     let wrong = 0

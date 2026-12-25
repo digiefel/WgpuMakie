@@ -26,83 +26,81 @@ export function unpackFigure(file) {
 }
 
 /**
- * Open a figure on `canvas`. `read` takes the bytes of a figure description, as `WgpuMakie.describe` gives them. `draw` draws the figure at the size of the canvas, with `px` pixels for each unit of the figure. The
- * figure draws itself again when a shader is ready. After a message `play`, each `draw` shows a moment of the transition, and with an
- * animation each `draw` also computes it up to the present. `draw` returns true as long as the next picture is another one.
+ * Open a core for `canvas`. It draws in one of two ways:
  *
- * To turn a figure into another one, `read` both, each with a number for its `state`. `move(1, 2, 0.5)` then shows the
- * middle between the states 1 and 2 from the next `draw` on.
+ *     draw(px)                              a figure that Makie keeps up to date, with `px` pixels for each unit of the figure
+ *     drawSaved(first, second, moment)      saved figures, each as large as the canvas allows
+ *
+ * Both draw at the size of the canvas, and return true if the next picture is another one, because a transition or an animation runs. The time in the
+ * figure is `now`, in seconds from any start.
+ *
+ * Some pictures need shaders that the page has yet to compile. Until they are ready, the canvas keeps the picture before, and then the figure draws
+ * itself. Only a still figure of Makie shows each of its plots as soon as it can.
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([load(), device(fail)])
-  let px, shown, id, host, waiting = 0
-  // The time in the figure stops while the page compiles shaders for a transition or an animation.
-  let time, before, isNew, waits
   const core = (await WebAssembly.instantiate(module, {})).exports
+  // `ask` asks the core for the last picture again. `waits` says that this picture still has to reach the canvas.
+  let id, host, ask, waits, frame = 0
+  // The time in the figure stands still while the page compiles shaders.
+  let time, before
   const start = () => {
-    const own = id = core.viewer_open()
-    core.viewer_allow(id, Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1))
-    px = 1, shown = undefined, time = before = 0, isNew = waits = false
+    const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1))
+    ask = before = undefined, waits = false, time = 0
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
       core.viewer_ready(id)
-      waiting ||= requestAnimationFrame(() => { waiting = 0; id && figure.draw(px) })
+      if (ask && !(waits && host.isCompiling())) frame ||= requestAnimationFrame(() => { frame = 0; id && ask && show(before) })
     }, fail)
   }
   const stop = () => { host.close(); core.viewer_close(id); id = undefined }
-  // The host reads the commands in the memory of the core.
-  const run = (list, isHidden) => {
-    const [start, count] = new BigUint64Array(core.memory.buffer, Number(list), 2)
-    host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), isHidden)
+  // Run the commands of an answer of the core: see `library.jl`. `isHidden` gets the third number of the answer.
+  const run = (answer, isHidden = () => false) => {
+    const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
+    // The host reads the commands in the memory of the core.
+    return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), () => isHidden(Number(next))) }
   }
-  const figure = {
+  const show = (now = performance.now() / 1000) => {
+    const isCompiling = host.isCompiling()
+    if (!isCompiling) time += now - (before ?? now)
+    before = now
+    if (waits && isCompiling) return true
+    const { next, wasHidden } = run(ask.answer(), next => host.isCompiling() && (ask.isSaved || next > 0))
+    waits = wasHidden
+    return waits || next > 0
+  }
+  const saved = (first, second, moment) => core.viewer_draw(id, time, first, second, moment, canvas.width, canvas.height)
+  start()
+  return {
+    /** Read a figure description, as `WgpuMakie.describe` gives it. With several saved figures, `state` is the number of this one, from 1 on. */
     read(file, state = 1) {
       const { messages, arrays } = unpackFigure(file)
-      figure.take(messages, arrays, state)
+      this.take(messages, arrays, state)
     },
-    /** Read messages whose arrays are in a map, each by its number. `needsShaders` is false if the next picture needs only shaders that are there. */
-    take(messages, arrays, state = 1, needsShaders = true) {
+    /** Read messages whose arrays are in a map, each by its number. */
+    take(messages, arrays, state = 1) {
       // The room first: the memory gets another buffer when it grows.
       const place = Number(core.viewer_room(id, messages.length))
       new Uint8Array(core.memory.buffer, place, messages.length).set(messages)
       host.arrays = arrays
       run(core.viewer_read(id, messages.length, state))
-      isNew ||= needsShaders
       // The arrays are on the graphics card now.
       host.arrays = undefined
     },
-    move(first, second, moment) {
-      // The figures alone need other shaders than the moments between them.
-      const alone = moment <= 0 ? first : moment >= 1 ? second : undefined
-      if (!shown || (shown.alone ?? shown.pair) !== (alone ?? `${first} ${second}`)) isNew = true
-      shown = { at: [first, second, moment], alone, pair: `${first} ${second}` }
+    draw(px, now) {
+      ask = { answer: () => core.viewer_draw_now(id, time, canvas.width, canvas.height, px) }
+      return show(now)
     },
-    draw(ratio = px, now = performance.now() / 1000) {
-      px = ratio
-      // A moment needs other shaders than the figure itself. Until they are compiled, plots would be missing, so the canvas keeps its picture.
-      if (waits && !isNew && host.isCompiling()) return true
-      if (!waits && !host.isCompiling()) time += now - before
-      before = now
-      if (shown) {
-        const show = isHidden => run(core.viewer_draw(id, time, ...shown.at, canvas.width, canvas.height, px), isHidden)
-        waits = isNew
-        isNew = false
-        // The hidden picture asks for the shaders. If the page has them all, the real one follows at once.
-        if (waits) show(true)
-        if (waits && host.isCompiling()) return true
-        show(false)
-        return waits = false
-      }
-      // 1 is a transition, 2 is an animation.
-      const list = core.viewer_draw_now(id, time, canvas.width, canvas.height, px), moves = core.viewer_plays(id)
-      const isHidden = moves === 1 && isNew
-      run(list, isHidden)
-      waits = isHidden, isNew = false
-      return moves > 0
+    drawSaved(first, second = first, moment = 0, now) {
+      ask = { answer: () => saved(first, second, moment), isSaved: true }
+      return show(now)
     },
-    /** Change a parameter of an animation: the one at `place`, as `WgpuMakie.parameter_place` gives it. */
-    set(animation, place, value) { core.viewer_set(id, animation, place, value) },
+    /** Compile the shaders for moments, each `[first, second, moment]`, so that `drawSaved` shows them at once. The canvas keeps its picture. */
+    async prepare(moments) {
+      for (const moment of moments) run(saved(...moment), () => true)
+      await host.compiled()
+    },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
     /** Forget the figure, so that `read` can take another one. */
@@ -110,6 +108,4 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     /** Give the memory of the figure back, also that on the graphics card. */
     close: stop,
   }
-  start()
-  return figure
 }

@@ -178,16 +178,23 @@ function draw_now!(core::At{Core}, now::Float64, width::Int, height::Int, px::Fl
 end
 
 """
-Write the commands for a moment between the states `first` and `second`, as [`draw_between!`](@ref) does, after the animations of the two went on
-to the time `now`. A figure alone is a moment between it and itself.
+Write the commands for the picture of a saved figure, `width` x `height` pixels, and return them. It shows a moment between two states: `first` at 0,
+and `second` at 1. For one figure alone, both are the same. The figure is as large as the picture allows, in its middle. The animations of the
+two go on to the time `now`.
 """
-function draw_between!(core::At{Core}, now::Float64, first::Int, second::Int, moment::Float32, width::Int, height::Int, px::Float32)
+function draw_saved!(core::At{Core}, now::Float64, first::Int, second::Int, moment::Float32, width::Int, height::Int)
     open_list!(core)
-    for state in (moment < 1 ? first : second, moment > 0 ? second : first)
-        advance!(core, core.states[state], now)
-        start_animations!(core, core.states[state])
+    a, b = core.states[first], core.states[second]
+    for figure in (moment < 1 ? a : b, moment > 0 ? b : a)
+        advance!(core, figure, now)
+        start_animations!(core, figure)
     end
-    return draw_between!(core, first, second, moment, width, height, px)
+    ## The two can have different sizes.
+    px, corner = middle(mix(a.size, b.size, clamp(moment, 0.0f0, 1.0f0)), width, height)
+    moment <= 0 && return draw_figure!(core, a, width, height, px, corner)
+    moment >= 1 && return draw_figure!(core, b, width, height, px, corner)
+    find_moment!(core, first, second, moment)
+    return draw_figure!(core, core.between.figure, width, height, px, corner)
 end
 
 # The value of the list at `share` of its length, between two entries.

@@ -33,7 +33,7 @@ function finish!(program)
     return
 end
 # StaticCompiler takes the first function for the start of a program, which has no arguments.
-functions = [(camera_numbers, ()); [(f, (Address,)) for f in CAMERAS]]
+functions = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (Address,)) for f in CAMERAS]]
 exports = ["--export=$(nameof(f))" for (f, _) in functions]
 target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --strip-all`), retarget = true)
 path = compile_executable(functions, mktempdir(), "makie"; target, llvm_finalize = finish!)

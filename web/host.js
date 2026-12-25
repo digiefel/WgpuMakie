@@ -38,16 +38,20 @@ export class Host {
     this.context.configure({ device, format: this.format })
   }
 
-  /** Run commands. With `hidden`, the picture goes to a texture that nobody sees, and the canvas keeps the one before. */
-  run(words, hidden = false) {
-    this.hidden = hidden ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
+  /**
+   * Run commands. New shaders begin to compile first. If `isHidden` then says so, the picture goes to a texture that nobody sees, and the canvas keeps the
+   * one before. Returns what `isHidden` said.
+   */
+  run(words, isHidden = () => false) {
     const floats = new Float32Array(words.buffer, words.byteOffset, words.length)
+    const each = f => { for (let at = 0; at < words.length; at += words[at + 1] + 2) f(OPERATIONS[words[at]], at + 2, at + 2 + words[at + 1]) }
+    each((operation, from, to) => PIPELINES.has(operation) && operation.call(this, words.subarray(from, to)))
+    const hides = isHidden()
+    this.hidden = hides ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
     this.encoder = this.device.createCommandEncoder()
     this.pass = this.computing = null
-    for (let at = 0; at < words.length; at += words[at + 1] + 2) {
-      const operation = OPERATIONS[words[at]]
-      operation.call(this, words.subarray(at + 2, at + 2 + words[at + 1]), floats.subarray(at + 2, at + 2 + words[at + 1]))
-    }
+    each((operation, from, to) => PIPELINES.has(operation) || operation.call(this, words.subarray(from, to), floats.subarray(from, to)))
+    return hides
   }
 
   layout(words, at) {
@@ -168,6 +172,7 @@ const OPERATIONS = [
   },
   function FINISH() { this.end(); this.device.queue.submit([this.encoder.finish()]) },
 ]
+const PIPELINES = new Set(OPERATIONS.filter(operation => operation?.name.endsWith('PIPELINE')))
 
 // Start to draw with a pipeline, if its shader is compiled.
 Host.prototype.use = function (pipeline, group) {

@@ -5,7 +5,9 @@
 //     const before = await viewer.load('before.html'), after = await viewer.load('after.html')
 //     viewer.draw(before)
 //     viewer.draw(before, after, 0.3)                            a moment between the two
+//     await viewer.prepare(before, after)                        so that all pictures of the two show at once
 //     after.change('lscene 1/scene 1', { eyeposition: [4, 0, 2] })
+//     after.change('axis 1/plots/1', { markersize: 12 })
 //     after.parts                                                the names of all parts, and what can change in each
 //
 // The viewer draws only when the page calls `draw`, and once more when the shaders for this picture are ready. Until then, the canvas keeps the
@@ -32,28 +34,29 @@ export async function open(canvas) {
     async load(source) {
       const file = await readPage(source), state = ++count
       core.take(file.messages, file.arrays, state)
-      return new Figure(file, state, (messages, arrays, needsShaders) => core.take(messages, arrays, state, needsShaders), camera)
+      return new Figure(file, state, (messages, arrays) => core.take(messages, arrays, state), camera)
     },
     /**
-     * Draw a figure, or the moment between two: `first` at 0, `second` at 1. The picture is as large as the canvas, whose `width` and `height` the
-     * page sets. `px` is the number of pixels for each unit of the figure. Without it, the figure is as wide as the canvas. `draw(figure, px)` works
-     * too.
+     * Draw a figure, or the moment between two: `first` at 0, `second` at 1. The page sets `width` and `height` of the canvas, the number of its pixels.
+     * The figure is as large as they allow, in the middle of the canvas, and its background fills the rest.
      *
-     * Returns whether a shader moves something in the picture, so that the next one is different.
+     * The first picture of a figure needs new shaders. While they compile, the canvas keeps the picture before. Then the viewer draws the new one by itself.
+     *
+     * Returns whether the next picture is another one, because an animation runs or the shaders are not ready. The page then draws again in the next frame.
      *
      * @param {Figure} first
-     * @param {Figure | number} [second]
+     * @param {Figure} [second]
      * @param {number} [moment]
-     * @param {number} [px]
+     * @returns {boolean}
      */
-    draw(first, second = first, moment = 0, px = canvas.width / (moment < 1 ? first : second).size?.[0]) {
-      if (typeof second === 'number') return this.draw(first, first, 0, second)
-      core.move(first.state, second.state, moment)
-      core.draw(px)
-      return (moment < 1 && first.moves) || (moment > 0 && second.moves)
-    },
-    /** Resolves when all shaders are ready that the last picture needs. Until then, the canvas keeps the picture before. */
-    compiled: () => core.compiled(),
+    draw: (first, second = first, moment = 0) => core.drawSaved(first.state, second.state, moment),
+    /**
+     * Compile all shaders for these figures, and for the moments between each and the next, so that `draw` shows them at once. The canvas keeps its
+     * picture. Wait for this before the reader sees the canvas, or before a transition begins.
+     *
+     * @param {...Figure} figures
+     */
+    prepare: (...figures) => core.prepare(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]])),
     /** Give all memory back. */
     close: () => core.close(),
   }
@@ -65,7 +68,7 @@ class Figure {
   #camera
   #lastArray
   constructor({ size, scenes, plots, arrays }, state, write, camera) {
-    Object.assign(this, { state, size, moves: Object.values(plots).some(({ animation }) => animation), parts: {} })
+    Object.assign(this, { state, size, parts: {} })
     this.#write = write
     this.#camera = camera
     this.#lastArray = Math.max(...arrays.keys())
@@ -83,8 +86,9 @@ class Figure {
   /**
    * Change a part. The next picture shows it.
    *
-   * A 3D scene has a camera: `eyeposition`, `lookat` and `upvector`. A plot has `positions`, `color`, `linewidth` and `visible`, as far as Makie has
-   * them for its kind, and the parameters of its shader by their own names. Points, colors and widths are either one value for all, such as
+   * A 3D scene has a camera: `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has `limits`: left, right, low and high, as
+   * for `limits!` in Makie. A plot has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has
+   * them for its kind, and the parameters of its animation by their own names. `markersize` is one number. Points, colors and widths are either one value for all, such as
    * `[1, 0, 0, 1]`, or a typed array with the numbers of all points one after the other. Positions are those after the scale of the axis: on a
    * `log10` axis, x = 100 has the position 2. A `Float32Array` of colors has a number for each point, which the colormap of the plot turns into
    * a color. A `Uint8Array` has red, green, blue and alpha for each, up to 255.
@@ -94,7 +98,7 @@ class Figure {
    */
   change(name, values) {
     const part = this.parts[name] ?? fail(`The figure has no part "${name}", but ${list(this.parts)}.`)
-    const known = part.own.camera ? CAMERA : part
+    const known = !part.own.camera ? part : part.limits ? { limits: 0 } : CAMERA
     for (const key in values) if (!(key in known)) fail(`"${name}" has no "${key}" that can change, but ${list(known)}.`)
     part.own.camera ? this.#look(part, values) : this.#set(name, part, values)
   }
@@ -102,8 +106,8 @@ class Figure {
   #look(part, values) {
     Object.assign(part, values)
     const { number, settings, lens } = part.own.camera
-    const matrices = this.#camera(settings, [...part.eyeposition, ...part.lookat, ...part.upvector, ...lens, part.area[2], part.area[3]])
-    this.#write(messages([{ op: 'put_scene', number, ...matrices }]), new Map(), false)
+    const matrices = this.#camera(settings, [...part.limits ?? [...part.eyeposition, ...part.lookat, ...part.upvector], ...lens, part.area[2], part.area[3]])
+    this.#write(messages([{ op: 'put_scene', number, ...matrices }]), new Map())
   }
 
   #set(name, part, values) {
@@ -118,6 +122,8 @@ class Figure {
         given.forEach((number, i) => { new { f: Float32Array, i: Int32Array, u: Uint32Array }[types[i]](animation.words.buffer)[place + i] = number })
       } else if (key === 'visible') {
         plot.visible = value
+      } else if (attribute.each) {
+        for (const [name, numbers] of Object.entries(attribute.each)) changed[name] = numbers.map(number => number * value)
       } else if (ArrayBuffer.isView(value)) {
         const type = Object.keys(TYPES).find(type => value instanceof TYPES[type]), width = attribute.takes[type]
         if (!width) fail(`"${key}" of "${name}" can't be a ${value.constructor.name}.`)
@@ -138,7 +144,7 @@ class Figure {
     if (values.color && isClear(values.color)) plot.opaque = false
     sent.push({ op: 'change_plot', number, ...plot, attributes: changed })
     if (animation) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
-    this.#write(messages(sent), arrays, Object.keys(changed).length > 0)
+    this.#write(messages(sent), arrays)
   }
 }
 

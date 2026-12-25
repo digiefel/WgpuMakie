@@ -286,6 +286,13 @@ struct Play <: Record
     moment::Float32
 end
 
+# What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next picture will be.
+struct Answer <: Record
+    commands::Address
+    words::Int
+    next::Int
+end
+
 """
 The core of the viewer: everything that it keeps, at one place in memory. [`Viewer`](@ref) is a core for a Julia session, and
 `library.jl` has the functions for programs without Julia and for web pages. A core can hold several figures, its *states*, and
@@ -308,6 +315,8 @@ struct Core <: Record
     # The size of the picture in pixels, and the pixels of a unit of the figure.
     size::NTuple{2, Int}
     px::Float32
+    # Where the lower left corner of the figure is in the picture, in pixels.
+    corner::NTuple{2, Float32}
     # The size of the textures for see-through plots, which exist once a figure has one.
     sum_size::NTuple{2, Int}
     # The size of the last picture of numbers.
@@ -331,6 +340,7 @@ struct Core <: Record
     # Lists that are written over again and again, so that a picture needs no new memory. `message` is for a program without
     # Julia: see `library.jl`.
     message::Items{UInt8}
+    answer::Answer
     shader::Items{UInt8}
     numbers::Items{Float32}
     shares::Items{Float32}
@@ -352,8 +362,8 @@ function open_core(largest_buffer::Int)
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, false,
-        Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, false,
+        Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
     return core

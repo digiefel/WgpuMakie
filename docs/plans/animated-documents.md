@@ -114,8 +114,7 @@ import { openFigure } from './core.js'
 const figure = await openFigure(canvas)
 figure.read(points, 1)
 figure.read(fitted, 2)
-figure.move(1, 2, 0.5)   // halfway from the points to the fit
-figure.draw(devicePixelRatio)
+figure.drawSaved(1, 2, 0.5)   // halfway from the points to the fit
 ```
 
 Each part of a figure has a name, such as `axis 1/x axis/ticklabels`, and parts with the same name in both figures are the

@@ -8,9 +8,14 @@
 #             eyeposition  lookat   upvector   fov  near  far  sphere         size of scene    projection   projectionview
 #             └────────────────────────── the page writes these ───────────────────────────┘   └─ and reads these ───────┘
 #
+# A flat scene has a `Camera2D`, which knows only its limits. Makie's method for it reads these:
+#
+#     place   0      1       2     3      4
+#             left   right   low   high   size of scene
+#
 # The method for these types has the code of Makie's method, taken from its source when `build.jl` runs. So it follows Makie when Makie changes.
 using Makie, LinearAlgebra
-using Makie: Camera3D, Mat4d, Vec2d, Vec3d, Sphere, Point3d
+using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, Sphere, Point3d
 
 # An address is a number of 64 bits, because the compiler would give a pointer the 32 bits of a page, and Julia's types have 64 for it.
 const Address = UInt64
@@ -48,10 +53,24 @@ Base.setindex!(::Unused, value) = value
 Base.getproperty(::Matrices, name::Symbol) = Unused()
 Makie.set_proj_view!(to::Matrices, projection, view) = (getfield(to, :projection)[] = projection; getfield(to, :projectionview)[] = projection * view; nothing)
 
+# The limits of a flat scene, as the rectangle that Makie wants.
+struct Limits
+    address::Address
+end
+function Base.getindex(limits::Limits)
+    left, right, low, high = (Place{Float64}(limits.address, i)[] for i in 0:3)
+    return Rect2d(left, low, right - left, high - low)
+end
+struct PageCamera2D
+    area::Limits
+    last_area::Unused
+end
+
 struct PageScene
     size::Place{Vec2d}
     camera::Matrices
 end
+Base.size(scene::PageScene) = Tuple(scene.size[])
 Makie.widths(scene::PageScene) = scene.size[]
 Makie.camera(scene::PageScene) = scene.camera
 
@@ -68,11 +87,17 @@ function copy_method!(f, types, new_types)
     return Core.eval(parentmodule(f), source)
 end
 copy_method!(Makie.update_cam!, (Scene, Camera3D), (PageScene, PageCamera))
+copy_method!(Makie.update_cam!, (Scene, Camera2D), (PageScene, PageCamera2D))
 
+matrices(numbers::Address) = Matrices(Place{Mat4d}(numbers, 18), Place{Mat4d}(numbers, 34))
 function update_camera!(numbers::Address, settings)
     camera = PageCamera(settings, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
         Place{Float64}(numbers, 9), Place{Float64}(numbers, 10), Place{Float64}(numbers, 11), Place{Sphere{Float64}}(numbers, 12))
-    Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 16), Matrices(Place{Mat4d}(numbers, 18), Place{Mat4d}(numbers, 34))), camera)
+    Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 16), matrices(numbers)), camera)
+    return nothing
+end
+function camera_flat(numbers::Address)
+    Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 4), matrices(numbers)), PageCamera2D(Limits(numbers), Unused()))
     return nothing
 end
 

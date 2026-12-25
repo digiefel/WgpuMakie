@@ -343,14 +343,14 @@ function read_message(core, message, state)
     GC.@preserve message unsafe_copyto!(room, pointer(message), length(message))
     return ccall(symbol(:viewer_read), Ptr{UInt64}, (Ptr{Cvoid}, UInt32, UInt32), core, length(message), state)
 end
-# The library returns where the address of the commands is, and after it the number of their words.
+# An answer of the library begins with the address of the commands and the number of their words.
 function words(list::Ptr{UInt64})
     return copy(unsafe_wrap(Array, Ptr{UInt32}(unsafe_load(list, 1)), unsafe_load(list, 2)))
 end
-draw(core, moment, width, height, px) = words(ccall(symbol(:viewer_draw), Ptr{UInt64},
-    (Ptr{Cvoid}, Float64, UInt32, UInt32, Float32, UInt32, UInt32, Float32), core, 0, 1, 2, moment, width, height, px))
-draw_numbers(core, width, height, px, (x, y, columns, rows)) = words(ccall(symbol(:viewer_draw_numbers), Ptr{UInt64},
-    (Ptr{Cvoid}, UInt32, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32), core, 1, width, height, px, x, y, columns, rows))
+draw(core, moment, width, height) = words(ccall(symbol(:viewer_draw), Ptr{UInt64},
+    (Ptr{Cvoid}, Float64, UInt32, UInt32, Float32, UInt32, UInt32), core, 0, 1, 2, moment, width, height))
+draw_numbers(core, width, height, (x, y, columns, rows)) = words(ccall(symbol(:viewer_draw_numbers), Ptr{UInt64},
+    (Ptr{Cvoid}, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32), core, 1, width, height, x, y, columns, rows))
 
 function busy_figure(title, color)
     fig = Figure(size = (400, 300))
@@ -365,14 +365,14 @@ function busy_figure(title, color)
 end
 
 @testset "The library writes the same commands as the core in Julia" begin
-    viewer, core = ViewerCore.Viewer(), ccall(symbol(:viewer_open), Ptr{Cvoid}, ())
+    viewer, core = ViewerCore.Viewer(), ccall(symbol(:viewer_open), Ptr{Cvoid}, (UInt32,), ViewerCore.EVERY_CARD_ALLOWS)
     for (state, fig) in enumerate((busy_figure("Before", :blue), busy_figure("After it", :red)))
         message = copy(describe!(Description(; transitions = true), fig))
         @test words(read_message(core, message, state)) == ViewerCore.read!(viewer, message, state).words
     end
     for moment in (0, 0, 0.3, 0.7, 1)
-        @test draw(core, moment, 800, 600, 2) == ViewerCore.draw_between!(viewer, 1, 2, Float32(moment), 800, 600, 2.0f0).words
+        @test draw(core, moment, 800, 600) == ViewerCore.draw_saved!(viewer, 0.0, 1, 2, Float32(moment), 800, 600).words
     end
-    @test draw_numbers(core, 800, 600, 2, (10, 20, 30, 40)) == ViewerCore.draw_numbers!(viewer, 800, 600, 2.0f0, (10, 20, 30, 40)).words
+    @test draw_numbers(core, 800, 600, (10, 20, 30, 40)) == ViewerCore.draw_numbers!(viewer, 800, 600, 2.0f0, (10, 20, 30, 40)).words
     ccall(symbol(:viewer_close), Cvoid, (Ptr{Cvoid},), core)
 end

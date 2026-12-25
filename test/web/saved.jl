@@ -46,23 +46,33 @@ end
 # ## Figures for another page, which `saved.mjs` makes. They share a folder.
 
 # Two figures with the same points, the first of them as `saved.mjs` has to change it.
-function points(; positions, color, linewidth)
+function points(; positions, color, linewidth, markersize)
     fig = Figure(size = (400, 300))
     ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
-    scatter!(ax, positions; color, colorrange = (0, 1))
+    scatter!(ax, positions; color, colorrange = (0, 1), markersize)
     lines!(ax, [0, 1], [0, 1]; linewidth, color = linewidth == 1 ? :black : :red)
     return fig
 end
 ## Points beside each other have nearly the same color, so their edges look the same with any graphics driver.
 let positions = rand(Xoshiro(1), Point2f, 5000), color = first.(positions)
-    before = points(; positions, color, linewidth = 1)
+    before = points(; positions, color, linewidth = 1, markersize = 9)
     page("before", before; folder = "figures")
     picture("before", before)
-    picture("before-changed", points(; positions = reverse.(positions), color = 1 .- color, linewidth = 5))
+    picture("before-changed", points(; positions = reverse.(positions), color = 1 .- color, linewidth = 5, markersize = 14))
     after = Figure(size = (400, 300))
     scatter!(Axis(after[1, 1]; limits = (0, 2, 0, 2)), positions; color, colorrange = (0, 1))
     page("after", after; folder = "figures")
     picture("after", after)
+end
+
+# A flat scene without an axis.
+let fig = Figure(size = (400, 300)), (; scene) = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = cam2d!))
+    lines!(scene, 0:0.1:10, sin; linewidth = 3)
+    page("flat-scene", fig; folder = "figures")
+    camera = cameracontrols(scene)
+    camera.area[] = Rect2d(2, -2, 3, 4)
+    Makie.update_cam!(scene, camera)
+    picture("flat-scene-changed", fig)
 end
 
 # Cameras with each of Makie's settings, from two sides.
