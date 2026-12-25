@@ -5,7 +5,7 @@
 //     FIRST, SECOND     the marker that has the depth of a pixel writes its number      markers:  .   3    3    .    8
 //
 // Then one rectangle over the whole scene gives each pixel the color and the depth of its marker. So the plot hides other plots, and they hide
-// it, as if the markers had been drawn one by one.
+// it, as if the markers had been drawn one by one. To find what the user points at, the same rectangle gives each pixel the number of its marker.
 //
 // Almost all of the time goes into writing to places all over the memory. So if a plot has many markers of the same size, each one writes only its
 // first pixel, the one at the top left (`ONE_PIXEL`). For markers of 2 x 2 pixels, the rectangle then takes the nearest of the four markers
@@ -174,7 +174,12 @@ struct Corner { @builtin(position) at: vec4f }
   let nearest = nearest_marker(vec2i(in.at.xy - scene.corner));
   if (nearest.y == 0) { discard; }
   var out: Painted;
-  out.color = vec4f(final_color(color_at(pixels[pixel_count() + nearest.x] - 1)).rgb, 1);
+  let marker = pixels[pixel_count() + nearest.x] - 1;
+  //#if NUMBERS
+  out.part = numbered(marker);
+  //#else
+  out.color = vec4f(final_color(color_at(marker)).rgb, 1);
+  //#end
   out.depth = bitcast<f32>(~nearest.y);
   return out;
 }

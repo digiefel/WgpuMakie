@@ -566,13 +566,16 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         is_in(group, scene, plot) && is_in(pass, core, plot) && is_drawn(core, scene, plot) || continue
         kind = KINDS[plot.kind]
         pieces = count_pieces(core, plot)
-        if plot.way != ALL_PIECES && pass != NUMBERS_PASS
+        if is_as_pixels(plot)
+            draw_pixels!(core, plot, kind, pass == NUMBERS_PASS ? NUMBERS : Features(0))
+            continue
+        elseif plot.way != ALL_PIECES && pass != NUMBERS_PASS
             draw_selected!(core, plot, kind, pass)
             continue
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | SEE_THROUGH | LAYERS | LISTED | THINNED) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | SEE_THROUGH | LISTED | THINNED) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             if plot.way != ALL_PIECES
                 own_group = plot.selection.rest[2]
@@ -592,14 +595,17 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
     end
     return nothing
 end
+# Draw the markers that `pixels.wgsl` wrote into the pixels, and those that are too large for it. `NUMBERS` as `what` draws their numbers.
+function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
+    list, selection = core.commands, plot.selection
+    draw!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, pixel_features(core, plot) | DEPTH | what), plot.group, 4)
+    plot.way == SMALL_AS_PIXELS && draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | what), selection.rest[1], selection.draws, 0)
+    return nothing
+end
+
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last picture, or those that are missing.
 function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
-    if is_as_pixels(plot)
-        draw!(core.commands, plot.pipeline, plot.group, 4)
-        plot.way == SMALL_AS_PIXELS && draw_indirect!(core.commands, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED), selection.rest[1], selection.draws, 0)
-        return nothing
-    end
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
     group, offset = is_first ? plot.group : selection.rest[1], is_first ? 0 : 20
     if kind.pieces == EACH_PLACE
