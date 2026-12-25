@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<!-- A demo: the figure of the layout tutorial of Makie. four-panels.js builds it up step by step, and shows its program, four-panels.jl. -->
+<html lang="en" style="background:#0b0b0e">
+<head>
+<meta charset="utf-8">
+<title>Composite figures - WgpuMakie</title>
+<meta name="description" content="The figure of the layout tutorial of Makie, with the program in Julia.">
+<meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2317171b'/%3E%3Cpath fill='none' stroke='%23ececee' stroke-width='2.6' d='M16 5c8 4 8 18 0 22c-8-4-8-18 0-22zM6 12c4 8 16 8 20 0M6 20c4-8 16-8 20 0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="demos.css">
+</head>
+<body>
+<main class="beside">
+<section class="blob flat">
+  <div class="stage"><canvas role="img" aria-label="A figure with four panels"></canvas></div>
+  <a class="back" href="index.html#demos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Demos</a>
+  <div class="step-by-step">
+    <button data-back aria-label="Step before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+    <p aria-live="polite"></p>
+    <button data-next aria-label="Next step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <div class="marks"></div>
+  </div>
+</section>
+<section class="program">
+  <h1>Composite figures</h1>
+  <p>This is the figure from the <a href="https://docs.makie.org/stable/tutorials/layout-tutorial">layout tutorial</a> of Makie, in dark colors.</p>
+  <pre class="code" tabindex="0"></pre>
+</section>
+</main>
+<script type="module" src="four-panels.js"></script>
+</body>
+</html>

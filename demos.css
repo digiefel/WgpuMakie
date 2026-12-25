@@ -1,0 +1,109 @@
+/* The pages of the demos, on top of site.css. */
+.back { display: inline-flex; align-items: center; gap: 8px; color: var(--dim); text-decoration: none; font-size: 16px; }
+.back:hover { color: var(--ink); }
+.back svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+button, .panel fieldset span { font: inherit; }
+
+/* A demo beside its program. */
+.beside { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); }
+.blob { position: sticky; top: 0; height: 100svh; }
+.blob .stage { position: absolute; inset: 0 0 190px; height: auto; overflow: visible; }
+.blob .back { position: absolute; left: 24px; top: 20px; }
+.panel { position: absolute; left: 24px; right: 24px; bottom: 20px; color: var(--dim); font-size: 14px; pointer-events: none; }
+.panel > * { pointer-events: auto; }
+.panel .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.panel fieldset { display: flex; border: 0; padding: 0; box-shadow: inset 0 0 0 1px var(--line); border-radius: 99px; background: rgb(11 11 14 / .7); }
+.panel legend, .panel fieldset input { position: absolute; opacity: 0; pointer-events: none; }
+.panel fieldset span, .panel button { display: block; padding: 8px 14px; border: 0; border-radius: 99px; background: none; color: var(--ink); cursor: pointer; }
+.panel button { box-shadow: inset 0 0 0 1px var(--line); background: rgb(11 11 14 / .7); }
+.panel button:hover { background: #202027; }
+.panel :checked + span { background: var(--ink); color: var(--ground); }
+.panel :focus-visible + span, .panel button:focus-visible, .talk button:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
+.sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 28px; }
+.sliders label { display: grid; grid-template-columns: 1fr auto; padding-top: 6px; border-radius: 8px; }
+.sliders output { color: var(--ink); font-variant-numeric: tabular-nums; }
+.sliders input { touch-action: pan-y pinch-zoom; grid-column: 1 / -1; width: 100%; height: 24px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.sliders .on { color: #ffb072; }
+.sliders .on input { accent-color: #ffb072; }
+
+.program { padding: 72px 32px 72px 24px; border-left: 1px solid var(--line); min-width: 0; }
+.program h1 { font-size: clamp(36px, 4vw, 56px); }
+.program p { margin-top: 18px; max-width: 34em; }
+.code { margin-top: 36px; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code > div { min-height: 1.6em; padding: 0 8px 0 calc(var(--in) + 2ch + 8px); text-indent: calc(-1 * var(--in) - 2ch); margin: 0 -8px; border-radius: 4px; transition: background .2s; }
+.code > .part { margin: 14px -8px 4px; padding-left: 8px; text-indent: 0; font: 500 22px/1.3 'Helvetica Neue', 'TeX Gyre Heros', Arial, sans-serif; letter-spacing: -.02em; }
+.code > p { margin: 22px 0 10px; max-width: none; font: 15px/1.5 'Helvetica Neue', 'TeX Gyre Heros', Arial, sans-serif; color: #b9b9c4; white-space: normal; }
+.code > .item { margin: 8px 0 8px 20px; }
+.code > .on { background: rgb(255 176 114 / .13); }
+.code .comment { color: var(--dim); }
+.code .keyword { color: #c79bff; }
+.code .string { color: #9ad8a0; }
+.code .number { color: #8ec7ff; }
+.code .parameter { color: #ffb072; }
+
+/* The figure of four panels, and the buttons for its steps. */
+.step-by-step { position: absolute; left: 24px; right: 24px; bottom: 20px; display: grid; grid-template-columns: 44px minmax(0, 340px) 44px; justify-content: center; align-items: center; text-align: center; }
+.step-by-step > button { width: 44px; height: 44px; padding: 10px; border: 0; border-radius: 50%; background: #1b1b21; color: var(--ink); cursor: pointer; }
+.step-by-step > button:hover { background: #2a2a33; }
+.step-by-step > button:disabled { opacity: .3; cursor: auto; }
+.step-by-step svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.step-by-step .marks { grid-column: 1 / -1; margin-top: 4px; }
+.step-by-step .marks button { width: 24px; }
+.flat .stage { inset: 64px 24px 124px; cursor: auto; display: grid; place-items: center; }
+.flat .stage canvas { position: static; }
+
+/* The presentation. */
+.talk { min-height: 100svh; display: flex; flex-direction: column; }
+.talk header { display: flex; align-items: baseline; gap: 24px; padding: 18px 24px 0; }
+.talk h1 { font-size: 20px; letter-spacing: -.01em; margin-left: auto; }
+.film { position: relative; flex: 1; min-height: 0; }
+.film .stage { position: absolute; inset: 0; height: auto; cursor: pointer; }
+.film .stage canvas { position: absolute; inset: 0; margin: auto; }
+.film .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); pointer-events: none; transition: opacity .5s; }
+.film .ready ~ .loading { opacity: 0; }
+.controls-row { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: center; gap: 4px; padding: 6px 24px 18px; }
+.controls-row button { width: 44px; height: 44px; padding: 10px; border: 0; border-radius: 50%; background: none; color: var(--ink); cursor: pointer; }
+.controls-row button:hover { background: #202027; }
+.controls-row svg { display: block; fill: currentColor; }
+.timeline { position: relative; display: flex; gap: 3px; height: 44px; align-items: center; margin: 0 14px; cursor: pointer; touch-action: pan-y pinch-zoom; }
+.timeline i { position: relative; flex: 1 1 0; height: 6px; border-radius: 3px; background: #2c2c35; overflow: hidden; transition: height .15s; }
+.timeline i::before { content: ''; position: absolute; inset: 0; background: var(--ink); transform-origin: left; transform: scaleX(var(--done, 0)); }
+.timeline:hover i { height: 10px; }
+.timeline i.under { background: #4a4a57; }
+.timeline output { position: absolute; bottom: 38px; left: var(--at, 0); translate: -50%; padding: 6px 12px; border-radius: 10px; background: #26262e; font-size: 14px; white-space: nowrap; opacity: 0; transition: opacity .15s; pointer-events: none; }
+.timeline.pointed output { opacity: 1; }
+.time { font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; min-width: 6.5em; text-align: right; }
+.slides { list-style: none; padding: 5vh var(--side) 10vh; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 28px 24px; }
+.slides button { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.slides img { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; background: #000; margin-bottom: 10px; box-shadow: 0 0 0 1px var(--line); }
+.slides .now img { box-shadow: 0 0 0 2px var(--ink); }
+
+@media (max-width: 899px) {
+  .beside { display: block; }
+  .blob { position: relative; height: auto; padding-top: 64px; }
+  .tunnel { padding-top: 64px; }
+  /* The page shows at both sides of the figure and below it, so that a finger always finds a place to scroll. */
+  .blob .stage { position: relative; inset: auto; height: 56svh; margin: 0 var(--side) 20px; border-radius: 18px; box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
+  /* It stays at the top while the program scrolls below it. */
+  .flat { position: sticky; z-index: 1; background: var(--ground); padding-top: 52px; border-bottom: 1px solid var(--line); }
+  .flat .back { top: 14px; left: var(--side); }
+  .flat .stage { height: auto; aspect-ratio: 1000 / 700; margin: 0 8px 4px; border-radius: 0; box-shadow: none; }
+  .step-by-step { position: static; padding: 0 var(--side); }
+  .step-by-step .marks { margin: 0; }
+  .tunnel .stage { margin: 0 var(--side); border-radius: 14px; }
+  .panel { position: static; padding: 0 var(--side); }
+  .sliders { grid-template-columns: 1fr 1fr; }
+  .program { border: 0; padding: 48px var(--side); }
+  .code { font-size: 10.5px; }
+  .film { flex: none; aspect-ratio: 16 / 9; }
+  .talk { min-height: 0; }
+  .talk header { padding: 16px var(--side); }
+  .controls-row { grid-template-columns: auto auto auto 1fr; padding: 4px 12px 0; }
+  .controls-row .timeline { grid-column: 1 / -1; grid-row: 1; }
+  .slides { grid-template-columns: 1fr 1fr; gap: 20px 14px; font-size: 14px; }
+}
+
+.tunnel { position: relative; }
+.tunnel .back { position: absolute; z-index: 2; left: 24px; top: 20px; }
+@media (min-width: 900px) { .tunnel .back { padding: 8px 16px 8px 12px; border-radius: 99px; background: rgb(11 11 14 / .75); color: var(--ink); } }
+.controls-row p { grid-column: 1 / -1; margin: 0; color: var(--dim); }

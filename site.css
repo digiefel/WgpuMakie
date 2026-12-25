@@ -1,0 +1,248 @@
+/* Apple's systems have Helvetica Neue. Everywhere else the page loads TeX Gyre Heros, a free version of Helvetica. */
+@font-face {
+  font-family: 'TeX Gyre Heros';
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/tex-gyre-heros-regular.woff2) format('woff2');
+}
+@font-face {
+  font-family: 'JuliaMono';
+  font-weight: 400;
+  font-display: swap;
+  src: url(fonts/julia-mono-regular-latin.woff2) format('woff2');
+}
+:root { --ground: #0b0b0e; --ink: #ededf0; --dim: #8f8f9a; --line: #24242c; --code: #15151a; color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { background: var(--ground); color: var(--ink); font: 17px/1.5 'Helvetica Neue', 'TeX Gyre Heros', Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+main { --side: clamp(20px, 5vw, 80px); overflow-x: clip; }
+h1, h2 { font-weight: 500; letter-spacing: -.012em; line-height: 1.08; text-wrap: balance; }
+h1 { font-size: clamp(46px, 6.4vw, 96px); }
+h2 { font-size: clamp(30px, 3.6vw, 52px); }
+pre { font: 15px/1.65 JuliaMono, monospace; font-variant-ligatures: none; overflow-x: auto; }
+pre b { font-weight: 400; color: var(--dim); }
+a { color: inherit; }
+
+/* A section that stays in place while the reader scrolls through it. */
+.scroll { position: relative; }
+/* Scrolling ends at one of these. Each is higher than the window, so inside of it the page scrolls freely. */
+main { position: relative; }
+.rest, .lock { position: absolute; left: 0; width: 1px; visibility: hidden; pointer-events: none; }
+.lock { scroll-snap-align: start; }
+.snaps { scroll-snap-type: y mandatory; }
+.snaps.moves { scroll-snap-type: none; }
+.stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; cursor: grab; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.held { cursor: grabbing; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1.2s; }
+.ready > canvas { opacity: 1; }
+
+/* Pictures, where the browser cannot draw. */
+.still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.without { cursor: auto; }
+.one .title .live { display: none; }
+
+/* The numbers lie over the figure, and what is under a line stays as strong as it is. */
+.scale { mix-blend-mode: screen; }
+
+.card { position: absolute; left: var(--side); top: 50%; width: min(440px, 34vw); transform: translateY(-50%); opacity: 0; }
+.card > * + * { margin-top: 24px; }
+.card p { font-size: 19px; line-height: 1.45; }
+.card.first { opacity: 1; width: min(560px, 42vw); }
+.card.first > * { animation: rise .9s .9s both cubic-bezier(.2, .7, .2, 1); }
+.card.first > :nth-child(2) { animation-delay: 1s; }
+.card.first > :nth-child(3) { animation-delay: 1.1s; max-width: 400px; }
+.card.first > :nth-child(4) { animation-delay: 1.2s; }
+.makie { display: flex; align-items: center; gap: 12px; width: fit-content; font-size: 20px; text-decoration: none; }
+.makie img { display: block; }
+.card > .makie { margin-top: 14px; }
+@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+.buttons { display: flex; gap: 10px; }
+.button { padding: 11px 20px; border-radius: 99px; background: var(--ink); color: var(--ground); text-decoration: none; font-weight: 500; font-size: 16px; }
+.button.quiet { background: rgb(11 11 14 / .6); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); }
+
+.title { position: absolute; left: var(--side); right: var(--side); top: clamp(24px, 6vh, 64px); display: flex; justify-content: space-between; align-items: baseline; gap: 24px; pointer-events: none; }
+.live { color: var(--dim); font-size: 19px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live output { color: var(--ink); }
+/* Below the middle of the figure, which is as large as it fits: 1440 x 810 units, or 390 x 700 on a phone. */
+/* Only the fonts of the system have so thin a weight. */
+#stars .live { font-family: 'Helvetica Neue', 'Segoe UI', Roboto, 'TeX Gyre Heros', sans-serif; font-weight: 100; line-height: 1.2; position: absolute; left: calc(50% + min(17.8vw, 31.7svh)); top: calc(50% + min(24vw, 42.6svh) + 10px); transform: translateX(-50%); opacity: 0; pointer-events: none; }
+
+/* The second presentation: one line of text above the picture. */
+#show .card { top: clamp(24px, 6vh, 64px); width: auto; max-width: 15em; transform: none; pointer-events: none; font-size: clamp(24px, 2.4vw, 34px); }
+#show .card h2 { font-size: inherit; }
+.controls { position: absolute; right: var(--side); top: clamp(18px, 5vh, 52px); display: grid; gap: 2px; font-size: 15px; color: var(--dim); opacity: 0; cursor: auto; }
+.controls :is(label, p) { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.controls output { margin-left: auto; color: var(--ink); font-variant-numeric: tabular-nums; }
+.controls p { min-height: 32px; margin: 0; }
+.controls input { width: 130px; height: 32px; accent-color: var(--ink); cursor: pointer; }
+.touch { display: none; }
+@media (pointer: coarse) { .touch { display: block; } .mouse { display: none; } .wide > .touch { padding: 8px var(--side) 0; } }
+#show .card p { margin-top: 10px; max-width: 24em; text-wrap: balance; }
+/* How to move a figure. */
+main .hint { font-size: 14px; color: #74747f; }
+
+/* The demos. One is in the middle, and parts of the others show at both sides of it. Their pictures are darker, but their frames are not. */
+.demos { --card: min(68vw, 1.6 * (100svh - 330px)); flex: 1; min-height: 0; display: flex; align-items: center; gap: clamp(14px, 2.4vw, 36px); margin-top: 2vh; padding: 0 calc(50% - var(--card) / 2); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.demos::-webkit-scrollbar { display: none; }
+.demo { flex: none; width: var(--card); text-decoration: none; text-align: center; scroll-snap-align: center; }
+.demo :is(video, img, b) { opacity: .5; transition: opacity .4s; }
+.demo:is(.now, :hover, :focus-visible) :is(video, img, b) { opacity: 1; }
+/* The pictures have the dark ground of the page. `screen` adds their light to the lighter color of the frame, so that the frame shows as a whole. */
+.frame { position: relative; display: block; aspect-ratio: 1.6; border-radius: 18px; overflow: hidden; isolation: isolate; background: #1a1a21; }
+.frame :is(video, img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; mix-blend-mode: screen; }
+.frame::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #3d3d4a; }
+.demo b { display: block; margin-top: 16px; font-size: 19px; font-weight: 500; }
+/* Marks for a row of things, such as demos: the one of the shown thing is bright. */
+.marks { display: flex; justify-content: center; margin-top: 10px; }
+.marks button { width: 28px; height: 36px; padding: 0; border: 0; background: none; cursor: pointer; }
+.marks button::before { content: ''; display: block; width: 8px; height: 8px; margin: auto; border-radius: 50%; background: #45454f; transition: background .3s; }
+.marks .now::before { background: var(--ink); }
+.turns { position: absolute; right: var(--side); top: clamp(24px, 6vh, 64px); display: flex; gap: 8px; }
+.turns button { width: 44px; height: 44px; padding: 10px; border: 0; border-radius: 50%; background: #1b1b21; color: var(--ink); cursor: pointer; }
+.turns button:disabled { opacity: .3; cursor: auto; }
+.turns svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tunnel .stage { position: relative; aspect-ratio: 2; height: auto; max-height: calc(100svh - 84px); margin: 0 auto; background: #000; touch-action: pan-y pinch-zoom; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 16px var(--side); color: var(--dim); }
+.bar h1 { font-size: 26px; color: var(--ink); margin-right: auto; }
+.bar.without > :not(h1) { display: none; }
+.bar label { display: flex; align-items: center; gap: 12px; }
+.bar input[type=range] { width: 120px; height: 44px; accent-color: var(--ink); }
+.bar fieldset { display: flex; border: 0; padding: 0; box-shadow: inset 0 0 0 1px var(--line); border-radius: 99px; }
+.bar legend { position: absolute; clip-path: inset(50%); }
+.bar fieldset input { position: absolute; opacity: 0; }
+.bar fieldset span, .bar button { font: inherit; font-size: 15px; min-height: 44px; padding: 10px 16px; border-radius: 99px; cursor: pointer; }
+.bar :checked + span { background: var(--ink); color: var(--ground); }
+.bar :focus-visible + span, .bar button:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
+.bar button { background: none; border: 0; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); min-width: 84px; }
+.tunnel + .columns pre { font-size: 13px; }
+.columns h2 + p, .columns p + p { margin-top: 20px; }
+
+/* The bars are as long as the files are large. */
+dl { display: grid; gap: 14px; }
+dl div { display: grid; grid-template-columns: 6.5em 1fr; align-items: center; }
+dd { display: flex; align-items: center; gap: 12px; margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+dd::before { content: ''; height: 22px; border-radius: 5px; background: var(--line); width: calc((100% - 6em) * var(--kb) / 1442); }
+dl div:first-child dd::before { background: #8ea4ff; }
+small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line-height: 1.5; color: var(--dim); }
+
+.measured { margin-top: 16px; color: var(--dim); }
+#flat .grid { cursor: auto; }
+/* On the same height as the button that scrolls down. */
+.themes { position: absolute; left: calc(var(--side) - 12px); bottom: 12px; }
+.themes button { padding: 6px 12px; border: 0; border-radius: 18px; background: none; color: var(--dim); font: inherit; font-size: 15px; cursor: pointer; }
+.themes button:hover, .themes [aria-pressed=true] { color: var(--ink); }
+.themes [aria-pressed=true] { background: #202027; }
+.themes button:focus-visible { outline: 2px solid #8ea4ff; }
+
+/* What the page has loaded: a strip in which the pieces are as long as the files are large, and a line for each part. */
+.parts { grid-column: 1 / -1; margin-top: 5vh; font-variant-numeric: tabular-nums; }
+.strip { display: flex; gap: 3px; height: 44px; margin: 44px 0 18px; }
+.strip i { position: relative; flex: 0 1 0; min-width: 5px; border-radius: 5px; cursor: pointer; transition: opacity .2s; }
+.here { position: absolute; bottom: calc(100% + 5px); left: calc(50% - 7px); display: flex; align-items: flex-start; gap: 8px; font-style: normal; font-size: 15px; line-height: 12px; white-space: nowrap; }
+.here svg { flex: none; width: 30px; height: 34px; fill: none; stroke: #8ea4ff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.strip.chosen i:not(.on) { opacity: .3; }
+.part { display: grid; grid-template-columns: 1fr 5.5rem 5.5rem; padding: 9px 0; }
+.part span:nth-child(n+2) { text-align: right; }
+.part span:last-child { color: var(--dim); }
+.parts > div > details { border-bottom: 1px solid var(--line); }
+.parts [hidden] { display: none; }
+.parts summary { cursor: pointer; list-style: none; }
+.parts summary::-webkit-details-marker { display: none; }
+.parts summary span:first-child::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 12px; border-radius: 3px; background: var(--color); }
+.parts details.on summary { background: #ffffff08; }
+.parts details p { max-width: none; margin: 0 !important; padding: 4px 0 4px 23px; font-size: 14px; color: var(--dim); }
+.folder { padding-left: 23px; }
+.parts .folder > summary { padding: 6px 0; font-size: 15px; }
+.parts .folder > summary span:first-child::before { content: '›'; width: auto; height: auto; margin-right: 10px; background: none; color: var(--dim); transition: rotate .15s; }
+.parts .folder[open] > summary span:first-child::before { rotate: 90deg; }
+.parts details p:last-child { padding-bottom: 14px; }
+.parts > .part { max-width: none; font-weight: 500; }
+
+/* The buttons for the next step and the one before. */
+.step { position: fixed; z-index: 3; left: 50%; translate: -50%; width: 40px; height: 40px; padding: 10px; border: 0; border-radius: 50%; background: rgb(32 32 39 / .82); color: var(--ink); cursor: pointer; transition: background .2s, opacity .2s; }
+.step:hover { background: #3a3a45; }
+.step:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
+.step:disabled { opacity: 0; pointer-events: none; }
+.up { top: 10px; }
+.down { bottom: 10px; }
+.step svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* A footnote that opens over the page. */
+.note { display: inline-block; position: relative; padding: 0 .3em; color: var(--dim); cursor: help; }
+.note small { position: absolute; z-index: 2; top: 100%; left: 0; width: min(400px, 76vw); margin: 8px 0 0; padding: 16px 18px; border-radius: 14px; background: #1c1c23; color: var(--ink); font-weight: 400; letter-spacing: 0; text-wrap: wrap; visibility: hidden; opacity: 0; transition: opacity .2s, visibility .2s; }
+.note:hover small, .note:focus small { visibility: visible; opacity: 1; }
+@media (max-width: 799px) { .note { position: static; } .note small { left: var(--side); top: auto; width: auto; right: var(--side); } }
+
+.wide { position: relative; min-height: 100svh; padding: clamp(24px, 6vh, 64px) 0 56px; display: flex; flex-direction: column; }
+.wide h2 { padding: 0 var(--side); max-width: 19em; }
+.grid { position: relative; flex: 1; margin-top: 3vh; cursor: grab; touch-action: pan-y pinch-zoom; }
+.columns { display: grid; grid-template-columns: 5fr 7fr; gap: 24px 48px; padding: 9vh var(--side); }
+.columns > * { min-width: 0; }
+.columns p { max-width: 34em; }
+/* How this works: four figures with a short text below each. */
+#how { padding: 9vh var(--side); }
+#how ol { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 56px 48px; max-width: 1240px; margin: 5vh 0 0; padding: 0; }
+#how img { display: block; width: 100%; height: auto; }
+#how h3 { margin-top: 18px; font-size: 20px; font-weight: 500; }
+#how p { margin-top: 6px; max-width: 34em; color: var(--dim); }
+#how .lead { margin-top: 20px; font-size: clamp(18px, 1.5vw, 22px); color: var(--ink); max-width: none; }
+/* Centered below the images, which are at most 1240px wide. */
+#how > a { display: block; width: fit-content; margin: 48px 0 0 min(50%, 620px); transform: translateX(-50%); }
+.columns p + pre, .columns pre + p { margin-top: 24px; }
+.columns pre + p { color: var(--dim); }
+pre.large { font-size: 16px; background: var(--code); border-radius: 18px; padding: 26px 30px; }
+footer { display: flex; flex-wrap: wrap; gap: 32px 72px; padding: 10vh clamp(20px, 5vw, 80px) 48px; font-size: 15px; }
+footer nav { display: grid; gap: 8px; align-content: start; }
+footer b { font-weight: 500; }
+footer a { color: var(--dim); text-decoration: none; }
+footer a:hover { color: var(--ink); }
+/* Above the footer: Makie, with its logo as a scatter plot. */
+#makie { position: relative; overflow: hidden; padding: 20px var(--side) 32px; border: solid var(--line); border-width: 1px 0; text-align: center; }
+#makie > :not(canvas) { position: relative; }
+#makie .logo { display: block; width: min(480px, 78vw); margin: 0 auto; }
+#makie img { display: block; width: 100%; height: auto; }
+#makie.drawn canvas { opacity: 1; }
+#makie.drawn img { opacity: 0; }
+#makie p { margin-top: 10px; font-size: 19px; text-wrap: balance; }
+
+@media (max-width: 1199px) { pre { font-size: 12.5px; } }
+@media (max-width: 799px) {
+  #demos { min-height: 0; }
+  .turns { display: none; }
+  .demos { --card: 74vw; flex: none; margin-top: 24px; }
+  .frame { border-radius: 14px; }
+  .demo b { margin-top: 12px; font-size: 17px; }
+  .bar h1 { width: 100%; }
+  body { font-size: 16px; }
+  .down { bottom: 30px; }
+  .card, .card.first { top: auto; bottom: 88px; right: var(--side); width: auto; transform: none; }
+  .card > * + * { margin-top: 14px; }
+  .card > .makie { margin-top: 8px; font-size: 18px; gap: 9px; }
+  .makie img { width: 104px; height: auto; }
+  .card p { font-size: 17px; }
+  pre { font-size: 12.5px; }
+  pre.large { font-size: 12.5px; padding: 18px 18px; border-radius: 14px; }
+  #show .card, .title { top: 60px; bottom: auto; }
+  .title { display: block; }
+  .live { font-size: 16px; }
+  /* From the top: title, count, figure, code. The figure is 390 x 700 units, with its axes from 182 above its middle to 190 below. */
+  #stars { --travel: 12px; --above: calc(50% + min(46.7vw, 26svh)); --below: calc(50% + min(48.7vw, 27.1svh)); }
+  #stars .card:not(.first) { inset: 0; pointer-events: none; }
+  #stars .card h2 { position: absolute; left: var(--side); right: var(--side); bottom: calc(var(--above) + 34px); }
+  #stars .card pre { position: absolute; left: var(--side); right: var(--side); top: calc(var(--below) + 10px); margin: 0; pointer-events: auto; }
+  #stars .live { left: auto; right: var(--side); top: auto; bottom: calc(var(--above) + 9px); transform: none; }
+  .title .live { margin-top: 8px; }
+  .grid { flex: none; height: 150vw; }
+  #flat .grid { height: 146vw; margin-top: 1vh; }
+  .controls { left: var(--side); top: auto; bottom: 82px; }
+  .controls input { width: 40%; }
+  .themes { position: static; margin: 4px auto 0; }
+  .wide { padding: 64px 0; }
+  .columns { grid-template-columns: 1fr; padding: 6vh var(--side); }
+  #how { padding: 6vh var(--side); }
+  #how ol { grid-template-columns: 1fr; gap: 48px; margin-top: 28px; }
+  #how h3 { margin-top: 12px; }
+  #install pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  
+}
+@media (prefers-reduced-motion: reduce) { .card.first > * { animation: none; } html { scroll-behavior: auto; } }

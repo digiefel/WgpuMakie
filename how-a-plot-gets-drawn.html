@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- A demo: an animated presentation of how Makie and WgpuMakie draw a plot. how-a-plot-gets-drawn.js plays it with the viewer of WgpuMakie. -->
+<html lang="en" style="background:#0b0b0e">
+<head>
+<meta charset="utf-8">
+<title>How WgpuMakie draws plots - WgpuMakie</title>
+<meta name="description" content="An animated presentation of how Makie and WgpuMakie turn a line of Julia into a picture.">
+<meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2317171b'/%3E%3Cpath fill='none' stroke='%23ececee' stroke-width='2.6' d='M16 5c8 4 8 18 0 22c-8-4-8-18 0-22zM6 12c4 8 16 8 20 0M6 20c4-8 16-8 20 0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="demos.css">
+</head>
+<body>
+<main>
+<section class="talk">
+  <header><a class="back" href="index.html#demos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Demos</a><h1>How WgpuMakie draws plots</h1></header>
+  <div class="film"><div class="stage"><canvas role="img" aria-label="The presentation"></canvas></div><p class="loading">Loading</p></div>
+  <div class="controls-row">
+    <button data-back aria-label="Slide before"><svg viewBox="0 0 24 24"><path d="M6 5h2.5v14H6zM19 5v14L9.5 12z"/></svg></button>
+    <button data-play aria-label="Play"><svg viewBox="0 0 24 24"><path d="M7 4.5v15L20 12z"/></svg></button>
+    <button data-next aria-label="Next slide"><svg viewBox="0 0 24 24"><path d="M15.500 5H18v14h-2.500zM5 5l9.500 7L5 19z"/></svg></button>
+    <div class="timeline" role="slider" tabindex="0" aria-label="Time" aria-valuemin="0"><output></output></div>
+    <span class="time"></span>
+  </div>
+</section>
+<ol class="slides"></ol>
+</main>
+<script type="module" src="how-a-plot-gets-drawn.js"></script>
+</body>
+</html>
