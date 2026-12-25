@@ -2,7 +2,8 @@
 
 `WgpuMakie` is a Makie backend that draws figures with `wgpu`, in a window on screen, into image
 files, or in a web page with WebGPU. It draws 2D and 3D plots, and it has an editor for the plot
-and its layout, which stays open beside the figure.
+and its layout, which stays open beside the figure. The [website](https://digiefel.github.io/WgpuMakie/)
+shows what it can do, with figures that WgpuMakie draws in the page.
 
 ```julia
 using WgpuMakie

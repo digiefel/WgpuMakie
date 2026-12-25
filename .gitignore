@@ -4,3 +4,4 @@ Manifest.toml
 web/core.wasm
 web/makie.wasm
 native/
+website/figures/
