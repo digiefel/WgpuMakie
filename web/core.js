@@ -85,8 +85,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     },
     /** Read messages whose arrays are in a map, each by its number. */
     take(messages, arrays, state = 1) {
-      // The room first: the memory gets another buffer when it grows.
-      const place = Number(core.viewer_room(id, messages.length))
+      // The place first: the memory gets another buffer when it grows.
+      const place = Number(core.viewer_reserve_memory(id, messages.length))
       new Uint8Array(core.memory.buffer, place, messages.length).set(messages)
       host.arrays = arrays
       run(core.viewer_read(id, messages.length, state))
@@ -102,7 +102,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       return show(now)
     },
     /** Compile the shaders for moments, each `[first, second, moment]`, so that `drawSaved` shows them at once. The canvas keeps its picture. */
-    async prepare(moments) {
+    async compile(moments) {
       for (const moment of moments) run(saved(...moment), () => true)
       await host.compiled()
     },

@@ -6,7 +6,7 @@
 #
 #     program                                      core
 #        │ viewer_open(1000000000) ────────────────▶ │     make a core for a graphics card that allows so many bytes in a buffer, and return its address
-#        │ viewer_room(core, 5000) ────────────────▶ │     return an address with room for a message of 5000 bytes
+#        │ viewer_reserve_memory(core, 5000) ──────▶ │     reserve 5000 bytes of the core's memory for a message, and return their address
 #        │ write the message there                   │
 #        │ viewer_read(core, 5000, 1) ─────────────▶ │     read it as figure 1, and return an answer
 #        │ run its commands, which fill buffers      │
@@ -39,11 +39,14 @@ viewer_open(largest_buffer::UInt32) = address(open_core(largest_buffer % Int))
 "Give the memory of the core back."
 viewer_close(core::Address) = close_core!(At{Core}(core))
 
-"Returns the address of a place with room for a message of `bytes` bytes. The next call of this function takes the place back."
-viewer_room(core::Address, bytes::UInt32) = place_of(set_length!(At{Core}(core).message, bytes % Int), 1)
+"""
+Reserve `bytes` bytes of the core's memory, and return their address. A program writes a message there, and then calls `viewer_read`. The next call of this
+function reserves the same memory again.
+"""
+viewer_reserve_memory(core::Address, bytes::UInt32) = place_of(set_length!(At{Core}(core).message, bytes % Int), 1)
 
 """
-Read the message of `bytes` bytes that the program wrote to the address from `viewer_room`. It is about the figure `state`, a number
+Read the message of `bytes` bytes that the program wrote to the address from `viewer_reserve_memory`. It is about the figure `state`, a number
 from 1 on. Returns an answer, whose commands fill buffers from the arrays of the message.
 """
 function viewer_read(core::Address, bytes::UInt32, state::UInt32)
@@ -100,7 +103,7 @@ end
 
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
-    (viewer_open, (UInt32,)), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
+    (viewer_open, (UInt32,)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
 ]
