@@ -25,11 +25,8 @@ const draw = async ({ name, steps, moments, times, plots = [], parameters, width
   const bytes = async file => new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer())
   const canvas = Object.assign(document.createElement('canvas'), { width, height })
   const copy = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d')
-  let clock = times?.[0]
   const errors = [], figure = await openFigure(canvas, { fail: message => errors.push(message) })
   const shares = []
-  // The figure also draws itself when a shader is ready, so the clock of the page shows the time of the step.
-  if (times) performance.now = () => 1000 * clock
   // A transition has two figures, and its pictures are moments between them.
   if (moments) for (const state of [1, 2]) figure.read(await bytes(`${name}-${state}.state`), state)
   for (let step = 0; step < steps; step++) {
@@ -48,7 +45,6 @@ const draw = async ({ name, steps, moments, times, plots = [], parameters, width
     for (let i = 0; i < got.length; i += 4) wrong += [0, 1, 2].some(k => Math.abs(got[i + k] - expected[i + k]) > 20)
     shares.push(wrong / (width * height))
   }
-  delete performance.now
   return { shares, errors }
 }
 const page = `<!doctype html><title>Figures</title><script type="module">

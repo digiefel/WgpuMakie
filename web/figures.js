@@ -25,8 +25,8 @@ export async function open(canvas) {
   // `html.jl` writes the two constants: the core of the viewer and the functions of Makie.
   load(await unpack(CORE))
   const camera = cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas)
-  // For each file with an array, the last figure that has it, and the number of the array there. A later figure with the same file uses the same
-  // place on the graphics card.
+  // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
+  // place on the graphics card, if one of them still has these values.
   const places = new Map()
   let count = 0
   return {
@@ -38,12 +38,12 @@ export async function open(canvas) {
      */
     async load(source) {
       const state = ++count, { files, messages, arrays, ...figure } = await readPage(source)
-      const isThere = ([number, address]) => places.has(address) && core.share(state, number, places.get(address))
+      const isThere = ([number, address]) => places.get(address)?.some(place => core.share(state, number, place))
       const missing = files.filter(file => !isThere(file))
       const loaded = await Promise.all(missing.map(([, address, width]) => read(address, width)))
       // Another figure with the same file can have come in the meantime.
       missing.forEach((file, i) => isThere(file) || arrays.set(file[0], loaded[i]))
-      for (const [number, address] of files) places.set(address, [state, number])
+      for (const [number, address] of files) places.set(address, [...places.get(address) ?? [], [state, number]])
       core.take(messages, arrays, state)
       return new Figure(figure, state, core, camera)
     },
