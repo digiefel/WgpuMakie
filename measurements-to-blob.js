@@ -63,6 +63,15 @@ export async function show(section) {
   }
 
   let push = [0, 0, 0], pointer = [9, 9, 9], view
+  // The blob moves 60 steps each second. When the reader acts on it and the graphics card keeps up with a faster screen, it moves in steps of half the
+  // length, for which its time runs twice as fast. If that is too much for the graphics card, it takes whole steps for the next five seconds.
+  // `interval` is the mean time between two finished pictures.
+  let isFine = false, time = 0, interval = 16.7, tired = -Infinity
+  function chooseStep(now) {
+    if (now - stirred > 1000) return (isFine = false)
+    if (isFine && interval > 12) { isFine = false; tired = now }
+    if (!isFine && interval < 10 && now - tired > 5000) isFine = true
+  }
   function drawBlob(t, passed) {
     // Pixels of the screen for each unit of the figure.
     const [width, height] = blob.size, unit = unitOf(canvas, blob)
@@ -77,11 +86,12 @@ export async function show(section) {
     // The markers cover the heatmap, go from there to the places of the scatter plot, and are free from the first bit of scrolling on.
     markers.change({
       markersize: Math.max(size * mix(0.4 / 6.5, 1, part(t, 5, 5.2)), 1) / unit, scattered: part(t, 5.1, 5.95),
-      alive: part(t, 6, 6.35), pull: t < 6.02 ? 1 : 0.15 * (1 - part(t, 6.02, 6.35)) ** 2, count, pointer, push, right, up,
+      alive: part(t, 6, 6.35), step: isFine ? 0.5 : 1, pull: t < 6.02 ? 1 : 0.15 * (1 - part(t, 6.02, 6.35)) ** 2, count, pointer, push, right, up,
     })
     heatmap.change({ visible: t < 5.2 })
     for (const plot of axis) plot.change({ seen: 1 - part(t, 6, 6.25) })
-    viewer.draw(blob)
+    time += isFine ? 2 * passed : passed
+    viewer.draw(blob, blob, 0, time)
   }
 
   function drawAt(t, passed = 0) {
@@ -99,9 +109,10 @@ export async function show(section) {
   async function showFrameTime(started) {
     await queue.onSubmittedWorkDone()
     const now = performance.now(), took = now - Math.max(started, finished)
-    finished = now
     // The viewer leaves out a picture while the graphics card is two behind. Then both answers come at once.
     if (took < 0.2) return
+    interval += 0.15 * (Math.min(now - finished, 50) - interval)
+    finished = now
     frames.push(took)
     if (now - told < 500) return
     frameTime.textContent = `${(frames.reduce((a, b) => a + b) / frames.length).toFixed(1)} ms`
@@ -120,6 +131,7 @@ export async function show(section) {
     before = now
     if (t !== moment) stirred = now
     moment = t
+    chooseStep(now)
     drawAt(t, passed)
     // The blob goes on for two minutes after the last touch. The markers need a moment to follow a choice of the reader.
     return (sways && (t < CHANGE || now - stirred < 120000)) || now - stirred < 200

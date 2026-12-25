@@ -26,8 +26,22 @@ function begins(now, i)
     return now.positions[clamp(unsafe_trunc(Int32, random(i, now.clock[1], 7ONE) * length(now.positions)), ONE, length(now.positions) % Int32)]
 end
 
+# The page can ask for shorter steps, and for more of them each second: `step` is the length of a step in sixtieths of a second. The numbers of the
+# example are for a step of 1. What a step leaves of something is a power of `step`, and a random movement grows with its square root.
+left(now, share) = max(1.0f0 - share, 1.0f-9)^now.step
+part_of(now, share) = 1.0f0 - left(now, share)
 const CHANGES = (
     "now.places[i] - place" => "still(now, i) - place",
+    "velocity += now.thickness * min(5 * density, 1.0f0) *" => "velocity += part_of(now, now.thickness * min(5 * density, 1.0f0)) *",
+    "velocity -= now.pressure *" => "velocity -= now.step * now.pressure *",
+    "velocity -= now.gravity *" => "velocity -= now.step * now.gravity *",
+    "velocity += now.strength *" => "velocity += now.step * now.strength *",
+    "velocity += now.current *" => "velocity += now.step * now.current *",
+    "velocity += 0.3f0 * exp(-sum(abs2, place - now.pointer) / 0.05f0) *" => "velocity += part_of(now, 0.3f0 * exp(-sum(abs2, place - now.pointer) / 0.05f0)) *",
+    "velocity *= 0.96f0" => "velocity *= left(now, 0.04f0)",
+    "velocity *= now.alive * (1 - now.pull)" => "velocity *= left(now, 1 - now.alive * (1 - now.pull))",
+    "place += velocity + (0.004f0" => "place += now.step * velocity + sqrt(now.step) * (0.004f0",
+    "place += now.pull *" => "place += part_of(now, now.pull) *",
     "at_rest = length(now.positions) *" => "at_rest = now.count *",
     "is_inside = all(ONE .<= cell .<= SIDE)" => "is_inside = !is_away(place) && all(ONE .<= cell .<= SIDE)",
     "place, velocity, time = now.positions[i], now.velocity[i], now.clock[1] / 60\n" => """place, velocity, time = now.positions[i], now.velocity[i], now.clock[1] / 60
@@ -41,7 +55,7 @@ foreach(((old, _),) -> (@assert count(old, BLOB) == 1 old), CHANGES)
 include_string(Main, replace(BLOB, CHANGES...), "blob")
 
 # The clock has a second entry: how far the blob glows, from 0 to 1. It begins when the markers are free, takes three seconds, and goes back when they return.
-count_on(now, i) = (; clock = i == ONE ? now.clock[i] + 1.0f0 : clamp(now.clock[i] + (now.alive > 0.5f0 ? 1.0f0 / 180 : -1.0f0 / 30), 0.0f0, 1.0f0))
+count_on(now, i) = (; clock = i == ONE ? now.clock[i] + now.step : clamp(now.clock[i] + now.step * (now.alive > 0.5f0 ? 1.0f0 / 180 : -1.0f0 / 30), 0.0f0, 1.0f0))
 
 # A marker begins with its color from the scatter plot. From there it goes to a color that shows the light on it, and what moves fast glows. The surface is
 # where the density changes most, and the light comes from the upper left of the camera, whose directions are `right` and `up`.
@@ -57,8 +71,8 @@ function shine(now, i)
     facing = max(-sum(slope .* light_from) / (steep + 0.001f0), 0.0f0)
     light = clamp(0.12f0 + surface * (0.05f0 + 0.75f0 * facing^2) + 10 * length_of(now.velocity[i]), 0.0f0, 1.0f0)
     glows = now.clock[2]^2 * (3 - 2 * now.clock[2])
-    color = now.color[i] + 0.12f0 * now.alive * (own + glows * (2 * light - 1 - own) - now.color[i])
-    color += now.pull * (values[1] + now.scattered * (own - values[1]) - color)
+    color = now.color[i] + part_of(now, 0.12f0 * now.alive) * (own + glows * (2 * light - 1 - own) - now.color[i])
+    color += part_of(now, now.pull) * (values[1] + now.scattered * (own - values[1]) - color)
     return (; color)
 end
 
@@ -114,7 +128,7 @@ function blob_figure(screen, many)
         elements = (count_on, empty_cells, Each(:positions, join_cell), smooth_x, smooth_y, smooth_z, move, shine), start = (place_marker, empty_cells, empty_grid),
         state = (; places = fill(Vec4f(0), many), values = fill(Vec2f(0), many), velocity = zeros(Vec3f, many), clock = [0.0f0, 0.0f0],
             found = fill(ntuple(_ -> Int32(0), 4), SIDE, SIDE, SIDE), grid = zeros(Vec4f, SIDE, SIDE, SIDE)),
-        parameters = (; pointer = Vec3f(9), push = Vec3f(0), alive = 0.0, pull = 1.0, scattered = 0.0, right = Vec3f(1, 0, 0), up = Vec3f(0, 1, 0), count = 0.4 * many,
+        parameters = (; pointer = Vec3f(9), push = Vec3f(0), alive = 0.0, step = 1.0, pull = 1.0, scattered = 0.0, right = Vec3f(1, 0, 0), up = Vec3f(0, 1, 0), count = 0.4 * many,
             thickness = 0.35, pressure = 0.016, gravity = 0.0005, strength = 0.002, current = 0.0001))
     return figure, (plot => blob, below => fades(), axis => fades())
 end
