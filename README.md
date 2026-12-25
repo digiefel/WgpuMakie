@@ -112,8 +112,28 @@ sky.change('lscene 1/scene 1', { eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   
 sky.change('axis 1/plots/1', { positions: new Float32Array([0, 0, 1, 2]), color: [1, 0, 0, 1] })   // the points and the color of a plot
 ```
 
+`dataLimits` gives the lowest and the highest y of a plot between two values of x, so that a view can follow the data as the reader zooms. The
+answer comes from the graphics card, one or two pictures later:
+
+```js
+const [low, high] = await sky.dataLimits('axis 1/plots/1', 0, 10)
+```
+
 A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
 computes its ticks and its layout in Julia. The page that `save` writes uses the same functions, so its script is a good start for your own.
+
+## The limits of the data in view
+
+`data_limits(plot, left..right)` gives the box around the part of a plot between two values of x. With it, the y axis can follow the data as you
+zoom along x, also with millions of points, because the graphics card finds the box:
+
+```julia
+xlimits = map(box -> (minimum(box)[1], maximum(box)[1]), ax.finallimits; ignore_equal_values = true)
+on(xlimits) do (left, right)
+    box = Makie.data_limits(plot, left..right)
+    isfinite(widths(box)[2]) && ylims!(ax, minimum(box)[2], maximum(box)[2])
+end
+```
 
 ## How it runs
 

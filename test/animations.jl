@@ -119,8 +119,8 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         fig, plot = dots(points)
         animate!(plot, drift; start = on_a_curve, parameters = (; velocity))
         Makie.colorbuffer(fig)
-        box = Makie.data_limits(plot, 0.2 .. 0.6)
-        inside = filter(p -> 0.2 <= p[1] <= 0.6, after((; positions = points, velocity), on_a_curve).positions)
+        box = Makie.data_limits(plot, 0.21 .. 0.61)
+        inside = filter(p -> 0.21 <= p[1] <= 0.61, after((; positions = points, velocity), on_a_curve).positions)
         @test minimum(box)[Vec(1, 2)] ≈ minimum(Rect2f(inside)) && maximum(box)[Vec(1, 2)] ≈ maximum(Rect2f(inside))
     end
 

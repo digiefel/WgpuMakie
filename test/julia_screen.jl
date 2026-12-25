@@ -6,7 +6,7 @@ import Grafico
 using WgpuMakie: Desktop, Description, describe!, JuliaScreen
 using WgpuMakie.Makie: Mouse, Keyboard
 using WgpuMakie.Makie.Dates: DateTime, Day
-using Random: Xoshiro
+using WgpuMakie.Makie.Random: Xoshiro
 
 # Wait until `condition()` holds. The task that shows the windows runs in the meantime.
 eventually(condition) = timedwait(() -> condition()::Bool, 20; pollint = 0.02) === :ok
