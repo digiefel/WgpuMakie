@@ -121,6 +121,9 @@ fn axis_of(ts: vec3f, t: f32) -> vec3f {
   out.part = numbered(piece);
   //#end
   out.depth = depth_of(ray.start + first * ray.way);
+  //#if PAINTED
+  color = repaint(color, plot.presence, in.at, vec2f(0), piece);
+  //#end
   paint(&out, color, out.depth);
   return out;
 }

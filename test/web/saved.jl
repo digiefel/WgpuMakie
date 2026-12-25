@@ -1,7 +1,8 @@
 # Save the web pages that `saved.mjs` opens in a browser, and the pictures that they have to show:
 #
-#     julia --project=. test/web/saved.jl <folder>
-using WgpuMakie, Random
+#     julia --project=test/web test/web/saved.jl <folder>
+using WgpuMakie, WebGPU, Random
+using WgpuMakie: Animation, play!
 
 const FOLDER = mkpath(ARGS[1])
 page(name, fig; settings...) = save(joinpath(FOLDER, "$name.html"), fig; settings...)
@@ -31,14 +32,9 @@ let fig = Figure(size = (600, 300)), r = range(-2, 2; length = 40)
 end
 
 # Points that a shader moves to the right.
+drift(now, i) = (; positions = Point2f(mod(now.positions[i][1] + 0.01f0, 1.0f0), now.positions[i][2]))
 let fig = Figure(size = (400, 300))
-    plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
-    WgpuMakie.animate!(plot, WgpuMakie.Shader("""
-        @group(0) @binding(0) var<uniform> parameters: array<vec4<u32>, 1>;
-        @group(0) @binding(1) var<storage, read> positions: array<vec2<f32>>;
-        @group(0) @binding(2) var<storage, read_write> next: array<vec2<f32>>;
-        @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-          if (id.x < parameters[0].x) { next[id.x] = fract(positions[id.x] + vec2(0.01, 0.0)); }
-        }""", [:positions], [:positions]))
+    scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
+    play!(fig, Animation(elements = drift))
     page("animation", fig)
 end

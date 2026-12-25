@@ -113,12 +113,22 @@ function copy_figure!(core::At{Core}, to::At{Figure}, from::At{Figure}, used::At
         copy_list!(copy.arrays, plot.arrays)
         foreach(number -> number == 0 || put!(used, UInt64(from.arrays[number].buffer), 1), plot.arrays)
         copy_ticks!(copy.ticks, plot.ticks)
+        copy_step!(copy.step, plot.step)
+        copy_painter!(copy.painter, plot.painter)
+        copy_painter!(copy.passing, plot.passing)
+        copy.moment = plot.moment
     end
     return nothing
 end
 function copy_list!(to::List{T}, from::List{T}) where {T}
     set_length!(to, length(from))
     copy_bytes!(to.items.first, from.items.first, length(from) * sizeof(T))
+    return nothing
+end
+function copy_step!(to::At{Step}, from::At{Step})
+    to.pipeline, to.first, to.second, to.writes = from.pipeline, from.first, from.second, from.writes
+    copy_list!(to.attributes, from.attributes)
+    copy_list!(to.parameters, from.parameters)
     return nothing
 end
 function copy_ticks!(to::At{Ticks}, from::At{Ticks})
@@ -160,7 +170,12 @@ Write the commands for the picture at the time `now`, in seconds from any start,
 """
 function draw_now!(core::At{Core}, now::Float64, width::Int, height::Int, px::Float32)
     open_list!(core)
-    isempty(core.states) || advance!(core, core.states[1], now)
+    core.now = now
+    is_playing(core) && start_painters!(core.play.first, now)
+    if !isempty(core.states)
+        start_painters!(core.states[1], now)
+        advance!(core, core.states[1], now)
+    end
     if !is_playing(core)
         return draw!(core, width, height, px)
     end

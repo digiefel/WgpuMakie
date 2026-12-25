@@ -366,39 +366,49 @@ function tell_library!(screen::JuliaScreen)
     return
 end
 
-# ## Transitions
+# ## Transitions and animations
 
 """
-    play!(change!, figure; duration = 1, ease = identity)
+    play!(change!, figure, shader = Shader(); duration = 1, ease = identity)
 
 Call `change!()`, which changes `figure`, and let the open windows of the Julia viewer turn the figure into its new version within `duration`
 seconds:
 
 ```julia
-WgpuMakie.play!(fig; duration = 0.8) do
+play!(fig, Shader(Makie.Text => Shaders.Write); duration = 0.8) do
     limits!(ax, 0, 5, 0, 1)
+    ax.title = "The first five seconds"
     plot.color = :orange
 end
 ```
 
-The function returns at once. The library plays the transition with its own thread, so it runs at the full rate of the screen also while Julia
-computes. For Makie, the figure is the new one from the start: a click finds what is coming. What changes meanwhile, for example because the user zooms, moves
-the end of the transition, and another `play!` goes on from what shows at that moment.
+[`Shader`](@ref) says how the plots get to their new version. Without it, what both versions have moves and changes its colors, ticks shrink, their labels
+fade, other texts melt, and all else fades. `shader` can also be a single [`Transition`](@ref) for all plots, such as `Shaders.Fade`.
+
+The function returns the result of `change!` at once. The library plays the transition with its own thread, so it runs at the full rate of the screen
+also while Julia computes. For Makie, the figure is the new one from the start: a click finds what is coming. What changes meanwhile, for example
+because the user zooms, moves the end of the transition, and another `play!` goes on from what shows at that moment.
 
 `ease(share)` says how much of the change has happened after a `share` of the time, both from 0 to 1. [`part_name`](@ref) says which parts of the
-two versions belong together, and [`part_change`](@ref) how the others come and go. A window of the Rust viewer shows the new figure at once.
+two versions belong together. A window of the Rust viewer shows the new figure at once.
 """
-function play!(change!, figure; duration::Real = 1, ease = identity)
+function play!(change!, figure, shader = Shader(); duration::Real = 1, ease = identity)
     duration >= 0 || throw(ArgumentError("A transition can't take $duration seconds."))
+    shader, figure = Shader(shader), Makie.get_figure(figure)
+    is_animation(shader) && throw(ArgumentError("An animation has no end that a change of the figure could give. Start it with `play!(figure, shader)`."))
+    check_parts(shader, figure)
     scene = Makie.get_scene(figure)
     screens = filter(screen -> screen.scene === scene && !isnothing(screen.window) && isopen(screen), JULIA_SCREENS)
     ## The windows wait until the change is complete.
     return @lock FIGURE_LOCK begin
+        ## The plots that disappear need their transitions too. Besides, a function that can't run fails before the figure changes.
+        set_transitions!(figure, shader)
         foreach(screens) do screen
             name_all!(screen)
             tell_library!(screen)
         end
         result = change!()
+        set_transitions!(figure, shader)
         shares = Float32[ease(share) for share in range(0, 1; length = EASE_LENGTH)]
         for screen in screens
             name_all!(screen)
@@ -407,6 +417,34 @@ function play!(change!, figure; duration::Real = 1, ease = identity)
             mark!(screen.description)
         end
         result
+    end
+end
+
+"""
+    play!(figure, shader) -> RunningAnimation
+
+Let plots of `figure` move as the [`Animation`](@ref)s of `shader` say, for as long as the figure shows or until `close(animation)`. A plot that already
+has an animation gets the new one instead.
+
+```julia
+animation = play!(fig, Shader(Scatter => Animation(elements = drift, pixels = glow)))
+close(animation)
+```
+
+It shows in the windows of the Julia viewer and in web pages. The viewer in Rust shows only the first values.
+"""
+function play!(figure, shader::Union{Shader, Transition, Animation})
+    shader, figure = Shader(shader), Makie.get_figure(figure)
+    is_animation(shader) || throw(ArgumentError("A transition needs a change of the figure: `play!(figure, shader) do … end`."))
+    check_parts(shader, figure)
+    return @lock FIGURE_LOCK begin
+        plots = [plot => PlotAnimation(plot, animation) for (plot, animation) in choose_shaders(shader, figure)]
+        isempty(plots) && throw(ArgumentError("The figure has no plot for this shader."))
+        for (plot, animation) in plots
+            ANIMATED[plot] = animation
+            notify(plot.attributes.onchange)
+        end
+        RunningAnimation([WeakRef(plot) => animation for (plot, animation) in plots])
     end
 end
 const EASE_LENGTH = 101

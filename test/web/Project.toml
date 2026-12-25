@@ -1,0 +1,7 @@
+[deps]
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+WebGPU = "dad199e3-5799-4fab-9790-d33d234725f6"
+WgpuMakie = "7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d"
+
+[sources]
+WgpuMakie = {path = "../.."}

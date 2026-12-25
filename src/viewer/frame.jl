@@ -280,7 +280,7 @@ end
 function features_of(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
-    features = Features(0)
+    features = has_painter(plot) ? PAINTED : Features(0)
     has_array(plot, roles.clip_planes) && (features |= CUT)
     is_picture = false
     if has_array(plot, roles.color)
@@ -296,12 +296,13 @@ function features_of(core::At{Core}, plot::At{Plot})
         value_of(plot, kind, roles.strokewidth) != 0 && (features |= RIM)
         value_of(plot, kind, roles.glowwidth) > 0 && (features |= RIM)
     end
-    kind.pieces == EACH_STRING && return CURVES
+    kind.pieces == EACH_STRING && return CURVES | features & PAINTED
     if value_of(plot, kind, roles.written) > 0
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
     is_flat = kind.pieces in (EACH_POINT, EACH_SEGMENT)
-    is_flat && plot.opaque && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
+    ## A painter can make a pixel see-through.
+    is_flat && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
     kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) == 1 && (features |= SQUARE)
     plot.see_through && (features |= SEE_THROUGH)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
@@ -326,6 +327,7 @@ end
 
 # Bring the plot on the graphics card up to date: its shared values, its pipeline, and the group of its buffers.
 function update!(core::At{Core}, plot::At{Plot})
+    has_painter(plot) && send_painter!(core, plot)
     made = 0
     for number in plot.arrays
         number == 0 || (made += core.figure.arrays[number].made)
@@ -366,6 +368,7 @@ function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::
     for added in added_buffers(features)
         added.access == NO_ACCESS || push!(list, buffer_of(core, plot, added.name, which))
     end
+    features & PAINTED != 0 && features & COMPUTES == 0 && push!(list, plot.paint)
     return list
 end
 function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
@@ -379,9 +382,12 @@ end
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
 function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::Features)
     computes = features & COMPUTES != 0
+    ## A computation needs only the places of the pieces, and not their colors.
+    computes && (features &= ~PAINTED)
     ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
     covers = !computes && hides(core, plot)
     key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1)
+    features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
     sources = empty!(core.sources)
     bindings = empty!(core.bindings)
     push!(bindings, Binding(READS_UNIFORM, computes ? COMPUTING : VERTEX | FRAGMENT))
@@ -395,11 +401,12 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
     for added in added_buffers(features)
         added.access == NO_ACCESS || push!(bindings, Binding(added.access, added.stages))
     end
+    features & PAINTED != 0 && push!(bindings, Binding(READS_UNIFORM, FRAGMENT))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
-    shader_text!(empty!(core.shader), kind, body, sources, features, covers)
+    shader_text!(empty!(core.shader), kind, body, sources, features, covers, plot.painter.text)
     if computes
         compute_pipeline!(core.commands, id, core.shader, bindings)
     else
@@ -569,7 +576,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | SEE_THROUGH | LAYERS | LISTED | THINNED) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | SEE_THROUGH | LAYERS | LISTED | THINNED | PAINTED) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             if plot.way != ALL_PIECES
                 own_group = plot.selection.rest[2]

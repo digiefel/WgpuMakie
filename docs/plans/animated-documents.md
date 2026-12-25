@@ -118,6 +118,8 @@ figure.move(1, 2, 0.5)   // halfway from the points to the fit
 figure.draw(devicePixelRatio)
 ```
 
+`describe(figure, shader)` puts a `WgpuMakie.Shader` into the description, so the page can play functions written in Julia.
+
 Each part of a figure has a name, such as `axis 1/x axis/ticklabels`, and parts with the same name in both figures are the
 same thing. They move and change their colors, ticks stay at their values while the axis changes its limits, a text
 that changes melts and becomes solid again, a new text is written, and all other new parts fade in.
@@ -164,9 +166,9 @@ and may be replaced.
   shrink, melt or are written.
 - **A slider joins Typst and Julia by its name**: a value `k` in Julia and a slider `k` in Typst are the same value, the way
   two parts with the same name are the same object.
-- TODO: a public way to write an animation of WgpuMakie. Today, internal functions let the graphics card run a function of
-  Julia on the arrays of a plot at each refresh, without end (`src/animations.jl`). The transitions that WgpuMakie brings, such
-  as mixing, fading and melting, are shaders too, so both should be written in one way.
+- **A timeline of Grafico plays with the shaders of WgpuMakie.** The author decided this. `display(timeline)` calls
+  `WgpuMakie.play!` for each step, so the grammar of animation in Grafico says what changes, and a `WgpuMakie.Shader` says how
+  it gets there.
 - TODO: the light description of a transition (how a new part enters, how long it takes) belongs to Tanim, written in
   Typst next to the slide. To settle: which of the two wins if Grafico chose another way for the same part.
 - TODO: printing a document, and reading it in a browser without WebGPU. The saved picture could serve both.
