@@ -94,30 +94,33 @@ end
 # ## Without it
 
 # The same as `limits.wgsl`.
-function limits_between(plot, points, (left, right))
-    low, high = Point2d(Inf), Point2d(-Inf)
-    function add_segment(a, b)
-        ax, ay, bx, by = Float64(a[1]), Float64(a[2]), Float64(b[1]), Float64(b[2])
-        isfinite(ax + ay + bx + by) && max(ax, bx) >= left && min(ax, bx) <= right || return
-        s, t = ax == bx ? (0.0, 1.0) : clamp.((left - ax, right - ax) ./ (bx - ax), 0, 1)
-        for share in (s, t)
-            p = Point2d(ax * (1 - share) + bx * share, ay * (1 - share) + by * share)
-            low, high = min.(low, p), max.(high, p)
-        end
-        return
-    end
+function limits_between(plot, points, ends)
+    box = (Inf, Inf, -Inf, -Inf)
     if plot isa Lines
-        foreach(i -> add_segment(points[i], points[i + 1]), firstindex(points):(lastindex(points) - 1))
+        for i in firstindex(points):(lastindex(points) - 1)
+            box = with_segment(box, points[i], points[i + 1], ends)
+        end
     elseif plot isa LineSegments
-        foreach(i -> add_segment(points[i], points[i + 1]), firstindex(points):2:(lastindex(points) - 1))
+        for i in firstindex(points):2:(lastindex(points) - 1)
+            box = with_segment(box, points[i], points[i + 1], ends)
+        end
     elseif plot isa Makie.Mesh
         for face in plot.faces[], (i, k) in ((1, 2), (2, 3), (3, 1))
-            add_segment(points[face[i]], points[face[k]])
+            box = with_segment(box, points[face[i]], points[face[k]], ends)
         end
     else
         for p in points
-            isfinite(p[1] + p[2]) && left <= p[1] <= right && add_segment(p, p)
+            box = with_segment(box, p, p, ends)
         end
     end
-    return (low..., high...)
+    return box
+end
+
+# The box, made larger for the part of a straight line from `a` to `b` that is between the two values of x.
+function with_segment(box, a, b, (left, right))
+    ax, ay, bx, by = Float64(a[1]), Float64(a[2]), Float64(b[1]), Float64(b[2])
+    isfinite(ax + ay + bx + by) && max(ax, bx) >= left && min(ax, bx) <= right || return box
+    s, t = ax == bx ? (0.0, 1.0) : clamp.((left - ax, right - ax) ./ (bx - ax), 0.0, 1.0)
+    x1, y1, x2, y2 = ax * (1 - s) + bx * s, ay * (1 - s) + by * s, ax * (1 - t) + bx * t, ay * (1 - t) + by * t
+    return (min(box[1], x1, x2), min(box[2], y1, y2), max(box[3], x1, x2), max(box[4], y1, y2))
 end
