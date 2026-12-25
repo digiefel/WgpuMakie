@@ -33,8 +33,8 @@ function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"t
         messages = copy(describe!(description, scene; figure))
         page, folder = folder_of(io), screen.config.folder
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
-        arrays, files = save_arrays(description.new_arrays, page, folder)
-        contents = object(; size = size(scene), files, structure(description, scene, figure)...)
+        arrays, files = save_arrays(description, page, folder)
+        contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
         write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture), structure = json(contents),
             description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
     end
@@ -105,18 +105,31 @@ end
 const LARGE_ARRAY = 16 * 1024
 
 # Save the large arrays. Returns those that stay in the page, and the addresses of the files of the others by their numbers.
-save_arrays(arrays, page, folder::Nothing) = arrays, Dict{String, String}()
-function save_arrays(arrays, page, folder)
-    is_large(many) = Desktop.count_bytes(many) >= LARGE_ARRAY
+save_arrays(description, page, folder::Nothing) = description.new_arrays, Dict{String, String}()
+function save_arrays(description, page, folder)
+    arrays, own = description.new_arrays, sums(description)
+    goes_out(number, many) = Desktop.count_bytes(many) >= LARGE_ARRAY && number ∉ own
     files = Dict{String, String}()
     for (number, many) in arrays
-        is_large(many) || continue
+        goes_out(number, many) || continue
         bytes = array_bytes(many)
         file = joinpath(folder, bytes2hex(sha256(bytes))[1:16] * ".bin")
         isfile(file) || write(file, bytes)
         files[string(number)] = address(file, page)
     end
-    return filter(((_, many),) -> !is_large(many), arrays), files
+    return filter(((number, many),) -> !goes_out(number, many), arrays), files
+end
+# The arrays to which an animation adds. It does so in their own buffer, so two figures can't share it.
+function sums(description)
+    numbers = Set{UInt32}()
+    for (id, known) in description.plots
+        playing = animation_of(known.plot)
+        isnothing(playing) && continue
+        for shader in playing.shaders, name in shader.adds
+            push!(numbers, first(description.arrays[array_key(id, name)]))
+        end
+    end
+    return numbers
 end
 
 # ## The structure
@@ -208,11 +221,8 @@ function attribute_part(description, plot, name, values)
     takes = name == "color" ? (haskey(values, "colormap") ? (; f32 = 1, u8 = 4) : (; u8 = 4)) : (; f32 = name == "position" ? 3 : 1)
     value isa Many || return object(; name, takes, value = value isa Colorant ? [red(value), green(value), blue(value), Colors.alpha(value)] : value)
     array = first(description.arrays[(UInt64(objectid(plot)), name)])
-    many = get(description.new_arrays, array, nothing)
-    ## The graphics card computes the first values.
-    isnothing(many) && return object(; name, takes, value = nothing)
-    name == "position" && (takes = (; f32 = many.width))
-    return object(; name, takes, array, type = type_name(number_type(many)), many.width, size = size(many.values))
+    name == "position" && (takes = (; f32 = value.width))
+    return object(; name, takes, array, type = type_name(number_type(value)), size = size(value.values), is_computed = !has_values(value))
 end
 
 animation_part(description, ::Nothing, id) = nothing

@@ -83,8 +83,9 @@ save("sky.html", sky; folder = "figures")
 save("diagram.html", diagram; folder = "figures")
 ```
 
-`save` puts the viewer into this folder, and the large arrays of the figures. Figures with equal arrays share their files. Each of the two pages
-still shows its figure, but needs a web server, because browsers load no files from the disk. Your page draws both on one canvas:
+`save` puts the viewer into this folder, and the large arrays of the figures. Figures with equal arrays share their files, and on one canvas also
+the memory of the graphics card. Each of the two pages still shows its figure, but needs a web server, because browsers load no files from the disk.
+Your page draws both on one canvas:
 
 ```html
 <canvas id="canvas" width="1200" height="900"></canvas>
@@ -116,7 +117,14 @@ space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // the camer
 flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, right, low and high
 ```
 
-A plot also shows its present values, such as `ax.scene.plots[0].markersize`. A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
+A plot also shows its present values, such as `ax.scene.plots[0].markersize`. Values of all points, such as `positions`, are only on the graphics
+card, and `await` gives the page a copy, also of points that an animation has moved:
+
+```js
+const points = await ax.scene.plots[0].positions                    // a Float32Array: x, y, x, y, …
+```
+
+A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
 and the page changes those.
 
 `dataLimits` gives the lowest and the highest y of a plot between two values of x, so that a view can follow the data as the reader zooms. The
@@ -124,6 +132,25 @@ answer comes from the graphics card, one or two pictures later:
 
 ```js
 const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)
+```
+
+New data can also come from the page. Save the figure with an empty plot and fixed limits:
+
+```julia
+ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))
+lines!(ax, Point2f[])
+save("live.html", fig; folder = "figures")
+```
+
+Whenever new points arrive, for example through a `WebSocket`, give the plot all of its points:
+
+```js
+const live = await viewer.load('live.html'), line = live.content[0].scene.plots[0], points = []
+socket.onmessage = ({ data }) => {
+  points.push(...JSON.parse(data))                                  // x, y, x, y, …
+  line.change({ positions: new Float32Array(points) })
+  viewer.draw(live)
+}
 ```
 
 A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie

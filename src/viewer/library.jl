@@ -101,9 +101,26 @@ function viewer_limits(core::Address, state::UInt32, plot::UInt32, left::Float32
     return answer!(core, find_limits!(core, state, plot % Int, left, right, width % Int, height % Int, px, corner))
 end
 
+"""
+Before the figure `state` is read, let its array `number` use the buffer of the array `other` of the figure `from`, which has the same values. Returns 1 if it
+does, and the message of the figure then needs no values for this array. Returns 0 if the other figure has changed the array.
+"""
+viewer_share(core::Address, state::UInt32, number::UInt32, from::UInt32, other::UInt32) =
+    UInt32(share_array!(At{Core}(core), state % Int, number % Int, from % Int, other % Int))
+
+"""
+Where the graphics card has the array `number` of the figure `state`: the lower 32 bits are the number of its buffer, and the upper ones how many bytes the
+array has.
+"""
+function viewer_array(core::Address, state::UInt32, number::UInt32)
+    array = At{Core}(core).states[state % Int].arrays[number % Int]
+    return UInt64(array.bytes) << 32 | array.buffer
+end
+
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
     (viewer_open, (UInt32,)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
-    (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
+    (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
+    (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
 ]
