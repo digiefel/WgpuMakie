@@ -136,6 +136,8 @@ struct Plot <: Record
     # How many strings a text has.
     strings::Int
     change::Change
+    # Whether it fades in turns with a plot in the same place, in the figure between two states: see `find_turns!`.
+    takes_turns::Bool
     ticks::Ticks
     step::Step
     # What colors its pixels: `painter` always, and `passing` in its place while a transition brings the plot here.
@@ -283,6 +285,7 @@ end
 # The ticks of `plot`, which move with their axis, and the buffers for their points and for how much of each shows. `others` are the ticks of the
 # axis in the other figure. These are two lists if a new transition stopped the one before, where some ticks were coming and others going, and
 # otherwise the second is 0. `alone` tells that the other figure lacks the axis. A tick that `shrinks` gets shorter when it disappears.
+# `takes_turns` is that of its plot.
 struct MovingTicks
     plot::Int
     points::UInt32
@@ -292,6 +295,7 @@ struct MovingTicks
     is_first::Bool
     alone::Bool
     shrinks::Bool
+    takes_turns::Bool
 end
 
 # The figure between two states. `scenes` and `plots` say which part of the first and of the second state each part of `figure`
@@ -589,7 +593,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))

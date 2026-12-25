@@ -398,6 +398,23 @@ end
         @test is_color(transition(second, first)(0.25)[50, 50], Makie.RGBf(0.25, 0.25, 0.25))
     end
 
+    @testset "A plot waits until another one in its place is gone, and only then" begin
+        ## Two scenes beside each other. In the left one, a blue square takes the place of a red one. In the right one, a green square is added.
+        function squares(is_first)
+            fig = Figure(size = (200, 100))
+            left, right = (Scene(fig.scene; viewport = Rect2i(x, 0, 100, 100), camera = campixel!) for x in (0, 100))
+            is_first ? poly!(left, Rect2f(20, 20, 60, 60); color = :red) : scatter!(left, [50], [50]; marker = :rect, markersize = 90, color = :blue)
+            is_first || poly!(right, Rect2f(20, 20, 60, 60); color = :lime)
+            return fig
+        end
+        at = transition(squares(true), squares(false))
+        early, late = copy(at(0.3)), copy(at(0.7))
+        redness((red, green, blue)) = Int(red) - Int(blue)
+        @test redness(early[50, 50]) > 100 && early[50, 50][2] == early[50, 50][3]
+        @test redness(late[50, 50]) < -100 && late[50, 50][1] == late[50, 50][2]
+        @test is_color(early[150, 50], Makie.RGBf(0.7, 1, 0.7))
+    end
+
     @testset "A shader says how a part appears" begin
         (empty, _), (full, scene) = pixels_scene(), pixels_scene()
         lines!(scene, [0, 100], [80, 80]; linewidth = 10, color = :black)

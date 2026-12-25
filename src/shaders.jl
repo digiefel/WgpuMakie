@@ -125,7 +125,7 @@ end
 The transitions that WgpuMakie brings, ready to use without WebGPU.jl. They are for what comes, goes, or can't be mixed, such as two lines of which
 one is dashed. What both versions of a figure have is mixed: it moves and changes its colors.
 
-- `Shaders.Fade`: it becomes transparent.
+- `Shaders.Fade`: it becomes transparent. Where one plot disappears and another one appears, the first is gone before the second comes.
 - `Shaders.Shrink`: a line gets thin, and a marker or a text gets small. A mesh, a band and an image fade.
 - `Shaders.Melt`: a text melts and becomes solid again as the other one. Without another one, it is written. All else fades.
 - `Shaders.Write`: a pen draws the outlines of a text, which then fill. All else fades.

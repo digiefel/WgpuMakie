@@ -16,6 +16,15 @@
 # while the other appears. The `change` of the second one says how: they fade, shrink, melt (`melting.wgsl`), or are written,
 # and what disappears does the same backwards.
 #
+# If one plot fades in where another one fades out, they take turns, so that neither shows through the other. A plot that has its place for itself takes the
+# whole time:
+#
+#     moment                0       0.4  0.6       1
+#     first figure's plot   ████████▓▓▒▒░░                fades out in 0.6 of the time
+#     second figure's plot          ░░▒▒▓▓████████        waits, then fades in
+#
+#     a plot that is added  ░░░░▒▒▒▒▒▒▓▓▓▓▓▓██████        nothing disappears there
+#
 # Mixed points move on straight lines. For any other way, the plot can bring a *step*: a function that computes the arrays of the plot from
 # those of both figures and the moment, for each point on its own. `transitions.jl` in WgpuMakie explains how to write one in Julia. For a plot that
 # appears or disappears, the arrays of both figures are those of the figure that has it, and its presence is 0 in the other one.
@@ -174,6 +183,7 @@ function pair_plots!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{
     for (i, plot) in enumerate(a.plots)
         is_visible(a, plot) && !paired[i] && add_plot!(core, between, i, 0, plot.change)
     end
+    find_turns!(core, between, a, b)
     ## Each plot of ticks needs those with the same name in the other figure.
     came, left = new!(between.region, Index(between.region)), new!(between.region, Index(between.region))
     for (i, k) in between.plots
@@ -198,6 +208,77 @@ function pair_plots!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{
     end
     return nothing
 end
+
+# ## Turns
+
+# Find the plots that fade in turns, by blocks of the figure: the parts of a block, such as the frame and the title of an axis, go with its data. Two
+# blocks are in each other's way if their data areas overlap and one has data that fades out while the other has data that fades in. They
+# can be one and the same block.
+function find_turns!(core::At{Core}, between::At{Between}, a::At{Figure}, b::At{Figure})
+    figure = between.figure
+    blocks, places = new_list!(Int, between.region), new_list!(NTuple{4, Float32}, between.region)
+    ## Whether data of a block fades out, fades in, and whether the block takes turns.
+    leaves, comes, turns = new_list!(Bool, between.region), new_list!(Bool, between.region), new_list!(Bool, between.region)
+    foreach(list -> set_all!(list, false, length(figure.scenes)), (leaves, comes, turns))
+    for n in 1:length(figure.scenes)
+        push!(blocks, block_of(figure, n))
+        push!(places, NOWHERE)
+    end
+    for (n, (i, k)) in enumerate(between.scenes)
+        blocks[n] == n || (places[blocks[n]] = around(places[blocks[n]], (k == 0 ? a.scenes[i] : b.scenes[k]).shown))
+    end
+    for (n, (i, k)) in enumerate(between.plots)
+        plot = figure.plots[n]
+        block = blocks[plot.scene]
+        ## A block with a scene for its data has only its own parts, such as a frame, outside of that.
+        fades_by_default(plot, i, k) && !has_ticks(i == 0 ? b.plots[k] : a.plots[i]) && (block != plot.scene || places[block] == NOWHERE) || continue
+        (k == 0 ? leaves : comes)[block] = true
+    end
+    for (n, (i, k)) in enumerate(between.scenes)
+        places[n] == NOWHERE && (places[n] = (k == 0 ? a.scenes[i] : b.scenes[k]).shown)
+    end
+    for i in 1:length(blocks), k in 1:length(blocks)
+        leaves[i] && comes[k] && are_overlapping(places[i], places[k]) && (turns[i] = turns[k] = true)
+    end
+    for (n, (i, k)) in enumerate(between.plots)
+        plot = figure.plots[n]
+        plot.takes_turns = turns[blocks[plot.scene]] && fades_by_default(plot, i, k)
+    end
+    return nothing
+end
+const NOWHERE = (0.0f0, 0.0f0, 0.0f0, 0.0f0)
+
+# Whether only one figure has the plot, and no function of the user moves or colors it on the way.
+fades_by_default(plot::At{Plot}, i::Int, k::Int) = (i == 0 || k == 0) && plot.change == FADES && plot.step.pipeline == 0 && plot.moment < 0
+
+# The scene of the block that scene `i` belongs to: the one right below the scene of the whole figure.
+function block_of(figure::At{Figure}, i::Int)
+    ## In a damaged message, scenes can be each other's parents.
+    for _ in figure.scenes
+        parent = figure.scenes[i].parent
+        (parent == 0 || figure.scenes[parent].parent == 0) && return i
+        i = parent
+    end
+    return fault()
+end
+
+# The smallest rectangle around two. Each has its left and bottom edge, its width and its height.
+function around(a::NTuple{4, Float32}, b::NTuple{4, Float32})
+    a == NOWHERE && return b
+    x, y = min(a[1], b[1]), min(a[2], b[2])
+    return (x, y, max(a[1] + a[3], b[1] + b[3]) - x, max(a[2] + a[4], b[2] + b[4]) - y)
+end
+# Whether two rectangles share more than an edge.
+are_overlapping(a::NTuple{4, Float32}, b::NTuple{4, Float32}) =
+    min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) > 1 && min(a[2] + a[4], b[2] + b[4]) - max(a[2], b[2]) > 1
+
+# How much of its opacity a plot has that `share` of the time has brought here, or has left of its way out.
+function opacity(share::Float32, takes_turns::Bool)
+    takes_turns || return share
+    seen = clamp((share - 0.4f0) / 0.6f0, 0.0f0, 1.0f0)
+    return seen^2 * (3 - 2seen)
+end
+
 is_moving(core::At{Core}, between::At{Between}, n::Int) = has_array(between.figure.plots[n], KINDS[between.figure.plots[n].kind].roles.presence)
 
 has_ticks(plot::At{Plot}) = !isempty(plot.ticks.values)
@@ -641,7 +722,7 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             if plot.change == SHRINKS && !has_ticks(own) && !(kind.pieces in (EACH_FACE, ONE_BOX))
                 shrink!(plot, own, kind, share)
             else
-                plot.values[presence] = share * own.values[presence]
+                plot.values[presence] = opacity(share, plot.takes_turns) * own.values[presence]
             end
             if moves_by_step(own, kind)
                 are_in_picture!(plot, kind)
@@ -730,7 +811,7 @@ function move_ticks!(core::At{Core}, between::At{Between}, number::Int, own::At{
     presence = new_array!(core, between, Source(DECIMAL, 1), (count, 1), 1)
     plot.arrays[kind.roles.position] = share!(between.figure, points)
     plot.arrays[kind.roles.presence] = share!(between.figure, presence)
-    push!(between.ticks, MovingTicks(number, points.buffer, presence.buffer, own.ticks, others, is_first, alone, plot.change == SHRINKS && kind.pieces == EACH_SEGMENT))
+    push!(between.ticks, MovingTicks(number, points.buffer, presence.buffer, own.ticks, others, is_first, alone, plot.change == SHRINKS && kind.pieces == EACH_SEGMENT, plot.takes_turns))
     return nothing
 end
 
@@ -766,7 +847,7 @@ end
 function share_of(moving::MovingTicks, i::Int, away::Float32)
     own = moving.own
     before = isempty(own.shares) ? 1.0f0 : own.shares[i]
-    moving.alone && return (1 - away) * before
+    moving.alone && return opacity(1 - away, moving.takes_turns) * before
     ## How much of the same tick shows in the other figure, and whether that has one with other letters.
     shown, both, has_other = 0.0f0, false, false
     for other in moving.others
