@@ -4,7 +4,7 @@
 #
 #     ┌ <file name>.html ─────────────────────────────────────────────────────────────┐
 #     │ picture        the figure as a PNG, which shows at once                       │
-#     │ parts          the names of all parts, and what can change in each, as JSON   │
+#     │ structure      its scenes and plots, and what can change in each, as JSON     │
 #     │ description    the bytes of `describe!`, compressed                           │
 #     │ viewer         one JavaScript file: see `viewer_script`                       │
 #     │ script         `saved.js`, a short script that uses the viewer                │
@@ -34,9 +34,9 @@ function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"t
         page, folder = folder_of(io), screen.config.folder
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
         arrays, files = save_arrays(description.new_arrays, page, folder)
-        parts = (; size = size(scene), files, scenes = camera_parts(description, scene), plots = plot_parts(description))
+        contents = (; size = size(scene), files, structure(description, scene, figure)...)
         write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture),
-            parts = json(parts), description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
+            structure = json(contents), description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
     end
     forget!(description)
     return
@@ -51,7 +51,7 @@ function folder_of(io::IOStream)
 end
 address(file, page) = replace(relpath(file, page), '\\' => '/')
 
-function write_page(io::IO; size, title, color, picture, parts, description, viewer)
+function write_page(io::IO; size, title, color, picture, structure, description, viewer)
     width, height = size
     title = escape_html(title)
     script = read(joinpath(pkgdir(@__MODULE__), "web", "saved.js"), String)
@@ -70,7 +70,7 @@ function write_page(io::IO; size, title, color, picture, parts, description, vie
     #figure > * { position: absolute; width: 100%; height: 100% }
     </style>
     <div id="figure"><img alt="$title" src="data:image/png;base64,$(base64encode(picture))"></div>
-    <script type="application/json" id="parts">$parts</script>
+    <script type="application/json" id="structure">$structure</script>
     <script type="text/plain" id="description">$(compressed(description))</script>
     $(is_inside ? "<script type=\"importmap\">{ \"imports\": { \"viewer\": \"$viewer\" } }</script>\n" : "")<script type="module">
     $script</script>
@@ -122,51 +122,71 @@ function save_arrays(arrays, page, folder)
     return filter(((_, many),) -> !is_large(many), arrays), files
 end
 
-# ## The parts
+# ## The structure
 #
-# What a page can change in a figure, and what `figures.js` needs for it. A part has its name from `names.jl`:
+# What a page can read and change in a figure, and what `figures.js` needs for it. It has the structure of the figure in Makie. This is that of a
+# `scatter` in an `Axis`:
 #
-#     { "scenes": { "lscene 1/scene 1":   { "eyeposition": [3, 3, 3], …, "area": [10, 10, 400, 300], "camera": { "number": 4, … } },
-#                   "lscene 2/scene 1":   { "limits": [0, 10, -1, 1], …                                                        } },
-#       "plots":  { "axis 1/plots/1":     { "visible": true, "number": 3,
-#                                           "attributes": { "positions": { "name": "position", "array": 7, "width": 2, … },
-#                                                           "linewidth": { "name": "width", "value": 1.5, … } } } } }
+#     Figure                                    { "content": [{ "type": "Axis", "blockscene": 1, "scene": 2 }],
+#     └ scene                                     "scene": { "area": …, "plots": [], "children": [
+#       └ ax.blockscene: grid, ticks, …             { "area": …, "plots": […], "children": [
+#         └ ax.scene: what the user plots             { "area": …, "plots": [{ "type": "Scatter", "visible": true, "number": 27, "plots": [],
+#                                                                               "attributes": { "positions": { "name": "position", "array": 7, … },
+#                                                                                               "color": { "name": "color", "value": [0, 0, 1, 1], … } } }],
+#                                                       "children": [] }] }] } }
+#
+# A block of `content` names its scenes by their numbers, counted from 0 in the order of this text. A scene whose camera can move also has the
+# place of the camera, and `camera` with what `figures.js` needs to move it. A plot that consists of others has no `number`.
 
 all_scenes(scene::Scene) = [scene; reduce(vcat, all_scenes.(scene.children); init = Scene[])]
 
-# The scenes with a camera that Makie can move: a `Camera3D`, or the `Camera2D` of a flat scene. `area` is the place of the scene in the figure: left,
-# bottom, width and height. The function for the camera is in `gen/makie/camera.jl`, which also says what it reads. Makie turns a 3D scene around `axis`
-# when the user drags it to the side.
-function camera_parts(description::Description, root::Scene)
-    scenes = filter(scene -> Makie.cameracontrols(scene) isa Union{Makie.Camera2D, Makie.Camera3D} && scene.visible[], all_scenes(root))
-    return Pair[name_of(description, scene) => camera_part(scene, Makie.cameracontrols(scene), description.scenes[UInt64(objectid(scene))]) for scene in scenes]
+function structure(description::Description, root::Scene, figure)
+    scenes = all_scenes(root)
+    return (; scene = scene_part(description, root), content = isnothing(figure) ? [] : [block_part(block, scenes) for block in figure.content])
 end
+function block_part(block, scenes)
+    number(name) = findfirst(scene -> scene === getproperty(block, name), scenes) - 1
+    names = filter(name -> hasproperty(block, name) && getproperty(block, name) in scenes, [:blockscene, :scene])
+    return Pair[:type => nameof(typeof(block)); [name => number(name) for name in names]]
+end
+
+# `area` is the place of the scene in the figure: left, bottom, width and height.
+function scene_part(description::Description, scene::Scene)
+    number = get(description.scenes, UInt64(objectid(scene)), nothing)
+    camera = isnothing(number) || !scene.visible[] ? (;) : camera_part(scene, Makie.cameracontrols(scene), number)
+    return (; area = first(place_of(scene)), camera..., plots = [plot_part(description, plot) for plot in scene.plots],
+        children = [scene_part(description, child) for child in scene.children])
+end
+
+# The place of a camera that Makie can move: a `Camera3D`, or the `Camera2D` of a flat scene. The function for the camera is in `gen/makie/camera.jl`,
+# which also says what it reads. Makie turns a 3D scene around `axis` when the user drags it to the side.
+camera_part(scene::Scene, camera, number) = (;)
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
-    return (; area = first(place_of(scene)), limits = (left, right, low, high), camera = (; number, settings = "camera_flat", lens = ()))
+    return (; limits = (left, right, low, high), camera = (; number, settings = "camera_flat", lens = ()))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings) = camera
     sphere = camera.bounding_sphere[]
     kind = settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic"
-    return (; area = first(place_of(scene)), axis = settings.fixed_axis[] ? Vec3d(0, 0, upvector[][3] < 0 ? -1 : 1) : normalize(upvector[]),
+    return (; axis = settings.fixed_axis[] ? Vec3d(0, 0, upvector[][3] < 0 ? -1 : 1) : normalize(upvector[]),
         eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
         camera = (; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r)))
 end
-name_of(description::Description, part) = description.names[UInt64(objectid(part))]
 
-function plot_parts(description::Description)
-    known = sort!(filter(known -> known.shows, collect(values(description.plots))); by = known -> known.number)
-    return Pair[name_of(description, known.plot) => plot_part(description, known) for known in known if haskey(description.names, UInt64(objectid(known.plot)))]
+function plot_part(description::Description, @nospecialize(plot::Plot))
+    known = get(description.plots, UInt64(objectid(plot)), nothing)
+    changes = isnothing(known) || !known.shows ? (;) : change_part(description, known)
+    return (; type = Makie.plotsym(typeof(plot)), visible = plot.visible[], changes..., plots = [plot_part(description, part) for part in plot.plots])
 end
-function plot_part(description::Description, known::KnownPlot)
+function change_part(description::Description, known::KnownPlot)
     plot = known.plot
     attributes = last(plot_attributes(Description(), Makie.parent_scene(plot), plot, plot.attributes))
     values = Dict(attributes)
     ## The points of a text are those of its letters.
     names = plot isa Makie.Text ? (:color,) : (:positions, :color, :linewidth)
     sizes = size_part(plot, values)
-    return (; visible = plot.visible[], known.number,
+    return (; known.number,
         attributes = [Pair[name => attribute_part(description, plot, ARRAY_NAMES[name], values) for name in names if haskey(values, ARRAY_NAMES[name])]; sizes],
         animation = animation_part(description, animation_of(plot), UInt64(objectid(plot))))
 end

@@ -107,13 +107,19 @@ The viewer draws only when the page calls `draw`, so the page decides what a scr
 runs, and the page then draws again in the next frame. The first picture of a figure needs new shaders, and until they are ready, the canvas keeps
 the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
 
-`change` gives a scene or a plot other values, which the next picture shows. `sky.scenes` and `sky.plots` have them by their names, with their present values:
+A loaded figure has the same structure as in Makie. `content` has its blocks, such as an `Axis` or an `LScene`, and each of these has a `scene` with its `plots`.
+`change` gives a scene or a plot other values, which the next picture shows:
 
 ```js
-sky.change('lscene 1/scene 1', { eyeposition: [4, 0, 2], lookat: [0, 0, 0] })                // the camera of a 3D scene
-sky.change('lscene 2/scene 1', { limits: [0, 10, -1, 1] })                                   // left, right, low and high of a scene with `cam2d!`
-sky.change('axis 1/plots/1', { positions: new Float32Array([0, 0, 1, 2]), color: [1, 0, 0, 1], markersize: 12 })   // a plot
+const [ax, space, flat] = sky.content                               // an Axis, an LScene, and an LScene with `cam2d!`
+ax.scene.plots[0].change({ color: [1, 0, 0, 1], markersize: 12 })
+ax.scene.plots[0].change({ positions: new Float32Array([0, 0, 1, 2]) })
+space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // the camera
+flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, right, low and high
 ```
+
+A plot also shows its present values, such as `ax.scene.plots[0].markersize`. A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
+and the page changes those.
 
 A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
 computes its ticks and its layout in Julia. The page that `save` writes uses the same functions, so its script is a good start for your own.

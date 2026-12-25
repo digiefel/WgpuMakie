@@ -129,31 +129,30 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   const between = await show('() => [before, after, 0.5]')
   check('a moment between two figures', await difference(between, saved('before')) > 0.01 && await difference(between, saved('after')) > 0.01)
   await matches('arrays, a color, a width and a size change', await show(`() => {
-    const [dots, line] = ['axis 1/plots/1', 'axis 1/plots/2'], { positions, color } = before.plots[dots]
-    before.change(dots, { positions: positions.values.map((_, i, all) => all[i ^ 1]), color: color.values.map(value => 1 - value), markersize: 14 })
-    before.change(line, { linewidth: 5, color: [1, 0, 0, 1] })
+    const [dots, line] = before.content[0].scene.plots, { positions, color } = dots
+    dots.change({ positions: positions.values.map((_, i, all) => all[i ^ 1]), color: color.values.map(value => 1 - value), markersize: 14 })
+    line.change({ linewidth: 5, color: [1, 0, 0, 1] })
     return [before]
   }`), 'before-changed')
   await matches('the limits of a flat scene change', await show(`() => {
-    const [name] = Object.entries(figures['flat-scene'].scenes).find(([, part]) => part.limits)
-    figures['flat-scene'].change(name, { limits: [2, 5, -2, 2] })
+    figures['flat-scene'].content[0].scene.change({ limits: [2, 5, -2, 2] })
     return [figures['flat-scene']]
   }`), 'flat-scene-changed')
   await matches('cameras with all settings', await show('() => [cameras]'), 'cameras')
   await matches('a camera moves as in Makie', await show(`() => {
-    for (const name in cameras.scenes) cameras.change(name, { eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
+    for (const { scene } of cameras.content) scene.change({ eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
     return [cameras]
   }`), 'cameras-changed')
   const wait = () => page.waitForTimeout(300)
-  const still = await show("() => { animation.change('axis 1/plots/1', { speed: 0 }); return [animation] }")
+  const still = await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }")
   await wait()
   check('a parameter stops a shader', await difference(still, await show('() => [animation]')) === 0)
-  await show("() => { animation.change('axis 1/plots/1', { speed: 0.01 }); return [animation] }")
+  await show("() => { animation.content[0].scene.plots[0].change({ speed: 0.01 }); return [animation] }")
   await wait()
   check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
-  check('a plot disappears', await difference(still, await show("() => { animation.change('axis 1/plots/1', { visible: false }); return [animation] }")) > 0.01)
-  for (const [what, change] of [['name', "'axis 9', {}"], ['value', "'axis 1/plots/1', { size: 3 }"], ['number of values', "'axis 1/plots/1', { positions: new Float32Array(3) }"]])
-    check(`a wrong ${what} is an error`, await page.evaluate(`(() => { try { figures.before.change(${change}) } catch { return true } })()`))
+  check('a plot disappears', await difference(still, await show("() => { animation.content[0].scene.plots[0].change({ visible: false }); return [animation] }")) > 0.01)
+  for (const [what, change] of [['name', '{ size: 3 }'], ['number of values', '{ positions: new Float32Array(3) }']])
+    check(`a wrong ${what} is an error`, await page.evaluate(`(() => { try { figures.before.content[0].scene.plots[0].change(${change}) } catch { return true } })()`))
   check('no errors', !errors.length, ...errors)
   server.close()
 }

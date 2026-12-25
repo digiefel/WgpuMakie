@@ -6,9 +6,9 @@
 //     viewer.draw(before)
 //     viewer.draw(before, after, 0.3)                            a moment between the two
 //     await viewer.compile(before, after)                        so that all pictures of the two show at once
-//     after.change('lscene 1/scene 1', { eyeposition: [4, 0, 2] })
-//     after.change('axis 1/plots/1', { markersize: 12 })
-//     after.scenes, after.plots                                  the names of all scenes and plots, and what can change in each
+//     const [ax, space] = after.content                          an Axis and an LScene, for example, as in Makie
+//     ax.scene.plots[0].change({ markersize: 12 })
+//     space.scene.change({ eyeposition: [4, 0, 2] })
 //
 // The viewer draws only when the page calls `draw`, and once more when the shaders for this picture are ready. Until then, the canvas keeps the
 // picture before. So scrolling, sliders and motion are up to the page. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
@@ -62,95 +62,128 @@ export async function open(canvas) {
   }
 }
 
-/** A figure in a viewer. `size` has its width and height. `scenes` and `plots` have these by their names, each with the present values of what can change. */
+/**
+ * A figure in a viewer, with the structure that it has in Makie. `size` is its width and height, `content` has its blocks, such as an `Axis`, and
+ * `scene` is the scene of the whole figure.
+ */
 class Figure {
-  #write
+  constructor({ size, scene, content, arrays }, state, write, camera) {
+    // `lastArray` is the highest number of an array, so that a new one gets another.
+    const viewer = { write, camera, arrays, lastArray: Math.max(...arrays.keys()) }, scenes = []
+    Object.assign(this, { state, size, scene: new Scene(scene, viewer, scenes) })
+    this.content = content.map(block => new Block(block, scenes))
+  }
+}
+
+/** What the figure consists of, such as an `Axis` or a `Legend`: its `type`, its `scene` with what the user plots, and its `blockscene` with all else, such as ticks. */
+class Block {
+  constructor({ type, scene, blockscene }, scenes) {
+    this.type = type
+    if (scene !== undefined) this.scene = scenes[scene]
+    if (blockscene !== undefined) this.blockscene = scenes[blockscene]
+  }
+}
+
+/** A part of the figure with a camera of its own. It has `plots`, and `children`, the scenes inside it. `area` is its place in the figure: left, bottom, width and height. */
+class Scene {
+  #viewer
   #camera
-  #lastArray
-  constructor({ size, scenes, plots, arrays }, state, write, camera) {
-    Object.assign(this, { state, size, scenes: {}, plots: {} })
-    this.#write = write
+  #known
+  constructor({ camera, plots, children, ...values }, viewer, scenes) {
+    this.#viewer = viewer
     this.#camera = camera
-    this.#lastArray = Math.max(...arrays.keys())
-    for (const [name, { camera, ...part }] of Object.entries(scenes)) this.scenes[name] = withOwn(part, { camera })
-    for (const [name, { visible, ...own }] of Object.entries(plots)) {
-      const part = { visible }
-      for (const [key, { value, array, type, width }] of Object.entries(own.attributes)) part[key] = array ? { values: numbersOf(arrays.get(array), type), width } : value
-      for (const [key, { value }] of Object.entries(own.animation?.parameters ?? {})) part[key] = value
-      this.plots[name] = withOwn(part, own)
-    }
+    this.#known = ['limits', 'eyeposition', 'lookat', 'upvector'].filter(name => name in values)
+    // A block finds its scene by its place in this list.
+    scenes.push(this)
+    Object.assign(this, values, { plots: plots.map(plot => new Plot(plot, viewer)), children: children.map(child => new Scene(child, viewer, scenes)) })
+  }
+  /**
+   * Move the camera. The next picture shows it. A 3D scene has `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has
+   * `limits`: left, right, low and high, as for `limits!` in Makie. The scene of an `Axis` can't move, because Makie computes its ticks in Julia.
+   *
+   * @param {Record<string, number[]>} values
+   */
+  change(values) {
+    if (!this.#camera) fail('A page can move only a 3D scene, or a flat one with `cam2d!`.')
+    check('This scene', values, this.#known)
+    Object.assign(this, values)
+    const { number, settings, lens } = this.#camera, { limits, eyeposition, lookat, upvector, area } = this
+    const matrices = this.#viewer.camera(settings, [...limits ?? [...eyeposition, ...lookat, ...upvector], ...lens, area[2], area[3]])
+    this.#viewer.write(messages([{ op: 'put_scene', number, ...matrices }]), new Map())
+  }
+}
+
+/** A plot: its `type`, such as `Scatter`, the present values of what can change, and `plots`, the simpler ones that it consists of. */
+class Plot {
+  #viewer
+  #own
+  #known
+  constructor({ type, visible, plots, ...own }, viewer) {
+    this.#viewer = viewer
+    this.#own = own
+    Object.assign(this, { type, visible })
+    for (const [name, { value, array, type, width }] of Object.entries(own.attributes ?? {})) this[name] = array ? { values: numbersOf(viewer.arrays.get(array), type), width } : value
+    for (const [name, { value }] of Object.entries(own.animation?.parameters ?? {})) this[name] = value
+    this.#known = Object.keys(this).filter(name => name !== 'type')
+    this.plots = plots.map(plot => new Plot(plot, viewer))
   }
 
   /**
-   * Change a scene or a plot. The next picture shows it.
+   * Change the plot. The next picture shows it.
    *
-   * A 3D scene has a camera: `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has `limits`: left, right, low and high, as
-   * for `limits!` in Makie. A plot has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has
-   * them for its kind, and the parameters of its animation by their own names. `markersize` is one number. Points, colors and widths are either one value for all, such as
+   * It has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has them for its type, and the parameters of its
+   * animation by their own names. `markersize` is one number. Points, colors and widths are either one value for all, such as
    * `[1, 0, 0, 1]`, or a typed array with the numbers of all points one after the other. Positions are those after the scale of the axis: on a
    * `log10` axis, x = 100 has the position 2. A `Float32Array` of colors has a number for each point, which the colormap of the plot turns into
    * a color. A `Uint8Array` has red, green, blue and alpha for each, up to 255.
    *
-   * @param {string} name
    * @param {Record<string, number | boolean | number[] | Float32Array | Uint8Array>} values
    */
-  change(name, values) {
-    const part = this.scenes[name] ?? this.plots[name] ?? fail(`The figure has no scene or plot "${name}", but ${list({ ...this.scenes, ...this.plots })}.`)
-    const known = !part.own.camera ? part : part.limits ? { limits: 0 } : CAMERA
-    for (const key in values) if (!(key in known)) fail(`"${name}" has no "${key}" that can change, but ${list(known)}.`)
-    part.own.camera ? this.#look(part, values) : this.#set(name, part, values)
-  }
-
-  #look(part, values) {
-    Object.assign(part, values)
-    const { number, settings, lens } = part.own.camera
-    const matrices = this.#camera(settings, [...part.limits ?? [...part.eyeposition, ...part.lookat, ...part.upvector], ...lens, part.area[2], part.area[3]])
-    this.#write(messages([{ op: 'put_scene', number, ...matrices }]), new Map())
-  }
-
-  #set(name, part, values) {
-    const { number, attributes, animation } = part.own, sent = [], arrays = new Map(), changed = {}, plot = {}
-    for (const [key, value] of Object.entries(values)) {
-      const parameter = animation?.parameters[key], attribute = attributes[key]
+  change(values) {
+    const { number, attributes, animation } = this.#own, sent = [], arrays = new Map(), changed = {}, plot = {}
+    if (!number) fail(`This ${this.type} consists of other plots. Change those, which are in its \`plots\`.`)
+    check(`This ${this.type}`, values, this.#known)
+    for (const [name, value] of Object.entries(values)) {
+      const parameter = animation?.parameters[name], attribute = attributes[name]
+      let present = value
       if (parameter) {
         const { place, types } = parameter, given = [value].flat()
-        if (given.length !== types.length) fail(`"${key}" of "${name}" has ${types.length} numbers, and not ${given.length}.`)
+        if (given.length !== types.length) fail(`"${name}" of this ${this.type} has ${types.length} numbers, and not ${given.length}.`)
         // The words of all parameters, as the shader has them. `types` has a letter for each: a decimal, a whole or a natural number.
         animation.words = Uint32Array.from(animation.words)
         given.forEach((number, i) => { new { f: Float32Array, i: Int32Array, u: Uint32Array }[types[i]](animation.words.buffer)[place + i] = number })
-      } else if (key === 'visible') {
+      } else if (name === 'visible') {
         plot.visible = value
       } else if (attribute.each) {
-        for (const [name, numbers] of Object.entries(attribute.each)) changed[name] = numbers.map(number => number * value)
+        for (const [part, numbers] of Object.entries(attribute.each)) changed[part] = numbers.map(number => number * value)
       } else if (ArrayBuffer.isView(value)) {
         const type = Object.keys(TYPES).find(type => value instanceof TYPES[type]), width = attribute.takes[type]
-        if (!width) fail(`"${key}" of "${name}" can't be a ${value.constructor.name}.`)
-        if (value.length % width) fail(`"${key}" of "${name}" has ${width} numbers for each point, so ${value.length} are not a whole number of points.`)
+        if (!width) fail(`"${name}" of this ${this.type} can't be a ${value.constructor.name}.`)
+        if (value.length % width) fail(`"${name}" of this ${this.type} has ${width} numbers for each point, so ${value.length} are not a whole number of points.`)
         const count = value.length / width, size = attribute.size?.reduce((a, b) => a * b) === count ? attribute.size : [count]
-        attribute.array ??= ++this.#lastArray
+        attribute.array ??= ++this.#viewer.lastArray
         sent.push({ op: 'put_array', number: attribute.array, width, size, dtype: type })
         arrays.set(attribute.array, new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
         changed[attribute.name] = { array: attribute.array }
-        part[key] = { values: value, width }
-        continue
+        present = { values: value, width }
       } else {
         changed[attribute.name] = value
       }
-      part[key] = value
+      this[name] = present
     }
     // Something shows through a color with an alpha below 1, so the viewer has to draw what is behind it.
     if (values.color && isClear(values.color)) plot.opaque = false
     sent.push({ op: 'change_plot', number, ...plot, attributes: changed })
     if (animation) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
-    this.#write(messages(sent), arrays)
+    this.#viewer.write(messages(sent), arrays)
   }
 }
 
-// `own` is what only the class needs. A page that prints the scene or the plot doesn't see it.
-const withOwn = (part, own) => Object.defineProperty(part, 'own', { value: own })
-const CAMERA = { eyeposition: 0, lookat: 0, upvector: 0 }, TYPES = { f32: Float32Array, u8: Uint8Array }
+const TYPES = { f32: Float32Array, u8: Uint8Array }
 const fail = message => { throw new Error(message) }
-const list = names => Object.keys(names).map(name => `"${name}"`).join(', ')
+function check(what, values, known) {
+  for (const name in values) if (!known.includes(name)) fail(`${what} has no "${name}" that can change, but ${known.map(name => `"${name}"`).join(', ')}.`)
+}
 const isClear = color => color instanceof Uint8Array ? color.some((value, i) => i % 4 === 3 && value < 255) : Array.isArray(color) && color[3] < 1
 
 // An array of the file as numbers. It can begin at any byte, but numbers of 4 bytes need a multiple of 4.
@@ -176,13 +209,13 @@ function cameraOf(makie) {
 const files = new Map()
 const get = async url => { const answer = await fetch(url); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
 
-// A page of `save` has two elements with the figure: `parts` is JSON, and `description` has the bytes of `describe!`.
+// A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`.
 async function readPage(source) {
   const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
   const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
-  const parts = page.getElementById('parts'), description = page.getElementById('description')
-  if (!parts || !description) fail(`${url} is not a page that WgpuMakie saved.`)
-  const figure = JSON.parse(parts.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
+  const structure = page.getElementById('structure'), description = page.getElementById('description')
+  if (!structure || !description) fail(`${url} is not a page that WgpuMakie saved.`)
+  const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
   await Promise.all(Object.entries(figure.files).map(async ([number, name]) => {
     const file = new URL(name, url).href
     if (!files.has(file)) files.set(file, get(file).then(async answer => new Uint8Array(await answer.arrayBuffer())))
