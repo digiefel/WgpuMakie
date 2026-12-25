@@ -58,10 +58,10 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
       core.viewer_ready(id)
-      if (ask && !(waits && host.isCompiling())) frame ||= requestAnimationFrame(() => { frame = 0; id && ask && show(before) })
+      if (ask && !(waits && host.isCompiling())) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
     }, fail)
   }
-  const stop = () => { host.close(); core.viewer_close(id); id = undefined }
+  const stop = () => { cancelAnimationFrame(frame); frame = 0; host.close(); core.viewer_close(id); id = undefined }
   // Run the commands of an answer of the core: see `library.jl`. `isHidden` gets the third number of the answer.
   const run = (answer, isHidden = () => false) => {
     const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
@@ -72,7 +72,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     // A new size has cleared the canvas, so it needs a picture at once.
     if (unfinished > 1 && size === `${canvas.width} ${canvas.height}`) {
       // A page that draws at each refresh does so before the second one.
-      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { frame = 0; id && show(before) }) })
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { frame = 0; show(before) }) })
       return true
     }
     const isCompiling = host.isCompiling()
