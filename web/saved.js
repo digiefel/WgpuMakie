@@ -1,5 +1,5 @@
-// This page shows the figure as large as the window allows. Change it as you like: `viewer.draw` draws, and `figure.change` changes a part.
-// `figure.parts` lists the parts.
+// This page shows the figure as large as the window allows. Change it as you like: `viewer.draw` draws, and `figure.change` changes a scene or a plot.
+// `figure.scenes` and `figure.plots` list them.
 import { open } from 'viewer'
 
 const box = document.getElementById('figure'), canvas = document.createElement('canvas')
@@ -18,7 +18,7 @@ function draw() {
 const later = () => { if (isSeen) frame ||= requestAnimationFrame(draw) }
 
 // The picture of the figure stays until the viewer can draw it.
-await viewer.prepare(figure)
+await viewer.compile(figure)
 draw()
 box.replaceChildren(canvas)
 new ResizeObserver(later).observe(box)
@@ -30,7 +30,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const unit = a => a.map(value => value / Math.sqrt(dot(a, a)))
 const turned = (a, axis, angle) => a.map((value, i) => Math.cos(angle) * value + Math.sin(angle) * cross(axis, a)[i] + (1 - Math.cos(angle)) * dot(axis, a) * axis[i])
 
-const scenes = Object.entries(figure.parts).filter(([, part]) => part.eyeposition).map(([name, part]) => ({ name, ...part, turn: 0, tilt: 0 }))
+const scenes = Object.entries(figure.scenes).filter(([, part]) => part.eyeposition).map(([name, part]) => ({ name, ...part, turn: 0, tilt: 0 }))
 // Places in a figure count from its lower left corner. A scene inside another one comes after it.
 const sceneAt = ({ clientX, clientY }) => {
   const { left, bottom, width } = box.getBoundingClientRect(), unit = figure.size[0] / width, x = (clientX - left) * unit, y = (bottom - clientY) * unit

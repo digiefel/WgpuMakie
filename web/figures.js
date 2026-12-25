@@ -5,10 +5,10 @@
 //     const before = await viewer.load('before.html'), after = await viewer.load('after.html')
 //     viewer.draw(before)
 //     viewer.draw(before, after, 0.3)                            a moment between the two
-//     await viewer.prepare(before, after)                        so that all pictures of the two show at once
+//     await viewer.compile(before, after)                        so that all pictures of the two show at once
 //     after.change('lscene 1/scene 1', { eyeposition: [4, 0, 2] })
 //     after.change('axis 1/plots/1', { markersize: 12 })
-//     after.parts                                                the names of all parts, and what can change in each
+//     after.scenes, after.plots                                  the names of all scenes and plots, and what can change in each
 //
 // The viewer draws only when the page calls `draw`, and once more when the shaders for this picture are ready. Until then, the canvas keeps the
 // picture before. So scrolling, sliders and motion are up to the page. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
@@ -56,35 +56,33 @@ export async function open(canvas) {
      *
      * @param {...Figure} figures
      */
-    prepare: (...figures) => core.prepare(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]])),
+    compile: (...figures) => core.compile(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]])),
     /** Give all memory back. */
     close: () => core.close(),
   }
 }
 
-/** A figure in a viewer. `size` has its width and height, and `parts` all its parts by their names, each with the present values of what can change. */
+/** A figure in a viewer. `size` has its width and height. `scenes` and `plots` have these by their names, each with the present values of what can change. */
 class Figure {
   #write
   #camera
   #lastArray
   constructor({ size, scenes, plots, arrays }, state, write, camera) {
-    Object.assign(this, { state, size, parts: {} })
+    Object.assign(this, { state, size, scenes: {}, plots: {} })
     this.#write = write
     this.#camera = camera
     this.#lastArray = Math.max(...arrays.keys())
-    for (const [name, { camera, ...part }] of Object.entries(scenes)) this.#add(name, part, { camera })
+    for (const [name, { camera, ...part }] of Object.entries(scenes)) this.scenes[name] = withOwn(part, { camera })
     for (const [name, { visible, ...own }] of Object.entries(plots)) {
       const part = { visible }
       for (const [key, { value, array, type, width }] of Object.entries(own.attributes)) part[key] = array ? { values: numbersOf(arrays.get(array), type), width } : value
       for (const [key, { value }] of Object.entries(own.animation?.parameters ?? {})) part[key] = value
-      this.#add(name, part, own)
+      this.plots[name] = withOwn(part, own)
     }
   }
-  // `own` is what only this class needs. A page that prints the part doesn't see it.
-  #add(name, part, own) { this.parts[name] = Object.defineProperty(part, 'own', { value: own }) }
 
   /**
-   * Change a part. The next picture shows it.
+   * Change a scene or a plot. The next picture shows it.
    *
    * A 3D scene has a camera: `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has `limits`: left, right, low and high, as
    * for `limits!` in Makie. A plot has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has
@@ -97,7 +95,7 @@ class Figure {
    * @param {Record<string, number | boolean | number[] | Float32Array | Uint8Array>} values
    */
   change(name, values) {
-    const part = this.parts[name] ?? fail(`The figure has no part "${name}", but ${list(this.parts)}.`)
+    const part = this.scenes[name] ?? this.plots[name] ?? fail(`The figure has no scene or plot "${name}", but ${list({ ...this.scenes, ...this.plots })}.`)
     const known = !part.own.camera ? part : part.limits ? { limits: 0 } : CAMERA
     for (const key in values) if (!(key in known)) fail(`"${name}" has no "${key}" that can change, but ${list(known)}.`)
     part.own.camera ? this.#look(part, values) : this.#set(name, part, values)
@@ -148,6 +146,8 @@ class Figure {
   }
 }
 
+// `own` is what only the class needs. A page that prints the scene or the plot doesn't see it.
+const withOwn = (part, own) => Object.defineProperty(part, 'own', { value: own })
 const CAMERA = { eyeposition: 0, lookat: 0, upvector: 0 }, TYPES = { f32: Float32Array, u8: Uint8Array }
 const fail = message => { throw new Error(message) }
 const list = names => Object.keys(names).map(name => `"${name}"`).join(', ')

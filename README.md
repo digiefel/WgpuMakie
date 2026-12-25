@@ -105,9 +105,9 @@ The page sets the size of the canvas. The figure is then as large as it fits, an
 
 The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns true while an animation
 runs, and the page then draws again in the next frame. The first picture of a figure needs new shaders, and until they are ready, the canvas keeps
-the picture before. `await viewer.prepare(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
+the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
 
-`change` gives a part of a figure other values, which the next picture shows. `sky.parts` has all parts by their names, with their present values:
+`change` gives a scene or a plot other values, which the next picture shows. `sky.scenes` and `sky.plots` have them by their names, with their present values:
 
 ```js
 sky.change('lscene 1/scene 1', { eyeposition: [4, 0, 2], lookat: [0, 0, 0] })                // the camera of a 3D scene

@@ -339,7 +339,7 @@ end
 
 symbol(name) = Libdl.dlsym(Desktop.LIBRARY(), name)
 function read_message(core, message, state)
-    room = ccall(symbol(:viewer_room), Ptr{UInt8}, (Ptr{Cvoid}, UInt32), core, length(message))
+    room = ccall(symbol(:viewer_reserve_memory), Ptr{UInt8}, (Ptr{Cvoid}, UInt32), core, length(message))
     GC.@preserve message unsafe_copyto!(room, pointer(message), length(message))
     return ccall(symbol(:viewer_read), Ptr{UInt64}, (Ptr{Cvoid}, UInt32, UInt32), core, length(message), state)
 end
