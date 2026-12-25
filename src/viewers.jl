@@ -8,7 +8,7 @@
 #     Rust, web         web/module, after `sh web/build.sh`           artifact `wgpu_makie_web`
 #     Julia, native     native, after `julia --project=gen/core       artifact `wgpu_makie_desktop`
 #                       gen/core/build.jl library`
-#     Julia, web        web/core.wasm, after `julia                   artifact `wgpu_makie_web`
+#     Julia, web        web/*.wasm, after `julia                      artifact `wgpu_makie_web`
 #                       --project=gen/core gen/core/build.jl web`
 #
 # A copy that Pkg installs never holds a build, so users always get the released one. The workflow

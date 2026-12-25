@@ -5,6 +5,7 @@ using CodecZlib: GzipCompressor
 using Colors
 using ComputePipeline
 using FileIO
+using JSON: JSON
 using FixedPointNumbers
 using FreeTypeAbstraction
 using GeometryBasics

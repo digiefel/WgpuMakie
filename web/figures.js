@@ -22,7 +22,7 @@ import { load, openFigure, unpackFigure } from './core.js'
 export async function open(canvas) {
   // `html.jl` writes the two constants: the core of the viewer and the functions of Makie.
   load(await unpack(CORE))
-  const camera = cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas)
+  const camera = cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas), files = new Map()
   let count = 0
   return {
     /**
@@ -32,7 +32,7 @@ export async function open(canvas) {
      * @returns {Promise<Figure>}
      */
     async load(source) {
-      const file = await readPage(source), state = ++count
+      const file = await readPage(source, files), state = ++count
       core.take(file.messages, file.arrays, state)
       return new Figure(file, state, (messages, arrays) => core.take(messages, arrays, state), camera)
     },
@@ -79,8 +79,8 @@ class Figure {
 class Block {
   constructor({ type, scene, blockscene }, scenes) {
     this.type = type
-    if (scene !== undefined) this.scene = scenes[scene]
-    if (blockscene !== undefined) this.blockscene = scenes[blockscene]
+    this.scene = scenes[scene]
+    this.blockscene = scenes[blockscene]
   }
 }
 
@@ -123,7 +123,11 @@ class Plot {
     this.#own = own
     Object.assign(this, { type, visible })
     for (const [name, { value, array, type, width }] of Object.entries(own.attributes ?? {})) this[name] = array ? { values: numbersOf(viewer.arrays.get(array), type), width } : value
-    for (const [name, { value }] of Object.entries(own.animation?.parameters ?? {})) this[name] = value
+    if (own.animation) own.animation.words = Uint32Array.from(own.animation.words)
+    for (const [name, parameter] of Object.entries(own.animation?.parameters ?? {})) {
+      const numbers = wordsOf(parameter, own.animation.words).map(([words, at]) => words[at])
+      this[name] = numbers.length > 1 ? numbers : numbers[0]
+    }
     this.#known = Object.keys(this).filter(name => name !== 'type')
     this.plots = plots.map(plot => new Plot(plot, viewer))
   }
@@ -140,42 +144,44 @@ class Plot {
    * @param {Record<string, number | boolean | number[] | Float32Array | Uint8Array>} values
    */
   change(values) {
-    const { number, attributes, animation } = this.#own, sent = [], arrays = new Map(), changed = {}, plot = {}
+    const { number, attributes, animation } = this.#own, sent = [], arrays = new Map(), changed = {}
     if (!number) fail(`This ${this.type} consists of other plots. Change those, which are in its \`plots\`.`)
     check(`This ${this.type}`, values, this.#known)
     for (const [name, value] of Object.entries(values)) {
       const parameter = animation?.parameters[name], attribute = attributes[name]
       let present = value
       if (parameter) {
-        const { place, types } = parameter, given = [value].flat()
-        if (given.length !== types.length) fail(`"${name}" of this ${this.type} has ${types.length} numbers, and not ${given.length}.`)
-        // The words of all parameters, as the shader has them. `types` has a letter for each: a decimal, a whole or a natural number.
-        animation.words = Uint32Array.from(animation.words)
-        given.forEach((number, i) => { new { f: Float32Array, i: Int32Array, u: Uint32Array }[types[i]](animation.words.buffer)[place + i] = number })
-      } else if (name === 'visible') {
-        plot.visible = value
-      } else if (attribute.each) {
+        const given = [value].flat(), places = wordsOf(parameter, animation.words)
+        if (given.length !== places.length) fail(`"${name}" of this ${this.type} has ${places.length} numbers, and not ${given.length}.`)
+        places.forEach(([words, at], i) => { words[at] = given[i] })
+      } else if (attribute?.each) {
         for (const [part, numbers] of Object.entries(attribute.each)) changed[part] = numbers.map(number => number * value)
       } else if (ArrayBuffer.isView(value)) {
-        const type = Object.keys(TYPES).find(type => value instanceof TYPES[type]), width = attribute.takes[type]
-        if (!width) fail(`"${name}" of this ${this.type} can't be a ${value.constructor.name}.`)
-        if (value.length % width) fail(`"${name}" of this ${this.type} has ${width} numbers for each point, so ${value.length} are not a whole number of points.`)
-        const count = value.length / width, size = attribute.size?.reduce((a, b) => a * b) === count ? attribute.size : [count]
-        attribute.array ??= ++this.#viewer.lastArray
-        sent.push({ op: 'put_array', number: attribute.array, width, size, dtype: type })
-        arrays.set(attribute.array, new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
-        changed[attribute.name] = { array: attribute.array }
-        present = { values: value, width }
-      } else {
+        const { array, ...shape } = this.#newArray(name, attribute, value)
+        sent.push({ op: 'put_array', number: array, ...shape })
+        arrays.set(array, new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
+        changed[attribute.name] = { array }
+        present = { values: value, width: shape.width }
+      } else if (attribute) {
         changed[attribute.name] = value
       }
       this[name] = present
     }
     // Something shows through a color with an alpha below 1, so the viewer has to draw what is behind it.
-    if (values.color && isClear(values.color)) plot.opaque = false
-    sent.push({ op: 'change_plot', number, ...plot, attributes: changed })
+    const clear = values.color && isClear(values.color) ? { opaque: false } : {}
+    sent.push({ op: 'change_plot', number, visible: this.visible, ...clear, attributes: changed })
     if (animation) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
     this.#viewer.write(messages(sent), arrays)
+  }
+
+  // The number and the shape of the array that gives an attribute the numbers of `value`.
+  #newArray(name, attribute, value) {
+    const dtype = Object.keys(TYPES).find(type => value instanceof TYPES[type]), width = attribute.takes[dtype], count = value.length / width
+    if (!width) fail(`"${name}" of this ${this.type} can't be a ${value.constructor.name}.`)
+    if (value.length % width) fail(`"${name}" of this ${this.type} has ${width} numbers for each point, so ${value.length} are not a whole number of points.`)
+    // A picture keeps its rows and columns if it still has as many values.
+    const size = attribute.size?.reduce((a, b) => a * b) === count ? attribute.size : [count]
+    return { array: attribute.array ??= ++this.#viewer.lastArray, width, size, dtype }
   }
 }
 
@@ -186,13 +192,18 @@ function check(what, values, known) {
 }
 const isClear = color => color instanceof Uint8Array ? color.some((value, i) => i % 4 === 3 && value < 255) : Array.isArray(color) && color[3] < 1
 
+// Where each number of a parameter is among the words of all parameters, which the shader has: an array and a place in it. `types` has a letter
+// for each number: a decimal, a whole or a natural one.
+const WORDS = { f: Float32Array, i: Int32Array, u: Uint32Array }
+const wordsOf = ({ place, types }, { buffer }) => [...types].map((type, i) => [new WORDS[type](buffer), place + i])
+
 // An array of the file as numbers. It can begin at any byte, but numbers of 4 bytes need a multiple of 4.
 function numbersOf(bytes, type) {
   const { buffer, byteOffset, byteLength } = bytes.byteOffset % 4 ? bytes.slice() : bytes
   return new TYPES[type](buffer, byteOffset, byteLength / TYPES[type].BYTES_PER_ELEMENT)
 }
 
-// Makie's function for the matrices of a camera with these settings. It reads and writes the numbers in its memory: see `gen/makie/camera.jl`.
+// Makie's function for the matrices of a camera with these settings. It reads and writes the numbers in its memory: see `gen/core/makie.jl`.
 function cameraOf(makie) {
   const place = makie.memory.grow(1) * 65536
   return (settings, given) => {
@@ -205,12 +216,11 @@ function cameraOf(makie) {
 
 // ## Reading
 
-// The arrays in files of their own. Figures that have the same array share its file, so the page loads it once.
-const files = new Map()
 const get = async url => { const answer = await fetch(url); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
 
-// A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`.
-async function readPage(source) {
+// A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
+// in files of their own, which `files` keeps by their addresses: figures with the same array share its file.
+async function readPage(source, files) {
   const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
   const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
   const structure = page.getElementById('structure'), description = page.getElementById('description')

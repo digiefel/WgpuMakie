@@ -201,7 +201,7 @@ words(value) = isempty(value) ? UInt32[] : collect(reinterpret(UInt32, [value]))
 parameter_words(playing) = [words(playing.parameters); [UInt32(count) for array in playing.arrays for count in size(array)]]
 
 # Where the parameter `name` begins among the parameters on the graphics card, counted from 0 in numbers of 32 bits. A web page without Julia
-# changes one with `figure.set(1, place, value)`, where 1 is the number of the animation in the figure.
+# changes it there: see `figures.js`.
 parameter_place(playing::Playing, name::Symbol) = Int(fieldoffset(typeof(playing.parameters), Base.fieldindex(typeof(playing.parameters), name))) ÷ 4
 
 shader(step::Shader, arrays, parameters) = step

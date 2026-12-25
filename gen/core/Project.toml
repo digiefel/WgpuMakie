@@ -3,10 +3,12 @@ CEnum = "fa961155-64e5-5f13-b03f-caf6b980ea82"
 Clang_jll = "0ee61d77-7f21-5576-8119-9fcc46b10100"
 LLVM = "929cbde3-209d-540e-8aea-75f648917ca0"
 LLD_jll = "d55e3150-da41-5e91-b323-ecfd1eec6109"
+Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 StaticCompiler = "81625895-6c0f-48fc-b932-11a18313743c"
 StaticTools = "86c06d3c-3f03-46de-9781-57580aa96d0a"
 wgpu_native_jll = "161b41f7-ee2f-590d-9572-510c935f4ac1"
 
 [compat]
+Makie = "0.24"
 StaticCompiler = "0.8.5"
 wgpu_native_jll = "~29.0.101"

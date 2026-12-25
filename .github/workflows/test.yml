@@ -27,8 +27,6 @@ jobs:
       - uses: julia-actions/cache@v2
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl web
-      - run: julia --project=gen/makie -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=gen/makie gen/makie/build.jl
       - uses: actions/upload-artifact@v4
         with:
           name: web

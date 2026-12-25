@@ -3,13 +3,9 @@
 import { Host, device } from './host.js'
 
 let program
-/** Load the core from `source`, a URL or the bytes of `core.wasm`. Without it, the file is beside this script. The page does this once for all figures. */
-export function load(source) {
-  return (program ??= (async () => {
-    // A script without an address of its own can't have a file beside it.
-    source ??= new URL('./core.wasm', import.meta.url)
-    return WebAssembly.compile(source instanceof URL || typeof source === 'string' ? await (await fetch(source)).arrayBuffer() : source)
-  })())
+/** Load the core from `source`, a URL or the bytes of `core.wasm`. The page does this once for all figures. */
+export function load(source = new URL('./core.wasm', import.meta.url)) {
+  return (program ??= (async () => WebAssembly.compile(source instanceof URL || typeof source === 'string' ? await (await fetch(source)).arrayBuffer() : source))())
 }
 
 /** The messages and the arrays of a figure description. The arrays come after the messages, each with its number and its length. */
@@ -38,7 +34,7 @@ export function unpackFigure(file) {
  * itself. Only a still figure of Makie shows each of its plots as soon as it can.
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
-  const [module, card] = await Promise.all([load(), device(fail)])
+  const [module, card] = await Promise.all([program ?? load(), device(fail)])
   const core = (await WebAssembly.instantiate(module, {})).exports
   // `ask` asks the core for the last picture again. `waits` says that this picture still has to reach the canvas.
   let id, host, ask, waits, frame = 0
@@ -92,7 +88,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       ask = { answer: () => core.viewer_draw_now(id, time, canvas.width, canvas.height, px) }
       return show(now)
     },
-    drawSaved(first, second = first, moment = 0, now) {
+    drawSaved(first, second, moment, now) {
       ask = { answer: () => saved(first, second, moment), isSaved: true }
       return show(now)
     },
