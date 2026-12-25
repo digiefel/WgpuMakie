@@ -103,7 +103,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await page.evaluate(async () => {
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
-    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'empty'].map(async name => [name, await viewer.load(`${name}.html`)])))
     /** Draw as a page does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
@@ -134,6 +134,15 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     line.change({ linewidth: 5, color: [1, 0, 0, 1] })
     return [before]
   }`), 'before-changed')
+  await matches('data arrives in an empty figure', await show(`async () => {
+    const { empty } = figures, points = []
+    for (let i = 0; i <= 20; i++) {
+      points.push(i / 2, Math.sin(i / 2))
+      for (const plot of empty.content[0].scene.plots) plot.change({ positions: new Float32Array(points) })
+      viewer.draw(empty)
+    }
+    return [empty]
+  }`), 'filled')
   await matches('the limits of a flat scene change', await show(`() => {
     figures['flat-scene'].content[0].scene.change({ limits: [2, 5, -2, 2] })
     return [figures['flat-scene']]

@@ -119,6 +119,25 @@ flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, rig
 A plot also shows its present values, such as `ax.scene.plots[0].markersize`. A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
 and the page changes those.
 
+New data can also come from the page. Save the figure with an empty plot and fixed limits:
+
+```julia
+ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))
+lines!(ax, Point2f[])
+save("live.html", fig; folder = "figures")
+```
+
+Whenever new points arrive, for example through a `WebSocket`, give the plot all of its points:
+
+```js
+const live = await viewer.load('live.html'), line = live.content[0].scene.plots[0], points = []
+socket.onmessage = ({ data }) => {
+  points.push(...JSON.parse(data))                                  // x, y, x, y, …
+  line.change({ positions: new Float32Array(points) })
+  viewer.draw(live)
+}
+```
+
 A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
 computes its ticks and its layout in Julia. The page that `save` writes uses the same functions, so its script is a good start for your own.
 

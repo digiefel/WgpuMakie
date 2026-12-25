@@ -511,7 +511,8 @@ end
 each(attr, name::Symbol, width) = each(attr, name, attr[name][], width)
 function each(attr, name, values::AbstractVector, width)
     Makie.is_scalar_attribute(values) && return values
-    count = isempty(values) ? width : min(width, element_width(first(values)))
+    ## A page can fill an empty plot, so its points also need the right number of coordinates.
+    count = !isempty(values) ? min(width, element_width(first(values))) : values isa AbstractVector{<:Point2} ? 2 : width
     return Many{Float32}(values, count, version(attr, name))
 end
 each(attr, name, value, width) = value

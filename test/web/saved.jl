@@ -65,6 +65,16 @@ let positions = rand(Xoshiro(1), Point2f, 5000), color = first.(positions)
     picture("after", after)
 end
 
+# A figure without data, which the page sends, and the same figure with the data.
+for (name, positions) in ("empty" => Point2f[], "filled" => [Point2f(x, sin(x)) for x in 0:0.5:10])
+    fig = Figure(size = (400, 300))
+    ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))
+    lines!(ax, positions; linewidth = 3)
+    scatter!(ax, positions; markersize = 12)
+    page(name, fig; folder = "figures")
+    picture(name, fig)
+end
+
 # A flat scene without an axis.
 let fig = Figure(size = (400, 300)), (; scene) = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = cam2d!))
     lines!(scene, 0:0.1:10, sin; linewidth = 3)
