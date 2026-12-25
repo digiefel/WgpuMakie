@@ -135,6 +135,8 @@ on(xlimits) do (left, right)
 end
 ```
 
+<img src="docs/pictures/data-limits.png" alt="A line of a million points, a part of 40,000 and a part of 1,000. In each, the y axis has the limits of the points in view" width="800">
+
 ## How it runs
 
 Julia keeps the figure, and the viewer draws it. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the
