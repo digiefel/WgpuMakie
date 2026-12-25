@@ -34,9 +34,9 @@ function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"t
         page, folder = folder_of(io), screen.config.folder
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
         arrays, files = save_arrays(description.new_arrays, page, folder)
-        contents = (; size = size(scene), files, structure(description, scene, figure)...)
-        write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture),
-            structure = json(contents), description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
+        contents = object(; size = size(scene), files, structure(description, scene, figure)...)
+        write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture), structure = json(contents),
+            description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
     end
     forget!(description)
     return
@@ -55,9 +55,6 @@ function write_page(io::IO; size, title, color, picture, structure, description,
     width, height = size
     title = escape_html(title)
     script = read(joinpath(pkgdir(@__MODULE__), "web", "saved.js"), String)
-    ## `viewer` is the address of a file, or the script itself as an address that has all its text.
-    is_inside = startswith(viewer, "data:")
-    is_inside || (script = replace(script, "from 'viewer'" => "from './$viewer'"))
     print(io, """
     <!doctype html>
     <html lang="en">
@@ -72,7 +69,8 @@ function write_page(io::IO; size, title, color, picture, structure, description,
     <div id="figure"><img alt="$title" src="data:image/png;base64,$(base64encode(picture))"></div>
     <script type="application/json" id="structure">$structure</script>
     <script type="text/plain" id="description">$(compressed(description))</script>
-    $(is_inside ? "<script type=\"importmap\">{ \"imports\": { \"viewer\": \"$viewer\" } }</script>\n" : "")<script type="module">
+    <script type="importmap">{ "imports": { "viewer": "$viewer" } }</script>
+    <script type="module">
     $script</script>
     </html>
     """)
@@ -88,18 +86,17 @@ compressed(bytes) = base64encode(transcode(GzipCompressor, bytes))
 function viewer_script()
     folder = web_viewer_folder()
     files = joinpath.(folder, ["host.js", "core.js", "figures.js", "core.wasm", "makie.wasm"])
-    all(isfile, files) || error("The web viewer in $folder is not complete. Build it with `julia --project=gen/core gen/core/build.jl web` and " *
-        "`julia --project=gen/makie gen/makie/build.jl` in $(pkgdir(@__MODULE__)).")
+    all(isfile, files) || error("The web viewer in $folder is not complete. Build it with `julia --project=gen/core gen/core/build.jl web` in $(pkgdir(@__MODULE__)).")
     code(path) = replace(read(path, String), r"^import .*$"m => "", r"^export "m => "")
     return join([code.(files[1:3]); "const CORE = '$(compressed(read(files[4])))'"; "const MAKIE = '$(compressed(read(files[5])))'"; "export { open }\n"], "\n")
 end
 
-# The address of the viewer for a page.
+# The address from which `saved.js` imports the viewer: a file, or an address that has all the text of the script in it.
 save_viewer(page, folder::Nothing) = "data:text/javascript;charset=utf-8," * replace(viewer_script(), "%" => "%25", "#" => "%23", "\n" => "%0A", "\"" => "%22", "\\" => "%5C", "<" => "%3C")
 function save_viewer(page, folder)
     file = joinpath(folder, "viewer.js")
     write(file, viewer_script())
-    return address(file, page)
+    return "./" * address(file, page)
 end
 
 # ## The arrays
@@ -138,106 +135,96 @@ end
 # A block of `content` names its scenes by their numbers, counted from 0 in the order of this text. A scene whose camera can move also has the
 # place of the camera, and `camera` with what `figures.js` needs to move it. A plot that consists of others has no `number`.
 
+# An object of JSON. One type for all of them, whatever they hold, so that Julia compiles the writing of JSON once.
+object(; values...) = Dict{Symbol, Any}(values)
+
 all_scenes(scene::Scene) = [scene; reduce(vcat, all_scenes.(scene.children); init = Scene[])]
 
 function structure(description::Description, root::Scene, figure)
     scenes = all_scenes(root)
-    return (; scene = scene_part(description, root), content = isnothing(figure) ? [] : [block_part(block, scenes) for block in figure.content])
+    return object(; scene = scene_part(description, root), content = isnothing(figure) ? [] : [block_part(block, scenes) for block in figure.content])
 end
 function block_part(block, scenes)
-    number(name) = findfirst(scene -> scene === getproperty(block, name), scenes) - 1
-    names = filter(name -> hasproperty(block, name) && getproperty(block, name) in scenes, [:blockscene, :scene])
-    return Pair[:type => nameof(typeof(block)); [name => number(name) for name in names]]
+    function number(name)
+        place = hasproperty(block, name) ? findfirst(==(getproperty(block, name)), scenes) : nothing
+        return isnothing(place) ? nothing : place - 1
+    end
+    return object(; type = nameof(typeof(block)), blockscene = number(:blockscene), scene = number(:scene))
 end
 
 # `area` is the place of the scene in the figure: left, bottom, width and height.
 function scene_part(description::Description, scene::Scene)
     number = get(description.scenes, UInt64(objectid(scene)), nothing)
-    camera = isnothing(number) || !scene.visible[] ? (;) : camera_part(scene, Makie.cameracontrols(scene), number)
-    return (; area = first(place_of(scene)), camera..., plots = [plot_part(description, plot) for plot in scene.plots],
+    camera = isnothing(number) || !scene.visible[] ? object() : camera_part(scene, Makie.cameracontrols(scene), number)
+    return object(; area = first(place_of(scene)), camera..., plots = [plot_part(description, plot) for plot in scene.plots],
         children = [scene_part(description, child) for child in scene.children])
 end
 
-# The place of a camera that Makie can move: a `Camera3D`, or the `Camera2D` of a flat scene. The function for the camera is in `gen/makie/camera.jl`,
+# The place of a camera that Makie can move: a `Camera3D`, or the `Camera2D` of a flat scene. The function for the camera is in `gen/core/makie.jl`,
 # which also says what it reads. Makie turns a 3D scene around `axis` when the user drags it to the side.
-camera_part(scene::Scene, camera, number) = (;)
+camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
-    return (; limits = (left, right, low, high), camera = (; number, settings = "camera_flat", lens = ()))
+    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings) = camera
     sphere = camera.bounding_sphere[]
     kind = settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic"
-    return (; axis = settings.fixed_axis[] ? Vec3d(0, 0, upvector[][3] < 0 ? -1 : 1) : normalize(upvector[]),
+    return object(; axis = settings.fixed_axis[] ? Vec3d(0, 0, upvector[][3] < 0 ? -1 : 1) : normalize(upvector[]),
         eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
-        camera = (; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r)))
+        camera = object(; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r)))
 end
 
 function plot_part(description::Description, @nospecialize(plot::Plot))
     known = get(description.plots, UInt64(objectid(plot)), nothing)
-    changes = isnothing(known) || !known.shows ? (;) : change_part(description, known)
-    return (; type = Makie.plotsym(typeof(plot)), visible = plot.visible[], changes..., plots = [plot_part(description, part) for part in plot.plots])
+    changes = isnothing(known) || !known.shows ? object() : change_part(description, known)
+    return object(; type = Makie.plotsym(typeof(plot)), visible = plot.visible[], changes..., plots = [plot_part(description, part) for part in plot.plots])
 end
 function change_part(description::Description, known::KnownPlot)
     plot = known.plot
-    attributes = last(plot_attributes(Description(), Makie.parent_scene(plot), plot, plot.attributes))
-    values = Dict(attributes)
+    values = Dict(last(plot_attributes(Description(), Makie.parent_scene(plot), plot, plot.attributes)))
     ## The points of a text are those of its letters.
     names = plot isa Makie.Text ? (:color,) : (:positions, :color, :linewidth)
-    sizes = size_part(plot, values)
-    return (; known.number,
-        attributes = [Pair[name => attribute_part(description, plot, ARRAY_NAMES[name], values) for name in names if haskey(values, ARRAY_NAMES[name])]; sizes],
-        animation = animation_part(description, animation_of(plot), UInt64(objectid(plot))))
+    attributes = Dict{Symbol, Any}(name => attribute_part(description, plot, ARRAY_NAMES[name], values) for name in names if haskey(values, ARRAY_NAMES[name]))
+    size = size_part(plot, values)
+    isnothing(size) || (attributes[:markersize] = size)
+    return object(; known.number, attributes, animation = animation_part(description, animation_of(plot), UInt64(objectid(plot))))
 end
 
 # The viewer knows a marker by its rectangle, whose size and corner grow with `markersize`. `each` has both for a `markersize` of 1. Markers of
 # different sizes can't change.
-size_part(plot, values) = Pair[]
+size_part(plot, values) = nothing
 function size_part(plot::Scatter, values)
     markersize, rectangle = plot.markersize[], (; size = values["size"], offset = values["offset"])
     ## Makie gives one size as a width and a height.
     is_one = markersize isa VecTypes{2} && markersize[1] == markersize[2] > 0 && !any(value -> value isa Many, rectangle)
-    return is_one ? Pair[:markersize => (; value = markersize[1], each = map(value -> value ./ markersize[1], rectangle))] : Pair[]
+    return is_one ? object(; value = markersize[1], each = map(value -> value ./ markersize[1], rectangle)) : nothing
 end
 
 # `takes` says how many numbers each point has in an array of a type.
 function attribute_part(description, plot, name, values)
     value = values[name]
     takes = name == "color" ? (haskey(values, "colormap") ? (; f32 = 1, u8 = 4) : (; u8 = 4)) : (; f32 = name == "position" ? 3 : 1)
-    value isa Many || return (; name, takes, value = value isa Colorant ? [red(value), green(value), blue(value), Colors.alpha(value)] : value)
+    value isa Many || return object(; name, takes, value = value isa Colorant ? [red(value), green(value), blue(value), Colors.alpha(value)] : value)
     array = first(description.arrays[(UInt64(objectid(plot)), name)])
     many = get(description.new_arrays, array, nothing)
     ## The graphics card computes the first values.
-    isnothing(many) && return (; name, takes, value = nothing)
+    isnothing(many) && return object(; name, takes, value = nothing)
     name == "position" && (takes = (; f32 = many.width))
-    return (; name, takes, array, type = type_name(number_type(many)), many.width, size = size(many.values))
+    return object(; name, takes, array, type = type_name(number_type(many)), many.width, size = size(many.values))
 end
 
 animation_part(description, ::Nothing, id) = nothing
 function animation_part(description, playing::Playing, id)
-    parameters = playing.parameters
-    return (; number = first(description.animations[id]), words = parameter_words(playing), parameters = Pair[
-        name => (; place = parameter_place(playing, name), types = join(word_types(typeof(value))), value = word_values(value)) for (name, value) in pairs(parameters)
-    ])
+    parameters = Dict(name => (; place = parameter_place(playing, name), types = word_types(typeof(value))) for (name, value) in pairs(playing.parameters))
+    return object(; number = first(description.animations[id]), words = parameter_words(playing), parameters)
 end
-# The numbers that a parameter consists of, and a letter for the type of each.
-word_types(::Type{Float32}) = ['f']
-word_types(::Type{Int32}) = ['i']
-word_types(::Type{UInt32}) = ['u']
-word_types(type::Type) = reduce(vcat, word_types.(fieldtypes(type)))
-word_values(value::Number) = value
-word_values(value) = [reinterpret(only(filter(type -> word_types(type) == [letter], (Float32, Int32, UInt32))), word) for (letter, word) in zip(word_types(typeof(value)), words(value))]
+# A letter for the type of each number that a parameter consists of.
+word_types(::Type{Float32}) = "f"
+word_types(::Type{Int32}) = "i"
+word_types(::Type{UInt32}) = "u"
+word_types(type::Type) = join(word_types.(fieldtypes(type)))
 
-# ## JSON
-
-json(::Nothing) = "null"
-json(value::Union{Bool, Integer}) = string(value)
-json(value::AbstractFloat) = isfinite(value) ? string(Float64(value)) : "null"
-## A page must not find the end of the script in a name.
-json(text::Union{Symbol, AbstractString}) =
-    "\"" * replace(string(text), "\\" => "\\\\", "\"" => "\\\"", "<" => "\\u003c", r"[\x00-\x1f]" => c -> "\\u" * string(UInt8(only(c)); base = 16, pad = 4)) * "\""
-json(values::Union{Tuple, AbstractVector}) = "[" * join(json.(values), ",") * "]"
-json(object::Union{NamedTuple, AbstractDict, AbstractVector{<:Pair}}) = "{" * join([json(string(name)) * ":" * json(value) for (name, value) in pairs_of(object)], ",") * "}"
-pairs_of(object) = pairs(object)
-pairs_of(object::AbstractVector) = object
+# The text goes into a page, which must not find the end of its script in a name.
+json(contents) = replace(JSON.json(contents; allownan = true, nan = "null", inf = "null", ninf = "null"), "<" => "\\u003c")

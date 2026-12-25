@@ -84,7 +84,7 @@ function limits_on_card(plot, (left, right))
         is_scaled && plot.model[] != I && continue
         shift, scale = is_scaled ? (scaling.offset, scaling.scale) : (Vec3d(0), Vec3d(1))
         ends = Float32.(shift[1] .+ scale[1] .* (left, right))
-        limits = Desktop.find_limits(screen.drawing, description.plots[id].number, ends..., shown_size(screen)...)
+        limits = Desktop.find_limits(screen.drawing, description.plots[id].number, ends...)
         isnothing(limits) && continue
         return (limits .- (shift[1], shift[2], shift[1], shift[2])) ./ (scale[1], scale[2], scale[1], scale[2])
     end

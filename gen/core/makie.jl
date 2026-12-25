@@ -1,6 +1,6 @@
 # # Makie's camera in a web page
 #
-# A page can move the camera of a 3D scene without Julia: `sky.change("lscene 1/scene 1", { eyeposition })`. The matrices that the viewer draws
+# A page can move the camera of a 3D scene without Julia: `scene.change({ eyeposition: [4, 0, 2] })`. The matrices that the viewer draws
 # with then come from Makie's own function, `update_cam!(scene, camera)`. It works on a `Scene` and a `Camera3D`, which don't exist in a page. So
 # this file gives it two types that look like them to the function, but whose values are numbers in the memory of the page:
 #
@@ -14,13 +14,11 @@
 #             left   right   low   high   size of scene
 #
 # The method for these types has the code of Makie's method, taken from its source when `build.jl` runs. So it follows Makie when Makie changes.
-using Makie, LinearAlgebra
-using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, Sphere, Point3d
+using Makie
+using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, Sphere
 
-# An address is a number of 64 bits, because the compiler would give a pointer the 32 bits of a page, and Julia's types have 64 for it.
-const Address = UInt64
-
-# One value in the memory of the page. It is read and written like an `Observable`.
+# One value in the memory of the page. It is read and written like an `Observable`. `Address` is a number of 64 bits, because the compiler would
+# give a pointer the 32 bits of a page, and Julia's types have 64 for it.
 struct Place{T}
     address::Address
 end
@@ -112,3 +110,14 @@ const CAMERAS = [
 
 # How many numbers a page makes room for.
 camera_numbers() = UInt32(50)
+
+const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (Address,)) for f in CAMERAS]]
+
+# ## What the compiler can't take from Makie and Julia
+
+# An error of Julia ends the function with an error of the page. So its message is never made.
+@override @noinline Base.error(parts::Vararg{Any, N}) where {N} = end_program()
+@override Base.string(parts::Vararg{Union{String, Float64}, N}) where {N} = ""
+@override @noinline Core.DomainError(value, message) = end_program()
+# The tangent of an angle beyond a million needs numbers of 128 bits, which a page lacks. A field of view is smaller.
+@override @noinline Base.Math.paynehanek(x::Float64) = end_program()

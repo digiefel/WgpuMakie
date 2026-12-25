@@ -24,9 +24,7 @@ repository and build the viewers there. WgpuMakie then loads those builds in pla
 ```bash
 julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 julia --project=gen/core gen/core/build.jl library          # the viewer in windows and image files
-julia --project=gen/core gen/core/build.jl web              # the web viewer
-julia --project=gen/makie -e 'using Pkg; Pkg.instantiate()'
-julia --project=gen/makie gen/makie/build.jl                # the functions of Makie for saved web pages
+julia --project=gen/core gen/core/build.jl web              # the web viewer, with what saved web pages need
 
 # The same two in Rust
 cd crates && cargo build --release -p wgpu-makie-library   # the viewer in windows and image files

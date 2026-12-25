@@ -211,14 +211,14 @@ function piece_numbers(figure::Figure, width, height, px, area)
 end
 
 """
-    find_limits(figure, plot, left, right, width, height, px) -> (left, low, right, high), or nothing
+    find_limits(figure, plot, left, right) -> (left, low, right, high), or nothing
 
-The box around the part of a plot between two values of x, in the units of its positions. `plot` is the number of the plot, and the figure is `width` x `height`
-pixels large. They are infinite, and the lower ones above the higher ones, if nothing is there. For a plot that the figure doesn't show there is no answer.
+The box around the part of a plot between two values of x, in the units of its positions. `plot` is the number of the plot.
+The limits are infinite, and the lower ones above the higher ones, if nothing is there. For a plot that the last picture doesn't show there is no answer.
 """
-function find_limits(figure::Figure, plot, left, right, width, height, px)
+function find_limits(figure::Figure, plot, left, right)
     words = Vector{UInt32}(undef, 7)
-    works = @viewer viewer_find_limits(figure.figure::Address, plot::UInt32, left::Float32, right::Float32, width::UInt32, height::UInt32, px::Float32, words::Ptr{UInt32})::UInt32
+    works = @viewer viewer_find_limits(figure.figure::Address, plot::UInt32, left::Float32, right::Float32, words::Ptr{UInt32})::UInt32
     check(figure, works)
     words[7] == 1 || return nothing
     words[3] == 0 && return (Inf32, Inf32, -Inf32, -Inf32)

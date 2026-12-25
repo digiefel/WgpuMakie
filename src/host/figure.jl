@@ -121,11 +121,12 @@ function copy_numbers!(figure::At{Figure}, width::Int, height::Int, px::Float32,
 end
 
 """
-Find the box around a part of a plot, and copy the words that say what it is to the address `to`: see `find_limits!` of the core. The size is that of the figure in pixels.
+Find the box around a part of a plot in the last picture, and copy the words that say what it is to the address `to`: see `find_limits!` of the core.
 """
-function copy_limits!(figure::At{Figure}, plot::Int, left::Float32, right::Float32, width::Int, height::Int, px::Float32, to::Address)
+function copy_limits!(figure::At{Figure}, plot::Int, left::Float32, right::Float32, to::Address)
     lock_for!(figure)
-    works = run!(figure, At{Screen}(0), find_limits!(figure.core, 1, plot, left, right, width, height, px).items)
+    core = figure.core
+    works = run!(figure, At{Screen}(0), find_limits!(core, 1, plot, left, right, core.size..., core.px, core.corner).items)
     if works
         works = read_buffer!(figure.card, buffer(figure.runner, ViewerCore.LIMITS_FOUND), 4ViewerCore.LIMITS_WORDS, to)
         works || take_faults!(figure)
