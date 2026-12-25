@@ -18,15 +18,16 @@
 # line, and the choice of its points; a marker with sharp edges that is a plain rectangle; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
 # `sorted.wgsl`, the one that drops markers of the last picture that are no longer the nearest, and `pixels.wgsl`:
-# whether it leaves out markers that are too large for it, whether each marker writes only one pixel, and the two computations that spread those.
+# whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
+# and the second of these two.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
     "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SQUARE", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "MERGES", "DOWN")
+    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SQUARE", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, MERGES, DOWN = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
 # `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.

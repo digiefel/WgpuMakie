@@ -358,7 +358,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
     return nothing
 end
 
-const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | MERGES
+const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES
 # The parts of a shader that read an attribute, for a plot with these features. A plain rectangle has its color from its corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
@@ -384,9 +384,8 @@ function added_buffers(features::Features)
     writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
     ## `FINDS`, `SORTS` and `DROPS` need where the pieces are, as `TESTS` do, but other buffers.
     tests, lengths = features & (FINDS | SORTS) == 0 ? TESTS : Features(0), features & (SORTS | DOTS) == 0 ? FIRST | SECOND | THIRD : Features(0)
-    pixels = features & DOTS != 0
     return (
-        AddedBuffer(PIXELS_BUFFER, !pixels ? NO_ACCESS : features & COMPUTES != 0 ? WRITES_BUFFER : READS_BUFFER, UInt8(features & COMPUTES != 0 ? COMPUTING : FRAGMENT)),
+        features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, FRAGMENT),
         reads(LENGTHS_BUFFER, DASHES, FRAGMENT), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
         reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS),
     )
@@ -397,10 +396,9 @@ function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == LIST_BUFFER && return text!(bytes, t"list: array<u32>")
     name == FARTHEST_BUFFER && features & FINDS != 0 && return text!(bytes, t"farthest: array<atomic<u32>>")
     name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")
-    name == PIXELS_BUFFER && (features & COMPUTES == 0 || features & MERGES != 0) && return text!(bytes, t"pixels: array<u32>")
-    name == PIXELS_BUFFER && features & FIRST != 0 && return text!(bytes, t"pixels: array<vec4u>")
-    name == PIXELS_BUFFER && return text!(bytes, t"pixels: array<atomic<u32>>")
-    name == BITS_BUFFER && features & SOME_LARGE != 0 && features & FIRST == 0 && return text!(bytes, t"bits: array<atomic<u32>>")
+    name == PIXELS_BUFFER && features & FIRST != 0 && return text!(bytes, t"pixels: array<atomic<u32>>")
+    name == PIXELS_BUFFER && return text!(bytes, t"pixels: array<u32>")
+    name == BITS_BUFFER && features & SOME_LARGE != 0 && return text!(bytes, t"bits: array<atomic<u32>>")
     name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
     return text!(bytes, t"blocks: array<Block>")
 end

@@ -341,7 +341,7 @@ function update!(core::At{Core}, plot::At{Plot})
         plot.values[first + 1], plot.values[first + 2] = Float32(color.size[1]), Float32(color.size[2])
     end
     send!(core, plot.uniform, plot.values, plot.pipeline == 0)
-    is_as_pixels(plot) && (features = shown_features(core, plot))
+    is_as_pixels(plot) && (features = pixel_features(core, plot) | DEPTH)
     pipeline = pipeline_for!(core, plot, kind, is_as_pixels(plot) ? PIXELS_SHADER : kind.shader, features)
     is_new = features & DASHES != 0 && make_room!(core, plot)
     plot.way == ALL_PIECES || (is_new |= make_room!(core, plot, plot.selection))

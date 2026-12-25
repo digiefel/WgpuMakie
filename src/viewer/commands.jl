@@ -23,6 +23,7 @@
     BUFFER = 1
     WRITE
     FILL
+    CLEAR
     DROP_BUFFER
     TEXTURE
     DROP_TEXTURE
@@ -162,6 +163,9 @@ Fill a buffer with the `count` bytes of an array of the figure. The host has the
 passes through the core.
 """
 fill!(list, buffer, array, count) = command!(list, FILL, buffer, array, count)
+
+"Fill a buffer with zeros."
+clear!(list, buffer) = command!(list, CLEAR, buffer)
 
 drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 

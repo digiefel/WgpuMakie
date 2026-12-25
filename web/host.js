@@ -108,6 +108,7 @@ const OPERATIONS = [
     // WebGPU writes whole words only.
     if (whole < count) { const rest = new Uint8Array(4); rest.set(bytes.subarray(whole, count)); this.device.queue.writeBuffer(this.buffers.get(id), whole, rest) }
   },
+  function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffers.get(id)) },
   function DROP_BUFFER([id]) { this.buffers.get(id)?.destroy(); this.buffers.delete(id) },
   function TEXTURE([id, width, height, format, sampleCount, usage, mipLevelCount]) {
     this.textures.get(id)?.texture.destroy()
