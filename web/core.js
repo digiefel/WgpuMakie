@@ -30,6 +30,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
       core.viewer_ready(id)
+      // The time of an animation stands still until all its shaders are there, and each picture before that computes its first values again.
+      if (core.viewer_plays(id) === 2 && host.isCompiling()) return
       waiting ||= requestAnimationFrame(() => { waiting = 0; id && figure.draw(px) })
     }, fail)
   }
