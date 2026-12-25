@@ -1,7 +1,7 @@
-# Animations: the graphics card has to compute what the same functions compute in Julia. `animate!` never changes the arrays in Julia, so the
+# Animations: the graphics card has to compute what the same functions compute in Julia. An animation never changes the arrays in Julia, so the
 # expected picture is that of a figure whose plots have the arrays that the functions gave in Julia.
 using WebGPU
-using WgpuMakie: Add, Description, Each, Desktop, describe!, animate!, change_parameters!, stop!
+using WgpuMakie: Add, Animation, Description, Each, Desktop, Shader, describe!
 
 const CARD = Desktop.device()
 
@@ -69,13 +69,16 @@ count_points(now, i) = (; counts = (Add((column(now, i), 1), (Int32(1), Int32(i)
 show_counts(now, i) = (; color = Float32(sum(now.counts[column(now, i), 1]) + now.counts[column(now, i), 2][1]))
 column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(1), Int32(10))
 
+# Let `steps` compute the arrays of a plot.
+animate(fig, plot, steps...; settings...) = WgpuMakie.play!(fig, Shader(plot => Animation(; elements = steps, settings...)))
+
 @testset "Animations" begin
     points = [Point2f(mod(0.37i, 1), mod(0.61i, 1)) for i in 1:40]
     velocity = Vec2f(0.03, -0.02)
 
     @testset "The graphics card computes the same as Julia" begin
         fig, plot = dots(points)
-        animate!(plot, drift, gather; parameters = (; velocity))
+        animate(fig, plot, drift, gather; parameters = (; velocity))
         film = Film(fig)
         @test film(0) == picture_of(dots(points)[1])
         now = after((; positions = points, velocity), repeat([drift, gather], 3)...)
@@ -85,7 +88,7 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
 
     @testset "A step that comes several times runs several times" begin
         fig, plot = dots(points)
-        animate!(plot, drift, drift, drift; parameters = (; velocity))
+        animate(fig, plot, drift, drift, drift; parameters = (; velocity))
         film = Film(fig)
         film(0)
         @test film(1 / 60) == picture_of(dots(after((; positions = points, velocity), drift, drift, drift).positions)[1])
@@ -94,7 +97,7 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
     @testset "It runs at its rate, whatever the time between two pictures" begin
         pictures = map((0:(1 / 60):0.5, 0:0.07:0.5)) do times
             fig, plot = dots(points)
-            animate!(plot, drift; parameters = (; velocity), rate = 30)
+            animate(fig, plot, drift; parameters = (; velocity), rate = 30)
             film = Film(fig)
             foreach(film, times)
             film(0.5)
@@ -104,14 +107,14 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
 
     @testset "The graphics card computes the first values" begin
         fig, plot = dots(points)
-        animate!(plot, drift; start = on_a_curve, parameters = (; velocity))
+        animate(fig, plot, drift; start = on_a_curve, parameters = (; velocity))
         film = Film(fig)
         first = after((; positions = points, velocity), on_a_curve)
         @test film(0) == picture_of(dots(first.positions)[1])
         @test film(2 / 60) == picture_of(dots(after(first, drift, drift).positions)[1])
         ## The page or window doesn't load what the graphics card computes.
         fig, plot = dots(rand(Point2f, 100_000))
-        animate!(plot, drift; start = on_a_curve, parameters = (; velocity))
+        animate(fig, plot, drift; start = on_a_curve, parameters = (; velocity))
         @test sum(sizeof, values((description = Description(); describe!(description, fig); description.new_arrays)); init = 0) < 100_000
     end
 
@@ -119,7 +122,7 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         speed = [Vec2f(0.01 * sin(i), 0.01) for i in 1:40]
         colored(positions, color) = dots(positions; color, colorrange = (0, 1), colormap = :viridis)
         fig, plot = colored(points, zeros(Float32, 40))
-        animate!(plot, fall, by_height; state = (; speed))
+        animate(fig, plot, fall, by_height; state = (; speed))
         film = Film(fig)
         film(0)
         now = after((; positions = points, color = zeros(Float32, 40), speed), repeat([fall, by_height], 3)...)
@@ -130,7 +133,7 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         heat = Float32[x == 3 && y == 2 ? 1 : 0 for x in 1:8, y in 1:5]
         colored(color) = dots(points; color, colorrange = (0, 0.3), colormap = :viridis)
         fig, plot = colored(zeros(Float32, 40))
-        animate!(plot, spread, spread, show_heat; state = (; heat))
+        animate(fig, plot, spread, spread, show_heat; state = (; heat))
         film = Film(fig)
         film(0)
         now = after((; positions = points, color = zeros(Float32, 40), heat), repeat([spread, spread, show_heat], 2)...)
@@ -140,17 +143,18 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
     @testset "Many points add to one entry" begin
         colored(color) = dots(points; color, colorrange = (0, 200), colormap = :viridis)
         fig, plot = colored(zeros(Float32, 40))
-        animate!(plot, empty_cells, Each(:positions, count_points), show_counts; state = (; counts = fill((Int32(5), Int32(5)), 10, 2)))
+        animate(fig, plot, empty_cells, Each(:positions, count_points), show_counts; state = (; counts = fill((Int32(5), Int32(5)), 10, 2)))
         film = Film(fig)
         film(0)
         columns = [column((; positions = points), i) for i in 1:40]
         @test film(2 / 60) == picture_of(colored([Float32(sum(k -> 3 + k, findall(==(c), columns))) for c in columns])[1])
-        @test_throws ArgumentError animate!(plot, count_points; state = (; counts = fill((Int32(5), Int32(5)), 10, 2)))
+        @test_throws ArgumentError animate(fig, plot, count_points; state = (; counts = fill((Int32(5), Int32(5)), 10, 2)))
     end
 
     @testset "It goes on after a change of the figure" begin
         fig, plot = dots(points)
-        playing = animate!(plot, drift; parameters = (; velocity))
+        speed = Observable(velocity)
+        animate(fig, plot, drift; parameters = (; velocity = speed))
         film = Film(fig)
         film(0), film(2 / 60)
         now = after((; positions = points, velocity), drift, drift)
@@ -161,7 +165,7 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         limits!(expected.content[1], 0, 2, 0, 2)
         @test film(2 / 60) == picture_of(expected)
 
-        change_parameters!(playing; velocity = Vec2f(0.1, 0))
+        speed[] = Vec2f(0.1, 0)
         film()
         now = after(merge(now, (; velocity = Vec2f(0.1, 0))), drift)
         expected, _ = dots(now.positions; color = :red)
@@ -174,7 +178,7 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         count = 300_000
         wave = [Point2f(x, 0.5 + 0.3 * sinpi(4x) + 0.05 * sinpi(2 * mod(0.618034i, 1))) for (i, x) in enumerate(range(0, 1; length = count))]
         fig, plot = dots(wave)
-        animate!(plot, drift; parameters = (; velocity))
+        animate(fig, plot, drift; parameters = (; velocity))
         film = Film(fig)
         foreach(film, (0, 1 / 60, 2 / 60))
         expected = Film(dots(after((; positions = wave, velocity), fill(drift, 3)...).positions)[1])
@@ -184,10 +188,10 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
 
     @testset "Another animation and a plot less" begin
         fig, plot = dots(points)
-        animate!(plot, drift; parameters = (; velocity))
+        animate(fig, plot, drift; parameters = (; velocity))
         film = Film(fig)
         film(0), film(2 / 60)
-        animate!(plot, gather)
+        animate(fig, plot, gather)
         film()
         film(3 / 60)
         @test film(4 / 60) == picture_of(dots(after((; positions = points), gather).positions)[1])
@@ -204,7 +208,7 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         film(0)
         change!(change) = (change(); film.description.play = (1, Float32[0, 1]); empty!(film.description.names); film())
         playing = Ref{Any}()
-        change!(() -> playing[] = animate!(plot, drift; start = on_a_curve, parameters = (; velocity = Vec2f(0.01, 0)), rate = 8))
+        change!(() -> playing[] = animate(fig, plot, drift; start = on_a_curve, parameters = (; velocity = Vec2f(0.01, 0)), rate = 8))
         film(0), film(0)
         ## The animation goes on during the transition, which is halfway between the points and where the animation has them.
         halfway(a, b) = (a .+ b) ./ 2
@@ -213,30 +217,32 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         now = after(now, drift, drift, drift, drift)
         film(0.75)
         @test film(1.0) == picture_of(dots(now.positions)[1])
-        change!(() -> stop!(playing[]))
+        change!(() -> close(playing[]))
         film(1.0), film(1.0)
         @test is_near(film(1.5), picture_of(dots(halfway(points, now.positions))[1]))
         @test film(2.1) == picture_of(dots(points)[1])
     end
 
     @testset "A figure is freed with its animation when nobody uses it any more" begin
-        @noinline forgotten() = (plot = dots(points)[2]; animate!(plot, drift; parameters = (; velocity)); WeakRef(plot))
+        @noinline forgotten() = ((fig, plot) = dots(points); animate(fig, plot, drift; parameters = (; velocity)); WeakRef(plot))
         plots = [forgotten() for _ in 1:10]
         ## Julia can still have the last figure somewhere, but not all of them.
         @test eventually(() -> (GC.gc(); count(plot -> !isnothing(plot.value), plots) <= 1))
     end
 
     @testset "What can't run says why" begin
-        plot = dots(points)[2]
+        fig, plot = dots(points)
         speed = 0.1f0
-        @test_throws ArgumentError animate!(plot, (now, i) -> (; positions = now.positions[i] .+ speed))
-        @test_throws ArgumentError animate!(plot, (now, i) -> now.positions[i])
-        @test_throws ArgumentError animate!(plot, (now, i) -> (; speed = now.positions[i]))
-        @test_throws ArgumentError animate!(plot, drift; state = (; velocity = zeros(3)))
+        @test_throws ArgumentError animate(fig, plot, (now, i) -> (; positions = now.positions[i] .+ speed))
+        @test_throws ArgumentError animate(fig, plot, (now, i) -> now.positions[i])
+        @test_throws ArgumentError animate(fig, plot, (now, i) -> (; speed = now.positions[i]))
+        @test_throws ArgumentError animate(fig, plot, drift; state = (; velocity = zeros(3)))
         ## Nine arrays: eight that it reads, and the new one. A browser allows eight.
         many = NamedTuple{ntuple(k -> Symbol(:extra, k), 8)}(ntuple(_ -> zeros(Float32, 40), 8))
-        @test_throws ArgumentError animate!(plot, (now, i) -> (; extra1 = sum(ntuple(k -> now[k + 1][i], 8))); state = many)
-        playing = animate!(plot, drift; parameters = (; velocity))
-        @test_throws ArgumentError change_parameters!(playing; speed = 1)
+        @test_throws ArgumentError animate(fig, plot, (now, i) -> (; extra1 = sum(ntuple(k -> now[k + 1][i], 8))); state = many)
+        @test_throws ArgumentError animate(fig, plot, (now, i) -> (; positions = now.positions[i] .+ now.speed))
+        changing = Observable{Any}(0.1)
+        animate(fig, plot, (now, i) -> (; positions = now.positions[i] .+ now.changing); parameters = (; changing))
+        @test_throws ArgumentError changing[] = velocity
     end
 end

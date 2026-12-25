@@ -10,7 +10,7 @@
 # All particles also attract each other from afar, which pulls the blob together. The blob moves by itself because a few muscles, places that attract
 # the particles around them, wander through it.
 using WgpuMakie, WebGPU
-using WgpuMakie: Add, Each
+using WgpuMakie: Add, Animation, Each, Shader, play!
 
 # The grid has SIDE cells along each side, and covers REACH in each direction from the middle of the blob.
 const SIDE, REACH = Int32(64), 1.5f0
@@ -159,12 +159,12 @@ function living_blob(particles = 1_000_000; size = (900, 700))
     figure = Figure(; size, figure_padding = 0, backgroundcolor = :black)
     scene = LScene(figure[1, 1]; show_axis = false, scenekw = (; backgroundcolor = :black, clear = true))
     plot = scatter!(scene, places; color = values, colorrange = (0, 1), colormap = ["#0a0a2a", "#3b1c8c", "#b5307a", "#ff8a3c", "#fff1c9"], markersize = 3, marker = :rect)
-    steps, settings = blob(places, values)
-    playing = WgpuMakie.animate!(plot, steps...; settings...)
+    elements, settings = blob(places, values)
+    animation = play!(figure, Shader(plot => Animation(; elements, settings...)))
     update_cam!(scene.scene, Vec3f(0, 0, 3.2), Vec3f(0), Vec3f(0, 1, 0))
-    return figure, playing
+    return figure, animation
 end
 
-figure, playing = living_blob()
+figure, animation = living_blob()
 screen = display(figure)
 isinteractive() || wait(screen)

@@ -14,33 +14,40 @@ const folder = process.argv[2], root = new URL('../..', import.meta.url).pathnam
 const pictures = readdirSync(folder).filter(file => file.endsWith('.pixels'))
 const figures = [...new Set(pictures.map(file => file.replace(/-\d+\.pixels$/, '')))].map(name => ({
   name, width: 800, height: 600, steps: pictures.filter(file => file.startsWith(name)).length,
-  // The moments of a transition, as { "moments": […] }, or the times of an animation, as { "times": […] }.
+  // The moments of a transition, as { "moments": […] }, or the times of an animation, as { "times": […] }. With `plots`, the page gives a
+  // parameter of these plots the `value`.
   ...existsSync(`${folder}/${name}.json`) && JSON.parse(readFileSync(`${folder}/${name}.json`)),
 }))
 
 // This runs in the page. It draws all steps of a figure, and returns the share of pixels that differ in each by more than 20 of 255.
-const draw = async ({ name, steps, moments, times, width, height }) => {
+const draw = async ({ name, steps, moments, times, plots = [], place, value, width, height }) => {
   const { openFigure } = await import('/web/core.js')
   const bytes = async file => new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer())
   const canvas = Object.assign(document.createElement('canvas'), { width, height })
   const copy = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d')
+  let clock = times?.[0]
   const errors = [], figure = await openFigure(canvas, { fail: message => errors.push(message) })
   const shares = []
+  // The figure also draws itself when a shader is ready, so the clock of the page shows the time of the step.
+  if (times) performance.now = () => 1000 * clock
   // A transition has two figures, and its pictures are moments between them.
   if (moments) for (const state of [1, 2]) figure.read(await bytes(`${name}-${state}.state`), state)
   for (let step = 0; step < steps; step++) {
     if (times) { if (!step) figure.read(await bytes(`${name}-0.description`)) }
     else if (moments) figure.move(1, 2, moments[step])
     else figure.read(await bytes(`${name}-${step}.description`))
-    figure.draw(2, times?.[step])
+    if (!step) for (const plot of plots) figure.setStep(plot, place, value)
+    clock = times?.[step]
+    figure.draw(2)
     await figure.compiled()
-    figure.draw(2, times?.[step])
+    figure.draw(2)
     copy.drawImage(canvas, 0, 0)
     const got = copy.getImageData(0, 0, width, height).data, expected = await bytes(`${name}-${step}.pixels`)
     let wrong = 0
     for (let i = 0; i < got.length; i += 4) wrong += [0, 1, 2].some(k => Math.abs(got[i + k] - expected[i + k]) > 20)
     shares.push(wrong / (width * height))
   }
+  delete performance.now
   return { shares, errors }
 }
 const page = `<!doctype html><title>Figures</title><script type="module">

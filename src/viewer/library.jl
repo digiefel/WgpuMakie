@@ -65,6 +65,9 @@ viewer_plays(core::Address) = is_playing(At{Core}(core)) ? UInt32(1) : is_animat
 "Change a parameter of an animation: see `set_parameter!`."
 viewer_set(core::Address, animation::UInt32, place::UInt32, value::Float32) = set_parameter!(At{Core}(core), animation % Int, place % Int, value)
 
+"Change a parameter of the functions of a plot in the figure `state`: see `set_step_parameter!`."
+viewer_set_step(core::Address, state::UInt32, plot::UInt32, place::UInt32, value::Float32) = set_step_parameter!(At{Core}(core), state % Int, plot % Int, place % Int, value)
+
 """
 Write the commands for a picture whose pixels are the numbers of the plots and of their pieces, within a rectangle of the picture:
 see `draw_numbers!`. Returns the same as `viewer_read`.
@@ -79,5 +82,6 @@ const LIBRARY = [
     (viewer_open, ()), (viewer_allow, (Address, UInt32)), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
     (viewer_ready, (Address,)), (viewer_draw, (Address, UInt32, UInt32, Float32, UInt32, UInt32, Float32)),
     (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)), (viewer_plays, (Address,)), (viewer_set, (Address, UInt32, UInt32, Float32)),
+    (viewer_set_step, (Address, UInt32, UInt32, UInt32, Float32)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32)),
 ]
