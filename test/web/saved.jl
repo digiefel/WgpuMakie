@@ -31,11 +31,12 @@ let fig = Figure(size = (600, 300)), r = range(-2, 2; length = 40)
     picture("space-turned", fig)
 end
 
-# Points that a shader moves to the right, with a parameter for their speed.
+# Points that a shader moves to the right, with a parameter for their speed. Another one gives their pixels the green of `green`.
+drift(now, i) = (; positions = Point2f(mod(now.positions[i][1] + now.speed, 1), now.positions[i][2]))
+tint(now, i) = Vec4f(now.color[1], now.green, now.color[3], now.color[4])
 let fig = Figure(size = (400, 300))
     plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
-    drift(now, i) = (; positions = Point2f(mod(now.positions[i][1] + now.speed, 1), now.positions[i][2]))
-    play!(fig, Shader(plot => Animation(; elements = drift, parameters = (; speed = 0.01))))
+    play!(fig, Shader(plot => Animation(elements = drift, pixels = tint, parameters = (; speed = 0.01, green = 0.5))))
     page("animation", fig)
 end
 

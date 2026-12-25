@@ -184,6 +184,10 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await show("() => { animation.content[0].scene.plots[0].change({ speed: 0.01 }); return [animation] }")
   await wait()
   check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
+  const { green, speed } = await page.evaluate("(({ green, speed }) => ({ green, speed }))(figures.animation.content[0].scene.plots[0])")
+  check('a parameter changes the function for pixels', green === 0.5 && Math.fround(speed) === Math.fround(0.01) &&
+    await difference(await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }"),
+      await show("() => { animation.content[0].scene.plots[0].change({ green: 0 }); return [animation] }")) > 0.01, green, speed)
   const higher = await show("() => [figures['arc-1'], figures['arc-higher'], 0.5]"), lower = await show("() => [figures['arc-1'], figures['arc-2'], 0.5]")
   check('a function moves the markers', await difference(lower, higher) > 0.01)
   const changed = await show("() => { figures['arc-2'].content[0].scene.plots[0].change({ height: 0.5 }); return [figures['arc-1'], figures['arc-2'], 0.5] }")

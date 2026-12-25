@@ -17,8 +17,8 @@
 # drawing, a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
 # line, and the choice of its points; a marker with sharp edges that is a plain rectangle; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
-# `sorted.wgsl`, the one that drops markers of the last picture that are no longer the nearest, and the one of `limits.wgsl`. `PAINTED` is a plot whose colors a function
-# changes: see `paint.jl`.
+# `sorted.wgsl`, and the one that drops markers of the last picture that are no longer the nearest. `PAINTED` is a plot whose colors a function
+# changes: see `paint.jl`. `LIMITS` is the computation of `limits.wgsl`.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
