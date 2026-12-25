@@ -37,12 +37,18 @@ export function unpackFigure(file) {
  *
  * Some pictures need shaders that the page has yet to compile. Until they are ready, the canvas keeps the picture before, and then the figure draws
  * itself. Only a still figure of Makie shows each of its plots as soon as it can.
+ *
+ * A page can draw at each refresh of the screen, even if the graphics card needs longer than that for a picture. The pictures would then wait in line,
+ * and show the reader what they did several pictures ago. So while two pictures are unfinished, the canvas also keeps the picture before, and `draw`
+ * returns true. The figure draws itself if the page doesn't.
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([program ?? load(), device(fail)])
   const core = (await WebAssembly.instantiate(module, {})).exports
   // `ask` asks the core for the last picture again. `waits` says that this picture still has to reach the canvas.
   let id, host, ask, waits, frame = 0
+  // How many pictures the graphics card has yet to finish, and the size of the last one.
+  let unfinished = 0, size
   // The time in the figure stands still while the page compiles shaders.
   let time, before
   const start = () => {
@@ -63,13 +69,31 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), () => isHidden(Number(next))) }
   }
   const show = (now = performance.now() / 1000) => {
+    // A new size has cleared the canvas, so it needs a picture at once.
+    if (unfinished > 1 && size === `${canvas.width} ${canvas.height}`) {
+      // A page that draws at each refresh does so before the second one.
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { frame = 0; id && show(before) }) })
+      return true
+    }
     const isCompiling = host.isCompiling()
     if (!isCompiling) time += now - (before ?? now)
     before = now
     if (waits && isCompiling) return true
     const { next, wasHidden } = run(ask.answer(), next => host.isCompiling() && (ask.isSaved || next > 0))
     waits = wasHidden
+    if (!wasHidden) {
+      size = `${canvas.width} ${canvas.height}`
+      unfinished++
+      card.queue.onSubmittedWorkDone().finally(() => unfinished--)
+    }
     return waits || next > 0
+  }
+  // Draw what the page asks for, in place of a picture that still waits.
+  const drawNow = (question, now) => {
+    cancelAnimationFrame(frame)
+    frame = 0
+    ask = question
+    return show(now)
   }
   const saved = (first, second, moment) => core.viewer_draw(id, time, first, second, moment, canvas.width, canvas.height)
   start()
@@ -90,12 +114,10 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       host.arrays = undefined
     },
     draw(px, now) {
-      ask = { answer: () => core.viewer_draw_now(id, time, canvas.width, canvas.height, px) }
-      return show(now)
+      return drawNow({ answer: () => core.viewer_draw_now(id, time, canvas.width, canvas.height, px) }, now)
     },
     drawSaved(first, second, moment, now) {
-      ask = { answer: () => saved(first, second, moment), isSaved: true }
-      return show(now)
+      return drawNow({ answer: () => saved(first, second, moment), isSaved: true }, now)
     },
     /** Compile the shaders for moments, each `[first, second, moment]`, so that `drawSaved` shows them at once. The canvas keeps its picture. */
     async compile(moments) {

@@ -11,8 +11,9 @@
 //     const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)   the lowest and the highest y between two values of x
 //     space.scene.change({ eyeposition: [4, 0, 2] })
 //
-// The viewer draws only when the page calls `draw`, and once more when the shaders for this picture are ready. Until then, the canvas keeps the
-// picture before. So scrolling, sliders and motion are up to the page. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
+// The viewer draws only when the page calls `draw`. If the shaders for this picture are not ready, or the graphics card is still busy with the last two
+// pictures, the canvas keeps the picture before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
+// up to the page. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
 import { load, openFigure, unpackFigure } from './core.js'
 
 /**
@@ -43,7 +44,10 @@ export async function open(canvas) {
      *
      * The first picture of a figure needs new shaders. While they compile, the canvas keeps the picture before. Then the viewer draws the new one by itself.
      *
-     * Returns whether the next picture is another one, because an animation runs or the shaders are not ready. The page then draws again in the next frame.
+     * If the graphics card hasn't finished the last two pictures, the viewer also draws the new one later, so that the reader never sees what they did
+     * several pictures ago.
+     *
+     * Returns whether the next picture is another one, because an animation runs or this one was not drawn yet. The page then draws again in the next frame.
      *
      * @param {Figure} first
      * @param {Figure} [second]

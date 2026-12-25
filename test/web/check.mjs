@@ -20,7 +20,7 @@ const figures = [...new Set(pictures.map(file => file.replace(/-\d+\.pixels$/, '
 
 // This runs in the page. It draws all steps of a figure, and returns the share of pixels that differ in each by more than 20 of 255.
 const draw = async ({ name, steps, moments, times, width, height }) => {
-  const { openFigure } = await import('/web/core.js')
+  const { openFigure } = await import('/web/core.js'), { queue } = await (await import('/web/host.js')).device()
   const bytes = async file => new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer())
   const canvas = Object.assign(document.createElement('canvas'), { width, height })
   const copy = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d')
@@ -34,6 +34,8 @@ const draw = async ({ name, steps, moments, times, width, height }) => {
     const show = () => moments ? figure.drawSaved(1, 2, moments[step]) : figure.draw(2, times?.[step])
     show()
     await figure.compiled()
+    // A picture would wait while two are unfinished.
+    await queue.onSubmittedWorkDone()
     show()
     copy.drawImage(canvas, 0, 0)
     const got = copy.getImageData(0, 0, width, height).data, expected = await bytes(`${name}-${step}.pixels`)
