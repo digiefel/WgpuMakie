@@ -348,7 +348,7 @@ function words(list::Ptr{UInt64})
     return copy(unsafe_wrap(Array, Ptr{UInt32}(unsafe_load(list, 1)), unsafe_load(list, 2)))
 end
 draw(core, moment, width, height, px) = words(ccall(symbol(:viewer_draw), Ptr{UInt64},
-    (Ptr{Cvoid}, UInt32, UInt32, Float32, UInt32, UInt32, Float32), core, 1, 2, moment, width, height, px))
+    (Ptr{Cvoid}, Float64, UInt32, UInt32, Float32, UInt32, UInt32, Float32), core, 0, 1, 2, moment, width, height, px))
 draw_numbers(core, width, height, px, (x, y, columns, rows)) = words(ccall(symbol(:viewer_draw_numbers), Ptr{UInt64},
     (Ptr{Cvoid}, UInt32, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32), core, 1, width, height, px, x, y, columns, rows))
 

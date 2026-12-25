@@ -2,7 +2,8 @@
 // draws, so it needs no graphics card. Playwright has to be installed.
 //
 //     node test/web/saved.mjs <folder of saved.jl>
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -35,7 +36,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   page.on('console', message => message.type() === 'error' && errors.push(message.text()))
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(pathToFileURL(`${folder}/${name}.html`).href)
-  if (isDrawn) await page.waitForSelector('canvas', { timeout: 60000 }).catch(() => errors.push('The figure was not drawn.'))
+  if (isDrawn) await page.waitForSelector('canvas', { timeout: 30000 }).catch(() => { throw new Error(`The figure was not drawn. ${errors.join('\n').slice(-2000)}`) })
   // Two frames, so that the picture is on the screen.
   const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
   await settle()
@@ -84,6 +85,65 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   check('without WebGPU there is no canvas', await page.locator('canvas').count() === 0)
   await matches('without WebGPU, the page shows the picture of the figure', await page.screenshot(), 'flat')
   await using.close()
+}
+
+// ## Another page, with several figures in one viewer
+{
+  const own = '<!doctype html><title>Own page</title><style>body { margin: 0 }</style><canvas></canvas>'
+  const server = createServer((request, response) => {
+    const file = folder + request.url, isThere = existsSync(file) && request.url !== '/'
+    response.setHeader('content-type', request.url.endsWith('.js') ? 'text/javascript' : 'text/html')
+    response.end(isThere ? readFileSync(file) : own)
+  })
+  await new Promise(resolve => server.listen(0, resolve))
+  const address = `http://localhost:${server.address().port}/`, page = await browser.newPage({ viewport: { width: 600, height: 300 } }), errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => message.type() === 'error' && !message.text().includes('favicon') && errors.push(message.text()))
+  await page.goto(address)
+  await page.evaluate(async () => {
+    const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
+    window.viewer = await open(canvas)
+    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    /** Draw as a page does, and return the picture as a PNG in Base64. */
+    window.show = async (first, second, moment) => {
+      [canvas.width, canvas.height] = first.size
+      viewer.draw(first, second, moment)
+      await viewer.compiled()
+      viewer.draw(first, second, moment)
+      return canvas.toDataURL().split(',')[1]
+    }
+  })
+  /** Draw what a function of the page returns, after it has changed something. */
+  const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...(${code})()) })()`), 'base64')
+
+  check('two figures with the same points share their files', readdirSync(`${folder}/figures`).filter(file => file.endsWith('.bin')).length === 2, readdirSync(`${folder}/figures`))
+  await matches('the first figure', await show('() => [before]'), 'before')
+  await matches('the second figure', await show('() => [before, after, 1]'), 'after')
+  const between = await show('() => [before, after, 0.5]')
+  check('a moment between two figures', await difference(between, saved('before')) > 0.01 && await difference(between, saved('after')) > 0.01)
+  await matches('arrays, a color and a width change', await show(`() => {
+    const [dots, line] = ['axis 1/plots/1', 'axis 1/plots/2'], { positions, color } = before.parts[dots]
+    before.change(dots, { positions: positions.values.map((_, i, all) => all[i ^ 1]), color: color.values.map(value => 1 - value) })
+    before.change(line, { linewidth: 5, color: [1, 0, 0, 1] })
+    return [before]
+  }`), 'before-changed')
+  await matches('cameras with all settings', await show('() => [cameras]'), 'cameras')
+  await matches('a camera moves as in Makie', await show(`() => {
+    for (const name in cameras.parts) if (cameras.parts[name].eyeposition) cameras.change(name, { eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
+    return [cameras]
+  }`), 'cameras-changed')
+  const wait = () => page.waitForTimeout(300)
+  const still = await show("() => { animation.change('axis 1/plots/1', { speed: 0 }); return [animation] }")
+  await wait()
+  check('a parameter stops a shader', await difference(still, await show('() => [animation]')) === 0)
+  await show("() => { animation.change('axis 1/plots/1', { speed: 0.01 }); return [animation] }")
+  await wait()
+  check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
+  check('a plot disappears', await difference(still, await show("() => { animation.change('axis 1/plots/1', { visible: false }); return [animation] }")) > 0.01)
+  for (const [what, change] of [['part', "'axis 9', {}"], ['value', "'axis 1/plots/1', { size: 3 }"], ['number of values', "'axis 1/plots/1', { positions: new Float32Array(3) }"]])
+    check(`a wrong ${what} is an error`, await page.evaluate(`(() => { try { figures.before.change(${change}) } catch { return true } })()`))
+  check('no errors', !errors.length, ...errors)
+  server.close()
 }
 await browser.close()
 process.exit(failed ? 1 : 0)

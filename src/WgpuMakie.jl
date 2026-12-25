@@ -14,6 +14,7 @@ using MsgPack
 using Observables
 using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
+using SHA: sha256
 using ShaderAbstractions
 using Libdl
 using Artifacts: Artifacts, @artifact_str
@@ -27,6 +28,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     toolbar = true,
     fps = false,
     viewer = :julia,
+    folder = nothing,
 )
 
 """

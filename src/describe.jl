@@ -115,13 +115,15 @@ end
 function with_arrays(messages, arrays)
     file = Vector{UInt8}(messages)
     for (number, many) in arrays
-        count = Desktop.count_bytes(many)
-        append!(file, reinterpret(UInt8, [htol(number), htol(UInt32(count))]))
-        start = length(file)
-        resize!(file, start + count)
-        GC.@preserve file Desktop.copy_part!(pointer(file, start + 1), many, 0, count)
+        bytes = array_bytes(many)
+        append!(file, reinterpret(UInt8, [htol(number), htol(UInt32(length(bytes)))]), bytes)
     end
     return file
+end
+function array_bytes(many::Many)
+    bytes = Vector{UInt8}(undef, Desktop.count_bytes(many))
+    GC.@preserve bytes Desktop.copy_part!(pointer(bytes), many, 0, length(bytes))
+    return bytes
 end
 
 """

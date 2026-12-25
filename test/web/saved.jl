@@ -1,4 +1,4 @@
-# Save the web pages that `saved.mjs` opens in a browser, and the pictures that they have to show:
+# Save the web pages that `saved.mjs` opens in a browser, or loads into a page of its own, and the pictures that they have to show:
 #
 #     julia --project=. test/web/saved.jl <folder>
 using WgpuMakie, Random
@@ -30,7 +30,7 @@ let fig = Figure(size = (600, 300)), r = range(-2, 2; length = 40)
     picture("space-turned", fig)
 end
 
-# Points that a shader moves to the right.
+# Points that a shader moves to the right, with a parameter for their speed.
 let fig = Figure(size = (400, 300))
     plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
     WgpuMakie.animate!(plot, WgpuMakie.Shader("""
@@ -38,7 +38,39 @@ let fig = Figure(size = (400, 300))
         @group(0) @binding(1) var<storage, read> positions: array<vec2<f32>>;
         @group(0) @binding(2) var<storage, read_write> next: array<vec2<f32>>;
         @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-          if (id.x < parameters[0].x) { next[id.x] = fract(positions[id.x] + vec2(0.01, 0.0)); }
-        }""", [:positions], [:positions]))
+          if (id.x < parameters[0].y) { next[id.x] = fract(positions[id.x] + vec2(bitcast<f32>(parameters[0].x), 0.0)); }
+        }""", [:positions], [:positions]); parameters = (; speed = 0.01))
     page("animation", fig)
+end
+
+# ## Figures for another page, which `saved.mjs` makes. They share a folder.
+
+# Two figures with the same points, the first of them as `saved.mjs` has to change it.
+function points(; positions, color, linewidth)
+    fig = Figure(size = (400, 300))
+    ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+    scatter!(ax, positions; color, colorrange = (0, 1))
+    lines!(ax, [0, 1], [0, 1]; linewidth, color = linewidth == 1 ? :black : :red)
+    return fig
+end
+## Points beside each other have nearly the same color, so their edges look the same with any graphics driver.
+let positions = rand(Xoshiro(1), Point2f, 5000), color = first.(positions)
+    before = points(; positions, color, linewidth = 1)
+    page("before", before; folder = "figures")
+    picture("before", before)
+    picture("before-changed", points(; positions = reverse.(positions), color = 1 .- color, linewidth = 5))
+    after = Figure(size = (400, 300))
+    scatter!(Axis(after[1, 1]; limits = (0, 2, 0, 2)), positions; color, colorrange = (0, 1))
+    page("after", after; folder = "figures")
+    picture("after", after)
+end
+
+# Cameras with each of Makie's settings, from two sides.
+let fig = Figure(size = (600, 300)), settings = [(; projectiontype, clipping_mode) for projectiontype in (Makie.Perspective, Makie.Orthographic), clipping_mode in (:adaptive, :view_relative, :bbox_relative)]
+    scenes = [LScene(fig[i, k]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; settings[i, k]...))) for i in 1:2, k in 1:3]
+    foreach(ls -> meshscatter!(ls, randn(Xoshiro(1), Point3f, 50); markersize = 0.2, color = 1:50), scenes)
+    page("cameras", fig; folder = "figures")
+    picture("cameras", fig)
+    foreach(((; scene),) -> Makie.update_cam!(scene, Vec3d(6, -3, 1), Vec3d(0.5, 0, 0), Vec3d(0, 1, 1)), scenes)
+    picture("cameras-changed", fig)
 end

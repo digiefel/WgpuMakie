@@ -430,6 +430,8 @@ function read_message!(core::At{Core}, r::At{Reader})
         remove_animation!(core, whole!(r))
     elseif op == name"put_plot"
         read_plot!(core, r, count)
+    elseif op == name"change_plot"
+        read_change!(core, r, count)
     elseif op == name"put_scene"
         read_scene!(core, r, count)
     elseif op == name"put_figure"
@@ -618,6 +620,32 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     return nothing
 end
 
+# What changes in a plot that the figure has: `number` comes first, and then any of `visible`, `opaque` and `attributes`. All else stays.
+function read_change!(core::At{Core}, r::At{Reader}, count::Int)
+    skip!(r)
+    plot = core.figure.plots[whole!(r)]
+    plot.exists || fault()
+    for _ in 2:count
+        field = name!(r)
+        if field == name"visible"
+            plot.visible = is_true!(r)
+        elseif field == name"opaque"
+            plot.opaque = is_true!(r)
+        elseif field == name"attributes"
+            for _ in 1:map!(r)
+                name = name!(r)
+                ## The new points can have several heights.
+                name == name"position" && (plot.is_flat = false)
+                read_attribute!(plot, KINDS[plot.kind], r, name)
+            end
+        else
+            skip!(r)
+        end
+    end
+    plot.changed = true
+    return nothing
+end
+
 # Where attribute `i` begins in the values of a plot of this kind, as a number of rows of 4 values.
 @noinline place(kind::At{<:Kind}, i::Int) = kind.attributes[i].place
 
@@ -676,6 +704,7 @@ function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::
             skip!(r)
             plot.arrays[i] = whole!(r)
         else
+            plot.arrays[i] = 0
             numbers!(r, plot.values, 4 * attribute.place + 1, attribute.width)
         end
         return nothing

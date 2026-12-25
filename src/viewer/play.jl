@@ -176,6 +176,20 @@ function draw_now!(core::At{Core}, now::Float64, width::Int, height::Int, px::Fl
     play.moment = clamp(eased(play.ease, max(share, 0.0)), 1.0f-6, 1.0f0)
     return draw_between!(core, KEPT, 1, play.moment, width, height, px)
 end
+
+"""
+Write the commands for a moment between the states `first` and `second`, as [`draw_between!`](@ref) does, after the animations of the two went on
+to the time `now`. A figure alone is a moment between it and itself.
+"""
+function draw_between!(core::At{Core}, now::Float64, first::Int, second::Int, moment::Float32, width::Int, height::Int, px::Float32)
+    open_list!(core)
+    for state in (moment < 1 ? first : second, moment > 0 ? second : first)
+        advance!(core, core.states[state], now)
+        start_animations!(core, core.states[state])
+    end
+    return draw_between!(core, first, second, moment, width, height, px)
+end
+
 # The value of the list at `share` of its length, between two entries.
 function eased(ease::List{Float32}, share::Float64)
     length(ease) < 2 && return Float32(share)

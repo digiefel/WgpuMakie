@@ -3,9 +3,26 @@
 import { Host, device } from './host.js'
 
 let program
-/** Load the core from `source`, a URL or the bytes of `core.wasm`. The page does this once for all figures. */
-export function load(source = new URL('./core.wasm', import.meta.url)) {
-  return (program ??= (async () => WebAssembly.compile(source instanceof URL || typeof source === 'string' ? await (await fetch(source)).arrayBuffer() : source))())
+/** Load the core from `source`, a URL or the bytes of `core.wasm`. Without it, the file is beside this script. The page does this once for all figures. */
+export function load(source) {
+  return (program ??= (async () => {
+    // A script without an address of its own can't have a file beside it.
+    source ??= new URL('./core.wasm', import.meta.url)
+    return WebAssembly.compile(source instanceof URL || typeof source === 'string' ? await (await fetch(source)).arrayBuffer() : source)
+  })())
+}
+
+/** The messages and the arrays of a figure description. The arrays come after the messages, each with its number and its length. */
+export function unpackFigure(file) {
+  const numbers = new DataView(file.buffer, file.byteOffset, file.length), arrays = new Map()
+  let at = 4 + numbers.getUint32(0, true)
+  const messages = file.subarray(0, at)
+  while (at < file.length) {
+    const start = at + 8, end = start + numbers.getUint32(at + 4, true)
+    arrays.set(numbers.getUint32(at, true), file.subarray(start, end))
+    at = end
+  }
+  return { messages, arrays }
 }
 
 /**
@@ -41,29 +58,42 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   }
   const figure = {
     read(file, state = 1) {
-      // The arrays come after the messages, each with its number and its length.
-      const numbers = new DataView(file.buffer, file.byteOffset, file.length)
-      let at = 4 + numbers.getUint32(0, true)
-      const messages = file.subarray(0, at), place = Number(core.viewer_room(id, at))
-      new Uint8Array(core.memory.buffer, place, at).set(messages)
-      for (host.arrays.clear(); at < file.length; ) {
-        const start = at + 8, end = start + numbers.getUint32(at + 4, true)
-        host.arrays.set(numbers.getUint32(at, true), file.subarray(start, end))
-        at = end
-      }
-      run(core.viewer_read(id, messages.length, state))
-      isNew = true
-      // The arrays are on the graphics card now.
-      host.arrays.clear()
+      const { messages, arrays } = unpackFigure(file)
+      figure.take(messages, arrays, state)
     },
-    move(first, second, moment) { shown = [first, second, moment] },
+    /** Read messages whose arrays are in a map, each by its number. `needsShaders` is false if the next picture needs only shaders that are there. */
+    take(messages, arrays, state = 1, needsShaders = true) {
+      // The room first: the memory gets another buffer when it grows.
+      const place = Number(core.viewer_room(id, messages.length))
+      new Uint8Array(core.memory.buffer, place, messages.length).set(messages)
+      host.arrays = arrays
+      run(core.viewer_read(id, messages.length, state))
+      isNew ||= needsShaders
+      // The arrays are on the graphics card now.
+      host.arrays = undefined
+    },
+    move(first, second, moment) {
+      // The figures alone need other shaders than the moments between them.
+      const alone = moment <= 0 ? first : moment >= 1 ? second : undefined
+      if (!shown || (shown.alone ?? shown.pair) !== (alone ?? `${first} ${second}`)) isNew = true
+      shown = { at: [first, second, moment], alone, pair: `${first} ${second}` }
+    },
     draw(ratio = px, now = performance.now() / 1000) {
       px = ratio
-      if (shown) { run(core.viewer_draw(id, ...shown, canvas.width, canvas.height, px)); return false }
       // A moment needs other shaders than the figure itself. Until they are compiled, plots would be missing, so the canvas keeps its picture.
       if (waits && !isNew && host.isCompiling()) return true
       if (!waits && !host.isCompiling()) time += now - before
       before = now
+      if (shown) {
+        const show = isHidden => run(core.viewer_draw(id, time, ...shown.at, canvas.width, canvas.height, px), isHidden)
+        waits = isNew
+        isNew = false
+        // The hidden picture asks for the shaders. If the page has them all, the real one follows at once.
+        if (waits) show(true)
+        if (waits && host.isCompiling()) return true
+        show(false)
+        return waits = false
+      }
       // 1 is a transition, 2 is an animation.
       const list = core.viewer_draw_now(id, time, canvas.width, canvas.height, px), moves = core.viewer_plays(id)
       const isHidden = moves === 1 && isNew

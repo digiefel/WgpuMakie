@@ -2,38 +2,62 @@
 #
 # `save("<file name>.html", figure)` writes one file, which shows the figure in a browser without Julia:
 #
-#     ┌ <file name>.html ───────────────────────────────────────────────┐
-#     │ picture        the figure as a PNG, which shows at once         │
-#     │ description    the bytes of `describe!`, compressed             │
-#     │ core           the viewer, `core.wasm`, compressed              │
-#     │ script         `host.js`, `core.js` and `saved.js`              │
-#     └─────────────────────────────────────────────────────────────────┘
+#     ┌ <file name>.html ─────────────────────────────────────────────────────────────┐
+#     │ picture        the figure as a PNG, which shows at once                       │
+#     │ parts          the names of all parts, and what can change in each, as JSON   │
+#     │ description    the bytes of `describe!`, compressed                           │
+#     │ viewer         one JavaScript file: see `viewer_script`                       │
+#     │ script         `saved.js`, a short script that uses the viewer                │
+#     └───────────────────────────────────────────────────────────────────────────────┘
 #
-# `saved.js` draws the figure from its description with WebGPU, at the size of the window, and then removes the picture. In a browser without
-# WebGPU, the picture stays. The reader can turn the 3D scenes of `LScene` by dragging them, and the shaders of an animation run: see `animations.jl`.
+# With a `folder`, what several figures share goes there. The page then loads it, so it needs a web server:
 #
-# TODO: The reader can't zoom an `Axis` or turn an `Axis3`, because Makie computes their ticks and lines anew each time, in Julia.
+#     sky.html ─────┬──▶ figures/viewer.js
+#     diagram.html ┤
+#                  └──▶ figures/3f0c92….bin        a large array. Its name comes from its content, so two figures with the same array share the file
+#
+# The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
+# reader can turn the 3D scenes of `LScene` by dragging them, and the shaders of an animation run: see `animations.jl`. Another page can
+# load the same file with the viewer, and draw it in its own way: see `figures.js`.
+#
+# TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a page, because Makie computes their ticks and lines anew each time, in
+# Julia.
 
 function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"text/html", scene::Scene, figure = nothing)
     figure = Makie.get_figure(something(figure, Some(scene)))
-    description = Description()
+    ## A page can draw moments between two figures, for which their parts need names.
+    description = Description(; transitions = true)
     @lock FIGURE_LOCK begin
         picture = IOBuffer()
         PNGFiles.save(picture, Makie.colorbuffer(screen; figure))
-        bytes = with_arrays(describe!(description, scene; figure), description.new_arrays)
-        scenes = turning_scene.(Ref(description), filter(has_turning_camera, all_scenes(scene)))
-        write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture), description = bytes, scenes)
+        messages = copy(describe!(description, scene; figure))
+        page, folder = folder_of(io), screen.config.folder
+        isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
+        arrays, files = save_arrays(description.new_arrays, page, folder)
+        parts = (; size = size(scene), files, scenes = camera_parts(description, scene), plots = plot_parts(description))
+        write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture),
+            parts = json(parts), description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
     end
     forget!(description)
     return
 end
 
-function write_page(io::IO; size, title, color, picture, description, scenes)
+# The folder of the file that `save` writes. Makie gives the backend only the open file, which has its path in its name.
+folder_of(io::IO) = pwd()
+folder_of(io::IOContext) = folder_of(io.io)
+function folder_of(io::IOStream)
+    path = match(r"^<file (.*)>$"s, io.name)
+    return isnothing(path) ? pwd() : dirname(abspath(path[1]))
+end
+address(file, page) = replace(relpath(file, page), '\\' => '/')
+
+function write_page(io::IO; size, title, color, picture, parts, description, viewer)
     width, height = size
-    folder = web_viewer_folder()
-    ## `saved.js` belongs to this version of WgpuMakie, and the others to the viewer, which can be a released one.
-    files = [joinpath(folder, "host.js"), joinpath(folder, "core.js"), joinpath(pkgdir(@__MODULE__), "web", "saved.js")]
     title = escape_html(title)
+    script = read(joinpath(pkgdir(@__MODULE__), "web", "saved.js"), String)
+    ## `viewer` is the address of a file, or the script itself as an address that has all its text.
+    is_inside = startswith(viewer, "data:")
+    is_inside || (script = replace(script, "from 'viewer'" => "from './$viewer'"))
     print(io, """
     <!doctype html>
     <html lang="en">
@@ -46,12 +70,10 @@ function write_page(io::IO; size, title, color, picture, description, scenes)
     #figure > * { position: absolute; width: 100%; height: 100% }
     </style>
     <div id="figure"><img alt="$title" src="data:image/png;base64,$(base64encode(picture))"></div>
-    <script type="text/plain" id="core">$(compressed(read(joinpath(folder, "core.wasm"))))</script>
+    <script type="application/json" id="parts">$parts</script>
     <script type="text/plain" id="description">$(compressed(description))</script>
-    <script type="module">
-    $(join(script.(files)))
-    showSaved(document.getElementById('figure'), { width: $width, scenes: [$(join(scenes, ", "))] })
-    </script>
+    $(is_inside ? "<script type=\"importmap\">{ \"imports\": { \"viewer\": \"$viewer\" } }</script>\n" : "")<script type="module">
+    $script</script>
     </html>
     """)
     return
@@ -59,24 +81,127 @@ end
 
 escape_html(text) = replace(text, "&" => "&amp;", "<" => "&lt;", ">" => "&gt;", "\"" => "&quot;")
 compressed(bytes) = base64encode(transcode(GzipCompressor, bytes))
-# The code of a file for the one script of the page, where all files share their names.
-script(path) = replace(read(path, String), r"^import .*$"m => "", r"^export "m => "")
 
-# ## The scenes that the reader can turn
+# ## The viewer
+
+# One script with the viewer and the functions of Makie, both compressed. Its files share their names, so each loses its imports and exports.
+function viewer_script()
+    folder = web_viewer_folder()
+    files = joinpath.(folder, ["host.js", "core.js", "figures.js", "core.wasm", "makie.wasm"])
+    all(isfile, files) || error("The web viewer in $folder is not complete. Build it with `julia --project=gen/core gen/core/build.jl web` and " *
+        "`julia --project=gen/makie gen/makie/build.jl` in $(pkgdir(@__MODULE__)).")
+    code(path) = replace(read(path, String), r"^import .*$"m => "", r"^export "m => "")
+    return join([code.(files[1:3]); "const CORE = '$(compressed(read(files[4])))'"; "const MAKIE = '$(compressed(read(files[5])))'"; "export { open }\n"], "\n")
+end
+
+# The address of the viewer for a page.
+save_viewer(page, folder::Nothing) = "data:text/javascript;charset=utf-8," * replace(viewer_script(), "%" => "%25", "#" => "%23", "\n" => "%0A", "\"" => "%22", "\\" => "%5C", "<" => "%3C")
+function save_viewer(page, folder)
+    file = joinpath(folder, "viewer.js")
+    write(file, viewer_script())
+    return address(file, page)
+end
+
+# ## The arrays
+
+# From how many bytes on an array gets a file of its own.
+const LARGE_ARRAY = 16 * 1024
+
+# Save the large arrays. Returns those that stay in the page, and the addresses of the files of the others by their numbers.
+save_arrays(arrays, page, folder::Nothing) = arrays, Dict{String, String}()
+function save_arrays(arrays, page, folder)
+    is_large(many) = Desktop.count_bytes(many) >= LARGE_ARRAY
+    files = Dict{String, String}()
+    for (number, many) in arrays
+        is_large(many) || continue
+        bytes = array_bytes(many)
+        file = joinpath(folder, bytes2hex(sha256(bytes))[1:16] * ".bin")
+        isfile(file) || write(file, bytes)
+        files[string(number)] = address(file, page)
+    end
+    return filter(((_, many),) -> !is_large(many), arrays), files
+end
+
+# ## The parts
+#
+# What a page can change in a figure, and what `figures.js` needs for it. A part has its name from `names.jl`:
+#
+#     { "scenes": { "lscene 1/scene 1":   { "eyeposition": [3, 3, 3], …, "area": [10, 10, 400, 300], "camera": { "number": 4, … } } },
+#       "plots":  { "axis 1/plots/1":     { "visible": true, "number": 3,
+#                                           "attributes": { "positions": { "name": "position", "array": 7, "width": 2, … },
+#                                                           "linewidth": { "name": "width", "value": 1.5, … } } } } }
 
 all_scenes(scene::Scene) = [scene; reduce(vcat, all_scenes.(scene.children); init = Scene[])]
-has_turning_camera(scene::Scene) = Makie.cameracontrols(scene) isa Makie.Camera3D && scene.visible[]
 
-# What `saved.js` needs to turn the scene as Makie does: the camera, the point in the middle, the axis for a drag to the side and the one for a
-# drag up or down, and how steeply the camera looks down, as an angle.
-function turning_scene(description::Description, scene::Scene)
-    camera = Makie.cameracontrols(scene)
-    from_middle = camera.eyeposition[] - camera.lookat[]
-    up = camera.settings.fixed_axis[] ? Vec3d(0, 0, camera.upvector[][3] < 0 ? -1 : 1) : normalize(camera.upvector[])
-    right = normalize(cross(camera.upvector[], from_middle))
-    steepness = asin(clamp(dot(normalize(from_middle), up), -1, 1))
-    numbers(values) = "[" * join(Float32.(values), ", ") * "]"
-    number, area = description.scenes[UInt64(objectid(scene))], first(place_of(scene))
-    return "{ number: $number, area: $(numbers(area)), projectionview: $(numbers(scene.camera.projectionview[])), " *
-        "middle: $(numbers(camera.lookat[])), up: $(numbers(up)), right: $(numbers(right)), steepness: $steepness }"
+# The 3D scenes with a camera that Makie can turn. `area` is the place of the scene in the figure: left, bottom, width and height. Makie turns the
+# scene around `axis` when the user drags it to the side.
+function camera_parts(description::Description, root::Scene)
+    scenes = filter(scene -> Makie.cameracontrols(scene) isa Makie.Camera3D && scene.visible[], all_scenes(root))
+    return Pair[name_of(description, scene) => camera_part(scene, Makie.cameracontrols(scene), description.scenes[UInt64(objectid(scene))]) for scene in scenes]
 end
+function camera_part(scene::Scene, camera::Makie.Camera3D, number)
+    (; eyeposition, lookat, upvector, settings) = camera
+    sphere = camera.bounding_sphere[]
+    kind = settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic"
+    return (; area = first(place_of(scene)), axis = settings.fixed_axis[] ? Vec3d(0, 0, upvector[][3] < 0 ? -1 : 1) : normalize(upvector[]),
+        eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
+        ## The function for these settings, and what it reads besides the place of the camera: see `gen/makie/camera.jl`.
+        camera = (; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r)))
+end
+name_of(description::Description, part) = description.names[UInt64(objectid(part))]
+
+function plot_parts(description::Description)
+    known = sort!(filter(known -> known.shows, collect(values(description.plots))); by = known -> known.number)
+    return Pair[name_of(description, known.plot) => plot_part(description, known) for known in known if haskey(description.names, UInt64(objectid(known.plot)))]
+end
+function plot_part(description::Description, known::KnownPlot)
+    plot = known.plot
+    attributes = last(plot_attributes(Description(), Makie.parent_scene(plot), plot, plot.attributes))
+    values = Dict(attributes)
+    ## The points of a text are those of its letters.
+    names = plot isa Makie.Text ? (:color,) : (:positions, :color, :linewidth)
+    return (; visible = plot.visible[], known.number,
+        attributes = Pair[name => attribute_part(description, plot, ARRAY_NAMES[name], values) for name in names if haskey(values, ARRAY_NAMES[name])],
+        animation = animation_part(description, animation_of(plot), UInt64(objectid(plot))))
+end
+
+# `takes` says how many numbers each point has in an array of a type.
+function attribute_part(description, plot, name, values)
+    value = values[name]
+    takes = name == "color" ? (haskey(values, "colormap") ? (; f32 = 1, u8 = 4) : (; u8 = 4)) : (; f32 = name == "position" ? 3 : 1)
+    value isa Many || return (; name, takes, value = value isa Colorant ? [red(value), green(value), blue(value), Colors.alpha(value)] : value)
+    array = first(description.arrays[(UInt64(objectid(plot)), name)])
+    many = get(description.new_arrays, array, nothing)
+    ## The graphics card computes the first values.
+    isnothing(many) && return (; name, takes, value = nothing)
+    name == "position" && (takes = (; f32 = many.width))
+    return (; name, takes, array, type = type_name(number_type(many)), many.width, size = size(many.values))
+end
+
+animation_part(description, ::Nothing, id) = nothing
+function animation_part(description, playing::Playing, id)
+    parameters = playing.parameters
+    return (; number = first(description.animations[id]), words = parameter_words(playing), parameters = Pair[
+        name => (; place = parameter_place(playing, name), types = join(word_types(typeof(value))), value = word_values(value)) for (name, value) in pairs(parameters)
+    ])
+end
+# The numbers that a parameter consists of, and a letter for the type of each.
+word_types(::Type{Float32}) = ['f']
+word_types(::Type{Int32}) = ['i']
+word_types(::Type{UInt32}) = ['u']
+word_types(type::Type) = reduce(vcat, word_types.(fieldtypes(type)))
+word_values(value::Number) = value
+word_values(value) = [reinterpret(only(filter(type -> word_types(type) == [letter], (Float32, Int32, UInt32))), word) for (letter, word) in zip(word_types(typeof(value)), words(value))]
+
+# ## JSON
+
+json(::Nothing) = "null"
+json(value::Union{Bool, Integer}) = string(value)
+json(value::AbstractFloat) = isfinite(value) ? string(Float64(value)) : "null"
+## A page must not find the end of the script in a name.
+json(text::Union{Symbol, AbstractString}) =
+    "\"" * replace(string(text), "\\" => "\\\\", "\"" => "\\\"", "<" => "\\u003c", r"[\x00-\x1f]" => c -> "\\u" * string(UInt8(only(c)); base = 16, pad = 4)) * "\""
+json(values::Union{Tuple, AbstractVector}) = "[" * join(json.(values), ",") * "]"
+json(object::Union{NamedTuple, AbstractDict, AbstractVector{<:Pair}}) = "{" * join([json(string(name)) * ":" * json(value) for (name, value) in pairs_of(object)], ",") * "}"
+pairs_of(object) = pairs(object)
+pairs_of(object::AbstractVector) = object

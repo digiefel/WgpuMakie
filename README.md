@@ -25,6 +25,8 @@ repository and build the viewers there. WgpuMakie then loads those builds in pla
 julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 julia --project=gen/core gen/core/build.jl library          # the viewer in windows and image files
 julia --project=gen/core gen/core/build.jl web              # the web viewer
+julia --project=gen/makie -e 'using Pkg; Pkg.instantiate()'
+julia --project=gen/makie gen/makie/build.jl                # the functions of Makie for saved web pages
 
 # The same two in Rust
 cd crates && cargo build --release -p wgpu-makie-library   # the viewer in windows and image files
@@ -73,6 +75,45 @@ To show the figure inside another page, put both files on the same website, and 
 
 The viewer draws with WebGPU, which browsers allow in files on the computer and on websites with `https`. Where it is missing, the page shows
 the picture. The setting `px_per_unit` of `save` chooses how many pixels the picture has.
+
+### Figures in your own page
+
+A page can also draw saved figures itself, for example to go from one to the next as the reader scrolls. Save them with a `folder`:
+
+```julia
+save("sky.html", sky; folder = "figures")
+save("diagram.html", diagram; folder = "figures")
+```
+
+`save` puts the viewer into this folder, and the large arrays of the figures. Figures with equal arrays share their files. Each of the two pages
+still shows its figure, but needs a web server, because browsers load no files from the disk. Your page draws both on one canvas:
+
+```html
+<canvas id="canvas" width="1200" height="900"></canvas>
+<script type="module">
+import { open } from './figures/viewer.js'
+
+const viewer = await open(document.getElementById('canvas'))
+const sky = await viewer.load('sky.html'), diagram = await viewer.load('diagram.html')
+
+viewer.draw(sky)                   // the figure, as wide as the canvas
+viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other: 0 is the first, and 1 the second
+</script>
+```
+
+The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns whether a shader
+moves something, and the page then draws again in the next frame. The first picture of a figure needs new shaders. The canvas keeps the picture
+before until they are ready, and `await viewer.compiled()` waits for them.
+
+`change` gives a part of a figure other values, which the next picture shows. `sky.parts` has all parts by their names, with their present values:
+
+```js
+sky.change('lscene 1/scene 1', { eyeposition: [4, 0, 2], lookat: [0, 0, 0] })                // the camera of a 3D scene
+sky.change('axis 1/plots/1', { positions: new Float32Array([0, 0, 1, 2]), color: [1, 0, 0, 1] })   // the points and the color of a plot
+```
+
+A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
+computes its ticks and its layout in Julia. The page that `save` writes uses the same functions, so its script is a good start for your own.
 
 ## How it runs
 

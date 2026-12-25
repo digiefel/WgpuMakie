@@ -11,7 +11,7 @@
 #        │ write the message there                   │
 #        │ viewer_read(core, 5000, 1) ─────────────▶ │     read it, and return the address of commands
 #        │ run them, which fills buffers with arrays │
-#        │ viewer_draw(core, 1, 1, 0, 800, 600, 2) ▶ │     return the address of the commands for a picture
+#        │ viewer_draw(core, 0, 1, 1, 0, 800, 600, 2)▶│     return the address of the commands for a picture
 #        │ run them                                  │
 #        │ viewer_close(core) ─────────────────────▶ │     give the memory back
 #
@@ -45,10 +45,10 @@ viewer_ready(core::Address) = shader_ready!(At{Core}(core))
 
 """
 Write the commands for a picture of `width` x `height` pixels, with `px` pixels for a unit of the figure. It shows a moment between
-two states: `first` at 0, and `second` at 1. Returns the same as `viewer_read`.
+two states: `first` at 0, and `second` at 1. Their animations go on to the time `now`: see `viewer_draw_now`. Returns the same as `viewer_read`.
 """
-function viewer_draw(core::Address, first::UInt32, second::UInt32, moment::Float32, width::UInt32, height::UInt32, px::Float32)
-    list = draw_between!(At{Core}(core), first % Int, second % Int, moment, width % Int, height % Int, px)
+function viewer_draw(core::Address, now::Float64, first::UInt32, second::UInt32, moment::Float32, width::UInt32, height::UInt32, px::Float32)
+    list = draw_between!(At{Core}(core), now, first % Int, second % Int, moment, width % Int, height % Int, px)
     return address(list.items)
 end
 
@@ -77,7 +77,7 @@ end
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
     (viewer_open, ()), (viewer_allow, (Address, UInt32)), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
-    (viewer_ready, (Address,)), (viewer_draw, (Address, UInt32, UInt32, Float32, UInt32, UInt32, Float32)),
+    (viewer_ready, (Address,)), (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32, Float32)),
     (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)), (viewer_plays, (Address,)), (viewer_set, (Address, UInt32, UInt32, Float32)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32)),
 ]

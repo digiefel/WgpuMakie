@@ -28,6 +28,8 @@ jobs:
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl web
       - run: julia --project=gen/core gen/core/build.jl library
+      - run: julia --project=gen/makie -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/makie gen/makie/build.jl
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=. test/web/pictures.jl /tmp/pictures
