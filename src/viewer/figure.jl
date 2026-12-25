@@ -42,6 +42,8 @@ end
 # to draw the pieces that are missing, or all pieces.
 struct Selection <: Record
     count::Int
+    # How many pixels the scene has, for a plot that is drawn as pixels, and otherwise 0.
+    pixels::Int
     is_line::Bool
     # Whether what the graphics card knows of the last picture may be wrong.
     is_outdated::Bool
@@ -57,8 +59,9 @@ struct Selection <: Record
     rest::NTuple{2, UInt32}
 end
 
-# How a plot is drawn: all of its pieces, without the hidden ones, or as a line with fewer points.
-@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS
+# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, or as pixels, where the markers that are too
+# large for that are drawn as rectangles.
+@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS AS_PIXELS SMALL_AS_PIXELS
 
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record
@@ -536,7 +539,7 @@ end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+    selection = Selection(0, 0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, Ticks(region), Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))

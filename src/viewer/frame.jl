@@ -51,6 +51,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     end
     measure_dashes!(core)
     choose_points!(core)
+    write_pixels!(core)
     ## A scene outside of the picture keeps its changes until it comes into view, such as an item of a list that scrolls.
     for i in figure.order
         is_shown(core, figure.scenes[i]) || continue
@@ -302,7 +303,7 @@ function features_of(core::At{Core}, plot::At{Plot})
     end
     is_flat = kind.pieces in (EACH_POINT, EACH_SEGMENT)
     is_flat && plot.opaque && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
-    kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) == 1 && (features |= SQUARE)
+    kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) in (1, FAST_PIXEL) && (features |= SQUARE)
     plot.see_through && (features |= SEE_THROUGH)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
@@ -340,7 +341,8 @@ function update!(core::At{Core}, plot::At{Plot})
         plot.values[first + 1], plot.values[first + 2] = Float32(color.size[1]), Float32(color.size[2])
     end
     send!(core, plot.uniform, plot.values, plot.pipeline == 0)
-    pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
+    is_as_pixels(plot) && (features = shown_features(core, plot))
+    pipeline = pipeline_for!(core, plot, kind, is_as_pixels(plot) ? PIXELS_SHADER : kind.shader, features)
     is_new = features & DASHES != 0 && make_room!(core, plot)
     plot.way == ALL_PIECES || (is_new |= make_room!(core, plot, plot.selection))
     if pipeline != plot.pipeline || made != plot.drawn_with || is_new
@@ -373,6 +375,7 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     name == LIST_BUFFER && return which == 1 ? plot.selection.lists[1] : plot.selection.lists[2]
     name == FARTHEST_BUFFER && return core.farthest
     name == BITS_BUFFER && return plot.selection.bits
+    ## The buffer `blocks` of a line has the pixels of markers.
     return plot.selection.blocks
 end
 
@@ -592,6 +595,11 @@ end
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last picture, or those that are missing.
 function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
+    if is_as_pixels(plot)
+        draw!(core.commands, plot.pipeline, plot.group, 4)
+        plot.way == SMALL_AS_PIXELS && draw_indirect!(core.commands, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED), selection.rest[1], selection.draws, 0)
+        return nothing
+    end
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
     group, offset = is_first ? plot.group : selection.rest[1], is_first ? 0 : 20
     if kind.pieces == EACH_PLACE
