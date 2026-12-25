@@ -123,9 +123,9 @@ end
 function sums(description)
     numbers = Set{UInt32}()
     for (id, known) in description.plots
-        playing = animation_of(known.plot)
+        (; playing) = animation_of(known.plot)
         isnothing(playing) && continue
-        for shader in playing.shaders, name in shader.adds
+        for program in playing.programs, name in program.adds
             push!(numbers, first(description.arrays[array_key(id, name)]))
         end
     end
@@ -225,10 +225,14 @@ function attribute_part(description, plot, name, values)
     return object(; name, takes, array, type = type_name(number_type(value)), size = size(value.values), is_computed = !has_values(value))
 end
 
-animation_part(description, ::Nothing, id) = nothing
-function animation_part(description, playing::Playing, id)
-    parameters = Dict(name => (; place = parameter_place(playing, name), types = word_types(typeof(value))) for (name, value) in pairs(playing.parameters))
-    return object(; number = first(description.animations[id]), words = parameter_words(playing), parameters)
+# The parameters of the functions that run on a plot. `number` is that of the animation of its elements, and `paints` says whether a function colors its
+# pixels.
+function animation_part(description, (; playing, painter)::PlotAnimation, id)
+    isnothing(playing) && isnothing(painter) && return nothing
+    (; values) = something(playing, painter).parameters
+    parameters = Dict(name => (; place = parameter_place(values, name), types = word_types(typeof(value))) for (name, value) in pairs(values))
+    return object(; number = isnothing(playing) ? nothing : first(description.animations[id]), paints = !isnothing(painter),
+        words = isnothing(playing) ? words(values) : parameter_words(playing), parameters)
 end
 # A letter for the type of each number that a parameter consists of.
 word_types(::Type{Float32}) = "f"
