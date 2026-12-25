@@ -225,8 +225,9 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
         for k in 1:length(arrays)
             is_in(program.writes, k) || continue
             array, part = arrays[k], figure.arrays[arrays[k].number]
-            old = part.is_kept ? UInt32(0) : part.buffer
-            keep_buffer!(core, part)
+            old = part.is_kept || part.is_shared ? UInt32(0) : part.buffer
+            leave_buffer!(core, part)
+            part.is_first = false
             arrays[k] = AnimatedArray(array.number, old, array.bytes)
             part.buffer = array.spare
             part.made += 1

@@ -134,6 +134,16 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     line.change({ linewidth: 5, color: [1, 0, 0, 1] })
     return [before]
   }`), 'before-changed')
+  await matches('a figure with the same points keeps its own', await show('() => [after]'), 'after')
+  const made = await page.evaluate(async () => {
+    const make = GPUDevice.prototype.createBuffer, sizes = []
+    GPUDevice.prototype.createBuffer = function (settings) { sizes.push(settings.size); return make.call(this, settings) }
+    figures.again = await viewer.load('after.html')
+    GPUDevice.prototype.createBuffer = make
+    return Math.max(0, ...sizes)
+  })
+  check('the graphics card keeps equal arrays of two figures once', made < 16 * 1024, made)
+  await matches('the second of them shows the points', await show('() => [figures.again]'), 'after')
   await matches('data arrives in an empty figure', await show(`async () => {
     const { empty } = figures, points = []
     for (let i = 0; i <= 20; i++) {

@@ -119,6 +119,11 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       for (const moment of moments) run(saved(...moment), () => true)
       await host.compiled()
     },
+    /**
+     * Before `take` reads the saved figure `state`, let its array `number` use the place on the graphics card of the array `other` of the figure `from`, which has
+     * the same values. Returns whether it does, so that `take` needs no values for it. It does not if they have changed since.
+     */
+    share: (state, number, [from, other]) => Boolean(core.viewer_share(id, state, number, from, other)),
     /** The bytes of the array `number` of the saved figure `state`, from the graphics card. */
     async array(state, number) {
       const place = core.viewer_array(id, state, number), bytes = Number(place >> 32n)

@@ -83,8 +83,9 @@ save("sky.html", sky; folder = "figures")
 save("diagram.html", diagram; folder = "figures")
 ```
 
-`save` puts the viewer into this folder, and the large arrays of the figures. Figures with equal arrays share their files. Each of the two pages
-still shows its figure, but needs a web server, because browsers load no files from the disk. Your page draws both on one canvas:
+`save` puts the viewer into this folder, and the large arrays of the figures. Figures with equal arrays share their files, and on one canvas also
+the memory of the graphics card. Each of the two pages still shows its figure, but needs a web server, because browsers load no files from the disk.
+Your page draws both on one canvas:
 
 ```html
 <canvas id="canvas" width="1200" height="900"></canvas>

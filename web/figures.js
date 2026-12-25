@@ -24,6 +24,9 @@ export async function open(canvas) {
   // `html.jl` writes the two constants: the core of the viewer and the functions of Makie.
   load(await unpack(CORE))
   const camera = cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas)
+  // For each file with an array, the last figure that has it, and the number of the array there. A later figure with the same file uses the same
+  // place on the graphics card.
+  const places = new Map()
   let count = 0
   return {
     /**
@@ -33,9 +36,15 @@ export async function open(canvas) {
      * @returns {Promise<Figure>}
      */
     async load(source) {
-      const file = await readPage(source), state = ++count
-      core.take(file.messages, file.arrays, state)
-      return new Figure(file, state, core, camera)
+      const state = ++count, { files, messages, arrays, ...figure } = await readPage(source)
+      const isThere = ([number, address]) => places.has(address) && core.share(state, number, places.get(address))
+      const missing = files.filter(file => !isThere(file))
+      const loaded = await Promise.all(missing.map(([, address]) => read(address)))
+      // Another figure with the same file can have come in the meantime.
+      missing.forEach((file, i) => isThere(file) || arrays.set(file[0], loaded[i]))
+      for (const [number, address] of files) places.set(address, [state, number])
+      core.take(messages, arrays, state)
+      return new Figure(figure, state, core, camera)
     },
     /**
      * Draw a figure, or the moment between two: `first` at 0, `second` at 1. The page sets `width` and `height` of the canvas, the number of its pixels.
@@ -229,18 +238,18 @@ function cameraOf(makie) {
 const get = async (url, settings) => { const answer = await fetch(url, settings); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
 
 // A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
-// in files of their own. The name of such a file comes from its bytes, so the browser can always take it from its cache.
+// in files of their own, and `files` has the number and the address of each.
 async function readPage(source) {
   const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
   const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
   const structure = page.getElementById('structure'), description = page.getElementById('description')
   if (!structure || !description) fail(`${url} is not a page that WgpuMakie saved.`)
   const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
-  await Promise.all(Object.entries(figure.files).map(async ([number, name]) => {
-    arrays.set(Number(number), new Uint8Array(await (await get(new URL(name, url), { cache: 'force-cache' })).arrayBuffer()))
-  }))
-  return { ...figure, messages, arrays }
+  return { ...figure, messages, arrays, files: Object.entries(figure.files).map(([number, name]) => [Number(number), new URL(name, url).href]) }
 }
+
+// The name of a file with an array comes from its bytes, so the browser can always take it from its cache.
+const read = async address => new Uint8Array(await (await get(address, { cache: 'force-cache' })).arrayBuffer())
 
 // The bytes of a text in Base64, which are compressed with gzip.
 async function unpack(text) {

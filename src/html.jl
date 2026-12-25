@@ -33,7 +33,7 @@ function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"t
         messages = copy(describe!(description, scene; figure))
         page, folder = folder_of(io), screen.config.folder
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
-        arrays, files = save_arrays(description.new_arrays, page, folder)
+        arrays, files = save_arrays(description, page, folder)
         contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
         write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = take!(picture), structure = json(contents),
             description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
@@ -105,18 +105,31 @@ end
 const LARGE_ARRAY = 16 * 1024
 
 # Save the large arrays. Returns those that stay in the page, and the addresses of the files of the others by their numbers.
-save_arrays(arrays, page, folder::Nothing) = arrays, Dict{String, String}()
-function save_arrays(arrays, page, folder)
-    is_large(many) = Desktop.count_bytes(many) >= LARGE_ARRAY
+save_arrays(description, page, folder::Nothing) = description.new_arrays, Dict{String, String}()
+function save_arrays(description, page, folder)
+    arrays, own = description.new_arrays, sums(description)
+    goes_out(number, many) = Desktop.count_bytes(many) >= LARGE_ARRAY && number ∉ own
     files = Dict{String, String}()
     for (number, many) in arrays
-        is_large(many) || continue
+        goes_out(number, many) || continue
         bytes = array_bytes(many)
         file = joinpath(folder, bytes2hex(sha256(bytes))[1:16] * ".bin")
         isfile(file) || write(file, bytes)
         files[string(number)] = address(file, page)
     end
-    return filter(((_, many),) -> !is_large(many), arrays), files
+    return filter(((number, many),) -> !goes_out(number, many), arrays), files
+end
+# The arrays to which an animation adds. It does so in their own buffer, so two figures can't share it.
+function sums(description)
+    numbers = Set{UInt32}()
+    for (id, known) in description.plots
+        playing = animation_of(known.plot)
+        isnothing(playing) && continue
+        for shader in playing.shaders, name in shader.adds
+            push!(numbers, first(description.arrays[array_key(id, name)]))
+        end
+    end
+    return numbers
 end
 
 # ## The structure
