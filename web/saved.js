@@ -1,5 +1,5 @@
-// This page shows the figure as large as the window allows. Change it as you like: `viewer.draw` draws, and `figure.change` changes a scene or a plot.
-// `figure.scenes` and `figure.plots` list them.
+// This page shows the figure as large as the window allows. Change it as you like: `viewer.draw` draws, and `change` changes a scene or a plot, for
+// example `figure.content[0].scene.plots[0].change({ visible: false })`.
 import { open } from 'viewer'
 
 const box = document.getElementById('figure'), canvas = document.createElement('canvas')
@@ -30,20 +30,21 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const unit = a => a.map(value => value / Math.sqrt(dot(a, a)))
 const turned = (a, axis, angle) => a.map((value, i) => Math.cos(angle) * value + Math.sin(angle) * cross(axis, a)[i] + (1 - Math.cos(angle)) * dot(axis, a) * axis[i])
 
-const scenes = Object.entries(figure.scenes).filter(([, part]) => part.eyeposition).map(([name, part]) => ({ name, ...part, turn: 0, tilt: 0 }))
+const all = scene => [scene, ...scene.children.flatMap(all)]
+const scenes = all(figure.scene).filter(({ eyeposition }) => eyeposition).map(scene => ({ ...scene, move: values => scene.change(values), turn: 0, tilt: 0 }))
 // Places in a figure count from its lower left corner. A scene inside another one comes after it.
 const sceneAt = ({ clientX, clientY }) => {
   const { left, bottom, width } = box.getBoundingClientRect(), unit = figure.size[0] / width, x = (clientX - left) * unit, y = (bottom - clientY) * unit
   return scenes.findLast(({ area }) => x >= area[0] && x <= area[0] + area[2] && y >= area[1] && y <= area[1] + area[3])
 }
 function turn(scene, x, y) {
-  const { name, axis, eyeposition, lookat, upvector } = scene, from = eyeposition.map((value, i) => value - lookat[i]), side = unit(cross(upvector, from))
+  const { axis, eyeposition, lookat, upvector } = scene, from = eyeposition.map((value, i) => value - lookat[i]), side = unit(cross(upvector, from))
   // The reader can look from above or below, but not from beyond the pole.
   const steepness = Math.asin(dot(unit(from), axis)), limit = Math.max(1.4, Math.abs(steepness))
   scene.turn -= 0.008 * x
   scene.tilt = Math.min(Math.max(scene.tilt + 0.008 * y, -limit - steepness), limit - steepness)
   const move = vector => turned(turned(vector, side, -scene.tilt), axis, scene.turn)
-  figure.change(name, { eyeposition: move(from).map((value, i) => value + lookat[i]), upvector: move(upvector) })
+  scene.move({ eyeposition: move(from).map((value, i) => value + lookat[i]), upvector: move(upvector) })
   later()
 }
 
