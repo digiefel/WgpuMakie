@@ -1,7 +1,8 @@
 # Save the web pages that `saved.mjs` opens in a browser, or loads into a page of its own, and the pictures that they have to show:
 #
-#     julia --project=. test/web/saved.jl <folder>
-using WgpuMakie, Random
+#     julia --project=test/web test/web/saved.jl <folder>
+using WgpuMakie, WebGPU, Random
+using WgpuMakie: Animation, play!
 
 const FOLDER = mkpath(ARGS[1])
 page(name, fig; settings...) = save(joinpath(FOLDER, "$name.html"), fig; settings...)
@@ -30,16 +31,12 @@ let fig = Figure(size = (600, 300)), r = range(-2, 2; length = 40)
     picture("space-turned", fig)
 end
 
-# Points that a shader moves to the right, with a parameter for their speed.
+# Points that a shader moves to the right, with a parameter for their speed. Another one gives their pixels the green of `green`.
+drift(now, i) = (; positions = Point2f(mod(now.positions[i][1] + now.speed, 1), now.positions[i][2]))
+tint(now, i) = Vec4f(now.color[1], now.green, now.color[3], now.color[4])
 let fig = Figure(size = (400, 300))
-    plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
-    WgpuMakie.animate!(plot, WgpuMakie.Shader("""
-        @group(0) @binding(0) var<uniform> parameters: array<vec4<u32>, 1>;
-        @group(0) @binding(1) var<storage, read> positions: array<vec2<f32>>;
-        @group(0) @binding(2) var<storage, read_write> next: array<vec2<f32>>;
-        @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-          if (id.x < parameters[0].y) { next[id.x] = fract(positions[id.x] + vec2(bitcast<f32>(parameters[0].x), 0.0)); }
-        }""", [:positions], [:positions]); parameters = (; speed = 0.01))
+    scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
+    play!(fig, Animation(elements = drift, pixels = tint, parameters = (; speed = 0.01, green = 0.5)))
     page("animation", fig)
 end
 

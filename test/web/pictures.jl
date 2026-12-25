@@ -2,9 +2,9 @@
 # step, and the pictures that the desktop host draws, as bytes with red, green, blue and alpha for each pixel. For a
 # transition, write the descriptions of its two figures and pictures of moments between them.
 #
-#     julia --project=. test/web/pictures.jl <folder>
-using WgpuMakie, Random
-using WgpuMakie: Description, with_arrays, describe!, Desktop
+#     julia --project=test/web test/web/pictures.jl <folder>
+using WgpuMakie, WebGPU, Random
+using WgpuMakie: Animation, Description, Desktop, Shader, Transition, describe, describe!, play!, with_arrays
 
 const FOLDER = mkpath(ARGS[1])
 const DEVICE = Desktop.device()
@@ -73,6 +73,18 @@ for figure in (lines_and_letters, pictures_and_points, depths, large_plots)
     end
 end
 
+# Give a drawing a whole description, as a page reads it: the arrays follow the messages, each with its number and its length.
+function tell_all!(drawing, bytes, state)
+    arrays, at = Dict{UInt32, Vector{UInt8}}(), messages(bytes)
+    while at < length(bytes)
+        number, count = reinterpret(UInt32, bytes[(at + 1):(at + 8)])
+        arrays[number] = bytes[(at + 9):(at + 8 + count)]
+        at += 8 + count
+    end
+    Desktop.tell!(drawing, bytes, arrays; state, last = messages(bytes))
+    return
+end
+
 # A line with other limits, a title that melts, a label that is written, and a band that appears.
 function transition()
     first, second = Figure(size = (400, 300)), Figure(size = (400, 300))
@@ -85,38 +97,49 @@ function transition()
     return first, second
 end
 
-let (first, second) = transition(), moments = (0.2, 0.45, 0.8), picture = Desktop.Picture(DEVICE, 2 .* widths(viewport(first.scene)[])...)
+# Markers that pass above the straight way while their pixels flash, and a line whose points come from below.
+function lifted(before, after, moment, i)
+    straight = (1 - moment) * before.positions[i] + moment * after.positions[i]
+    return (; positions = straight + Vec3f(0, after.height * sinpi(moment), 0))
+end
+flash(now, moment, i) = (light = max(1 - sum(abs2, now.within), 0) * sinpi(moment); Vec4f(now.color[1] + light, now.color[2] + light, now.color[3], now.color[4]))
+rise(before, after, moment, i) = (; positions = after.positions[i] - Vec3f(0, (1 - moment) * (1 - before.presence[i]), 0), presence = 1.0f0)
+function functions()
+    first, second = Figure(size = (400, 300)), Figure(size = (400, 300))
+    x = 0:0.5:10
+    scatter!(Axis(first[1, 1]), x, sin.(x); markersize = 20, color = x)
+    ax = Axis(second[1, 1]; limits = (0, 10, 0, 100))
+    dots = scatter!(ax, x, x .^ 2; markersize = 20, color = x)
+    line = lines!(ax, x, 10 .* x; linewidth = 4)
+    return first, second, Shader(dots => Transition(elements = lifted, pixels = flash, parameters = (; height = 0.4)), line => Transition(elements = rise))
+end
+
+for (name, (first, second, shaders...)) in ("transition" => transition(), "functions" => functions())
+    moments, picture = (0.2, 0.45, 0.8), Desktop.Picture(DEVICE, 2 .* widths(viewport(first.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)
-    for (state, fig) in enumerate((first, second))
-        description = Description(; transitions = true)
-        bytes = with_arrays(describe!(description, fig), description.new_arrays)
-        write(joinpath(FOLDER, "transition-$state.state"), bytes)
-        Desktop.tell!(drawing, bytes, description.new_arrays; state, last = messages(bytes))
+    for (state, fig, shader) in ((1, first, ()), (2, second, shaders))
+        bytes = describe(fig, shader...)
+        write(joinpath(FOLDER, "$name-$state.state"), bytes)
+        tell_all!(drawing, bytes, state)
     end
-    write(joinpath(FOLDER, "transition.json"), "{\"moments\": [$(join(moments, ", "))]}")
+    write(joinpath(FOLDER, "$name.json"), "{\"moments\": [$(join(moments, ", "))]}")
     for (step, moment) in enumerate(moments)
         Desktop.draw_between!(drawing, picture, 1, 2, moment, 2)
-        write(joinpath(FOLDER, "transition-$(step - 1).pixels"), Desktop.pixels(picture))
+        write(joinpath(FOLDER, "$name-$(step - 1).pixels"), Desktop.pixels(picture))
     end
 end
 
 # Points that a shader moves in steps, from first values that another one computes. Another shader colors them by their height.
+scatter_evenly(now, i) = (; positions = Point2f(((i - 1) % 400) / 400.0f0, ((i - 1) ÷ 400) / 250.0f0))
+function move(now, i)
+    x, y = now.positions[i]
+    return (; positions = Point2f(mod(x + now.velocity[1] * (0.5f0 + y), 1), mod(y + now.velocity[2] * (0.5f0 + x), 1)))
+end
+color_by_height(now, i) = (; color = now.positions[i][2])
 let picture = Desktop.Picture(DEVICE, 800, 600), times = (0, 1 / 60, 0.1, 0.3)
     fig = Figure(size = (400, 300))
     plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), zeros(Point2f, 100_000); color = zeros(Float32, 100_000), colorrange = (0, 1), markersize = 2)
-    text(position, body) = """
-    @group(0) @binding(0) var<uniform> parameters: array<vec4<u32>, 1>;
-    @group(0) @binding(1) var<storage, read> positions: array<vec2<f32>>;
-    @group(0) @binding(2) var<storage, read_write> next: array<$position>;
-    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-      let i = id.x + 65536u * id.y;
-      if (i < parameters[0].z) { next[i] = $body; }
-    }"""
-    velocity = "bitcast<vec2<f32>>(parameters[0].xy)"
-    scatter = WgpuMakie.Shader(replace(text("vec2<f32>", "vec2<f32>(f32(i % 400u) / 400.0, f32(i / 400u) / 250.0)"), r".*var<storage, read> .*\n" => "", "binding(2)" => "binding(1)"), [], [:positions])
-    move = WgpuMakie.Shader(text("vec2<f32>", "fract(positions[i] + $velocity * (0.5 + positions[i].yx))"), [:positions], [:positions])
-    paint = WgpuMakie.Shader(text("f32", "positions[i].y"), [:positions], [:color])
-    WgpuMakie.animate!(plot, move, paint; start = (scatter, paint), parameters = (; velocity = Vec2f(0.01, 0.003)))
+    play!(fig, Animation(elements = (move, color_by_height), start = (scatter_evenly, color_by_height), parameters = (; velocity = Vec2f(0.01, 0.003))))
     description, drawing = Description(), Desktop.Figure(DEVICE, picture)
     bytes = with_arrays(describe!(description, fig), description.new_arrays)
     write(joinpath(FOLDER, "animation-0.description"), bytes)
@@ -125,5 +148,27 @@ let picture = Desktop.Picture(DEVICE, 800, 600), times = (0, 1 / 60, 0.1, 0.3)
     for (step, time) in enumerate(times)
         Desktop.draw_now!(drawing, picture, time, 2)
         write(joinpath(FOLDER, "animation-$(step - 1).pixels"), Desktop.pixels(picture))
+    end
+end
+
+# Pixels whose colors a function computes, in each kind of shader, while the time passes.
+waves(now, i) = Vec4f(now.color[1], now.color[2] * (0.5f0 + 0.5f0 * sin(20 * now.place[1] + now.speed * now.time)), now.color[3], now.color[4])
+let fig = depths()[1], times = (0, 0.5), picture = Desktop.Picture(DEVICE, 800, 600)
+    speed = Observable(1.0)
+    animation = Animation(pixels = waves, parameters = (; speed))
+    play!(fig, animation)
+    ## The page reads the figure with another speed, and then sets this one itself.
+    description = Description()
+    write(joinpath(FOLDER, "pixels-0.description"), with_arrays(describe!(description, fig), description.new_arrays))
+    plots = [plot.number for plot in values(description.plots) if plot.number > 0]
+    place = WgpuMakie.parameter_place(animation, :speed)
+    write(joinpath(FOLDER, "pixels.json"), "{\"times\": [$(join(times, ", "))], \"plots\": [$(join(plots, ", "))], \"place\": $place, \"value\": 3}")
+    speed[] = 3.0
+    description, drawing = Description(), Desktop.Figure(DEVICE, picture)
+    bytes = with_arrays(describe!(description, fig), description.new_arrays)
+    Desktop.tell!(drawing, bytes, description.new_arrays; last = messages(bytes))
+    for (step, time) in enumerate(times)
+        Desktop.draw_now!(drawing, picture, time, 2)
+        write(joinpath(FOLDER, "pixels-$(step - 1).pixels"), Desktop.pixels(picture))
     end
 end

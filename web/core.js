@@ -149,6 +149,11 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       const place = core.viewer_array(id, state, number), bytes = Number(place >> 32n)
       return (await host.read(Number(place & 0xffffffffn), Math.ceil(bytes / 4))).buffer.slice(0, bytes)
     },
+    /**
+     * Change a parameter of the functions of a plot: those of the transition to it, and the one for pixels in an animation. `place` is where
+     * `WgpuMakie.parameter_place` says that the parameter begins, and `plot` is the number of the plot in the description of the state.
+     */
+    setStep(plot, place, value, state = 1) { core.viewer_set_step(id, state, plot, place, value) },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
     /** Forget the figure, so that `read` can take another one. */

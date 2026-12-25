@@ -247,6 +247,11 @@ fn line_color(in: Corner) -> vec4f {
   //#else
   if (neighbor_draws(in)) { discard; }
   out.color = line_color(in);
+  //#if PAINTED
+  let along = 2 * in.place.x / max(in.length, 1e-6) - 1;
+  let within = clamp(vec2f(along, in.place.y / in.half_width), vec2f(-1), vec2f(1));
+  out.color = repaint(out.color, 1, in.at, within, in.point);
+  //#end
   out.color.a *= coverage(in);
   //#if PRESENCE
   out.color.a *= presence_at(in.point);

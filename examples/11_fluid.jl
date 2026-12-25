@@ -8,6 +8,7 @@
 #
 # These two rules together give the flow of a real fluid, such as the row of vortices behind the cylinder. This is the lattice Boltzmann method.
 using WgpuMakie, WebGPU
+using WgpuMakie: Animation, Shader, play!
 
 # The nine directions, and the share of a fluid at rest that moves in each.
 const EAST = Int32.((0, 1, 0, -1, 0, 1, -1, -1, 1))
@@ -97,15 +98,15 @@ function wind_tunnel(particles = 1_000_000; width = 512, height = 256, size = (1
     hidedecorations!(axis)
     hidespines!(axis)
     plot = scatter!(axis, zeros(Point2f, particles); color = zeros(Float32, particles), colorrange = (0, height), colormap = [:royalblue, :skyblue, :white, :orange, :orangered], markersize = 1, marker = :rect)
-    playing = WgpuMakie.animate!(
-        plot, fluid, fluid, fluid, fluid, fluid, fluid, fluid, fluid, drift;
+    animation = Animation(;
+        elements = (fluid, fluid, fluid, fluid, fluid, fluid, fluid, fluid, drift),
         start = (blow, spread),
         state = (; cells = Matrix{NTuple{9, Float32}}(undef, width, height), flow = Matrix{Vec2f}(undef, width, height)),
         parameters = (; cylinder = Vec2f(width / 5, height / 2 + 1), radius = height / 16, wind = 0.1, viscosity = 0.01, steps = 8.0),
     )
-    return figure, playing
+    return figure, play!(figure, Shader(plot => animation))
 end
 
-figure, playing = wind_tunnel()
+figure, animation = wind_tunnel()
 screen = display(figure)
 isinteractive() || wait(screen)

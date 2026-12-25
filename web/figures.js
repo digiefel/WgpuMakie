@@ -184,8 +184,9 @@ class Plot {
     }
     // Something shows through a color with an alpha below 1, so the viewer has to draw what is behind it.
     const clear = values.color && isClear(values.color) ? { opaque: false } : {}
-    sent.push({ op: 'change_plot', number, visible: this.visible, ...clear, attributes: changed })
-    if (animation) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
+    const painted = animation?.paints ? { parameters: animation.words } : {}
+    sent.push({ op: 'change_plot', number, visible: this.visible, ...clear, ...painted, attributes: changed })
+    if (animation?.number) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
     this.#viewer.core.take(messages(sent), arrays, this.#viewer.state)
   }
 
