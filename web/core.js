@@ -2,6 +2,11 @@
 // `library.jl` explains the functions of the core.
 import { Host, device } from './host.js'
 
+// The buffer with the numbers that `limits.wgsl` finds: see `limits.jl`.
+const LIMITS_FOUND = 8
+// The decimal number with this place in the `order` of `limits.wgsl`.
+const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
+
 let program
 /** Load the core from `source`, a URL or the bytes of `core.wasm`. Without it, the file is beside this script. The page does this once for all figures. */
 export function load(source) {
@@ -103,6 +108,21 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     },
     /** Change a parameter of an animation: the one at `place`, as `WgpuMakie.parameter_place` gives it. */
     set(animation, place, value) { core.viewer_set(id, animation, place, value) },
+    /**
+     * The lowest and the highest y of a plot between two values of x, in the units of its positions, or `undefined` if nothing is there. `plot` is its number in
+     * the description of the state. A hidden plot has no limits.
+     */
+    async limits(plot, left, right, state = 1) {
+      const ask = () => {
+        run(core.viewer_limits(id, state, plot, left, right, canvas.width, canvas.height, px))
+        return host.read(LIMITS_FOUND, 7)
+      }
+      let words = ask()
+      // The shader for this kind of plot may be new.
+      if (host.isCompiling()) { await Promise.all([words, host.compiled()]); words = ask() }
+      const [, , , low, , high] = await words
+      if (high) return [-numberOf(low), numberOf(high)]
+    },
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
     /** Forget the figure, so that `read` can take another one. */

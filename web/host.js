@@ -50,6 +50,17 @@ export class Host {
     }
   }
 
+  /** The first `count` words of a buffer, as the commands so far leave them. The graphics card gives them some time later. */
+  async read(id, count) {
+    const copy = this.device.createBuffer({ size: 4 * count, usage: U.MAP_READ | U.COPY_DST }), encoder = this.device.createCommandEncoder()
+    encoder.copyBufferToBuffer(this.buffers.get(id), 0, copy, 0, 4 * count)
+    this.device.queue.submit([encoder.finish()])
+    await copy.mapAsync(GPUMapMode.READ)
+    const words = new Uint32Array(copy.getMappedRange().slice(0))
+    copy.destroy()
+    return words
+  }
+
   layout(words, at) {
     const entries = Array.from({ length: words[at] }, (_, binding) => ({ binding, visibility: words[at + 2 + 2 * binding], ...READS[words[at + 1 + 2 * binding]] }))
     return this.device.createBindGroupLayout({ entries })

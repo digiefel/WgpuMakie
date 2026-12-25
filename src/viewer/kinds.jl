@@ -283,7 +283,7 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(shader_parts, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted")])
+const SHARED_SHADERS = map(shader_parts, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "limits")])
 const SHORT_NAMES = short_names([part.text for parts in [SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]] for part in parts],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
@@ -291,7 +291,7 @@ const TABLE = UInt8[]
 const KINDS = pack!(TABLE, ALL_KINDS)
 const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED = [pack!(TABLE, parts) for parts in SHARED_SHADERS]
+const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, FINDS_LIMITS = [pack!(TABLE, parts) for parts in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 
@@ -354,11 +354,13 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
     end
     text!(bytes, COMMON, features)
     text!(bytes, body, features)
+    ## The blocks of a line as they are, without the shader that makes them.
+    features & LIMITS != 0 && features & BLOCKS != 0 && text!(bytes, THINNING, LIMITS)
     features & TESTS != 0 && (features & SORTS == 0 ? text!(bytes, HIDDEN, features) : text!(bytes, SORTED, features))
     return nothing
 end
 
-const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES
+const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
 # The parts of a shader that read an attribute, for a plot with these features. A plain rectangle has its color from its corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
@@ -366,6 +368,7 @@ function stages_of(attribute::At{Attribute}, features::Features)
     return has_color ? UInt8(VERTEX) : attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
 function is_read(attribute::At{Attribute}, features::Features)
+    features & LIMITS != 0 && return key(attribute) in (name"position", name"faces")
     ## A marker is left out only if all in its place have the same color.
     features & FINDS != 0 && key(attribute) in (name"color", name"colormap") && return true
     return attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
@@ -373,7 +376,7 @@ end
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
-@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER
+@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER LIMITS_BUFFER
 struct AddedBuffer
     name::BufferName
     access::Access
@@ -383,10 +386,10 @@ function added_buffers(features::Features)
     reads(name, mask, stages) = AddedBuffer(name, features & mask != 0 ? READS_BUFFER : NO_ACCESS, UInt8(stages))
     writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
     ## `FINDS`, `SORTS` and `DROPS` need where the pieces are, as `TESTS` do, but other buffers.
-    tests, lengths = features & (FINDS | SORTS) == 0 ? TESTS : Features(0), features & SORTS == 0 ? FIRST | SECOND | THIRD : Features(0)
+    tests, lengths = features & (FINDS | SORTS) == 0 ? TESTS : Features(0), features & (SORTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)
     return (
         reads(LENGTHS_BUFFER, DASHES, FRAGMENT), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS), writes(LIST_BUFFER, SORTS | DROPS),
+        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS), writes(LIST_BUFFER, SORTS | DROPS), writes(LIMITS_BUFFER, LIMITS),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)
@@ -396,6 +399,7 @@ function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == FARTHEST_BUFFER && features & FINDS != 0 && return text!(bytes, t"farthest: array<atomic<u32>>")
     name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")
     name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
+    name == LIMITS_BUFFER && return text!(bytes, t"limits: array<atomic<u32>>")
     return text!(bytes, t"blocks: array<Block>")
 end
 

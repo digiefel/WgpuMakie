@@ -65,6 +65,13 @@ let positions = rand(Xoshiro(1), Point2f, 5000), color = first.(positions)
     picture("after", after)
 end
 
+# The limits of a part of these are easy to tell. The second line has far more points than the viewer draws.
+let fig = Figure(size = (400, 300)), ax = Axis(fig[1, 1])
+    lines!(ax, [0, 2, 4, 6, 8], [0, 20, 40, NaN, 1000])
+    lines!(ax, 1:300_000, 1:300_000)
+    page("limits", fig)
+end
+
 # Cameras with each of Makie's settings, from two sides.
 let fig = Figure(size = (600, 300)), settings = [(; projectiontype, clipping_mode) for projectiontype in (Makie.Perspective, Makie.Orthographic), clipping_mode in (:adaptive, :view_relative, :bbox_relative)]
     scenes = [LScene(fig[i, k]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; settings[i, k]...))) for i in 1:2, k in 1:3]

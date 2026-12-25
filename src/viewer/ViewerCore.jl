@@ -33,6 +33,7 @@ include("frame.jl")
 include("large.jl")
 include("between.jl")
 include("play.jl")
+include("limits.jl")
 include("session.jl")
 include("library.jl")
 

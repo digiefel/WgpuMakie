@@ -373,6 +373,7 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     name == LIST_BUFFER && return which == 1 ? plot.selection.lists[1] : plot.selection.lists[2]
     name == FARTHEST_BUFFER && return core.farthest
     name == BITS_BUFFER && return plot.selection.bits
+    name == LIMITS_BUFFER && return LIMITS_FOUND
     return plot.selection.blocks
 end
 

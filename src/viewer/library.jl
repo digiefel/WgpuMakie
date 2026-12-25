@@ -74,10 +74,19 @@ function viewer_draw_numbers(core::Address, state::UInt32, width::UInt32, height
     return address(draw_numbers!(At{Core}(core), width % Int, height % Int, px, area, state % Int).items)
 end
 
+"""
+Write the commands that find the box around the part of a plot between two values of x, in the units of its positions: see `find_limits!`. `plot` is its number
+in the figure `state`. The host then reads `LIMITS_WORDS` words from the buffer `LIMITS_FOUND`. Returns the same as `viewer_read`.
+"""
+function viewer_limits(core::Address, state::UInt32, plot::UInt32, left::Float32, right::Float32, width::UInt32, height::UInt32, px::Float32)
+    return address(find_limits!(At{Core}(core), state % Int, plot % Int, left, right, width % Int, height % Int, px).items)
+end
+
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
     (viewer_open, ()), (viewer_allow, (Address, UInt32)), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
     (viewer_ready, (Address,)), (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32, Float32)),
     (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)), (viewer_plays, (Address,)), (viewer_set, (Address, UInt32, UInt32, Float32)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32)),
+    (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32, Float32)),
 ]

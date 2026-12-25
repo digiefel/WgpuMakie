@@ -6,6 +6,7 @@ import Grafico
 using WgpuMakie: Desktop, Description, describe!, JuliaScreen
 using WgpuMakie.Makie: Mouse, Keyboard
 using WgpuMakie.Makie.Dates: DateTime, Day
+using Random: Xoshiro
 
 # Wait until `condition()` holds. The task that shows the windows runs in the meantime.
 eventually(condition) = timedwait(() -> condition()::Bool, 20; pollint = 0.02) === :ok
@@ -74,6 +75,49 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         second.color = :red
         @test size(Makie.colorbuffer(fig; px_per_unit = 2)) == (200, 400)
         @test all(is_red, colors(picture()))
+    end
+
+    # The place of the lower left and of the upper right corner of the box around a part of a plot.
+    limits(plot, x) = (box = Makie.data_limits(plot, x); (minimum(box)[Vec(1, 2)]..., maximum(box)[Vec(1, 2)]...))
+    is_empty(box) = !all(isfinite, widths(box))
+
+    @testset "The limits of a part of a plot" begin
+        fig = Figure()
+        ax = Axis(fig[1, 1])
+        ## A line counts up to the places where it leaves the part, also between two of its points.
+        line = scatterlines!(ax, [0, 10, 20, 30, 40], [0, 100, 0, NaN, 1000])
+        @test limits(line, 5 .. 12) == (5, 50, 12, 100)
+        @test limits(line, 2 .. 3) == (2, 20, 3, 30)
+        @test is_empty(Makie.data_limits(line, 25 .. 35))
+        @test is_empty(Makie.data_limits(line, 50 .. 60))
+        @test limits(scatter!(ax, 1:9, 1:9), 1.5 .. 4) == (2, 2, 4, 4)
+        @test limits(band!(ax, [0, 10], [0, 0], [0, 10]), 5 .. 6) == (5, 0, 6, 6)
+        ## On an axis with a scale, a line is straight on the screen.
+        log = Axis(fig[1, 2]; xscale = log10, yscale = log10)
+        @test all(limits(lines!(log, [1, 100], [1, 10_000]), -5 .. 10) .≈ (1, 1, 10, 100))
+    end
+
+    @testset "The limits of a part of $what with many points" for (what, plot!, xs) in [
+            ("a line", lines!, range(0, 1; length = 100_000)), ("a line in no order", lines!, rand(Xoshiro(1), 100_000)),
+            ("a line of several colors", (ax, x, y) -> lines!(ax, x, y; color = y), range(0, 1; length = 100_000)), ("a cloud", scatter!, rand(Xoshiro(1), 100_000)),
+        ]
+        ys = randn(Xoshiro(2), length(xs))
+        ## The points at the ends of each part belong to the data, so that lines have no other limits than their points.
+        parts = [minmax(xs[i], xs[k]) for (i, k) in ((1, 100_000), (2_000, 2_010), (30_000, 80_000))]
+        fig = Figure()
+        plot = plot!(Axis(fig[1, 1]), xs, ys)
+        known = [limits(plot, left .. right) for (left, right) in parts]
+        ## Once a picture shows the plot, the graphics card answers.
+        Makie.colorbuffer(fig)
+        for ((left, right), before) in zip(parts, known)
+            inside = extrema(ys[i] for i in eachindex(xs) if left <= xs[i] <= right)
+            found = limits(plot, left .. right)
+            @test all(isapprox.(found, before; atol = 1.0e-5))
+            @test found[2] <= inside[1] + 1.0e-5 && found[4] >= inside[2] - 1.0e-5
+        end
+        ## After a change, the answer is that of the new points.
+        Makie.update!(plot, arg2 = ys .+ 100)
+        @test all(isapprox.(limits(plot, parts[1][1] .. parts[1][2]), known[1] .+ (0, 100, 0, 100); atol = 1.0e-4))
     end
 
     @testset "`pick` finds the plot and its element" begin

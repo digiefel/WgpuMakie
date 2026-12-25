@@ -6,6 +6,8 @@
 //     viewer.draw(before)
 //     viewer.draw(before, after, 0.3)                            a moment between the two
 //     after.change('lscene 1/scene 1', { eyeposition: [4, 0, 2] })
+//     const [low, high] = await after.dataLimits('axis 1/plots/1', 0, 10)
+//                                                                the lowest and the highest y of a plot between two values of x
 //     after.parts                                                the names of all parts, and what can change in each
 //
 // The viewer draws only when the page calls `draw`, and once more when the shaders for this picture are ready. Until then, the canvas keeps the
@@ -32,7 +34,7 @@ export async function open(canvas) {
     async load(source) {
       const file = await readPage(source), state = ++count
       core.take(file.messages, file.arrays, state)
-      return new Figure(file, state, (messages, arrays, needsShaders) => core.take(messages, arrays, state, needsShaders), camera)
+      return new Figure(file, state, (messages, arrays, needsShaders) => core.take(messages, arrays, state, needsShaders), camera, (...asked) => core.limits(...asked, state))
     },
     /**
      * Draw a figure, or the moment between two: `first` at 0, `second` at 1. The picture is as large as the canvas, whose `width` and `height` the
@@ -63,11 +65,13 @@ export async function open(canvas) {
 class Figure {
   #write
   #camera
+  #limits
   #lastArray
-  constructor({ size, scenes, plots, arrays }, state, write, camera) {
+  constructor({ size, scenes, plots, arrays }, state, write, camera, limits) {
     Object.assign(this, { state, size, moves: Object.values(plots).some(({ animation }) => animation), parts: {} })
     this.#write = write
     this.#camera = camera
+    this.#limits = limits
     this.#lastArray = Math.max(...arrays.keys())
     for (const [name, { camera, ...part }] of Object.entries(scenes)) this.#add(name, part, { camera })
     for (const [name, { visible, ...own }] of Object.entries(plots)) {
@@ -97,6 +101,22 @@ class Figure {
     const known = part.own.camera ? CAMERA : part
     for (const key in values) if (!(key in known)) fail(`"${name}" has no "${key}" that can change, but ${list(known)}.`)
     part.own.camera ? this.#look(part, values) : this.#set(name, part, values)
+  }
+
+  /**
+   * The lowest and the highest y of a plot between two values of x, as `data_limits(plot, left..right)` finds them in Julia, or `undefined` if nothing is there. The values
+   * are those after the scale of the axis: see `change`. The graphics card finds them, so they come a picture or two later. A hidden plot has
+   * no limits.
+   *
+   * @param {string} name
+   * @param {number} left
+   * @param {number} right
+   * @returns {Promise<[number, number] | undefined>}
+   */
+  async dataLimits(name, left, right) {
+    const { own } = this.parts[name] ?? fail(`The figure has no part "${name}", but ${list(this.parts)}.`)
+    if (own.camera) fail(`"${name}" is no plot.`)
+    return this.#limits(own.number, left, right)
   }
 
   #look(part, values) {

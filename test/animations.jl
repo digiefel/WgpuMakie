@@ -115,6 +115,15 @@ column(now, i) = clamp(floor(Int32, 10 * now.positions[i][1]) + Int32(1), Int32(
         @test sum(sizeof, values((description = Description(); describe!(description, fig); description.new_arrays)); init = 0) < 100_000
     end
 
+    @testset "The limits of a part of a plot are those of the points on the screen" begin
+        fig, plot = dots(points)
+        animate!(plot, drift; start = on_a_curve, parameters = (; velocity))
+        Makie.colorbuffer(fig)
+        box = Makie.data_limits(plot, 0.2 .. 0.6)
+        inside = filter(p -> 0.2 <= p[1] <= 0.6, after((; positions = points, velocity), on_a_curve).positions)
+        @test minimum(box)[Vec(1, 2)] ≈ minimum(Rect2f(inside)) && maximum(box)[Vec(1, 2)] ≈ maximum(Rect2f(inside))
+    end
+
     @testset "Arrays of the animation, and colors" begin
         speed = [Vec2f(0.01 * sin(i), 0.01) for i in 1:40]
         colored(positions, color) = dots(positions; color, colorrange = (0, 1), colormap = :viridis)

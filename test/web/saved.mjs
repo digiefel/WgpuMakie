@@ -103,7 +103,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await page.evaluate(async () => {
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
-    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
     /** Draw as a page does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
@@ -132,6 +132,11 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     for (const name in cameras.parts) if (cameras.parts[name].eyeposition) cameras.change(name, { eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
     return [cameras]
   }`), 'cameras-changed')
+  await show('() => [figures.limits]')
+  for (const [what, plot, left, right, expected] of [['a line', 1, 1, 2.5, [10, 25]], ['a gap in a line', 1, 5, 7, undefined], ['a line of many points', 2, 1000.5, 250000.5, [1000.5, 250000.5]]]) {
+    const found = await page.evaluate(([name, left, right]) => figures.limits.dataLimits(name, left, right), [`axis 1/plots/${plot}`, left, right])
+    check(`the limits of a part of ${what}`, found?.join() === expected?.join(), found)
+  }
   const wait = () => page.waitForTimeout(300)
   const still = await show("() => { animation.change('axis 1/plots/1', { speed: 0 }); return [animation] }")
   await wait()
