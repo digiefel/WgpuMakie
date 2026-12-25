@@ -103,12 +103,11 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await page.evaluate(async () => {
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
-    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
     /** Draw as a page does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
-      viewer.draw(first, second, moment)
-      await viewer.compiled()
+      await viewer.prepare(...new Set([first, second ?? first]))
       viewer.draw(first, second, moment)
       return canvas.toDataURL().split(',')[1]
     }
@@ -119,14 +118,27 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   check('two figures with the same points share their files', readdirSync(`${folder}/figures`).filter(file => file.endsWith('.bin')).length === 2, readdirSync(`${folder}/figures`))
   await matches('the first figure', await show('() => [before]'), 'before')
   await matches('the second figure', await show('() => [before, after, 1]'), 'after')
+  const wide = await page.evaluate(async () => {
+    const canvas = document.querySelector('canvas'), middle = Object.assign(document.createElement('canvas'), { width: 400, height: 300 })
+    canvas.width = 700
+    viewer.draw(figures.after)
+    middle.getContext('2d').drawImage(canvas, -150, 0)
+    return middle.toDataURL().split(',')[1]
+  })
+  await matches('a figure lies in the middle of a wider canvas', Buffer.from(wide, 'base64'), 'after')
   const between = await show('() => [before, after, 0.5]')
   check('a moment between two figures', await difference(between, saved('before')) > 0.01 && await difference(between, saved('after')) > 0.01)
-  await matches('arrays, a color and a width change', await show(`() => {
+  await matches('arrays, a color, a width and a size change', await show(`() => {
     const [dots, line] = ['axis 1/plots/1', 'axis 1/plots/2'], { positions, color } = before.parts[dots]
-    before.change(dots, { positions: positions.values.map((_, i, all) => all[i ^ 1]), color: color.values.map(value => 1 - value) })
+    before.change(dots, { positions: positions.values.map((_, i, all) => all[i ^ 1]), color: color.values.map(value => 1 - value), markersize: 14 })
     before.change(line, { linewidth: 5, color: [1, 0, 0, 1] })
     return [before]
   }`), 'before-changed')
+  await matches('the limits of a flat scene change', await show(`() => {
+    const [name] = Object.entries(figures['flat-scene'].parts).find(([, part]) => part.limits)
+    figures['flat-scene'].change(name, { limits: [2, 5, -2, 2] })
+    return [figures['flat-scene']]
+  }`), 'flat-scene-changed')
   await matches('cameras with all settings', await show('() => [cameras]'), 'cameras')
   await matches('a camera moves as in Makie', await show(`() => {
     for (const name in cameras.parts) if (cameras.parts[name].eyeposition) cameras.change(name, { eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })

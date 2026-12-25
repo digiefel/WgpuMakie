@@ -126,18 +126,24 @@ end
 #
 # What a page can change in a figure, and what `figures.js` needs for it. A part has its name from `names.jl`:
 #
-#     { "scenes": { "lscene 1/scene 1":   { "eyeposition": [3, 3, 3], …, "area": [10, 10, 400, 300], "camera": { "number": 4, … } } },
+#     { "scenes": { "lscene 1/scene 1":   { "eyeposition": [3, 3, 3], …, "area": [10, 10, 400, 300], "camera": { "number": 4, … } },
+#                   "lscene 2/scene 1":   { "limits": [0, 10, -1, 1], …                                                        } },
 #       "plots":  { "axis 1/plots/1":     { "visible": true, "number": 3,
 #                                           "attributes": { "positions": { "name": "position", "array": 7, "width": 2, … },
 #                                                           "linewidth": { "name": "width", "value": 1.5, … } } } } }
 
 all_scenes(scene::Scene) = [scene; reduce(vcat, all_scenes.(scene.children); init = Scene[])]
 
-# The 3D scenes with a camera that Makie can turn. `area` is the place of the scene in the figure: left, bottom, width and height. Makie turns the
-# scene around `axis` when the user drags it to the side.
+# The scenes with a camera that Makie can move: a `Camera3D`, or the `Camera2D` of a flat scene. `area` is the place of the scene in the figure: left,
+# bottom, width and height. The function for the camera is in `gen/makie/camera.jl`, which also says what it reads. Makie turns a 3D scene around `axis`
+# when the user drags it to the side.
 function camera_parts(description::Description, root::Scene)
-    scenes = filter(scene -> Makie.cameracontrols(scene) isa Makie.Camera3D && scene.visible[], all_scenes(root))
+    scenes = filter(scene -> Makie.cameracontrols(scene) isa Union{Makie.Camera2D, Makie.Camera3D} && scene.visible[], all_scenes(root))
     return Pair[name_of(description, scene) => camera_part(scene, Makie.cameracontrols(scene), description.scenes[UInt64(objectid(scene))]) for scene in scenes]
+end
+function camera_part(scene::Scene, camera::Makie.Camera2D, number)
+    (left, low), (right, high) = extrema(camera.area[])
+    return (; area = first(place_of(scene)), limits = (left, right, low, high), camera = (; number, settings = "camera_flat", lens = ()))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings) = camera
@@ -145,7 +151,6 @@ function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     kind = settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic"
     return (; area = first(place_of(scene)), axis = settings.fixed_axis[] ? Vec3d(0, 0, upvector[][3] < 0 ? -1 : 1) : normalize(upvector[]),
         eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
-        ## The function for these settings, and what it reads besides the place of the camera: see `gen/makie/camera.jl`.
         camera = (; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r)))
 end
 name_of(description::Description, part) = description.names[UInt64(objectid(part))]
@@ -160,9 +165,20 @@ function plot_part(description::Description, known::KnownPlot)
     values = Dict(attributes)
     ## The points of a text are those of its letters.
     names = plot isa Makie.Text ? (:color,) : (:positions, :color, :linewidth)
+    sizes = size_part(plot, values)
     return (; visible = plot.visible[], known.number,
-        attributes = Pair[name => attribute_part(description, plot, ARRAY_NAMES[name], values) for name in names if haskey(values, ARRAY_NAMES[name])],
+        attributes = [Pair[name => attribute_part(description, plot, ARRAY_NAMES[name], values) for name in names if haskey(values, ARRAY_NAMES[name])]; sizes],
         animation = animation_part(description, animation_of(plot), UInt64(objectid(plot))))
+end
+
+# The viewer knows a marker by its rectangle, whose size and corner grow with `markersize`. `each` has both for a `markersize` of 1. Markers of
+# different sizes can't change.
+size_part(plot, values) = Pair[]
+function size_part(plot::Scatter, values)
+    markersize, rectangle = plot.markersize[], (; size = values["size"], offset = values["offset"])
+    ## Makie gives one size as a width and a height.
+    is_one = markersize isa VecTypes{2} && markersize[1] == markersize[2] > 0 && !any(value -> value isa Many, rectangle)
+    return is_one ? Pair[:markersize => (; value = markersize[1], each = map(value -> value ./ markersize[1], rectangle))] : Pair[]
 end
 
 # `takes` says how many numbers each point has in an array of a type.

@@ -13,10 +13,10 @@ Write the commands that draw the figure on the screen, `width` x `height` pixels
 figure, and return them. `state` says which figure, if the core holds several. The next call of `read!` or `draw!` starts a new list.
 """
 draw!(core::At{Core}, width::Int, height::Int, px::Float32, state::Int = 1) = draw_figure!(core, core.states[state], width, height, px)
-function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32)
+function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32} = upper_left(figure, height, px))
     open_list!(core)
     start_animations!(core, figure)
-    prepare!(core, figure, width, height, px)
+    prepare!(core, figure, width, height, px, corner)
     draw_groups!(core)
     finish!(core.commands)
     core.finished = true
@@ -24,13 +24,15 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
 end
 
 # Send what changed since the last picture to the graphics card.
-function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32)
+function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32})
     list = open_list!(core)
     core.figure = figure
-    if core.size != (width, height) || core.px != px
-        core.size, core.px = (width, height), px
+    if core.size != (width, height)
         texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4)
         texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+    end
+    if (core.size, core.px, core.corner) != ((width, height), px, corner)
+        core.size, core.px, core.corner = (width, height), px, corner
         for state in core.states
             for scene in state.scenes
                 scene.changed = true
@@ -134,14 +136,34 @@ end
 # A rectangle of the picture in whole pixels: its left and top edges, its width and its height.
 const Rectangle = NTuple{4, Int}
 whole(x::Float32) = unsafe_trunc(Int, round(x))
-# Makie counts y from the lower edge of the figure. While the user drags the edge of a window, the picture has another size than the one that
-# Makie laid out the figure for. The figure then stays at the upper left, and nothing in it moves until the new layout comes.
+# Makie counts y from the lower edge of the figure.
 function place(core::At{Core}, area::NTuple{4, Float32})
     x, y, width, height = area .* core.px
     h = max(whole(height), 1)
-    laid_out = core.figure.size[2] * core.px
-    bottom = laid_out == 0 || abs(core.size[2] - laid_out) < core.px ? Float32(core.size[2]) : laid_out
-    return (whole(x), whole(bottom - (y + h)), max(whole(width), 1), h)
+    left, below = core.corner
+    return (whole(left + x), whole(core.size[2] - below - (y + h)), max(whole(width), 1), h)
+end
+
+# A picture can have another size than the figure. While the user drags the edge of a window, that lasts until Makie's new layout comes. Until
+# then, the figure stays at the upper left, so that nothing in it moves:
+#
+#     window, not yet laid out anew           picture of a saved figure
+#     ┌────────────┬───────┐                  ┌───┬────────────┬───┐
+#     │   figure   │       │                  │   │   figure   │   │
+#     ├────────────┘       │                  │   │            │   │
+#     └────────────────────┘                  └───┴────────────┴───┘
+#
+# These functions say where the lower left corner of the figure is.
+function upper_left(figure::At{Figure}, height::Int, px::Float32)
+    below = height - figure.size[2] * px
+    return (0.0f0, figure.size[2] == 0 || abs(below) < px ? 0.0f0 : below)
+end
+# A saved figure has no other layout, so it is as large as the picture allows, in the middle. Its scenes can reach beyond it, to the edges of the
+# picture. Returns also how many pixels a unit of the figure has.
+function middle(size::NTuple{2, Float32}, width::Int, height::Int)
+    size = max.(size, 1.0f0)
+    px = min(width / size[1], height / size[2])
+    return px, (Float32.((width, height)) .- size .* px) ./ 2
 end
 on_screen(core::At{Core}, r::Rectangle) = overlap(r, (0, 0, core.size[1], core.size[2]))
 function overlap(a::Rectangle, b::Rectangle)
@@ -656,9 +678,9 @@ end
 Write the commands that draw the numbers of the pieces into the texture `PIECE_NUMBERS`, and return them. The other
 arguments are those of [`draw!`](@ref). Only the pixels in `area` count: its left and top edge, its width and its height.
 """
-function draw_numbers!(core::At{Core}, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1)
+function draw_numbers!(core::At{Core}, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1, corner::NTuple{2, Float32} = upper_left(core.states[state], height, px))
     figure = core.states[state]
-    prepare!(core, figure, width, height, px)
+    prepare!(core, figure, width, height, px, corner)
     list = core.commands
     if core.numbers_size != (width, height)
         core.numbers_size = (width, height)

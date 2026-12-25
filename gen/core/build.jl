@@ -45,6 +45,7 @@ function merge_copies!(program::LLVM.Module)
 end
 
 if ARGS[1] == "web"
+    start() = UInt32(0)
     # A page has no errors of Julia, so its core ends.
     @override @noinline ViewerCore.fault() = end_program()
     # The memory of a page's core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to
@@ -71,7 +72,8 @@ if ARGS[1] == "web"
     ## Without `--strip-all`, the file has the names of its functions, for a debugger.
     target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --strip-all`), retarget = true)
     folder = joinpath(ROOT, "web")
-    path = compile_executable(ViewerCore.LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
+    ## StaticCompiler takes the first function for the start of a program, which has no arguments.
+    path = compile_executable([(start, ()); ViewerCore.LIBRARY], mktempdir(), "core"; target, llvm_finalize = finish!)
 else
     @override ViewerCore.take(bytes::Int) = Address(StaticTools.malloc(bytes))
     @override ViewerCore.let_go(block::Address) = (StaticTools.free(Ptr{Cvoid}(block)); nothing)

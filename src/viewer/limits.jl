@@ -16,11 +16,11 @@ Write the commands that find the box around the part of a plot between `left` an
 figure `state`, and the size and `px` are those of the last picture. The host then reads `LIMITS_WORDS` words from the buffer `LIMITS_FOUND`:
 `left`, `right`, the numbers of `limits.wgsl`, and 1, or 0 for a plot that the last picture doesn't show or that has no points.
 """
-function find_limits!(core::At{Core}, state::Int, number::Int, left::Float32, right::Float32, width::Int, height::Int, px::Float32)
+function find_limits!(core::At{Core}, state::Int, number::Int, left::Float32, right::Float32, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32} = upper_left(core.states[state], height, px))
     figure, list = core.states[state], open_list!(core)
     ## A change since the last picture counts, too.
     start_animations!(core, figure)
-    prepare!(core, figure, width, height, px)
+    prepare!(core, figure, width, height, px, corner)
     plot = figure.plots[number]
     kind = KINDS[plot.kind]
     works = plot.exists && kind.pieces in (EACH_SEGMENT, EACH_FACE, EACH_POINT) && has_array(plot, kind.roles.position) && is_drawn(core, figure.scenes[plot.scene], plot)

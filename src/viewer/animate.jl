@@ -145,20 +145,12 @@ function remove_animation!(core::At{Core}, number::Int)
     return nothing
 end
 
-"Give the parameter at `place` of an animation, counted from 0 in words of 32 bits, another value. The arrays go on from what they are."
-function set_parameter!(core::At{Core}, number::Int, place::Int, value::Float32)
-    animation = core.states[1].animations[number]
-    animation.parameters[place + 1] = reinterpret(UInt32, value)
-    animation.changed = true
-    return nothing
-end
-
 # ## Running
 
 "Whether the figure has an animation, so that the next picture is another one although no message came."
-function is_animated(core::At{Core})
-    isempty(core.states) && return false
-    for animation in core.states[1].animations
+is_animated(core::At{Core}) = !isempty(core.states) && is_animated(core.states[1])
+function is_animated(figure::At{Figure})
+    for animation in figure.animations
         animation.exists && return true
     end
     return false
