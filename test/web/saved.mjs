@@ -151,6 +151,26 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await wait()
   check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
   check('a plot disappears', await difference(still, await show("() => { animation.content[0].scene.plots[0].change({ visible: false }); return [animation] }")) > 0.01)
+  // The graphics card finishes a picture when the test says so.
+  const busy = await page.evaluate(async () => {
+    const canvas = document.querySelector('canvas'), { before, after } = figures, real = GPUQueue.prototype.onSubmittedWorkDone, finish = []
+    const refresh = async count => { while (count--) await new Promise(requestAnimationFrame) }
+    ;[canvas.width, canvas.height] = before.size
+    await viewer.compile(before, after)
+    await new Promise(done => setTimeout(done, 200))
+    GPUQueue.prototype.onSubmittedWorkDone = () => new Promise(done => finish.push(done))
+    const drawn = [viewer.draw(before), viewer.draw(before)], first = canvas.toDataURL()
+    const later = viewer.draw(after), kept = canvas.toDataURL() === first
+    await refresh(4)
+    const waited = finish.length === 2
+    finish[0]()
+    await refresh(4)
+    const drewItself = finish.length === 3
+    GPUQueue.prototype.onSubmittedWorkDone = real
+    finish.forEach(done => done())
+    return { drawn, later, kept, waited, drewItself }
+  })
+  check('a picture waits while two are unfinished, and then the viewer draws it', String(busy.drawn) === 'false,false' && busy.later && busy.kept && busy.waited && busy.drewItself, busy)
   for (const [what, change] of [['name', '{ size: 3 }'], ['number of values', '{ positions: new Float32Array(3) }']])
     check(`a wrong ${what} is an error`, await page.evaluate(`(() => { try { figures.before.content[0].scene.plots[0].change(${change}) } catch { return true } })()`))
   check('no errors', !errors.length, ...errors)
