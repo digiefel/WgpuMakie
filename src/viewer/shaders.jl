@@ -14,22 +14,23 @@
 # or clip planes, plots that are see-through in any order (`draw_transparent!`), depths that the shader finds itself, voxels, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
 # are places in the colormap, and surfaces inside each other. The last row is mostly for large plots (`large.jl`): a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
-# line, and the choice of its points; `SOLID`, a line or a marker whose triangles are all drawn whole, because it has no transparency or no joints; and at last a plot of which only the nearest
+# line, and the choice of its points; `SOLID`, a line or a marker whose triangles are all drawn whole, because nothing shows through them; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
 # `sorted.wgsl`, the one that drops markers of the last picture that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
 # and the second of these two. `PAINTED` is a plot whose colors a function changes: see `paint.jl`. `FROM_TEXTURE` is a volume
 # with its values in a texture, for which the graphics card mixes them. `ROUND` is a circle with sharp edges and no
 # stroke. `BALL` is a mesh
-# that is a sphere: see `meshes.wgsl`. `LIMITS` is the computation of `limits.wgsl`.
+# that is a sphere: see `meshes.wgsl`. `LIMITS` is the computation of `limits.wgsl`. `UNDER` is a line whose last segment is drawn first, and each
+# other one under those before it.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
     "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS")
+    "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
 # `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.

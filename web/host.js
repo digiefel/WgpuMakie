@@ -2,9 +2,11 @@
 // `commands.jl` explains the commands, which arrive as rows of 32-bit words: an operation, the number of its arguments, and
 // the arguments.
 
-const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'r8unorm']
-const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
-const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: through, alpha: through }]
+const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'r8unorm', 'stencil8']
+const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }
+const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: through, alpha: through }, { color: under, alpha: under }]
+// How a pixel compares 0 with its counter, for the last two tests of `DepthTest`.
+const COUNTERS = { 3: { compare: 'less', passOp: 'decrement-clamp' }, 4: { compare: 'equal' } }
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
   { texture: { multisampled: true, sampleType: 'unfilterable-float' } }, { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
@@ -141,7 +143,7 @@ const OPERATIONS = [
     const at = 7 + 2 * targets
     this.compile(id, words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
       layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
-      depthStencil: format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled } : undefined,
+      depthStencil: COUNTERS[test] ? { format: FORMATS[format], stencilFront: COUNTERS[test], stencilBack: COUNTERS[test] } : format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled } : undefined,
       vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: colors },
     }))
   },
@@ -169,7 +171,9 @@ const OPERATIONS = [
       const at = 4 + 7 * i, [texture, resolved, cleared] = words.subarray(at)
       return { view: this.view(texture), resolveTarget: resolved === NONE ? undefined : this.view(resolved), clearValue: [...floats.subarray(at + 3, at + 7)], loadOp: cleared ? 'clear' : 'load', storeOp: resolved === NONE ? 'store' : 'discard' }
     })
-    const depthStencilAttachment = depth === NONE ? undefined : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: colorAttachments[0].resolveTarget ? 'discard' : 'store' }
+    // Nothing needs the counters after the pass.
+    const hasCounters = depth !== NONE && this.textures.get(depth).texture.format === 'stencil8'
+    const depthStencilAttachment = depth === NONE ? undefined : hasCounters ? { view: this.view(depth), stencilClearValue: floats[2], stencilLoadOp: clears ? 'clear' : 'load', stencilStoreOp: 'discard' } : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: colorAttachments[0].resolveTarget ? 'discard' : 'store' }
     this.pass = this.encoder.beginRenderPass({ colorAttachments, depthStencilAttachment })
   },
   function VIEWPORT(words, floats) {

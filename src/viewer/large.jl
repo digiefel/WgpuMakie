@@ -94,6 +94,28 @@
 # color and the width have to be the same all along the line, and it can't have dashes, because they follow the
 # length through all points.
 
+# ## Lines from the newest segment on
+#
+# A line with transparency gets darker where it crosses itself, and in a dense one, thousands of segments can lie on a pixel. But after the newest
+# ones, nothing shows through any more. So such a line is drawn on a texture of its own, the newest segment first and each other one under it. Every
+# pixel has a counter, and once it is at 0, the graphics card skips the pixel:
+#
+#     opacity 0.5, a counter from 3     segment 9     segment 8     segment 7     segments 1 to 6
+#     opacity of the pixel              0.5           0.75          0.875         skipped
+#     counter                           2             1             0
+#
+# Then the pixels whose counter is at 0 become opaque in the color that they have, because the segments that they didn't take look like those above
+# them. At last, `newest.wgsl` puts the texture onto the frame, in the layer of the line. A frame of a line of 1 million points, dashed, with the opacity
+# 0.3 and a color for each point, in WebGPU without WgpuMakie, 2560 x 1440 pixels and an M1 Pro:
+#
+#                                noise around a curve    random walk    curve
+#     without counters           28 ms                   3.6 ms         2.7 ms
+#     until nothing shows        10.6                    3.5            2.7
+#     and with an opaque end      7.7                    3.4            2.7
+#
+# So the shader for the pixels may never leave a pixel out, or the card could skip none before it: it gives those between two dashes no color, and
+# they count as well. In space, a nearer segment can be older, so there a line is drawn whole.
+
 # The fewest pieces of a plot that is drawn in parts. A smaller plot is drawn whole, because the test can take longer than drawing the
 # hidden pieces. Milliseconds for a picture of 3000 x 1726 pixels, with an M1 Pro:
 #
@@ -142,6 +164,9 @@ const LARGE_IN_SPACE, LARGE_TRIANGLES = 1_000_000, 19_200_000
 const MANY_BALLS, LARGEST_BALL = 10_000, 20
 # The fewest points of a line that is drawn with fewer. With 20,000 points both ways take 8 ms, and with 125,000 it is 50 ms against 17.
 const LARGE_LINE = 20_000
+# How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 1 pixel
+# in 10,000 of a noisy line differs by more than 2 % from the line with all segments.
+const FEWEST_LAYERS, OPACITIES = 20, 8.8f0
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
@@ -273,7 +298,7 @@ end
 
 # Decide it for the plots of a group, which are in the order of drawing.
 function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
-    in_parts = as_pixels = reverses = false
+    in_parts = as_pixels = reverses = goes_under = false
     for k in plots
         plot = figure.plots[k]
         scene = figure.scenes[plot.scene]
@@ -286,12 +311,14 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
             in_parts = true
         elseif is_reversible(core, plot)
             reverses = true
+        elseif can_go_under(core, plot)
+            goes_under = true
         end
     end
     ## A graphics card may round the same depth in another way when it computes a marker than when it draws a line. Layers are exact.
-    layers = (in_parts || as_pixels || reverses) && find_depths!(core, figure, plots)
+    layers = (in_parts || as_pixels || reverses || goes_under) && find_depths!(core, figure, plots)
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
-    layers &= in_parts || as_pixels || reverses
+    layers &= in_parts || as_pixels || reverses || goes_under
     if layers
         ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
@@ -308,7 +335,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
         else
-            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : ALL_PIECES
+            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
         end
         plot.changed |= way != plot.way || layers != plot.has_layers
         ## Each way has other buffers.
@@ -318,7 +345,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
         roles = KINDS[plot.kind].roles
-        set_value!(plot, roles.last_first, 1, Float32(layers && way == ALL_PIECES && is_reversible(core, plot)))
+        set_value!(plot, roles.last_first, 1, Float32(way == NEWEST_FIRST || layers && way == ALL_PIECES && is_reversible(core, plot)))
         set_value!(plot, roles.layers, 1, layers ? Float32(next >> 16) : -1.0f0)
         layers || continue
         set_value!(plot, roles.layers, 2, Float32(next & 0xffff))
@@ -480,6 +507,7 @@ const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
 list_pipeline!(core::At{Core}, feature::Features) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
+has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST
 function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
@@ -572,6 +600,85 @@ function choose_points!(core::At{Core})
         dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
         dispatch_lists!(core, selection)
     end
+    return nothing
+end
+
+# ### Lines from the newest segment on
+
+# Whether a line is large, and something shows through it. The nearer one of two crossing segments has to be the newer one, so its scene can have
+# no depth: see `choose_ways!`.
+can_go_under(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_SEGMENT && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
+    !plot.see_through && !plot.overdraw && features_of(core, plot) & SOLID == 0
+
+# After how many segments a pixel takes no more of them. A faint line needs more until nothing shows through, and so does a thin one, which covers
+# only a part of most pixels. A counter goes only to 255, so a line that needs more, or whose opacity isn't known, has none.
+function most_layers(core::At{Core}, plot::At{Plot})
+    kind = KINDS[plot.kind]
+    roles = kind.roles
+    has_array(plot, roles.presence) || has_painter(plot) ? (return typemax(Int)) : nothing
+    width = core.px * value_of(plot, kind, roles.largest) * value_of(plot, kind, roles.share_of_width)
+    opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * width / (width + 1)
+    return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
+end
+
+# Draw each large line that changed or moved on the screen.
+function draw_newest!(core::At{Core})
+    figure, list = core.figure, core.commands
+    for i in figure.order, k in figure.scenes[i].plots
+        scene, plot = figure.scenes[i], figure.plots[k]
+        plot.way == NEWEST_FIRST && (scene.changed || plot.changed || has_painter(plot)) && is_drawn(core, scene, plot) || continue
+        kind, newest = KINDS[plot.kind], plot.newest
+        x, y, width, height = on_screen(core, place(core, scene.area))
+        if newest.size != (width, height)
+            newest.size == (0, 0) && buffer!(list, newest.placement, 16, UNIFORM)
+            newest.size = (width, height)
+            texture!(list, newest.colors, width, height, RGBA16; usage = ATTACHMENT | TEXTURE_BINDING)
+            texture!(list, newest.counters, width, height, STENCIL8)
+            group!(list, newest.group, newest_pipeline!(core), newest.placement, Level(newest.colors, 0))
+        end
+        layer = (unsafe_trunc(UInt32, value_at(plot, kind.roles.layers, 1)) << 16) + unsafe_trunc(UInt32, value_at(plot, kind.roles.layers, 2))
+        write!(list, newest.placement, 0, (Float32(x), Float32(y), layer_depth(layer), 0.0f0))
+        most = most_layers(core, plot)
+        sums = Attachment(newest.colors, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
+        most > 255 ? render!(list, sums) : render!(list, sums; depth = newest.counters, far = Float32(most))
+        viewport!(list, 0, 0, width, height, (0, 0, width, height))
+        draw!(list, plot.pipeline, plot.group, 4, count_pieces(core, plot))
+        most > 255 || draw!(list, marking_pipeline!(core), NO_GROUP, 3)
+    end
+    return nothing
+end
+value_at(plot::At{Plot}, attribute, i::Int) = plot.values[4 * place(KINDS[plot.kind], attribute) + i]
+# The depth of a layer, as `piece_depth` in `common.wgsl` computes it.
+layer_depth(layer::UInt32) = reinterpret(Float32, 0x3f7ffff0 - 0x4 * layer)
+
+function newest_pipeline!(core::At{Core})
+    known = find(core.pipelines, UInt64(UNDER))
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, UInt64(UNDER), Int(id))
+    text!(empty!(core.shader), NEWEST, Features(0))
+    pipeline!(core.commands, id, core.shader, (Binding(READS_UNIFORM, VERTEX | FRAGMENT), Binding(READS_TEXTURE, FRAGMENT));
+        targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4, depth = Depth(DEPTH32, AS_NEAR, false))
+    return id
+end
+function marking_pipeline!(core::At{Core})
+    known = find(core.pipelines, UInt64(UNDER | FIRST))
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, UInt64(UNDER | FIRST), Int(id))
+    text!(empty!(core.shader), NEWEST, FIRST)
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, ADD),), topology = TRIANGLES, depth = Depth(STENCIL8, COUNTED, false))
+    group!(core.commands, NO_GROUP, id)
+    return id
+end
+
+function drop_newest!(list, newest::At{Newest})
+    newest.size == (0, 0) && return nothing
+    drop_texture!(list, newest.colors)
+    drop_texture!(list, newest.counters)
+    drop_buffer!(list, newest.placement)
+    drop_group!(list, newest.group)
+    newest.size = (0, 0)
     return nothing
 end
 

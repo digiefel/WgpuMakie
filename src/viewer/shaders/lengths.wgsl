@@ -43,6 +43,8 @@ fn on_screen(i: u32) -> vec3f {
     let own = lengths[i];
     lengths[i] = sum;
     sum = select(sum + own, -1 - own, own < 0);
+    // The length of a line of a million points has too many digits for a decimal number of the graphics card. Whole periods of the dashes don't matter.
+    if (!EACH_WIDTH) { sum %= 1024 * max(scene.px * plot.share_of_width * width_at(0) * plot.pattern_length, 1e-4); }
   }
 }
 //#end

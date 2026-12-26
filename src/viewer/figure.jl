@@ -71,9 +71,19 @@ struct Selection <: Record
     rest::UInt32
 end
 
-# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, or as pixels, where the markers that are too
+# The texture on which a large line is drawn from its newest segment on, the counters of its pixels, and what puts the line onto the frame: see
+# `large.jl`. `size` is that of the scene in pixels, or (0, 0) if nothing of this exists.
+struct Newest <: Record
+    size::NTuple{2, Int}
+    colors::UInt32
+    counters::UInt32
+    placement::UInt32
+    group::UInt32
+end
+
+# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, as a line from its newest segment on, or as pixels, where the markers that are too
 # large for that are drawn as rectangles.
-@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
+@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS NEWEST_FIRST AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
 
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record
@@ -175,6 +185,7 @@ struct Plot <: Record
     drawn_with::Int
     uniform::UInt32
     lengths::Lengths
+    newest::Newest
     # Whether it was disappearing when a new transition stopped the one before.
     leaves::Bool
 end
@@ -463,8 +474,8 @@ function open_list!(core::At{Core})
     return core.commands
 end
 
-# The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, and the first id for all else.
-const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, LIMITS_FOUND, LIMITS_GROUP, FIRST_FREE = ntuple(UInt32, 10)
+# The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, of a group without buffers, and the first id for all else.
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, FIRST_FREE = ntuple(UInt32, 11)
 new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
@@ -675,8 +686,9 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
+    newest = Newest((0, 0), new_id!(core), new_id!(core), new_id!(core), new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, new_id!(core), new_id!(core), 0, new_id!(core), lengths, false))
+        true, 0, new_id!(core), new_id!(core), 0, new_id!(core), lengths, newest, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -889,6 +901,7 @@ function remove_plot!(core::At{Core}, number::Int)
         drop_buffer!(core.commands, plot.lengths.buffer)
     end
     plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
+    drop_newest!(core.commands, plot.newest)
     core.figure.sorted = false
     return nothing
 end

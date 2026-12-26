@@ -98,6 +98,26 @@ end
         @test all(maximum(abs.(Int.(a) .- Int.(b))) < 130 for (a, b) in zip(draw(1), draw(0.99)))
     end
 
+    @testset "A large line looks like a small one where something shows through it" begin
+        t = range(0, 12; length = 2000)
+        noise = [Point2f(x, sin(x) + 0.3sin(1000x)) for x in t]
+        for (points, options) in ((noise, (color = 1:2000, alpha = 0.3)), (noise, (color = :blue, linestyle = :dash, linewidth = 4)),
+                ([Point2f(sin(2x), cos(3x)) for x in t], (color = (:black, 0.4), linewidth = 10)))
+            fig = Figure(size = (300, 200))
+            ax = Axis(fig[1, 1])
+            scatter!(ax, points[1:200:end]; markersize = 20, color = :orange)
+            lines!(ax, points; options...)
+            scatter!(ax, points[100:200:end]; markersize = 15, color = :green)
+            small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
+            far_off(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 70, zip(a, b))
+            seen = draw!(large, fig)
+            @test far_off(draw!(small, fig), seen) <= 100
+            limits!(ax, extrema(first, points) ./ 2, extrema(last, points) ./ 2)
+            @test far_off(draw!(small, fig), draw!(large, fig)) <= 100
+            @test draw!(large, fig) == draw!(OpenViewer(fig, 1000), fig) != seen
+        end
+    end
+
     @testset "A dashed line has gaps, which move with the line" begin
         fig, scene = pixels_scene()
         points = Observable([Point2f(0, 50), Point2f(30, 50), Point2f(100, 50)])

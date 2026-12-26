@@ -46,12 +46,13 @@ function depths()
     return fig, () -> (heights[] = -heights[])
 end
 
-# So many markers that the hidden ones are left out, and a line that is drawn with fewer points.
+# So many markers that the hidden ones are left out, a line that is drawn with fewer points, and one with transparency that is drawn from its end on.
 function large_plots()
     random = Xoshiro(1)
     fig = Figure(size = (400, 300))
     ax = Axis(fig[1, 1])
     lines!(ax, range(-3, 3; length = 100_000), randn(random, 100_000); linewidth = 2)
+    lines!(ax, range(-3, 3; length = 30_000), 1 .+ randn(random, 30_000) ./ 2; color = (:orange, 0.4), linestyle = :dash, linewidth = 3)
     ## Markers beside each other have nearly the same color, so their edges look the same with any graphics driver.
     points = randn(random, Point2f, 260_000) ./ 2
     scatter!(ax, points; color = first.(points), marker = Rect, markersize = 4)

@@ -595,6 +595,16 @@ function hides_background(plot, attributes)
         all(name -> Colors.alpha(attributes[name]) in (0, 1), ("lowclip", "highclip", "nan_color"))
 end
 
+# The least opacity in the colors of a plot. A point that shows nothing leaves no trace, so it doesn't count.
+function faintest(attributes)
+    color = attributes["color"]
+    color isa Many{Float32} || return faintest(color)
+    haskey(attributes, "colormap") || return 0.0f0
+    return minimum(name -> faintest(attributes[name]), ("colormap", "lowclip", "highclip", "nan_color"))
+end
+faintest(color::Colorant) = (alpha = Float32(Colors.alpha(color)); alpha > 0 ? min(alpha, 1.0f0) : 1.0f0)
+faintest(colors::Many) = minimum(faintest, colors.values; init = 1.0f0)
+
 # The height of all points of a flat plot, as in a 2D axis, and what its markers add to it. `nothing` if the points have several heights or
 # the markers are tilted. The core then knows that what comes later in such a plot is on top.
 function plane_of(kind, attributes)
@@ -645,7 +655,10 @@ function plot_attributes(description, scene, @nospecialize(plot::Union{Lines, Li
         push!(attributes, "pattern" => Many{Float32}(vec(pattern), 1, version(attr, :uniform_pattern)))
         push!(attributes, "pattern_length" => attr[:uniform_pattern_length][])
     end
-    return "lines", append!(attributes, plot_colors(attr))
+    append!(attributes, plot_colors(attr))
+    covered = pattern isa AbstractArray ? count(<(0), pattern) / length(pattern) : 1
+    push!(attributes, "faintest" => Float32(covered * faintest(Dict(attributes))))
+    return "lines", attributes
 end
 
 # ### Markers and letters
