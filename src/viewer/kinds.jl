@@ -75,6 +75,7 @@ struct Roles <: Record
     space::Small{UInt8}
     transform_marker::Small{UInt8}
     outline::Small{UInt8}
+    triangles::Small{UInt8}
     width::Small{UInt8}
     scale::Small{UInt8}
     written::Small{UInt8}
@@ -167,7 +168,8 @@ const LINES = Kind("lines", EACH_SEGMENT, [
 # `markerspace`, and turns around the point by the quaternion `rotation`. `marker_offset` moves the point itself. `shape` is
 # a formula: 0 a circle, 1 a rectangle, 2 one with round corners, 4 a triangle, 5 an ellipse, 6 the rectangle of
 # `FastPixel()`: see `pixels.wgsl`. It fills the share `filled` of the marker's rectangle. For 3, the shape comes from curves: `outline` is
-# where they begin in the array `outlines`. `region` is the part of a picture that the marker shows.
+# where they begin in the array `outlines`. If the shape has only straight sides and is the same for all markers, `triangles` are the corners of
+# the triangles that fill it, three for each. `region` is the part of a picture that the marker shows.
 const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("position", 3, 0, VERTEX | COMPUTING),
     Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
@@ -182,6 +184,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("filled", 1, 1),
     Attribute("outline", 1, 0, VERTEX | FRAGMENT),
     Attribute("outlines", 1, 0, VERTEX | FRAGMENT),
+    Attribute("triangles", 2, 0, VERTEX),
     Attribute("region", 4, (0, 0, 1, 1), FRAGMENT),
     Attribute("strokewidth", 1, 0),
     Attribute("strokecolor", 4, (0, 0, 0, 1), FRAGMENT),
@@ -389,6 +392,9 @@ function is_read(attribute::At{Attribute}, features::Features)
     ## A sphere needs no triangles.
     features & BALL != 0 && key(attribute) in (name"corner", name"normal") && return false
     features & FROM_TEXTURE != 0 && key(attribute) == name"color" && return false
+    ## A shape comes from its triangles or from its outline.
+    features & FILLED != 0 && key(attribute) in (name"outline", name"outlines") && return false
+    features & FILLED == 0 && key(attribute) == name"triangles" && return false
     return attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
 end
 

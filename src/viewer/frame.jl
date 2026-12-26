@@ -328,6 +328,9 @@ function features_of(core::At{Core}, plot::At{Plot})
     ## A painter can make a pixel see-through.
     is_flat && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
     kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) in (1, FAST_PIXEL) && (features |= SQUARE)
+    if kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT | WRITTEN) == HARD | CURVES && has_array(plot, roles.triangles)
+        features = features & ~CURVES | SQUARE | FILLED
+    end
     kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | WRITTEN) == HARD && is_round(core, plot) && (features |= ROUND)
     ## Through a sphere that is see-through or cut, its far side shows.
     plot.are_small_balls && plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
@@ -347,6 +350,12 @@ end
 
 # Whether each piece of a plot is a mesh, whose triangles are in the array `faces`.
 has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces == EACH_PLACE && features_of(core, plot) & BALL == 0
+
+# How many corners the graphics card draws for each piece of a plot.
+function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
+    has_triangles(core, plot, kind) && return 3 * length(array_of(core, plot, kind.roles.faces))
+    return kind.pieces == EACH_POINT && features_of(core, plot) & FILLED != 0 ? length(array_of(core, plot, kind.roles.triangles)) : 4
+end
 
 # ## The values of a volume
 #
@@ -514,7 +523,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         compute_pipeline!(core.commands, id, core.shader, bindings)
     else
         depth = plot.overdraw ? Depth(DEPTH32, ALWAYS, false) : Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
-        topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 ? TRIANGLES : STRIP
+        topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & FILLED != 0 ? TRIANGLES : STRIP
         if features & SEE_THROUGH != 0
             pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth)
         elseif features & NUMBERS != 0
@@ -728,7 +737,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         elseif kind.pieces == ONE_BOX
             draw!(core.commands, pipeline, own_group, 14)
         else
-            draw!(core.commands, pipeline, own_group, 4, pieces)
+            draw!(core.commands, pipeline, own_group, corners_of(core, plot, kind), pieces)
         end
     end
     return nothing

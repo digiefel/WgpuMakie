@@ -78,7 +78,7 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   let up_px = 0.5 * scene.size * (up.xy - center.xy / center.w * up.w) / center.w;
   out.pixels = abs(size) * max(vec2f(length(right_px), length(up_px)), vec2f(1e-6));
   //#if SQUARE
-  // The two triangles are the marker itself. So the graphics card finds which samples it covers, and all pixels of it have one color. The
+  // The triangles are the marker itself. So the graphics card finds which samples it covers, and all pixels of it have one color. The
   // cost of a million small markers is in their pixels, so this makes them several times faster.
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
@@ -99,6 +99,10 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   //#end
   //#end
   //#end
+  //#if FILLED
+  out.uv = triangles_at(corner);
+  let local = vec2f(out.uv.x - 0.5, 0.5 - out.uv.y);
+  //#else
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
   //#if CURVES
   // The rectangle fits the outline tightly. That of a letter has less than half the pixels of the rectangle that Makie gives it.
@@ -119,6 +123,7 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
   let local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
   out.uv = 0.5 + vec2f(local.x, -local.y);
+  //#end
   //#end
   out.at = center + right * local.x * size.x + up * local.y * size.y;
   out.at.z = piece_depth(i, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);

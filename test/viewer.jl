@@ -73,6 +73,14 @@ end
         end
     end
 
+    @testset "Hexagons beside each other show no background between them" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        hexbin!(ax, [x for x in 0:0.01:1 for _ in 0:0.01:1], [y for _ in 0:0.01:1 for y in 0:0.01:1]; bins = 30, colormap = [:black, :black])
+        limits!(ax, 0.1, 0.9, 0.1, 0.9)
+        @test all(is_color(color, :black) for color in picture(fig)[100:250, 50:120])
+    end
+
     @testset "A dashed line has gaps, which move with the line" begin
         fig, scene = pixels_scene()
         points = Observable([Point2f(0, 50), Point2f(30, 50), Point2f(100, 50)])

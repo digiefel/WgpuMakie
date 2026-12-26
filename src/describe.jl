@@ -685,6 +685,8 @@ function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
         push!(attributes, "shape" => 1, "filled" => share_of_quad(attr[:atlas][], marker))
     elseif shape == 3
         push!(attributes, "shape" => 3, "outline" => outlines!(description.outlines, attr, marker_name(attr), :font), "outlines" => all_outlines(description))
+        corners = marker isa AbstractVector ? Vec2f[] : triangles_of(attr[:atlas][], marker, attr[:font][])
+        isempty(corners) || push!(attributes, "triangles" => Many{Float32}(corners, 2, version(attr, marker_name(attr), :font)))
     else
         push!(attributes, "shape" => attr[:marker][] isa Makie.FastPixel ? 6 : shape)
     end
@@ -1023,6 +1025,19 @@ function outline!(outlines::Outlines, atlas, marker, font)
         append!(outlines.values, outline_values(outline_pieces(_atlas_outline(atlas, marker, font))))
         return place
     end
+end
+
+# The corners of the triangles that fill the shape of a marker, three for each, or nothing if the shape has round sides, several parts or many corners.
+# Most of Makie's markers have only straight sides. The graphics card fills triangles much faster than a shader finds what a curve encloses.
+const MOST_CORNERS = 32
+function triangles_of(atlas, marker, font)
+    _, marker, font = Makie.get_marker_hash(atlas, marker, font)
+    pieces = outline_pieces(_atlas_outline(atlas, marker, font))
+    count = length(pieces)
+    3 <= count <= MOST_CORNERS && all(((a, control, b),) -> control == (a + b) / 2, pieces) || return Vec2f[]
+    all(i -> pieces[i][3] == pieces[mod1(i + 1, count)][1], 1:count) || return Vec2f[]
+    corners = [Point2f(first(piece)) for piece in pieces]
+    return [Vec2f(corners[i]) for face in Makie.GeometryBasics.earcut_triangulate([corners]) for i in face]
 end
 
 # ### Curves as parabolas

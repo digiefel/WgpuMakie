@@ -496,7 +496,7 @@ end
 # Bring the groups up to date that decide which of its pieces are drawn.
 function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
-    corners = has_triangles(core, plot, kind) ? 3 * length(array_of(core, plot, kind.roles.faces)) : 4
+    corners = corners_of(core, plot, kind)
     write_whole!(list, selection.draws, 0, (corners,))
     write_whole!(list, selection.draws, 20, (corners,))
     group!(list, selection.list_group, list_pipeline!(core, FIRST), selection.bits, selection.lists..., selection.draws)
