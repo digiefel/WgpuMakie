@@ -1,7 +1,7 @@
-// A figure in a web page that Makie keeps up to date: it draws what Julia sends, and tells Julia what the user does.
+// A figure in a browser that Makie keeps up to date: it draws what Julia sends, and tells Julia what the user does.
 //
-//     display_in_client ── bytes ──▶ page ── receive ──▶ core ──▶ canvas
-//     receive!          ◀─ bytes ─── page ◀── send ───── mouse, keyboard, fingers, size
+//     display_in_client ── bytes ──▶ page.js ── receive ──▶ core ──▶ canvas
+//     receive!          ◀─ bytes ─── page.js ◀── send ───── mouse, keyboard, fingers, size
 //
 // Julia does everything else, such as the new limits of an axis after a zoom. `page.jl` has the other side.
 import { openFigure } from './core.js'
@@ -30,7 +30,7 @@ const STEP = 40
  *
  * `first` has the messages that `display_in_client` gave so far. `receive` takes later ones, and `send` gets each message for `receive!`.
  * After the figure has drawn a message, `applied` gets the number of all messages so far, for `confirm!`.
- * `restart` shows another figure in the same canvas, from its first messages. It returns false if the page has lost the graphics card, for
+ * `restart` shows another figure in the same canvas, from its first messages. It returns false if the browser has lost the graphics card, for
  * example after a reset of the card: then close this viewer and open another one. `close` ends the figure.
  *
  * @param {HTMLElement} element
@@ -50,7 +50,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   let events = [], count = 0, confirmed = 0, frame = 0, changed = false, plays = false
   const tell = (kind, code = 0, x = 0, y = 0) => { events.push(kind, code, x, y); later() }
   const later = () => { frame ||= requestAnimationFrame(show) }
-  // A new size clears the canvas, so the page draws at once with the last layout, and again when that of Julia comes.
+  // A new size clears the canvas, so the browser draws at once with the last layout, and again when that of Julia comes.
   let fitted = ''
   const fit = () => {
     const { clientWidth, clientHeight } = element, size = `${clientWidth} ${clientHeight} ${devicePixelRatio}`
@@ -158,15 +158,15 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   on(canvas, 'pointerenter', () => enter(true))
   on(canvas, 'pointerleave', () => enter(false))
   on(canvas, 'contextmenu', event => event.preventDefault())
-  // Makie zooms, in Julia, so the connection delays the picture. In Chromium, with a small figure:
+  // Makie zooms, in Julia, so the connection delays the frame. In Chromium, with a small figure:
   //
-  //     there and back     from the last scroll to the picture     pictures per second, for 15 scrolls per second
+  //     there and back     from the last scroll to the frame     frames per second, for 15 scrolls per second
   //     0 ms               11 ms                                   15
   //     50 ms              53 ms                                   16
   //     200 ms             200 ms                                  15
   //     500 ms             503 ms                                  17
   //
-  // Julia sends the next changes before the page has confirmed the ones before, so a delay doesn't lower the rate.
+  // Julia sends the next changes before the browser has confirmed the ones before, so a delay doesn't lower the rate.
   on(canvas, 'wheel', event => {
     event.preventDefault()
     move(place(event))
@@ -191,11 +191,11 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     if (!shortcut && event.key !== 'Tab' && !/^F\d+$/.test(event.key)) event.preventDefault()
   })
   // Holding x or y limits a zoom to that direction, also before the first click on the figure. So while the mouse is over it,
-  // the figure gets the keys that nothing else on the page takes as text.
+  // the figure gets the keys that nothing else on the webpage takes as text.
   on(window, 'keydown', event => {
     if (inside && !event.target?.closest?.('canvas, input, textarea, select, [contenteditable]')) pressKey(event)
   })
-  // With `capture`, the rest of the page can't stop the event before it comes here, which would leave the key down.
+  // With `capture`, the rest of the webpage can't stop the event before it comes here, which would leave the key down.
   on(window, 'keyup', event => {
     const key = KEYS[event.code]
     if (!key || !held.delete(key)) return
@@ -205,7 +205,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   }, { capture: true })
   on(canvas, 'focus', () => tell(FOCUS, 1))
   on(canvas, 'blur', () => { release(); tell(FOCUS, 0) })
-  // The page doesn't hear of a key that goes up in another window.
+  // The browser doesn't tell us of a key that goes up in another window.
   on(window, 'blur', release)
 
   element.replaceChildren(canvas)
@@ -228,7 +228,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
       cancelAnimationFrame(frame)
       figure.close()
       canvas.remove()
-      // WebKit keeps the memory of a canvas for long after the page let go of it, unless it has no pixels.
+      // WebKit keeps the memory of a canvas for long after JavaScript let go of it, unless it has no pixels.
       canvas.width = canvas.height = 0
     },
   }

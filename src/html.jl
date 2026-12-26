@@ -1,4 +1,4 @@
-# # Saving a figure as a web page
+# # Saving a figure as a webpage
 #
 # `save("<file name>.html", figure)` writes one file, which shows the figure in a browser without Julia:
 #
@@ -10,7 +10,7 @@
 #     │ script         `saved.js`, a short script that uses the viewer                │
 #     └───────────────────────────────────────────────────────────────────────────────┘
 #
-# With a `folder`, what several figures share goes there. The page then loads it, so it needs a web server:
+# With a `folder`, what several figures share goes there. The webpage then loads it, so it needs a web server:
 #
 #     sky.html ─────┬──▶ figures/viewer.js
 #     diagram.html ┤
@@ -18,15 +18,15 @@
 #                  └──▶ figures/a51c07….png        the picture of a figure
 #
 # The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
-# reader can turn, move and zoom scenes without an axis (see `saved.js`), and the shaders of an animation run: see `animations.jl`. Another page can
+# reader can turn, move and zoom scenes without an axis (see `saved.js`), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
 # load the same file with the viewer, and draw it in its own way: see `figures.js`.
 #
-# TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a page, because Makie computes their ticks and lines anew each time, in
+# TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a browser, because Makie computes their ticks and lines anew each time, in
 # Julia.
 
 function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"text/html", scene::Scene, figure = nothing)
     figure = Makie.get_figure(something(figure, Some(scene)))
-    ## A page can draw moments between two figures, for which their parts need names.
+    ## JavaScript can draw moments between two figures, for which their parts need names.
     description = Description(; transitions = true)
     @lock FIGURE_LOCK begin
         picture = IOBuffer()
@@ -113,7 +113,7 @@ function save_picture(png, page, folder)
     return address(file, page)
 end
 
-# Save the large arrays. Returns those that stay in the page, and the addresses of the files of the others by their numbers.
+# Save the large arrays. Returns those that stay in the HTML file, and the addresses of the files of the others by their numbers.
 save_arrays(description, page, folder::Nothing) = description.new_arrays, Dict{String, Any}()
 # Entries that lie next to each other have similar bytes at the same places, so an array is much smaller after compression if the file has all first bytes
 # of its entries, then all second bytes, and so on. `figures.js` puts them back.
@@ -149,7 +149,7 @@ end
 
 # ## The structure
 #
-# What a page can read and change in a figure, and what `figures.js` needs for it. It has the structure of the figure in Makie. This is that of a
+# What JavaScript can read and change in a figure, and what `figures.js` needs for it. It has the structure of the figure in Makie. This is that of a
 # `scatter` in an `Axis`:
 #
 #     Figure                                    { "content": [{ "type": "Axis", "blockscene": 1, "scene": 2 }],
@@ -259,5 +259,5 @@ word_types(::Type{Int32}) = "i"
 word_types(::Type{UInt32}) = "u"
 word_types(type::Type) = join(word_types.(fieldtypes(type)))
 
-# The text goes into a page, which must not find the end of its script in a name.
+# The text goes into the script of an HTML file. If a name contained the end tag of a script, the script would stop there.
 json(contents) = replace(JSON.json(contents; allownan = true, nan = "null", inf = "null", ninf = "null"), "<" => "\\u003c")

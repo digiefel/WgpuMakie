@@ -154,7 +154,7 @@ If several entries fit a plot, that for the plot itself wins, then that for its 
 others, such as `scatterlines`, passes its entry on to them. A plot without an entry changes as usual: ticks shrink, their labels fade, other texts melt,
 and all else fades.
 
-The functions and types of this page are not exported: load them with `using WgpuMakie: Shader, Shaders, Transition, Animation, play!`. The type of texts
+The functions and types described here are not exported: load them with `using WgpuMakie: Shader, Shaders, Transition, Animation, play!`. The type of texts
 is `Makie.Text`, because Julia has a type `Text` of its own.
 
 A type and the default stand for the plots in the axes and for the texts around them, such as titles. A default with functions of your own leaves

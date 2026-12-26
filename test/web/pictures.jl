@@ -1,4 +1,4 @@
-# Write a few figures for `check.mjs`, which draws them in a web page: the description of each figure, what changed after a
+# Write a few figures for `check.mjs`, which draws them in a browser: the description of each figure, what changed after a
 # step, and the pictures that the desktop host draws, as bytes with red, green, blue and alpha for each pixel. For a
 # transition, write the descriptions of its two figures and pictures of moments between them.
 #
@@ -100,7 +100,7 @@ for figure in (lines_and_letters, pictures_and_points, depths, large_plots, sphe
     end
 end
 
-# Give a drawing a whole description, as a page reads it: the arrays follow the messages, each with its number and its length.
+# Give a drawing a whole description, as a browser reads it: the arrays follow the messages, each with its number and its length.
 function tell_all!(drawing, bytes, state)
     arrays, at = Dict{UInt32, Vector{UInt8}}(), messages(bytes)
     while at < length(bytes)
@@ -184,7 +184,7 @@ let fig = depths()[1], times = (0, 0.5), picture = Desktop.Picture(DEVICE, 800, 
     speed = Observable(1.0)
     animation = Animation(pixels = waves, parameters = (; speed))
     play!(fig, animation)
-    ## The page reads the figure with another speed, and then sets this one itself.
+    ## The browser reads the figure with another speed, and then sets this one itself.
     description = Description()
     write(joinpath(FOLDER, "pixels-0.description"), with_arrays(describe!(description, fig), description.new_arrays))
     plots = [plot.number for plot in values(description.plots) if plot.number > 0]

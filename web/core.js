@@ -1,4 +1,4 @@
-// Draw figures in a web page with the core of the viewer, `core.wasm`, which `gen/core/build.jl` makes from Julia code.
+// Draw figures in a browser with the core of the viewer, `core.wasm`, which `gen/core/build.jl` makes from Julia code.
 // `library.jl` explains the functions of the core.
 import { Host, device } from './host.js'
 
@@ -8,7 +8,7 @@ const LIMITS_FOUND = 8
 const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
 
 let program
-/** Load the core from `source`, a URL or the bytes of `core.wasm`. The page does this once for all figures. */
+/** Load the core from `source`, a URL or the bytes of `core.wasm`. Do this once for all figures. */
 export function load(source = new URL('./core.wasm', import.meta.url)) {
   return (program ??= (async () => WebAssembly.compile(source instanceof URL || typeof source === 'string' ? await (await fetch(source)).arrayBuffer() : source))())
 }
@@ -32,24 +32,24 @@ export function unpackFigure(file) {
  *     draw(px)                              a figure that Makie keeps up to date, with `px` pixels for each unit of the figure
  *     drawSaved(first, second, moment)      saved figures, each as large as the canvas allows
  *
- * Both draw at the size of the canvas, and return true if the next picture is another one, because a transition or an animation runs. The time in the
+ * Both draw at the size of the canvas, and return true if the next frame is another one, because a transition or an animation runs. The time in the
  * figure is `now`, in seconds from any start.
  *
- * Some pictures need shaders that the page has yet to compile. Until they are ready, the canvas keeps the picture before, and then the figure draws
+ * Some frames need shaders that the browser has yet to compile. Until they are ready, the canvas keeps the frame before, and then the figure draws
  * itself. Only a still figure of Makie shows each of its plots as soon as it can.
  *
- * A page can draw at each refresh of the screen, even if the graphics card needs longer than that for a picture. The pictures would then wait in line,
- * and show the reader what they did several pictures ago. So while two pictures are unfinished, the canvas also keeps the picture before, and `draw`
+ * JavaScript can ask for a frame at each refresh of the screen, even if the graphics card needs longer than that for a frame. The frames would then wait in line,
+ * and show the reader what they did several frames ago. So while two frames are unfinished, the canvas also keeps the frame before, and `draw`
  * returns true. As soon as the graphics card has finished one, the figure draws itself.
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([program ?? load(), device(fail)])
   const core = (await WebAssembly.instantiate(module, {})).exports
-  // `ask` asks the core for the last picture again. `waits` says that this picture still has to reach the canvas.
+  // `ask` asks the core for the last frame again. `waits` says that this frame still has to reach the canvas.
   let id, host, ask, waits, frame = 0
-  // How many pictures the graphics card has yet to finish, the size of the last one, and whether another one waits for the card.
+  // How many frames the graphics card has yet to finish, the size of the last one, and whether another one waits for the card.
   let unfinished = 0, size, isLate = false
-  // The time in the figure stands still while the page compiles shaders.
+  // The time in the figure stands still while the browser compiles shaders.
   let time, before
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'))
@@ -69,7 +69,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), () => isHidden(Number(next))) }
   }
   const show = (now = performance.now() / 1000) => {
-    // A new size has cleared the canvas, so it needs a picture at once.
+    // A new size has cleared the canvas, so it needs a frame at once.
     isLate = unfinished > 1 && size === `${canvas.width} ${canvas.height}`
     if (isLate) return true
     const isCompiling = host.isCompiling()
@@ -85,7 +85,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     }
     return waits || next > 0
   }
-  // Draw what the page asks for, in place of a picture that still waits.
+  // Draw what was asked for last, in place of a frame that still waits.
   const drawNow = (question, now) => {
     cancelAnimationFrame(frame)
     frame = 0
@@ -116,7 +116,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     drawSaved(first, second, moment, now) {
       return drawNow({ answer: () => saved(first, second, moment), isSaved: true }, now)
     },
-    /** Compile the shaders for moments, each `[first, second, moment]`, so that `drawSaved` shows them at once. The canvas keeps its picture. */
+    /** Compile the shaders for moments, each `[first, second, moment]`, so that `drawSaved` shows them at once. The canvas keeps its frame. */
     async compile(moments) {
       for (const moment of moments) run(saved(...moment), () => true)
       await host.compiled()
@@ -148,7 +148,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     },
     /** Whether the browser lost the graphics card, for example after a reset of the card. The figure then draws nothing more. */
     isLost: () => !!card.isLost,
-    /** Resolves when all shaders are compiled that the last picture needs. */
+    /** Resolves when all shaders are compiled that the last frame needs. */
     compiled: () => host.compiled(),
     /** Forget the figure, so that `read` can take another one. */
     restart() { stop(); start() },

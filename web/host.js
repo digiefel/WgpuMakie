@@ -1,4 +1,4 @@
-// The host of the viewer in a web page. It runs the commands of the viewer core with WebGPU, and knows nothing about plots.
+// The host of the viewer in a browser. It runs the commands of the viewer core with WebGPU, and knows nothing about plots.
 // `commands.jl` explains the commands, which arrive as rows of 32-bit words: an operation, the number of its arguments, and
 // the arguments.
 
@@ -11,9 +11,9 @@ const READS = [
   { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
 ]
 
-/** The graphics card, which all figures of the page share. */
+/** The graphics card, which all figures share. */
 let shared
-// The pipelines of the page, by all that makes them, and the end of the line of shaders that wait to be compiled.
+// The pipelines of all figures, by all that makes them, and the end of the line of shaders that wait to be compiled.
 const pipelines = new Map()
 let compiling = Promise.resolve()
 export function device(fail = console.error) {
@@ -43,7 +43,7 @@ export class Host {
   }
 
   /**
-   * Run commands. New shaders begin to compile first. If `isHidden` then says so, the picture goes to a texture that nobody sees, and the canvas keeps the
+   * Run commands. New shaders begin to compile first. If `isHidden` then says so, the frame goes to a texture that nobody sees, and the canvas keeps the
    * one before. Returns what `isHidden` said.
    */
   run(words, isHidden = () => false) {
@@ -76,7 +76,7 @@ export class Host {
 
   // Compile one shader after another. Safari reports shaders that it got together only when all of them are done, and the
   // core asks for the most visible one first.
-  // The figures of a page share their pipelines: one that another figure has asked for is not compiled again.
+  // The figures share their pipelines: one that another figure has asked for is not compiled again.
   compile(id, words, bindings, code, make) {
     const text = (from, to) => new TextDecoder().decode(new Uint8Array(words.buffer, words.byteOffset + from, to - from).slice())
     // The core writes over the commands before the shader's turn comes.

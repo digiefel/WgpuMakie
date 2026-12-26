@@ -1,4 +1,4 @@
-// This page shows the figure as large as the window allows. Change it as you like: `viewer.draw` draws, and `change` changes a scene or a plot, for
+// This webpage shows the figure as large as the window allows. Change it as you like: `viewer.draw` draws, and `change` changes a scene or a plot, for
 // example `figure.content[0].scene.plots[0].change({ visible: false })`.
 import { open } from 'viewer'
 
@@ -8,11 +8,11 @@ const viewer = await open(canvas), figure = await viewer.load(document)
 let frame = 0, isSeen = true
 function draw() {
   frame = 0
-  // More than two pixels for each unit of the page cost time and show nothing.
+  // More than two pixels for each unit of the webpage cost time and show nothing.
   const sharpness = Math.min(devicePixelRatio, 2), size = [box.clientWidth, box.clientHeight].map(length => Math.max(Math.round(length * sharpness), 1))
   // A new size clears the canvas.
   if (canvas.width !== size[0] || canvas.height !== size[1]) [canvas.width, canvas.height] = size
-  // An animation needs a picture for each frame.
+  // An animation draws in each frame.
   if (viewer.draw(figure)) later()
 }
 const later = () => { if (isSeen) frame ||= requestAnimationFrame(draw) }
@@ -51,7 +51,7 @@ const middle = () => {
   const [a, b = a] = pointers.values()
   return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], far: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1) }
 }
-// One finger that moves up or down scrolls the page. After a start to the side, it moves the scene in all directions.
+// One finger that moves up or down scrolls the webpage. After a start to the side, it moves the scene in all directions.
 box.style.touchAction = 'pan-y'
 box.addEventListener('touchmove', event => { if (event.touches.length > 1) event.preventDefault() }, { passive: false })
 box.addEventListener('contextmenu', event => event.preventDefault())

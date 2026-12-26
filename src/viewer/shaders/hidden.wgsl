@@ -73,7 +73,7 @@ fn is_covered(piece: u32) -> bool {
 //#end
 
 //#if DROPS
-// Drop the markers of the last picture that are no longer the nearest in their places. Each invocation looks at 16 of them.
+// Drop the markers of the last frame that are no longer the nearest in their places. Each invocation looks at 16 of them.
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let first = 1 + 16 * (64 * group.x + local);
   for (var i = first; i < min(first + 16, 1 + list[0]); i++) {

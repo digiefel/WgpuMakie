@@ -1,4 +1,4 @@
-# Save the web pages that `saved.mjs` opens in a browser, or loads into a page of its own, and the pictures that they have to show:
+# Save the web pages that `saved.mjs` opens in a browser, or loads into a webpage of its own, and the pictures that they have to show:
 #
 #     julia --project=test/web test/web/saved.jl <folder>
 using WgpuMakie, WebGPU, Random
@@ -40,7 +40,7 @@ let fig = Figure(size = (400, 300))
     page("animation", fig)
 end
 
-# ## Figures for another page, which `saved.mjs` makes. They share a folder.
+# ## Figures for another webpage, which `saved.mjs` makes. They share a folder.
 
 # Two figures with the same points, the first of them as `saved.mjs` has to change it.
 function points(; positions, color, linewidth, markersize)
@@ -69,7 +69,7 @@ let fig = Figure(size = (400, 300)), ax = Axis(fig[1, 1])
     page("limits", fig)
 end
 
-# A figure without data, which the page sends, and the same figure with the data.
+# A figure without data, which JavaScript sends, and the same figure with the data.
 for (name, positions) in ("empty" => Point2f[], "filled" => [Point2f(x, sin(x)) for x in 0:0.5:10])
     fig = Figure(size = (400, 300))
     ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))

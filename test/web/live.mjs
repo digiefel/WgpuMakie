@@ -1,4 +1,4 @@
-// Use a figure in a page as a user does: draw it, zoom with the wheel, drag, pinch, press a key, change the size and the data. Chromium
+// Use a figure in a browser as a user does: draw it, zoom with the wheel, drag, pinch, press a key, change the size and the data. Chromium
 // draws it with the processor, and no window opens.
 //
 //     node test/web/live.mjs <Julia project with WgpuMakie> [<folder for pictures>]
@@ -60,7 +60,7 @@ await page.evaluate(async first => {
   window.receive = message => viewer.receive([bytes(message)])
 }, first)
 
-// Whether the page is red at a place of the figure in Julia, which counts from the lower left.
+// Whether the figure is red at a place of the figure in Julia, which counts from the lower left.
 const shot = async name => page.screenshot({ path: `${pictures ?? '/tmp'}/${name}.png` })
 const isRed = async (x, y) => {
   const { width, height } = await page.evaluate(() => { const { width, height } = document.getElementById('figure').getBoundingClientRect(); return { width, height } })
@@ -73,7 +73,7 @@ const isRed = async (x, y) => {
     return r > 200 && g < 60
   }, png.toString('base64'))
 }
-// Where the middle of the red places is in the column `x` of the page, from the top, or undefined if there is none.
+// Where the middle of the red places is in the column `x` of the browser window, from the top, or undefined if there is none.
 const redIn = async x => {
   const png = await page.screenshot({ clip: { x: Math.round(x), y: 0, width: 1, height: 500 } })
   return page.evaluate(async data => {
@@ -89,8 +89,8 @@ const showsPoint = () => until('the second marker is red', async () => { const {
 
 try {
   const start = await state()
-  check('the page gives the figure its size', start.width === 600 && start.height === 450, start)
-  await showsPoint(); check('the page draws the figure', true); await shot('first')
+  check('the browser gives the figure its size', start.width === 600 && start.height === 450, start)
+  await showsPoint(); check('the browser draws the figure', true); await shot('first')
   check('Julia finds the marker under the pointer', start.piece === 2, start)
 
   // The marker stays under the pointer while the user zooms.
@@ -160,18 +160,18 @@ try {
 
   await page.evaluate(() => { const { style } = document.getElementById('figure'); style.width = '700px'; style.height = '500px' })
   await until('a new size', async () => { const { width, height } = await state(); return width === 700 && height === 500 })
-  await showsPoint(); check('the figure follows the size of the page', true); await shot('resized')
+  await showsPoint(); check('the figure follows the size of its element', true); await shot('resized')
   say('Y3 2 1')
   await until('the marker moves away', async () => { const { placeX, placeY } = await state(); return !(await isRed(placeX, placeY)) })
-  check('the page follows the data', true)
+  check('the figure follows the data', true)
   say('Y3 3 1'); await showsPoint()
   const { placeX: column, y: low, h: high } = await state(), places = [await redIn(column)]
   say(`T${low + (low + high / 2 < 3 ? 0.2 : 0.8) * high} 4`)
   for (const end = Date.now() + 12000; Date.now() < end; await wait(100)) places.push(await redIn(column))
   const moved = places.filter((place, i) => i === 0 || Math.abs(place - places[i - 1]) > 1), way = moved.at(-1) - moved[0]
-  check('the page plays a transition, with the marker in each picture', places.every(place => place !== undefined) && moved.length > 3 &&
+  check('the browser plays a transition, with the marker in each frame', places.every(place => place !== undefined) && moved.length > 3 &&
     Math.abs(way) > 20 && moved.every((place, i) => i === 0 || (place - moved[i - 1]) * way > 0), places)
-  // Destroying the device is what a page can do itself to lose the graphics card.
+  // Destroying the device is what JavaScript can do itself to lose the graphics card.
   const recovered = await page.evaluate(async first => {
     const [{ openViewer }, { device }] = await Promise.all([import('/web/page.js'), import('/web/host.js')])
     const messages = first.map(text => Uint8Array.from(atob(text), c => c.charCodeAt(0))), card = await device()
@@ -186,7 +186,7 @@ try {
   await wait(2000)
   check('a viewer tells that the card is lost, and a new one draws again', recovered.before && !recovered.after && await redIn(start.placeX) !== undefined, recovered)
   await page.evaluate(() => { window.viewer.close(); window.viewer.receive([new Uint8Array(4)]) })
-  check('no errors in the page', errors.length === 0, errors)
+  check('no errors in the browser', errors.length === 0, errors)
 } catch (error) { failed++; console.log('FAIL ', error.message, errors); await shot('failed') }
 say('Q')
 await browser.close()

@@ -13,12 +13,12 @@ const LIMITS_WORDS = 7
 
 """
 Write the commands that find the box around the part of a plot between `left` and `right`, which are values of x in the units of the positions. `number` is that of the plot in the
-figure `state`, and the size, `px` and `corner` are those of the last picture. The host then reads `LIMITS_WORDS` words from the buffer `LIMITS_FOUND`:
-`left`, `right`, the numbers of `limits.wgsl`, and 1, or 0 for a plot that the last picture doesn't show or that has no points.
+figure `state`, and the size, `px` and `corner` are those of the last frame. The host then reads `LIMITS_WORDS` words from the buffer `LIMITS_FOUND`:
+`left`, `right`, the numbers of `limits.wgsl`, and 1, or 0 for a plot that the last frame doesn't show or that has no points.
 """
 function find_limits!(core::At{Core}, state::Int, number::Int, left::Float32, right::Float32, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32})
     figure, list = core.states[state], open_list!(core)
-    ## A change since the last picture counts, too.
+    ## A change since the last frame counts, too.
     start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
     plot = figure.plots[number]
