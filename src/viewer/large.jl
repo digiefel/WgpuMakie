@@ -112,6 +112,7 @@ const LARGE = 250_000
 #     1,000,000          9.9       10.4       100,000      6.3        7.4
 #     3,000,000         23.6       15.8       200,000     12.5        8.9
 const LARGE_IN_SPACE, LARGE_TRIANGLES = 1_000_000, 19_200_000
+const MANY_BALLS, LARGE_BALLS = 1_000, 250_000
 # The fewest points of a line that is drawn with fewer. With 20,000 points both ways take 8 ms, and with 125,000 it is 50 ms against 17.
 const LARGE_LINE = 20_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
@@ -197,6 +198,7 @@ function is_large(core::At{Core}, plot::At{Plot})
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
     kind.pieces == EACH_POINT && return count >= LARGE
     kind.pieces == EACH_SEGMENT && return count >= (plot.is_flat ? LARGE : LARGE_IN_SPACE)
+    features_of(core, plot) & BALL == 0 || return count >= LARGE_BALLS
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
 end
 
@@ -442,7 +444,7 @@ end
 # Bring the groups up to date that decide which of its pieces are drawn.
 function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
-    corners = kind.pieces == EACH_PLACE ? 3 * length(array_of(core, plot, kind.roles.faces)) : 4
+    corners = has_triangles(core, plot, kind) ? 3 * length(array_of(core, plot, kind.roles.faces)) : 4
     write_whole!(list, selection.draws, 0, (corners,))
     write_whole!(list, selection.draws, 20, (corners,))
     group!(list, selection.list_group, list_pipeline!(core, FIRST), selection.bits, selection.lists..., selection.draws)

@@ -89,6 +89,7 @@ struct Roles <: Record
     depth_shift::Small{UInt8}
     first_space::Small{UInt8}
     first_model::Small{UInt8}
+    ball::Small{UInt8}
 end
 
 # A kind of plot. All pieces of a plot share `rows` rows of 4 values. Two of its fields are vectors while
@@ -229,6 +230,8 @@ const MESHES = Kind("meshes", EACH_PLACE, [
     # The box around the points of the mesh.
     Attribute("low", 3, 0),
     Attribute("high", 3, 0),
+    # 1 if the mesh is the sphere that this box has inside.
+    Attribute("ball", 1, 0),
     IN_LIGHT...,
 ], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")])
 
@@ -363,15 +366,17 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
 end
 
 const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES
-# The parts of a shader that read an attribute, for a plot with these features. A plain rectangle has its color from its corners.
+# The parts of a shader that read an attribute, for a plot with these features. A plain rectangle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
-    has_color = features & SQUARE != 0 && (key(attribute) == name"color" || key(attribute) == name"colormap")
+    has_color = features & (SQUARE | BALL) != 0 && (key(attribute) == name"color" || key(attribute) == name"colormap")
     return has_color ? UInt8(VERTEX) : attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
 function is_read(attribute::At{Attribute}, features::Features)
     ## A marker is left out only if all in its place have the same color. One without a color leaves its pixels to others.
     features & (FINDS | DOTS) != 0 && key(attribute) in (name"color", name"colormap") && return true
+    ## A sphere needs no triangles.
+    features & BALL != 0 && key(attribute) in (name"corner", name"normal") && return false
     return attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
 end
 

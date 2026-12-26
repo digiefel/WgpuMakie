@@ -305,6 +305,7 @@ function features_of(core::At{Core}, plot::At{Plot})
     ## A painter can make a pixel see-through.
     is_flat && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
     kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) in (1, FAST_PIXEL) && (features |= SQUARE)
+    kind.pieces == EACH_PLACE && is_ball(core, plot, features) && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
@@ -316,6 +317,15 @@ function features_of(core::At{Core}, plot::At{Plot})
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
     return features
 end
+
+# Whether `meshes.wgsl` draws the meshes of a plot as spheres, without triangles. Through a sphere that is see-through or cut, its far side shows.
+function is_ball(core::At{Core}, plot::At{Plot}, features::Features)
+    value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.ball) == 1 || return false
+    plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 || return false
+    return count_pieces(core, plot) >= (core.fewest_pieces > 0 ? core.fewest_pieces : MANY_BALLS)
+end
+# Whether each piece of a plot is a mesh, whose triangles are in the array `faces`.
+has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces == EACH_PLACE && features_of(core, plot) & BALL == 0
 
 # The way to look at a volume, by the number of Makie's `RaymarchAlgorithm`. A higher number is that of `contour!`.
 function look(algorithm::Float32)
@@ -416,7 +426,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         compute_pipeline!(core.commands, id, core.shader, bindings)
     else
         depth = plot.overdraw ? Depth(DEPTH32, ALWAYS, false) : Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
-        topology = kind.pieces in (EACH_FACE, EACH_PLACE) ? TRIANGLES : STRIP
+        topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 ? TRIANGLES : STRIP
         if features & SEE_THROUGH != 0
             pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth)
         elseif features & NUMBERS != 0
@@ -593,7 +603,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         if kind.pieces == EACH_FACE
             draw_indexed!(core.commands, pipeline, own_group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
-        elseif kind.pieces == EACH_PLACE
+        elseif has_triangles(core, plot, kind)
             faces = array_of(core, plot, kind.roles.faces)
             draw_indexed!(core.commands, pipeline, own_group, faces.buffer, 3 * length(faces), pieces)
         elseif kind.pieces == ONE_BOX
@@ -617,7 +627,7 @@ function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::
     selection = plot.selection
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
     group, offset = is_first ? plot.group : selection.rest[1], is_first ? 0 : 20
-    if kind.pieces == EACH_PLACE
+    if has_triangles(core, plot, kind)
         draw_indexed_indirect!(core.commands, plot.pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)
     else
         draw_indirect!(core.commands, plot.pipeline, group, selection.draws, offset)

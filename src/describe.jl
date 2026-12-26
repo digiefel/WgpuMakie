@@ -913,6 +913,7 @@ end
 
 function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), attr)
     turned = attr[rotation_name(attr)][]
+    low, high, is_ball = box_and_ball(attr[:vertex_position][], attr[:faces][], value_or(attr, :normal, nothing))
     attributes = AttributeList([
         "position" => each(attr, :positions_transformed_f32c, 3),
         "size" => each(attr, :markersize, 3),
@@ -921,14 +922,28 @@ function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), a
         "transform_marker" => attr[:transform_marker][],
         "corner" => Many{Float32}(attr[:vertex_position][], 3, version(attr, :vertex_position)),
         "faces" => Many{UInt32}(triangles(attr[:faces][]), 3, version(attr, :faces)),
-        "low" => reduce((a, b) -> min.(a, b), attr[:vertex_position][]; init = Vec3f(Inf32)),
-        "high" => reduce((a, b) -> max.(a, b), attr[:vertex_position][]; init = Vec3f(-Inf32)),
+        "low" => low,
+        "high" => high,
+        "ball" => is_ball,
         "uv_transform" => uv_transform_4x4(_to_mat3(attr[:pattern_uv_transform][])),
         "interpolate" => value_or(attr, :interpolate, false),
     ])
     uvs = attr[:uv][]
     isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, version(attr, :uv)))
     return "meshes", append!(attributes, normals(attr, :normal), in_light(attr), plot_colors(attr))
+end
+
+# The box around a mesh, and whether the mesh is a whole sphere, such as Makie's `Sphere`: all its points and normals are those of a sphere, and its
+# triangles enclose nearly as much. The box is that of the sphere then, whose sides the points don't have to reach.
+function box_and_ball(points, faces, normals)
+    low, high = reduce((a, b) -> min.(a, b), points; init = Vec3f(Inf32)), reduce((a, b) -> max.(a, b), points; init = Vec3f(-Inf32))
+    (isnothing(normals) || isempty(points)) && return low, high, false
+    radius = maximum(high .- low) / 2
+    center = Vec3f(first(points)) - radius * normalize(first(normals))
+    all(((point, normal),) -> norm(Vec3f(point) - center - radius * normalize(normal)) <= 1.0f-3 * radius, zip(points, normals)) || return low, high, false
+    volume = sum(((a, b, c),) -> dot(points[a] - center, cross(points[b] - center, points[c] - center)) / 6, faces; init = 0.0f0)
+    abs(volume) >= 0.95f0 * 4 * Float32(pi) / 3 * radius^3 || return low, high, false
+    return center .- radius, center .+ radius, true
 end
 
 # ### Volumes and voxels
