@@ -196,6 +196,12 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await show("() => { animation.content[0].scene.plots[0].change({ speed: 0.01 }); return [animation] }")
   await wait()
   check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
+  const passes = `(async () => {
+    const { viewer, figures: { animation } } = window, [plot] = animation.content[0].scene.plots, [before] = await plot.positions
+    for (const time of [0, 0.1, 0.2, 0.3]) { viewer.draw(animation, animation, 0, time); await new Promise(requestAnimationFrame) }
+    return (await plot.positions)[0] !== before
+  })()`
+  check('an animation goes on when the page begins to give the time', await page.evaluate(passes))
   const { green, speed } = await page.evaluate("(({ green, speed }) => ({ green, speed }))(figures.animation.content[0].scene.plots[0])")
   check('a parameter changes the function for pixels', green === 0.5 && Math.fround(speed) === Math.fround(0.01) &&
     await difference(await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }"),

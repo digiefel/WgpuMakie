@@ -76,7 +76,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       return true
     }
     const isCompiling = host.isCompiling()
-    if (!isCompiling) time += now - (before ?? now)
+    // A page can go over to a time of its own, which begins earlier. The time in the figure never goes back.
+    if (!isCompiling) time += Math.max(now - (before ?? now), 0)
     before = now
     if (waits && isCompiling) return true
     const { next, wasHidden } = run(ask.answer(), next => host.isCompiling() && (ask.isSaved || next > 0))
