@@ -47,13 +47,13 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   const core = (await WebAssembly.instantiate(module, {})).exports
   // `ask` asks the core for the last frame again. `waits` says that this frame still has to reach the canvas.
   let id, host, ask, waits, frame = 0
-  // How many frames the graphics card has yet to finish, the size of the last one, and whether another one waits for the card.
-  let unfinished = 0, size, isLate = false
+  // How many frames the graphics card has yet to finish, the size of the last one, and the time of another one that waits for the card.
+  let unfinished = 0, size, late
   // The time in the figure stands still while the browser compiles shaders.
   let time, before
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'))
-    ask = before = undefined, waits = isLate = false, time = 0
+    ask = before = late = undefined, waits = false, time = 0
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
@@ -61,7 +61,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       if (ask && !(waits && host.isCompiling())) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
     }, fail)
   }
-  const stop = () => { cancelAnimationFrame(frame); frame = 0; isLate = false; host.close(); core.viewer_close(id); id = undefined }
+  const stop = () => { cancelAnimationFrame(frame); frame = 0; late = undefined; host.close(); core.viewer_close(id); id = undefined }
   // Run the commands of an answer of the core: see `library.jl`. `isHidden` gets the third number of the answer.
   const run = (answer, isHidden = () => false) => {
     const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
@@ -70,8 +70,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   }
   const show = (now = performance.now() / 1000) => {
     // A new size has cleared the canvas, so it needs a frame at once.
-    isLate = unfinished > 1 && size === `${canvas.width} ${canvas.height}`
-    if (isLate) return true
+    late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
+    if (late !== undefined) return true
     const isCompiling = host.isCompiling()
     if (!isCompiling) time += now - (before ?? now)
     before = now
@@ -81,7 +81,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     if (!wasHidden) {
       size = `${canvas.width} ${canvas.height}`
       unfinished++
-      card.queue.onSubmittedWorkDone().finally(() => { unfinished--; if (isLate) show(before) })
+      card.queue.onSubmittedWorkDone().finally(() => { unfinished--; if (late !== undefined) show(late) })
     }
     return waits || next > 0
   }
