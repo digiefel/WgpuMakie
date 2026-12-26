@@ -17,13 +17,12 @@ if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoVi
 const start = (section, el) => section(el).catch(error => console.error(error))
 demos(document.getElementById('demos'))
 steps(document.querySelector('.up'), document.querySelector('.down'))
-// The points of the line take the longest to make, so they begin at once. All heavy work waits while the reader scrolls.
-const ready = start(stars, document.getElementById('stars')), drawn = start(el => line(el, ready), document.getElementById('line'))
-await ready
+await start(stars, document.getElementById('stars'))
 
-// Then the others, one after another.
-let turn = drawn
-for (const [section, id] of [[show, 'show'], [plots2d, 'flat'], [plots3d, 'kinds'], [logo, 'makie']]) {
+// The other sections wait until the reader comes near the line, because the stars at the top turn, and would stop at each shader that the browser compiles. Then
+// they begin one after another, or when the reader comes near them. All heavy work waits while the reader scrolls.
+let turn = near(document.getElementById('line'), 1.5)
+for (const [section, id] of [[line, 'line'], [show, 'show'], [plots2d, 'flat'], [plots3d, 'kinds'], [logo, 'makie']]) {
   const el = document.getElementById(id)
   turn = Promise.race([turn, near(el)]).then(() => calm(el)).then(() => start(section, el))
 }
