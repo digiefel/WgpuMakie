@@ -423,15 +423,17 @@ over(screen::Screen) = filter(!isnothing, (screen.tools, screen.rate))
 # Tell the library what changed in the figure. The library's thread then draws it.
 function tell_library!(screen::Screen)
     try
-        batch = screen.description.batch
+        batch, has_changed = screen.description.batch, @atomic screen.description.changed
         describe!(screen.description, screen.scene; over = over(screen), screen.figure)
         ## Names and ticks cost time, and only a transition needs them.
         screen.description.transitions = time() < screen.plays_until
-        isempty(batch) && return
-        screen.changed = time()
-        Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = batch.used)
-        empty!(screen.description.new_arrays)
-        screen.is_new = true
+        isempty(batch) && !has_changed && return
+        if !isempty(batch)
+            screen.changed = time()
+            Desktop.tell!(screen.drawing, batch.bytes, screen.description.new_arrays; last = batch.used)
+            empty!(screen.description.new_arrays)
+            screen.is_new = true
+        end
     catch
         ## An attribute can have a wrong value. By then the description counts changes as told that the library never got.
         start_drawing!(screen)

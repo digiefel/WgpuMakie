@@ -195,7 +195,7 @@ written_names(playing, places) = Set{Symbol}(name for place in places for name i
 # again when Makie computes them anew, for example after a zoom.
 function animated(playing::Playing, attributes)
     written = Dict(ARRAY_NAMES[name] => name for name in written_names(playing, [playing.start; playing.steps]) if haskey(ARRAY_NAMES, name))
-    return AttributeList([name => haskey(written, name) ? card_array(playing, written[name]) : value for (name, value) in attributes])
+    return Attribute[name => haskey(written, name) ? card_array(playing, written[name]) : value for (name, value) in attributes]
 end
 # Whether the points of a plot can leave the plane in which they start.
 leaves_plane(playing::Playing) = :positions in written_names(playing, [playing.start; playing.steps]) && count_words(eltype(playing.arrays.positions)) > 2

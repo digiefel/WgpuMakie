@@ -456,12 +456,15 @@ end
 function update!(core::At{Core}, plot::At{Plot})
     has_painter(plot) && send_painter!(core, plot)
     fill_texture!(core, plot)
-    made = 0
+    made = given = 0
     for number in plot.arrays
-        number == 0 || (made += core.figure.arrays[number].made)
+        number == 0 && continue
+        made += core.figure.arrays[number].made
+        given += core.figure.arrays[number].given
     end
     ## An animation can have moved the pieces.
-    plot.changed |= made != plot.drawn_with
+    plot.changed |= made != plot.drawn_with || given != plot.given
+    plot.given = given
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
