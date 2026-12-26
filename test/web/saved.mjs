@@ -45,8 +45,8 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
 
 {
   const { page, errors, settle } = await open('flat', 400, 300)
-  await matches('a page shows the figure', await page.screenshot(), 'flat')
-  check('the title of the page is text', await page.title() === '1 < 2 & "more"', await page.title())
+  await matches('the webpage shows the figure', await page.screenshot(), 'flat')
+  check('the title of the webpage is text', await page.title() === '1 < 2 & "more"', await page.title())
   await page.setViewportSize({ width: 1000, height: 600 })
   await settle()
   const box = await page.locator('canvas').boundingBox(), size = await page.evaluate(() => [document.querySelector('canvas').width, document.querySelector('canvas').height])
@@ -55,13 +55,13 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
 }
 {
   const { page, errors, settle } = await open('space', 600, 300, { hasTouch: true })
-  await matches('a page shows scenes in space', await page.screenshot(), 'space')
+  await matches('the webpage shows scenes in space', await page.screenshot(), 'space')
   const touch = await page.context().newCDPSession(page), finger = (type, ...at) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: at.length ? [{ x: at[0], y: at[1] }] : [] })
   await finger('touchStart', 450, 100)
   for (const y of [110, 130, 160]) await finger('touchMove', 450, y)
   await finger('touchEnd')
   await settle()
-  await matches('a finger that moves down leaves the scene to scroll the page', await page.screenshot(), 'space')
+  await matches('a finger that moves down leaves the scene to scroll the webpage', await page.screenshot(), 'space')
   await page.mouse.move(100, 100)
   await page.mouse.down()
   await page.mouse.move(200, 140, { steps: 5 })
@@ -71,6 +71,65 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await finger('touchEnd')
   await settle()
   await matches('the mouse and a finger turn a scene each, as in Makie', await page.screenshot(), 'space-turned')
+  check('no errors', !errors.length, ...errors)
+}
+// The user moves and zooms the scene at the point `x`, `y` of the webpage.
+for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60, 230]]) {
+  const { page, errors, settle } = await open(name, name === 'cameras-alone' ? 600 : 400, 300, { hasTouch: true }), first = await page.screenshot()
+  const touch = await page.context().newCDPSession(page), fingers = (type, ...points) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+  const differs = async (what, before) => { await settle(); const now = await page.screenshot(); check(`${name}: ${what}`, await difference(before, now) > 0.005); return now }
+  await page.mouse.move(x, y)
+  await page.mouse.wheel(0, -300)
+  const larger = await differs('a scroll zooms', first)
+  await page.mouse.wheel(0, 300)
+  await settle()
+  check(`${name}: a scroll back shows the same as before`, await difference(first, await page.screenshot()) < 0.01)
+  await page.mouse.wheel(0, -300)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(x + 20, y - 10, { steps: 4 })
+  await page.mouse.up({ button: 'right' })
+  await differs('a drag with the right button moves', larger)
+  await page.mouse.dblclick(x, y)
+  await settle()
+  check(`${name}: a double click shows the scene as it was`, await difference(first, await page.screenshot()) < 0.01)
+  await page.mouse.move(x - 30, y + 30)
+  await page.mouse.down()
+  await page.mouse.move(x + 30, y - 40, { steps: 4 })
+  if (name === 'flat-scene-alone') await matches('a drag with the left button shows the rectangle of an `Axis`', (await settle(), await page.waitForTimeout(500), await page.screenshot()), 'flat-scene-rectangle')
+  await page.mouse.up()
+  if (name === 'flat-scene-alone') await matches('and then what is in the rectangle', (await settle(), await page.screenshot()), 'flat-scene-zoomed')
+  else await differs('a drag with the left button turns', first)
+  await page.mouse.dblclick(x, y)
+  await settle()
+  await fingers('touchStart', [x - 10, y], [x + 10, y])
+  for (const by of [15, 20, 30]) await fingers('touchMove', [x - by, y], [x + by, y])
+  await fingers('touchEnd')
+  await differs('two fingers zoom', first)
+  if (name === 'flat-scene-alone') {
+    await page.mouse.dblclick(x, y)
+    await fingers('touchStart', [x - 30, y + 30])
+    await page.waitForTimeout(800)
+    await fingers('touchMove', [x + 30, y - 40])
+    await fingers('touchEnd')
+    await matches('a finger that rests first zooms to a rectangle', (await settle(), await page.screenshot()), 'flat-scene-zoomed')
+  }
+  check('no errors', !errors.length, ...errors)
+}
+{
+  const { page, errors } = await open('flat-scene-alone', 400, 300)
+  const drawings = await page.evaluate(async () => {
+    const real = GPUQueue.prototype.onSubmittedWorkDone, frames = async count => { while (count--) await new Promise(requestAnimationFrame) }
+    let count = 0
+    // The webpage may still draw its first frames, because the browser reports the size and the position of the figure only after it opens.
+    await frames(10)
+    GPUQueue.prototype.onSubmittedWorkDone = function () { count++; return real.call(this) }
+    await frames(10)
+    const atRest = count
+    for (let i = 0; i < 5; i++) document.getElementById('figure').dispatchEvent(new WheelEvent('wheel', { deltaY: -20, clientX: 150, clientY: 100, cancelable: true }))
+    await frames(10)
+    return { atRest, afterFiveMovements: count - atRest }
+  })
+  check('nothing is drawn at rest, and movements between two frames are drawn once', drawings.atRest === 0 && drawings.afterFiveMovements === 1, drawings)
   check('no errors', !errors.length, ...errors)
 }
 {
@@ -83,11 +142,11 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   const using = await chromium.launch({ args: ['--disable-features=WebGPU', '--no-sandbox'] }), { page } = await open('flat', 400, 300, { using, isDrawn: false })
   await page.waitForTimeout(500)
   check('without WebGPU there is no canvas', await page.locator('canvas').count() === 0)
-  await matches('without WebGPU, the page shows the picture of the figure', await page.screenshot(), 'flat')
+  await matches('without WebGPU, the webpage shows the picture of the figure', await page.screenshot(), 'flat')
   await using.close()
 }
 
-// ## Another page, with several figures in one viewer
+// ## Another webpage, with several figures in one viewer
 {
   const own = '<!doctype html><title>Own page</title><style>body { margin: 0 }</style><canvas></canvas>'
   const server = createServer((request, response) => {
@@ -106,11 +165,11 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
     window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'arc-1', 'arc-2', 'arc-higher', 'empty', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
-    // The viewer draws nothing while two pictures are unfinished, so `show` waits for the last one.
+    // The viewer draws nothing while two frames are unfinished, so `show` waits for the last one.
     const { onSubmittedWorkDone } = GPUQueue.prototype
     let finished
     GPUQueue.prototype.onSubmittedWorkDone = function () { return finished = onSubmittedWorkDone.call(this) }
-    /** Draw as a page does, and return the picture as a PNG in Base64. */
+    /** Draw as a user's JavaScript does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
       await viewer.compile(...new Set([first, second ?? first]))
@@ -127,7 +186,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     await compiled
     return !waits
   }))
-  /** Draw what a function of the page returns, after it has changed something. */
+  /** Draw what a function in the browser returns, after it has changed something. */
   const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...await (${code})()) })()`), 'base64')
 
   check('two figures with the same points share their files', readdirSync(`${folder}/figures`).filter(file => file.endsWith('.bin')).length === 2, readdirSync(`${folder}/figures`))
@@ -168,7 +227,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     }
     return [empty]
   }`), 'filled')
-  check('the page reads the points that it sent', await page.evaluate(async () => {
+  check('JavaScript reads the points that it sent', await page.evaluate(async () => {
     const points = await figures.empty.content[0].scene.plots[0].positions
     return points.length === 42 && points.every((value, i) => value === Math.fround(i % 2 ? Math.sin((i - 1) / 4) : i / 4))
   }))
@@ -176,11 +235,33 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     figures['flat-scene'].content[0].scene.change({ limits: [2, 5, -2, 2] })
     return [figures['flat-scene']]
   }`), 'flat-scene-changed')
+  // The same steps as `move_and_zoom!` in `saved.jl`.
+  await page.evaluate(() => {
+    window.moveAndZoom = scene => {
+      const [left, bottom, width, height] = scene.area
+      scene.translate(0.3, -0.2)
+      scene.zoom(1.5)
+      scene.zoom(0.5, [left + width / 4, bottom + height / 4])
+    }
+  })
+  await matches('a flat scene moves and zooms as in Makie', await show(`() => {
+    const { scene } = figures['flat-scene'].content[0]
+    moveAndZoom(scene)
+    scene.zoom([0.5, 1])
+    return [figures['flat-scene']]
+  }`), 'flat-scene-moved')
   await matches('cameras with all settings', await show('() => [cameras]'), 'cameras')
   await matches('a camera moves as in Makie', await show(`() => {
     for (const { scene } of cameras.content) scene.change({ eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
     return [cameras]
   }`), 'cameras-changed')
+  await matches('cameras with all settings turn, move and zoom as in Makie', await show(`() => {
+    for (const { scene } of cameras.content) {
+      scene.rotate(0.1, -0.2, 0.05)
+      moveAndZoom(scene)
+    }
+    return [cameras]
+  }`), 'cameras-moved')
   await show('() => [figures.limits]')
   for (const [what, plot, left, right, expected] of [['a line', 0, 1, 2.5, [10, 25]], ['a gap in a line', 0, 5, 7, undefined], ['a line of many points', 1, 1000.5, 250000.5, [1000.5, 250000.5]]]) {
     const found = await page.evaluate(([index, left, right]) => figures.limits.content[0].scene.plots[index].dataLimits(left, right), [plot, left, right])
@@ -202,7 +283,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await wait()
   await show('() => [animation]')
   const moved = await page.evaluate(point)
-  check('the page reads the points that a shader has moved', moved[0] !== x && moved[1] === y, [x, y], moved)
+  check('JavaScript reads the points that a shader has moved', moved[0] !== x && moved[1] === y, [x, y], moved)
   const still = await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }")
   await wait()
   check('a parameter stops a shader', await difference(still, await show('() => [animation]')) === 0)
@@ -214,7 +295,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     for (const time of [0, 0.1, 0.2, 0.3]) { viewer.draw(animation, animation, 0, time); await new Promise(requestAnimationFrame) }
     return (await plot.positions)[0] !== before
   })()`
-  check('an animation goes on when the page begins to give the time', await page.evaluate(passes))
+  check('an animation goes on when JavaScript begins to give the time', await page.evaluate(passes))
   const { green, speed } = await page.evaluate("(({ green, speed }) => ({ green, speed }))(figures.animation.content[0].scene.plots[0])")
   check('a parameter changes the function for pixels', green === 0.5 && Math.fround(speed) === Math.fround(0.01) &&
     await difference(await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }"),
@@ -249,12 +330,12 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     const waited = finish.length === 2
     finish[0]()
     await refresh(4)
-    const drewItself = finish.length === 3
+    const drewItself = finish.length === 3, again = viewer.draw(after)
     GPUQueue.prototype.onSubmittedWorkDone = real
     finish.forEach(done => done())
-    return { drawn, later, kept, waited, drewItself }
+    return { drawn, later, kept, waited, drewItself, again }
   })
-  check('a picture waits while two are unfinished, and then the viewer draws it', String(busy.drawn) === 'false,false' && busy.later && busy.kept && busy.waited && busy.drewItself, busy)
+  check('a picture waits while two are unfinished, and then the viewer draws it', String(busy.drawn) === 'false,false' && busy.later && busy.kept && busy.waited && busy.drewItself && !busy.again, busy)
   for (const [what, change] of [['name', '{ size: 3 }'], ['number of values', '{ positions: new Float32Array(3) }']])
     check(`a wrong ${what} is an error`, await page.evaluate(`(() => { try { figures.before.content[0].scene.plots[0].change(${change}) } catch { return true } })()`))
   check('no errors', !errors.length, ...errors)
