@@ -48,6 +48,8 @@ draw!(viewer::Viewer, width::Int, height::Int, px::Float32, state::Int = 1) =
     GC.@preserve viewer copy_commands!(viewer, draw!(core_of(viewer), width, height, px, state))
 draw_between!(viewer::Viewer, first::Int, second::Int, moment::Float32, width::Int, height::Int, px::Float32) =
     GC.@preserve viewer copy_commands!(viewer, draw_between!(core_of(viewer), first, second, moment, width, height, px))
+draw_saved!(viewer::Viewer, now::Float64, first::Int, second::Int, moment::Float32, width::Int, height::Int) =
+    GC.@preserve viewer copy_commands!(viewer, draw_saved!(core_of(viewer), now, first, second, moment, width, height))
 draw_now!(viewer::Viewer, now::Float64, width::Int, height::Int, px::Float32) =
     GC.@preserve viewer copy_commands!(viewer, draw_now!(core_of(viewer), now, width, height, px))
 is_moving(viewer::Viewer) = GC.@preserve viewer is_moving(core_of(viewer))

@@ -1,0 +1,281 @@
+// Figures that `save` wrote, in a web page of your own:
+//
+//     import { open } from './figures/viewer.js'
+//     const viewer = await open(canvas)
+//     const before = await viewer.load('before.html'), after = await viewer.load('after.html')
+//     viewer.draw(before)
+//     viewer.draw(before, after, 0.3)                            a moment between the two
+//     await viewer.compile(before, after)                        so that all pictures of the two show at once
+//     const [ax, space] = after.content                          an Axis and an LScene, for example, as in Makie
+//     ax.scene.plots[0].change({ markersize: 12 })
+//     space.scene.change({ eyeposition: [4, 0, 2] })
+//
+// The viewer draws only when the page calls `draw`. If the shaders for this picture are not ready, or the graphics card is still busy with the last two
+// pictures, the canvas keeps the picture before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
+// up to the page. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
+import { load, openFigure, unpackFigure } from './core.js'
+
+/**
+ * Open a viewer on `canvas`. It can load many figures, and draws one of them or a moment between two.
+ *
+ * @param {HTMLCanvasElement} canvas
+ */
+export async function open(canvas) {
+  // `html.jl` writes the two constants: the core of the viewer and the functions of Makie.
+  load(await unpack(CORE))
+  const camera = cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas)
+  // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
+  // place on the graphics card, if one of them still has these values.
+  const places = new Map()
+  let count = 0
+  return {
+    /**
+     * Load a figure from the page that `save` wrote: its address, or `document` if it is this page.
+     *
+     * @param {string | URL | Document} source
+     * @returns {Promise<Figure>}
+     */
+    async load(source) {
+      const state = ++count, { files, messages, arrays, ...figure } = await readPage(source)
+      const isThere = ([number, address]) => places.get(address)?.some(place => core.share(state, number, place))
+      const missing = files.filter(file => !isThere(file))
+      const loaded = await Promise.all(missing.map(([, address]) => read(address)))
+      // Another figure with the same file can have come in the meantime.
+      missing.forEach((file, i) => isThere(file) || arrays.set(file[0], loaded[i]))
+      for (const [number, address] of files) places.set(address, [...places.get(address) ?? [], [state, number]])
+      core.take(messages, arrays, state)
+      return new Figure(figure, state, core, camera)
+    },
+    /**
+     * Draw a figure, or the moment between two: `first` at 0, `second` at 1. The page sets `width` and `height` of the canvas, the number of its pixels.
+     * The figure is as large as they allow, in the middle of the canvas, and its background fills the rest.
+     *
+     * The first picture of a figure needs new shaders. While they compile, the canvas keeps the picture before. Then the viewer draws the new one by itself.
+     *
+     * If the graphics card hasn't finished the last two pictures, the viewer also draws the new one later, so that the reader never sees what they did
+     * several pictures ago.
+     *
+     * Returns whether the next picture is another one, because an animation runs or this one was not drawn yet. The page then draws again in the next frame.
+     *
+     * @param {Figure} first
+     * @param {Figure} [second]
+     * @param {number} [moment]
+     * @returns {boolean}
+     */
+    draw: (first, second = first, moment = 0) => core.drawSaved(first.state, second.state, moment),
+    /**
+     * Compile all shaders for these figures, and for the moments between each and the next, so that `draw` shows them at once. The canvas keeps its
+     * picture. Wait for this before the reader sees the canvas, or before a transition begins.
+     *
+     * @param {...Figure} figures
+     */
+    compile: (...figures) => core.compile(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]])),
+    /** Give all memory back. */
+    close: () => core.close(),
+  }
+}
+
+/**
+ * A figure in a viewer, with the structure that it has in Makie. `size` is its width and height, `content` has its blocks, such as an `Axis`, and
+ * `scene` is the scene of the whole figure.
+ */
+class Figure {
+  constructor({ size, scene, content, free_array }, state, core, camera) {
+    // `freeArray` is the number for the next new array.
+    const viewer = { core, state, camera, freeArray: free_array }, scenes = []
+    Object.assign(this, { state, size, scene: new Scene(scene, viewer, scenes) })
+    this.content = content.map(block => new Block(block, scenes))
+  }
+}
+
+/** What the figure consists of, such as an `Axis` or a `Legend`: its `type`, its `scene` with what the user plots, and its `blockscene` with all else, such as ticks. */
+class Block {
+  constructor({ type, scene, blockscene }, scenes) {
+    this.type = type
+    this.scene = scenes[scene]
+    this.blockscene = scenes[blockscene]
+  }
+}
+
+/** A part of the figure with a camera of its own. It has `plots`, and `children`, the scenes inside it. `area` is its place in the figure: left, bottom, width and height. */
+class Scene {
+  #viewer
+  #camera
+  #known
+  constructor({ camera, plots, children, ...values }, viewer, scenes) {
+    this.#viewer = viewer
+    this.#camera = camera
+    this.#known = ['limits', 'eyeposition', 'lookat', 'upvector'].filter(name => name in values)
+    // A block finds its scene by its place in this list.
+    scenes.push(this)
+    Object.assign(this, values, { plots: plots.map(plot => new Plot(plot, viewer)), children: children.map(child => new Scene(child, viewer, scenes)) })
+  }
+  /**
+   * Move the camera. The next picture shows it. A 3D scene has `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has
+   * `limits`: left, right, low and high, as for `limits!` in Makie. The scene of an `Axis` can't move, because Makie computes its ticks in Julia.
+   *
+   * @param {Record<string, number[]>} values
+   */
+  change(values) {
+    if (!this.#camera) fail('A page can move only a 3D scene, or a flat one with `cam2d!`.')
+    check('This scene', values, this.#known)
+    Object.assign(this, values)
+    const { number, settings, lens } = this.#camera, { limits, eyeposition, lookat, upvector, area } = this
+    const matrices = this.#viewer.camera(settings, [...limits ?? [...eyeposition, ...lookat, ...upvector], ...lens, area[2], area[3]])
+    this.#viewer.core.take(messages([{ op: 'put_scene', number, ...matrices }]), new Map(), this.#viewer.state)
+  }
+}
+
+/**
+ * A plot: its `type`, such as `Scatter`, the present values of what can change, and `plots`, the simpler ones that it consists of.
+ *
+ * Values of all points, such as `positions`, are only on the graphics card. The page gets a copy of them with `await plot.positions`, a typed array.
+ */
+class Plot {
+  #viewer
+  #own
+  #known
+  constructor({ type, visible, plots, ...own }, viewer) {
+    this.#viewer = viewer
+    this.#own = own
+    Object.assign(this, { type, visible })
+    for (const [name, attribute] of Object.entries(own.attributes ?? {})) this.#show(name, attribute.value)
+    if (own.animation) own.animation.words = Uint32Array.from(own.animation.words)
+    for (const [name, parameter] of Object.entries(own.animation?.parameters ?? {})) {
+      const numbers = wordsOf(parameter, own.animation.words).map(([words, at]) => words[at])
+      this[name] = numbers.length > 1 ? numbers : numbers[0]
+    }
+    this.#known = Object.keys(this).filter(name => name !== 'type')
+    this.plots = plots.map(plot => new Plot(plot, viewer))
+  }
+
+  /**
+   * Change the plot. The next picture shows it.
+   *
+   * It has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has them for its type, and the parameters of its
+   * animation by their own names. `markersize` is one number. Points, colors and widths are either one value for all, such as
+   * `[1, 0, 0, 1]`, or a typed array with the numbers of all points one after the other. Positions are those after the scale of the axis: on a
+   * `log10` axis, x = 100 has the position 2. A `Float32Array` of colors has a number for each point, which the colormap of the plot turns into
+   * a color. A `Uint8Array` has red, green, blue and alpha for each, up to 255.
+   *
+   * @param {Record<string, number | boolean | number[] | Float32Array | Uint8Array>} values
+   */
+  change(values) {
+    const { number, attributes, animation } = this.#own, sent = [], arrays = new Map(), changed = {}
+    if (!number) fail(`This ${this.type} consists of other plots. Change those, which are in its \`plots\`.`)
+    check(`This ${this.type}`, values, this.#known)
+    for (const [name, value] of Object.entries(values)) {
+      const parameter = animation?.parameters[name], attribute = attributes[name]
+      if (parameter) {
+        const given = [value].flat(), places = wordsOf(parameter, animation.words)
+        if (given.length !== places.length) fail(`"${name}" of this ${this.type} has ${places.length} numbers, and not ${given.length}.`)
+        places.forEach(([words, at], i) => { words[at] = given[i] })
+      } else if (attribute?.each) {
+        for (const [part, numbers] of Object.entries(attribute.each)) changed[part] = numbers.map(number => number * value)
+      } else if (ArrayBuffer.isView(value)) {
+        const { array, ...shape } = this.#newArray(name, attribute, value)
+        sent.push({ op: 'put_array', number: array, ...shape })
+        arrays.set(array, new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
+        changed[attribute.name] = { array }
+      } else if (attribute) {
+        changed[attribute.name] = value
+      }
+      this.#show(name, ArrayBuffer.isView(value) ? undefined : value)
+    }
+    // Something shows through a color with an alpha below 1, so the viewer has to draw what is behind it.
+    const clear = values.color && isClear(values.color) ? { opaque: false } : {}
+    const painted = animation?.paints ? { parameters: animation.words } : {}
+    sent.push({ op: 'change_plot', number, visible: this.visible, ...clear, ...painted, attributes: changed })
+    if (animation?.number) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
+    this.#viewer.core.take(messages(sent), arrays, this.#viewer.state)
+  }
+
+  // Show a value. Without one, it is an array, which only the graphics card has.
+  #show(name, value) {
+    const { core, state } = this.#viewer, attribute = this.#own.attributes?.[name]
+    const read = async () => new TYPES[attribute.type](await core.array(state, attribute.array))
+    Object.defineProperty(this, name, { enumerable: true, configurable: true, ...value === undefined ? { get: read } : { value } })
+  }
+
+  // The number and the shape of the array that gives an attribute the numbers of `value`.
+  #newArray(name, attribute, value) {
+    const dtype = Object.keys(TYPES).find(type => value instanceof TYPES[type]), width = attribute.takes[dtype], count = value.length / width
+    if (!width) fail(`"${name}" of this ${this.type} can't be a ${value.constructor.name}.`)
+    if (value.length % width) fail(`"${name}" of this ${this.type} has ${width} numbers for each point, so ${value.length} are not a whole number of points.`)
+    // A picture keeps its rows and columns if it still has as many values.
+    const size = attribute.size?.reduce((a, b) => a * b) === count ? attribute.size : [count]
+    // An animation writes into the array that it computes, so the new values need another.
+    if (!attribute.array || attribute.is_computed) Object.assign(attribute, { array: this.#viewer.freeArray++, is_computed: false })
+    Object.assign(attribute, { type: dtype, size })
+    return { array: attribute.array, width, size, dtype }
+  }
+}
+
+const TYPES = { f32: Float32Array, u8: Uint8Array }
+const fail = message => { throw new Error(message) }
+function check(what, values, known) {
+  for (const name in values) if (!known.includes(name)) fail(`${what} has no "${name}" that can change, but ${known.map(name => `"${name}"`).join(', ')}.`)
+}
+const isClear = color => color instanceof Uint8Array ? color.some((value, i) => i % 4 === 3 && value < 255) : Array.isArray(color) && color[3] < 1
+
+// Where each number of a parameter is among the words of all parameters, which the shader has: an array and a place in it. `types` has a letter
+// for each number: a decimal, a whole or a natural one.
+const WORDS = { f: Float32Array, i: Int32Array, u: Uint32Array }
+const wordsOf = ({ place, types }, { buffer }) => [...types].map((type, i) => [new WORDS[type](buffer), place + i])
+
+// Makie's function for the matrices of a camera with these settings. It reads and writes the numbers in its memory: see `gen/core/makie.jl`.
+function cameraOf(makie) {
+  const place = makie.memory.grow(1) * 65536
+  return (settings, given) => {
+    const numbers = new Float64Array(makie.memory.buffer, place, makie.camera_numbers())
+    numbers.set(given)
+    makie[settings](BigInt(place))
+    return { projection: [...numbers.subarray(18, 34)], projectionview: [...numbers.subarray(34)] }
+  }
+}
+
+// ## Reading
+
+const get = async (url, settings) => { const answer = await fetch(url, settings); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
+
+// A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
+// in files of their own, and `files` has the number and the address of each.
+async function readPage(source) {
+  const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
+  const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
+  const structure = page.getElementById('structure'), description = page.getElementById('description')
+  if (!structure || !description) fail(`${url} is not a page that WgpuMakie saved.`)
+  const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
+  return { ...figure, messages, arrays, files: Object.entries(figure.files).map(([number, name]) => [Number(number), new URL(name, url).href]) }
+}
+
+// The name of a file with an array comes from its bytes, so the browser can always take it from its cache.
+const read = async address => new Uint8Array(await (await get(address, { cache: 'force-cache' })).arrayBuffer())
+
+// The bytes of a text in Base64, which are compressed with gzip.
+async function unpack(text) {
+  const bytes = Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), letter => letter.charCodeAt(0))
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+}
+
+// ## Writing messages
+
+// The viewer reads messages in MessagePack: see `figure.jl`. All kinds of values that they need are here.
+function messages(list) {
+  const bytes = pack({ op: 'batch', messages: list }), file = new Uint8Array(4 + bytes.length)
+  new DataView(file.buffer).setUint32(0, bytes.length, true)
+  file.set(bytes, 4)
+  return file
+}
+function pack(value) {
+  if (typeof value === 'boolean') return [value ? 0xc3 : 0xc2]
+  if (typeof value === 'string') return [0xa0 + value.length, ...new TextEncoder().encode(value)]
+  if (typeof value === 'number') {
+    const isWhole = Number.isInteger(value) && value >= 0 && value < 2 ** 32, view = new DataView(new ArrayBuffer(isWhole ? 4 : 8))
+    isWhole ? view.setUint32(0, value) : view.setFloat64(0, value)
+    return [isWhole ? 0xce : 0xcb, ...new Uint8Array(view.buffer)]
+  }
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return [0xdc, value.length >> 8, value.length & 255, ...Array.from(value).flatMap(pack)]
+  const entries = Object.entries(value)
+  return [0x80 + entries.length, ...entries.flatMap(([key, entry]) => [...pack(key), ...pack(entry)])]
+}

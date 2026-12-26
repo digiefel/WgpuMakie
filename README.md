@@ -24,7 +24,7 @@ repository and build the viewers there. WgpuMakie then loads those builds in pla
 ```bash
 julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 julia --project=gen/core gen/core/build.jl library          # the viewer in windows and image files
-julia --project=gen/core gen/core/build.jl web              # the web viewer
+julia --project=gen/core gen/core/build.jl web              # the web viewer, with what saved web pages need
 
 # The same two in Rust
 cd crates && cargo build --release -p wgpu-makie-library   # the viewer in windows and image files
@@ -52,6 +52,102 @@ Grafico also has the editor as a figure made of Makie blocks. Its panel opens in
 its own: `display(Grafico.plot_editor(fig))`. Ctrl+Z takes back the last edit there.
 
 <img src="docs/pictures/style.png" alt="A Grafico plot, and the panel with its themes and an open color picker" width="700">
+
+## A figure in a web page
+
+`save` also writes a figure as a web page:
+
+```julia
+save("points.html", fig; title = "Ten points")
+```
+
+The page is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
+The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn the 3D scenes of `LScene` by dragging them.
+An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
+
+To show the figure inside another page, put both files on the same website, and give the frame the width and height of the figure:
+
+```html
+<iframe src="points.html" title="Ten points" style="width: 100%; aspect-ratio: 600 / 450; border: 0" loading="lazy"></iframe>
+```
+
+The viewer draws with WebGPU, which browsers allow in files on the computer and on websites with `https`. Where it is missing, the page shows
+the picture. The setting `px_per_unit` of `save` chooses how many pixels the picture has.
+
+### Figures in your own page
+
+A page can also draw saved figures itself, for example to go from one to the next as the reader scrolls. Save them with a `folder`:
+
+```julia
+save("sky.html", sky; folder = "figures")
+save("diagram.html", diagram; folder = "figures")
+```
+
+`save` puts the viewer into this folder, and the large arrays of the figures. Figures with equal arrays share their files, and on one canvas also
+the memory of the graphics card. Each of the two pages still shows its figure, but needs a web server, because browsers load no files from the disk.
+Your page draws both on one canvas:
+
+```html
+<canvas id="canvas" width="1200" height="900"></canvas>
+<script type="module">
+import { open } from './figures/viewer.js'
+
+const viewer = await open(document.getElementById('canvas'))
+const sky = await viewer.load('sky.html'), diagram = await viewer.load('diagram.html')
+
+viewer.draw(sky)                   // the figure, in the middle of the canvas
+viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other: 0 is the first, and 1 the second
+</script>
+```
+
+The page sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
+
+The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns true while an animation
+runs, and the page then draws again in the next frame. The first picture of a figure needs new shaders, and until they are ready, the canvas keeps
+the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
+
+A loaded figure has the same structure as in Makie. `content` has its blocks, such as an `Axis` or an `LScene`, and each of these has a `scene` with its `plots`.
+`change` gives a scene or a plot other values, which the next picture shows:
+
+```js
+const [ax, space, flat] = sky.content                               // an Axis, an LScene, and an LScene with `cam2d!`
+ax.scene.plots[0].change({ color: [1, 0, 0, 1], markersize: 12 })
+ax.scene.plots[0].change({ positions: new Float32Array([0, 0, 1, 2]) })
+space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // the camera
+flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, right, low and high
+```
+
+A plot also shows its present values, such as `ax.scene.plots[0].markersize`. Values of all points, such as `positions`, are only on the graphics
+card, and `await` gives the page a copy, also of points that an animation has moved:
+
+```js
+const points = await ax.scene.plots[0].positions                    // a Float32Array: x, y, x, y, …
+```
+
+A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
+and the page changes those.
+
+New data can also come from the page. Save the figure with an empty plot and fixed limits:
+
+```julia
+ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))
+lines!(ax, Point2f[])
+save("live.html", fig; folder = "figures")
+```
+
+Whenever new points arrive, for example through a `WebSocket`, give the plot all of its points:
+
+```js
+const live = await viewer.load('live.html'), line = live.content[0].scene.plots[0], points = []
+socket.onmessage = ({ data }) => {
+  points.push(...JSON.parse(data))                                  // x, y, x, y, …
+  line.change({ positions: new Float32Array(points) })
+  viewer.draw(live)
+}
+```
+
+A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
+computes its ticks and its layout in Julia. The page that `save` writes uses the same functions, so its script is a good start for your own.
 
 ## Figures that move
 

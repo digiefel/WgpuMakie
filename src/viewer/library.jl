@@ -5,89 +5,114 @@
 # Both share the memory of the core with the program that uses it, so that no command is copied:
 #
 #     program                                      core
-#        │ viewer_open() ──────────────────────────▶ │     make a core, and return its address
-#        │ viewer_allow(core, 1000000000, 1) ──────▶ │     buffers can have as many bytes on this graphics card, and it can mix values
-#        │ viewer_room(core, 5000) ────────────────▶ │     return an address with room for a message of 5000 bytes
+#        │ viewer_open(1000000000, 1) ─────────────▶ │     make a core for a graphics card that allows so many bytes in a buffer and can mix values, and return its address
+#        │ viewer_reserve_memory(core, 5000) ──────▶ │     reserve 5000 bytes of the core's memory for a message, and return their address
 #        │ write the message there                   │
-#        │ viewer_read(core, 5000, 1) ─────────────▶ │     read it, and return the address of commands
-#        │ run them, which fills buffers with arrays │
-#        │ viewer_draw(core, 1, 1, 0, 800, 600, 2) ▶ │     return the address of the commands for a picture
+#        │ viewer_read(core, 5000, 1) ─────────────▶ │     read it as figure 1, and return an answer
+#        │ run its commands, which fill buffers      │
+#        │ viewer_draw(core, 0, 1, 1, 0, 800, 600) ▶ │     return an answer with the commands for a picture of figure 1
 #        │ run them                                  │
 #        │ viewer_close(core) ─────────────────────▶ │     give the memory back
 #
-# A program can have many cores, for example one for each figure of a web page. If a message is not a figure description, the core
+# An *answer* is three numbers of 64 bits in the memory of the core: the address of the commands, the number of their 32-bit words, and what comes next:
+#
+#     0    the next picture is the same, unless a message changes the figure
+#     1    a transition plays, so the next picture is another one
+#     2    an animation runs, so the next picture is another one
+#
+# The answer and its commands stay there until the next call with this core.
+#
+# A program can have many cores, for example one for each canvas of a web page. If a message is not a figure description, the core
 # ends the program, or the page's core.
 
-"Make a core for one figure, or for several between which it moves. Returns the address by which the other functions know it."
-viewer_open() = address(open_core(EVERY_CARD_ALLOWS, false))
-"""
-The graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values` tells whether it has the feature `float32-filterable` of WebGPU. Without this
-call, the core uses what every card allows: 128 MB, and no such feature.
-"""
-function viewer_allow(core::Address, largest_buffer::UInt32, mixes_values::UInt32)
-    At{Core}(core).largest_buffer, At{Core}(core).mixes_values = Int(largest_buffer), mixes_values != 0
-    return nothing
+function answer!(core::At{Core}, commands::List{UInt32}, next::Int = 0)
+    store!(address(core.answer), Answer(place_of(commands, 1), length(commands), next))
+    return address(core.answer)
 end
+
+"""
+Make a core for one figure, or for several between which it moves. The graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values`
+tells whether it has the feature `float32-filterable` of WebGPU. Returns the address by which the other functions know the core.
+"""
+viewer_open(largest_buffer::UInt32, mixes_values::UInt32) = address(open_core(largest_buffer % Int, mixes_values != 0))
 
 "Give the memory of the core back."
 viewer_close(core::Address) = close_core!(At{Core}(core))
 
-"Returns the address of a place with room for a message of `bytes` bytes. The next call of this function takes the place back."
-viewer_room(core::Address, bytes::UInt32) = place_of(set_length!(At{Core}(core).message, bytes % Int), 1)
+"""
+Reserve `bytes` bytes of the core's memory, and return their address. A program writes a message there, and then calls `viewer_read`. The next call of this
+function reserves the same memory again.
+"""
+viewer_reserve_memory(core::Address, bytes::UInt32) = place_of(set_length!(At{Core}(core).message, bytes % Int), 1)
 
 """
-Read the message of `bytes` bytes that the program wrote to the address from `viewer_room`. It is about the figure `state`, a number
-from 1 on. Returns the address of two numbers of 64 bits: the address of the commands that fill buffers from the arrays of the
-message, and the number of their 32-bit words. The commands stay there until the next call with this core.
+Read the message of `bytes` bytes that the program wrote to the address from `viewer_reserve_memory`. It is about the figure `state`, a number
+from 1 on. Returns an answer, whose commands fill buffers from the arrays of the message.
 """
 function viewer_read(core::Address, bytes::UInt32, state::UInt32)
     message = At{Core}(core).message
     bytes % Int <= length(message) || fault()
-    return address(read!(At{Core}(core), place_of(message, 1), bytes % Int, state % Int).items)
+    return answer!(At{Core}(core), read!(At{Core}(core), place_of(message, 1), bytes % Int, state % Int))
 end
 
 "The host has compiled a shader, so the next picture draws again what had to wait for it."
 viewer_ready(core::Address) = shader_ready!(At{Core}(core))
 
 """
-Write the commands for a picture of `width` x `height` pixels, with `px` pixels for a unit of the figure. It shows a moment between
-two states: `first` at 0, and `second` at 1. Returns the same as `viewer_read`.
+Draw a saved figure: write the commands for a picture of `width` x `height` pixels. It shows a moment between the figures `first` at 0 and `second` at 1,
+as large as the picture allows, in its middle. For one figure alone, both are the same. Animations go on to the time `now`, in seconds
+from any start, so let the time stand still while `viewer_ready` has yet to come for a shader. Returns an answer.
 """
-function viewer_draw(core::Address, first::UInt32, second::UInt32, moment::Float32, width::UInt32, height::UInt32, px::Float32)
-    list = draw_between!(At{Core}(core), first % Int, second % Int, moment, width % Int, height % Int, px)
-    return address(list.items)
+function viewer_draw(core::Address, now::Float64, first::UInt32, second::UInt32, moment::Float32, width::UInt32, height::UInt32)
+    core, first, second = At{Core}(core), first % Int, second % Int
+    list = draw_saved!(core, now, first, second, moment, width % Int, height % Int)
+    moves = (moment < 1 && is_animated(core.states[first])) || (moment > 0 && is_animated(core.states[second]))
+    return answer!(core, list, moves ? 2 : 0)
 end
 
 """
-Write the commands for the picture at the time `now`, in seconds from any start. After a message `play`, that is a moment of the transition. An
-animation goes on to this time, so let the time stand still while `viewer_ready` has yet to come for a shader. `viewer_plays` tells whether the next
-picture is another one. Returns the same as `viewer_read`.
+Draw a figure that Makie keeps up to date: write the commands for its picture at the time `now`. `px` is the number of pixels for a unit of the figure. After
+a message `play`, the picture is a moment of the transition. For the time, the same holds as in `viewer_draw`. Returns an answer.
 """
 function viewer_draw_now(core::Address, now::Float64, width::UInt32, height::UInt32, px::Float32)
-    return address(draw_now!(At{Core}(core), now, width % Int, height % Int, px).items)
+    core = At{Core}(core)
+    list = draw_now!(core, now, width % Int, height % Int, px)
+    return answer!(core, list, is_playing(core) ? 1 : is_animated(core) ? 2 : 0)
 end
-"Returns 1 while a transition plays, 2 if the figure otherwise moves because of an animation, and else 0."
-viewer_plays(core::Address) = is_playing(At{Core}(core)) ? UInt32(1) : is_animated(At{Core}(core)) ? UInt32(2) : UInt32(0)
-"Change a parameter of an animation: see `set_parameter!`."
-viewer_set(core::Address, animation::UInt32, place::UInt32, value::Float32) = set_parameter!(At{Core}(core), animation % Int, place % Int, value)
 
 "Change a parameter of the functions of a plot in the figure `state`: see `set_step_parameter!`."
 viewer_set_step(core::Address, state::UInt32, plot::UInt32, place::UInt32, value::Float32) = set_step_parameter!(At{Core}(core), state % Int, plot % Int, place % Int, value)
 
 """
-Write the commands for a picture whose pixels are the numbers of the plots and of their pieces, within a rectangle of the picture:
-see `draw_numbers!`. Returns the same as `viewer_read`.
+Write the commands for a picture whose pixels are the numbers of the plots and of their pieces, within a rectangle of the picture that `viewer_draw` makes
+of the figure `state`: see `draw_numbers!`. Returns an answer.
 """
-function viewer_draw_numbers(core::Address, state::UInt32, width::UInt32, height::UInt32, px::Float32, x::UInt32, y::UInt32, columns::UInt32, rows::UInt32)
-    area = (x % Int, y % Int, columns % Int, rows % Int)
-    return address(draw_numbers!(At{Core}(core), width % Int, height % Int, px, area, state % Int).items)
+function viewer_draw_numbers(core::Address, state::UInt32, width::UInt32, height::UInt32, x::UInt32, y::UInt32, columns::UInt32, rows::UInt32)
+    core, state = At{Core}(core), state % Int
+    px, corner = middle(core.states[state].size, width % Int, height % Int)
+    return answer!(core, draw_numbers!(core, width % Int, height % Int, px, (x % Int, y % Int, columns % Int, rows % Int), state, corner))
+end
+
+"""
+Before the figure `state` is read, let its array `number` use the buffer of the array `other` of the figure `from`, which has the same values. Returns 1 if it
+does, and the message of the figure then needs no values for this array. Returns 0 if the other figure has changed the array.
+"""
+viewer_share(core::Address, state::UInt32, number::UInt32, from::UInt32, other::UInt32) =
+    UInt32(share_array!(At{Core}(core), state % Int, number % Int, from % Int, other % Int))
+
+"""
+Where the graphics card has the array `number` of the figure `state`: the lower 32 bits are the number of its buffer, and the upper ones how many bytes the
+array has.
+"""
+function viewer_array(core::Address, state::UInt32, number::UInt32)
+    array = At{Core}(core).states[state % Int].arrays[number % Int]
+    return UInt64(array.bytes) << 32 | array.buffer
 end
 
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
-    (viewer_open, ()), (viewer_allow, (Address, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
-    (viewer_ready, (Address,)), (viewer_draw, (Address, UInt32, UInt32, Float32, UInt32, UInt32, Float32)),
-    (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)), (viewer_plays, (Address,)), (viewer_set, (Address, UInt32, UInt32, Float32)),
-    (viewer_set_step, (Address, UInt32, UInt32, UInt32, Float32)),
-    (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32)),
+    (viewer_open, (UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
+    (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
+    (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
+    (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_set_step, (Address, UInt32, UInt32, UInt32, Float32)),
 ]

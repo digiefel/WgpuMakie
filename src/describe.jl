@@ -125,13 +125,15 @@ end
 function with_arrays(messages, arrays)
     file = Vector{UInt8}(messages)
     for (number, many) in arrays
-        count = Desktop.count_bytes(many)
-        append!(file, reinterpret(UInt8, [htol(number), htol(UInt32(count))]))
-        start = length(file)
-        resize!(file, start + count)
-        GC.@preserve file Desktop.copy_part!(pointer(file, start + 1), many, 0, count)
+        bytes = array_bytes(many)
+        append!(file, reinterpret(UInt8, [htol(number), htol(UInt32(length(bytes)))]), bytes)
     end
     return file
+end
+function array_bytes(many::Many)
+    bytes = Vector{UInt8}(undef, Desktop.count_bytes(many))
+    GC.@preserve bytes Desktop.copy_part!(pointer(bytes), many, 0, length(bytes))
+    return bytes
 end
 
 """
@@ -523,7 +525,8 @@ end
 each(attr, name::Symbol, width) = each(attr, name, attr[name][], width)
 function each(attr, name, values::AbstractVector, width)
     Makie.is_scalar_attribute(values) && return values
-    count = isempty(values) ? width : min(width, element_width(first(values)))
+    ## A page can fill an empty plot, so its points also need the right number of coordinates.
+    count = !isempty(values) ? min(width, element_width(first(values))) : values isa AbstractVector{<:Point2} ? 2 : width
     return Many{Float32}(values, count, version(attr, name))
 end
 each(attr, name, value, width) = value

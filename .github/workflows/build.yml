@@ -100,7 +100,7 @@ jobs:
           version: "1.13"
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl web
-      - run: cp web/page.js web/core.js web/host.js web/core.wasm web-viewer/
+      - run: cp web/page.js web/core.js web/host.js web/figures.js web/core.wasm web/makie.wasm web-viewer/
       - run: tar -czf wgpu-makie-web.tar.gz -C web-viewer .
       - uses: actions/upload-artifact@v4
         with:

@@ -1,11 +1,11 @@
 # MakieScreen implementation and display/colorbuffer/pick integration for `WgpuMakie`.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, viewer)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, viewer, folder)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
-- `title::String = "WgpuMakie"`: Window title for interactive displays.
+- `title::String = "WgpuMakie"`: The title of the window, and of a web page that `save` writes.
 - `visible::Bool = true`: Show the native viewer window when true; run offscreen when false.
 - `px_per_unit = automatic`: The pixels for each unit of the figure in `colorbuffer` and in saved
   images. `automatic` takes the scale of the screen: of the window when the figure has one, else of
@@ -21,6 +21,8 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   On macOS, a Julia session can use only one of them.
 - `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
   when something changes, so the number is the speed of a zoom or a scroll while it goes on.
+- `folder::Union{Nothing, String} = nothing`: For a figure that `save` writes as a web page, put the viewer and the large arrays into this
+  folder, which several figures can share. It is relative to the page. Without it, the page holds everything.
 """
 mutable struct ScreenConfig
     title::String
@@ -31,6 +33,7 @@ mutable struct ScreenConfig
     toolbar::Bool
     fps::Bool
     viewer::Symbol
+    folder::Union{Nothing, String}
 
     function ScreenConfig(
         title::AbstractString,
@@ -41,6 +44,7 @@ mutable struct ScreenConfig
         toolbar::Bool = true,
         fps::Bool = false,
         viewer::Symbol = :julia,
+        folder::Union{Nothing, AbstractString} = nothing,
     )
         viewer in (:rust, :julia) || throw(ArgumentError("viewer must be :rust or :julia, not :$viewer"))
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
@@ -53,6 +57,7 @@ mutable struct ScreenConfig
             toolbar,
             fps,
             viewer,
+            folder,
         )
     end
 end
