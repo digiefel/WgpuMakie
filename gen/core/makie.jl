@@ -1,12 +1,12 @@
-# # Makie's camera in a web page
+# # Makie's camera in a browser
 #
-# A page can move the camera of a 3D scene without Julia: `scene.change({ eyeposition: [4, 0, 2] })`. The matrices that the viewer draws
-# with then come from Makie's own function, `update_cam!(scene, camera)`. It works on a `Scene` and a `Camera3D`, which don't exist in a page. So
-# this file gives it two types that look like them to the function, but whose values are numbers in the memory of the page:
+# JavaScript can move the camera of a 3D scene without Julia: `scene.change({ eyeposition: [4, 0, 2] })`. The matrices that the viewer draws
+# with then come from Makie's own function, `update_cam!(scene, camera)`. It works on a `Scene` and a `Camera3D`, which don't exist in a browser. So
+# this file gives it two types that look like them to the function, but whose values are numbers in the memory that JavaScript shares with the function:
 #
 #     place   0            3        6          9    10    11   12             16               18           34
 #             eyeposition  lookat   upvector   fov  near  far  sphere         size of scene    projection   projectionview
-#             └────────────────────────── the page writes these ───────────────────────────┘   └─ and reads these ───────┘
+#             └────────────────────────── JavaScript writes these ─────────────────────────┘   └─ and reads these ───────┘
 #
 # A flat scene has a `Camera2D`, which knows only its limits. Makie's method for it reads these:
 #
@@ -21,8 +21,8 @@ using Makie
 using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, VecTypes, Sphere
 include(joinpath(ROOT, "src", "camera.jl"))
 
-# One value in the memory of the page. It is read and written like an `Observable`. `Address` is a number of 64 bits, because the compiler would
-# give a pointer the 32 bits of a page, and Julia's types have 64 for it.
+# One value in the shared memory. It is read and written like an `Observable`. `Address` is a number of 64 bits, because the compiler would
+# give a pointer the 32 bits of WebAssembly, and Julia's types have 64 for it.
 struct Place{T}
     address::Address
 end
@@ -112,7 +112,7 @@ end
 copy_method!(Makie.update_cam!, (Scene, Camera3D), (PageScene, PageCamera))
 copy_method!(Makie.update_cam!, (Scene, Camera2D), (PageScene, PageCamera2D))
 
-# What a `Camera3D` says about the keys that keep a turn to one axis. A page has its own keys, so none of them is ever down.
+# What a `Camera3D` says about the keys that keep a turn to one axis. JavaScript handles the keys itself, so none of them is ever down.
 const NO_KEYS = (fix_x_key = Setting{false}(), fix_y_key = Setting{false}(), fix_z_key = Setting{false}())
 Makie.ispressed(::PageScene, is_down::Bool) = is_down
 copy_method!(Makie._rotate_cam!, (Scene, Camera3D, Vec3d, Bool), (PageScene, PageCamera))
@@ -167,16 +167,16 @@ const MOVES = [
     (translate_flat, (Address, Float64, Float64)), (zoom_flat, (Address, Float64, Float64, Float64, Float64)),
 ]
 
-# How many numbers a page makes room for.
+# How many numbers JavaScript makes room for.
 camera_numbers() = UInt32(50)
 
 const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (Address,)) for f in CAMERAS]; MOVES]
 
 # ## What the compiler can't take from Makie and Julia
 
-# An error of Julia ends the function with an error of the page. So its message is never made.
+# An error of Julia ends the function with an error in JavaScript. So its message is never made.
 @override @noinline Base.error(parts::Vararg{Any, N}) where {N} = end_program()
 @override Base.string(parts::Vararg{Union{String, Float64}, N}) where {N} = ""
 @override @noinline Core.DomainError(value, message) = end_program()
-# The tangent of an angle beyond a million needs numbers of 128 bits, which a page lacks. A field of view is smaller.
+# The tangent of an angle beyond a million needs numbers of 128 bits, which WebAssembly lacks. A field of view is smaller.
 @override @noinline Base.Math.paynehanek(x::Float64) = end_program()

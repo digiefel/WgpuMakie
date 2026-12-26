@@ -117,7 +117,7 @@ struct WindowState
     has_events::UInt32
     waits::UInt32
     is_bgra::UInt32
-    pictures::Int
+    frames::Int
 end
 
 """
@@ -180,7 +180,7 @@ end
 
 function Base.getproperty(window::Window, name::Symbol)
     name in (:width, :height, :scale, :screen, :native) && return getproperty(getfield(window, :state)[], name)
-    name === :pictures && return getfield(window, :state)[].pictures
+    name === :frames && return getfield(window, :state)[].frames
     name in (:is_minimized, :is_hovered, :is_drawn, :has_failed, :waits, :is_bgra) && return getproperty(getfield(window, :state)[], name) != 0
     return getfield(window, name)
 end

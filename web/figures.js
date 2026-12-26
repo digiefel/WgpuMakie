@@ -1,20 +1,20 @@
-// Figures that `save` wrote, in a web page of your own:
+// Figures that `save` wrote, in a webpage of your own:
 //
 //     import { open } from './figures/viewer.js'
 //     const viewer = await open(canvas)
 //     const before = await viewer.load('before.html'), after = await viewer.load('after.html')
 //     viewer.draw(before)
 //     viewer.draw(before, after, 0.3)                            a moment between the two
-//     await viewer.compile(before, after)                        so that all pictures of the two show at once
+//     await viewer.compile(before, after)                        so that all frames of the two show at once
 //     const [ax, space] = after.content                          an Axis and an LScene, for example, as in Makie
 //     ax.scene.plots[0].change({ markersize: 12 })
 //     const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)   the lowest and the highest y between two values of x
 //     space.scene.change({ eyeposition: [4, 0, 2] })
 //     space.scene.rotate(0, 0.1)                                 turn, move and zoom as Makie does
 //
-// The viewer draws only when the page calls `draw`. If the shaders for this picture are not ready, or the graphics card is still busy with the last two
-// pictures, the canvas keeps the picture before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
-// up to the page. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
+// The viewer draws only when your JavaScript calls `draw`. If the shaders for this frame are not ready, or the graphics card is still busy with the last two
+// frames, the canvas keeps the frame before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
+// up to your JavaScript. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
 import { load, openFigure, unpackFigure } from './core.js'
 
 /**
@@ -32,7 +32,7 @@ export async function open(canvas) {
   let count = 0
   return {
     /**
-     * Load a figure from the page that `save` wrote: its address, or `document` if it is this page.
+     * Load a figure from the HTML file that `save` wrote: its address, or `document` for the figure in this file.
      *
      * @param {string | URL | Document} source
      * @returns {Promise<Figure>}
@@ -49,15 +49,15 @@ export async function open(canvas) {
       return new Figure(figure, state, core, camera)
     },
     /**
-     * Draw a figure, or the moment between two: `first` at 0, `second` at 1. The page sets `width` and `height` of the canvas, the number of its pixels.
+     * Draw a figure, or the moment between two: `first` at 0, `second` at 1. Set `width` and `height` of the canvas yourself, the number of its pixels.
      * The figure is as large as they allow, in the middle of the canvas, and its background fills the rest.
      *
-     * The first picture of a figure needs new shaders. While they compile, the canvas keeps the picture before. Then the viewer draws the new one by itself.
+     * The first frame of a figure needs new shaders. While they compile, the canvas keeps the frame before. Then the viewer draws the new one by itself.
      *
-     * If the graphics card hasn't finished the last two pictures, the viewer also draws the new one later, so that the reader never sees what they did
-     * several pictures ago.
+     * If the graphics card hasn't finished the last two frames, the viewer also draws the new one later, so that the reader never sees what they did
+     * several frames ago.
      *
-     * Returns whether the next picture is another one, because an animation runs or this one was not drawn yet. The page then draws again in the next frame.
+     * Returns whether the next frame is another one, because an animation runs or this one was not drawn yet. Then call `draw` again in the next frame.
      *
      * `time` is the time for the animations, in seconds from any start, and by default that of the webpage. An animation pauses while it stays the same.
      *
@@ -70,7 +70,7 @@ export async function open(canvas) {
     draw: (first, second = first, moment = 0, time) => core.drawSaved(first.state, second.state, moment, time),
     /**
      * Compile all shaders for these figures, and for the moments between each and the next, so that `draw` shows them at once. The canvas keeps its
-     * picture. Wait for this before the reader sees the canvas, or before a transition begins.
+     * frame. Wait for this before the reader sees the canvas, or before a transition begins.
      *
      * @param {...Figure} figures
      */
@@ -116,7 +116,7 @@ class Scene {
     Object.assign(this, values, { plots: plots.map(plot => new Plot(plot, viewer)), children: children.map(child => new Scene(child, viewer, scenes)) })
   }
   /**
-   * Move the camera. The next picture shows it. A 3D scene has `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has
+   * Move the camera. The next frame shows it. A 3D scene has `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has
    * `limits`: left, right, low and high, as for `limits!` in Makie. The scene of an `Axis` can't move, because Makie computes its ticks in Julia.
    *
    * @param {Record<string, number[]>} values
@@ -196,7 +196,7 @@ class Scene {
 /**
  * A plot: its `type`, such as `Scatter`, the present values of what can change, and `plots`, the simpler ones that it consists of.
  *
- * Values of all points, such as `positions`, are only on the graphics card. The page gets a copy of them with `await plot.positions`, a typed array.
+ * Values of all points, such as `positions`, are only on the graphics card. `await plot.positions` gives a copy of them, a typed array.
  */
 class Plot {
   #viewer
@@ -217,7 +217,7 @@ class Plot {
   }
 
   /**
-   * Change the plot. The next picture shows it.
+   * Change the plot. The next frame shows it.
    *
    * It has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has them for its type, and by their own names the parameters of its
    * animation, or of the transition to its figure. `markersize` is one number. Points, colors and widths are either one value for all, such as
@@ -262,7 +262,7 @@ class Plot {
 
   /**
    * The lowest and the highest y between two values of x, as `data_limits(plot, left..right)` finds them in Julia, or `undefined` if nothing is
-   * there. The values are those after the scale of the axis: see `change`. The graphics card finds them, so they come a picture or two later. A
+   * there. The values are those after the scale of the axis: see `change`. The graphics card finds them, so they come a frame or two later. A
    * hidden plot has no limits.
    *
    * @param {number} left
@@ -326,13 +326,13 @@ function cameraOf(makie) {
 
 const get = async (url, settings) => { const answer = await fetch(url, settings); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
 
-// A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
+// An HTML file of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
 // in files of their own, and `files` has the number and the address of each, and how many bytes an entry has.
 async function readPage(source) {
   const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
   const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
   const structure = page.getElementById('structure'), description = page.getElementById('description')
-  if (!structure || !description) fail(`${url} is not a page that WgpuMakie saved.`)
+  if (!structure || !description) fail(`${url} is not a figure that WgpuMakie saved.`)
   const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
   return { ...figure, messages, arrays, files: Object.entries(figure.files).map(([number, { file, width }]) => [Number(number), new URL(file, url).href, width]) }
 }

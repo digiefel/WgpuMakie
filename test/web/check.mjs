@@ -19,7 +19,7 @@ const figures = [...new Set(pictures.map(file => file.replace(/-\d+\.pixels$/, '
   ...existsSync(`${folder}/${name}.json`) && JSON.parse(readFileSync(`${folder}/${name}.json`)),
 }))
 
-// This runs in the page. It draws all steps of a figure, and returns the share of pixels that differ in each by more than 20 of 255.
+// This runs in the browser. It draws all steps of a figure, and returns the share of pixels that differ in each by more than 20 of 255.
 const draw = async ({ name, steps, moments, times, plots = [], parameters, width, height }) => {
   const { openFigure } = await import('/web/core.js'), { messages } = await import('/web/figures.js'), { queue } = await (await import('/web/host.js')).device()
   const bytes = async file => new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer())

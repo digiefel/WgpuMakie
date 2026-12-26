@@ -100,9 +100,9 @@ end
 """
     describe(figure, shader = Shader()) -> Vector{UInt8}
 
-The description of `figure` as bytes, from which a page draws it without Makie, and turns it into another figure that it
+The description of `figure` as bytes, from which a browser draws it without Makie, and turns it into another figure that it
 has the description of. `shader` says how its plots get there from the other figure: see [`Shader`](@ref). An animation that [`play!`](@ref) started
-runs in the page too. The arrays follow the messages:
+runs in the browser too. The arrays follow the messages:
 
     ┌─────────┬──────────┬────────────────────────────┬────────────────────────────┐
     │ how long│ messages │ array 1: number, how long, │ array 2: number, how long, │ …
@@ -544,7 +544,7 @@ end
 each(attr, name::Symbol, width) = each(attr, name, attr[name][], width)
 function each(attr, name, values::AbstractVector, width)
     Makie.is_scalar_attribute(values) && return values
-    ## A page can fill an empty plot, so its points also need the right number of coordinates.
+    ## JavaScript can fill an empty plot, so its points also need the right number of coordinates.
     count = !isempty(values) ? min(width, element_width(first(values))) : values isa AbstractVector{<:Point2} ? 2 : width
     return Many{Float32}(values, count, version(attr, name))
 end

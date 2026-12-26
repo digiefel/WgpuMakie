@@ -214,7 +214,7 @@ end
     find_limits(figure, plot, left, right) -> (left, low, right, high), or nothing
 
 The box around the part of a plot between two values of x, in the units of its positions. `plot` is the number of the plot.
-The limits are infinite, and the lower ones above the higher ones, if nothing is there. For a plot that the last picture doesn't show there is no answer.
+The limits are infinite, and the lower ones above the higher ones, if nothing is there. For a plot that the last frame doesn't show there is no answer.
 """
 function find_limits(figure::Figure, plot, left, right)
     words = Vector{UInt32}(undef, 7)

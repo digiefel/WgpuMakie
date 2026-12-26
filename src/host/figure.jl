@@ -121,7 +121,7 @@ function copy_numbers!(figure::At{Figure}, width::Int, height::Int, px::Float32,
 end
 
 """
-Find the box around a part of a plot in the last picture, and copy the words that say what it is to the address `to`: see `find_limits!` of the core.
+Find the box around a part of a plot in the last frame, and copy the words that say what it is to the address `to`: see `find_limits!` of the core.
 """
 function copy_limits!(figure::At{Figure}, plot::Int, left::Float32, right::Float32, to::Address)
     lock_for!(figure)
