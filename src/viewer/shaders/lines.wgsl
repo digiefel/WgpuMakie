@@ -15,7 +15,9 @@ struct Corner {
   @builtin(position) @invariant at: vec4f,
   // The color, or the value that the colormap turns into the color.
   @location(0) color: vec4f,
+  //#if HARD
   @location(1) @interpolate(flat) width: f32,
+  //#end
   //#if DASHES
   // How far the first point is along the line, and how far the corner is from there, in pixels.
   @location(2) @interpolate(flat) start: f32,
@@ -139,7 +141,9 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   // The user can point at a thin line too.
   width = max(width, 1.5);
   //#end
+  //#if HARD
   out.width = width;
+  //#end
   //#if DASHES
   out.start = select(lengths[i], 0, segments);
   //#end
