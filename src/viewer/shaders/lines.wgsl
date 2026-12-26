@@ -279,7 +279,7 @@ fn share_of(in: Corner) -> f32 {
   // Of the four places in the pixel, the line gets as many as its share. The others keep their depth, so that what is behind them still shows.
   out.samples = mask(vec4f(0.125, 0.375, 0.625, 0.875) < vec4f(share));
   //#else
-  // A pixel without color counts too: see "Lines from the newest segment on" in `large.jl`.
+  // A pixel without color counts too: see "Plots from the newest piece on" in `large.jl`.
   shown = share;
   color.a *= share;
   //#end

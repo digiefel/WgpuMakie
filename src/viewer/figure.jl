@@ -74,7 +74,7 @@ struct Selection <: Record
     rest::UInt32
 end
 
-# The texture on which a large line is drawn from its newest segment on, the counters of its pixels, and what puts the line onto the frame: see
+# The texture on which a large plot is drawn from its newest piece on, the counters of its pixels, and what puts the plot onto the frame: see
 # `large.jl`. `size` is that of the scene in pixels, or (0, 0) if nothing of this exists.
 struct Newest <: Record
     size::NTuple{2, Int}
@@ -84,7 +84,7 @@ struct Newest <: Record
     group::UInt32
 end
 
-# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, as a line from its newest segment on, or as pixels, where the markers that are too
+# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, or as pixels, where the markers that are too
 # large for that are drawn as rectangles.
 @enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS NEWEST_FIRST AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
 

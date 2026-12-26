@@ -326,7 +326,13 @@ fn fill_color(in: Corner) -> vec4f {
   //#else
   let shown = color.a / max(fill.a, 1e-6);
   //#end
-  color = repaint(color, shown, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
+  //#if UNDER
+  // The texture begins at the corner of the scene.
+  let at = vec4f(in.at.xy + scene.corner, in.at.zw);
+  //#else
+  let at = in.at;
+  //#end
+  color = repaint(color, shown, at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
   //#end
   if (color.a <= 0.001) { discard; }
   //#if NUMBERS
