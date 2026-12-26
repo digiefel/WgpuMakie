@@ -1,14 +1,117 @@
-# ## A marker is two triangles
-slide!("A marker is two triangles")
-# The marker `PICKED` of the plot, which is a circle of 10 pixels, and the pixels around it.
+include(joinpath(dirname(@__DIR__), "random-walk.jl"))
+
+# ## The letter and the pixels that the next slides enlarge
+const LETTER = 'a'
+# The pieces that WgpuMakie gives the viewer: the start, the control point and the end of each parabola, from 0 to 1 and with y downwards.
+const CURVES = let atlas = Makie.get_texture_atlas()
+    _, letter, font = Makie.get_marker_hash(atlas, LETTER, Makie.to_font(SANS))
+    WgpuMakie.outline_pieces(WgpuMakie._atlas_outline(atlas, letter, font))
+end
+println(length(CURVES), " curves in the letter")
+curve_point((a, c, b), t) = (1 - t)^2 * a + 2t * (1 - t) * c + t^2 * b
+
+# A piece of a line, a letter and a marker, each in a square of 15 x 15 pixels. The marker is `PICKED` of the plot, with the pixels around it.
+const SIDE = 15
 const SPOT_OF_MARKER = Point2f(place_of_example(RIGHT..., PICKED)...)
 const FIRST_PIXEL = floor.(SPOT_OF_MARKER) .- 7
-const PIXELS_AROUND = [FIRST_PIXEL + Point2f(i, j) for j in 0:14 for i in 0:14]
+const LINE_ENDS, LINE_WIDTH = (Point2f(4.3, 4.7), Point2f(10.7, 10.1)), 4
+const LETTER_PLACE, LETTER_SIZE = Point2f(2.6, 2.7), 18
+const MARKER_PLACE, MARKER_SIZE = SPOT_OF_MARKER - FIRST_PIXEL, 10
+"Draw one of the three with `zoom` units of the figure for each pixel. `low` is the lower left corner of its square."
+function shape!(scene, name, low, zoom; color = rgba(YELLOW))
+    at(p) = low + zoom * p
+    name == "line" && return lines!(scene, [at.(LINE_ENDS)...]; color, linewidth = LINE_WIDTH * zoom)
+    name == "letter" && return text!(scene, at(LETTER_PLACE); text = string(LETTER), fontsize = LETTER_SIZE * zoom, font = SANS, align = (:left, :baseline), color)
+    return scatter!(scene, at(MARKER_PLACE); color, markersize = MARKER_SIZE * zoom, marker = Circle)
+end
+# The colors of the pixels that WgpuMakie draws for each, column by column from the lower left.
+const DRAWN = Dict(map(("line", "letter", "marker")) do name
+    figure = with_theme(() -> Figure(; size = (SIDE, SIDE), figure_padding = 0, backgroundcolor = BACK), THEME)
+    shape!(figure.scene, name, Point2f(0), 1)
+    colors = Makie.colorbuffer(figure; px_per_unit = 1)
+    @assert Base.size(colors) == (SIDE, SIDE)
+    name => [RGBAf(colors[SIDE - j, i + 1]) for j in 0:(SIDE - 1) for i in 0:(SIDE - 1)]
+end)
+const PIXELS = [Point2f(i, j) for j in 0:(SIDE - 1) for i in 0:(SIDE - 1)]
+# The corners of the two triangles of each: they reach one pixel beyond the shape.
+const CORNERS = let (a, b) = LINE_ENDS, along = normalize(b - a), across = Vec2f(-along[2], along[1]), reach = LINE_WIDTH / 2 + 1
+    letter = shape!(Scene(; size = (SIDE, SIDE)), "letter", Point2f(0), 1)
+    quad = LETTER_PLACE + Point2f(only(letter.marker_offset[])[Vec(1, 2)]) + only(letter.quad_offset[])
+    ends = [quad + Vec2f(p[1], 1 - p[2]) .* only(letter.quad_scale[]) for piece in CURVES for p in curve_point.(Ref(piece), 0:0.1:1)]
+    low, high = reduce((p, q) -> min.(p, q), ends) .- 1, reduce((p, q) -> max.(p, q), ends) .+ 1
+    out = MARKER_SIZE / 2 + 1
+    Dict(
+        "line" => [a - reach * (along + across), b + reach * (along - across), a - reach * (along - across), b + reach * (along + across)],
+        "letter" => [Point2f(x, y) for y in (low[2], high[2]) for x in (low[1], high[1])],
+        "marker" => [MARKER_PLACE + Point2f(x, y) for y in (-out, out) for x in (-out, out)],
+    )
+end
+"The square of pixels of one of the three. `filled` says how much of their colors they have, from 0 to 1."
+function pixels!(f, name, low, zoom; filled = 1, z = 0)
+    dots!(f, [low + zoom * (p .+ 0.5f0) for p in PIXELS], "$name pixels"; color = [mix_colors(BACK, color, filled) for color in DRAWN[name]], size = zoom - 1.5, marker = Rect, z)
+end
+function triangles!(f, name, low, zoom; alpha = 1)
+    corners = [low + zoom * p for p in CORNERS[name]]
+    line!(f, corners[[1, 2, 3, 1]], "$name first triangle"; color = BLUE, alpha, width = 3)
+    line!(f, corners[[2, 4, 3, 2]], "$name second triangle"; color = PINK, alpha, width = 3)
+    dots!(f, corners, "$name corners"; size = 11, color = INK, alpha)
+end
+
+# ## From triangles to pixels
+slide!("From triangles to pixels")
+const THREE = (("line", "a piece of a line", Point2f(80, 230)), ("letter", "a letter", Point2f(475, 230)), ("marker", "a marker", Point2f(870, 230)))
+const SMALL = 22
+function three!(f, sentence; triangles = 0, filled = 0)
+    for (name, what, low) in THREE
+        pixels!(f, name, low, SMALL; filled)
+        filled == 0 && named!(shape!(f.scene, name, low, SMALL; color = rgba(YELLOW, triangles > 0 ? 0.35 : 1)), "$name shape")
+        triangles > 0 && triangles!(f, name, low, SMALL; alpha = triangles)
+        txt!(f, what, (low[1] + SIDE * SMALL / 2, 195); size = 20, color = DIM, align = (:center, :center))
+    end
+    say!(f, sentence)
+end
+const TRIANGLES = "The graphics card only draws triangles. A piece of a line, a letter and a marker are two each."
+const COLORS = "For every pixel in them, a shader computes the color."
+step!(f -> three!(f, TRIANGLES); seconds = 1.2, hold = 1)
+step!(f -> three!(f, TRIANGLES; triangles = 1); seconds = 1, hold = 3)
+step!(f -> three!(f, COLORS; triangles = 1, filled = 1); seconds = 1.2, hold = 3)
+
+# One marker, with its square of pixels at the left.
 const ZOOM = 36
-const MIDDLE = Point2f(400, 385)
-at_zoom(p) = MIDDLE + (Point2f(p) - SPOT_OF_MARKER) * ZOOM
-# The square of 15 x 15 pixels, magnified.
-const CLOSE = (Tuple(at_zoom(FIRST_PIXEL)), (15ZOOM, 15ZOOM))
+const CLOSE = ((130, 115), (SIDE * ZOOM, SIDE * ZOOM))
+at_zoom(p) = Point2f(CLOSE[1]) + ZOOM * Point2f(p)
+# The four places in a pixel that `shapes.wgsl` tests, from its lower left corner: `SAMPLES_X` and `SAMPLES_Y` in `common.wgsl`, where y goes down.
+const TESTED = [Point2f(0.5 + x, 0.5 - y) for (x, y) in ((-0.125, -0.375), (0.375, -0.125), (-0.375, 0.125), (0.125, 0.375))]
+is_inside(p) = norm(p - MARKER_PLACE) < MARKER_SIZE / 2
+# The pixels that are also shown larger, at the right.
+const SAMPLES = [Point2f(i, 7) for i in (7, 10, 11, 12, 13)]
+color_of(pixel) = DRAWN["marker"][SIDE * Int(pixel[2]) + Int(pixel[1]) + 1]
+# The colors come from the finished picture, so this fails if the shader begins to test other places.
+for p in SAMPLES
+    share = (red(color_of(p)) - red(rgba(BACK))) / (red(rgba(YELLOW)) - red(rgba(BACK)))
+    @assert isapprox(share, count(q -> is_inside(p + q), TESTED) / 4; atol = 0.02)
+end
+function places!(f, sentence; filled)
+    pixels!(f, "marker", Point2f(CLOSE[1]), ZOOM; filled)
+    triangles!(f, "marker", Point2f(CLOSE[1]), ZOOM; alpha = 0.35)
+    line!(f, [at_zoom(MARKER_PLACE + MARKER_SIZE / 2 * Point2f(cos(a), sin(a))) for a in range(0, 2pi; length = 90)], "circle"; color = ORANGE, width = 2.5)
+    tested = [p + q for p in PIXELS for q in TESTED]
+    ink(p) = is_inside(p) ? (filled > 0 ? rgba(GROUND) : rgba(INK)) : rgba(DIM, 0.45)
+    dots!(f, at_zoom.(tested), "places"; color = ink.(tested), size = 4)
+    for (n, p) in enumerate(SAMPLES)
+        low, large = Point2f(780, 560 - 100 * (n - 1)), 76
+        dots!(f, [low .+ large / 2], "sample $n"; marker = Rect, size = large, color = mix_colors(BACK, color_of(p), filled), strokewidth = 1, strokecolor = rgba(LINE))
+        dots!(f, [low + large * q for q in TESTED], "places of sample $n"; color = ink.(Ref(p) .+ TESTED), size = 9)
+        code!(f, "$(count(q -> is_inside(p + q), TESTED)) of 4", (990, low[2] + large / 2); size = 24, align = (:right, :center), name = "inside $n", change = :fade)
+        filled > 0 && code!(f, "$(25 * count(q -> is_inside(p + q), TESTED)) %", (1130, low[2] + large / 2); size = 24, align = (:right, :center), color = YELLOW, name = "share $n", change = :fade)
+    end
+    txt!(f, "inside", (990, 662); size = 17, color = DIM, align = (:right, :center))
+    filled > 0 && txt!(f, "color", (1130, 662); size = 17, color = DIM, align = (:right, :center))
+    say!(f, sentence)
+end
+step!(f -> places!(f, "For a circle, it tests whether four places in each pixel lie inside."; filled = 0); seconds = 1.4, hold = 3)
+step!(f -> places!(f, "Each place inside adds a quarter of the color, which makes the edge smooth."; filled = 1); seconds = 1, hold = 3.4)
+
 """
 The axis on the way to one marker, for `share` from 0 to 1: its place goes from `RIGHT` to `CLOSE`, its limits to the 15 x 15 pixels around the
 marker, and all markers grow with the zoom.
@@ -17,74 +120,27 @@ function closer!(f, share; ticks = false)
     zoom = ZOOM^share
     way = (zoom - 1) / (ZOOM - 1)
     place, size = RIGHT[1] .+ (CLOSE[1] .- RIGHT[1]) .* share, RIGHT[2] .+ (CLOSE[2] .- RIGHT[2]) .* share
-    spot = SPOT_OF_MARKER + (MIDDLE - SPOT_OF_MARKER) * share
+    spot = SPOT_OF_MARKER + (at_zoom(MARKER_PLACE) - SPOT_OF_MARKER) * share
     ## One unit of the figure is this much in x and y.
     unit = (10, 1000) ./ RIGHT[2] ./ zoom
     low = (XS[PICKED], YS[PICKED]) .- (spot .- place) .* unit
     high = low .+ size .* unit
     ax = example!(f, place, size; limits = (low[1], high[1], low[2], high[2]), xticks = 0:2:10, yticks = 0:250:1000, (ticks ? (;) : BARE)...)
-    points!(ax; size = 10zoom, color = [rgba(YELLOW, k == PICKED ? 1 : 1 - way) for k in 1:40])
+    points!(ax; size = MARKER_SIZE * zoom, color = [rgba(YELLOW, k == PICKED ? 1 : 1 - way) for k in 1:40])
     return ax
 end
 const BARE = (; xticksvisible = false, yticksvisible = false, xticklabelsvisible = false, yticklabelsvisible = false, bottomspinevisible = false, leftspinevisible = false)
-# The distance from the middle of a pixel to the edge of the circle, and the share that `shapes.wgsl` gives the pixel.
-inside(pixel) = 5 - norm(pixel .+ 0.5f0 - SPOT_OF_MARKER)
-smooth_step(low, high, x) = (t = clamp((x - low) / (high - low), 0, 1); t^2 * (3 - 2t))
-marker_share(pixel) = smooth_step(-0.7071, 0.7071, inside(pixel))
-function pixels!(f; filled = 0, corners = 0, numbers = false, z = 0)
-    at = at_zoom
-    ## Over the marker, the gaps between the pixels must hide it.
-    z > 0 && area!(f, [CLOSE[1], CLOSE[1] .+ (15ZOOM, 0), CLOSE[1] .+ (15ZOOM, 15ZOOM), CLOSE[1] .+ (0, 15ZOOM)], "behind the pixels"; color = GROUND, z = z - 1)
-    dots!(f, [at(p .+ 0.5f0) for p in PIXELS_AROUND], "pixels"; color = [mix_colors("#17171d", YELLOW, filled * marker_share(p)) for p in PIXELS_AROUND], size = ZOOM - 1.5, marker = Rect, z)
-    corner = [at(SPOT_OF_MARKER + Point2f(x, y)) for (x, y) in ((-6, -6), (6, -6), (-6, 6), (6, 6))]
-    if corners > 0
-        line!(f, corner[[1, 2, 3, 1]], "first triangle"; color = BLUE, alpha = corners, width = 3)
-        line!(f, corner[[2, 4, 3, 2]], "second triangle"; color = PINK, alpha = corners, width = 3)
-        dots!(f, corner, "corners"; size = 13, color = INK, alpha = corners)
-    end
-    numbers || return
-    line!(f, [at(SPOT_OF_MARKER + 5 * Point2f(cos(a), sin(a))) for a in range(0, 2pi; length = 90)], "circle"; color = ORANGE, width = 2.5)
-end
-const TRIANGLES = "The graphics card draws triangles. A marker is a rectangle of two."
-const LOOK = "Look closely at one marker."
-step!(f -> (ring!(closer!(f, 0; ticks = true)); say!(f, LOOK)); seconds = 1.2, hold = 0.8)
-step!(f -> (closer!(f, 0); say!(f, LOOK)); hold = 0)
-sweep!((f, share) -> (closer!(f, share); say!(f, LOOK)), 10; seconds = 2.6, hold = 0.6)
-# The pixels appear over the marker.
-step!(f -> (closer!(f, 1); pixels!(f; filled = 1, z = 200); say!(f, LOOK)); hold = 0)
-step!(f -> (pixels!(f; filled = 1); say!(f, LOOK)); seconds = 0, hold = 0, split = false)
-step!(; hold = 1.6) do f
-    pixels!(f; filled = 1)
-    txt!(f, "one square is one pixel", (780, 600); size = 20, color = DIM)
-    say!(f, LOOK)
-end
-step!(; seconds = 1, hold = 3) do f
-    pixels!(f; corners = 1)
-    txt!(f, "4 corners", (780, 480); size = 26)
-    txt!(f, "2 triangles", (780, 440); size = 26)
-    say!(f, TRIANGLES)
-end
-const SAMPLES = [p for p in PIXELS_AROUND if p[2] == FIRST_PIXEL[2] + 7 && p[1] - FIRST_PIXEL[1] in (7, 10, 11, 12, 13)]
-function shares!(f, sentence; filled)
-    pixels!(f; corners = 0.35, filled, numbers = true)
-    at = at_zoom
-    for (n, p) in enumerate(SAMPLES)
-        y = 600 - 74 * (n - 1)
-        d = inside(p)
-        dots!(f, [(800, y)], "sample $n"; marker = Rect, size = 40, color = mix_colors("#17171d", YELLOW, filled * marker_share(p)), strokewidth = 1, strokecolor = rgba(LINE))
-        code!(f, string(round(d; digits = 1), " px"), (930, y); size = 21, align = (:right, :center), name = "distance $n", change = :fade)
-        filled > 0 && code!(f, string(round(Int, 100marker_share(p)), " %"), (1090, y); size = 21, align = (:right, :center), color = YELLOW, name = "share $n", change = :fade)
-        dots!(f, [at(p .+ 0.5f0)], "at sample $n"; size = 7, color = INK)
-    end
-    txt!(f, "inside the circle", (930, 645); size = 17, color = DIM, align = (:right, :center))
-    filled > 0 && txt!(f, "color", (1090, 645); size = 17, color = DIM, align = (:right, :center))
-    say!(f, sentence)
-end
-step!(f -> shares!(f, "For each pixel, a small program computes how far it lies inside the circle."; filled = 0); seconds = 1, hold = 3)
-step!(f -> shares!(f, "Pixels at the edge get a part of the color, which makes the edge smooth."; filled = 1); seconds = 1, hold = 3.4)
 const FORTY = "One command draws the same 4 corners 40 times, with another position each time."
-step!(f -> (pixels!(f; filled = 1); say!(f, FORTY)); seconds = 0.6, hold = 0.2)
-step!(f -> (closer!(f, 1); pixels!(f; filled = 1, z = 200); say!(f, FORTY)); seconds = 0, hold = 0, split = false)
+close_pixels!(f; z = 0) = pixels!(f, "marker", Point2f(CLOSE[1]), ZOOM; z)
+step!(f -> (close_pixels!(f); say!(f, FORTY)); seconds = 0.6, hold = 0.2)
+# The marker itself takes the place of its pixels. The gaps between them must hide it at first.
+step!(; seconds = 0, hold = 0, split = false) do f
+    closer!(f, 1)
+    (x, y), (w, h) = CLOSE
+    area!(f, [(x, y), (x + w, y), (x + w, y + h), (x, y + h)], "behind the pixels"; color = GROUND, z = 199)
+    close_pixels!(f; z = 200)
+    say!(f, FORTY)
+end
 step!(f -> (closer!(f, 1); say!(f, FORTY)); hold = 0)
 sweep!((f, share) -> (closer!(f, 1 - share); say!(f, FORTY)), 10; seconds = 2.2, hold = 0)
 step!(; seconds = 0.7, hold = 3) do f
@@ -96,16 +152,8 @@ end
 
 # ## A letter is a list of curves
 slide!("A letter is a list of curves")
-const LETTER = 'a'
-# The pieces that WgpuMakie gives the viewer: the start, the control point and the end of each parabola, from 0 to 1 and with y downwards.
-const CURVES = let atlas = Makie.get_texture_atlas()
-    _, letter, font = Makie.get_marker_hash(atlas, LETTER, Makie.to_font(SANS))
-    WgpuMakie.outline_pieces(WgpuMakie._atlas_outline(atlas, letter, font))
-end
-println(length(CURVES), " curves in the letter")
 const LETTER_BOX = (Point2f(190, 170), 430f0)
 on_letter(p) = LETTER_BOX[1] + Point2f(p[1], 1 - p[2]) * LETTER_BOX[2]
-curve_point((a, c, b), t) = (1 - t)^2 * a + 2t * (1 - t) * c + t^2 * b
 rises((a, _, b)) = b[2] < a[2]
 function letter!(f; ways = false, controls = false, alpha = 1, width = 3)
     for (n, piece) in enumerate(CURVES)
@@ -177,10 +225,11 @@ end
 
 # ## A million points
 slide!("A million points")
-# A line with a million points, about 1000 pixels wide, so that 1024 points share each column of pixels. The graphics card looks at blocks of 256 points.
-const BLOCK, IN_COLUMN = 256, 1024
-Random.seed!(4)
-const LONG = cumsum(randn(1_000_000)) .+ 14 .* randn(1_000_000)
+# A line with a million points, about 1000 pixels wide, so that 1024 points share each column of pixels. The graphics card then looks at blocks of 256
+# points, because they are narrower than half a pixel: see `thinning.wgsl`.
+const BLOCK, IN_COLUMN, MILLION = 256, 1024, 1_000_000
+noisy_walk(k) = height_after(k) + 14 * chance(k, Int32(0))
+const LONG = noisy_walk.(Int32(0):Int32(MILLION - 1))
 "The four of `points` that `thinning.wgsl` keeps for a block: the first, the last, the lowest and the highest."
 kept(points, heights) = sort!(unique!([first(points), last(points), points[argmin(heights[points])], points[argmax(heights[points])]]))
 # Three columns of the line, which the slide enlarges.
@@ -208,12 +257,15 @@ function width!(f, left, right, y, text, name)
 end
 walk!(f; color = BLUE, alpha = 1) = line!(f, on_line.(eachindex(WALK)), "walk"; color, alpha, width = 1.2)
 
-# The whole line. It is drawn as WgpuMakie draws it, with four points for each column of pixels.
+# The whole line. Its points would be a file of 8 MB, so the graphics card of the reader computes them, with `noisy_walk`. WgpuMakie then chooses those to draw.
+million_points(now, i) = (k = unsafe_trunc(Int32, i) - Int32(1); (; positions = now.corner + now.scale .* Vec2f(k, noisy_walk(k) - now.low)))
+stand_still(now, i) = (; rounds = now.rounds[i])
 function whole!(f)
-    thin = reduce(vcat, [kept(k:min(k + IN_COLUMN - 1, length(LONG)), LONG) for k in 1:IN_COLUMN:length(LONG)])
     low, high = extrema(LONG)
     (x, y), (w, h) = WHOLE
-    line!(f, [Point2f(x + w * (k - 1) / (length(LONG) - 1), y + h * (LONG[k] - low) / (high - low)) for k in thin], "whole line"; color = BLUE, width = 1.2)
+    line = line!(f, fill(Point2f(x, y), MILLION), "whole line"; color = BLUE, width = 1.2)
+    WgpuMakie.play!(f, Shader(line => WgpuMakie.Animation(; elements = stand_still, start = million_points, state = (; rounds = [0.0f0]),
+        parameters = (; corner = Vec2f(x, y), scale = Vec2f(w / (MILLION - 1), h / (high - low)), low))))
     width!(f, x, x + w, 135, "about 1,000 pixels", "whole width")
     ## The three columns, as narrow as they are here, with the box that grows with them.
     left = x + COLUMN
@@ -246,17 +298,21 @@ step!(; seconds = 1.8, hold = 3.4) do f
     frame!(f, (120, 165), (1040, 400))
     say!(f, ENLARGED)
 end
-function blocks!(f)
+function blocks!(f; dots)
     for b in 1:BLOCKS
         places = on_line.(range_of(b))
         low, high = extrema(last, places)
         box!(f, (places[1][1] + 1, low - 6), (places[end][1] - places[1][1] - 2, high - low + 12), "block $b"; fill = nothing, border = "#77778a", r = 4)
     end
-    dots!(f, on_line.(KEPT), "kept"; color = ORANGE, size = 11, z = 50)
+    dots && dots!(f, on_line.(KEPT), "kept"; color = ORANGE, size = 11, z = 50)
 end
-step!(; seconds = 1, hold = 3.6) do f
-    columns!(f); walk!(f; alpha = 0.35); blocks!(f)
-    say!(f, "Of every 256 points, the graphics card keeps the first, last, lowest and highest.")
+step!(; seconds = 1, hold = 2.2) do f
+    columns!(f); walk!(f; alpha = 0.35); blocks!(f; dots = false)
+    say!(f, "The graphics card cuts the line into pieces that are narrower than a pixel.")
+end
+step!(; seconds = 1, hold = 3) do f
+    columns!(f); walk!(f; alpha = 0.35); blocks!(f; dots = true)
+    say!(f, "Of each piece, it keeps the first, last, lowest and highest point.")
 end
 step!(; seconds = 1, hold = 3) do f
     columns!(f)
