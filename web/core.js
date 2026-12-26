@@ -47,18 +47,20 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   const core = (await WebAssembly.instantiate(module, {})).exports
   // `ask` asks the core for the last picture again. `waits` says that this picture still has to reach the canvas.
   let id, host, ask, waits, frame = 0
+  // The pipelines of this picture. Shaders for other pictures can compile meanwhile, and don't stop it.
+  let used = []
   // How many pictures the graphics card has yet to finish, and the size of the last one.
   let unfinished = 0, size
   // The time in the figure stands still while the page compiles shaders.
   let time, before
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'))
-    ask = before = undefined, waits = false, time = 0
+    ask = before = undefined, waits = false, used = [], time = 0
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
       core.viewer_ready(id)
-      if (ask && !(waits && host.isCompiling())) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
+      if (ask && !(waits && host.isCompiling(used))) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
     }, fail)
   }
   const stop = () => { cancelAnimationFrame(frame); frame = 0; host.close(); core.viewer_close(id); id = undefined }
@@ -66,7 +68,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   const run = (answer, isHidden = () => false) => {
     const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
     // The host reads the commands in the memory of the core.
-    return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), () => isHidden(Number(next))) }
+    return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
   }
   const show = (now = performance.now() / 1000) => {
     // A new size has cleared the canvas, so it needs a picture at once.
@@ -75,12 +77,12 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { frame = 0; show(before) }) })
       return true
     }
-    const isCompiling = host.isCompiling()
+    const isCompiling = host.isCompiling(used)
     // A page can go over to a time of its own, which begins earlier. The time in the figure never goes back.
     if (!isCompiling) time += Math.max(now - (before ?? now), 0)
     before = now
     if (waits && isCompiling) return true
-    const { next, wasHidden } = run(ask.answer(), next => host.isCompiling() && (ask.isSaved || next > 0))
+    const { next, wasHidden } = run(ask.answer(), (next, pipelines) => { used = pipelines; return host.isCompiling(used) && (ask.isSaved || next > 0) })
     waits = wasHidden
     if (!wasHidden) {
       size = `${canvas.width} ${canvas.height}`
