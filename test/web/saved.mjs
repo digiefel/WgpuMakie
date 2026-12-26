@@ -103,6 +103,8 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   const drawings = await page.evaluate(async () => {
     const real = GPUQueue.prototype.onSubmittedWorkDone, frames = async count => { while (count--) await new Promise(requestAnimationFrame) }
     let count = 0
+    // The webpage may still draw its first frames, because the browser reports the size and the position of the figure only after it opens.
+    await frames(10)
     GPUQueue.prototype.onSubmittedWorkDone = function () { count++; return real.call(this) }
     await frames(10)
     const atRest = count
