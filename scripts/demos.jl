@@ -16,7 +16,7 @@ end
 ## The card in the gallery is small, and a phone draws it too: so it has few and large markers. Those in a tunnel with fewer cells move for less work.
 let (figure, _) = wind_tunnel(10_000; width = 320, height = 200, size = (640, 400))
     plot = only(only(filter(block -> block isa Axis, figure.content)).scene.plots)
-    plot.marker, plot.markersize = :circle, 9
+    plot.marker, plot.markersize = :circle, 5
     save_page("wind-tunnel/card", figure)
 end
 
