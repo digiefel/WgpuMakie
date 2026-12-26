@@ -5,7 +5,7 @@
 #     ────────────   ─────────────────────────────────────────────   ─────────────────────────────
 #     library        native, after `julia --project=gen/core         artifact `wgpu_makie_desktop`
 #                    gen/core/build.jl library`
-#     in webpages   web/*.wasm, after `julia --project=gen/core     artifact `wgpu_makie_web`
+#     in webpages    web/*.wasm, after `julia --project=gen/core     artifact `wgpu_makie_web`
 #                    gen/core/build.jl web`
 #
 # A copy that Pkg installs never holds a build, so users always get the released one. The workflow
