@@ -112,7 +112,16 @@ const LARGE = 250_000
 #     1,000,000          9.9       10.4       100,000      6.3        7.4
 #     3,000,000         23.6       15.8       200,000     12.5        8.9
 const LARGE_IN_SPACE, LARGE_TRIANGLES = 1_000_000, 19_200_000
-const MANY_BALLS, LARGE_BALLS = 1_000, 250_000
+# The fewest spheres that are drawn without triangles, and in parts: see `meshes.wgsl`. Milliseconds for a picture of 2560 x 1440 pixels, with an
+# M1 Pro. Makie's sphere has 1058 triangles, so with triangles the plots of 100,000 and more are drawn in parts:
+#
+#                  radius      loose in space                    on a sphere
+#                  in pixels   triangles  whole   in parts       triangles  whole   in parts
+#     1,000        60            1.5        3.5     3.5            1.5        3.8     4.4
+#     10,000       20            6.7        4.1     3.5            7.8        4.5     4.3
+#     100,000      6            29          7.3     5.5           35          7.8     5.7
+#     1,000,000    6           173         76      20            560         77      44
+const MANY_BALLS = 10_000
 # The fewest points of a line that is drawn with fewer. With 20,000 points both ways take 8 ms, and with 125,000 it is 50 ms against 17.
 const LARGE_LINE = 20_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
@@ -198,7 +207,7 @@ function is_large(core::At{Core}, plot::At{Plot})
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
     kind.pieces == EACH_POINT && return count >= LARGE
     kind.pieces == EACH_SEGMENT && return count >= (plot.is_flat ? LARGE : LARGE_IN_SPACE)
-    features_of(core, plot) & BALL == 0 || return count >= LARGE_BALLS
+    features_of(core, plot) & BALL == 0 || return true
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
 end
 
