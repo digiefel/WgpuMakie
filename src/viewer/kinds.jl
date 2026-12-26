@@ -230,8 +230,8 @@ const MESHES = Kind("meshes", EACH_PLACE, [
     # The box around the points of the mesh.
     Attribute("low", 3, 0),
     Attribute("high", 3, 0),
-    # 1 if the mesh is the sphere that this box has inside.
-    Attribute("ball", 1, 0),
+    # If the mesh is the sphere inside this box, the middle of the places and the usual radius of a sphere there. The radius is 0 for other meshes.
+    Attribute("ball", 4, 0),
     IN_LIGHT...,
 ], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")])
 

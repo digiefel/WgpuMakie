@@ -924,7 +924,7 @@ function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), a
         "faces" => Many{UInt32}(triangles(attr[:faces][]), 3, version(attr, :faces)),
         "low" => low,
         "high" => high,
-        "ball" => is_ball,
+        "ball" => is_ball ? usual_ball(attr, (high[1] - low[1]) / 2) : Vec4f(0),
         "uv_transform" => uv_transform_4x4(_to_mat3(attr[:pattern_uv_transform][])),
         "interpolate" => value_or(attr, :interpolate, false),
     ])
@@ -944,6 +944,15 @@ function box_and_ball(points, faces, normals)
     volume = sum(((a, b, c),) -> dot(points[a] - center, cross(points[b] - center, points[c] - center)) / 6, faces; init = 0.0f0)
     abs(volume) >= 0.95f0 * 4 * Float32(pi) / 3 * radius^3 || return low, high, false
     return center .- radius, center .+ radius, true
+end
+
+# The middle of the places of a plot, and the usual radius there of a sphere that has this `radius` in the mesh. A thousand places are enough for it.
+function usual_ball(attr, radius)
+    places, sizes = attr[:positions_transformed_f32c][], attr[:markersize][]
+    chosen = filter(i -> all(isfinite, places[i]), eachindex(places)[1:max(1, length(places) ÷ 1000):end])
+    isempty(chosen) && return Vec4f(0)
+    longest = sum(i -> maximum(abs, Makie.sv_getindex(sizes, i)), chosen) / length(chosen)
+    return Vec4f((sum(i -> Makie.to_ndim(Point3f, places[i], 0), chosen) ./ length(chosen))..., radius * longest * maximum(abs, attr[:f32c_scale][]))
 end
 
 # ### Volumes and voxels

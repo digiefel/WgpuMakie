@@ -305,7 +305,8 @@ function features_of(core::At{Core}, plot::At{Plot})
     ## A painter can make a pixel see-through.
     is_flat && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
     kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) in (1, FAST_PIXEL) && (features |= SQUARE)
-    kind.pieces == EACH_PLACE && is_ball(core, plot, features) && (features |= BALL | DEPTH | HARD)
+    ## Through a sphere that is see-through or cut, its far side shows.
+    plot.are_small_balls && plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
@@ -318,11 +319,6 @@ function features_of(core::At{Core}, plot::At{Plot})
     return features
 end
 
-# Whether `meshes.wgsl` draws the meshes of a plot as spheres, without triangles. Through a sphere that is see-through or cut, its far side shows.
-function is_ball(core::At{Core}, plot::At{Plot}, features::Features)
-    value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.ball) == 1 || return false
-    return count_pieces(core, plot) >= MANY_BALLS && plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0
-end
 # Whether each piece of a plot is a mesh, whose triangles are in the array `faces`.
 has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces == EACH_PLACE && features_of(core, plot) & BALL == 0
 

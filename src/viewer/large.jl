@@ -112,19 +112,20 @@ const LARGE = 250_000
 #     1,000,000          9.9       10.4       100,000      6.3        7.4
 #     3,000,000         23.6       15.8       200,000     12.5        8.9
 const LARGE_IN_SPACE, LARGE_TRIANGLES = 1_000_000, 19_200_000
-# The fewest spheres that are drawn without triangles, and in parts: see `meshes.wgsl`. The time then grows with the pixels that the spheres cover, and with
-# triangles it grows with their number. So a few large spheres that hide most of each other are faster with triangles. Milliseconds for a picture of
-# 2560 x 1440 pixels, with an M1 Pro, for Makie's sphere of 1058 triangles:
+# The fewest spheres that are drawn without triangles, and in parts (see `meshes.wgsl`), and their largest radius in pixels. Without triangles, the time
+# grows with the pixels that the spheres cover, and with triangles it grows with the number of spheres. So large spheres are faster with triangles.
+# Milliseconds for a picture of 2560 x 1440 pixels, with an M1 Pro, for Makie's sphere of 1058 triangles. The star marks the way that is used:
 #
-#                  size      loose in space           on a sphere
-#                            triangles  without       triangles  without
-#     10,000       0.1         10.7        6.5          11.2       28
-#     10,000       0.03         6.8        3.6           7.7        4.2
-#     30,000       0.05         4.2        5.2          15.3       22
-#     100,000      0.03         7.6        6.0          67         27
-#     100,000      0.01        28          5.5          36          5.8
-#     1,000,000    0.01       183         20           560         44
-const MANY_BALLS = 50_000
+#                  radius       loose in space           on a sphere
+#                  in pixels    triangles  without       triangles  without
+#     10,000       16              6.8        3.6 *         7.7        4.2 *
+#     10,000       54             10.7 *      6.5          11.2 *     28
+#     50,000       27              4.4 *      5.5          32   *     36
+#     100,000      5              28          5.5 *        36          5.8 *
+#     100,000      16              7.6        6.0 *        67         27   *
+#     100,000      54              5.1 *     14.9         121   *    315
+#     1,000,000    5             183         20   *       560         44   *
+const MANY_BALLS, LARGEST_BALL = 10_000, 20
 # The fewest points of a line that is drawn with fewer. With 20,000 points both ways take 8 ms, and with 125,000 it is 50 ms against 17.
 const LARGE_LINE = 20_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
@@ -214,6 +215,19 @@ function is_large(core::At{Core}, plot::At{Plot})
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
 end
 
+# Whether the meshes of a plot are many small spheres. The usual one of them decides it for all.
+function are_small_balls(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    kind = KINDS[plot.kind]
+    kind.pieces == EACH_PLACE && count_pieces(core, plot) >= MANY_BALLS || return false
+    first = 4 * place(kind, kind.roles.ball)
+    x, y, z, radius = plot.values[first + 1], plot.values[first + 2], plot.values[first + 3], Float64(plot.values[first + 4])
+    radius > 0 || return false
+    m, model, up = plot_to_picture(scene, plot), model_of(plot), camera(scene, space_of(plot, kind.roles.space))
+    value_of(plot, kind, kind.roles.transform_marker) > 0 && (radius *= root(model[1]^2 + model[2]^2 + model[3]^2))
+    distance = m[4] * x + m[8] * y + m[12] * z + m[16]
+    return core.px * scene.area[4] / 2 * radius * root(up[2]^2 + up[6]^2 + up[10]^2) <= LARGEST_BALL * distance
+end
+
 # Whether nothing shows through a piece of the plot, not even at its edges.
 function hides(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.see_through || return false
@@ -249,6 +263,9 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     for k in plots
         plot = figure.plots[k]
         scene = figure.scenes[plot.scene]
+        small = are_small_balls(core, scene, plot)
+        plot.changed |= small != plot.are_small_balls
+        plot.are_small_balls = small
         if way_as_pixels(core, scene, plot) != ALL_PIECES
             as_pixels = true
         elseif is_part(core, plot) && !is_thinned(core, scene, plot)
