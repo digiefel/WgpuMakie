@@ -205,6 +205,17 @@ end
         @test is_color(seen[50, 60], :red) && is_color(seen[30, 60], :blue)
     end
 
+    @testset "A line that passes the camera reaches the edge of the picture" begin
+        for draw! in (lines!, linesegments!), linestyle in (:solid, :dot)
+            fig = Figure(size = (100, 100))
+            scene = Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = cam3d!)
+            draw!(scene, [Point3f(0, 0, -1), Point3f(0, 1.6, 7)]; color = :red, linewidth = 5, linestyle)
+            update_cam!(scene, Vec3f(-0.2, 0.5, 0), Vec3f(-0.2, 0.2, -1), Vec3f(0, 1, 0))
+            seen = picture(fig)
+            @test count_color(seen[:, 81:100], :red) > 20 && count_color(seen[:, 1:40], :red) == 0
+        end
+    end
+
     @testset "Light falls on a mesh from one side" begin
         for (light, place) in ((DirectionalLight(RGBf(1, 1, 1), Vec3f(1, 0, -1)), 25), (PointLight(RGBf(1, 1, 1), Point3f(100, 50, 60)), 75),
                 (SpotLight(RGBf(1, 1, 1), Point3f(75, 50, 100), Vec3f(0, 0, -1), Vec2f(0.2, 0.3)), 75),
