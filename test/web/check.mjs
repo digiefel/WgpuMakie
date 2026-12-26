@@ -33,7 +33,7 @@ const draw = async ({ name, steps, moments, times, plots = [], parameters, width
     if (times) { if (!step) figure.read(await bytes(`${name}-0.description`)) }
     else if (!moments) figure.read(await bytes(`${name}-${step}.description`))
     if (!step) for (const number of plots) figure.take(messages([{ op: 'change_plot', number, parameters }]), new Map())
-    const show = () => moments ? figure.drawSaved(1, 2, moments[step]) : figure.draw(2, (clock = times?.[step]))
+    const show = () => moments ? figure.drawSaved(1, 2, moments[step]) : figure.draw(2, times?.[step])
     show()
     await figure.compiled()
     // A picture would wait while two are unfinished.
