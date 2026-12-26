@@ -66,26 +66,17 @@ save_picture("3-commands") do f
     points!(example!(f, (424, 130), (186, 230); xticks = 0:5:10, yticks = 0:500:1000, xticklabelsize = 20, yticklabelsize = 20); size = 8)
 end
 
-# The pixels that WgpuMakie draws for one marker alone, read from the finished figure, and how much of the marker's color each has.
-const DRAWN = with_theme(THEME) do
-    f = Figure(; size = (W, H), figure_padding = 0)
-    points!(example!(f, RIGHT...); xs = XS[[PICKED]], ys = YS[[PICKED]])
-    Makie.colorbuffer(f; px_per_unit = 1)
-end
-@assert Base.size(DRAWN) == (H, W)
-drawn(pixel) = RGBAf(DRAWN[H - round(Int, pixel[2]), round(Int, pixel[1]) + 1])
-drawn_share(pixel) = clamp((red(drawn(pixel)) - red(rgba(BACK))) / (red(rgba(YELLOW)) - red(rgba(BACK))), 0, 1)
-
+# The pixels of the marker, and how much of its color each of five has.
 save_picture("4-pixels") do f
-    at(p) = Point2f(222, 230) + (p - SPOT_OF_MARKER) * 28
-    dots!(f, [at(p .+ 0.5f0) for p in PIXELS_AROUND], "pixels"; color = [drawn(p) for p in PIXELS_AROUND], size = 26.5, marker = Rect)
-    corner = [at(SPOT_OF_MARKER + Point2f(x, y)) for (x, y) in ((-6, -6), (6, -6), (-6, 6), (6, 6))]
-    line!(f, corner[[1, 2, 3, 1]], "first"; color = BLUE, width = 3)
-    line!(f, corner[[2, 4, 3, 2]], "second"; color = PINK, width = 3)
+    low, zoom = Point2f(12, 20), 28
+    pixels!(f, "marker", low, zoom)
+    corners = [low + zoom * p for p in CORNERS["marker"]]
+    line!(f, corners[[1, 2, 3, 1]], "first"; color = BLUE, width = 3)
+    line!(f, corners[[2, 4, 3, 2]], "second"; color = PINK, width = 3)
     for (n, p) in enumerate(SAMPLES)
         y = 390 - 80 * (n - 1)
-        dots!(f, [(480, y)], "sample $n"; marker = Rect, size = 46, color = drawn(p), strokewidth = 1, strokecolor = rgba(LINE))
-        code!(f, string(round(Int, 100drawn_share(p)), " %"), (616, y); size = 27, align = (:right, :center))
-        dots!(f, [at(p .+ 0.5f0)], "at $n"; size = 8, color = GROUND, strokewidth = 1.5, strokecolor = INK)
+        dots!(f, [(480, y)], "sample $n"; marker = Rect, size = 46, color = color_of(p), strokewidth = 1, strokecolor = rgba(LINE))
+        code!(f, "$(25 * count(q -> is_inside(p + q), TESTED)) %", (616, y); size = 27, align = (:right, :center))
+        dots!(f, [low + zoom * (p .+ 0.5f0)], "at $n"; size = 8, color = GROUND, strokewidth = 1.5, strokecolor = INK)
     end
 end
