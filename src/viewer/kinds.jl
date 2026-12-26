@@ -429,7 +429,7 @@ function added_buffers(features::Features)
     tests, lengths = features & (FINDS | SORTS) == 0 ? TESTS : Features(0), features & (SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, FRAGMENT),
-        reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
+        reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED, VERTEX),
         reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS), writes(LIMITS_BUFFER, LIMITS),
     )
 end

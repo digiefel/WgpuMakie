@@ -34,27 +34,18 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
-//#if THINNED
-fn point_count() -> u32 { return list[0]; }
-fn point_number(i: u32) -> u32 { return list[1 + i]; }
-//#else
-fn point_count() -> u32 { return position_count(); }
-fn point_number(i: u32) -> u32 { return i; }
-//#end
-fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
-  return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
+  return i >= 0 && i < i32(position_count()) && is_point(position_at(u32(i)));
 }
 
-fn piece_count() -> u32 { return select(point_count() - 1, point_count() / 2, plot.segments > 0); }
+fn piece_count() -> u32 { return select(position_count() - 1, position_count() / 2, plot.segments > 0); }
 
 //#if TESTS
 // Where the pieces are, for `hidden.wgsl`: around the two points of a segment. This reads each point once, which the corners of the
 // rectangle would do four times.
 const PIECE_CORNERS = 2u;
 fn piece_corner(piece: u32, corner: u32) -> vec4f {
-  let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
+  let point = position_at(select(piece, 2 * piece, plot.segments > 0) + corner);
   // Far outside of the picture, so that `piece_reach` doesn't bring it back.
   if (!is_point(point)) { return vec4f(1e9, 1e9, 2, 1); }
   let at = to_clip(point);
@@ -89,8 +80,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let has_before = !segments && has_point(i32(i) - 1);
   let has_after = !segments && has_point(i32(i) + 2);
 
-  let first = point_at(i);
-  let second = point_at(i + 1);
+  let first = position_at(i);
+  let second = position_at(i + 1);
   // First come the corners at the first point and then those at the second one, each pair on both sides.
   let at_second = 2 * corner >= u32(plot.corners);
   let side = f32(corner & 1) * 2 - 1;
@@ -116,8 +107,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#if SOLID
   //#else
   out.point = i;
-  let before = to_clip(point_at(select(i, i - 1, has_before)));
-  let after = to_clip(point_at(select(i + 1, i + 2, has_after)));
+  let before = to_clip(position_at(select(i, i - 1, has_before)));
+  let after = to_clip(position_at(select(i + 1, i + 2, has_after)));
   // Compare with the neighbors, unless a point is behind the camera or each point has its own width.
   let comparable = !EACH_WIDTH && min(a.w, b.w) > 1e-5;
   out.neighbors = select(vec4f(0), vec4f(1), vec4<bool>(

@@ -52,7 +52,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         end
     end
     measure_dashes!(core)
-    choose_points!(core)
+    choose_segments!(core)
     write_pixels!(core)
     ## A scene outside of the picture keeps its changes until it comes into view, such as an item of a list that scrolls.
     for i in figure.order
@@ -340,8 +340,7 @@ function features_of(core::At{Core}, plot::At{Plot})
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
     end
-    plot.way == IN_PARTS && (features |= LISTED)
-    plot.way == WITH_FEWER_POINTS && (features |= has_array(plot, roles.color) ? LISTED : THINNED)
+    plot.way in (IN_PARTS, WITH_FEWER_SEGMENTS) && (features |= LISTED)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
     reads_texture(core, plot) && (features |= FROM_TEXTURE)
@@ -757,7 +756,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | SOLID | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED | DASHES) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | SOLID | ROUND | SEE_THROUGH | LISTED | PAINTED | DASHES) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             own_group = plot.numbers_group
             group!(core, plot, kind, own_group, pipeline, features)
@@ -784,7 +783,7 @@ end
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last picture, or those that are missing.
 function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
-    is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
+    is_first = plot.way == WITH_FEWER_SEGMENTS || pass == HIDING_PASS
     group, offset = is_first ? plot.group : selection.rest, is_first ? 0 : 20
     if has_triangles(core, plot, kind)
         draw_indexed_indirect!(core.commands, plot.pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)

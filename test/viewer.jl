@@ -1024,7 +1024,7 @@ end
     @test ==(pictures...)
 end
 
-@testset "A large line looks the same with fewer points" begin
+@testset "A large line looks the same with fewer segments" begin
     count = 100_000
     x = range(0, 1; length = count)
     wave = Float32.(sin.(20 .* x))
