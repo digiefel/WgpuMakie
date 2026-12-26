@@ -762,7 +762,7 @@ end
             "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
             "on a ball" => space((; markersize = 8)),
         )
-        one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+        one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, count)
         for k in 0:2
             k > 0 && move!(k)
             seen, expected = draw!(other, fig), draw!(one, fig)
@@ -780,11 +780,11 @@ end
             "markers with a stroke" => (; strokewidth = 1, markersize = 12),
         )
         fig, _ = plane((; color = shades, options...))
-        @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+        @test draw!(OpenViewer(fig, count), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
     end
     @testset "mixed colors stay so: $name" for (name, colors) in ("in turn" => repeat([:red, :blue], count ÷ 2), "a rare one" => [i % 50 == 0 ? :red : :gray for i in 1:count])
         fig, _ = plane((; color = colors, markersize = 9))
-        @test draw!(OpenViewer(fig, 0), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+        @test draw!(OpenViewer(fig, count), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
     end
     ## The viewer searches for the nearest markers again only if the plot or its camera changed.
     @testset "a picture after each change is that of a new viewer" begin
@@ -792,7 +792,7 @@ end
         ax = Axis(fig[1, 1])
         plot = scatter!(ax, wave; markersize = 8, color = fill(0.0f0, count), colorrange = (0, count))
         other = scatter!(ax, [Point2f(0.5, 0)]; markersize = 60, color = :red)
-        viewer = OpenViewer(fig, 0)
+        viewer = OpenViewer(fig, count)
         settled(viewer) = (draw!(viewer, fig); draw!(viewer, fig))
         changes = [
             "nothing" => () -> nothing, "another plot moves" => () -> (other[1] = [Point2f(0.2, 0.3)]), "a zoom" => () -> limits!(ax, 0.1, 0.9, -1, 1),
@@ -803,13 +803,13 @@ end
         @testset "$name" for (name, change!) in changes
             change!()
             first_picture = draw!(viewer, fig)
-            @test first_picture == draw!(viewer, fig) == settled(OpenViewer(fig, 0))
+            @test first_picture == draw!(viewer, fig) == settled(OpenViewer(fig, count))
         end
         ## The size of a 5K screen needs more memory for the nearest markers than some graphics cards allow.
         @testset "a figure of $width x $height" for (width, height) in ((400, 260), (300, 200), (5120, 2880), (320, 200))
             resize!(fig, width, height)
             viewer = OpenViewer(viewer.description, viewer.core, viewer.figure, Desktop.Picture(DEVICE, width, height))
-            first_picture, expected = draw!(viewer, fig), OpenViewer(fig, 0)
+            first_picture, expected = draw!(viewer, fig), OpenViewer(fig, count)
             @test first_picture == draw!(viewer, fig) == settled(expected)
             Desktop.close(expected.figure)
         end
@@ -818,7 +818,7 @@ end
     @testset "a picture for a 5K screen" begin
         fig = Figure(size = (5120, 2880))
         scatter!(Axis(fig[1, 1]), wave; markersize = 20)
-        viewer = OpenViewer(fig, 0)
+        viewer = OpenViewer(fig, count)
         draw!(viewer, fig)
         picture = draw!(viewer, fig)
         Desktop.close(viewer.figure)
@@ -831,7 +831,7 @@ end
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])
         scatter!(ax, [wave; wave]; color = [shades; fill(NaN, count)], markersize = 8)
-        seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
+        seen, expected = draw!(OpenViewer(fig, count), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
         @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
     end
 end
@@ -905,6 +905,31 @@ end
             @test [count_color(seen, color) for color in names] == [side^2, side, side^2]
         end
     end
+end
+
+@testset "Circles have their size, whether they are round, wide or turned" begin
+    for (size, rotation) in ((20, 0), (Vec2f(30, 10), 0), (Vec2f(30, 10), pi / 5))
+        fig, scene = pixels_scene()
+        scatter!(scene, [Point2f(40.3, 50.6)]; marker = Circle, markersize = size, rotation, color = :black)
+        darkness = sum(pixel -> 1 - pixel[1] / 255, picture(fig))
+        @test darkness ≈ pi / 4 * prod(Vec2f(size)) rtol = 0.02
+    end
+end
+
+@testset "Many circles in one plot look the same as in several plots" begin
+    count = 150_000
+    points, colors = rand(Makie.Random.Xoshiro(1), Point2f, count), rand(Makie.Random.Xoshiro(2), RGBf, count)
+    pictures = map((count, count ÷ 3)) do each
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+        lines!(ax, [0, 1], [0, 1]; color = :red, linewidth = 8)
+        for part in Iterators.partition(1:count, each)
+            scatter!(ax, points[part]; color = colors[part], markersize = 3)
+        end
+        lines!(ax, [0, 1], [1, 0]; color = :blue, linewidth = 8)
+        return picture(fig)
+    end
+    @test ==(pictures...)
 end
 
 @testset "A large line looks the same with fewer points" begin
