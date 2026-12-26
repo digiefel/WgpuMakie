@@ -164,8 +164,8 @@ const LARGE_IN_SPACE, LARGE_TRIANGLES = 1_000_000, 19_200_000
 const MANY_BALLS, LARGEST_BALL = 10_000, 20
 # The fewest points of a line that is drawn with fewer. With 20,000 points both ways take 8 ms, and with 125,000 it is 50 ms against 17.
 const LARGE_LINE = 20_000
-# How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 1 pixel
-# in 1,000 of a noisy line differs by more than 2 % from the line with all segments.
+# How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
+# pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
