@@ -71,9 +71,9 @@ struct Selection <: Record
     rest::UInt32
 end
 
-# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, or as pixels, where the markers that are too
+# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer segments, or as pixels, where the markers that are too
 # large for that are drawn as rectangles.
-@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
+@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_SEGMENTS AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
 
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record

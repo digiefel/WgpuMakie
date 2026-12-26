@@ -403,6 +403,8 @@ function is_read(attribute::At{Attribute}, features::Features)
     features & LIMITS != 0 && return key(attribute) in (name"position", name"faces")
     ## A marker is left out only if all in its place have the same color. One without a color leaves its pixels to others.
     features & (FINDS | DOTS) != 0 && key(attribute) in (name"color", name"colormap") && return true
+    ## A line of several colors keeps the segments beside a point without a color.
+    features & BLOCKS != 0 && features & COLORS != 0 && key(attribute) in (name"color", name"colormap") && return true
     ## A sphere needs no triangles.
     features & BALL != 0 && key(attribute) in (name"corner", name"normal") && return false
     features & FROM_TEXTURE != 0 && key(attribute) == name"color" && return false
@@ -427,7 +429,7 @@ function added_buffers(features::Features)
     tests, lengths = features & (FINDS | SORTS) == 0 ? TESTS : Features(0), features & (SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, FRAGMENT),
-        reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
+        reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED, VERTEX),
         reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS), writes(LIMITS_BUFFER, LIMITS),
     )
 end

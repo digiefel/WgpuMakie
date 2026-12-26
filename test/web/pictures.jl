@@ -46,7 +46,7 @@ function depths()
     return fig, () -> (heights[] = -heights[])
 end
 
-# So many markers that the hidden ones are left out, and a line that is drawn with fewer points.
+# So many markers that the hidden ones are left out, and a line that is drawn with fewer segments.
 function large_plots()
     random = Xoshiro(1)
     fig = Figure(size = (400, 300))

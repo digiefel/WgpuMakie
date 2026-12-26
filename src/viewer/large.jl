@@ -88,11 +88,10 @@
 # triangles: see `pixels.wgsl`, and "When markers are drawn as pixels" below. If the plot is see-through, or if its markers are turned or large,
 # they are drawn as rectangles instead.
 #
-# ## Lines with fewer points
+# ## Lines with fewer segments
 #
-# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses. For that, the
-# color and the width have to be the same all along the line, and it can't have dashes, because they follow the
-# length through all points.
+# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the segments that `thinning.wgsl` chooses. For that, the
+# width has to be the same all along the line, and it can't have dashes, because what lies behind the gaps shows.
 
 # The fewest pieces of a plot that is drawn in parts. A smaller plot is drawn whole, because the test can take longer than drawing the
 # hidden pieces. Milliseconds for a picture of 3000 x 1726 pixels, with an M1 Pro:
@@ -308,7 +307,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
         else
-            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : ALL_PIECES
+            way = is_thinned(core, scene, plot) ? WITH_FEWER_SEGMENTS : in_parts && is_part(core, plot) ? IN_PARTS : ALL_PIECES
         end
         plot.changed |= way != plot.way || layers != plot.has_layers
         ## Each way has other buffers.
@@ -318,7 +317,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
         roles = KINDS[plot.kind].roles
-        set_value!(plot, roles.last_first, 1, Float32(layers && way == ALL_PIECES && is_reversible(core, plot)))
+        set_value!(plot, roles.last_first, 1, Float32(layers && way in (ALL_PIECES, WITH_FEWER_SEGMENTS) && is_reversible(core, plot)))
         set_value!(plot, roles.layers, 1, layers ? Float32(next >> 16) : -1.0f0)
         layers || continue
         set_value!(plot, roles.layers, 2, Float32(next & 0xffff))
@@ -331,7 +330,7 @@ end
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || hides(core, plot))
 
-# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
+# Whether the last piece of a plot that is not drawn in parts comes first, once the markers have layers.
 is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && hides(core, plot)
 
 # Change number `i` of an attribute that has one value for the whole plot.
@@ -421,13 +420,13 @@ function flat_depth(scene::At{Scene}, plot::At{Plot})
     return abs(depth - shown) <= 1.0e-6 ? shown : -1.0
 end
 
-# Whether the plot is a line that the shader draws with fewer points.
+# Whether the plot is a line that the shader draws with fewer segments.
 function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
     count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE):MOST_PIECES || return false
-    (has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
+    (has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
     hides(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
@@ -435,8 +434,8 @@ end
 
 # ## What the computations need
 
-# Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
-const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 32 * 341
+# Pieces are tested in groups of 1024, as in `lists.wgsl`, and segments chosen in blocks of up to 4096, as in `thinning.wgsl`.
+const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 24 * 341
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -481,7 +480,7 @@ list_pipeline!(core::At{Core}, feature::Features) = shared_pipeline!(core, LISTS
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
-    list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
+    list, is_line = core.commands, plot.way == WITH_FEWER_SEGMENTS
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
     pixels = is_as_pixels(plot) ? prod(pixels_of(core, core.figure.scenes[plot.scene])) : 0
     count == selection.count && pixels == selection.pixels && !selection.is_outdated && return false
@@ -508,8 +507,9 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
-    elseif plot.way == WITH_FEWER_POINTS
-        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
+    elseif plot.way == WITH_FEWER_SEGMENTS
+        colors = color_features(core, plot)
+        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS | colors), resources!(core, plot, kind, BLOCKS | colors))
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
         tests = test_features(plot, features)
@@ -559,16 +559,19 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
     return nothing
 end
 
-# Choose the points of each large line that changed or moved on the screen.
-function choose_points!(core::At{Core})
+# What the blocks of `thinning.wgsl` need for a line of several colors.
+color_features(core::At{Core}, plot::At{Plot}) = has_array(plot, KINDS[plot.kind].roles.color) ? COLORS | features_of(core, plot) & VALUES : Features(0)
+
+# Choose the segments of each large line that changed or moved on the screen.
+function choose_segments!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
-        plot.way == WITH_FEWER_POINTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
-        kind, selection = KINDS[plot.kind], plot.selection
+        plot.way == WITH_FEWER_SEGMENTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
+        kind, selection, colors = KINDS[plot.kind], plot.selection, color_features(core, plot)
         started || compute!(list)
         started = true
-        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
+        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS | colors), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
         dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
         dispatch_lists!(core, selection)
     end
