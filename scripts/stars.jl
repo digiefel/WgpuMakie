@@ -6,7 +6,7 @@
 #     way           sphere      axes      axes       stars       axes          the axes make
 #                   unrolls     come      leave      move        come          room
 #
-# How far the reader scrolls for each, and how the speed changes on the way, is in `stars-to-histograms.js`.
+# How far the reader scrolls for each, and how the speed changes on the way, is in `stars.js`.
 #
 # The catalogue `stars.bin` has five numbers for each star, all for the first star, then for the second …: its place around the Sun in parsecs, its color and its brightness.
 include("page.jl")
@@ -36,9 +36,33 @@ const COLORS = cgrad([RGBf(130 / 255, 165 / 255, 1), RGBf(175 / 255, 200 / 255, 
 star_colors(alpha) = [RGBAf(RGBf(COLORS[clamp((round(c / 0.05) * 0.05 + 0.3) / 2.3, 0, 1)]), min(1, alpha + 0.6b)) for (c, b) in zip(color, bright)]
 sizes(f) = [Vec2f(round(16f(b)) / 16) for b in bright]
 
+# ## How the website opens
+
+# First the stars stream into the plot, from the farthest to those near the Sun. Then a wave of light runs from the Sun outward, and each star begins to turn
+# when the wave reaches it. The website gives the plot only the time:
+#
+#     seconds     0                       streams                 streams + wave
+#                 ├──────────────────────────┼──────────────────────────┤
+#     stars        appear                     get bright for a moment     all turn, and those that began last
+#                                             and begin to turn           have soon caught up
+#
+smoothly(t) = (s = clamp(t, 0.0f0, 1.0f0); s * s * (3 - 2 * s))
+# How far a star has turned `seconds` after it began, in radians. It gets faster for a second and a half.
+turned(seconds) = 0.05f0 * (seconds < 1.5f0 ? max(seconds, 0.0f0)^2 / 3 : seconds - 0.75f0)
+# How many seconds ago the wave has reached a star `far` parsecs away. The farthest one is 1000 parsecs away, and the wave gets faster on its way.
+since_the_wave(far, after) = after.seconds - after.streams - after.wave * (far / 1000)^0.77f0
+# How much of a star shows while they stream in. The power of `far` gives nearly the share of the stars that are farther away. The number of the star
+# spreads those at the same distance over some time.
+function presence_in_stream(far, i, after)
+    begins = 0.88f0 * exp(-(far / 263)^1.25f0) + 0.12f0 * mod(i * 0.618034f0, 1.0f0)
+    front = 0.05f0 + 1.05f0 * clamp(after.seconds / after.streams, 0.0f0, 1.0f0)^1.3f0
+    return clamp((front - begins) / 0.1f0, 0.0f0, 1.0f0)
+end
+light_of_wave(since) = 0 < since < 0.6f0 ? min(since / 0.08f0, 1.0f0) * (1 - since / 0.6f0)^2 : 0.0f0
+
 # ## From space to the map
 
-# The stars come to the same distance from the Sun, while the sphere that they form unrolls into the map:
+# The same function also draws the stars in space, at the moment 0. The stars come to the same distance from the Sun, while the sphere that they form unrolls into the map:
 #
 #     bend = 1   ( ∙ )     bend = 0.5   \___/     bend = 0   _____
 #
@@ -62,18 +86,27 @@ function unroll(before, after, moment, i)
     z = middle * flat - distance * (1 - flat)
 
     ## The camera turns from where the reader left it, by the shorter way.
-    away = after.first_turn + after.turn - Float32(pi)
+    away = after.first_turn + after.turn + turned(after.seconds - after.streams) - Float32(pi)
     away -= 2 * Float32(pi) * floor(away / (2 * Float32(pi)) + 0.5f0)
+    ## A star that began later is behind, and catches up in four seconds.
+    since = since_the_wave(far, after)
+    away -= (turned(after.seconds - after.streams) - turned(since)) * (1 - smoothly(since / 4))
     turn, tilt = away * apart, (after.first_tilt + after.tilt) * apart
     x, z = cos(turn) * x - sin(turn) * z, cos(turn) * z + sin(turn) * x
     y, z = cos(tilt) * y - sin(tilt) * z, cos(tilt) * z + sin(tilt) * y
+
+    first, second = before.color[i], after.color[i]
+    color = first + (second - first) * open
+    color = Vec4f(color[1], color[2], color[3], color[4] * presence_in_stream(far, i, after))
+    color += (Vec4f(1, 1, 1, 1) - color) * light_of_wave(since)
+
     w = 1 - bend * z / after.far
-    w > 0.01f0 || return (; positions = Point3f(3, 3, 0))
+    w > 0.01f0 || return (; positions = Point3f(3, 3, 0), color)
 
     ## At the end, the scale and the middle are those of the map.
     degrees = rad2deg(1.0f0) / radius
     across, up = between(after.scale[1], -map[1, 1] * degrees, open), between(after.scale[2], map[2, 2] * degrees, open)
-    return (; positions = Point3f(open * map[1, 4] + across * x / w, open * map[2, 4] + up * y / w, 0))
+    return (; positions = Point3f(open * map[1, 4] + across * x / w, open * map[2, 4] + up * y / w, 0), color)
 end
 
 # ## The figures
@@ -133,7 +166,7 @@ function sky_figure(screen, has_axis; comes_from_space = false)
         comes_from_space || return figure, ()
         ## How large a parsec is in the picture of space, where 2 is the whole scene.
         scale = 1 / tand(22.5) / screen.far * screen.size[2] ./ star_rectangle(screen).widths
-        parameters = (; turn = 0.0, tilt = 0.0, first_turn = TURN, first_tilt = TILT, far = Float64(screen.far), radius = Float64(screen.radius), scale)
+        parameters = (; seconds = 60.0, streams = 5.0, wave = 3.0, turn = 0.0, tilt = 0.0, first_turn = TURN, first_tilt = TILT, far = Float64(screen.far), radius = Float64(screen.radius), scale)
         return figure, (plot => Transition(; elements = unroll, parameters),)
     end
     names = ["Sirius" => (227.23, -8.89), "Canopus" => (261.21, -25.29), "Arcturus" => (15.05, 69.11), "Vega" => (67.45, 19.24), "Antares" => (351.95, 15.06), "Deneb" => (84.28, 2.0), "Alpha Centauri" => (315.73, -0.68)]
