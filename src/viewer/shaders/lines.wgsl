@@ -13,12 +13,13 @@
 // Otherwise the line has transparency or dashes. Then each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
 // dashes. The segments share a joint in such a way that no pixel gets the color twice:
 //
-//      ───────────┐╲                        ─────────────────────╮
-//                 │ ╲╲                      ─────────────────╱   │      in a sharp turn, both segments have round ends, and a pixel
-//      ───────────┤   ╲╲                                   ╱ │   │      belongs to the nearer one
-//        a gentle  ╲    ╲╲                               ╱   │   │
-//        turn: both end    ╲                                 │   │
-//        at the same cut                                     │   │
+//      a gentle turn: both segments end at the same cut       a sharp turn: both have round ends, and each pixel belongs
+//                                                             to the nearer one, on its side of the line that halves the angle
+//           ┌──────────────┬──────────────┐
+//           │  segment 1   │  segment 2   │                                    ╭───┬───╮
+//           └──────────────┴──────────────┘                                    │ 1 │ 2 │
+//                         cut                                                  │  ╱│╲  │
+//                                                                              │ ╱   ╲ │
 
 struct Corner {
   // Two shaders may draw the same piece, and both have to give a point the same depth.
