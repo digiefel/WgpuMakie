@@ -89,7 +89,7 @@ function pinch(window, growth, phase)
 end
 
 @testset "What the user does with a window on macOS reaches the figure" begin
-    WgpuMakie.activate!(; viewer = :julia)
+    WgpuMakie.activate!()
     fig = Figure(size = (400, 300))
     ax = Axis(fig[1, 1])
     lines!(ax, 1:10)
@@ -143,11 +143,6 @@ end
         window.resized = resized
     end
     close(screen)
-
-    @testset "the viewer in Rust asks for a new session" begin
-        @test_throws "Start a new session" save(tempname() * ".png", fig; viewer = :rust)
-        @test Makie.colorbuffer(display(fig)) isa Matrix
-    end
 end
 
 end

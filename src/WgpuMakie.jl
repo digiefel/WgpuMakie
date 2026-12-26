@@ -11,7 +11,6 @@ using FreeTypeAbstraction
 using GeometryBasics
 using LinearAlgebra
 using Makie
-using MsgPack
 using Observables
 using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
@@ -28,7 +27,6 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     scroll = :zoom,
     toolbar = true,
     fps = false,
-    viewer = :julia,
     folder = nothing,
 )
 
@@ -50,28 +48,22 @@ const FIGURE_LOCK = ReentrantLock()
 
 include("viewers.jl")
 include("desktop/Desktop.jl")
-include("protocol.jl")
 include("batch.jl")
-include("transport.jl")
-include("primitives.jl")
-include("scene_sync.jl")
+include("attributes.jl")
 include("names.jl")
 include("describe.jl")
 include("shaders.jl")
 include("painters.jl")
 include("animations.jl")
 include("transitions.jl")
-include("events.jl")
 include("scroll.jl")
-include("screen.jl")
 include("page.jl")
 include("moving.jl")
 include("marks.jl")
 include("tools.jl")
 include("frame_rate.jl")
-include("julia_screen.jl")
+include("screen.jl")
 include("html.jl")
-include("offline.jl")
 include("editor.jl")
 
 const LAST_INLINE = Ref{Union{Makie.Automatic, Bool}}(false)
@@ -133,41 +125,7 @@ public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimatio
         Makie.Legend(fig[1, 2], ax)
         Makie.update_state_before_display!(fig)
 
-        scr = make_screen(Val(:rust), nothing, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
-        scr.scene = fig.scene
-        scr.figure = fig
-        scr.open = true
-        msgs = Batch(scr)
-        _collect_figure_axes_msgs!(scr, fig, msgs)
-        _collect_layout_meta_msg!(scr, fig, msgs)
-        _collect_subtree_msgs!(scr, fig.scene, nothing, msgs)
-        messages(_collect_flush_msgs!(scr, msgs; include_axes = true, include_layout = true))
-        _enqueue_viewer_event!(scr, Dict{String, Any}(
-            "op" => "pointer_event",
-            "x" => 10.0,
-            "y" => 10.0,
-            "kind" => "move",
-            "buttons" => 0x00,
-            "modifiers" => 0x00,
-        ))
-        _apply_resize!(scr, 440, 320, 1.0)
-        _collect_flush_msgs!(
-            scr,
-            empty!(msgs);
-            include_layout = true,
-            update_layout = false,
-            reconcile_tree = false,
-        )
-        ax.title = "Updated"
-        ax.xgridvisible = false
-        sc_plot.alpha = 0.7
-        sc_plot.markersize = 10
-        _collect_flush_msgs!(scr, empty!(msgs); include_axes = true, include_layout = false)
-
-        _clear_observers!(scr)
-        scr.open = false
-
-        ## The Julia viewer, as far as it gets without a graphics card. Makie computes an attribute anew with other code than the first time,
+        ## The screen, as far as it gets without a graphics card. Makie computes an attribute anew with other code than the first time,
         ## a method for each type of array. Without the changes here, the first zoom in a new Julia waits a quarter of a second for them.
         image = Makie.heatmap(fig[2, 1], rand(Float32, 3, 3)).plot
         Makie.poly!(ax, Makie.Rect2f(0, 0, 1, 1); color = :red, strokewidth = 1)
@@ -191,7 +149,7 @@ public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimatio
             volume.arg4 = rand(Float32, 3, 3, 3)
         end
         for (figure, change!) in ((fig, change_flat!), (deep, change_deep!))
-            viewer = make_screen(Val(:julia), figure.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
+            viewer = Screen(figure.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
             for i in 1:2
                 change!(i)
                 describe!(viewer.description, figure)
@@ -219,19 +177,19 @@ public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimatio
     end
 end
 # What needs a graphics card or a window.
-precompile(Tuple{typeof(tell_library!), JuliaScreen})
-precompile(Tuple{typeof(Makie.colorbuffer), JuliaScreen})
-precompile(Tuple{typeof(show_changes!), JuliaScreen})
+precompile(Tuple{typeof(tell_library!), Screen})
+precompile(Tuple{typeof(Makie.colorbuffer), Screen})
+precompile(Tuple{typeof(show_changes!), Screen})
 precompile(Tuple{typeof(show_windows)})
-precompile(Tuple{typeof(open_window!), JuliaScreen})
-precompile(Tuple{typeof(name_all!), JuliaScreen})
-precompile(Tuple{typeof(attach!), JuliaScreen, Makie.Scene, Makie.Figure})
+precompile(Tuple{typeof(open_window!), Screen})
+precompile(Tuple{typeof(name_all!), Screen})
+precompile(Tuple{typeof(attach!), Screen, Makie.Scene, Makie.Figure})
 precompile(Tuple{typeof(Desktop.device)})
 precompile(Tuple{typeof(show_windows)})
 precompile(Tuple{Type{Screen}, Makie.Scene, ScreenConfig, IOStream, MIME"image/png"})
 for Figure in (Makie.Figure, Makie.FigureAxisPlot)
-    precompile(Tuple{typeof(Makie.backend_show), JuliaScreen, IOStream, MIME"image/png", Makie.Scene, Figure})
-    precompile(Tuple{typeof(Makie.backend_show), JuliaScreen, IOStream, MIME"text/html", Makie.Scene, Figure})
+    precompile(Tuple{typeof(Makie.backend_show), Screen, IOStream, MIME"image/png", Makie.Scene, Figure})
+    precompile(Tuple{typeof(Makie.backend_show), Screen, IOStream, MIME"text/html", Makie.Scene, Figure})
     precompile(Tuple{typeof(FileIO.save), String, Figure})
     precompile(Tuple{typeof(FileIO.save), FileIO.File{FileIO.DataFormat{:PNG}, String}, Figure})
 end

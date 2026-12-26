@@ -1,6 +1,4 @@
-# What a user gets from a figure: its picture, what is under the pointer, and how it follows edits and input. `runtests.jl` includes
-# this file once for each viewer, which draws what `activate!` says. The parts of the test that differ between the viewers are the
-# functions at the top.
+# What a user gets from a figure: its picture, what is under the pointer, and how it follows edits and input.
 
 # A plot evaluates its code again in `Main` when the editor changes it, so its functions live here.
 line_fit(x, y) = (a = hcat(x, one.(x)) \ y; (; x, y = a[1] .* x .+ a[2]))
@@ -15,28 +13,11 @@ edit!(screen, command) = editor(screen)(command)
 "What the plot editor shows about the figure of `screen`."
 editor_state(screen) = editor(screen)(Dict("cmd" => "read_state"))
 
-# Show a figure where the user can point, click, scroll and type, without a window. For the Julia viewer that is a page.
-show_figure(figure; settings...) = show_figure(Val(VIEWER), figure; settings...)
-show_figure(::Val{:rust}, figure; settings...) = display(WgpuMakie.Screen(; visible = false, settings...), figure)
-show_figure(::Val{:julia}, figure; settings...) =
-    WgpuMakie.display_in_client(identity, figure; size = size(figure.scene), viewer = :julia, settings...)
-
-# Places are in the figure, from its lower left corner.
-function point!(screen::WgpuMakie.Screen, place, kind = "move", buttons = 0; ctrl = false, more...)
-    return WgpuMakie._handle_viewer_event!(screen, Dict{String, Any}("op" => "pointer_event", "kind" => kind, "x" => Float64(place[1]),
-        "y" => Float64(place[2]), "buttons" => UInt8(buttons), "modifiers" => ctrl ? 0x02 : 0x00, (string(name) => value for (name, value) in more)...))
-end
-click!(screen::WgpuMakie.Screen, place; ctrl = false) =
-    (point!(screen, place; ctrl); point!(screen, place, "down", 1; ctrl); point!(screen, place, "up"; ctrl))
-scroll!(screen::WgpuMakie.Screen, place, steps; ctrl = false) = point!(screen, place, "scroll"; ctrl, scroll = collect(Float64, steps))
-function key!(screen::WgpuMakie.Screen, key, pressed; text = nothing)
-    name = key === Keyboard.left ? "Named(ArrowLeft)" : lowercase(string(Char(Int(key))))
-    return WgpuMakie._handle_viewer_event!(screen, Dict{String, Any}("op" => "key_event", "key" => name, "pressed" => pressed,
-        "modifiers" => 0x00, "text" => isnothing(text) ? nothing : string(text)))
-end
+# Show a figure in a page, where the user can point, click, scroll and type without a window.
+show_figure(figure; settings...) = WgpuMakie.display_in_client(identity, figure; size = size(figure.scene), settings...)
 
 # The page gives four numbers for each event: see `web/page.js`.
-function user!(screen::WgpuMakie.JuliaScreen, events...)
+function user!(screen::WgpuMakie.Screen, events...)
     WgpuMakie.receive!(screen, reinterpret(UInt8, reduce(vcat, events)))
     @lock WgpuMakie.FIGURE_LOCK WgpuMakie.take_events!(screen)
     return
@@ -44,10 +25,10 @@ end
 moved(screen, (x, y)) = [2.0, 0, x, size(screen.figure.scene)[2] - y]
 pressed(key, action) = [4.0, Int(key), action, 0]
 holding(events, ctrl) = ctrl ? [pressed(Keyboard.left_control, 1), events..., pressed(Keyboard.left_control, 0)] : events
-click!(screen::WgpuMakie.JuliaScreen, place; ctrl = false) =
+click!(screen::WgpuMakie.Screen, place; ctrl = false) =
     user!(screen, moved(screen, place), holding([[3.0, 0, 1, 0], [3.0, 0, 0, 0]], ctrl)...)
-scroll!(screen::WgpuMakie.JuliaScreen, place, steps; ctrl = false) = user!(screen, moved(screen, place), holding([[9.0, 0, steps...]], ctrl)...)
-function key!(screen::WgpuMakie.JuliaScreen, key, is_pressed; text = nothing)
+scroll!(screen::WgpuMakie.Screen, place, steps; ctrl = false) = user!(screen, moved(screen, place), holding([[9.0, 0, steps...]], ctrl)...)
+function key!(screen::WgpuMakie.Screen, key, is_pressed; text = nothing)
     is_repeated = is_pressed && key in events(screen.figure).keyboardstate
     user!(screen, pressed(key, is_repeated ? 2 : is_pressed ? 1 : 0))
     isnothing(text) || user!(screen, [5.0, Int(text), 0, 0])
@@ -57,15 +38,11 @@ end
 scroll_over!(screen, axis, steps; ctrl = false) = (scroll!(screen, Makie.center(viewport(axis.scene)[]), steps; ctrl); axis.targetlimits[])
 
 "How many scenes and plots the viewer keeps."
-count_parts(screen::WgpuMakie.Screen) = (length(screen.id_to_scene), length(screen.id_to_plot))
-count_parts(screen::WgpuMakie.JuliaScreen) = (length(screen.description.scenes), length(screen.description.plots))
+count_parts(screen::WgpuMakie.Screen) = (length(screen.description.scenes), length(screen.description.plots))
 
-window_of(screen::WgpuMakie.Screen) = screen.viewer
-window_of(screen::WgpuMakie.JuliaScreen) = screen.window
-
-@testset "Figures with the $VIEWER viewer" begin
+@testset "Figures" begin
     # The sizes below are in pixels, so one pixel for each unit of the figure.
-    WgpuMakie.activate!(; viewer = VIEWER, visible = false, px_per_unit = 1)
+    WgpuMakie.activate!(; visible = false, px_per_unit = 1)
 
     @testset "A figure can be shown in each format that it offers" begin
         fig = scatter(1:3)
@@ -518,8 +495,7 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
         @test img_start != img_end
     end
 
-    ## The Rust viewer needs 160 MB in one buffer for this, and Mesa, which draws without a graphics card, allows 128 MB.
-    VIEWER === :rust && !Sys.isapple() || @testset "A picture shows the last one of 10 million markers" begin
+    @testset "A picture shows the last one of 10 million markers" begin
         ## Only the last marker is within the limits of the axis.
         points = fill(Point2f(-1, -1), 10_000_000)
         points[end] = Point2f(0.5, 0.5)
@@ -1020,7 +996,7 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
             scatter(first_fig[1, 1], 1:10; color = :red, markersize = 30)
             display(first_fig; visible = true)
             first_screen = Makie.getscreen(first_fig.scene)
-            window = window_of(first_screen)
+            window = first_screen.window
             is_red(c) = red(c) > 0.7 && green(c) < 0.3 && blue(c) < 0.3
             @test count(is_red, Makie.colorbuffer(first_screen)) > 0
 
@@ -1028,7 +1004,7 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
             lines(second_fig[1, 1], 1:10)
             display(second_fig; visible = true)
             second_screen = Makie.getscreen(second_fig.scene)
-            @test window_of(second_screen) === window
+            @test second_screen.window === window
             @test isopen(second_screen)
             @test !isopen(first_screen)
             @test isnothing(Makie.getscreen(first_fig.scene))
@@ -1037,13 +1013,13 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
 
             # A screen of its own opens a window of its own.
             own_screen = display(WgpuMakie.Screen(; visible = true), Figure())
-            @test window_of(own_screen) !== window
+            @test own_screen.window !== window
             @test isopen(second_screen)
             close(own_screen)
 
             # The first figure takes the window back.
             display(first_fig; visible = true)
-            @test window_of(Makie.getscreen(first_fig.scene)) === window
+            @test Makie.getscreen(first_fig.scene).window === window
             @test !isopen(second_screen)
 
             # Once the window is closed, the next figure opens a new one.
@@ -1051,10 +1027,10 @@ window_of(screen::WgpuMakie.JuliaScreen) = screen.window
             third_fig = Figure()
             display(third_fig; visible = true)
             third_screen = Makie.getscreen(third_fig.scene)
-            @test isopen(third_screen) && window_of(third_screen) !== window
+            @test isopen(third_screen) && third_screen.window !== window
             close(third_screen)
         end
     end
 
-    WgpuMakie.activate!(; viewer = :julia)
+    WgpuMakie.activate!()
 end

@@ -11,7 +11,7 @@ on(character -> push!(pressed, "typed-$character"), events(fig).unicode_input)
 
 say(letter, text = "") = (println(stdout, letter, text); flush(stdout))
 send(bytes) = say('M', base64encode(bytes))
-screen = WgpuMakie.display_in_client(send, fig; size = (600, 450), viewer = :julia)
+screen = WgpuMakie.display_in_client(send, fig; size = (600, 450))
 for line in eachline(stdin)
     letter, text = line[1], line[2:end]
     letter == 'E' && WgpuMakie.receive!(screen, base64decode(text))

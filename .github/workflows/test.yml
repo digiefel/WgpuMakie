@@ -1,7 +1,5 @@
-# Run the tests of the Julia viewer on macOS. On Linux and Windows, build the Rust viewer library and run all Julia
-# tests with the GPU drivers that the runners have: Mesa's lavapipe on Linux, which draws with the CPU through
-# Vulkan, and WARP on Windows, which draws with the CPU through DirectX 12. The test of the Rust web viewer needs
-# its own build and Chrome, so it runs on a developer's computer only.
+# Run the tests with the graphics drivers that the runners have: Metal on macOS, Mesa's lavapipe on Linux, which draws with the CPU
+# through Vulkan, and WARP on Windows, which draws with the CPU through DirectX 12.
 name: test
 
 on:
@@ -15,7 +13,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # The core of the Julia viewer and the functions of Makie, as WebAssembly for web pages. All jobs use these files, because `save` puts them
+  # The core of the viewer and the functions of Makie, as WebAssembly for web pages. All jobs use these files, because `save` puts them
   # into a page, and those of the last release can be older than the code.
   web:
     runs-on: ubuntu-22.04
@@ -32,7 +30,7 @@ jobs:
           name: web
           path: web/*.wasm
 
-  # The Julia viewer in a web page: draw figures with it in Chromium. The processor
+  # The viewer in a web page: draw figures with it in Chromium. The processor
   # draws, both in the browser and for the pictures that the page has to match.
   page:
     needs: web
@@ -60,26 +58,6 @@ jobs:
       - run: julia --project=test/web test/web/saved.jl /tmp/saved
       - run: node test/web/saved.mjs /tmp/saved
 
-  # The Julia viewer, without the Rust code. The other job runs these tests on Linux and Windows.
-  desktop:
-    needs: web
-    runs-on: macos-latest
-    # A shader that hangs the graphics card would otherwise hold one of the few macOS machines for six hours.
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: web
-          path: web
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: "1.13"
-      - uses: julia-actions/cache@v2
-      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=gen/core gen/core/build.jl library
-      - run: julia --project=. -e 'using Pkg; Pkg.test(test_args = ["desktop"])'
-
   test:
     needs: web
     strategy:
@@ -87,8 +65,10 @@ jobs:
       matrix:
         # The graphics driver of Ubuntu 22.04 (Mesa 23.2) gives a shader for computations the wrong depths of a picture. The viewer then
         # draws large plots whole, and the tests of the hidden pieces fail.
-        runner: [ubuntu-24.04, windows-latest]
+        runner: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.runner }}
+    # A shader that hangs the graphics card would otherwise hold a machine for six hours.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -98,13 +78,6 @@ jobs:
         with:
           name: web
           path: web
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates
-      - run: cargo build --release --locked -p wgpu-makie-library
-        working-directory: crates
-      - run: cargo test --release --locked -p wgpu-makie-proto -p wgpu-makie-scene
-        working-directory: crates
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
@@ -112,11 +85,10 @@ jobs:
       - name: Install a display server and lavapipe
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
-      # The library of the Julia viewer.
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl library
       - name: Julia tests
         run: |
           run=""
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
-          $run julia --project=. -e 'using Pkg; Pkg.test(test_args = ["native"])'
+          $run julia --project=. -e 'using Pkg; Pkg.test()'

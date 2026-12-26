@@ -24,32 +24,6 @@ os = "windows"
     sha256 = "40a9020c3533708525f3b4b283c3df702d2bd084fc811aa17cd05f80c292f656"
     url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.8.0/wgpu-makie-desktop-x86_64-w64-mingw32.tar.gz"
 
-[[wgpu_makie_viewer]]
-arch = "aarch64"
-git-tree-sha1 = "f9143c1829d7ec62e8be2ef7c230eb75cc46e114"
-os = "macos"
-
-    [[wgpu_makie_viewer.download]]
-    sha256 = "5be3817021c03a0d15b34e2c7c65ae5f11ebade84ac934bbc9b8ec5763b1d1d9"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.8.0/wgpu-makie-viewer-aarch64-apple-darwin.tar.gz"
-[[wgpu_makie_viewer]]
-arch = "x86_64"
-git-tree-sha1 = "f8e86777c31191b6844be2cab526fadc4a55f44e"
-libc = "glibc"
-os = "linux"
-
-    [[wgpu_makie_viewer.download]]
-    sha256 = "033f2a304716ae21ea30b04174c28ecc6b145e00df56a5c35368c95d70dcb7e5"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.8.0/wgpu-makie-viewer-x86_64-linux-gnu.tar.gz"
-[[wgpu_makie_viewer]]
-arch = "x86_64"
-git-tree-sha1 = "003a3573d1fc957ee3a72e4781451470bf3569ba"
-os = "windows"
-
-    [[wgpu_makie_viewer.download]]
-    sha256 = "cfa0af47c5a0e1ea102c909e402ad44ad8e79354ea9b52734458078998e7de26"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.8.0/wgpu-makie-viewer-x86_64-w64-mingw32.tar.gz"
-
 [wgpu_makie_web]
 git-tree-sha1 = "564fb9205d11a394976b406e2f9322ae2431ed80"
 

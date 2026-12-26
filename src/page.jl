@@ -8,7 +8,7 @@
 #       │ what changed in the figure, such as the limits of an axis ─────▶ │ draws it again
 #       │ ◀────────────────────────── confirm!: it has the first 2 messages │
 #
-# For Julia, a page is a window of a [`JuliaScreen`](@ref). It has no screen whose refreshes could say when to look for changes, so
+# For Julia, a page is a window of a [`Screen`](@ref). It has no screen whose refreshes could say when to look for changes, so
 # a timer does.
 #
 # A message takes a while to the page, and its confirmation takes a while back. So Julia sends the next changes before the page has

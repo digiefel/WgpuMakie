@@ -1,6 +1,6 @@
 # # The figure description
 #
-# The viewer in Julia draws a *figure description*: a tree of parts that says what the figure is. `figure.jl` in the folder
+# The viewer draws a *figure description*: a tree of parts that says what the figure is. `figure.jl` in the folder
 # `viewer` shows its messages. This file writes them from a Makie figure:
 #
 #     Makie figure ──▶ scenes, plots and their arrays, each with a number ──▶ messages in a `Batch`
@@ -281,6 +281,13 @@ function listen(scene::Scene, description)
     return Any[on(_ -> mark!(description), part; priority = 1000) for part in parts]
 end
 mark!(description::Description) = (@atomic description.changed = true; description.tell(); nothing)
+
+# How far the viewer moves the scene, and the scenes inside it, to the right and up. The contents of the
+# scene stay the same, so a scroll sends one number. A camera with the field `scroll_offset`, such as that
+# of a `ScrollArea` of Grafico, sets it.
+scroll_offset(scene::Scene) = scroll_offset(Makie.cameracontrols(scene))
+scroll_offset(camera) = hasproperty(camera, :scroll_offset) ? camera.scroll_offset : nothing
+scene_offset(scene::Scene) = (offset = scroll_offset(scene); isnothing(offset) ? Vec2f(0) : Vec2f(offset[]))
 
 function put_scene!(batch::Batch, scene::Scene, number, parent, name)
     area, shown = place_of(scene)
