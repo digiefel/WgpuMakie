@@ -24,6 +24,8 @@ export function device(fail = console.error) {
     const requiredFeatures = adapter.features.has('float32-filterable') ? ['float32-filterable'] : []
     const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
     device.onuncapturederror = e => fail(e.error.message)
+    // After a reset of the graphics card, the next figure asks for the card again, and compiles its shaders for it.
+    device.lost.then(() => { device.isLost = true; shared = undefined; pipelines.clear() })
     return device
   })()
 }
