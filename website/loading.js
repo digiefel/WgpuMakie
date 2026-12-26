@@ -9,10 +9,10 @@ import { canDraw } from './helpers.js'
 //     ├──────────────────────────────────┼─────────────────┤
 //      the stars stream into the plot     a wave of light   scrolling begins,
 //                                         runs through them,  and a button shows it.
-//                                         and they start     The wave ends at 7 s
+//                                         and they start     The wave ends at 8 s
 //                                         to turn
 //
-export const STARS = 5, WAVE = 2
+export const STARS = 5, WAVE = 3
 const REST = 1, root = document.documentElement
 let isLoading = true, isWaving = false, end, endWave
 const waved = new Promise(resolve => { endWave = resolve })
