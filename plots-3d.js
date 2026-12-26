@@ -1,5 +1,6 @@
 // Six plots in space, in one figure: `scripts/plots-3d.jl`. A drag anywhere turns the camera of each.
-import { between, canDraw, compile, drag, fitCanvas, isEarly, loop, openViewer, orbit, screenOf, showPictures, still, TURNING } from './helpers.js'
+import { between, canDraw, drag, fitCanvas, isEarly, loop, openViewer, orbit, screenOf, showPictures, still, TURNING } from './helpers.js'
+import { compile } from './loading.js'
 
 export async function plots3d(section) {
   const box = section.querySelector('.grid'), canvas = box.querySelector('canvas')

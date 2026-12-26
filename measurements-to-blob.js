@@ -4,7 +4,8 @@
 //
 //     moment    0 ─── 1 ─── 2 ─── 3 ─── 4 ─── 5 ─── 6 ─── 7
 //     figure    measurements-<moment>         heatmap-to-blob, an animation
-import { between, canDraw, compile, directions, drag, drawMoment, fitCanvas, isEarly, look, openViewer, orbit, present, screenOf, showPictures, still, unitOf } from './helpers.js'
+import { between, canDraw, directions, drag, drawMoment, fitCanvas, isEarly, look, openViewer, orbit, present, screenOf, showPictures, still, unitOf } from './helpers.js'
+import { compile } from './loading.js'
 
 const MOMENTS = ['0.0', '1.0', '1.8', '2.0', '2.5', '3.0', '3.33', '3.66', '3.95', '4.0', '4.25', '4.5', '4.75', '5.0'], CHANGE = 5
 const PICTURES = [...['0.0', '1.0', '2.0', '3.0', '4.0', '5.0'].map(moment => `measurements-to-blob/measurements-${moment}`), 'pictures/stills/scatter-plot', 'pictures/stills/blob']

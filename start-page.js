@@ -7,7 +7,8 @@ import { demos } from './demos.js'
 import { logo } from './makie-logo.js'
 import { size } from './loaded-files.js'
 import { steps } from './arrow-keys-and-buttons.js'
-import { calm, endLoading, loaded, near, way } from './helpers.js'
+import { way } from './helpers.js'
+import { calm, endLoading, loaded, near } from './loading.js'
 
 // First the length of all sections, because the browser chooses from them where scrolling ends.
 for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(section)
