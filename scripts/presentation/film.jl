@@ -3,8 +3,8 @@
 using WgpuMakie, WebGPU, WgpuMakie.Makie, WgpuMakie.Makie.Colors
 import WgpuMakie.Makie.GeometryBasics as GB
 using WgpuMakie.Makie.GeometryBasics: Mat4d, Vec4d
-using LinearAlgebra, Random, JSON
-WgpuMakie.activate!(viewer = :julia)
+using LinearAlgebra, Random, JSON, MsgPack
+WgpuMakie.activate!()
 
 const W, H = 1280, 720
 const GROUND, INK, DIM, LINE, CODE = "#0b0b0e", "#ededf0", "#8f8f9a", "#2a2a33", "#17171c"
