@@ -40,7 +40,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test size(Makie.FileIO.load(file)) == (200, 400)
     end
 
-    @testset "A page has the figure as the user zoomed it" begin
+    @testset "A browser has the figure as the user zoomed it" begin
         fig = scatter(1:3)
         fig.axis.targetlimits[] = Rect2d(0, 0, 10, 10)
         save(tempname() * ".html", fig; update = false)
@@ -337,17 +337,17 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
                 :changed
             end
             @test result === :changed && ax.finallimits[].widths[1] ≈ 20
-            ## The first pictures may need new shaders.
-            start = screen.window.pictures
-            @test eventually(() -> screen.window.pictures >= start + 3)
-            start = (Desktop.look_up!(screen.window); screen.window.pictures)
+            ## The first frames may need new shaders.
+            start = screen.window.frames
+            @test eventually(() -> screen.window.frames >= start + 3)
+            start = (Desktop.look_up!(screen.window); screen.window.frames)
             ## Garbage, and no pause in which another task of Julia could run.
             ends, kept = time() + 0.5, Any[]
             while time() < ends
                 length(kept) > 100_000 ? empty!(kept) : push!(kept, rand(10))
             end
             Desktop.look_up!(screen.window)
-            @test screen.window.pictures > start + 5
+            @test screen.window.frames > start + 5
             @test eventually(() -> screen.window.is_drawn) && !screen.window.has_failed
             ## Another one begins before the end of the first.
             WgpuMakie.play!(() -> limits!(ax, 0, 5, 0, 5), fig; duration = 0.5)
@@ -362,7 +362,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             own = display(WgpuMakie.Screen(), changing)
             @test eventually(() -> own.window.is_drawn)
             timeline = Grafico.plan(Grafico.to(changing => line([4, 3, 2, 1]); duration = 1))
-            start = own.window.pictures
+            start = own.window.frames
             display(timeline)
             ## The library plays the change, so Makie's figure is the new one from the start.
             @test eventually(() -> 0 < timeline.time[] < 1)
@@ -370,7 +370,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test drawn[1][] == Point2d[(1, 4), (2, 3), (3, 2), (4, 1)]
             @test own.plays_until > time()
             @test eventually(() -> timeline.time[] == 1 && (Desktop.look_up!(own.window); own.window.is_drawn))
-            @test own.window.pictures > start + 5 && !own.window.has_failed
+            @test own.window.frames > start + 5 && !own.window.has_failed
             ## If the user stops the timeline, the window shows the figure of that time at once.
             slower = Grafico.plan(Grafico.to(changing => line([1, 2, 3, 4]); duration = 60))
             display(slower)
@@ -401,7 +401,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
-    @testset "A tick tells whether the figure got a new picture" begin
+    @testset "A tick tells whether the figure got a new frame" begin
         fig = Figure(size = (300, 200))
         points = Observable([Point2f(1, 1), Point2f(2, 2)])
         scatter!(Axis(fig[1, 1]; limits = (0, 3, 0, 3)), points)
@@ -411,7 +411,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             moves[] && (points[] = [Point2f(1, 1), Point2f(2, 1 + length(states) % 2)])
         end
         screen = WgpuMakie.display_in_client(identity, fig; size = (300, 200))
-        ## The page draws each message at once.
+        ## The browser draws each message at once.
         last_are(state) = (WgpuMakie.confirm!(screen, 1_000_000); length(states) > 10 && all(==(state), states[(end - 5):end]))
         @test eventually(() -> last_are(Makie.RegularRenderTick))
         moves[] = false
@@ -419,14 +419,14 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         close(screen)
     end
 
-    @testset "A page gets the figure and its changes, one after the other" begin
+    @testset "A browser gets the figure and its changes, one after the other" begin
         fig = Figure(size = (300, 200))
         color = Observable(:red)
         scatter!(Axis(fig[1, 1]), 1:3; color)
         messages = Vector{UInt8}[]
         screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200))
         @test length(messages) == 1
-        ## The page has 2 pixels for each point.
+        ## The browser has 2 pixels for each point.
         WgpuMakie.receive!(screen, reinterpret(UInt8, [0.0, 0, 2, 0, 1, 0, 800, 600]))
         color[] = :blue
         sleep(0.2)
@@ -438,7 +438,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test eventually(() -> isempty(WgpuMakie.SCREENS))
     end
 
-    @testset "A page gets the changes while the main thread computes" begin
+    @testset "A browser gets the changes while the main thread computes" begin
         color = Observable(:red)
         sent = Threads.Atomic{Int}(0)
         fig = scatter(1:3; color).figure
@@ -455,7 +455,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         close(screen)
     end
 
-    @testset "A page far away gets the next changes early" begin
+    @testset "A browser far away gets the next changes early" begin
         color = Observable(:red)
         arrived = Channel{Float64}(Inf)
         screen = WgpuMakie.display_in_client(bytes -> Base.put!(arrived, time()), scatter(1:3; color).figure; size = (300, 200))
@@ -476,7 +476,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         wait(page)
     end
 
-    # Send messages to a page for 10 seconds of a clock that only this function moves, so a busy computer changes nothing. The page draws
+    # Send messages to a browser for 10 seconds of a clock that only this function moves, so a busy computer changes nothing. The browser draws
     # one message after the other, each in `duration(sent, is_alone)` seconds. The result is how many were under way at most after 5 s.
     function most_under_way(duration)
         page = WgpuMakie.Page(identity, 300, 200)
@@ -496,13 +496,13 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         return most
     end
 
-    @testset "A slow page waits for few messages" begin
+    @testset "A slow browser waits for few messages" begin
         @test most_under_way((sent, is_alone) -> 0.1) <= 3
         ## Also after it was slower for a moment.
         @test most_under_way((sent, is_alone) -> 3 < sent < 4 && is_alone ? 0.4 : 0.1) <= 3
     end
 
-    @testset "A page whose connection fails closes, and the others go on" begin
+    @testset "A browser whose connection fails closes, and the others go on" begin
         color = Observable(:red)
         connected = Ref(true)
         messages = Vector{UInt8}[]
@@ -518,12 +518,12 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         close(other)
     end
 
-    # The events of a page: the pointer at `place` in the figure, and the left button going down or up.
+    # The events of a browser: the pointer at `place` in the figure, and the left button going down or up.
     moved(fig, place) = [2.0, 0, place[1], size(fig.scene)[2] - place[2]]
     button(pressed) = [3.0, 0, pressed, 0]
     do!(screen, events...) = (WgpuMakie.receive!(screen, reinterpret(UInt8, reduce(vcat, events; init = Float64[]))); WgpuMakie.confirm!(screen, 1_000_000))
     middle(area) = minimum(area) .+ widths(area) ./ 2
-    # Show the figure in a page, and give the screen and a function that presses a button of the bar.
+    # Show the figure in a browser, and give the screen and a function that presses a button of the bar.
     function with_tools(use, fig; options...)
         screen = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene), options...)
         try
@@ -736,7 +736,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
-    @testset "`fps = true` shows how many pictures the window drew in the last second" begin
+    @testset "`fps = true` shows how many frames the window drew in the last second" begin
         fig = scatter(1:3; figure = (; size = (300, 200)))
         points, scene = fig.plot, Makie.get_scene(fig)
         for (options, is_shown) in ((; fps = true) => true, (; fps = true, toolbar = false) => true, (;) => false)
@@ -744,7 +744,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
                 shown() = parse(Int, chopsuffix(only(screen.rate.label.text[]), " FPS"))
                 @test is_shown ? eventually(() -> !isnothing(screen.rate) && !isempty(only(screen.rate.label.text[]))) : isnothing(screen.rate)
                 is_shown || return
-                ## A still figure needs no picture for the number.
+                ## A still figure needs no frame for the number.
                 sleep(1.2)
                 before = shown()
                 sleep(0.3)

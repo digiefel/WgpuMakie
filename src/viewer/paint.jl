@@ -8,7 +8,7 @@
 #     color of the marker at the pixel ───────────▶  fn painted(color, place, within, piece) -> vec4f
 #     color * how much the marker covers  ◀────────  the other color
 #
-# A painter also gets numbers from a buffer of its own. The first is the time in seconds since its first picture, or the moment of a transition from 0
+# A painter also gets numbers from a buffer of its own. The first is the time in seconds since its first frame, or the moment of a transition from 0
 # to 1, and then come the parameters that its writer gave it.
 
 # The fields come in this order: `parameters` and `text`.
@@ -45,7 +45,7 @@ function has_painter(figure::At{Figure})
     return false
 end
 
-# Begin the time of the painters of a figure with its first picture.
+# Begin the time of the painters of a figure with its first frame.
 function start_painters!(figure::At{Figure}, now::Float64)
     for plot in figure.plots
         plot.exists && has_painter(plot) && plot.painter.began < 0 && (plot.painter.began = now)
@@ -53,7 +53,7 @@ function start_painters!(figure::At{Figure}, now::Float64)
     return nothing
 end
 
-# Send the numbers of the painter for this picture. The buffer is made anew if it has another size.
+# Send the numbers of the painter for this frame. The buffer is made anew if it has another size.
 function send_painter!(core::At{Core}, plot::At{Plot})
     painter, numbers = plot.painter, empty!(core.numbers)
     push!(numbers, plot.moment >= 0 ? plot.moment : painter.began < 0 ? 0.0f0 : Float32(core.now - painter.began))

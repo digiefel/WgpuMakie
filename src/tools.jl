@@ -1,6 +1,6 @@
 # # The tools of a figure
 #
-# While the pointer is over a figure in a window or in a page, a bar with a button for each tool shows in its corner:
+# While the pointer is over a figure in a window or in a browser, a bar with a button for each tool shows in its corner:
 #
 #     ┌───────────────────────────────────┐
 #     │ title of the figure     ┌───────┐ │
