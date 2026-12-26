@@ -1,0 +1,223 @@
+// Open the web pages of `saved.jl` as a reader does, straight from the disk, and compare them with the pictures that Julia saved. The processor
+// draws, so it needs no graphics card. Playwright has to be installed.
+//
+//     node test/web/saved.mjs <folder of saved.jl>
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const { chromium } = createRequire(import.meta.url)('playwright')
+const folder = resolve(process.argv[2]), software = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-sandbox']
+const browser = await chromium.launch({ args: software }), compare = await browser.newPage()
+
+let failed = 0
+const check = (what, ok, ...more) => { failed += !ok; console.log(ok ? 'ok   ' : 'FAIL ', what, ...more) }
+
+/** The share of the pixels that differ by more than 20 of 255 between two PNG files. */
+const difference = (...files) => compare.evaluate(async files => {
+  const [a, b] = await Promise.all(files.map(async file => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${file}`)).blob())
+    const pen = new OffscreenCanvas(picture.width, picture.height).getContext('2d')
+    pen.drawImage(picture, 0, 0)
+    return pen.getImageData(0, 0, picture.width, picture.height).data
+  }))
+  if (a.length !== b.length) return 1
+  let wrong = 0
+  for (let i = 0; i < a.length; i += 4) wrong += [0, 1, 2].some(k => Math.abs(a[i + k] - b[i + k]) > 20)
+  return wrong / (a.length / 4)
+}, files.map(file => file.toString('base64')))
+const saved = name => readFileSync(`${folder}/${name}.png`)
+const matches = async (what, picture, name) => { const share = await difference(picture, saved(name)); check(what, share < 0.01, `${(100 * share).toFixed(2)} % of the pixels differ`) }
+
+async function open(name, width, height, { using = browser, isDrawn = true, ...options } = {}) {
+  const page = await using.newPage({ viewport: { width, height }, ...options }), errors = []
+  page.on('console', message => message.type() === 'error' && errors.push(message.text()))
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(pathToFileURL(`${folder}/${name}.html`).href)
+  if (isDrawn) await page.waitForSelector('canvas', { timeout: 30000 }).catch(() => { throw new Error(`The figure was not drawn. ${errors.join('\n').slice(-2000)}`) })
+  // Two frames, so that the picture is on the screen.
+  const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await settle()
+  return { page, errors, settle }
+}
+
+{
+  const { page, errors, settle } = await open('flat', 400, 300)
+  await matches('a page shows the figure', await page.screenshot(), 'flat')
+  check('the title of the page is text', await page.title() === '1 < 2 & "more"', await page.title())
+  await page.setViewportSize({ width: 1000, height: 600 })
+  await settle()
+  const box = await page.locator('canvas').boundingBox(), size = await page.evaluate(() => [document.querySelector('canvas').width, document.querySelector('canvas').height])
+  check('the figure fills a larger window, sharp and in its own shape', box.x === 100 && box.width === 800 && box.height === 600 && String(size) === '800,600', box, size)
+  check('no errors', !errors.length, ...errors)
+}
+{
+  const { page, errors, settle } = await open('space', 600, 300, { hasTouch: true })
+  await matches('a page shows scenes in space', await page.screenshot(), 'space')
+  const touch = await page.context().newCDPSession(page), finger = (type, ...at) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: at.length ? [{ x: at[0], y: at[1] }] : [] })
+  await finger('touchStart', 450, 100)
+  for (const y of [110, 130, 160]) await finger('touchMove', 450, y)
+  await finger('touchEnd')
+  await settle()
+  await matches('a finger that moves down leaves the scene to scroll the page', await page.screenshot(), 'space')
+  await page.mouse.move(100, 100)
+  await page.mouse.down()
+  await page.mouse.move(200, 140, { steps: 5 })
+  await page.mouse.up()
+  await finger('touchStart', 400, 100)
+  for (const share of [0.3, 0.6, 1]) await finger('touchMove', 400 + 100 * share, 100 + 40 * share)
+  await finger('touchEnd')
+  await settle()
+  await matches('the mouse and a finger turn a scene each, as in Makie', await page.screenshot(), 'space-turned')
+  check('no errors', !errors.length, ...errors)
+}
+{
+  const { page, errors } = await open('animation', 400, 300), first = await page.screenshot()
+  await page.waitForTimeout(500)
+  check('an animation runs', await difference(first, await page.screenshot()) > 0.01)
+  check('no errors', !errors.length, ...errors)
+}
+{
+  const using = await chromium.launch({ args: ['--disable-features=WebGPU', '--no-sandbox'] }), { page } = await open('flat', 400, 300, { using, isDrawn: false })
+  await page.waitForTimeout(500)
+  check('without WebGPU there is no canvas', await page.locator('canvas').count() === 0)
+  await matches('without WebGPU, the page shows the picture of the figure', await page.screenshot(), 'flat')
+  await using.close()
+}
+
+// ## Another page, with several figures in one viewer
+{
+  const own = '<!doctype html><title>Own page</title><style>body { margin: 0 }</style><canvas></canvas>'
+  const server = createServer((request, response) => {
+    const file = folder + request.url, isThere = existsSync(file) && request.url !== '/'
+    response.setHeader('content-type', request.url.endsWith('.js') ? 'text/javascript' : 'text/html')
+    response.end(isThere ? readFileSync(file) : own)
+  })
+  await new Promise(resolve => server.listen(0, resolve))
+  const address = `http://localhost:${server.address().port}/`, page = await browser.newPage({ viewport: { width: 600, height: 300 } }), errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => message.type() === 'error' && !message.text().includes('favicon') && errors.push(message.text()))
+  await page.goto(address)
+  await page.evaluate(async () => {
+    const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
+    window.viewer = await open(canvas)
+    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'empty'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    /** Draw as a page does, and return the picture as a PNG in Base64. */
+    window.show = async (first, second, moment) => {
+      [canvas.width, canvas.height] = first.size
+      await viewer.compile(...new Set([first, second ?? first]))
+      viewer.draw(first, second, moment)
+      return canvas.toDataURL().split(',')[1]
+    }
+  })
+  /** Draw what a function of the page returns, after it has changed something. */
+  const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...await (${code})()) })()`), 'base64')
+
+  check('two figures with the same points share their files', readdirSync(`${folder}/figures`).filter(file => file.endsWith('.bin')).length === 2, readdirSync(`${folder}/figures`))
+  await matches('the first figure', await show('() => [before]'), 'before')
+  await matches('the second figure', await show('() => [before, after, 1]'), 'after')
+  const wide = await page.evaluate(async () => {
+    const canvas = document.querySelector('canvas'), middle = Object.assign(document.createElement('canvas'), { width: 400, height: 300 })
+    canvas.width = 700
+    viewer.draw(figures.after)
+    middle.getContext('2d').drawImage(canvas, -150, 0)
+    return middle.toDataURL().split(',')[1]
+  })
+  await matches('a figure lies in the middle of a wider canvas', Buffer.from(wide, 'base64'), 'after')
+  const between = await show('() => [before, after, 0.5]')
+  check('a moment between two figures', await difference(between, saved('before')) > 0.01 && await difference(between, saved('after')) > 0.01)
+  await matches('arrays, a color, a width and a size change', await show(`async () => {
+    const [dots, line] = before.content[0].scene.plots, positions = await dots.positions, color = await dots.color
+    dots.change({ positions: positions.map((_, i) => positions[i ^ 1]), color: color.map(value => 1 - value), markersize: 14 })
+    line.change({ linewidth: 5, color: [1, 0, 0, 1] })
+    return [before]
+  }`), 'before-changed')
+  await matches('a figure with the same points keeps its own', await show('() => [after]'), 'after')
+  const made = await page.evaluate(async () => {
+    const make = GPUDevice.prototype.createBuffer, sizes = []
+    GPUDevice.prototype.createBuffer = function (settings) { sizes.push(settings.size); return make.call(this, settings) }
+    figures.again = await viewer.load('after.html')
+    GPUDevice.prototype.createBuffer = make
+    return Math.max(0, ...sizes)
+  })
+  check('the graphics card keeps equal arrays of two figures once', made < 16 * 1024, made)
+  await matches('the second of them shows the points', await show('() => [figures.again]'), 'after')
+  await matches('data arrives in an empty figure', await show(`async () => {
+    const { empty } = figures, points = []
+    for (let i = 0; i <= 20; i++) {
+      points.push(i / 2, Math.sin(i / 2))
+      for (const plot of empty.content[0].scene.plots) plot.change({ positions: new Float32Array(points) })
+      viewer.draw(empty)
+    }
+    return [empty]
+  }`), 'filled')
+  check('the page reads the points that it sent', await page.evaluate(async () => {
+    const points = await figures.empty.content[0].scene.plots[0].positions
+    return points.length === 42 && points.every((value, i) => value === Math.fround(i % 2 ? Math.sin((i - 1) / 4) : i / 4))
+  }))
+  await matches('the limits of a flat scene change', await show(`() => {
+    figures['flat-scene'].content[0].scene.change({ limits: [2, 5, -2, 2] })
+    return [figures['flat-scene']]
+  }`), 'flat-scene-changed')
+  await matches('cameras with all settings', await show('() => [cameras]'), 'cameras')
+  await matches('a camera moves as in Makie', await show(`() => {
+    for (const { scene } of cameras.content) scene.change({ eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
+    return [cameras]
+  }`), 'cameras-changed')
+  const prepared = await page.evaluate(async names => {
+    const { open } = await import('./figures/viewer.js'), canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 200 })
+    const viewer = await open(canvas), both = await Promise.all(names.map(name => viewer.load(`${name}.html`)))
+    await viewer.compile(...both)
+    const pictures = both.map(figure => (viewer.draw(figure), canvas.toDataURL().split(',')[1]))
+    viewer.close()
+    return pictures
+  }, ['prepared-first', 'prepared-second'])
+  await matches('two figures whose shaders are compiled together: the first', Buffer.from(prepared[0], 'base64'), 'prepared-first')
+  await matches('two figures whose shaders are compiled together: the second', Buffer.from(prepared[1], 'base64'), 'prepared-second')
+  const wait = () => page.waitForTimeout(300)
+  const point = 'figures.animation.content[0].scene.plots[0].positions.then(points => [points[0], points[1]])', [x, y] = await page.evaluate(point)
+  await show('() => [animation]')
+  await wait()
+  await show('() => [animation]')
+  const moved = await page.evaluate(point)
+  check('the page reads the points that a shader has moved', moved[0] !== x && moved[1] === y, [x, y], moved)
+  const still = await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }")
+  await wait()
+  check('a parameter stops a shader', await difference(still, await show('() => [animation]')) === 0)
+  await show("() => { animation.content[0].scene.plots[0].change({ speed: 0.01 }); return [animation] }")
+  await wait()
+  check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
+  const { green, speed } = await page.evaluate("(({ green, speed }) => ({ green, speed }))(figures.animation.content[0].scene.plots[0])")
+  check('a parameter changes the function for pixels', green === 0.5 && Math.fround(speed) === Math.fround(0.01) &&
+    await difference(await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }"),
+      await show("() => { animation.content[0].scene.plots[0].change({ green: 0 }); return [animation] }")) > 0.01, green, speed)
+  check('a plot disappears', await difference(still, await show("() => { animation.content[0].scene.plots[0].change({ visible: false }); return [animation] }")) > 0.01)
+  // The graphics card finishes a picture when the test says so.
+  const busy = await page.evaluate(async () => {
+    const canvas = document.querySelector('canvas'), { before, after } = figures, real = GPUQueue.prototype.onSubmittedWorkDone, finish = []
+    const refresh = async count => { while (count--) await new Promise(requestAnimationFrame) }
+    ;[canvas.width, canvas.height] = before.size
+    await viewer.compile(before, after)
+    await new Promise(done => setTimeout(done, 200))
+    GPUQueue.prototype.onSubmittedWorkDone = () => new Promise(done => finish.push(done))
+    const drawn = [viewer.draw(before), viewer.draw(before)], first = canvas.toDataURL()
+    const later = viewer.draw(after), kept = canvas.toDataURL() === first
+    await refresh(4)
+    const waited = finish.length === 2
+    finish[0]()
+    await refresh(4)
+    const drewItself = finish.length === 3
+    GPUQueue.prototype.onSubmittedWorkDone = real
+    finish.forEach(done => done())
+    return { drawn, later, kept, waited, drewItself }
+  })
+  check('a picture waits while two are unfinished, and then the viewer draws it', String(busy.drawn) === 'false,false' && busy.later && busy.kept && busy.waited && busy.drewItself, busy)
+  for (const [what, change] of [['name', '{ size: 3 }'], ['number of values', '{ positions: new Float32Array(3) }']])
+    check(`a wrong ${what} is an error`, await page.evaluate(`(() => { try { figures.before.content[0].scene.plots[0].change(${change}) } catch { return true } })()`))
+  check('no errors', !errors.length, ...errors)
+  server.close()
+}
+await browser.close()
+process.exit(failed ? 1 : 0)

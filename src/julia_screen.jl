@@ -146,7 +146,7 @@ function Makie.colorbuffer(screen::JuliaScreen, format::Makie.ImageStorageFormat
 end
 
 function Makie.backend_show(::Union{Screen, JuliaScreen}, ::IO, ::MIME"image/svg+xml", ::Scene, figure = nothing)
-    return error("WgpuMakie saves figures as PNG files.")
+    return error("WgpuMakie saves figures as PNG files, and as web pages with the ending `.html`.")
 end
 
 function attach!(screen::JuliaScreen, scene::Scene, figure)

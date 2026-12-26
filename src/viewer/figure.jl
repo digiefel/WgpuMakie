@@ -24,8 +24,21 @@ struct ArrayPart <: Record
     made::Int
     # Whether a transition that plays still needs the values, so that new ones go to another buffer: see `play.jl`.
     is_kept::Bool
+    # The texture that a volume reads the values from, or 0, its sides, and whether it has the values of the buffer: see `fill_texture!`.
+    texture::UInt32
+    counts::NTuple{3, Int}
+    is_copied::Bool
+    # Whether a transition computes the values.
+    is_between::Bool
+    # Whether it has the values that first came, whether arrays of other figures use the same buffer, and whether the message with these values has
+    # yet to come: see `share_array!`.
+    is_first::Bool
+    is_shared::Bool
+    is_waiting::Bool
 end
-ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0, false)
+ArrayPart(buffer, source, size, dims, bytes, made, is_between = false) =
+    ArrayPart(buffer, source, size, dims, bytes, made, false, 0, (0, 0, 0), false, is_between, false, false, false)
+ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
 # The distances along a dashed line, and the three computations that find them: see `lengths.wgsl`. `count` is the number of
@@ -130,6 +143,8 @@ struct Plot <: Record
     depth::Float64
     has_layers::Bool
     way::Way
+    # Whether its pieces are many small spheres, which need no triangles: see `large.jl`.
+    are_small_balls::Bool
     # Whether only the nearest marker in each place is drawn.
     keeps_nearest::Bool
     selection::Selection
@@ -341,6 +356,13 @@ struct Play <: Record
     moment::Float32
 end
 
+# What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next picture will be.
+struct Answer <: Record
+    commands::Address
+    words::Int
+    next::Int
+end
+
 """
 The core of the viewer: everything that it keeps, at one place in memory. [`Viewer`](@ref) is a core for a Julia session, and
 `library.jl` has the functions for programs without Julia and for web pages. A core can hold several figures, its *states*, and
@@ -365,6 +387,8 @@ struct Core <: Record
     # The size of the picture in pixels, and the pixels of a unit of the figure.
     size::NTuple{2, Int}
     px::Float32
+    # Where the lower left corner of the figure is in the picture, in pixels.
+    corner::NTuple{2, Float32}
     # The size of the textures for see-through plots, which exist once a figure has one.
     sum_size::NTuple{2, Int}
     # The size of the last picture of numbers.
@@ -381,6 +405,8 @@ struct Core <: Record
     fewest_pieces::Int
     # The most bytes that a buffer can have on this graphics card.
     largest_buffer::Int
+    # Whether this graphics card can mix the values of a texture of decimal numbers.
+    mixes_values::Bool
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -388,6 +414,7 @@ struct Core <: Record
     # Lists that are written over again and again, so that a picture needs no new memory. `message` is for a program without
     # Julia: see `library.jl`.
     message::Items{UInt8}
+    answer::Answer
     shader::Items{UInt8}
     numbers::Items{Float32}
     shares::Items{Float32}
@@ -401,16 +428,19 @@ end
 
 # Every graphics card allows 128 MB in a buffer.
 const EVERY_CARD_ALLOWS = 2^27
-"Make a core in new memory from the host, whose graphics card allows `largest_buffer` bytes in a buffer."
-function open_core(largest_buffer::Int)
+"""
+Make a core in new memory from the host. Its graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values` tells whether it can mix the
+values of a texture of decimal numbers.
+"""
+function open_core(largest_buffer::Int, mixes_values::Bool)
     core = At{Core}(take(sizeof(Core)))
     address(core) == 0 && fault()
     store!(address(core.region), Region())
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, false,
-        Reader(0, 0, 0), Items{UInt8}(region), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
+        Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
     return core
@@ -444,10 +474,7 @@ next number. Returns the commands that fill buffers from the arrays that belong 
 """
 function read!(core::At{Core}, bytes::Address, count::Int, state::Int)
     open_list!(core)
-    while length(core.states) < state
-        push!(core.states, new!(core.region, Figure(core.region)))
-    end
-    core.figure = core.states[state]
+    core.figure = state_part!(core, state)
     core.figure.version += 1
     r = core.reader
     r.start, r.at, r.stop = bytes, bytes, after(bytes, count)
@@ -458,6 +485,13 @@ function read!(core::At{Core}, bytes::Address, count::Int, state::Int)
     end
     core.finished = true
     return core.commands
+end
+
+function state_part!(core::At{Core}, state::Int)
+    while length(core.states) < state
+        push!(core.states, new!(core.region, Figure(core.region)))
+    end
+    return core.states[state]
 end
 
 # A message is a map whose first entry, `op`, says what it does.
@@ -487,6 +521,8 @@ function read_message!(core::At{Core}, r::At{Reader})
         remove_animation!(core, whole!(r))
     elseif op == name"put_plot"
         read_plot!(core, r, count)
+    elseif op == name"change_plot"
+        read_change!(core, r, count)
     elseif op == name"put_scene"
         read_scene!(core, r, count)
     elseif op == name"put_figure"
@@ -539,6 +575,9 @@ check_number(r::At{Reader}, parts::List, number::Int) = number <= length(parts) 
 # The part with this number. A new number is the next one, or one that was removed.
 function array_part!(figure::At{Figure}, r::At{Reader}, number::Int)
     check_number(r, figure.arrays, number)
+    return array_part!(figure, number)
+end
+function array_part!(figure::At{Figure}, number::Int)
     while length(figure.arrays) < number
         push!(figure.arrays, new!(figure.region, ArrayPart()))
     end
@@ -565,22 +604,61 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     element = type == name"f32" ? DECIMAL : type == name"u32" ? WHOLE : BYTES
     array.source = Source(element, width)
     bytes = width * first * others * (element == BYTES ? 1 : 4)
-    if array.buffer == 0 || array.bytes != bytes || array.is_kept
-        keep_buffer!(core, array)
+    if array.is_waiting
+        array.is_waiting = false
+        return nothing
+    end
+    array.is_first = array.made == 0
+    if array.buffer == 0 || array.bytes != bytes || array.is_kept || array.is_shared
+        leave_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
         ## A buffer cannot be empty.
-        buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX)
+        buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX | READ_BACK)
         array.bytes = bytes
         array.made += 1
     end
     has_values && bytes > 0 && fill!(core.commands, array.buffer, number, bytes)
+    array.is_copied = false
     return nothing
 end
+
+# Figures with equal arrays can use one buffer. Before the message with the array `number` of a new figure comes, let it use the buffer of the array `other` of
+# the figure `from`, so that the host needs no values for it. That fails if this one has other values by now, or none. When one of the two gets new values
+# later, it leaves the buffer to the other.
+function share_array!(core::At{Core}, state::Int, number::Int, from::Int, other::Int)
+    source, array = array_part!(state_part!(core, from), other), array_part!(state_part!(core, state), number)
+    source.is_first || return false
+    source.is_shared = true
+    array.buffer, array.bytes, array.made = source.buffer, source.bytes, 1
+    array.is_first = array.is_shared = array.is_waiting = true
+    return true
+end
+
+# The array gets another buffer. The old one stays if others use it. When only one of them is left, the buffer belongs to that one.
+function leave_buffer!(core::At{Core}, array::At{ArrayPart})
+    array.is_shared || return keep_buffer!(core, array)
+    buffer, array.buffer, array.is_shared = array.buffer, UInt32(0), false
+    users, last = 0, array
+    for figure in core.states, part in figure.arrays
+        part.buffer == buffer || continue
+        users += 1
+        last = part
+    end
+    users == 1 && (last.is_shared = false)
+    return nothing
+end
+
 function remove_array!(core::At{Core}, number::Int)
     array = core.figure.arrays[number]
-    keep_buffer!(core, array)
+    leave_buffer!(core, array)
     array.buffer == 0 || drop_buffer!(core.commands, array.buffer)
     array.buffer = 0
+    drop_texture!(core, array)
+    return nothing
+end
+function drop_texture!(core::At{Core}, array::At{ArrayPart})
+    array.texture == 0 || drop_texture!(core.commands, array.texture)
+    array.texture, array.counts, array.is_copied = 0, (0, 0, 0), false
     return nothing
 end
 
@@ -595,7 +673,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
@@ -687,6 +765,34 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     return nothing
 end
 
+# What changes in a plot that the figure has: `number` comes first, and then any of `visible`, `opaque` and `attributes`. All else stays.
+function read_change!(core::At{Core}, r::At{Reader}, count::Int)
+    skip!(r)
+    plot = core.figure.plots[whole!(r)]
+    plot.exists || fault()
+    for _ in 2:count
+        field = name!(r)
+        if field == name"visible"
+            plot.visible = is_true!(r)
+        elseif field == name"opaque"
+            plot.opaque = is_true!(r)
+        elseif field == name"attributes"
+            for _ in 1:map!(r)
+                name = name!(r)
+                ## The new points can have several heights.
+                name == name"position" && (plot.is_flat = false)
+                read_attribute!(plot, KINDS[plot.kind], r, name)
+            end
+        elseif field == name"parameters"
+            read_words!(plot.painter.parameters, r)
+        else
+            skip!(r)
+        end
+    end
+    plot.changed = true
+    return nothing
+end
+
 # Where attribute `i` begins in the values of a plot of this kind, as a number of rows of 4 values.
 @noinline place(kind::At{<:Kind}, i::Int) = kind.attributes[i].place
 
@@ -753,6 +859,7 @@ function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::
             skip!(r)
             plot.arrays[i] = whole!(r)
         else
+            plot.arrays[i] = 0
             numbers!(r, plot.values, 4 * attribute.place + 1, attribute.width)
         end
         return nothing

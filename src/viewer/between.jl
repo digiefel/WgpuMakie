@@ -436,7 +436,7 @@ share!(figure::At{Figure}, array::At{ArrayPart}) = (push!(figure.arrays, array);
 # A new array in the figure between, which goes with it.
 function new_array!(core::At{Core}, between::At{Between}, source::Source, size::NTuple{2, Int}, dims::Int)
     count = max(size[1] * size[2], 1) * (source.element == BYTES ? 1 : source.width)
-    array = new!(between.region, ArrayPart(new_id!(core), source, size, dims, 4count, 1, false))
+    array = new!(between.region, ArrayPart(new_id!(core), source, size, dims, 4count, 1, true))
     buffer!(core.commands, array.buffer, 4count, STORAGE)
     push!(between.arrays, array.buffer)
     return array

@@ -8,6 +8,7 @@ const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: su
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
   { texture: { multisampled: true, sampleType: 'unfilterable-float' } }, { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
+  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
 ]
 
 /** The graphics card, which all figures of the page share. */
@@ -20,7 +21,8 @@ export function device(fail = console.error) {
     const adapter = await navigator.gpu?.requestAdapter()
     if (!adapter) throw new Error('This browser cannot draw with WebGPU.')
     const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
-    const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
+    const requiredFeatures = adapter.features.has('float32-filterable') ? ['float32-filterable'] : []
+    const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
     device.onuncapturederror = e => fail(e.error.message)
     // After a reset of the graphics card, the next figure asks for the card again, and compiles its shaders for it.
     device.lost.then(() => { device.isLost = true; shared = undefined; pipelines.clear() })
@@ -40,16 +42,31 @@ export class Host {
     this.context.configure({ device, format: this.format })
   }
 
-  /** Run commands. With `hidden`, the picture goes to a texture that nobody sees, and the canvas keeps the one before. */
-  run(words, hidden = false) {
-    this.hidden = hidden ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
+  /**
+   * Run commands. New shaders begin to compile first. If `isHidden` then says so, the picture goes to a texture that nobody sees, and the canvas keeps the
+   * one before. Returns what `isHidden` said.
+   */
+  run(words, isHidden = () => false) {
     const floats = new Float32Array(words.buffer, words.byteOffset, words.length)
+    const each = f => { for (let at = 0; at < words.length; at += words[at + 1] + 2) f(OPERATIONS[words[at]], at + 2, at + 2 + words[at + 1]) }
+    each((operation, from, to) => PIPELINES.has(operation) && operation.call(this, words.subarray(from, to)))
+    const hides = isHidden()
+    this.hidden = hides ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
     this.encoder = this.device.createCommandEncoder()
     this.pass = this.computing = null
-    for (let at = 0; at < words.length; at += words[at + 1] + 2) {
-      const operation = OPERATIONS[words[at]]
-      operation.call(this, words.subarray(at + 2, at + 2 + words[at + 1]), floats.subarray(at + 2, at + 2 + words[at + 1]))
-    }
+    each((operation, from, to) => PIPELINES.has(operation) || operation.call(this, words.subarray(from, to), floats.subarray(from, to)))
+    return hides
+  }
+
+  /** The first `count` words of a buffer, as the commands so far leave them. The graphics card gives them some time later. */
+  async read(id, count) {
+    const copy = this.device.createBuffer({ size: 4 * count, usage: U.MAP_READ | U.COPY_DST }), encoder = this.device.createCommandEncoder()
+    encoder.copyBufferToBuffer(this.buffers.get(id), 0, copy, 0, 4 * count)
+    this.device.queue.submit([encoder.finish()])
+    await copy.mapAsync(GPUMapMode.READ)
+    const words = new Uint32Array(copy.getMappedRange().slice(0))
+    copy.destroy()
+    return words
   }
 
   layout(words, at) {
@@ -112,9 +129,9 @@ const OPERATIONS = [
   },
   function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffers.get(id)) },
   function DROP_BUFFER([id]) { this.buffers.get(id)?.destroy(); this.buffers.delete(id) },
-  function TEXTURE([id, width, height, format, sampleCount, usage, mipLevelCount]) {
+  function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
     this.textures.get(id)?.texture.destroy()
-    const texture = this.device.createTexture({ size: [width, height], format: FORMATS[format] ?? this.format, sampleCount, usage, mipLevelCount })
+    const texture = this.device.createTexture({ size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage, mipLevelCount })
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
   function DROP_TEXTURE([id]) { this.textures.get(id)?.texture.destroy(); this.textures.delete(id) },
@@ -133,8 +150,8 @@ const OPERATIONS = [
   },
   function GROUP(words) {
     const entries = Array.from({ length: words[2] }, (_, binding) => {
-      const [isTexture, id, level] = words.subarray(3 + 3 * binding)
-      return { binding, resource: isTexture ? this.textures.get(id).levels[level] : { buffer: this.buffers.get(id) } }
+      const [kind, id, level] = words.subarray(3 + 3 * binding)
+      return { binding, resource: kind === 2 ? this.mixer ??= this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) : kind ? this.textures.get(id).levels[level] : { buffer: this.buffers.get(id) } }
     })
     this.groups.set(words[0], this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries }))
   },
@@ -150,9 +167,9 @@ const OPERATIONS = [
     const words = new Uint32Array(floats.buffer, floats.byteOffset, floats.length), NONE = 0xffffffff
     const colorAttachments = Array.from({ length: count }, (_, i) => {
       const at = 4 + 7 * i, [texture, resolved, cleared] = words.subarray(at)
-      return { view: this.view(texture), resolveTarget: resolved === NONE ? undefined : this.view(resolved), clearValue: [...floats.subarray(at + 3, at + 7)], loadOp: cleared ? 'clear' : 'load', storeOp: 'store' }
+      return { view: this.view(texture), resolveTarget: resolved === NONE ? undefined : this.view(resolved), clearValue: [...floats.subarray(at + 3, at + 7)], loadOp: cleared ? 'clear' : 'load', storeOp: resolved === NONE ? 'store' : 'discard' }
     })
-    const depthStencilAttachment = depth === NONE ? undefined : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: 'store' }
+    const depthStencilAttachment = depth === NONE ? undefined : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: colorAttachments[0].resolveTarget ? 'discard' : 'store' }
     this.pass = this.encoder.beginRenderPass({ colorAttachments, depthStencilAttachment })
   },
   function VIEWPORT(words, floats) {
@@ -171,6 +188,7 @@ const OPERATIONS = [
   },
   function FINISH() { this.end(); this.device.queue.submit([this.encoder.finish()]) },
 ]
+const PIPELINES = new Set(OPERATIONS.filter(operation => operation?.name.endsWith('PIPELINE')))
 
 // Start to draw with a pipeline, if its shader is compiled.
 Host.prototype.use = function (pipeline, group) {

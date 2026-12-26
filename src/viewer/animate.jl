@@ -159,23 +159,15 @@ function remove_animation!(core::At{Core}, number::Int)
     return nothing
 end
 
-"Give the parameter at `place` of an animation, counted from 0 in words of 32 bits, another value. The arrays go on from what they are."
-function set_parameter!(core::At{Core}, number::Int, place::Int, value::Float32)
-    animation = core.states[1].animations[number]
-    animation.parameters[place + 1] = reinterpret(UInt32, value)
-    animation.changed = true
-    return nothing
-end
-
 # ## Running
 
 "Whether the figure has an animation or a painter, so that the next picture is another one although no message came."
-function is_animated(core::At{Core})
-    isempty(core.states) && return false
-    for animation in core.states[1].animations
+is_animated(core::At{Core}) = !isempty(core.states) && is_animated(core.states[1])
+function is_animated(figure::At{Figure})
+    for animation in figure.animations
         animation.exists && return true
     end
-    return has_painter(core.states[1])
+    return has_painter(figure)
 end
 
 # Bring the animations of a figure to the time `now`.
@@ -245,11 +237,13 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
         for k in 1:length(arrays)
             is_in(program.writes, k) || continue
             array, part = arrays[k], figure.arrays[arrays[k].number]
-            old = part.is_kept ? UInt32(0) : part.buffer
-            keep_buffer!(core, part)
+            old = part.is_kept || part.is_shared ? UInt32(0) : part.buffer
+            leave_buffer!(core, part)
+            part.is_first = false
             arrays[k] = AnimatedArray(array.number, old, array.bytes)
             part.buffer = array.spare
             part.made += 1
+            part.is_copied = false
         end
     end
     return nothing
@@ -259,7 +253,7 @@ function make_spare!(core::At{Core}, arrays::List{AnimatedArray}, k::Int, bytes:
     array = arrays[k]
     array.spare != 0 && array.bytes == bytes && return nothing
     spare = array.spare == 0 ? new_id!(core) : array.spare
-    buffer!(core.commands, spare, max(bytes, 4), STORAGE | INDEX)
+    buffer!(core.commands, spare, max(bytes, 4), STORAGE | INDEX | READ_BACK)
     arrays[k] = AnimatedArray(array.number, spare, bytes)
     return nothing
 end

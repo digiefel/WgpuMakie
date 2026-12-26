@@ -39,6 +39,13 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test size(Makie.FileIO.load(file)) == (200, 400)
     end
 
+    @testset "A page has the figure as the user zoomed it" begin
+        fig = scatter(1:3)
+        fig.axis.targetlimits[] = Rect2d(0, 0, 10, 10)
+        save(tempname() * ".html", fig; update = false)
+        @test fig.axis.finallimits[] == Rect2d(0, 0, 10, 10)
+    end
+
     @testset "A picture shows an open menu" begin
         fig = Figure(size = (200, 200))
         menu = Menu(fig[1, 1]; options = ["one", "two", "three"])

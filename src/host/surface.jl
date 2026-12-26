@@ -6,21 +6,22 @@ struct Texture <: Record
     views::Items{C.WGPUTextureView}
 end
 
-function open_texture!(region::At{Region}, card::At{Card}, width, height, format; samples = 1, usage = ViewerCore.ATTACHMENT, levels = 1)
-    description = make(C.WGPUTextureDescriptor; usage, dimension = C.WGPUTextureDimension_2D, size = C.WGPUExtent3D(width % UInt32, height % UInt32, 0x00000001),
+function open_texture!(region::At{Region}, card::At{Card}, width, height, format; depth = 0, samples = 1, usage = ViewerCore.ATTACHMENT, levels = 1)
+    ## A texture with a depth is a box.
+    description = make(C.WGPUTextureDescriptor; usage, dimension = depth == 0 ? C.WGPUTextureDimension_2D : C.WGPUTextureDimension_3D, size = C.WGPUExtent3D(width % UInt32, height % UInt32, max(depth, 1) % UInt32),
         format, mipLevelCount = levels, sampleCount = samples)
     given = given!(region, description)
     texture = new!(region, Texture(C.wgpuDeviceCreateTexture(card.device, given), Items{C.WGPUTextureView}(region)))
     give_back!(region, given)
     for level in 0:(levels - 1)
-        push!(texture.views, view_level(region, texture.handle, level))
+        push!(texture.views, view_level(region, texture.handle, level, depth == 0 ? C.WGPUTextureViewDimension_2D : C.WGPUTextureViewDimension_3D))
     end
     return texture
 end
 give_back!(region::At{Region}, given::Ptr{T}) where {T} = give_back!(region, Address(given), sizeof(T))
 
-function view_level(region::At{Region}, texture, level)
-    description = make(C.WGPUTextureViewDescriptor; dimension = C.WGPUTextureViewDimension_2D, baseMipLevel = level, mipLevelCount = 1, arrayLayerCount = 1,
+function view_level(region::At{Region}, texture, level, dimension = C.WGPUTextureViewDimension_2D)
+    description = make(C.WGPUTextureViewDescriptor; dimension, baseMipLevel = level, mipLevelCount = 1, arrayLayerCount = 1,
         aspect = C.WGPUTextureAspect_All)
     given = given!(region, description)
     view = C.wgpuTextureCreateView(texture, given)

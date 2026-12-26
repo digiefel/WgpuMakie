@@ -1,8 +1,11 @@
 module WgpuMakie
 
+using Base64: base64encode
+using CodecZlib: GzipCompressor
 using Colors
 using ComputePipeline
 using FileIO
+using JSON: JSON
 using FixedPointNumbers
 using FreeTypeAbstraction
 using GeometryBasics
@@ -12,6 +15,7 @@ using MsgPack
 using Observables
 using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
+using SHA: sha256
 using ShaderAbstractions
 using Libdl
 using Artifacts: Artifacts, @artifact_str
@@ -25,6 +29,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     toolbar = true,
     fps = false,
     viewer = :julia,
+    folder = nothing,
 )
 
 """
@@ -65,6 +70,7 @@ include("marks.jl")
 include("tools.jl")
 include("frame_rate.jl")
 include("julia_screen.jl")
+include("html.jl")
 include("offline.jl")
 include("editor.jl")
 
@@ -225,6 +231,7 @@ precompile(Tuple{typeof(show_windows)})
 precompile(Tuple{Type{Screen}, Makie.Scene, ScreenConfig, IOStream, MIME"image/png"})
 for Figure in (Makie.Figure, Makie.FigureAxisPlot)
     precompile(Tuple{typeof(Makie.backend_show), JuliaScreen, IOStream, MIME"image/png", Makie.Scene, Figure})
+    precompile(Tuple{typeof(Makie.backend_show), JuliaScreen, IOStream, MIME"text/html", Makie.Scene, Figure})
     precompile(Tuple{typeof(FileIO.save), String, Figure})
     precompile(Tuple{typeof(FileIO.save), FileIO.File{FileIO.DataFormat{:PNG}, String}, Figure})
 end

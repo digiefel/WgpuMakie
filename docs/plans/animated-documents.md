@@ -104,19 +104,7 @@ state on each slide:
 From the first slide to the second, the dots stay, the line `f` enters, and the equation enters with
 the new heading. From the second to the third, the dots keep their places and change color.
 
-**WgpuMakie's web viewer** draws figures and the moments between them. `WgpuMakie.describe(figure)` gives the *description*
-of a figure, the bytes from which the viewer draws it without Julia. A page reads two of them and shows any
-moment between the figures:
-
-```js
-import { openFigure } from './core.js'
-
-const figure = await openFigure(canvas)
-figure.read(points, 1)
-figure.read(fitted, 2)
-figure.move(1, 2, 0.5)   // halfway from the points to the fit
-figure.draw(devicePixelRatio)
-```
+**WgpuMakie's web viewer** draws saved figures and the moments between them: see "Figures in your own page" in the README.
 
 `describe(figure, shader)` puts a `WgpuMakie.Shader` into the description, so the page can play functions written in Julia.
 

@@ -12,7 +12,21 @@ struct Corner {
   @location(2) place: vec3f,
   //#end
   //#if LIT
+  //#if BALL
+  //#else
   @location(3) normal: vec3f,
+  //#end
+  //#end
+  //#if BALL
+  // The ray of the pixel, with the center of the sphere at 0 and its radius 1: a point near the sphere, and the way into the picture.
+  @location(4) start: vec3f,
+  @location(5) way: vec3f,
+  // The center of the sphere in the scene, and where its points (1, 0, 0), (0, 1, 0) and (0, 0, 1) are from there.
+  @location(6) @interpolate(flat) center: vec3f,
+  @location(7) @interpolate(flat) x: vec3f,
+  @location(8) @interpolate(flat) y: vec3f,
+  @location(9) @interpolate(flat) z: vec3f,
+  @location(10) @interpolate(flat) color: vec4f,
   //#end
 }
 
@@ -38,6 +52,126 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   if (!is_point(position_at(piece))) { return NOWHERE; }
   let far = vec3<bool>((corner & 1) != 0, (corner & 2) != 0, (corner & 4) != 0);
   return to_picture(moved_to(piece, select(plot.low, plot.high, far)));
+}
+//#else
+//#if BALL
+// ## Spheres
+//
+// Makie's sphere has 1058 triangles, and most spheres of a large plot are only a few pixels wide. So each sphere is drawn as one rectangle, and each of
+// its pixels finds the place where the user sees the sphere:
+//
+//     ┌───────────────┐
+//     │    ▄█████▄    │        eye ─────ray of a pixel─────●───────────
+//     │   █████████   │                                   ╱ the nearer one of the two
+//     │    ▀█████▀    │                                  │  places where the ray meets the sphere
+//     └───────────────┘
+//
+// The sphere can be stretched and turned, so the ray is moved to where the sphere has its center at 0 and the radius 1.
+
+// How a direction in the mesh lies in the scene.
+fn turned_to(piece: u32, v: vec3f) -> vec3f {
+  let size = size_at(piece);
+  // A sphere without a thickness gets a small one, because nothing can be moved into it.
+  let longest = max(max(abs(size.x), abs(size.y)), abs(size.z));
+  let thick = select(size, vec3f(1e-3 * longest), abs(size) < vec3f(1e-3 * longest));
+  let moved = turn(rotation_at(piece), thick * v) * plot.scale;
+  return select(moved, (plot.model * vec4f(moved, 0)).xyz, plot.transform_marker > 0);
+}
+fn in_scene(at: vec2f, depth: f32) -> vec3f {
+  let place = scene.from_clip[u32(plot.space)] * vec4f(at, depth, 1);
+  return place.xyz / place.w;
+}
+
+@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32) -> Corner {
+  let piece = listed(instance);
+  var out: Corner;
+  out.at = NOWHERE;
+  out.piece = piece;
+  if (!is_point(position_at(piece)) || shows_nothing(color_at(piece))) { return out; }
+  out.color = final_color(color_at(piece));
+  let radius = 0.5 * (plot.high - plot.low);
+  out.center = moved_to(piece, 0.5 * (plot.low + plot.high));
+  out.x = turned_to(piece, vec3f(radius.x, 0, 0));
+  out.y = turned_to(piece, vec3f(0, radius.y, 0));
+  out.z = turned_to(piece, vec3f(0, 0, radius.z));
+  let across = mat3x3f(cross(out.y, out.z), cross(out.z, out.x), cross(out.x, out.y));
+  let volume = dot(out.x, across[0]);
+  if (volume == 0) { return out; }
+
+  // The rectangle around the sphere in the picture. Its left and right edges are the places `s` where the plane x = s * w touches the sphere, and
+  // the same goes for y. If the sphere reaches behind the eye, it can be anywhere.
+  let view = scene.to_clip[u32(plot.space)];
+  let middle = view * vec4f(out.center, 1);
+  let sides = transpose(mat3x4f(view * vec4f(out.x, 0), view * vec4f(out.y, 0), view * vec4f(out.z, 0)));
+  let k = middle.w * middle.w - dot(sides[3], sides[3]);
+  var low = vec2f(-1);
+  var high = vec2f(1);
+  if (middle.w > 0 && k > 0) {
+    let at = middle.xy / middle.w;
+    let a = sides[0] - at.x * sides[3];
+    let b = sides[1] - at.y * sides[3];
+    let half = -vec2f(dot(a, sides[3]), dot(b, sides[3]));
+    let far = sqrt(half * half + k * vec2f(dot(a, a), dot(b, b)));
+    let room = 0.1 / scene.size;
+    low = max(at + (half - far) / k - room, vec2f(-1));
+    high = min(at + (half + far) / k + room, vec2f(1));
+    if (any(low >= high)) { return out; }
+  } else if (middle.w + length(sides[3]) <= 0) { return out; }
+  let place = mix(low, high, vec2f(f32(corner >> 1), f32(corner & 1)));
+  out.at = vec4f(place, 0.5, 1);
+  out.start = (in_scene(place, clamp(middle.z / max(middle.w, 1e-20), -1, 1)) - out.center) * across / volume;
+  out.way = (in_scene(place, 1) - in_scene(place, -1)) * across / volume;
+  return out;
+}
+
+// Where a ray is nearest to the center of the sphere.
+fn nearest_to_center(start: vec3f, way: vec3f) -> vec3f { return start - dot(start, way) / dot(way, way) * way; }
+fn is_hit(start: vec3f, way: vec3f) -> bool {
+  let nearest = nearest_to_center(start, way);
+  return dot(nearest, nearest) < 1;
+}
+
+@fragment fn fs(in: Corner) -> Painted {
+  var out: Painted;
+  //#if HARD
+  let start_x = dpdx(in.start);
+  let start_y = dpdy(in.start);
+  let way_x = dpdx(in.way);
+  let way_y = dpdy(in.way);
+  var hits: vec4<bool>;
+  for (var i = 0; i < 4; i++) {
+    hits[i] = is_hit(in.start + SAMPLES_X[i] * start_x + SAMPLES_Y[i] * start_y, in.way + SAMPLES_X[i] * way_x + SAMPLES_Y[i] * way_y);
+  }
+  out.samples = mask(hits);
+  if (out.samples == 0) { discard; }
+  //#else
+  if (!is_hit(in.start, in.way)) { discard; }
+  //#end
+  // At the edge, the ray through the middle of the pixel can miss the sphere, and then the pixel shows the place next to it.
+  let nearest = nearest_to_center(in.start, in.way);
+  let inside = sqrt(max(1 - dot(nearest, nearest), 0)) * normalize(in.way);
+  let turn_back = mat3x3f(in.x, in.y, in.z);
+  var seen = normalize(nearest - inside);
+  var place = in.center + turn_back * seen;
+  var at = to_picture(place);
+  if (at.z < 0 || at.w <= 0) {
+    // The nearer side lies behind the user, who sees the sphere from inside.
+    seen = normalize(nearest + inside);
+    place = in.center + turn_back * seen;
+    at = to_picture(place);
+  }
+  if (at.z < 0 || at.z > at.w) { discard; }
+  out.depth = at.z / at.w;
+  //#if NUMBERS
+  out.part = numbered(in.piece);
+  //#end
+  var color = in.color.rgb;
+  //#if LIT
+  let across = mat3x3f(cross(in.y, in.z), cross(in.z, in.x), cross(in.x, in.y));
+  color = lit(color, place, across * seen * sign(dot(in.x, across[0])));
+  //#end
+  paint(&out, vec4f(color, 1), out.depth);
+  return out;
 }
 //#else
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Corner {
@@ -100,4 +234,5 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   paint(&out, color, in.at.z);
   return out;
 }
+//#end
 //#end

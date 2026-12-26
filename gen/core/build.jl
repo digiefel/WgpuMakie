@@ -2,7 +2,7 @@
 # collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-#     julia --project=gen/core gen/core/build.jl web               web/core.wasm, for web pages: the core
+#     julia --project=gen/core gen/core/build.jl web               for web pages: web/core.wasm, the core, and web/makie.wasm, functions of Makie
 #     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
 #                                                                  the core and the host. It uses the library of wgpu
 #     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
@@ -44,7 +44,24 @@ function merge_copies!(program::LLVM.Module)
     return
 end
 
+install(path, folder) = (file = cp(path, joinpath(folder, basename(path)); force = true); println(file, ": ", round(filesize(file) / 1000; digits = 1), " kB"))
+
 if ARGS[1] == "web"
+    # Compile functions to a file in `web`. A page has no functions of the system or of Julia, so the build fails if they call one.
+    function compile_for_web(functions, name; link! = Returns(nothing))
+        function finish!(program)
+            link!(program)
+            merge_copies!(program)
+            missing_functions = filter(!startswith("llvm."), [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
+            isempty(missing_functions) || error("A page does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
+        end
+        exports = ["--export=$(nameof(f))" for (f, _) in functions]
+        ## Without `--strip-all`, the file has the names of its functions, for a debugger.
+        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --strip-all`), retarget = true)
+        ## StaticCompiler takes the first function for the start of a program, which has no arguments.
+        install(compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!), joinpath(ROOT, "web"))
+    end
+    start() = UInt32(0)
     # A page has no errors of Julia, so its core ends.
     @override @noinline ViewerCore.fault() = end_program()
     # The memory of a page's core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to
@@ -54,24 +71,16 @@ if ARGS[1] == "web"
         return page == typemax(UInt32) ? Address(0) : (page % Address) << 16
     end
     @override ViewerCore.let_go(block::Address) = nothing
-    function finish!(program)
-        LLVM.link!(program, parse(LLVM.Module, """
-            target triple = "wasm32-unknown-unknown"
-            declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
-            define i32 @grow_memory(i32 %pages) {
-              %page = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %pages)
-              ret i32 %page
-            }"""))
-        merge_copies!(program)
-        ## A page has no functions of the system or of Julia.
-        missing_functions = filter(!startswith("llvm."), [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
-        isempty(missing_functions) || error("A page does not have these functions, which the core calls: ", join(missing_functions, ", "))
-    end
-    exports = ["--export=$(nameof(f))" for (f, _) in ViewerCore.LIBRARY]
-    ## Without `--strip-all`, the file has the names of its functions, for a debugger.
-    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --strip-all`), retarget = true)
-    folder = joinpath(ROOT, "web")
-    path = compile_executable(ViewerCore.LIBRARY, mktempdir(), "core"; target, llvm_finalize = finish!)
+    compile_for_web(ViewerCore.LIBRARY, "core"; link! = program -> LLVM.link!(program, parse(LLVM.Module, """
+        target triple = "wasm32-unknown-unknown"
+        declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
+        define i32 @grow_memory(i32 %pages) {
+          %page = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %pages)
+          ret i32 %page
+        }""")))
+    ## The core knows nothing about Makie, so these functions have a file of their own.
+    include("makie.jl")
+    compile_for_web(MAKIE_FUNCTIONS, "makie")
 else
     @override ViewerCore.take(bytes::Int) = Address(StaticTools.malloc(bytes))
     @override ViewerCore.let_go(block::Address) = (StaticTools.free(Ptr{Cvoid}(block)); nothing)
@@ -80,8 +89,6 @@ else
         LLVM.link!(program, parse(LLVM.Module, VARIABLES))
         merge_copies!(program)
     end
-    folder = mkpath(get(ARGS, 2, joinpath(ROOT, "native")))
     path = compile_shlib([ViewerCore.LIBRARY; ViewerHost.LIBRARY], mktempdir(), "wgpu_makie_desktop"; llvm_finalize = finish!, cflags = link_wgpu())
+    install(path, mkpath(get(ARGS, 2, joinpath(ROOT, "native"))))
 end
-file = cp(path, joinpath(folder, basename(path)); force = true)
-println(file, ": ", filesize(file) ÷ 1000, " kB")
