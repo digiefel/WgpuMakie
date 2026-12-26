@@ -277,8 +277,8 @@ async function readPage(source) {
 // The name of a file with an array comes from its bytes, so the browser can always take it from its cache.
 const read = async (address, width) => joinRows(await inflate((await get(address, { cache: 'force-cache' })).body), width)
 
-// The bytes of a text in Base64, which are compressed with gzip.
-const unpack = async text => inflate((await fetch(`data:;base64,${text.trim()}`)).body)
+// The bytes of a text in Base64, which are compressed with gzip. Some websites forbid `fetch` of a `data:` address, so this decodes the text itself.
+const unpack = async text => inflate(new Blob([Uint8Array.from(atob(text.trim()), letter => letter.charCodeAt(0))]).stream())
 const inflate = async stream => new Uint8Array(await new Response(stream.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
 // A file has the first bytes of all entries of an array, then the second ones, and so on: see `save_arrays` in `html.jl`.
 function joinRows(rows, width) {
