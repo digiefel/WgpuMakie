@@ -174,7 +174,7 @@ animate(fig, plot, steps...; settings...) = WgpuMakie.play!(fig, Shader(plot => 
     end
 
     ## Of a large plot, only the nearest marker at each place is drawn, and which one that is changes when the markers move.
-    @testset "The markers of a large plot move: $marker" for marker in (Makie.Circle, Makie.FastPixel())
+    @testset "The markers of a large plot move: $marker" for marker in (Rect, Makie.FastPixel())
         count = 300_000
         wave = [Point2f(x, 0.5 + 0.3 * sinpi(4x) + 0.05 * sinpi(2 * mod(0.618034i, 1))) for (i, x) in enumerate(range(0, 1; length = count))]
         fig, plot = dots(wave; marker, markersize = 2)
