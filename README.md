@@ -103,7 +103,7 @@ viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other:
 The page sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
 
 The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns true while an animation
-runs, and the page then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
+runs, and the web page then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
 stays the same.
 
 The first picture of a figure needs new shaders, and until they are ready, the canvas keeps the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.

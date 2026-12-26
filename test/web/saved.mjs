@@ -93,7 +93,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   const server = createServer((request, response) => {
     const file = folder + request.url, isThere = existsSync(file) && request.url !== '/'
     response.setHeader('content-type', request.url.endsWith('.js') ? 'text/javascript' : 'text/html')
-    // Many websites let a page load only their own files.
+    // Many websites let a web page load only their own files.
     response.setHeader('content-security-policy', "connect-src 'self'")
     response.end(isThere ? readFileSync(file) : own)
   })
