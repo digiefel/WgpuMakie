@@ -21,6 +21,18 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  # The processors that the compiled packages run on: every x86 processor with AVX2. Julia would otherwise compile for the processor of
+  # the machine alone, and GitHub's machines have several models, so most runs would compile again all the packages that they restore.
+  JULIA_CPU_TARGET: x86-64-v3
+  # What each job keeps in the Actions cache: the installed packages and their compiled code.
+  DEPOT: |
+    ~/.julia/artifacts
+    ~/.julia/packages
+    ~/.julia/registries
+    ~/.julia/compiled
+    ~/.julia/scratchspaces
+
 jobs:
   publish:
     runs-on: ubuntu-24.04
@@ -32,9 +44,27 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
-      - uses: julia-actions/cache@v2
+      # Pkg writes the newest versions of all packages to Manifest.toml. The cache has the hash of these files in its name, so each set of
+      # versions is saved once, and a run with a new set starts from the newest cache and compiles only what changed.
+      - run: |
+          for environment in gen/core website/scripts; do
+            julia --project=$environment -e 'using Pkg; Pkg.update()'
+          done
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: 0
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.DEPOT }}
+          key: ${{ env.JULIA_CPU_TARGET }}-website-${{ hashFiles('gen/core/Manifest.toml', 'website/scripts/Manifest.toml') }}
+          restore-keys: ${{ env.JULIA_CPU_TARGET }}-website-
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: sh website/build.sh
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.DEPOT }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: website
