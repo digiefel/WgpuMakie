@@ -105,13 +105,14 @@
 #     counter                           2             1             0
 #
 # Then the pixels whose counter is at 0 become opaque in the color that they have, because the segments that they didn't take look like those above
-# them. At last, `newest.wgsl` puts the texture onto the frame, in the layer of the line. A frame of a line of 1 million points, dashed, with the opacity
-# 0.3 and a color for each point, in WebGPU without WgpuMakie, 2560 x 1440 pixels and an M1 Pro:
+# them. At last, `newest.wgsl` puts the texture onto the frame, in the layer of the line. Milliseconds for a frame of a line of 1 million points,
+# dashed, with the opacity 0.3 and a color for each point, 2560 x 1440 pixels and an M1 Pro:
 #
-#                                noise around a curve    random walk    curve
-#     without counters           28 ms                   3.6 ms         2.7 ms
-#     until nothing shows        10.6                    3.5            2.7
-#     and with an opaque end      7.7                    3.4            2.7
+#                                                   noise around a curve    random walk    curve
+#     all segments, with 4 places in each pixel     414                     59             39
+#     from the newest segment on                    10                      6.2            3.9
+#
+# Two things make most of the difference between 10 and 26 ms for the noise: a short shader for the pixels, and few numbers that the corners pass to it.
 #
 # So the shader for the pixels may never leave a pixel out, or the card could skip none before it: it gives those between two dashes no color, and
 # they count as well. In space, a nearer segment can be older, so there a line is drawn whole.
