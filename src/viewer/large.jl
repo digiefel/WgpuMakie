@@ -231,7 +231,7 @@ end
 
 # Decide it for the plots of a group, which are in the order of drawing.
 function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
-    in_parts = as_pixels = false
+    in_parts = as_pixels = reverses = false
     for k in plots
         plot = figure.plots[k]
         scene = figure.scenes[plot.scene]
@@ -239,12 +239,14 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
             as_pixels = true
         elseif is_part(core, plot) && !is_thinned(core, scene, plot)
             in_parts = true
+        elseif is_reversible(core, plot)
+            reverses = true
         end
     end
     ## A graphics card may round the same depth in another way when it computes a marker than when it draws a line. Layers are exact.
-    layers = (in_parts || as_pixels) && find_depths!(core, figure, plots)
+    layers = (in_parts || as_pixels || reverses) && find_depths!(core, figure, plots)
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
-    layers &= in_parts || as_pixels
+    layers &= in_parts || as_pixels || reverses
     if layers
         ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
@@ -284,6 +286,10 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
 end
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || hides(core, plot))
+
+# Whether the last marker of a plot can be drawn first, once the markers have layers. The graphics card then skips most pixels of those behind it.
+is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && count_pieces(core, plot) >= LARGE_REVERSED && hides(core, plot)
+const LARGE_REVERSED = 20_000
 
 # All triangles between points have one layer, because such a plot is drawn whole.
 count_layers(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_FACE ? 1 : count_pieces(core, plot)

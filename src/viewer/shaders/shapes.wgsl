@@ -16,6 +16,11 @@ struct Corner {
   //#if SQUARE
   @location(3) @interpolate(flat) color: vec4f,
   //#end
+  //#if ROUND
+  @location(3) @interpolate(flat) color: vec4f,
+  // The center in the picture, in pixels, and 1 / the radius along x and along y.
+  @location(4) @interpolate(flat) circle: vec4f,
+  //#end
 }
 
 fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
@@ -26,7 +31,11 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 }
 
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
+  //#if REVERSED
+  return corner_of(position_count() - 1 - i, corner);
+  //#else
   return corner_of(listed(i), corner);
+  //#end
 }
 
 fn corner_of(i: u32, corner: u32) -> Corner {
@@ -75,8 +84,16 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   if (out.color.a <= 0) { return out; }
   let room = vec2f(0);
   //#else
+  //#if ROUND
+  // As for a square, the color is the same for all pixels. The circle has no soft edge, so its rectangle needs no room around it.
+  out.color = final_color(color_at(i));
+  if (out.color.a <= 0) { return out; }
+  out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * out.pixels));
+  let room = vec2f(0);
+  //#else
   // The room around the shape for its soft edge, its stroke and its glow.
   let room = vec2f(1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
+  //#end
   //#end
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
   //#if CURVES
@@ -222,6 +239,13 @@ fn fill_color(in: Corner) -> vec4f {
   out.color = vec4f(in.color.rgb, 1);
   //#end
   //#else
+  //#if ROUND
+  let x = (in.at.x - in.circle.x + SAMPLES_X) * in.circle.z;
+  let y = (in.at.y - in.circle.y + SAMPLES_Y) * in.circle.w;
+  out.samples = mask(x * x + y * y < vec4f(1));
+  if (out.samples == 0) { discard; }
+  out.color = vec4f(in.color.rgb, 1);
+  //#else
   let fill = fill_color(in);
   // The stroke lies outside the shape, or inside it if its width is negative.
   let stroke = plot.strokewidth * scene.px;
@@ -288,6 +312,7 @@ fn fill_color(in: Corner) -> vec4f {
   out.part = numbered(in.piece);
   //#end
   paint(&out, color, in.at.z);
+  //#end
   //#end
   //#end
   return out;
