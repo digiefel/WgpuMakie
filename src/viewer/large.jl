@@ -507,7 +507,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         step = pixel_features(core, plot) | FIRST
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
         rectangles = features_of(core, plot) | LISTED
-        plot.way == SMALL_AS_PIXELS && group!(list, selection.rest[1], pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
+        plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
     elseif plot.way == WITH_FEWER_POINTS
         group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
@@ -517,7 +517,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
         plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
         is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | FIRST), resources!(core, plot, kind, tests | SORTS))
-        group!(list, selection.rest[1], plot.pipeline, resources!(core, plot, kind, features, 2))
+        group!(list, selection.rest, plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
 end
@@ -543,7 +543,7 @@ const PIXELS = 1   # as in `Scene` in `common.wgsl`
 
 function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
-    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.rest...))
+    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.rest))
     selection.count = 0
     return nothing
 end

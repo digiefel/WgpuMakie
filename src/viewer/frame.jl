@@ -478,17 +478,23 @@ function update!(core::At{Core}, plot::At{Plot})
     plot.way == ALL_PIECES || (is_new |= make_room!(core, plot, plot.selection))
     if pipeline != plot.pipeline || made != plot.drawn_with || is_new
         plot.pipeline, plot.drawn_with = pipeline, made
-        resources = resources!(core, plot, kind, features)
-        if features & FROM_TEXTURE != 0
-            group!(core.commands, plot.group, pipeline, resources, Level(array_of(core, plot, kind.roles.color).texture, 0), Mixer())
-        else
-            group!(core.commands, plot.group, pipeline, resources)
-        end
+        group!(core, plot, kind, plot.group, pipeline, features)
     end
     if plot.way == ALL_PIECES
         plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
     else
         update_selection!(core, plot, kind, features)
+    end
+    return nothing
+end
+
+# Give a shader that draws the plot what it reads.
+function group!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id::UInt32, pipeline::UInt32, features::Features)
+    resources = resources!(core, plot, kind, features)
+    if features & FROM_TEXTURE != 0
+        group!(core.commands, id, pipeline, resources, Level(array_of(core, plot, kind.roles.color).texture, 0), Mixer())
+    else
+        group!(core.commands, id, pipeline, resources)
     end
     return nothing
 end
@@ -754,10 +760,8 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         if pass == NUMBERS_PASS
             features = features_of(core, plot) & ~(HARD | SOLID | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
-            if plot.way != ALL_PIECES
-                own_group = plot.selection.rest[2]
-                group!(core.commands, own_group, pipeline, resources!(core, plot, kind, features))
-            end
+            own_group = plot.numbers_group
+            group!(core, plot, kind, own_group, pipeline, features)
         end
         if kind.pieces == EACH_FACE
             draw_indexed!(core.commands, pipeline, own_group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
@@ -774,7 +778,7 @@ end
 function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
     list, selection = core.commands, plot.selection
     draw!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, pixel_features(core, plot) | DEPTH | what), plot.group, 4)
-    plot.way == SMALL_AS_PIXELS && draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | what), selection.rest[1], selection.draws, 0)
+    plot.way == SMALL_AS_PIXELS && draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | what), selection.rest, selection.draws, 0)
     return nothing
 end
 
@@ -782,7 +786,7 @@ end
 function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
-    group, offset = is_first ? plot.group : selection.rest[1], is_first ? 0 : 20
+    group, offset = is_first ? plot.group : selection.rest, is_first ? 0 : 20
     if has_triangles(core, plot, kind)
         draw_indexed_indirect!(core.commands, plot.pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)
     else

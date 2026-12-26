@@ -52,7 +52,7 @@ end
 
 # What decides which pieces of a large plot are drawn, or which points of a large line: see `large.jl`. `count` is the number of pieces or
 # points that the buffers have room for, and 0 if they don't exist. `test` and `groups` are the buffers of the
-# computations, and `rest` those to draw the pieces that are missing, or all pieces.
+# computations, and `rest` those to draw the pieces that are missing.
 struct Selection <: Record
     count::Int
     # How many pixels the scene has, for a plot that is drawn as pixels, and otherwise 0.
@@ -68,7 +68,7 @@ struct Selection <: Record
     list_group::UInt32
     sort_group::UInt32
     drop_group::UInt32
-    rest::NTuple{2, UInt32}
+    rest::UInt32
 end
 
 # How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, or as pixels, where the markers that are too
@@ -169,7 +169,9 @@ struct Plot <: Record
     arrays::Items{UInt32}
     changed::Bool
     pipeline::UInt32
+    # The buffers of its shader, and those of the shader that draws the numbers of its pieces.
     group::UInt32
+    numbers_group::UInt32
     drawn_with::Int
     uniform::UInt32
     lengths::Lengths
@@ -672,9 +674,9 @@ end
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
-        (new_id!(core), new_id!(core)))
+        new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, new_id!(core), 0, new_id!(core), lengths, false))
+        true, 0, new_id!(core), new_id!(core), 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -879,6 +881,7 @@ function remove_plot!(core::At{Core}, number::Int)
     plot.exists || return nothing
     plot.exists = false
     drop_group!(core.commands, plot.group)
+    drop_group!(core.commands, plot.numbers_group)
     drop_buffer!(core.commands, plot.uniform)
     plot.paint_bytes > 0 && drop_buffer!(core.commands, plot.paint)
     if plot.lengths.count > 0
