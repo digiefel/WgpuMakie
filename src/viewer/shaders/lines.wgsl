@@ -184,17 +184,18 @@ fn is_nearer(p: vec2f, joint: vec2f, own: vec2f, other: vec2f, is_round: bool, h
   let length = distance(joint, other);
   let toward = (other - joint) / max(length, 1e-4);
   let along = dot(from_joint, toward);
-  if (along > length && !is_round || distance(from_joint, toward * clamp(along, 0, length)) > half_width) { return false; }
+  if ((along > length && !is_round) || distance(from_joint, toward * clamp(along, 0, length)) > half_width) { return false; }
   // The two segments compute the same number with another sign, so exactly one of them draws.
   let side = dot(from_joint, (own - joint) / max(distance(joint, own), 1e-4) - toward);
-  return side < 0 || or_equal && side == 0;
+  return side < 0 || (or_equal && side == 0);
 }
 fn neighbor_draws(p: vec2f, in: Corner) -> bool {
   let first = in.before_first.zw;
   let second = in.second_after.xy;
   let neighbors = in.neighbors > vec4f(0.5);
-  return neighbors.x && is_nearer(p, first, second, in.before_first.xy, neighbors.z, 0.5 * in.width, false)
-    || neighbors.y && is_nearer(p, second, first, in.second_after.zw, neighbors.w, 0.5 * in.width, true);
+  let first_draws = neighbors.x && is_nearer(p, first, second, in.before_first.xy, neighbors.z, 0.5 * in.width, false);
+  let second_draws = neighbors.y && is_nearer(p, second, first, in.second_after.zw, neighbors.w, 0.5 * in.width, true);
+  return first_draws || second_draws;
 }
 //#end
 
