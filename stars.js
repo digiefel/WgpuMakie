@@ -20,8 +20,7 @@ const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histog
 export async function stars(section) {
   const stage = section.querySelector('.stage'), canvas = stage.querySelector('canvas')
   if (!canDraw) { showPictures(stage, ...PLOTS.map(name => `stars/${name}`)); return present(section, () => false) }
-  const viewer = await openViewer(canvas), line = stage.querySelector('.live'), count = line.querySelector('output')
-  line.hidden = false
+  const viewer = await openViewer(canvas), counts = stage.querySelectorAll('.live output')
   // The time of the stars in space.
   let seconds = still ? 60 : 0
   let screen, figures, start, way, points, turn = 0, tilt = 0, before, last, isReady = false
@@ -37,11 +36,11 @@ export async function stars(section) {
     figures = loaded
     last = undefined
   }
-  // The count appears with the map, because the stars in space go beyond the window. Between two plots it runs from the number of the one to that of the other.
+  // The count is under the code of each plot. The stars in space have none, because they go beyond the window. Between two plots it runs from the number of the one to that of the other.
   function showCount(t) {
     const plot = Math.floor(t), from = points[plot], to = points[Math.ceil(t)]
-    count.textContent = Math.round(from + (to - from) * smooth(t - plot)).toLocaleString('en')
-    line.style.opacity = between((t - 0.63) / 0.25, 0, 1)
+    const count = Math.round(from + (to - from) * smooth(t - plot)).toLocaleString('en')
+    counts.forEach(output => { output.textContent = count })
   }
   const wake = present(section, (t, now) => {
     if (!figures) return false

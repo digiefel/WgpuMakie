@@ -15,6 +15,7 @@ export function steps(up, down) {
   let frame = 0, goal, rest = 0
   // During a movement, the browser must not make each of its pictures end at a rest.
   const stop = () => { cancelAnimationFrame(frame); frame = 0; goal = undefined }
+  const release = () => { stop(); root.classList.remove('moves') }
   function move(next) {
     stop()
     clearTimeout(rest)
@@ -26,7 +27,7 @@ export function steps(up, down) {
       const t = between((now - begin) / time, 0, 1), eased = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2
       scrollTo({ top: start + (next - start) * eased, behavior: 'instant' })
       if (t < 1) frame = requestAnimationFrame(draw)
-      else { stop(); root.classList.remove('moves') }
+      else release()
     }
     frame = requestAnimationFrame(draw)
   }
@@ -35,37 +36,29 @@ export function steps(up, down) {
     const from = goal ?? scrollY, places = stops(), next = way > 0 ? places.find(place => place > from + 0.12 * innerHeight) : places.findLast(place => place < from - 0.12 * innerHeight)
     if (next !== undefined) move(next)
   }
-  // The reader's own scrolling always wins. When it ends in a change where the page is locked, the page goes on to a finished step, and the
-  // browser takes over again.
-  let heading = 1
+  // When the reader's own scrolling ends close to the next picture in its direction, the page goes on to it. The picture that they leave never
+  // pulls them back. Their next scroll or touch stops the movement.
+  // `before` is the farthest place in the direction `heading`.
+  let before = scrollY, heading = 1, isTouched = false
   const settle = () => {
     clearTimeout(rest)
     rest = setTimeout(() => {
-      const inside = [...document.querySelectorAll('.lock')].map(el => el.getBoundingClientRect()).some(({ top, bottom }) => top <= 1 && bottom >= innerHeight - 1)
-      if (inside || !root.classList.contains('snaps')) return root.classList.remove('moves')
-      const places = stops(), after = places.find(place => place > scrollY) ?? scrollY, before = places.findLast(place => place < scrollY) ?? scrollY
-      move((scrolling.pull < 1 ? after - scrollY < scrollY - before : heading > 0) ? after : before)
-    }, 220)
+      if (frame || isTouched || !root.classList.contains('snaps')) return
+      // How far each picture is ahead: from its first place on the way down, and from its last on the way up.
+      const ahead = [...document.querySelectorAll('.rest.picture')].map(el => el.getBoundingClientRect()).map(({ top, bottom }) => heading > 0 ? top : innerHeight - bottom)
+      const next = Math.min(...ahead.filter(far => far > 1))
+      if (next < (scrolling.pull * scrolling.change * innerHeight) / 100) move(scrollY + heading * (next + innerHeight / 100))
+    }, 120)
   }
-  // The notches of a mouse wheel come one by one, and the browser would take each back to the rest before. So with such a wheel, the page
-  // does the work of the browser. A touchpad sends its events without a pause.
-  let notches = 0, wheeled = 0
-  const isNotched = event => {
-    const pause = event.timeStamp - wheeled
-    wheeled = event.timeStamp
-    if (event.deltaMode === 1 || (Math.abs(event.wheelDeltaY) >= 120 && event.wheelDeltaY % 120 === 0 && Math.abs(event.wheelDeltaY / event.deltaY) < 2)) return true
-    notches = pause < 45 ? 0 : pause < 400 ? notches + 1 : notches
-    return notches > 1
-  }
-  addEventListener('wheel', event => {
-    if (event.ctrlKey || !event.deltaY) return
-    heading = Math.sign(event.deltaY)
-    if (isNotched(event)) root.classList.add('moves')
-    if (frame) stop()
-    if (root.classList.contains('moves')) settle()
+  addEventListener('scroll', () => {
+    // The browser itself scrolls by less than a hundredth of the window at the end, in either direction.
+    if (heading * (scrollY - before) < -0.015 * innerHeight) heading = -heading
+    if (heading * (scrollY - before) > 0 || frame) before = scrollY
+    if (!frame) settle()
   }, { passive: true })
-  addEventListener('touchmove', () => { if (frame) { stop(); settle() } }, { passive: true })
-  addEventListener('scroll', () => { if (!frame && root.classList.contains('moves')) settle() }, { passive: true })
+  addEventListener('wheel', event => { if (frame && !event.ctrlKey && event.deltaY) release() }, { passive: true })
+  addEventListener('touchstart', () => { isTouched = true; if (frame) release() }, { passive: true })
+  for (const end of ['touchend', 'touchcancel']) addEventListener(end, event => { isTouched = event.touches.length > 0; settle() }, { passive: true })
   addEventListener('keydown', event => {
     const way = { ArrowDown: 1, ArrowUp: -1 }[event.key]
     if (!way || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest?.('input, textarea, select')) return
