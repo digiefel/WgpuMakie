@@ -33,13 +33,13 @@ export async function line(section) {
     wake()
   }
 
-  let shown = 0, pan = 0, isEarly = true
+  let shown = 0, pan = 0, early = steps - 1
   const wake = loop(stage, (now, seconds) => {
     if (!figure) return false // the reader is here before the figure
     if (screen !== screenOf(canvas)) load().then(wake)
     fitCanvas(canvas)
-    const goal = isEarly ? steps - 1 : momentOf()
-    shown += (goal - shown) * (still || isEarly ? 1 : 1 - Math.exp(-seconds * 10))
+    const goal = early ?? momentOf()
+    shown += (goal - shown) * (still || early !== undefined ? 1 : 1 - Math.exp(-seconds * 10))
     if (Math.abs(goal - shown) < 0.001) shown = goal
 
     // The zoom: scrolling by the same length always makes the view the same number of times smaller.
@@ -88,12 +88,13 @@ export async function line(section) {
   await load()
   await document.fonts.load(`13px ${style.fontFamily}`).catch(() => {}) // a canvas doesn't wait for its font
   await calm(section)
-  // The whole line once with its own vertical range, before anyone sees it. The end of the zoom comes first, because it also shows the markers.
-  const drawWhole = async () => { wake.once(); await viewer.compile(figure); await answer; wake.once() }
-  await drawWhole()
-  isEarly = false
-  shown = momentOf()
-  await drawWhole()
+  // The end, the middle and the start of the zoom once, before anyone sees them, because each needs shaders of its own. The start comes last, with its own
+  // vertical range.
+  const drawOnce = async () => { wake.once(); await viewer.compile(figure); await answer; wake.once() }
+  for (early of [steps - 1, (steps - 1) / 2, undefined]) {
+    shown = early ?? momentOf()
+    await drawOnce()
+  }
   stage.classList.add('ready')
   wake()
 }
