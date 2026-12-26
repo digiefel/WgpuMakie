@@ -237,6 +237,21 @@ end
         @test smoke[50, 50][1] ≈ 255 / exp(1) atol = 3
     end
 
+    @testset "A volume looks the same whether the graphics card or the shader mixes its values" begin
+        fig, scene = pixels_scene()
+        values = Observable([Float32(sin(i) * cos(j) + k / 4) for i in 1:6, j in 1:5, k in 1:4])
+        volume!(scene, 0 .. 100, 0 .. 100, 0 .. 100, values; algorithm = :mip, colorrange = (0, 2))
+        ## The library lets the graphics card mix them if it can, and a core in this session doesn't.
+        by_card, by_shader = TestViewer(fig), OpenViewer(fig, 0)
+        ## Each of these changes the values, and the last one also the sides.
+        for change in (identity, reverse, v -> permutedims(v, (3, 1, 2)))
+            values[] = change(values[])
+            one, other = copy(draw!(by_card, fig).picture), draw!(by_shader, fig)
+            @test length(unique(one)) > 100
+            @test all(((a, b),) -> all(abs.(Int.(Tuple(a)) .- Int.(Tuple(b))) .<= 3), zip(one, other))
+        end
+    end
+
     @testset "Voxels show their colors, with gaps between them" begin
         fig, scene = pixels_scene()
         voxels!(scene, 0 .. 100, 0 .. 100, 0 .. 100, reshape(UInt8[1, 2, 2, 0], 2, 2, 1); color = [:red, :blue], gap = 0.2, shading = false)
@@ -682,6 +697,33 @@ difference(a, b) = sum(maximum(abs.(Int.(x) .- Int.(y))) for (x, y) in zip(a, b)
             blocks(core.region) + blocks(core.between.region)
         end
         @test counts[5] == counts[20]
+    end
+end
+
+@testset "Spheres look the same without triangles" begin
+    ## A plot of 10,000 spheres is drawn without triangles. Most of these have no place, so that a plot with the other 1000 looks the same.
+    count = 1000
+    random = Makie.Random.Xoshiro(1)
+    places, colors = randn(random, Point3f, count) ./ 3, rand(random, Makie.RGBf, count)
+    turns = [Makie.qrotation(Vec3f(1, 2, 3), i) for i in 1:count]
+    for projectiontype in (Makie.Perspective, Makie.Orthographic), (name, eye, markersize) in (
+            ("spheres", Vec3f(2), fill(Vec3f(0.06), count)),
+            ("turned ellipsoids", Vec3f(2), fill(Vec3f(0.03, 0.06, 0.12), count)),
+            ("spheres around the user", Vec3f(0.8, 0, 0), fill(Vec3f(0.03), count)),
+        )
+        @testset "$name, $projectiontype" begin
+            pictures = map((9000, 0)) do missing
+                fig = Figure(size = (200, 200))
+                scene = LScene(fig[1, 1]; show_axis = false).scene
+                add(values, value) = [values; fill(value, missing)]
+                meshscatter!(scene, add(places, Point3f(NaN)); color = add(colors, colors[1]), markersize = add(markersize, markersize[1]), rotation = add(turns, turns[1]))
+                cam3d!(scene; projectiontype)
+                Makie.update_cam!(scene, eye, Vec3f(0))
+                copy(picture(fig; px = 2))
+            end
+            differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 40, zip(pictures...))
+            @test 0 < differ < 0.01 * length(first(pictures))
+        end
     end
 end
 

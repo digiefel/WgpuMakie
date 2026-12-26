@@ -52,7 +52,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   // The time in the figure stands still while the page compiles shaders.
   let time, before
   const start = () => {
-    const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1))
+    const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'))
     ask = before = undefined, waits = false, time = 0
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
