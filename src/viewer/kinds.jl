@@ -210,7 +210,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("written", 1, 0),
     # The strings of a text, for `melting.wgsl`.
     Attribute("strings", 1, 0),
-], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")], CUT | VALUES | PICTURE | HARD | CURVES | RIM | PRESENCE)
+], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")], CUT | VALUES | PICTURE | HARD | CURVES | RIM)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
 # points away from the surface at each corner of a triangle.
@@ -231,7 +231,7 @@ const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
     Attribute("uv_transform", 16, 0),
     Attribute("normal", 3, 0, VERTEX),
     IN_LIGHT...,
-], [shader_parts("lights.wgsl"); shader_parts("triangles.wgsl")], CUT | VALUES | PICTURE | PRESENCE | LIT | WORLD)
+], [shader_parts("lights.wgsl"); shader_parts("triangles.wgsl")], CUT | VALUES | PICTURE | LIT | WORLD)
 
 # One mesh at many places. `corner` are the points of the mesh, which `faces`, `uv` and `normal` belong to, and all else has
 # a value for each place. Only the shader for the pixels uses the clip planes, because a browser may allow no more than 8 arrays in each shader.
@@ -254,7 +254,7 @@ const MESHES = Kind("meshes", EACH_PLACE, [
     # If the mesh is the sphere inside this box, the middle of the places and the usual radius of a sphere there. The radius is 0 for other meshes.
     Attribute("ball", 4, 0),
     IN_LIGHT...,
-], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")])
+], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")], CUT | VALUES | PICTURE | LIT | WORLD)
 
 # Values or colors in the box from `low` to `high`, `counts` of them along each side. `algorithm` is the number that Makie
 # gives the way to look at them: see `look` in `frame.jl`.

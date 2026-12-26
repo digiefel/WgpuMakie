@@ -182,7 +182,7 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   if (!is_point(position_at(piece))) { return out; }
   //#if PICTURE
   //#else
-  if (shows_nothing(color_at(piece))) { return out; }
+  if (lacks(PICTURE) && shows_nothing(color_at(piece))) { return out; }
   //#end
   let place = moved_to(piece, corner_at(i));
   out.at = to_picture(place);
@@ -206,14 +206,14 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   //#if CUT
   if (is_cut(in.place)) { discard; }
   //#end
+  var color: vec4f;
   //#if PICTURE
-  var color = final_color(picture_at(in.uv));
+  if (uses(PICTURE)) { color = picture_at(in.uv); }
   //#else
-  var color = final_color(color_at(in.piece));
+  if (lacks(PICTURE)) { color = color_at(in.piece); }
   //#end
-  //#if PRESENCE
+  color = final_color(color);
   color.a *= presence_at(in.piece);
-  //#end
   // The vertices leave out a mesh without a color. A shader that can discard a pixel makes the graphics card compute the colors of all
   // the meshes behind each other there, so an opaque plot does without.
   //#if PICTURE
@@ -226,7 +226,7 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   out.part = numbered(in.piece);
   //#end
   //#if LIT
-  color = vec4f(lit(color.rgb, in.place, in.normal), color.a);
+  if (uses(LIT)) { color = vec4f(lit(color.rgb, in.place, in.normal), color.a); }
   //#end
   //#if PAINTED
   color = repaint(color, presence_at(in.piece), in.at, vec2f(0), in.piece);

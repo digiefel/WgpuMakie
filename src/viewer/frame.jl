@@ -585,11 +585,11 @@ function all_needs(kind::At{<:Kind})
     end
     return needs
 end
-class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features) = mixed(mixed(plot.kind % UInt64, features & ~kind.shares), UInt64(plot.overdraw))
+class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features) = mixed(mixed(plot.kind % UInt64, features & ~(kind.shares | PRESENCE)), UInt64(plot.overdraw))
 
 # Whether the plot can share a shader. Markers with straight sides can't: only as triangles do they fill all pixels between two that touch.
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    kind.shares != 0 && plot.way == ALL_PIECES && features & (PAINTED | SOLID) == 0 && has_array(plot, kind.roles.position) && count_pieces(core, plot) < MANY_LAYERS || return false
+    kind.shares != 0 && plot.way == ALL_PIECES && features & (PAINTED | SOLID | BALL) == 0 && has_array(plot, kind.roles.position) && count_pieces(core, plot) < MANY_LAYERS || return false
     for i in 1:length(kind.attributes)
         attribute = kind.attributes[i]
         is_shared_array(attribute) && has_array(plot, i) && i != kind.roles.position || continue
@@ -602,9 +602,10 @@ end
 function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     class, all = class_of(plot, kind, features), all_needs(kind)
     with = needs_of(plot, kind, features)
-    without = all & ~with
+    ## Code for plots that lack a feature is long only for these two. So each shared shader has the code for plots that lack any of the others.
+    without = all & ~(with & (HARD | CURVES))
     for shared in core.shared
-        covers(shared.coverage, Coverage(class, with, without)) && return shared.pipeline
+        covers(shared.coverage, Coverage(class, with, all & ~with)) && return shared.pipeline
     end
     for other in core.figure.plots
         other.exists && other.kind == plot.kind && other.overdraw == plot.overdraw && count_pieces(core, other) > 0 || continue
@@ -614,7 +615,7 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
         class_of(other, kind, its_features) == class || continue
         needs = needs_of(other, kind, its_features)
         with |= needs
-        without |= all & ~needs
+        without |= ~needs & (HARD | CURVES)
     end
     id = new_id!(core)
     coverage = Coverage(class, with, without)
@@ -651,7 +652,7 @@ covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & C
 # Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
 function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
     computes = features & COMPUTES != 0
-    key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1)
+    key = mixed(mixed(plot.kind % UInt64, UInt64(features & ~PRESENCE)), UInt64(plot.overdraw) | UInt64(covers) << 1)
     features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
     sources = empty!(core.sources)
     bindings = empty!(core.bindings)

@@ -134,9 +134,7 @@ fn march(ray: Ray) -> Seen {
   if (ray.near >= ray.far) { discard; }
   let seen = march(ray);
   var color = seen.color;
-  //#if PRESENCE
   color.a *= plot.presence;
-  //#end
   if (!(color.a > 0.001)) { discard; }
   //#if NUMBERS
   if (color.a <= FAINT) { discard; }

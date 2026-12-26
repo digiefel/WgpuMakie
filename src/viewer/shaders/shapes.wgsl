@@ -346,9 +346,7 @@ fn fill_color(in: Corner) -> vec4f {
       color = mix(glow, color, soft_step(-stroke, inside));
     }
     //#end
-    //#if PRESENCE
     color.a *= presence_at(in.piece);
-    //#end
     //#end
     //#if PAINTED
     //#if RIM

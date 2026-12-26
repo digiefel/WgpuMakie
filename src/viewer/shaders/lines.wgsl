@@ -220,7 +220,8 @@ fn neighbor_draws(in: Corner) -> vec4<bool> {
   //#if PAINTED
   color = repaint(color, 1, in.at, clamp(in.within, vec2f(-1), vec2f(1)), in.point);
   //#end
-  //#if PRESENCE
+  //#if SOLID
+  //#else
   color.a *= presence_at(in.point);
   //#end
   //#if VALUES

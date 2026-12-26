@@ -53,9 +53,7 @@ struct Corner {
   if (lacks(PICTURE)) { out.color = in.color; }
   //#end
   out.color = final_color(out.color);
-  //#if PRESENCE
   out.color.a *= plot.presence;
-  //#end
   if (out.color.a <= 0) { discard; }
   //#if NUMBERS
   if (out.color.a <= FAINT) { discard; }
