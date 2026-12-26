@@ -166,7 +166,7 @@ const MANY_BALLS, LARGEST_BALL = 10_000, 20
 const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 1 pixel
 # in 1,000 of a noisy line differs by more than 2 % from the line with all segments.
-const FEWEST_LAYERS, OPACITIES = 15, 7.5f0
+const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 

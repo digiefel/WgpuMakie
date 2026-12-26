@@ -10,7 +10,7 @@
 #     size = 9                   fn size_at(i: u32) -> vec2f { return plot.size.xy; }
 #     size = array 7             fn size_at(i: u32) -> vec2f { return vec2f(size[2 * i], size[2 * i + 1]); }
 
-const STEPS = ("space", "nearest", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape",
+const STEPS = ("space", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape",
     "shading", "counts", "algorithm", "cells")
 
 """
@@ -142,8 +142,6 @@ const EVERY_PLOT = [
     Attribute("lowclip", 4, 0),
     Attribute("highclip", 4, 0),
     Attribute("nan_color", 4, 0),
-    # 1 if a value takes the nearest color of the colormap, and 0 if it mixes the two next to it.
-    Attribute("nearest", 1, 0),
     # Whether a picture is smooth between its places: 1 or 0.
     Attribute("interpolate", 1, 0),
     # How much of its opacity the plot or a piece of it has while it appears or disappears between two figures.

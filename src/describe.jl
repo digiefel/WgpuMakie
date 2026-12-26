@@ -570,15 +570,23 @@ function plot_colors(attr)
 end
 function colormap(attr)
     haskey(attr, :alpha_colormap) && !isnothing(attr[:scaled_colorrange][]) || return AttributeList()
+    is_continuous = value_or(attr, :color_mapping_type, Makie.continuous) === Makie.continuous
     shown(name) = (color = value_or(attr, name, nothing); color isa Colorant ? color : RGBAf(0, 0, 0, 0))
     return AttributeList([
-        "colormap" => Many{UInt8}([rgbaf(color) for color in attr[:alpha_colormap][]], 4, version(attr, :alpha_colormap)),
+        "colormap" => Many{UInt8}(many_colors(rgbaf.(attr[:alpha_colormap][]), is_continuous), 4, version(attr, :alpha_colormap)),
         "colorrange" => Vec2f(attr[:scaled_colorrange][]),
         "lowclip" => shown(:lowclip_color),
         "highclip" => shown(:highclip_color),
         "nan_color" => shown(:nan_color),
-        "nearest" => value_or(attr, :color_mapping_type, Makie.continuous) !== Makie.continuous,
     ])
+end
+# A value takes the nearest color of the colormap, because each pixel of a large plot would lose time by mixing two. So a continuous colormap gets so
+# many colors that two next to each other look the same.
+function many_colors(colors, is_continuous)
+    is_continuous && 1 < length(colors) < 512 || return colors
+    steps = cld(511, length(colors) - 1)
+    between(i, k) = weighted_color_mean(1 - k / steps, colors[i], colors[i + 1])
+    return push!([between(i, k) for i in 1:(length(colors) - 1) for k in 0:(steps - 1)], colors[end])
 end
 
 # Whether each piece of the plot hides what is behind it. A color that shows nothing, such as Makie's default for missing
