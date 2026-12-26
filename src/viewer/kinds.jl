@@ -182,7 +182,7 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("corners", 1, 4),
     # The least opacity that a point has, times the share of the line that its dashes cover. 0 if it isn't known.
     Attribute("faintest", 1, 0),
-], shader_parts("lines.wgsl"), CUT | VALUES | WORLD)
+], shader_parts("lines.wgsl"), CUT | VALUES | WORLD | LISTED | THINNED)
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
 # `markerspace`, and turns around the point by the quaternion `rotation`. `marker_offset` moves the point itself. `shape` is
@@ -214,7 +214,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("written", 1, 0),
     # The strings of a text, for `melting.wgsl`.
     Attribute("strings", 1, 0),
-], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")], CUT | VALUES | PICTURE | HARD | CURVES | RIM)
+], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")], CUT | VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
 # points away from the surface at each corner of a triangle.
@@ -258,7 +258,7 @@ const MESHES = Kind("meshes", EACH_PLACE, [
     # If the mesh is the sphere inside this box, the middle of the places and the usual radius of a sphere there. The radius is 0 for other meshes.
     Attribute("ball", 4, 0),
     IN_LIGHT...,
-], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")], CUT | VALUES | PICTURE | LIT | WORLD)
+], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")], CUT | VALUES | PICTURE | LIT | WORLD | LISTED)
 
 # Values or colors in the box from `low` to `high`, `counts` of them along each side. `algorithm` is the number that Makie
 # gives the way to look at them: see `look` in `frame.jl`.
@@ -350,8 +350,10 @@ function text!(bytes::List{UInt8}, type::VectorType)
 end
 
 const FIRST_ARRAY_BIT = 48
-# Whether the attribute can be an array in a shader for several plots, and the bit for it: the first such attribute of the kind has the lowest one.
-is_shared_array(attribute::At{Attribute}) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && key(attribute) != name"triangles"
+# Whether the attribute can be an array in a shader for several plots with these features. The first such attribute of the kind has the lowest bit. A shader for
+# circles alone lacks what they don't have.
+is_shared_array(attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && key(attribute) != name"triangles" &&
+    !(features & ROUND != 0 && key(attribute) in (name"outline", name"outlines", name"rotation", name"region", name"strokecolor"))
 # The type of its values there. All plots with the shader have the same one. A color is one of 4 bytes, or a value for the colormap.
 function shared_source(attribute::At{Attribute}, gives_values::Bool)
     key(attribute) == name"color" && gives_values && return Source(DECIMAL, 1)
@@ -362,15 +364,19 @@ end
 
 """
 Write the text of a shader for several plots of `kind`. Some of them have the features and arrays `with`, and some lack those in `without`. All arrays that
-the kind can have are bound, so that each such shader can take the place of another one.
+the kind can have are bound, and the list of pieces, so that each such shader can take the place of another one.
 """
-function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, without::UInt64)
-    text!(bytes, t"const COVERS = false;\n")
+function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, without::UInt64, covers::Bool)
+    covers ? text!(bytes, t"const COVERS = true;\n") : text!(bytes, t"const COVERS = false;\n")
     plot_text!(bytes, kind)
     text!(bytes, t"fn uses(feature: u32) -> bool { return (u32(plot.has.x) & feature) != 0; }\nfn lacks(feature: u32) -> bool { return !uses(feature); }\n")
     binding = 2
     for attribute in kind.attributes
-        is_shared_array(attribute) || continue
+        if !is_shared_array(attribute, with)
+            ## Circles alone have one value for it.
+            is_shared_array(attribute, Features(0)) && read_attribute!(bytes, attribute, ONE_VALUE, 0)
+            continue
+        end
         bit = UInt64(1) << (FIRST_ARRAY_BIT + binding - 2)
         if with & bit == 0
             read_attribute!(bytes, attribute, ONE_VALUE, binding)
@@ -379,6 +385,7 @@ function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, withou
         end
         binding += 1
     end
+    with & (LISTED | THINNED) != 0 && text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> list: array<u32>;\n")
     with & PICTURE != 0 && text!(bytes, PICTURE_SIZE)
     text!(bytes, COMMON, with, without)
     text!(bytes, kind.shader, with, without)

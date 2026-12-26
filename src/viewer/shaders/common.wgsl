@@ -70,10 +70,9 @@ fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, 
 const DROPPED = 0xffffffffu;
 fn drawn(i: u32, count: u32) -> u32 {
   //#if LISTED
-  return list[1 + i];
-  //#else
-  return select(i, count - 1 - i, plot.last_first > 0);
+  if (uses(LISTED)) { return list[1 + i]; }
   //#end
+  return select(i, count - 1 - i, plot.last_first > 0);
 }
 
 // A corner outside of the picture, for a piece that is not drawn.

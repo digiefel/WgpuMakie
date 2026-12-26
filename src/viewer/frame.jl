@@ -343,8 +343,8 @@ function features_of(core::At{Core}, plot::At{Plot})
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
     end
-    ## A shader for circles alone is shorter, but it draws nothing else.
-    plot.shares && (features &= ~ROUND)
+    ## A shader for circles alone is shorter and faster, but it draws nothing else.
+    plot.shares && count_pieces(core, plot) < MANY_LAYERS && (features &= ~ROUND)
     plot.way == IN_PARTS && (features |= LISTED)
     plot.way == WITH_FEWER_POINTS && (features |= THINNED)
     kind.pieces == EACH_SEGMENT && features & SOLID == 0 && (features |= plot.way == NEWEST_FIRST ? UNDER : HARD)
@@ -531,8 +531,9 @@ function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::
     if plot.shares && features == features_of(core, plot)
         ## The shader reads an array that the plot lacks for other plots only, so any array can take its place.
         for i in 1:length(kind.attributes)
-            is_shared_array(kind.attributes[i]) && push!(list, array_of(core, plot, has_array(plot, i) ? i : kind.roles.position).buffer)
+            is_shared_array(kind.attributes[i], features) && push!(list, array_of(core, plot, has_array(plot, i) ? i : kind.roles.position).buffer)
         end
+        push!(list, plot.way == ALL_PIECES ? array_of(core, plot, kind.roles.position).buffer : buffer_of(core, plot, LIST_BUFFER, which))
         return list
     end
     for i in 1:length(kind.attributes)
@@ -554,49 +555,50 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     return plot.selection.blocks
 end
 
-# The fewest pieces of an opaque plot that has a shader of its own, so that the graphics card can skip its hidden layers. The other plots share theirs with
-# transparent ones, which a webpage then compiles once for both. With an M1 Pro, 9,000 segments of a wide line across each other take 3 ms with a shader of
-# their own and 16 ms without.
+# The fewest pieces of an opaque plot whose colors replace those behind them, so that the graphics card can skip its hidden layers. The other plots share their shader with
+# transparent ones, which a webpage then compiles once for both. With an M1 Pro, 9,000 segments of a wide line across each other take 3 ms if they replace
+# each other and 16 ms if not.
 const MANY_LAYERS = 1000
 
 # ### One shader for several plots
 #
-# Compiling a shader takes 0.1 s in Safari, and one that draws several kinds of small plots takes little longer. So if a figure needs a new shader, it gets one for
+# Compiling a shader takes 0.1 s in Safari, and one that draws several kinds of plots takes little longer. So if a figure needs a new shader, it gets one for
 # all of its plots that can share it. If that is not the first one of its class, or not the first figure of the webpage, the shader can draw every plot of the class. A plot that comes later takes a shader that is there already, if that has all it needs, and so does another figure of the
 # same webpage: the host looks for one.
 #
-# Plots share a shader if they have the same *class*: their kind, and the way in which the graphics card joins their colors with those behind them. A plot with many
-# pieces has a shader for itself, which is faster.
+# Plots share a shader if they have the same *class*: their kind, and the way in which the graphics card joins their colors with those behind them.
 
+# The features that plots with one shader can differ in. Circles alone have no picture, no outline and no stroke.
+shares_of(kind::At{<:Kind}, features::Features) = features & ROUND == 0 ? kind.shares : kind.shares & ~(PICTURE | CURVES | RIM)
 # What a plot needs of a shader: the bits of its features that not all plots of its kind have, and of its arrays.
 function needs_of(plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    needs, bit = features & kind.shares, FIRST_ARRAY_BIT
+    needs, bit = features & shares_of(kind, features), FIRST_ARRAY_BIT
     for i in 1:length(kind.attributes)
-        is_shared_array(kind.attributes[i]) || continue
+        is_shared_array(kind.attributes[i], features) || continue
         has_array(plot, i) && (needs |= UInt64(1) << bit)
         bit += 1
     end
     return needs
 end
 # All bits that `needs_of` can give.
-function all_needs(kind::At{<:Kind})
-    needs, bit = kind.shares, FIRST_ARRAY_BIT
+function all_needs(kind::At{<:Kind}, features::Features)
+    needs, bit = shares_of(kind, features), FIRST_ARRAY_BIT
     for attribute in kind.attributes
-        is_shared_array(attribute) || continue
+        is_shared_array(attribute, features) || continue
         needs |= UInt64(1) << bit
         bit += 1
     end
     return needs
 end
-class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features) = mixed(plot.kind % UInt64, features & ~(kind.shares | PRESENCE))
+class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool) = mixed(mixed(plot.kind % UInt64, features & ~(shares_of(kind, features) | PRESENCE)), UInt64(covers))
 
 # Whether the plot can share a shader. A line with dashes can't, because it reads a buffer that others lack. Markers with straight sides can't either: only as
 # triangles do they fill all pixels between two that touch.
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    kind.shares != 0 && plot.way == ALL_PIECES && features & (PAINTED | DASHES | BALL | (kind.pieces == EACH_SEGMENT ? Features(0) : SOLID)) == 0 && has_array(plot, kind.roles.position) && count_pieces(core, plot) < MANY_LAYERS || return false
+    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS, WITH_FEWER_POINTS) && features & (PAINTED | DASHES | BALL | (kind.pieces == EACH_SEGMENT ? Features(0) : SOLID)) == 0 && has_array(plot, kind.roles.position) || return false
     for i in 1:length(kind.attributes)
         attribute = kind.attributes[i]
-        is_shared_array(attribute) && has_array(plot, i) && i != kind.roles.position || continue
+        is_shared_array(attribute, features) && has_array(plot, i) && i != kind.roles.position || continue
         array_of(core, plot, i).source == shared_source(attribute, features & VALUES != 0) || return false
     end
     return array_of(core, plot, kind.roles.position).source.element == DECIMAL
@@ -604,7 +606,8 @@ end
 
 # A pipeline for this plot and all others of the figure that can share it.
 function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    class, all = class_of(plot, kind, features), all_needs(kind)
+    has_many = covers_others(core, plot, features)
+    class, all = class_of(plot, kind, features, has_many), all_needs(kind, features)
     with = needs_of(plot, kind, features)
     ## Code for plots that lack a feature is long only for these two. So each shared shader has the code for plots that lack any of the others.
     without = all & ~(with & (HARD | CURVES))
@@ -615,8 +618,9 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
         other.exists && other.kind == plot.kind && count_pieces(core, other) > 0 || continue
         its_features = features_of(core, other)
         can_share(core, other, kind, its_features) || continue
-        its_features &= ~ROUND
-        class_of(other, kind, its_features) == class || continue
+        covers_its = covers_others(core, other, its_features)
+        covers_its || (its_features &= ~ROUND)
+        class_of(other, kind, its_features, covers_its) == class || continue
         needs = needs_of(other, kind, its_features)
         with |= needs
         without |= all & ~needs & (HARD | CURVES)
@@ -633,10 +637,11 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
     bindings = empty!(core.bindings)
     push!(bindings, Binding(READS_UNIFORM, VERTEX | FRAGMENT), Binding(READS_UNIFORM, VERTEX | FRAGMENT))
     for attribute in kind.attributes
-        is_shared_array(attribute) && push!(bindings, Binding(READS_BUFFER, attribute.stages & UInt8(VERTEX | FRAGMENT)))
+        is_shared_array(attribute, features) && push!(bindings, Binding(READS_BUFFER, stages_of(attribute, features)))
     end
-    shared_text!(empty!(core.shader), kind, with | features & ~kind.shares, without | ~features & ~all)
-    drawing_pipeline!(core, plot, kind, id, features, false, Coverage(class, with, without), needed)
+    push!(bindings, Binding(READS_BUFFER, VERTEX))
+    shared_text!(empty!(core.shader), kind, with | features & ~shares_of(kind, features), without | ~features & ~all, has_many)
+    drawing_pipeline!(core, plot, kind, id, features, has_many, Coverage(class, with, without), needed)
     return id
 end
 

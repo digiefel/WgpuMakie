@@ -50,13 +50,18 @@ struct Corner {
 }
 
 // The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
-//#if THINNED
-fn point_count() -> u32 { return list[0]; }
-fn point_number(i: u32) -> u32 { return list[1 + i]; }
-//#else
-fn point_count() -> u32 { return position_count(); }
-fn point_number(i: u32) -> u32 { return i; }
-//#end
+fn point_count() -> u32 {
+  //#if THINNED
+  if (uses(THINNED)) { return list[0]; }
+  //#end
+  return position_count();
+}
+fn point_number(i: u32) -> u32 {
+  //#if THINNED
+  if (uses(THINNED)) { return list[1 + i]; }
+  //#end
+  return i;
+}
 fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
