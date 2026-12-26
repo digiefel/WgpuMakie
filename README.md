@@ -18,25 +18,21 @@ As in GLMakie, `display` shows each new figure in the window that is already ope
 at once. `display(WgpuMakie.Screen(), fig)` opens a window of its own for `fig`.
 
 The *viewer*, the library that draws the figure, comes prebuilt: Pkg installs it with
-WgpuMakie, for macOS on Apple silicon, Linux on x86-64 and Windows on x86-64. It is written in Julia. WgpuMakie also
-has an older one in Rust, for `viewer = :rust`. To work on the code of either, develop WgpuMakie from a clone of this
-repository and build the viewers there. WgpuMakie then loads those builds in place of the prebuilt ones:
+WgpuMakie, for macOS on Apple silicon, Linux on x86-64 and Windows on x86-64. It is written in Julia. To work on its
+code, develop WgpuMakie from a clone of this repository and build the viewer there. WgpuMakie then loads this build in place of the
+prebuilt one:
 
 ```bash
 julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 julia --project=gen/core gen/core/build.jl library          # the viewer in windows and image files
 julia --project=gen/core gen/core/build.jl web              # the web viewer, with what saved webpages need
-
-# The same two in Rust
-cd crates && cargo build --release -p wgpu-makie-library   # the viewer in windows and image files
-sh web/build.sh
 ```
 
-Rebuild after each change in `src/viewer` or `src/host`, or to the Rust code: WgpuMakie loads an old build without a warning, and
+Rebuild after each change in `src/viewer` or `src/host`: WgpuMakie loads an old build without a warning, and
 with no build it loads the prebuilt viewer.
 
-To publish new viewers, raise the version in `Project.toml` and push it to `main`. The workflow
-`.github/workflows/build.yml` then builds the viewers, commits the `Artifacts.toml` that names them,
+To publish a new viewer, raise the version in `Project.toml` and push it to `main`. The workflow
+`.github/workflows/build.yml` then builds it for each system, commits the `Artifacts.toml` that names the files,
 tags that commit with the version and publishes the release.
 
 [`examples/`](examples/README.md) shows one feature in each script, from 2D lines to 10 million
@@ -231,73 +227,13 @@ On Linux and Windows the windows have a thread of the library, so they follow th
 REPL computes or collects garbage. Makie answers the user on Julia's main thread, so zooming waits for the REPL. On macOS, the
 windows wait for the main thread, and the thread of the library only draws.
 
-Pkg installs the web viewers too. `WgpuMakie.web_viewer_folder()` gives the folder of the one in Julia, and a webpage
-imports `openViewer` from its `page.js`. With `viewer = :rust`, it gives the folder of the other one, with `viewer.js`.
-
-## The viewer in Rust
-
-With `viewer = :rust`, the viewer is the library `wgpu_makie_viewer`, which Julia loads into its own process. Julia hands it messages by calling its C functions: each
-message starts with its length in 4 bytes, little-endian, and holds MessagePack. The viewer replies
-with messages of the same form, which wait in a queue until Julia takes them.
-
-The viewer reads each array of 4 KiB or more, such as the positions of a scatter plot, where Julia
-keeps it: the message holds the array's address, its length and a *share*, a number that names
-the array. Julia keeps the array, unchanged, until the viewer stops drawing it and gives the share
-back; `WgpuMakie.shared_bytes()` tells how much Julia keeps this way. For a scatter plot of a
-million points, this takes the viewer's own copies from 28 MB to 2 MB and the first frame from
-85 ms to 55 ms. A viewer in a client or a webpage gets the bytes of the arrays in the message.
-
-```text
-┌──────────────────────────┐   wm_send: MessagePack       ┌──────────────────────────────┐
-│ Julia                    │ ───────────────────────────► │ the figure's drawing thread  │
-│ the figure, Observables, │   plots, camera, changes     │ GPU drawing, picking, editor │
-│ the REPL                 │ ◄─────────────────────────── │                              │
-└──────────────────────────┘   wm_take: clicks, edits     └──────────────▲───────────────┘
-                                                                         │ mouse, keys, size
-                                                          ┌──────────────┴───────────────┐
-                                                          │ the event loop's thread      │
-                                                          │ owns every window            │
-                                                          └──────────────────────────────┘
-```
-
-Julia never touches a window or the GPU: its calls only put a message into a queue or take one out,
-so any Julia thread may make them. Each figure has a *drawing thread*, a thread of the viewer that
-keeps the figure and draws its frames, and it wakes Julia through libuv when a reply waits. One more
-thread runs the event loop, which owns the windows and passes their mouse, key and size events to
-the drawing threads. On Linux and Windows the event loop has a thread of its own, so a long
-computation or a garbage collection in Julia never stops a window. On macOS a window's events must
-be handled on the main thread, which is the REPL's: a task there hands them to the viewer every
-2 ms, as GLMakie does for its windows. While that thread is busy, a window on macOS gets no events,
-but its figure still draws every change that Julia sends from another thread. The same messages
-reach a viewer in a desktop client or a webpage.
-
-## The Rust crates
-
-The viewer is a set of crates in [`crates/`](crates/):
-
-| Crate | What it does |
-|---|---|
-| `wgpu-makie-proto` | the messages: Makie's plot types, scenes, cameras and editor state; no GPU or system code |
-| `wgpu-makie-scene` | the scene of a figure: cameras, axis ticks, hit testing, linked axes, simplified lines for very many points |
-| `wgpu-makie-render` | drawing with `wgpu`: lines, markers, meshes, surfaces, volumes, and a picking pass that tells which plot is under the pointer |
-| `wgpu-makie-editor` | the editor's panels and tools, drawn with `egui` |
-| `wgpu-makie-svg` | the figure as an SVG, which goes away with these crates |
-| `wgpu-makie-native` | the windows of the viewer, one event loop for all of them, a drawing thread for each figure, and drawing without a window for `save` |
-| `wgpu-makie-library` | the viewer as the C library `wgpu_makie_viewer`, which Julia loads |
-| `wgpu-makie-embed` | the viewer without a window of its own, for an application that gives it one |
-| `wgpu-makie-web` | the viewer compiled to WebAssembly, which draws with WebGPU in a webpage |
-
-To build the web viewer in Rust in a clone, run [`web/build.sh`](web/build.sh), as shown above. It
-needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the version in
-`crates/Cargo.lock`.
+Pkg installs the web viewer too. `WgpuMakie.web_viewer_folder()` gives its folder, and a webpage imports `openViewer` from its
+`page.js`.
 
 ## Tests
 
-`julia --project=. -e 'using Pkg; Pkg.test()'` runs the tests from this folder. They include
-`test/web.jl`, which runs on macOS only: it opens a figure of the web viewer in Chrome for Testing,
-and checks the size of the viewer and how fast the webpage shows the figure against target limits.
-You can also run it alone with
-`julia --project=. test/web.jl`.
+`julia --project=. -e 'using Pkg; Pkg.test()'` runs the tests from this folder. The workflow
+`.github/workflows/test.yml` also draws figures in Chromium and compares them with those of the library.
 
-`julia --project=. test/ten_million.jl` checks the Julia viewer with plots of 10 million points. `Pkg.test` leaves it out, because
+`julia --project=. test/ten_million.jl` checks the viewer with plots of 10 million points. `Pkg.test` leaves it out, because
 it takes minutes without a graphics card.

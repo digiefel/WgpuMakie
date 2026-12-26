@@ -23,7 +23,7 @@
 #     Wayland  the callback for the frame drawn last           the callback doesn't come
 #
 # While nothing changes, the window *rests*: it stops following the screen until `end_rest!`, which an input of the user and a change of the
-# figure call. `julia_screen.jl` decides when a window rests.
+# figure call. `screen.jl` decides when a window rests.
 #
 # If a system tells nothing, for example on a computer without a real screen, a timer takes the place of the signal.
 #

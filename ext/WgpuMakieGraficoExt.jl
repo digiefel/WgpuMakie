@@ -13,9 +13,9 @@ WgpuMakie.can_add(figure::WgpuMakie.Makie.Figure) = isdefined(Grafico, :editor)
 WgpuMakie.start_editor(figure::WgpuMakie.Makie.Figure) = Grafico.editor(figure)
 WgpuMakie.open_plot_editor(figure::WgpuMakie.Makie.Figure) = display(Grafico.plot_editor(figure))
 
-# When a timeline of Grafico plays the change of a whole plot, the window of the Julia viewer plays it by itself: see `play!`.
+# When a timeline of Grafico plays the change of a whole plot, the window plays it by itself: see `play!`.
 function play_change!(change!, plot, seconds, ease)
-    screens = filter(screen -> isopen(screen) && !isnothing(screen.window) && screen.figure isa WgpuMakie.Makie.Figure, WgpuMakie.JULIA_SCREENS)
+    screens = filter(screen -> isopen(screen) && !isnothing(screen.window) && screen.figure isa WgpuMakie.Makie.Figure, WgpuMakie.SCREENS)
     figures = filter(figure -> Grafico.shows_plot(figure, plot), unique(screen.figure for screen in screens))
     ## Each other figure with this plot would show the end of the change at once.
     length(figures) == 1 || return nothing
