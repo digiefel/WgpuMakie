@@ -16,6 +16,8 @@ function draw() {
   if (viewer.draw(figure)) later()
 }
 const later = () => { if (isSeen) frame ||= requestAnimationFrame(draw) }
+// What the user does shows at once. Waiting for the next frame would delay it, above all in an `iframe`: there Safari gives only 30 frames per second.
+const drawNow = () => { cancelAnimationFrame(frame); draw() }
 
 // The picture of the figure stays until the viewer can draw it.
 await viewer.compile(figure)
@@ -71,11 +73,11 @@ box.addEventListener('pointermove', event => {
   if (scene.eyeposition && pointers.size === 1 && event.buttons === 1) scene.rotate(0.008 * up, -0.008 * right)
   else scene.translate(-right * scene.unit[0], -up * scene.unit[1])
   if (pointers.size === 2) scene.zoom(before.far / far, at)
-  later()
+  drawNow()
 })
 for (const name of ['pointerup', 'pointercancel']) box.addEventListener(name, event => {
   if (!pointers.delete(event.pointerId) || !started || name === 'pointercancel') return
-  if (event.timeStamp - clicked < 350) { scene.change(starts.get(scene)); later() }
+  if (event.timeStamp - clicked < 350) { scene.change(starts.get(scene)); drawNow() }
   clicked = event.timeStamp
 })
 box.addEventListener('wheel', event => {
@@ -84,5 +86,5 @@ box.addEventListener('wheel', event => {
   event.preventDefault()
   // One step of a wheel is about 100 pixels, or 3 lines in Firefox. Two fingers that move apart on a touchpad come as a scroll with Ctrl held.
   scene.zoom(Math.exp(event.deltaY * (event.deltaMode ? 0.035 : event.ctrlKey ? 0.01 : 0.001)), at)
-  later()
+  drawNow()
 }, { passive: false })
