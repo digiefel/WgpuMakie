@@ -543,13 +543,19 @@ the large plots were visible in the last picture: if only some of the shaders th
 pieces is wrong.
 """
 function shader_ready!(core::At{Core})
-    for scene in core.figure.scenes
+    ## A page can ask for the shaders of several saved figures before it shows one.
+    foreach(compute_again!, core.states)
+    compute_again!(core.figure)
+    return nothing
+end
+function compute_again!(figure::At{Figure})
+    for scene in figure.scenes
         scene.changed = true
     end
-    for array in core.figure.arrays
+    for array in figure.arrays
         array.is_copied = false
     end
-    for plot in core.figure.plots
+    for plot in figure.plots
         plot.changed |= plot.way != ALL_PIECES
         plot.selection.is_outdated = true
     end

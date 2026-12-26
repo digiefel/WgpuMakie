@@ -166,6 +166,16 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     for (const { scene } of cameras.content) scene.change({ eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
     return [cameras]
   }`), 'cameras-changed')
+  const prepared = await page.evaluate(async names => {
+    const { open } = await import('./figures/viewer.js'), canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 200 })
+    const viewer = await open(canvas), both = await Promise.all(names.map(name => viewer.load(`${name}.html`)))
+    await viewer.compile(...both)
+    const pictures = both.map(figure => (viewer.draw(figure), canvas.toDataURL().split(',')[1]))
+    viewer.close()
+    return pictures
+  }, ['prepared-first', 'prepared-second'])
+  await matches('two figures whose shaders are compiled together: the first', Buffer.from(prepared[0], 'base64'), 'prepared-first')
+  await matches('two figures whose shaders are compiled together: the second', Buffer.from(prepared[1], 'base64'), 'prepared-second')
   const wait = () => page.waitForTimeout(300)
   const point = 'figures.animation.content[0].scene.plots[0].positions.then(points => [points[0], points[1]])', [x, y] = await page.evaluate(point)
   await show('() => [animation]')
