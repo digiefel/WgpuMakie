@@ -172,7 +172,7 @@ step!(f -> (sizes!(f, true); say!(f, "After a change, only the primitives that c
 
 # ## Commands for the graphics card
 slide!("Commands for the graphics card")
-isdefined(Main, :ViewerCore) || include(joinpath(pkgdir(WgpuMakie), "src", "viewer", "ViewerCore.jl"))
+include(joinpath(pkgdir(WgpuMakie), "src", "viewer", "ViewerCore.jl"))
 # The commands of the core for the example, when nothing has changed since the picture before.
 const COMMANDS = with_theme(THEME) do
     f = Figure(; size = (W, H), figure_padding = 0)
