@@ -38,6 +38,9 @@ struct Runner <: Record
     textures::Index
     pipelines::Index
     groups::Index
+    # Which copy of each buffer that has two the frame reads, 0 or 1, and for each such buffer the copy with its newest values: see "Two copies".
+    turn::Int
+    newest::Index
     # Where the `GivenArray`s of the caller are, and how many.
     arrays::Address
     array_count::Int
@@ -54,7 +57,7 @@ function open_runner(card::At{Card}, screen::At{Screen})
     address(host) == 0 && fault()
     store!(address(host.region), Region())
     region = host.region
-    store!(address(host), Runner(card, screen, screen.format, Region(), Region(), Index(region), Index(region), Index(region), Index(region), 0, 0, Words(0, 0), C_NULL, C_NULL, C_NULL))
+    store!(address(host), Runner(card, screen, screen.format, Region(), Region(), Index(region), Index(region), Index(region), Index(region), 0, Index(region), 0, 0, Words(0, 0), C_NULL, C_NULL, C_NULL))
     return host
 end
 "Let go of everything on the graphics card, and give the memory back."
@@ -77,13 +80,63 @@ free(group::C.WGPUBindGroup) = C.wgpuBindGroupRelease(group)
 
 # A command that uses what no command has made is a fault of the core.
 known(index::At{Index}, id::UInt32) = (value = find(index, id % UInt64); value == 0 && fault(); value)
-buffer(host::At{Runner}, id::UInt32) = C.WGPUBuffer(known(host.buffers, id))
+buffer(host::At{Runner}, id::UInt32) = C.WGPUBuffer(copy_of(host.buffers, id, host.turn))
 texture(host::At{Runner}, id::UInt32) = At{Texture}(known(host.textures, id) % Address)
 pipeline(host::At{Runner}, id::UInt32) = At{Pipeline}(known(host.pipelines, id) % Address)
-group(host::At{Runner}, id::UInt32) = C.WGPUBindGroup(known(host.groups, id))
-drop_buffer!(host::At{Runner}, id::UInt32) = (old = drop!(host.buffers, id % UInt64); old == 0 || free(C.WGPUBuffer(old)); nothing)
+group(host::At{Runner}, id::UInt32) = C.WGPUBindGroup(copy_of(host.groups, id, host.turn))
 drop_texture!(host::At{Runner}, id::UInt32) = (old = drop!(host.textures, id % UInt64); old == 0 || free!(host.region, At{Texture}(old % Address)); nothing)
-drop_group!(host::At{Runner}, id::UInt32) = (old = drop!(host.groups, id % UInt64); old == 0 || free(C.WGPUBindGroup(old)); nothing)
+function drop_buffer!(host::At{Runner}, id::UInt32)
+    drop!(host.newest, id % UInt64)
+    drop_copies!(C.WGPUBuffer, host.buffers, id)
+    return nothing
+end
+drop_group!(host::At{Runner}, id::UInt32) = drop_copies!(C.WGPUBindGroup, host.groups, id)
+
+# ### Two copies of what changes with each frame
+#
+# The graphics card works on a frame while Julia sends the next one. If Julia wrote the new camera into the buffer that the card still reads, the card
+# would finish the first frame before it started the next, although it could place the corners of one while it colors the pixels of the other. So
+# each buffer that changes often exists twice, and each group that reads one too. The frames take turns:
+#
+#                  camera moves    camera moves    camera moves    camera rests
+#                  frame 1         frame 2         frame 3         frame 4
+#     copy 0       written, read                   written, read ─────────┐
+#     copy 1                       written, read                   copied from copy 0, read
+#
+# A line of a million points took 6.7 ms per frame with one copy and 4.6 with two (M1 Pro). A third copy gained nothing.
+
+second(id::UInt32) = id % UInt64 | UInt64(1) << 32
+# What has no second copy is the same in each frame.
+function copy_of(index::At{Index}, id::UInt32, turn::Int)
+    other = turn == 0 ? 0 : find(index, second(id))
+    return other == 0 ? known(index, id) : other
+end
+function drop_copies!(::Type{T}, index::At{Index}, id::UInt32) where {T}
+    for key in (id % UInt64, second(id))
+        old = drop!(index, key)
+        old == 0 || free(T(old))
+    end
+    return nothing
+end
+
+# What `newest` holds for a buffer: 1 or 2 for the copy 0 or 1, or this if both have the newest values.
+const BOTH = 3
+
+# Bring the buffers up to date that the frame before wrote and this one didn't, and give the next frame the other copies.
+function take_turn!(host::At{Runner})
+    encoder = C.WGPUCommandEncoder(0)
+    for entry in host.newest.entries
+        (entry.value == 0 || entry.value == BOTH || entry.value == host.turn + 1) && continue
+        id = entry.key % UInt32
+        encoder == C_NULL && (encoder = C.wgpuDeviceCreateCommandEncoder(host.card.device, C_NULL))
+        from, to = C.WGPUBuffer(copy_of(host.buffers, id, 1 - host.turn)), buffer(host, id)
+        C.wgpuCommandEncoderCopyBufferToBuffer(encoder, from, UInt64(0), to, UInt64(0), C.wgpuBufferGetSize(from))
+        put!(host.newest, entry.key, BOTH)
+    end
+    encoder == C_NULL || submit!(host, encoder)
+    host.turn = 1 - host.turn
+    return nothing
+end
 
 # Text and structs that wgpu reads while the command runs.
 given!(host::At{Runner}, value) = ViewerCore.given!(host.scratch, value)
@@ -183,12 +236,18 @@ decimal!(host::At{Runner}) = next!(host.words, Float32)
 function make_buffer!(host::At{Runner}, id::UInt32, size::Int, usage::Int)
     drop_buffer!(host, id)
     ## The size of a buffer is a multiple of 4. A shader can read the number of values of an array from it.
-    description = make(C.WGPUBufferDescriptor; usage = usage | COPY_TARGET, size = 4cld(size, 4))
-    put!(host.buffers, id % UInt64, Int(C.wgpuDeviceCreateBuffer(host.card.device, given!(host, description))))
+    changes = usage & (ViewerCore.UNIFORM | ViewerCore.TAKES_TURNS) != 0
+    description = given!(host, make(C.WGPUBufferDescriptor; usage = usage & 0xffff | COPY_TARGET | (changes ? COPY_SOURCE : 0), size = 4cld(size, 4)))
+    put!(host.buffers, id % UInt64, Int(C.wgpuDeviceCreateBuffer(host.card.device, description)))
+    if changes
+        put!(host.buffers, second(id), Int(C.wgpuDeviceCreateBuffer(host.card.device, description)))
+        put!(host.newest, id % UInt64, BOTH)
+    end
     return nothing
 end
 
 function write_buffer!(host::At{Runner}, id::UInt32, offset::Int, place::Address, count::Int)
+    find(host.newest, id % UInt64) == 0 || put!(host.newest, id % UInt64, host.turn + 1)
     rest = count & 3
     whole = count - rest
     C.wgpuQueueWriteBuffer(host.card.queue, buffer(host, id), offset % UInt64, Ptr{Cvoid}(place), whole % Csize_t)
@@ -377,17 +436,26 @@ function make_compute_pipeline(host::At{Runner})
 end
 
 function make_group!(host::At{Runner}, id::UInt32, pipeline_id::UInt32)
-    entries = entries_of(C.WGPUBindGroupEntry, host)
+    drop_group!(host, id)
+    resources = host.words.at
+    has_copies = add_group!(host, id % UInt64, pipeline_id, 0)
+    host.words.at = resources
+    has_copies && add_group!(host, second(id), pipeline_id, 1)
+    return nothing
+end
+# Make the group that the frames of this turn read. Returns whether it has a buffer with two copies.
+function add_group!(host::At{Runner}, key::UInt64, pipeline_id::UInt32, turn::Int)
+    entries, has_copies = entries_of(C.WGPUBindGroupEntry, host), false
     for binding in 0:(number!(host) - 1)
         kind, resource, level = number!(host), id!(host), number!(host)
+        has_copies |= kind == 0 && find(host.newest, resource % UInt64) != 0
         push!(entries, kind == 2 ? make(C.WGPUBindGroupEntry; binding, sampler = host.card.mixer) :
             kind == 1 ? make(C.WGPUBindGroupEntry; binding, textureView = texture(host, resource).views[level + 1]) :
-            make(C.WGPUBindGroupEntry; binding, buffer = buffer(host, resource), size = C.WGPU_WHOLE_SIZE))
+            make(C.WGPUBindGroupEntry; binding, buffer = C.WGPUBuffer(copy_of(host.buffers, resource, turn)), size = C.WGPU_WHOLE_SIZE))
     end
     description = make(C.WGPUBindGroupDescriptor; layout = pipeline(host, pipeline_id).layout, entryCount = length(entries), entries = pointer_to(entries))
-    drop_group!(host, id)
-    put!(host.groups, id % UInt64, Int(C.wgpuDeviceCreateBindGroup(host.card.device, given!(host, description))))
-    return nothing
+    put!(host.groups, key, Int(C.wgpuDeviceCreateBindGroup(host.card.device, given!(host, description))))
+    return has_copies
 end
 
 # ## Passes
@@ -458,12 +526,20 @@ end
 
 function finish!(host::At{Runner})
     end_pass!(host)
-    commands = given!(host, C.wgpuCommandEncoderFinish(encoder!(host), C_NULL))
-    C.wgpuCommandEncoderRelease(host.encoder)
+    encoder = encoder!(host)
     host.encoder = C_NULL
+    take_turn!(host)
+    submit!(host, encoder)
+    (has_fault(host.card) || address(host.screen) == 0) || show!(host.screen)
+    return nothing
+end
+
+# Hand the commands of wgpu to the graphics card.
+function submit!(host::At{Runner}, encoder::C.WGPUCommandEncoder)
+    commands = given!(host, C.wgpuCommandEncoderFinish(encoder, C_NULL))
+    C.wgpuCommandEncoderRelease(encoder)
     ## wgpu ends the whole process if it gets faulty commands here.
     has_fault(host.card) || C.wgpuQueueSubmit(host.card.queue, 1 % Csize_t, commands)
     C.wgpuCommandBufferRelease(unsafe_load(commands))
-    (has_fault(host.card) || address(host.screen) == 0) || show!(host.screen)
     return nothing
 end

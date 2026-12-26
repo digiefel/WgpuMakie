@@ -4,6 +4,8 @@
 
 const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'r8unorm', 'stencil8']
 const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }
+// `TAKES_TURNS` of `commands.jl`.
+const TAKES_TURNS = 0x10000
 const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: through, alpha: through }, { color: under, alpha: under }]
 // How a pixel compares 0 with its counter, for the last two tests of `DepthTest`.
 const COUNTERS = { 3: { compare: 'less', passOp: 'decrement-clamp' }, 4: { compare: 'equal' } }
@@ -38,7 +40,7 @@ export function device(fail = console.error) {
  */
 export class Host {
   constructor(device, canvas, ready, fail) {
-    Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map() })
+    Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format: this.format })
@@ -63,7 +65,7 @@ export class Host {
   /** The first `count` words of a buffer, as the commands so far leave them. The graphics card gives them some time later. */
   async read(id, count) {
     const copy = this.device.createBuffer({ size: 4 * count, usage: U.MAP_READ | U.COPY_DST }), encoder = this.device.createCommandEncoder()
-    encoder.copyBufferToBuffer(this.buffers.get(id), 0, copy, 0, 4 * count)
+    encoder.copyBufferToBuffer(this.buffer(id), 0, copy, 0, 4 * count)
     this.device.queue.submit([encoder.finish()])
     await copy.mapAsync(GPUMapMode.READ)
     const words = new Uint32Array(copy.getMappedRange().slice(0))
@@ -105,32 +107,55 @@ export class Host {
 
   /** Give the memory on the graphics card back. */
   close() {
-    for (const buffer of this.buffers.values()) buffer.destroy()
+    for (const copies of this.buffers.values()) copies.forEach(buffer => buffer.destroy())
     for (const { texture } of this.textures.values()) texture.destroy()
+  }
+
+  // The graphics card works on a frame while the page sends the next one, which must not write where the card still reads. So each buffer that changes
+  // often exists twice, and each group that reads one too, and the frames take turns: see "Two copies" in `host.jl`. `newest` has the copy with the newest values of
+  // each such buffer that differ in the other copy.
+  buffer(id) { const copies = this.buffers.get(id); return copies[this.turn % copies.length] }
+  // The copy for new values.
+  written(id) { if (this.buffers.get(id).length > 1) this.newest.set(id, this.turn); return this.buffer(id) }
+  group(id) { const copies = this.groups.get(id); return copies[this.turn % copies.length] }
+  takeTurn() {
+    for (const [id, turn] of this.newest) {
+      if (turn === this.turn) continue
+      const from = this.buffers.get(id)[turn]
+      this.copies ??= this.device.createCommandEncoder()
+      this.copies.copyBufferToBuffer(from, 0, this.buffer(id), 0, from.size)
+      this.newest.delete(id)
+    }
+    if (this.copies) this.device.queue.submit([this.copies.finish()])
+    this.copies = undefined
+    this.turn = 1 - this.turn
   }
 
   view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.context.getCurrentTexture()).createView() }
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
 
+function DROP_BUFFER([id]) { this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
+
 // The operations, in the order of `Operation` in `commands.jl`. Each gets its arguments as whole and as decimal numbers.
 const OPERATIONS = [
   null,
   function BUFFER([id, size, usage]) {
-    this.buffers.get(id)?.destroy()
-    this.buffers.set(id, this.device.createBuffer({ size: Math.ceil(size / 4) * 4, usage: usage | U.COPY_DST }))
+    DROP_BUFFER.call(this, [id])
+    const changes = usage & (U.UNIFORM | TAKES_TURNS), make = () => this.device.createBuffer({ size: Math.ceil(size / 4) * 4, usage: usage & 0xffff | U.COPY_DST | (changes ? U.COPY_SRC : 0) })
+    this.buffers.set(id, changes ? [make(), make()] : [make()])
   },
   function WRITE(words) {
-    this.device.queue.writeBuffer(this.buffers.get(words[0]), words[1], words.subarray(3, 3 + Math.ceil(words[2] / 4)))
+    this.device.queue.writeBuffer(this.written(words[0]), words[1], words.subarray(3, 3 + Math.ceil(words[2] / 4)))
   },
   function FILL([id, array, count]) {
-    const bytes = this.arrays.get(array), whole = count & ~3
-    this.device.queue.writeBuffer(this.buffers.get(id), 0, bytes, 0, whole)
+    const bytes = this.arrays.get(array), whole = count & ~3, buffer = this.written(id)
+    this.device.queue.writeBuffer(buffer, 0, bytes, 0, whole)
     // WebGPU writes whole words only.
-    if (whole < count) { const rest = new Uint8Array(4); rest.set(bytes.subarray(whole, count)); this.device.queue.writeBuffer(this.buffers.get(id), whole, rest) }
+    if (whole < count) { const rest = new Uint8Array(4); rest.set(bytes.subarray(whole, count)); this.device.queue.writeBuffer(buffer, whole, rest) }
   },
-  function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffers.get(id)) },
-  function DROP_BUFFER([id]) { this.buffers.get(id)?.destroy(); this.buffers.delete(id) },
+  function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffer(id)) },
+  DROP_BUFFER,
   function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
     this.textures.get(id)?.texture.destroy()
     const texture = this.device.createTexture({ size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage, mipLevelCount })
@@ -151,18 +176,22 @@ const OPERATIONS = [
     this.compile(words[0], words, 1, 2 + 2 * words[1], (layout, module) => this.device.createComputePipelineAsync({ layout, compute: { module, entryPoint: 'main' } }))
   },
   function GROUP(words) {
-    const entries = Array.from({ length: words[2] }, (_, binding) => {
+    let hasCopies = false
+    const entries = turn => Array.from({ length: words[2] }, (_, binding) => {
       const [kind, id, level] = words.subarray(3 + 3 * binding)
-      return { binding, resource: kind === 2 ? this.mixer ??= this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) : kind ? this.textures.get(id).levels[level] : { buffer: this.buffers.get(id) } }
+      const copies = kind ? [] : this.buffers.get(id)
+      hasCopies ||= copies.length > 1
+      return { binding, resource: kind === 2 ? this.mixer ??= this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) : kind ? this.textures.get(id).levels[level] : { buffer: copies[turn % copies.length] } }
     })
-    this.groups.set(words[0], this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries }))
+    const make = turn => this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries: entries(turn) }), first = make(0)
+    this.groups.set(words[0], hasCopies ? [first, make(1)] : [first])
   },
   function DROP_GROUP([id]) { this.groups.delete(id) },
   function COMPUTE() { this.end(); this.computing = this.encoder.beginComputePass() },
   function DISPATCH([pipeline, group, x, y, z]) {
     const { made } = this.pipelines.get(pipeline)
     if (!made) return
-    this.computing.setPipeline(made); this.computing.setBindGroup(0, this.groups.get(group)); this.computing.dispatchWorkgroups(x, y, z)
+    this.computing.setPipeline(made); this.computing.setBindGroup(0, this.group(group)); this.computing.dispatchWorkgroups(x, y, z)
   },
   function RENDER([depth, clears, , count], floats) {
     this.end()
@@ -183,20 +212,20 @@ const OPERATIONS = [
   function DRAW([pipeline, group, corners, pieces]) { if (this.use(pipeline, group)) this.pass.draw(corners, pieces) },
   function DRAW_INDEXED([pipeline, group, indices, corners, pieces]) {
     if (!this.use(pipeline, group)) return
-    this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexed(corners, pieces)
+    this.pass.setIndexBuffer(this.buffer(indices), 'uint32'); this.pass.drawIndexed(corners, pieces)
   },
-  function DRAW_INDIRECT([pipeline, group, counts, offset]) { if (this.use(pipeline, group)) this.pass.drawIndirect(this.buffers.get(counts), offset) },
+  function DRAW_INDIRECT([pipeline, group, counts, offset]) { if (this.use(pipeline, group)) this.pass.drawIndirect(this.buffer(counts), offset) },
   function DRAW_INDEXED_INDIRECT([pipeline, group, indices, counts, offset]) {
     if (!this.use(pipeline, group)) return
-    this.pass.setIndexBuffer(this.buffers.get(indices), 'uint32'); this.pass.drawIndexedIndirect(this.buffers.get(counts), offset)
+    this.pass.setIndexBuffer(this.buffer(indices), 'uint32'); this.pass.drawIndexedIndirect(this.buffer(counts), offset)
   },
-  function FINISH() { this.end(); this.device.queue.submit([this.encoder.finish()]) },
+  function FINISH() { this.end(); this.takeTurn(); this.device.queue.submit([this.encoder.finish()]) },
 ]
 const PIPELINES = new Set(OPERATIONS.filter(operation => operation?.name.endsWith('PIPELINE')))
 
 // Start to draw with a pipeline, if its shader is compiled.
 Host.prototype.use = function (pipeline, group) {
   const { made } = this.pipelines.get(pipeline)
-  if (made) { this.pass.setPipeline(made); this.pass.setBindGroup(0, this.groups.get(group)) }
+  if (made) { this.pass.setPipeline(made); this.pass.setBindGroup(0, this.group(group)) }
   return !!made
 }
