@@ -1,5 +1,5 @@
 // node website/scripts/write-sizes.mjs: write how large each file of the home page is after compression into `figures/sizes.js`, for
-// the list of the loaded files. It runs after the figures are saved.
+// the list of the loaded files, and the size of the renderer into the page. It runs after the figures are saved.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -14,6 +14,11 @@ const paths = readdirSync(site, { recursive: true }).map(path => path.replaceAll
 const sizeOf = path => (/\.(js|css|html|svg)$/.test(path) ? gzipSync(read(path)) : read(path)).length
 const lines = paths.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(path => `  '${path}': ${sizeOf(path)},\n`)
 writeFileSync(new URL('figures/sizes.js', site), `export const SIZES = {\n${lines.join('')}}\n`)
-const kilobytes = Math.round(sizeOf('figures/viewer.js') / 1000)
-// The page compares the viewer with other packages, so its number must be right.
-if (!String(read('index.html')).includes(`<dt>WgpuMakie</dt><dd>${kilobytes} kB</dd>`)) throw new Error(`The viewer has ${kilobytes} kB, but index.html says something else.`)
+// The page compares the renderer with other packages. Write its size there, after compression and before it.
+const kilobytes = Math.round(sizeOf('figures/viewer.js') / 1000), parts = ['core.wasm', 'makie.wasm', 'core.js', 'host.js', 'figures.js'].map(name => read(`../web/${name}`).length)
+const unpacked = Math.round(parts.reduce((a, b) => a + b) / 10000) * 10
+const put = (text, [before, after]) => { if (!before.test(text)) throw new Error(`index.html has no ${before}.`); return text.replace(before, after) }
+writeFileSync(new URL('index.html', site), [
+  [/all of this is \d+ kB/, `all of this is ${kilobytes} kB`], [/Unpacked, it is \d+ kB/, `Unpacked, it is ${unpacked} kB`],
+  [/--kb:\d+"><dt>WgpuMakie<\/dt><dd>\d+ kB/, `--kb:${kilobytes}"><dt>WgpuMakie</dt><dd>${kilobytes} kB`],
+].reduce(put, String(read('index.html'))))
