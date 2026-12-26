@@ -1,12 +1,11 @@
 // The viewer of WgpuMakie in a web page: it draws one figure on a canvas, with the toolbar and the
-// editor panel of WgpuMakie around it, and turns the mouse and the keyboard into the messages that
+// editor panel of WgpuMakie around it, and turns the mouse, the fingers and the keyboard into the messages that
 // change the figure. The page brings the messages to it and from it:
 //
 //     display_in_client ── messages ──▶ page ── receive ──▶ viewer ──▶ canvas
 //     receive!          ◀─ messages ─── page ◀── send ───── viewer ◀── mouse, keyboard
 //
 // `build.sh` builds the WebAssembly module that this file loads, in `module/` beside it.
-// TODO: touch.
 
 import init, { WebViewer } from './module/wgpu_makie_web.js'
 import { onPixels } from './pixels.js'
@@ -145,16 +144,97 @@ export async function openViewer(element, first, send, resized = () => {}) {
     const box = canvas.getBoundingClientRect()
     return [event.clientX - box.left, event.clientY - box.top]
   }
-  on(canvas, 'pointermove', event => viewer.on_pointer_move(...place(event)))
+  const move = event => viewer.on_pointer_move(...place(event))
+  const isTouch = event => event.pointerType === 'touch'
+  on(canvas, 'pointermove', event => isTouch(event) || move(event))
   on(canvas, 'pointerleave', () => viewer.on_pointer_leave())
   on(canvas, 'pointerdown', event => {
     // A drag goes on outside the canvas.
     canvas.setPointerCapture(event.pointerId)
     canvas.focus({ preventScroll: true })
-    viewer.on_pointer_move(...place(event))
+    if (isTouch(event)) return
+    move(event)
     viewer.on_pointer_down(...place(event), button(event), modifiers(event))
   })
-  on(canvas, 'pointerup', event => viewer.on_pointer_up(...place(event), button(event)))
+  on(canvas, 'pointerup', event => isTouch(event) || viewer.on_pointer_up(...place(event), button(event)))
+
+  // One finger that moves is the left button of a mouse, and two fingers are its right button, which pans. They also
+  // zoom, as they move apart or together. Two taps in a row are a click with Ctrl held, which shows the whole axis
+  // again. A finger presses its button once it moves, so that a second finger can still land first.
+  const LEFT = 0
+  const RIGHT = 1
+  const CTRL = 2 | 64
+  const fingers = new Map() // the place of each finger, by the id of its pointer
+  let down // the button that the fingers hold
+  let started // the place of a finger that has not moved yet
+  let tapped = -Infinity // the time of the last tap
+  let before // where the fingers were at the last step of their gesture
+  let step = 0 // the animation frame that takes the next step
+  const middle = () => {
+    const [a, b = a] = [...fingers.values()]
+    return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], apart: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1) }
+  }
+  const hold = (next, held = 0) => {
+    if (down === next) return
+    const { at } = middle()
+    if (down !== undefined) viewer.on_pointer_up(...at, down)
+    if (next !== undefined) {
+      viewer.on_pointer_move(...at)
+      viewer.on_pointer_down(...at, next, held)
+    }
+    down = next
+    before = fingers.size ? middle() : undefined
+  }
+  // Take the fingers to where they are now. Each finger that moves sends events of its own, more than there are
+  // pictures, so the figure follows them once for each picture.
+  const follow = () => {
+    cancelAnimationFrame(step)
+    step = 0
+    const now = middle()
+    viewer.on_pointer_move(...now.at)
+    // One step of the wheel scales the axis by 0.9.
+    const steps = Math.log(now.apart / before.apart) / -Math.log(0.9)
+    if (fingers.size === 2 && Math.abs(steps) > 0.01) viewer.on_wheel(...now.at, 0, steps, 0, 0, 0)
+    before = now
+    draw()
+  }
+  on(canvas, 'pointerdown', event => {
+    if (!isTouch(event)) return
+    // The first button goes up where its finger is, before the second finger moves the middle.
+    if (step) follow()
+    if (fingers.size) hold()
+    fingers.set(event.pointerId, place(event))
+    started = fingers.size === 1 ? place(event) : undefined
+    if (fingers.size === 2) hold(RIGHT)
+  })
+  on(canvas, 'pointermove', event => {
+    if (!fingers.has(event.pointerId)) return
+    const at = place(event)
+    // A finger is never quite still.
+    if (started && Math.hypot(at[0] - started[0], at[1] - started[1]) < 6) return
+    if (started) hold(LEFT)
+    started = undefined
+    fingers.set(event.pointerId, at)
+    step ||= requestAnimationFrame(follow)
+  })
+  const lift = event => {
+    if (!fingers.has(event.pointerId)) return
+    if (step) follow()
+    if (started && event.type === 'pointerup') {
+      const again = event.timeStamp - tapped < 350
+      if (again) viewer.on_page_key('Control', true, CTRL)
+      hold(LEFT, again ? CTRL : 0)
+      hold()
+      if (again) viewer.on_page_key('Control', false, 0)
+      tapped = again ? -Infinity : event.timeStamp
+    }
+    started = undefined
+    hold()
+    fingers.delete(event.pointerId)
+  }
+  on(canvas, 'pointerup', lift)
+  on(canvas, 'pointercancel', lift)
+
   // One step of the plot is a notch of a mouse wheel, or 40 pixels of a touchpad. Browsers send a
   // pinch on a touchpad as a scroll with Ctrl held, in small amounts, so it zooms 5 times as fast,
   // as in d3-zoom. On a Mac, a scroll with Cmd held has its usual speed. The panels of the editor
