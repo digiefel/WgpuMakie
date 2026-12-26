@@ -2,7 +2,7 @@
 #
 #     julia --project=test/web test/web/saved.jl <folder>
 using WgpuMakie, WebGPU, Random
-using WgpuMakie: Animation, play!
+using WgpuMakie: Shader, Transition, Animation, play!
 
 const FOLDER = mkpath(ARGS[1])
 page(name, fig; settings...) = save(joinpath(FOLDER, "$name.html"), fig; settings...)
@@ -35,8 +35,8 @@ end
 drift(now, i) = (; positions = Point2f(mod(now.positions[i][1] + now.speed, 1), now.positions[i][2]))
 tint(now, i) = Vec4f(now.color[1], now.green, now.color[3], now.color[4])
 let fig = Figure(size = (400, 300))
-    scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
-    play!(fig, Animation(elements = drift, pixels = tint, parameters = (; speed = 0.01, green = 0.5)))
+    plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
+    play!(fig, Shader(plot => Animation(elements = drift, pixels = tint, parameters = (; speed = 0.01, green = 0.5))))
     page("animation", fig)
 end
 
@@ -106,4 +106,14 @@ let fig = Figure(size = (600, 300)), settings = [(; projectiontype, clipping_mod
     picture("cameras", fig)
     foreach(((; scene),) -> Makie.update_cam!(scene, Vec3d(6, -3, 1), Vec3d(0.5, 0, 0), Vec3d(0, 1, 1)), scenes)
     picture("cameras-changed", fig)
+end
+
+# Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the webpage.
+let fig = Figure(size = (400, 300)), plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), 0.1:0.1:0.9, fill(0.2, 9); markersize = 20), height = Observable(0.2)
+    arc(before, after, moment, i) = (; positions = (1 - moment) * before.positions[i] + moment * after.positions[i] + Vec3f(0, after.height * sinpi(moment), 0))
+    page("arc-1", fig; folder = "figures")
+    play!(() -> plot.color = :red, fig, Shader(plot => Transition(; elements = arc, parameters = (; height))))
+    page("arc-2", fig; folder = "figures")
+    height[] = 0.5
+    page("arc-higher", fig; folder = "figures")
 end

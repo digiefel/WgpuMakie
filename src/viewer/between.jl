@@ -648,18 +648,6 @@ function prepare_step!(core::At{Core}, between::At{Between}, number::Int, moment
     return nothing
 end
 
-"""
-Give the parameter at `place` of the functions of a plot another value, counted from 0 in words of 32 bits. The functions are its step and its painters,
-which all have the same parameters.
-"""
-function set_step_parameter!(core::At{Core}, state::Int, plot::Int, place::Int, value::Float32)
-    own, word = core.states[state].plots[plot], reinterpret(UInt32, value)
-    place < length(own.step.parameters) && (own.step.parameters[place + 1] = word)
-    place < length(own.passing.parameters) && (own.passing.parameters[place + 1] = word)
-    place < length(own.painter.parameters) && (own.painter.parameters[place + 1] = word)
-    return nothing
-end
-
 # From the units of a plot in one of the two states to the picture of its scene. A plot that this state lacks has its points where they would be
 # there, so it moves with its axis.
 function to_picture(core::At{Core}, between::At{Between}, number::Int, state::Int)

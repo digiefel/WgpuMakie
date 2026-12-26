@@ -188,8 +188,7 @@ let fig = depths()[1], times = (0, 0.5), picture = Desktop.Picture(DEVICE, 800, 
     description = Description()
     write(joinpath(FOLDER, "pixels-0.description"), with_arrays(describe!(description, fig), description.new_arrays))
     plots = [plot.number for plot in values(description.plots) if plot.number > 0]
-    place = WgpuMakie.parameter_place(animation, :speed)
-    write(joinpath(FOLDER, "pixels.json"), "{\"times\": [$(join(times, ", "))], \"plots\": [$(join(plots, ", "))], \"place\": $place, \"value\": 3}")
+    write(joinpath(FOLDER, "pixels.json"), "{\"times\": [$(join(times, ", "))], \"plots\": [$(join(plots, ", "))], \"parameters\": [$(reinterpret(UInt32, 3.0f0))]}")
     speed[] = 3.0
     description, drawing = Description(), Desktop.Figure(DEVICE, picture)
     bytes = with_arrays(describe!(description, fig), description.new_arrays)
