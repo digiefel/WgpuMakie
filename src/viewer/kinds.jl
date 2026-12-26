@@ -380,6 +380,7 @@ const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
 # The parts of a shader that read an attribute, for a plot with these features. A plain rectangle, a circle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
+    features & SQUARE != 0 && key(attribute) == name"colormap" && return UInt8(VERTEX | FRAGMENT)
     has_color = features & (SQUARE | ROUND | BALL) != 0 && (key(attribute) == name"color" || key(attribute) == name"colormap")
     return has_color ? UInt8(VERTEX) : attribute.stages & UInt8(VERTEX | FRAGMENT)
 end

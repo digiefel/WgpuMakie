@@ -326,8 +326,9 @@ function features_of(core::At{Core}, plot::At{Plot})
     end
     is_flat = kind.pieces in (EACH_POINT, EACH_SEGMENT)
     ## A painter can make a pixel see-through.
-    is_flat && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
+    is_flat && plot.opaque && features & (PAINTED | DASHES) == 0 && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
     kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) in (1, FAST_PIXEL) && (features |= SQUARE)
+    kind.pieces == EACH_SEGMENT && features & HARD != 0 && (features |= SQUARE)
     if kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT | WRITTEN) == HARD | CURVES && has_array(plot, roles.triangles)
         features = features & ~CURVES | SQUARE | FILLED
     end
@@ -354,6 +355,7 @@ has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces ==
 # How many corners the graphics card draws for each piece of a plot.
 function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
     has_triangles(core, plot, kind) && return 3 * length(array_of(core, plot, kind.roles.faces))
+    kind.pieces == EACH_SEGMENT && features_of(core, plot) & HARD != 0 && return value_of(plot, kind, kind.roles.segments) > 0 && value_of(plot, kind, find_attribute(kind, name"cap")) != 2 ? 4 : 8
     return kind.pieces == EACH_POINT && features_of(core, plot) & FILLED != 0 ? length(array_of(core, plot, kind.roles.triangles)) : 4
 end
 
@@ -722,7 +724,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | (kind.pieces == EACH_SEGMENT ? SQUARE : Features(0)) | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             if plot.way != ALL_PIECES
                 own_group = plot.selection.rest[2]
