@@ -1,0 +1,228 @@
+# The first section: 108,000 stars in four plots.
+# julia --project=website/scripts website/scripts/stars.jl
+#
+#     figure    in space    only stars  map of     only     only stars    by color and     the same with
+#                                       the sky    stars                  brightness       two histograms
+#     way           sphere      axes      axes       stars       axes          the axes make
+#                   unrolls     come      leave      move        come          room
+#
+# How far the reader scrolls for each, and how the speed changes on the way, is in `stars-to-histograms.js`.
+#
+# The catalogue `stars.bin` has five numbers for each star, all for the first star, then for the second …: its place around the Sun in parsecs, its color and its brightness.
+include("page.jl")
+
+# Half a parsec is a fifth of a pixel in the picture of space, but a near star needs its direction from the Sun more precisely.
+fine(p) = short(p, norm(p) > 256 ? 2 : norm(p) > 64 ? 4 : 8)
+const N, CATALOGUE = open(joinpath(@__DIR__, "stars.bin")) do io
+    all = Int(ltoh(read(io, UInt32)))
+    ## `STARS=8000` makes a file with fewer stars, for tests on a computer without a graphics card.
+    n = min(all, parse(Int, get(ENV, "STARS", "$all")))
+    columns = [ltoh.(read!(io, Vector{Int16}(undef, all)))[1:n] for _ in 1:5]
+    bright = round.(32 .* clamp.((9 .- columns[5] ./ 1000) ./ 9, 0, 1.1)) ./ 32
+    ## The file is much smaller if stars with the same brightness and color follow each other. But the last star is on top, and the catalogue has them in no order.
+    ## So this sorts only within each eight thousand.
+    order = sortperm(1:n; by = i -> (i ÷ 8000, bright[i], round(columns[4][i] / 50), columns[4][i]))
+    n, (; places = [fine(Point3d(c...) ./ 32) for c in zip(columns[1:3]...)][order], color = (columns[4] ./ 1000)[order], magnitude = (columns[5] ./ 1000)[order], bright = bright[order])
+end
+const (; places, color, magnitude, bright) = CATALOGUE
+distance(p) = max(norm(p), 1e-3)
+const SKY = [short(Point3f(rad2deg(atan(p[2], p[1])), rad2deg(asin(clamp(p[3] / distance(p), -1, 1))), 0), 8) for p in places]
+const ABSOLUTE = magnitude .- 5 .* log10.(distance.(places) ./ 10)
+const DIAGRAM = [Point3f(round(512c) / 512, round(128m) / 128, 0) for (c, m) in zip(color, ABSOLUTE)]
+
+# From blue to red.
+const COLORS = cgrad([RGBf(130 / 255, 165 / 255, 1), RGBf(175 / 255, 200 / 255, 1), RGBf(240 / 255, 242 / 255, 1), RGBf(1, 236 / 255, 200 / 255), RGBf(1, 205 / 255, 140 / 255), RGBf(1, 160 / 255, 90 / 255), RGBf(1, 110 / 255, 70 / 255)],
+    ([-0.3, 0, 0.35, 0.65, 1, 1.45, 2] .+ 0.3) ./ 2.3)
+star_colors(alpha) = [RGBAf(RGBf(COLORS[clamp((round(c / 0.05) * 0.05 + 0.3) / 2.3, 0, 1)]), min(1, alpha + 0.6b)) for (c, b) in zip(color, bright)]
+sizes(f) = [Vec2f(round(16f(b)) / 16) for b in bright]
+
+# ## From space to the map
+
+# The stars come to the same distance from the Sun, while the sphere that they form unrolls into the map:
+#
+#     bend = 1   ( ∙ )     bend = 0.5   \___/     bend = 0   _____
+#
+one_minus_cos(x) = 2 * sin(x / 2)^2
+between(a, b, t) = a + (b - a) * t
+function unroll(before, after, moment, i)
+    star, sky, map = before.data_positions[i], after.data_positions[i], after.camera
+    radius = after.radius
+    open, bend = moment, max(1 - moment, 1.0f-4)
+    ## The stars reach the sphere, and the camera its place behind the Sun, a little before the map is flat.
+    apart = bend * (1 - 0.45f0 * open)
+    far = sqrt(star[1]^2 + star[2]^2 + star[3]^2)
+    distance = exp(between(log(radius), log(max(far, 1.0f-3)), apart))
+
+    ## The place on a sphere whose middle moves away behind the picture as it opens. From behind the Sun, longitude grows to the left, as in the sky.
+    lon, lat = deg2rad(sky[1]) * bend, deg2rad(sky[2]) * bend
+    middle = radius / bend - radius
+    r = middle + distance
+    x, y = -r * sin(lon) * cos(lat), r * sin(lat)
+    flat = one_minus_cos(lat) + cos(lat) * one_minus_cos(lon)
+    z = middle * flat - distance * (1 - flat)
+
+    ## The camera turns from where the reader left it, by the shorter way.
+    away = after.first_turn + after.turn - Float32(pi)
+    away -= 2 * Float32(pi) * floor(away / (2 * Float32(pi)) + 0.5f0)
+    turn, tilt = away * apart, (after.first_tilt + after.tilt) * apart
+    x, z = cos(turn) * x - sin(turn) * z, cos(turn) * z + sin(turn) * x
+    y, z = cos(tilt) * y - sin(tilt) * z, cos(tilt) * z + sin(tilt) * y
+    w = 1 - bend * z / after.far
+    w > 0.01f0 || return (; positions = Point3f(3, 3, 0))
+
+    ## At the end, the scale and the middle are those of the map.
+    degrees = rad2deg(1.0f0) / radius
+    across, up = between(after.scale[1], -map[1, 1] * degrees, open), between(after.scale[2], map[2, 2] * degrees, open)
+    return (; positions = Point3f(open * map[1, 4] + across * x / w, open * map[2, 4] + up * y / w, 0))
+end
+
+# ## The figures
+
+# The room for the text is at the left of a wide figure. A tall one has the title above it, and the code below.
+const SCREENS = (
+    desktop = (; size = (1440, 810), padding = (570, 56, 64, 64), fontsize = 15, far = 900, aside = (0.3, 0.0), radius = 260, aspect = 2.0, small = 1),
+    phone = (; size = (390, 700), padding = (12, 16, 160, 168), fontsize = 11, far = 1000, aside = (0.0, 0.22), radius = 175, aspect = 1.5, small = 0.65),
+)
+const BEYOND, TURN, TILT = 600, 0.6, 0.22
+
+# All figures have the stars in one scene, which reaches beyond the figure, so that nothing cuts them off on their way. Its middle is where the Sun is in
+# the picture of space.
+function star_rectangle(screen)
+    middle, half = screen.size ./ 2 .* (1 .+ screen.aside), screen.size ./ 2 .+ BEYOND
+    return Rect2f(middle .- half, 2 .* half)
+end
+star_scene!(figure, screen, camera) = LScene(figure; bbox = star_rectangle(screen), show_axis = false, scenekw = (; camera, clear = false))
+stars!(block, points, colors, sizes; settings...) = scatter!(block, points; color = colors, markersize = sizes, marker = Circle, overdraw = true, settings...)
+# A scene for the stars whose places are those of the axis `axis`, with the limits `(left, right)` and `(low, high)`.
+function star_scene!(figure, screen, axis::Axis, (left, right), (low, high))
+    Makie.update_state_before_display!(figure)
+    area, whole = axis.scene.viewport[], star_rectangle(screen)
+    (x, y), (a, b) = area.origin .- whole.origin, 2 .* area.widths ./ whole.widths ./ (right - left, high - low)
+    block = star_scene!(figure, screen, identity)
+    Makie.set_proj_view!(block.scene.camera, Mat4d([a 0 0 2x/whole.widths[1]-1-a*left; 0 b 0 2y/whole.widths[2]-1-b*low; 0 0 -1e-4 0; 0 0 0 1]), Mat4d(I))
+    return block
+end
+
+# Texts over the stars, in the same scene, so that they move with it. The shadow of a letter would darken the letter beside it, so all shadows come first.
+function labels!(block, places; options...)
+    shadow = text!(block, places; color = RGBAf(GROUND, 0.6), glowwidth = 4, glowcolor = RGBAf(GROUND, 0.6), overdraw = true, options...)
+    text!(block, places; color = INK, overdraw = true, options...)
+    return shadow
+end
+
+# The camera is `far` parsecs away from the Sun, and sees 45 degrees of the figure. The scene is taller than that.
+function space_figure(screen)
+    figure = Figure(; size = screen.size, figure_padding = 0)
+    fov = 2 * atand(tand(22.5) * star_rectangle(screen).widths[2] / screen.size[2])
+    block = star_scene!(figure, screen, scene -> cam3d!(scene; fov, center = false))
+    stars!(block, places, star_colors(0.6), sizes(b -> screen.small * (1.5 + 6b^3)))
+    eyeposition = screen.far * Vec3d(cos(TILT) * cos(TURN), cos(TILT) * sin(TURN), sin(TILT))
+    update_cam!(block.scene, eyeposition, Vec3d(0), Vec3d(0, 0, 1))
+    return figure
+end
+
+# With `comes_from_space`, the figure has the way of the stars from space to the map.
+function sky_figure(screen, has_axis; comes_from_space = false)
+    figure = Figure(; size = screen.size, figure_padding = screen.padding, screen.fontsize)
+    axis = Axis(figure[1, 1]; xreversed = true, xlabel = "Galactic longitude", ylabel = "Galactic latitude", xticks = -180:90:180, yticks = -90:45:90, limits = (-180, 180, -90, 90), screen.aspect,
+        xtickformat = v -> string.(Int.(v), "°"), ytickformat = v -> string.(Int.(v), "°"))
+    block = star_scene!(figure, screen, axis, (180, -180), (-90, 90))
+    plot = stars!(block, SKY, star_colors(0.42), sizes(b -> screen.small * (1.1 + 9b^3)))
+    if !has_axis
+        delete!(axis)
+        comes_from_space || return figure, ()
+        ## How large a parsec is in the picture of space, where 2 is the whole scene.
+        scale = 1 / tand(22.5) / screen.far * screen.size[2] ./ star_rectangle(screen).widths
+        parameters = (; turn = 0.0, tilt = 0.0, first_turn = TURN, first_tilt = TILT, far = Float64(screen.far), radius = Float64(screen.radius), scale)
+        return figure, (plot => Transition(; elements = unroll, parameters),)
+    end
+    names = ["Sirius" => (227.23, -8.89), "Canopus" => (261.21, -25.29), "Arcturus" => (15.05, 69.11), "Vega" => (67.45, 19.24), "Antares" => (351.95, 15.06), "Deneb" => (84.28, 2.0), "Alpha Centauri" => (315.73, -0.68)]
+    at = [Point2f(lon > 180 ? lon - 360 : lon, lat) for (_, (lon, lat)) in names]
+    ## Names stand to the right of their stars. On a phone there is no room for that near the right edge.
+    left = screen.size[1] > 800 ? String[] : ["Alpha Centauri", "Sirius", "Canopus"]
+    below = screen.size[1] > 800 ? String[] : ["Alpha Centauri", "Canopus"]
+    shadow = labels!(block, at; text = first.(names), fontsize = screen.fontsize + 1,
+        align = [(name in left ? (name == "Alpha Centauri" ? :right : :center) : :left, name in below ? :top : :bottom) for name in first.(names)],
+        offset = [Vec2f(name in left ? 0 : 9, name in below ? -8 : 7) for name in first.(names)])
+    return figure, (Makie.Text => Shaders.Write, shadow => Shaders.Fade)
+end
+
+# `kind` is `:stars`, `:axis` or `:histograms`, and `kept` are the numbers of the stars that show.
+const LIMITS = ((-0.4, 2.1), (-8, 16))
+function diagram_figure(screen, kind, kept = 1:N)
+    figure = Figure(; size = screen.size, figure_padding = screen.padding, screen.fontsize)
+    has_histograms = kind == :histograms
+    axis = Axis(figure[has_histograms ? 2 : 1, 1]; yreversed = true, xlabel = "Colour, from blue to red", ylabel = "Brightness (absolute magnitude)", xticks = 0:0.5:2, yticks = -5:5:15, limits = LIMITS)
+    if has_histograms
+        top = Axis(figure[1, 1]; ylabel = "Stars", limits = (LIMITS[1], (0, nothing)))
+        right = Axis(figure[2, 2]; xlabel = "Stars", yreversed = true, xticks = screen.size[1] > 800 ? (0:5000:10000) : [0, 8000], limits = ((0, nothing), LIMITS[2]))
+        for (axis, values, (low, high), direction) in ((top, color, LIMITS[1], :y), (right, ABSOLUTE, LIMITS[2], :x))
+            edges = range(low, high; length = 61)
+            counts = [count(v -> a <= v < b, values) for (a, b) in zip(edges[1:end-1], edges[2:end])]
+            barplot!(axis, (edges[1:end-1] .+ edges[2:end]) ./ 2, counts; color = colorant"#8ea4ff", gap = 0.15, width = step(edges), direction)
+        end
+        hidexdecorations!(top; grid = false); hideydecorations!(right; grid = false)
+        rowsize!(figure.layout, 1, Relative(0.22)); colsize!(figure.layout, 2, Relative(0.22))
+    end
+    block = star_scene!(figure, screen, axis, LIMITS[1], reverse(LIMITS[2]))
+    area = axis.scene.viewport[]
+    alpha, size = has_histograms ? (0.45, b -> 1.4 + b) : (0.5, b -> 1.6 + 1.2b)
+    ## A star outside of the axis has no size.
+    inside(p) = LIMITS[1][1] <= p[1] <= LIMITS[1][2] && LIMITS[2][1] <= p[2] <= LIMITS[2][2]
+    colors, markersize = star_colors(alpha), ifelse.(inside.(DIAGRAM), sizes(size), Ref(Vec2f(0)))
+    stars!(block, DIAGRAM[kept], colors[kept], markersize[kept])
+    ways = ()
+    if kind == :stars
+        delete!(axis)
+    elseif has_histograms
+        ways = (top => Shaders.Write, right => Shaders.Write)
+    else
+        shadow = labels!(block, Point2f[(1.4, -5.2), (0.88, 7.8), (0.42, 11.2)]; text = ["giants", "stars like the Sun", "white dwarfs"], fontsize = screen.fontsize + 1,
+            align = [(:left, :center), (:right, :center), (:left, :center)])
+        ways = (Makie.Text => Shaders.Write, shadow => Shaders.Fade)
+    end
+    return figure, ways, (; area, colors, markersize)
+end
+
+# Up to 300 stars lie on one pixel of the last two figures, and the upper ones cover the others almost completely. Drawing all of them takes a phone
+# longer than it has for a frame. This finds the stars that still count: those that give at least one pixel more than a hundredth of its color. The later
+# star is on top, so it goes from the last star to the first.
+#
+#     stars on one pixel, from the top      1      2      3      4      5      6      7
+#     share of the pixel's color          50 %   25 %   12 %    6 %    3 %   1.6 %  0.8 %
+#                                          drawn                                left out
+#
+function mark_seen!(seen, (; area, colors, markersize); px = 2)
+    width, height = area.widths .* px
+    through = ones(Float32, ceil(Int, width) + 1, ceil(Int, height) + 1)
+    for i in N:-1:1
+        markersize[i][1] == 0 && continue
+        x, y = (DIAGRAM[i][1] + 0.4) / 2.5 * width, (16 - DIAGRAM[i][2]) / 24 * height
+        radius = markersize[i][1] * px / 2
+        reach = radius + 0.7
+        for column in max(0, floor(Int, x - reach)):min(Base.size(through, 1) - 1, floor(Int, x + reach)), row in max(0, floor(Int, y - reach)):min(Base.size(through, 2) - 1, floor(Int, y + reach))
+            ## The edge of a marker is soft.
+            inside = smooth(clamp((radius - hypot(column + 0.5 - x, row + 0.5 - y) + 0.7071) / 1.4142, 0, 1))
+            share = through[column + 1, row + 1] * Makie.alpha(colors[i]) * inside
+            share > 0.01 && (seen[i] = true)
+            through[column + 1, row + 1] -= share
+        end
+    end
+    return seen
+end
+
+for (screen_name, screen) in pairs(SCREENS)
+    seen = falses(N)
+    foreach(kind -> mark_seen!(seen, diagram_figure(screen, kind)[3]), (:axis, :histograms))
+    kept = findall(seen)
+    println(screen_name, ": ", length(kept), " of ", N, " stars show in the last two figures")
+    save_step(name, (figure, ways)) = save_page("stars/$name-$screen_name", figure, ways...)
+    save_step("in-space", (space_figure(screen), ()))
+    save_step("of-the-map", sky_figure(screen, false; comes_from_space = true))
+    save_step("map", sky_figure(screen, true))
+    save_step("leave-the-map", sky_figure(screen, false))
+    save_step("all-of-the-diagram", diagram_figure(screen, :stars)[1:2])
+    save_step("of-the-diagram", diagram_figure(screen, :stars, kept)[1:2])
+    save_step("diagram", diagram_figure(screen, :axis, kept)[1:2])
+    save_step("histograms", diagram_figure(screen, :histograms, kept)[1:2])
+end

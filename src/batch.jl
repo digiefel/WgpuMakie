@@ -1,16 +1,15 @@
-# The messages of one update of a figure, written in MessagePack one after the other into one buffer. A
-# zoom sends such an update in every frame. The screen therefore keeps the batch, and an update writes
-# over the bytes of the last one, so that it allocates nothing:
+# The messages about a figure, written in MessagePack one after the other into one buffer. A zoom sends such an update in every frame. The
+# description of the figure therefore keeps the batch, and an update writes over the bytes of the last one, so that it allocates nothing:
 #
-#     first update    │ 4 bytes: length │ "op" "batch" │ "messages" │ a plot │ a plot │ an axis │
+#     first update    │ 4 bytes: length │ "op" "batch" │ "messages" │ a plot │ a plot │ a scene │
 #     next update     │ 4 bytes: length │ "op" "batch" │ "messages" │ a plot │         ◀ `used`
 #                       └──────────── written once ───────────────┘
 #
 # Write a message from `open!` to `close!`, one field after the other. This writes
-# `Dict("op" => "remove_plot", "id" => 7)`:
+# `Dict("op" => "remove_plot", "number" => 7)`:
 #
 #     message = open_message!(batch, "remove_plot")
-#     field!(batch, "id", UInt64(7))
+#     field!(batch, "number", UInt32(7))
 #     close!(batch, message)
 mutable struct Batch
     bytes::Vector{UInt8}
@@ -18,40 +17,24 @@ mutable struct Batch
     # The number of messages, and of the fields of the map that is open.
     messages::Int
     fields::Int
-    # Whether the viewer reads large arrays where Julia keeps them, and the shares of those in the batch:
-    # see `SHARES`.
-    shares_arrays::Bool
-    shares::Vector{UInt64}
-    # What the viewer has once it got the batch: the id of the points of each plot, by the id of the
-    # plot, and which plots are gone.
-    points::Vector{Pair{UInt64, UInt64}}
-    removed::Vector{UInt64}
-    # The ids of the scenes, axes and plots with a message in this update.
-    scenes_sent::Set{UInt64}
-    axes_sent::Set{UInt64}
-    plots_sent::Set{UInt64}
 end
-function Batch(; shares_arrays = false)
-    batch = Batch(UInt8[], 0, 0, 0, shares_arrays, UInt64[], Pair{UInt64, UInt64}[], UInt64[], Set{UInt64}(), Set{UInt64}(), Set{UInt64}())
-    for part in (UInt8[0, 0, 0, 0, 0x82], MsgPack.pack("op"), MsgPack.pack("batch"), MsgPack.pack("messages"), UInt8[0xdd, 0, 0, 0, 0])
-        append!(batch.bytes, part)
-    end
-    batch.used = START_OF_MESSAGES
+function Batch()
+    batch = Batch(UInt8[], 0, 0, 0)
+    store!(batch, UInt32(0))
+    ## A map with two fields. The second is a list, whose length `frame` fills in.
+    store!(batch, 0x82)
+    foreach(text -> value!(batch, text), ("op", "batch", "messages"))
+    list!(batch, 0)
+    @assert batch.used == START_OF_MESSAGES
     return batch
 end
 const START_OF_MESSAGES = 4 + 1 + 3 + 6 + 9 + 5
 
 # Start the next update in `batch`.
-function Base.empty!(batch::Batch)
-    ## An update that failed never reached the viewer.
-    release_shares!(batch.shares)
-    foreach(empty!, (batch.shares, batch.points, batch.removed, batch.scenes_sent, batch.axes_sent, batch.plots_sent))
-    batch.used, batch.messages, batch.fields = START_OF_MESSAGES, 0, 0
-    return batch
-end
+Base.empty!(batch::Batch) = (batch.used = START_OF_MESSAGES; batch.messages = batch.fields = 0; batch)
 Base.isempty(batch::Batch) = batch.messages == 0
 
-# The frame of `batch`, which stays valid until its next change: see `write_frame`.
+# The frame of `batch`, which stays valid until its next change.
 function frame(batch::Batch)
     GC.@preserve batch begin
         unsafe_store!(Ptr{UInt32}(pointer(batch.bytes)), htol(UInt32(batch.used - 4)))
@@ -59,14 +42,6 @@ function frame(batch::Batch)
     end
     return view(batch.bytes, 1:batch.used)
 end
-write_frame(io::IO, batch::Batch) = (write(io, frame(batch)); nothing)
-
-"""
-    messages(batch)
-
-The messages of `batch` as dictionaries, for a test or a look at what the viewer gets.
-"""
-messages(batch::Batch) = MsgPack.unpack(frame(batch)[5:end])["messages"]
 
 # ## Bytes
 
@@ -138,33 +113,6 @@ function open_message!(batch::Batch, op::String)
     return message
 end
 
-# The bytes that MsgPack.jl writes go into the batch.
-struct BatchIO <: IO
-    batch::Batch
-end
-Base.write(io::BatchIO, byte::UInt8) = (store!(io.batch, byte); 1)
-function Base.unsafe_write(io::BatchIO, bytes::Ptr{UInt8}, count::UInt)
-    room!(io.batch, Int(count))
-    GC.@preserve io unsafe_copyto!(pointer(io.batch.bytes, io.batch.used + 1), bytes, count)
-    io.batch.used += count
-    return Int(count)
-end
-
-# Add a message made as a dictionary, for one that is seldom sent, such as the layout of the figure.
-function Base.push!(batch::Batch, message::Dict{String, Any})
-    batch.messages += 1
-    Base.ScopedValues.with(() -> MsgPack.pack(BatchIO(batch), message), SHARES => batch.shares_arrays ? batch.shares : nothing)
-    return batch
-end
-
-function push_removed_plot!(batch::Batch, id::UInt64)
-    message = open_message!(batch, "remove_plot")
-    field!(batch, "id", id)
-    close!(batch, message)
-    push!(batch.removed, id)
-    return
-end
-
 # ## Numbers from Makie
 
 # The number `i` of a point, a color or a rotation as the viewer gets it, with 0 for one that it lacks.
@@ -190,42 +138,9 @@ color!(batch::Batch, name::String, color, count = 4) = floats!(batch, name, rgba
 
 # ## Arrays
 
-# Arrays go as bytes, with the type and the number of their values. `width` is how many numbers the
-# viewer gets of each element, such as 3 for a point. The viewer keeps the array under `id`, if it has
-# one, and an array that the viewer `has` goes without its bytes.
-function array!(batch::Batch, name::String, values::AbstractArray, width::Int; id::UInt64 = UInt64(0), has::Bool = false)
-    return array_of!(batch, name, Float32, values, width, id, has)
-end
-
 type_name(::Type{Float32}) = "f32"
 type_name(::Type{UInt32}) = "u32"
 type_name(::Type{UInt8}) = "u8"
-
-function array_of!(batch::Batch, name::String, ::Type{T}, values::AbstractArray, width::Int, id = UInt64(0), has = false) where {T}
-    array = open!(batch, name)
-    field!(batch, "dtype", type_name(T))
-    field!(batch, "len", UInt32(width * length(values)))
-    name!(batch, "bytes")
-    count = has ? 0 : sizeof(T) * width * length(values)
-    if batch.shares_arrays && count >= MIN_SHARED_BYTES
-        bytes = Vector{UInt8}(undef, count)
-        GC.@preserve bytes copy_parts!(Ptr{T}(pointer(bytes)), values, width)
-        share = keep_shared!(bytes)
-        push!(batch.shares, share)
-        store!(batch, 0xc7)
-        store!(batch, UInt8(24))
-        store!(batch, SHARED_EXT_TYPE)
-        foreach(number -> store!(batch, htol(number)), (UInt64(pointer(bytes)), UInt64(count), share))
-    else
-        tagged!(batch, 0xc6, UInt32(count))
-        room!(batch, count)
-        has || GC.@preserve batch copy_parts!(Ptr{T}(pointer(batch.bytes, batch.used + 1)), values, width)
-        batch.used += count
-    end
-    id == 0 || field!(batch, "id", id)
-    close!(batch, array)
-    return
-end
 
 # Copy values to `to`, `width` numbers of type `T` each.
 function copy_parts!(to::Ptr{T}, values, width) where {T}
@@ -258,24 +173,5 @@ plain_memory(::Type, values, width) = Ptr{UInt8}(C_NULL)
 plain_memory(::Type{T}, values::InMemory{<:PlainValue{T}}, width) where {T} =
     sizeof(eltype(values)) == sizeof(T) * width ? Ptr{UInt8}(pointer(values)) : Ptr{UInt8}(C_NULL)
 
-# An attribute that has one value for the whole plot, or one for each point. Of a single value, the
-# viewer gets `width` numbers.
-function each_or_all!(batch::Batch, name::String, value, width::Int)
-    attribute = open!(batch, name)
-    if value isa AbstractVector && !Makie.is_scalar_attribute(value)
-        stride = isempty(value) ? width : min(width, element_width(first(value)))
-        field!(batch, "kind", "buffer")
-        buffer = open!(batch, "value")
-        field!(batch, "stride", UInt8(stride))
-        array!(batch, "data", value, stride)
-        close!(batch, buffer)
-    else
-        field!(batch, "kind", SCALAR_KINDS[width])
-        width == 1 ? field!(batch, "value", part(first(value), 1)) : floats!(batch, "value", value, width)
-    end
-    close!(batch, attribute)
-    return
-end
-const SCALAR_KINDS = ("scalar1", "scalar2", "scalar3", "scalar4")
 element_width(::Makie.Quaternion) = 4
 element_width(value) = length(value)

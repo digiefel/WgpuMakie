@@ -1,4 +1,4 @@
-# The Julia viewer draws figures from their description: `describe!` writes it, and the viewer's library, which `Desktop` calls, reads it
+# The viewer draws figures from their description: `describe!` writes it, and the viewer's library, which `Desktop` calls, reads it
 # and draws. The stress plots compare more pictures: see test/stress/README.md.
 using Test
 using WgpuMakie
@@ -38,7 +38,7 @@ function pixels_scene()
     return fig, Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = campixel!)
 end
 
-@testset "The Julia viewer draws figures" begin
+@testset "The viewer draws figures" begin
     @testset "Each kind of plot shows its colors where its data is" begin
         fig, scene = pixels_scene()
         lines!(scene, [10, 90], [90, 90]; color = :red, linewidth = 6)
