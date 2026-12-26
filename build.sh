@@ -17,7 +17,5 @@ julia --project=gen/core gen/core/build.jl web
 julia --project=gen/core gen/core/build.jl library
 julia --project=website/scripts -e 'using Pkg; Pkg.instantiate()'
 rm -rf website/figures
-for figures in stars line measurements-to-heatmap heatmap-to-blob plots-2d plots-3d makie-logo demos presentation/make; do
-    julia --project=website/scripts "website/scripts/$figures.jl"
-done
+julia --project=website/scripts website/scripts/all.jl
 node website/scripts/write-sizes.mjs
