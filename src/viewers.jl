@@ -1,11 +1,11 @@
 # The *viewer* is the part of WgpuMakie that draws. It is a library, which Julia loads to draw a figure in a window or into an image
-# file, and a part that draws in a web page. Each of these two comes from the first of two places that has it:
+# file, and a part that draws in a webpage. Each of these two comes from the first of two places that has it:
 #
 #     viewer         built in this folder (developers)               released build (users)
 #     ────────────   ─────────────────────────────────────────────   ─────────────────────────────
 #     library        native, after `julia --project=gen/core         artifact `wgpu_makie_desktop`
 #                    gen/core/build.jl library`
-#     in web pages   web/*.wasm, after `julia --project=gen/core     artifact `wgpu_makie_web`
+#     in webpages   web/*.wasm, after `julia --project=gen/core     artifact `wgpu_makie_web`
 #                    gen/core/build.jl web`
 #
 # A copy that Pkg installs never holds a build, so users always get the released one. The workflow
@@ -33,7 +33,7 @@ end
 """
     web_viewer_folder() -> String
 
-The folder of the web viewer. A web page imports `page.js` from it to draw figures, which loads `core.wasm`.
+The folder of the web viewer. A webpage imports `page.js` from it to draw figures, which loads `core.wasm`.
 """
 function web_viewer_folder()
     built = joinpath(pkgdir(@__MODULE__), "web")

@@ -63,6 +63,7 @@ include("marks.jl")
 include("tools.jl")
 include("frame_rate.jl")
 include("screen.jl")
+include("limits.jl")
 include("html.jl")
 include("editor.jl")
 
@@ -112,7 +113,7 @@ for name in names(Makie; all = true)
 end
 
 export Screen, ScreenConfig
-public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimation, describe, parameter_place, part_name
+public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimation, describe, part_name
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]

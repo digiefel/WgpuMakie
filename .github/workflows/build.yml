@@ -1,4 +1,4 @@
-# Build the viewer of WgpuMakie, the library `wgpu_makie_desktop` for each platform and the files for web pages, and publish them as a
+# Build the viewer of WgpuMakie, the library `wgpu_makie_desktop` for each platform and the files for webpages, and publish them as a
 # release when the version in Project.toml has no tag yet. A push that raises the version starts the run:
 #
 #     version 0.1.1 in Project.toml ──▶ build for each platform ──▶ commit Artifacts.toml
@@ -81,7 +81,7 @@ jobs:
           version: "1.13"
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl web
-      - run: tar -czf wgpu-makie-web.tar.gz -C web page.js pixels.js core.js host.js figures.js core.wasm makie.wasm
+      - run: tar -czf wgpu-makie-web.tar.gz -C webpage.js pixels.js core.js host.js figures.js core.wasm makie.wasm
       - uses: actions/upload-artifact@v4
         with:
           name: web

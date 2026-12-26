@@ -93,6 +93,8 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   const server = createServer((request, response) => {
     const file = folder + request.url, isThere = existsSync(file) && request.url !== '/'
     response.setHeader('content-type', request.url.endsWith('.js') ? 'text/javascript' : 'text/html')
+    // Many websites let a webpage load only their own files.
+    response.setHeader('content-security-policy', "connect-src 'self'")
     response.end(isThere ? readFileSync(file) : own)
   })
   await new Promise(resolve => server.listen(0, resolve))
@@ -103,7 +105,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await page.evaluate(async () => {
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
-    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'empty'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'arc-1', 'arc-2', 'arc-higher', 'empty', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
     /** Draw as a page does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
@@ -166,6 +168,11 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     for (const { scene } of cameras.content) scene.change({ eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
     return [cameras]
   }`), 'cameras-changed')
+  await show('() => [figures.limits]')
+  for (const [what, plot, left, right, expected] of [['a line', 0, 1, 2.5, [10, 25]], ['a gap in a line', 0, 5, 7, undefined], ['a line of many points', 1, 1000.5, 250000.5, [1000.5, 250000.5]]]) {
+    const found = await page.evaluate(([index, left, right]) => figures.limits.content[0].scene.plots[index].dataLimits(left, right), [plot, left, right])
+    check(`the limits of a part of ${what}`, found?.join() === expected?.join(), found)
+  }
   const prepared = await page.evaluate(async names => {
     const { open } = await import('./figures/viewer.js'), canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 200 })
     const viewer = await open(canvas), both = await Promise.all(names.map(name => viewer.load(`${name}.html`)))
@@ -193,6 +200,10 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   check('a parameter changes the function for pixels', green === 0.5 && Math.fround(speed) === Math.fround(0.01) &&
     await difference(await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }"),
       await show("() => { animation.content[0].scene.plots[0].change({ green: 0 }); return [animation] }")) > 0.01, green, speed)
+  const higher = await show("() => [figures['arc-1'], figures['arc-higher'], 0.5]"), lower = await show("() => [figures['arc-1'], figures['arc-2'], 0.5]")
+  check('a function moves the markers', await difference(lower, higher) > 0.01)
+  const changed = await show("() => { figures['arc-2'].content[0].scene.plots[0].change({ height: 0.5 }); return [figures['arc-1'], figures['arc-2'], 0.5] }")
+  check('a parameter changes a transition', await difference(changed, higher) === 0)
   check('a plot disappears', await difference(still, await show("() => { animation.content[0].scene.plots[0].change({ visible: false }); return [animation] }")) > 0.01)
   // The graphics card finishes a picture when the test says so.
   const busy = await page.evaluate(async () => {

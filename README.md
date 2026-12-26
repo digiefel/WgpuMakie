@@ -1,7 +1,7 @@
 # WgpuMakie.jl
 
 `WgpuMakie` is a Makie backend that draws figures with `wgpu`, in a window on screen, into image
-files, or in a web page with WebGPU. It draws 2D and 3D plots, and it has an editor for the plot
+files, or in a webpage with WebGPU. It draws 2D and 3D plots, and it has an editor for the plot
 and its layout, which stays open beside the figure.
 
 ```julia
@@ -24,7 +24,7 @@ prebuilt one:
 ```bash
 julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 julia --project=gen/core gen/core/build.jl library          # the viewer in windows and image files
-julia --project=gen/core gen/core/build.jl web              # the web viewer, with what saved web pages need
+julia --project=gen/core gen/core/build.jl web              # the web viewer, with what saved webpages need
 ```
 
 Rebuild after each change in `src/viewer` or `src/host`: WgpuMakie loads an old build without a warning, and
@@ -49,30 +49,30 @@ its own: `display(Grafico.plot_editor(fig))`. Ctrl+Z takes back the last edit th
 
 <img src="docs/pictures/style.png" alt="A Grafico plot, and the panel with its themes and an open color picker" width="700">
 
-## A figure in a web page
+## A figure in a webpage
 
-`save` also writes a figure as a web page:
+`save` also writes a figure as a webpage:
 
 ```julia
 save("points.html", fig; title = "Ten points")
 ```
 
-The page is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
+The webpage is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
 The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn the 3D scenes of `LScene` by dragging them.
 An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
 
-To show the figure inside another page, put both files on the same website, and give the frame the width and height of the figure:
+To show the figure inside another webpage, put both files on the same website, and give the frame the width and height of the figure:
 
 ```html
 <iframe src="points.html" title="Ten points" style="width: 100%; aspect-ratio: 600 / 450; border: 0" loading="lazy"></iframe>
 ```
 
-The viewer draws with WebGPU, which browsers allow in files on the computer and on websites with `https`. Where it is missing, the page shows
+The viewer draws with WebGPU, which browsers allow in files on the computer and on websites with `https`. Where it is missing, the webpage shows
 the picture. The setting `px_per_unit` of `save` chooses how many pixels the picture has.
 
-### Figures in your own page
+### Figures in your own webpage
 
-A page can also draw saved figures itself, for example to go from one to the next as the reader scrolls. Save them with a `folder`:
+A webpage can also draw saved figures itself, for example to go from one to the next as the reader scrolls. Save them with a `folder`:
 
 ```julia
 save("sky.html", sky; folder = "figures")
@@ -80,8 +80,8 @@ save("diagram.html", diagram; folder = "figures")
 ```
 
 `save` puts the viewer into this folder, and the large arrays of the figures. Figures with equal arrays share their files, and on one canvas also
-the memory of the graphics card. Each of the two pages still shows its figure, but needs a web server, because browsers load no files from the disk.
-Your page draws both on one canvas:
+the memory of the graphics card. Each of the two webpages still shows its figure, but needs a web server, because browsers load no files from the disk.
+Your webpage draws both on one canvas:
 
 ```html
 <canvas id="canvas" width="1200" height="900"></canvas>
@@ -96,11 +96,13 @@ viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other:
 </script>
 ```
 
-The page sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
+The webpage sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
 
-The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns true while an animation
-runs, and the page then draws again in the next frame. The first picture of a figure needs new shaders, and until they are ready, the canvas keeps
-the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
+The viewer draws only when the webpage calls `draw`, so the webpage decides what a scroll, a slider or the time does. `draw` returns true while an animation
+runs, and the webpage then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
+stays the same.
+
+The first picture of a figure needs new shaders, and until they are ready, the canvas keeps the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
 
 A loaded figure has the same structure as in Makie. `content` has its blocks, such as an `Axis` or an `LScene`, and each of these has a `scene` with its `plots`.
 `change` gives a scene or a plot other values, which the next picture shows:
@@ -113,17 +115,31 @@ space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // the camer
 flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, right, low and high
 ```
 
+A plot with an animation, or with a [transition of your own](#figures-that-move), also takes the parameters of its functions, by the names that they
+have in Julia:
+
+```js
+ax.scene.plots[0].change({ height: 0.5 })
+```
+
 A plot also shows its present values, such as `ax.scene.plots[0].markersize`. Values of all points, such as `positions`, are only on the graphics
-card, and `await` gives the page a copy, also of points that an animation has moved:
+card, and `await` gives the webpage a copy, also of points that an animation has moved:
 
 ```js
 const points = await ax.scene.plots[0].positions                    // a Float32Array: x, y, x, y, …
 ```
 
 A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
-and the page changes those.
+and the webpage changes those.
 
-New data can also come from the page. Save the figure with an empty plot and fixed limits:
+`dataLimits` gives the lowest and the highest y of a plot between two values of x, so that a view can follow the data as the reader zooms. The
+answer comes from the graphics card, one or two pictures later:
+
+```js
+const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)
+```
+
+New data can also come from the webpage. Save the figure with an empty plot and fixed limits:
 
 ```julia
 ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))
@@ -142,8 +158,23 @@ socket.onmessage = ({ data }) => {
 }
 ```
 
-A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
-computes its ticks and its layout in Julia. The page that `save` writes uses the same functions, so its script is a good start for your own.
+A camera moves as in Makie, because the webpage has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
+computes its ticks and its layout in Julia. The webpage that `save` writes uses the same functions, so its script is a good start for your own.
+
+## The limits of the data in view
+
+`data_limits(plot, left..right)` gives the box around the part of a plot between two values of x. With it, the y axis can follow the data as you
+zoom along x, also with millions of points, because the graphics card finds the box:
+
+```julia
+xlimits = map(box -> (minimum(box)[1], maximum(box)[1]), ax.finallimits; ignore_equal_values = true)
+on(xlimits) do (left, right)
+    box = Makie.data_limits(plot, left..right)
+    isfinite(widths(box)[2]) && ylims!(ax, minimum(box)[2], maximum(box)[2])
+end
+```
+
+<img src="docs/pictures/data-limits.png" alt="A line of a million points, a part of 40,000 and a part of 1,000. In each, the y axis has the limits of the points in view" width="800">
 
 ## Figures that move
 
@@ -189,13 +220,13 @@ An `Animation` in place of the `Transition` moves a plot without end: see `examp
 
 Julia keeps the figure, and the viewer draws it. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the
 viewer to one file for the desktop, which draws with the library of [wgpu-native](https://github.com/gfx-rs/wgpu-native), and
-to one for web pages. Neither contains Julia or its garbage collector, so other programs can use the viewer too.
+to one for webpages. Neither contains Julia or its garbage collector, so other programs can use the viewer too.
 
 On Linux and Windows the windows have a thread of the library, so they follow their size, show their figure and close while the
 REPL computes or collects garbage. Makie answers the user on Julia's main thread, so zooming waits for the REPL. On macOS, the
 windows wait for the main thread, and the thread of the library only draws.
 
-Pkg installs the web viewer too. `WgpuMakie.web_viewer_folder()` gives its folder, and a web page imports `openViewer` from its
+Pkg installs the web viewer too. `WgpuMakie.web_viewer_folder()` gives its folder, and a webpage imports `openViewer` from its
 `page.js`.
 
 ## Tests

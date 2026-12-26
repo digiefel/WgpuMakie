@@ -209,3 +209,20 @@ function piece_numbers(figure::Figure, width, height, px, area)
     check(figure, works)
     return numbers
 end
+
+"""
+    find_limits(figure, plot, left, right) -> (left, low, right, high), or nothing
+
+The box around the part of a plot between two values of x, in the units of its positions. `plot` is the number of the plot.
+The limits are infinite, and the lower ones above the higher ones, if nothing is there. For a plot that the last picture doesn't show there is no answer.
+"""
+function find_limits(figure::Figure, plot, left, right)
+    words = Vector{UInt32}(undef, 7)
+    works = @viewer viewer_find_limits(figure.figure::Address, plot::UInt32, left::Float32, right::Float32, words::Ptr{UInt32})::UInt32
+    check(figure, works)
+    words[7] == 1 || return nothing
+    words[3] == 0 && return (Inf32, Inf32, -Inf32, -Inf32)
+    return (-number_of(words[3]), -number_of(words[4]), number_of(words[5]), number_of(words[6]))
+end
+# The decimal number with this place in the `order` of `limits.wgsl`.
+number_of(order::UInt32) = reinterpret(Float32, order >> 31 == 1 ? order & 0x7fffffff : ~order)

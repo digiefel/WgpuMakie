@@ -137,6 +137,12 @@ viewer_numbers(figure::Address, width::UInt32, height::UInt32, px::Float32, x::U
     copy_numbers!(At{Figure}(figure), width % Int, height % Int, px, (x % Int, y % Int, columns % Int, rows % Int), to) % UInt32
 
 """
+Find the box around the part of a plot between two values of x, in the units of its positions. `plot` is its number, and the last picture shows it.
+`LIMITS_WORDS` numbers of 32 bits go to the address `to`: see `find_limits!`. Returns 1 if it worked.
+"""
+viewer_find_limits(figure::Address, plot::UInt32, left::Float32, right::Float32, to::Address) = copy_limits!(At{Figure}(figure), plot % Int, left, right, to) % UInt32
+
+"""
 Run the commands of a program that has its own core: `count` words at the address `words`. What they draw goes to `screen`. The arrays are
 as in `viewer_tell`. Returns 1 if it worked.
 """
@@ -233,7 +239,7 @@ const LIBRARY = [
     (viewer_picture, (Address, UInt32, UInt32, UInt32)), (viewer_close_picture, (Address, Address)), (viewer_pixels, (Address, Address, Address)),
     (viewer_plain_format, (Ptr{C.WGPUTextureFormat}, UInt32)), (viewer_figure, (Address, Address)), (viewer_close_figure, (Address,)), (viewer_tell, (Address, UInt32, Address, UInt32, Address, UInt32)),
     (viewer_fewest_pieces, (Address, UInt32)), (viewer_draw_figure, (Address, Address, UInt32, UInt32, Float32, Float32)), (viewer_numbers, (Address, UInt32, UInt32, Float32, UInt32, UInt32, UInt32, UInt32, Address)),
-    (viewer_run, (Address, Address, Address, UInt32, Address, UInt32)), (viewer_draw_at, (Address, Address, Float64, Float32)),
+    (viewer_find_limits, (Address, UInt32, Float32, Float32, Address)), (viewer_run, (Address, Address, Address, UInt32, Address, UInt32)), (viewer_draw_at, (Address, Address, Float64, Float32)),
     (viewer_app, (Address, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid})), (viewer_stop, (Address,)), (viewer_poll, (Address,)), (viewer_wake, (Address,)),
     (viewer_is_on_wayland, (Address,)), (viewer_reads_scrolls, (Address,)), (viewer_main_scale, (Address,)), (viewer_main_rate, (Address,)), (viewer_open_window, (Address, UInt32, UInt32, Address, UInt32)),
     (viewer_ask_to_close, (Address, Address)), (viewer_close_window, (Address, Address)), (viewer_show, (Address, Address, Address)), (viewer_resize_window, (Address, Address, UInt32, UInt32)),
