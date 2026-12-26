@@ -387,6 +387,23 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
     end
 
+    @testset "A page gets the changes while the main thread computes" begin
+        color = Observable(:red)
+        sent = Threads.Atomic{Int}(0)
+        fig = scatter(1:3; color).figure
+        ## A server shows figures from its own tasks, on other threads than the REPL.
+        screen = fetch(Threads.@spawn WgpuMakie.display_in_client(_ -> Threads.atomic_add!(sent, 1), fig; size = (300, 200), viewer = :julia))
+        WgpuMakie.confirm!(screen, 1)
+        color[] = :blue
+        ## A computation that never lets another task run.
+        start = time()
+        while sent[] < 2 && time() - start < 10
+            GC.safepoint()
+        end
+        @test sent[] == 2
+        close(screen)
+    end
+
     @testset "A page far away gets the next changes early" begin
         color = Observable(:red)
         arrived = Channel{Float64}(Inf)
