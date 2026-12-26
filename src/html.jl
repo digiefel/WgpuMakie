@@ -26,19 +26,25 @@
 
 function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Scene, figure = nothing)
     figure = Makie.get_figure(something(figure, Some(scene)))
-    ## A page can draw moments between two figures, for which their parts need names.
-    description = Description(; transitions = true)
     @lock FIGURE_LOCK begin
         picture = IOBuffer()
         PNGFiles.save(picture, Makie.colorbuffer(screen; figure))
-        messages = copy(describe!(description, scene; figure))
         page, folder = folder_of(io), screen.config.folder
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
-        arrays, files = save_arrays(description, page, folder)
-        contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
-        write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = save_picture(take!(picture), page, folder), structure = json(contents),
-            description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
+        write_figure(io, scene, figure, take!(picture), page, folder; screen.config.title, viewer = save_viewer(page, folder))
     end
+    return
+end
+
+# Write all but the viewer and the picture, for which this needs no graphics card.
+function write_figure(io::IO, scene::Scene, figure, picture, page, folder; title, viewer)
+    ## A page can draw moments between two figures, for which their parts need names.
+    description = Description(; transitions = true)
+    messages = copy(describe!(description, scene; figure))
+    arrays, files = save_arrays(description, page, folder)
+    contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
+    write_page(io; size = size(scene), title, color = scene.backgroundcolor[], picture = save_picture(picture, page, folder), structure = json(contents),
+        description = with_arrays(messages, arrays), viewer)
     forget!(description)
     return
 end
