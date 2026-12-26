@@ -332,7 +332,7 @@ function features_of(core::At{Core}, plot::At{Plot})
     if kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT | WRITTEN) == HARD | CURVES && has_array(plot, roles.triangles)
         features = features & ~CURVES | SQUARE | FILLED
     end
-    kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | WRITTEN) == HARD && is_round(core, plot) && (features |= ROUND)
+    kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | WRITTEN) == HARD && is_round(core, plot) && (features |= ROUND | SQUARE)
     ## Through a sphere that is see-through or cut, its far side shows.
     plot.are_small_balls && plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
@@ -356,6 +356,7 @@ has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces ==
 function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
     has_triangles(core, plot, kind) && return 3 * length(array_of(core, plot, kind.roles.faces))
     kind.pieces == EACH_SEGMENT && features_of(core, plot) & HARD != 0 && return value_of(plot, kind, kind.roles.segments) > 0 && value_of(plot, kind, find_attribute(kind, name"cap")) != 2 ? 4 : 8
+    kind.pieces == EACH_POINT && features_of(core, plot) & ROUND != 0 && return 14
     return kind.pieces == EACH_POINT && features_of(core, plot) & FILLED != 0 ? length(array_of(core, plot, kind.roles.triangles)) : 4
 end
 
@@ -724,7 +725,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | (kind.pieces == EACH_SEGMENT ? SQUARE : Features(0)) | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | (kind.pieces == EACH_SEGMENT || features_of(core, plot) & ROUND != 0 ? SQUARE : Features(0)) | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             if plot.way != ALL_PIECES
                 own_group = plot.selection.rest[2]
