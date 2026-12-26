@@ -5,7 +5,7 @@
 # Both share the memory of the core with the program that uses it, so that no command is copied:
 #
 #     program                                      core
-#        │ viewer_open(1000000000) ────────────────▶ │     make a core for a graphics card that allows so many bytes in a buffer, and return its address
+#        │ viewer_open(1000000000, 1) ─────────────▶ │     make a core for a graphics card that allows so many bytes in a buffer and can mix values, and return its address
 #        │ viewer_reserve_memory(core, 5000) ──────▶ │     reserve 5000 bytes of the core's memory for a message, and return their address
 #        │ write the message there                   │
 #        │ viewer_read(core, 5000, 1) ─────────────▶ │     read it as figure 1, and return an answer
@@ -31,10 +31,10 @@ function answer!(core::At{Core}, commands::List{UInt32}, next::Int = 0)
 end
 
 """
-Make a core for one figure, or for several between which it moves. The graphics card allows `largest_buffer` bytes in a buffer. Returns the
-address by which the other functions know the core.
+Make a core for one figure, or for several between which it moves. The graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values`
+tells whether it has the feature `float32-filterable` of WebGPU. Returns the address by which the other functions know the core.
 """
-viewer_open(largest_buffer::UInt32) = address(open_core(largest_buffer % Int))
+viewer_open(largest_buffer::UInt32, mixes_values::UInt32) = address(open_core(largest_buffer % Int, mixes_values != 0))
 
 "Give the memory of the core back."
 viewer_close(core::Address) = close_core!(At{Core}(core))
@@ -111,7 +111,7 @@ end
 
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
-    (viewer_open, (UInt32,)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
+    (viewer_open, (UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_set_step, (Address, UInt32, UInt32, UInt32, Float32)),

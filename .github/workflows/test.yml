@@ -36,7 +36,9 @@ jobs:
   # draws, both in the browser and for the pictures that the page has to match.
   page:
     needs: web
-    runs-on: ubuntu-22.04
+    # The desktop host draws the pictures that Chromium's are compared with. The graphics driver of Ubuntu 22.04 leaves out visible pieces of
+    # large plots: see `test` below.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
