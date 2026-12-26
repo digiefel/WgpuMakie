@@ -470,6 +470,9 @@ function update!(core::At{Core}, plot::At{Plot})
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
     plot.changed || return nothing
     features = features_of(core, plot)
+    if has_array(plot, kind.roles.position)
+        plot.values[4 * place(kind, kind.roles.position) + 1] = Float32(array_of(core, plot, kind.roles.position).source.width)
+    end
     if features & PICTURE != 0
         color = array_of(core, plot, kind.roles.color)
         first = 4 * place(kind, kind.roles.color)
@@ -527,13 +530,18 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     return plot.selection.blocks
 end
 
+# The fewest pieces of an opaque plot that has a shader of its own, so that the graphics card can skip its hidden layers. The other plots share theirs with
+# transparent ones, which a webpage then compiles once for both. With an M1 Pro, 9,000 segments of a wide line across each other take 3 ms with a shader of
+# their own and 16 ms without.
+const MANY_LAYERS = 1000
+
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
 function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::Features)
     computes = features & COMPUTES != 0
     ## A computation needs only the places of the pieces, and not their colors.
     computes && (features &= ~PAINTED)
     ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
-    covers = !computes && hides(core, plot)
+    covers = !computes && count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot)
     key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1)
     features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
     sources = empty!(core.sources)
@@ -541,10 +549,11 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
     push!(bindings, Binding(READS_UNIFORM, computes ? COMPUTING : VERTEX | FRAGMENT))
     push!(bindings, Binding(READS_UNIFORM, computes ? COMPUTING : VERTEX | FRAGMENT))
     for i in 1:length(kind.attributes)
-        source = has_array(plot, i) ? array_of(core, plot, i).source : ONE_VALUE
+        source = has_array(plot, i) && is_read(kind.attributes[i], features) ? array_of(core, plot, i).source : ONE_VALUE
+        i == kind.roles.position && is_many(source) && (source = Source(source.element, 3))
         push!(sources, source)
         key = mixed(key, (source.width % UInt64) << 4 | UInt64(UInt8(source.element)))
-        is_many(source) && is_read(kind.attributes[i], features) && push!(bindings, Binding(READS_BUFFER, stages_of(kind.attributes[i], features)))
+        is_many(source) && push!(bindings, Binding(READS_BUFFER, stages_of(kind.attributes[i], features)))
     end
     for added in added_buffers(features)
         added.access == NO_ACCESS || push!(bindings, Binding(added.access, added.stages))
