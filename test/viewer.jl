@@ -237,6 +237,21 @@ end
         @test smoke[50, 50][1] ≈ 255 / exp(1) atol = 3
     end
 
+    @testset "A volume looks the same whether the graphics card or the shader mixes its values" begin
+        fig, scene = pixels_scene()
+        values = Observable([Float32(sin(i) * cos(j) + k / 4) for i in 1:6, j in 1:5, k in 1:4])
+        volume!(scene, 0 .. 100, 0 .. 100, 0 .. 100, values; algorithm = :mip, colorrange = (0, 2))
+        ## The library lets the graphics card mix them if it can, and a core in this session doesn't.
+        by_card, by_shader = TestViewer(fig), OpenViewer(fig, 0)
+        ## Each of these changes the values, and the last one also the sides.
+        for change in (identity, reverse, v -> permutedims(v, (3, 1, 2)))
+            values[] = change(values[])
+            one, other = copy(draw!(by_card, fig).picture), draw!(by_shader, fig)
+            @test length(unique(one)) > 100
+            @test all(((a, b),) -> all(abs.(Int.(Tuple(a)) .- Int.(Tuple(b))) .<= 3), zip(one, other))
+        end
+    end
+
     @testset "Voxels show their colors, with gaps between them" begin
         fig, scene = pixels_scene()
         voxels!(scene, 0 .. 100, 0 .. 100, 0 .. 100, reshape(UInt8[1, 2, 2, 0], 2, 2, 1); color = [:red, :blue], gap = 0.2, shading = false)

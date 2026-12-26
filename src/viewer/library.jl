@@ -6,7 +6,7 @@
 #
 #     program                                      core
 #        │ viewer_open() ──────────────────────────▶ │     make a core, and return its address
-#        │ viewer_allow(core, 1000000000) ─────────▶ │     buffers can have as many bytes on this graphics card
+#        │ viewer_allow(core, 1000000000, 1) ──────▶ │     buffers can have as many bytes on this graphics card, and it can mix values
 #        │ viewer_room(core, 5000) ────────────────▶ │     return an address with room for a message of 5000 bytes
 #        │ write the message there                   │
 #        │ viewer_read(core, 5000, 1) ─────────────▶ │     read it, and return the address of commands
@@ -19,9 +19,15 @@
 # ends the program, or the page's core.
 
 "Make a core for one figure, or for several between which it moves. Returns the address by which the other functions know it."
-viewer_open() = address(open_core(EVERY_CARD_ALLOWS))
-"The graphics card allows `largest_buffer` bytes in a buffer. Without this call, the core uses the 128 MB that every card allows."
-viewer_allow(core::Address, largest_buffer::UInt32) = (At{Core}(core).largest_buffer = Int(largest_buffer); nothing)
+viewer_open() = address(open_core(EVERY_CARD_ALLOWS, false))
+"""
+The graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values` tells whether it has the feature `float32-filterable` of WebGPU. Without this
+call, the core uses what every card allows: 128 MB, and no such feature.
+"""
+function viewer_allow(core::Address, largest_buffer::UInt32, mixes_values::UInt32)
+    At{Core}(core).largest_buffer, At{Core}(core).mixes_values = Int(largest_buffer), mixes_values != 0
+    return nothing
+end
 
 "Give the memory of the core back."
 viewer_close(core::Address) = close_core!(At{Core}(core))
@@ -79,7 +85,7 @@ end
 
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
-    (viewer_open, ()), (viewer_allow, (Address, UInt32)), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
+    (viewer_open, ()), (viewer_allow, (Address, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_room, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)),
     (viewer_ready, (Address,)), (viewer_draw, (Address, UInt32, UInt32, Float32, UInt32, UInt32, Float32)),
     (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)), (viewer_plays, (Address,)), (viewer_set, (Address, UInt32, UInt32, Float32)),
     (viewer_set_step, (Address, UInt32, UInt32, UInt32, Float32)),

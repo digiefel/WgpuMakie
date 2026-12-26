@@ -44,6 +44,9 @@ struct Card <: Record
     queue::C.WGPUQueue
     # The most bytes that a shader can use of a buffer.
     largest_buffer::Int
+    # Whether the card can mix the values of a texture of decimal numbers, and what tells a shader to do so.
+    mixes_values::Bool
+    mixer::C.WGPUSampler
     region::Region
     # The pipelines, by the hash of the command that asked for them, and of the format of the screen.
     pipelines::Index
@@ -134,7 +137,7 @@ function open_card()
     address(card) == 0 && fault()
     store!(address(card.region), Region())
     region = card.region
-    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, 0, load(Region, address(region)), Index(region), Lock(), C_NULL, Lock(), Region(), Items{UInt8}(card.faults_region)))
+    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, 0, false, C_NULL, load(Region, address(region)), Index(region), Lock(), C_NULL, Lock(), Region(), Items{UInt8}(card.faults_region)))
     set_up!(card.lock)
     set_up!(card.faults_lock)
     if !(find_adapter!(card, MODERN) || find_adapter!(card, EVERY_INTERFACE))
@@ -146,8 +149,11 @@ function open_card()
     C.wgpuAdapterGetLimits(card.adapter, limits)
     allowed = unsafe_load(limits)
     card.largest_buffer = min(allowed.maxStorageBufferBindingSize, allowed.maxBufferSize, UInt64(1) << 40) % Int
+    ## Not every card can do this.
+    filters = given!(region, C.WGPUFeatureName_Float32Filterable)
+    card.mixes_values = C.wgpuAdapterHasFeature(card.adapter, C.WGPUFeatureName_Float32Filterable) != 0
     faults = make(C.WGPUUncapturedErrorCallbackInfo; callback = @exported(viewer_on_fault), userdata1 = Ptr{Cvoid}(address(card)))
-    description = make(C.WGPUDeviceDescriptor; requiredLimits = limits, uncapturedErrorCallbackInfo = faults)
+    description = make(C.WGPUDeviceDescriptor; requiredFeatureCount = card.mixes_values ? 1 : 0, requiredFeatures = filters, requiredLimits = limits, uncapturedErrorCallbackInfo = faults)
     answer = new!(region, Answer(false, C_NULL))
     info = make(C.WGPURequestDeviceCallbackInfo; mode = C.WGPUCallbackMode_AllowProcessEvents, callback = @exported(viewer_on_answer), userdata1 = Ptr{Cvoid}(address(answer)))
     C.wgpuAdapterRequestDevice(card.adapter, given!(region, description), info)
@@ -156,6 +162,8 @@ function open_card()
         fault!(card, t"The graphics card refuses to work with wgpu")
     else
         card.queue = C.wgpuDeviceGetQueue(card.device)
+        mixer = make(C.WGPUSamplerDescriptor; magFilter = C.WGPUFilterMode_Linear, minFilter = C.WGPUFilterMode_Linear, maxAnisotropy = 1)
+        card.mixer = C.wgpuDeviceCreateSampler(card.device, given!(region, mixer))
     end
     return card
 end

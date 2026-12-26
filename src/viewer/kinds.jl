@@ -84,6 +84,8 @@ struct Roles <: Record
     normal::Small{UInt8}
     shading::Small{UInt8}
     algorithm::Small{UInt8}
+    interpolate::Small{UInt8}
+    counts::Small{UInt8}
     layers::Small{UInt8}
     markerspace::Small{UInt8}
     depth_shift::Small{UInt8}
@@ -283,7 +285,7 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(shader_parts, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels")])
+const SHARED_SHADERS = map(shader_parts, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling")])
 const SHORT_NAMES = short_names([part.text for parts in [SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]] for part in parts],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
@@ -291,7 +293,7 @@ const TABLE = UInt8[]
 const KINDS = pack!(TABLE, ALL_KINDS)
 const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER = [pack!(TABLE, parts) for parts in SHARED_SHADERS]
+const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING = [pack!(TABLE, parts) for parts in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 
@@ -351,6 +353,10 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
     if features & PAINTED != 0
         text!(bytes, t"@group(0) @binding(", binding, t") var<uniform> ")
         add_bytes!(bytes, place_of(painter, 1), length(painter))
+        binding += 1
+    end
+    if features & FROM_TEXTURE != 0
+        text!(bytes, t"@group(0) @binding(", binding, t") var values: texture_3d<f32>;\n@group(0) @binding(", binding + 1, t") var mixer: sampler;\n")
     end
     if features & PICTURE != 0
         ## A picture has no single color, so its size is there instead.
@@ -372,6 +378,7 @@ end
 function is_read(attribute::At{Attribute}, features::Features)
     ## A marker is left out only if all in its place have the same color. One without a color leaves its pixels to others.
     features & (FINDS | DOTS) != 0 && key(attribute) in (name"color", name"colormap") && return true
+    features & FROM_TEXTURE != 0 && key(attribute) == name"color" && return false
     return attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
 end
 

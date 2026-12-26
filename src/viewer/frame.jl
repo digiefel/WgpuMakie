@@ -316,8 +316,54 @@ function features_of(core::At{Core}, plot::At{Plot})
     plot.way == WITH_FEWER_POINTS && (features |= THINNED)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
+    reads_texture(core, plot) && (features |= FROM_TEXTURE)
     return features
 end
+
+# ## The values of a volume
+#
+# A volume mixes the values around each step of a ray, and a graphics card can do that by itself if they are in a texture. So the core copies the values
+# there. If the card lacks this ability, or if a transition computes the values anew for each picture, the shader reads the eight values from the buffer.
+
+# Whether the graphics card mixes the values of this plot.
+function reads_texture(core::At{Core}, plot::At{Plot})
+    kind = KINDS[plot.kind]
+    core.mixes_values && kind.pieces == ONE_BOX && kind.roles.algorithm != 0 && value_of(plot, kind, kind.roles.interpolate) != 0 && has_array(plot, kind.roles.color) || return false
+    array = array_of(core, plot, kind.roles.color)
+    return array.source == Source(DECIMAL, 1) && !array.is_between && maximum(counts_of(plot, kind)) <= LONGEST_VOLUME
+end
+const LONGEST_VOLUME = 2048   # Every graphics card allows a texture with sides of this length.
+counts_of(plot::At{Plot}, kind::At{<:Kind}) = (first = 4 * place(kind, kind.roles.counts); ntuple(i -> whole(plot.values[first + i]), Val(3)))
+
+# Copy the values of a volume to its texture, if they are new.
+function fill_texture!(core::At{Core}, plot::At{Plot})
+    reads_texture(core, plot) || return nothing
+    kind, list = KINDS[plot.kind], core.commands
+    array, counts = array_of(core, plot, kind.roles.color), counts_of(plot, kind)
+    array.is_copied && array.counts == counts && return nothing
+    if array.counts != counts
+        array.texture == 0 && (array.texture = new_id!(core))
+        volume_texture!(list, array.texture, counts)
+        array.counts = counts
+        ## The plots that use the array need a group with the new texture.
+        array.made += 1
+    end
+    known = find(core.pipelines, FILLING_KEY)
+    if known == 0
+        known = Int(new_id!(core))
+        put!(core.pipelines, FILLING_KEY, known)
+        text!(empty!(core.shader), FILLING, Features(0))
+        compute_pipeline!(list, known % UInt32, core.shader, (Binding(READS_BUFFER, COMPUTING), Binding(WRITES_VOLUME, COMPUTING)))
+    end
+    group = new_id!(core)
+    group!(list, group, known % UInt32, array.buffer, Level(array.texture, 0))
+    compute!(list)
+    dispatch!(list, known % UInt32, group, map(count -> cld(count, 4), counts)...)
+    drop_group!(list, group)
+    array.is_copied = true
+    return nothing
+end
+const FILLING_KEY = mixed(typemax(UInt64), UInt64(1) << 63)
 
 # Whether `shapes.wgsl` can draw the circles of a plot from their centers and radii in pixels. They have to face the user, and an ellipse has to lie
 # along the edges of the screen.
@@ -342,6 +388,7 @@ end
 # Bring the plot on the graphics card up to date: its shared values, its pipeline, and the group of its buffers.
 function update!(core::At{Core}, plot::At{Plot})
     has_painter(plot) && send_painter!(core, plot)
+    fill_texture!(core, plot)
     made = 0
     for number in plot.arrays
         number == 0 || (made += core.figure.arrays[number].made)
@@ -364,7 +411,12 @@ function update!(core::At{Core}, plot::At{Plot})
     plot.way == ALL_PIECES || (is_new |= make_room!(core, plot, plot.selection))
     if pipeline != plot.pipeline || made != plot.drawn_with || is_new
         plot.pipeline, plot.drawn_with = pipeline, made
-        group!(core.commands, plot.group, pipeline, resources!(core, plot, kind, features))
+        resources = resources!(core, plot, kind, features)
+        if features & FROM_TEXTURE != 0
+            group!(core.commands, plot.group, pipeline, resources, Level(array_of(core, plot, kind.roles.color).texture, 0), Mixer())
+        else
+            group!(core.commands, plot.group, pipeline, resources)
+        end
     end
     if plot.way == ALL_PIECES
         plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
@@ -420,6 +472,10 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         added.access == NO_ACCESS || push!(bindings, Binding(added.access, added.stages))
     end
     features & PAINTED != 0 && push!(bindings, Binding(READS_UNIFORM, FRAGMENT))
+    if features & FROM_TEXTURE != 0
+        push!(bindings, Binding(READS_VOLUME, FRAGMENT))
+        push!(bindings, Binding(MIXES_VALUES, FRAGMENT))
+    end
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
@@ -462,6 +518,9 @@ pieces is wrong.
 function shader_ready!(core::At{Core})
     for scene in core.figure.scenes
         scene.changed = true
+    end
+    for array in core.figure.arrays
+        array.is_copied = false
     end
     for plot in core.figure.plots
         plot.changed |= plot.way != ALL_PIECES

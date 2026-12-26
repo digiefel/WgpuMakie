@@ -250,6 +250,7 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
             arrays[k] = AnimatedArray(array.number, old, array.bytes)
             part.buffer = array.spare
             part.made += 1
+            part.is_copied = false
         end
     end
     return nothing
