@@ -4,7 +4,7 @@ import { between, calm, canDraw, drag, fitCanvas, loop, openViewer, screenOf, sh
 
 const LAST = 36 // how many points show at the end
 
-export async function line(section, before) {
+export async function line(section) {
   const stage = section.querySelector('.stage'), [canvas, scale] = stage.querySelectorAll('canvas'), title = stage.querySelector('.title'), count = title.querySelector('output')
   if (!canDraw) return section.classList.add('one'), showPictures(stage, 'random-walk/line')
   const momentOf = way(section), steps = Number(section.dataset.steps), viewer = await openViewer(canvas)
@@ -84,7 +84,7 @@ export async function line(section, before) {
   }
   drag(stage, dx => { pan -= dx / canvas.clientWidth; wake() })
   addEventListener('scroll', wake, { passive: true })
-  await Promise.all([load(), before])
+  await load()
   await document.fonts.load(`13px ${style.fontFamily}`).catch(() => {}) // a canvas doesn't wait for its font
   await calm(section)
   // The whole line once with its own vertical range, before anyone sees it. The end of the zoom comes first, because it also shows the markers.

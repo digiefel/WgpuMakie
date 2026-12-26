@@ -21,7 +21,7 @@ export async function stars(section) {
   if (!canDraw) { showPictures(stage, ...PLOTS.map(name => `stars/${name}`)); return present(section, () => false) }
   const viewer = await openViewer(canvas), line = stage.querySelector('.live'), count = line.querySelector('output')
   line.hidden = false
-  let screen, figures, camera, way, points, turn = 0, tilt = 0, before = 0, last
+  let screen, figures, camera, way, points, turn = 0, tilt = 0, before = 0, last, isCompiled = false
 
   async function load() {
     screen = screenOf(canvas)
@@ -42,8 +42,8 @@ export async function stars(section) {
   const wake = present(section, (t, now) => {
     if (!figures) return false
     if (screen !== screenOf(canvas)) load().then(wake)
-    // The stars turn until they are a map.
-    const isNew = fitCanvas(canvas) || t !== last, turns = t < 0.8 && !still && !stage.classList.contains('held')
+    // The stars turn until they are a map. They begin when all shaders of the section are compiled, because they would stop at each one.
+    const isNew = fitCanvas(canvas) || t !== last, turns = isCompiled && t < 0.8 && !still && !stage.classList.contains('held')
     if (turns && !isNew && isEarly(now, before)) return true
     if (turns) turn += SPEED * Math.min((now - before) / 1000, 0.1)
     before = now
@@ -66,4 +66,6 @@ export async function stars(section) {
   stage.classList.add('ready')
   wake()
   await viewer.compile(...figures)
+  isCompiled = true
+  wake()
 }

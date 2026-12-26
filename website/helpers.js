@@ -138,9 +138,9 @@ export function grab(el, move, end = () => {}) {
   for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, e => { if (!last || !e.isPrimary) return; last = undefined; el.classList.remove('held'); end() })
 }
 
-/** Resolves when `el` is less than half a window away. */
-export function near(el) {
-  return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: '50%' }).observe(el))
+/** Resolves when `el` is less than `windows` windows away. */
+export function near(el, windows = 0.5) {
+  return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: `${100 * windows}%` }).observe(el))
 }
 /** Resolves when the reader has not scrolled for a third of a second, or when `el` is about to come into view. */
 export function calm(el) {
@@ -156,6 +156,16 @@ export function calm(el) {
     addEventListener('scroll', wait, { passive: true })
     wait()
   })
+}
+/**
+ * Compile the shaders of `figures` and of the way from each to the next, one figure after another, and each time only when the reader has stopped scrolling:
+ * Safari holds back every new frame of the page while it compiles a shader, about a tenth of a second when it sees the shader for the first time.
+ */
+export async function compile(viewer, section, ...figures) {
+  for (let k = 0; k < figures.length; k++) {
+    await calm(section)
+    await viewer.compile(...figures.slice(Math.max(k - 1, 0), k + 1))
+  }
 }
 let scrolled = -Infinity
 addEventListener('scroll', () => { scrolled = performance.now() }, { passive: true })
