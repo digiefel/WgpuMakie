@@ -18,14 +18,14 @@ const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histog
 const SPEED = 0.05 // how fast the stars turn, in radians per second
 
 /**
- * Stream the stars into a plot, the brightest first. Returns a function that shows those which are there at `share`, from 0 to 1.
+ * Stream the stars into a plot, in random order. Returns a function that shows those which are there at `share`, from 0 to 1.
  *
  * They come while the website loads. Safari shows no new frame while it compiles a shader, so anything that moves would stop again and again. In stars that
  * appear at their places, nobody sees this.
  */
 async function stream(plot) {
-  // Red, green, blue and alpha of each star. The alpha of the brightest is 255, that of the faintest 153.
-  const colors = await plot.color, now = colors.slice(), begins = Float32Array.from({ length: colors.length / 4 }, (_, i) => Math.random() * (255 - colors[4 * i + 3]) / 102)
+  // Red, green, blue and alpha of each star.
+  const colors = await plot.color, now = colors.slice(), begins = Float32Array.from({ length: colors.length / 4 }, () => Math.random())
   return share => {
     const front = 0.1 + share ** 2 // few at first
     for (let i = 0; i < begins.length; i++) now[4 * i + 3] = colors[4 * i + 3] * between((front - begins[i]) / 0.1, 0, 1)
