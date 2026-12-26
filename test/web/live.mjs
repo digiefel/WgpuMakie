@@ -102,6 +102,11 @@ try {
   await until('a zoom', async () => (await state()).w < 0.9 * start.w)
   check('the wheel zooms', true); await showsPoint()
 
+  // Makie zooms only along x while the user holds x, which works before any click on the figure.
+  await page.keyboard.press('KeyX')
+  await until('a key without a click', async () => (await state()).keys?.split(',').includes('x'))
+  check('a key reaches Makie while the mouse is over the figure', true)
+
   const zoomed = await state()
   await page.mouse.down({ button: 'right' }); await page.mouse.move(x + 40, y, { steps: 4 }); await page.mouse.up({ button: 'right' })
   await until('a pan', async () => (await state()).x < zoomed.x - 0.01)
@@ -166,6 +171,20 @@ try {
   const moved = places.filter((place, i) => i === 0 || Math.abs(place - places[i - 1]) > 1), way = moved.at(-1) - moved[0]
   check('the page plays a transition, with the marker in each picture', places.every(place => place !== undefined) && moved.length > 3 &&
     Math.abs(way) > 20 && moved.every((place, i) => i === 0 || (place - moved[i - 1]) * way > 0), places)
+  // Destroying the device is what a page can do itself to lose the graphics card.
+  const recovered = await page.evaluate(async first => {
+    const [{ openViewer }, { device }] = await Promise.all([import('/web/page.js'), import('/web/host.js')])
+    const messages = first.map(text => Uint8Array.from(atob(text), c => c.charCodeAt(0))), card = await device()
+    const before = window.viewer.restart(messages)
+    card.destroy()
+    await card.lost
+    const after = window.viewer.restart(messages)
+    window.viewer.close()
+    window.viewer = await openViewer(document.getElementById('figure'), messages, () => {})
+    return { before, after }
+  }, first)
+  await wait(2000)
+  check('a viewer tells that the card is lost, and a new one draws again', recovered.before && !recovered.after && await redIn(start.placeX) !== undefined, recovered)
   await page.evaluate(() => { window.viewer.close(); window.viewer.receive([new Uint8Array(4)]) })
   check('no errors in the page', errors.length === 0, errors)
 } catch (error) { failed++; console.log('FAIL ', error.message, errors); await shot('failed') }

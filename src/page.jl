@@ -38,11 +38,12 @@ mutable struct Page
     # How many messages can be under way, and the seconds until the confirmation of one that travels alone.
     allowed::Int
     alone::Float64
-    # Whether Julia should look for changes.
+    # Whether Julia should look for changes, and what wakes the task that does.
     refreshed::Bool
+    const look::Base.Event
     timer::Union{Nothing, Timer}
 end
-Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, nothing)
+Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing)
 
 "The times per second that Julia looks for changes of a figure in a page."
 const PAGE_RATE = 60
@@ -58,11 +59,16 @@ Base.isopen(page::Page) = !isnothing(page.timer)
 function look_again!(page::Page)
     @lock(page.lock, length(page.under_way) < page.allowed) || return
     page.refreshed = true
-    notify(Desktop.LOOK)
+    notify(page.look)
     return
 end
 open!(page::Page) = (page.timer = Timer(_ -> look_again!(page), 0; interval = 1 / PAGE_RATE); page)
-Base.close(page::Page) = (isnothing(page.timer) || close(page.timer); page.timer = nothing; nothing)
+function Base.close(page::Page)
+    isnothing(page.timer) || close(page.timer)
+    page.timer = nothing
+    notify(page.look)
+    return
+end
 # The page chooses its size.
 Base.resize!(page::Page, width, height) = page
 function Desktop.events!(page::Page)
@@ -95,7 +101,6 @@ function send!(page::Page, bytes)
     catch error
         @error "Failed to send a figure to its page, so the figure is closed" exception = (error, catch_backtrace())
         close(page)
-        notify(Desktop.LOOK)
     end
     return
 end
