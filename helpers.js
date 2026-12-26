@@ -96,7 +96,8 @@ export function drag(el, move, end = () => {}) {
   const begin = at => { last = at; el.classList.add('held') }
   const go = at => { move(at[0] - last[0], at[1] - last[1]); last = at }
   const stop = () => { if (last) { last = undefined; el.classList.remove('held'); end() } }
-  el.addEventListener('pointerdown', e => { if (e.button || e.pointerType === 'touch') return; el.setPointerCapture(e.pointerId); begin([e.clientX, e.clientY]) })
+  // A link over the figure keeps its click.
+  el.addEventListener('pointerdown', e => { if (e.button || e.pointerType === 'touch' || e.target.closest('a, button')) return; el.setPointerCapture(e.pointerId); begin([e.clientX, e.clientY]) })
   el.addEventListener('pointermove', e => { if (last && e.pointerType !== 'touch') go([e.clientX, e.clientY]) })
   for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, e => { if (e.pointerType !== 'touch') stop() })
 
