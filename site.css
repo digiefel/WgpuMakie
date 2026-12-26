@@ -86,12 +86,14 @@ main .hint { font-size: 14px; color: #74747f; }
 .demos { --card: min(68vw, 1.6 * (100svh - 330px)); flex: 1; min-height: 0; display: flex; align-items: center; gap: clamp(14px, 2.4vw, 36px); margin-top: 2vh; padding: 0 calc(50% - var(--card) / 2); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
 .demos::-webkit-scrollbar { display: none; }
 .demo { flex: none; width: var(--card); text-decoration: none; text-align: center; scroll-snap-align: center; }
-.demo :is(video, img, b) { opacity: .5; transition: opacity .4s; }
-.demo:is(.now, :hover, :focus-visible) :is(video, img, b) { opacity: 1; }
+.demo :is(video, img, canvas, b) { opacity: .5; transition: opacity .4s; }
+.demo:is(.now, :hover, :focus-visible) :is(video, img, canvas, b) { opacity: 1; }
+/* A figure takes the place of its picture when the graphics card can draw it. */
+.demos .frame:not(.ready) canvas, .demos .frame.ready img { opacity: 0; }
 /* The pictures have the dark ground of the page. `screen` adds their light to the lighter color of the frame, so that the frame shows as a whole.
-   Safari does not clip a video with a blend mode to the rounded frame around it, so the video has round corners of its own. */
+   Safari does not clip a video with a blend mode to the rounded frame around it, so what is in the frame has round corners of its own. */
 .frame { position: relative; display: block; aspect-ratio: 1.6; border-radius: 18px; overflow: hidden; isolation: isolate; background: #1a1a21; }
-.frame :is(video, img) { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; mix-blend-mode: screen; }
+.frame :is(video, img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; mix-blend-mode: screen; }
 .frame::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #3d3d4a; }
 .demo b { display: block; margin-top: 16px; font-size: 19px; font-weight: 500; }
 /* Marks for a row of things, such as demos: the one of the shown thing is bright. */
