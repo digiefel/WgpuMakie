@@ -1,42 +1,37 @@
-// A line is a rectangle for each of its segments, which is wide enough for its soft edges. The shader for the pixels
-// computes how much of a pixel the segment covers.
+// A line is drawn as plain triangles, one strip for each segment. The graphics card finds which of the four places in a pixel they cover:
 //
-//        ┌──────────────────────────────────────┐
-//        │  ╭────────────────────────────────╮  │   round where the next segment joins,
-//        │ (  •────────────────────────────•  ) │   and else as `cap` says
-//        │  ╰────────────────────────────────╯  │
-//        └──────────────────────────────────────┘
-//             first point              second point
+//          3────────────────────────────5
+//        ╱ │                            │ ╲       a segment with round ends, and its corners in their order. A wider line has
+//      1   │                            │   7     more corners, so that its ends look round. An end that `cap` cuts straight
+//      0   │                            │   6     has only the corners 2 and 3, or 4 and 5.
+//        ╲ │                            │ ╱
+//          2────────────────────────────4
+//
+// Two segments overlap where they join. This doesn't show in a line without transparency (`SOLID`), so its shader for the pixels only gives the
+// color. For any other line, that shader leaves each place to the nearer of the two segments. It also leaves out what lies between two dashes.
 
 struct Corner {
   // Two shaders may draw the same piece, and both have to give a point the same depth.
   @builtin(position) @invariant at: vec4f,
-  // In pixels: along the segment from its first point, and to its side.
-  @location(0) place: vec2f,
-  //#if VALUES
-  // The value that the colormap turns into the color.
-  @location(1) value: f32,
-  //#else
-  // From 0 at the first point to 1 at the second one.
-  @location(1) share: f32,
-  //#end
-  // Half of the width in pixels, and how much of its color a line keeps that is thinner than what is drawn.
-  @location(2) half_width: f32,
-  @location(3) weight: f32,
-  @location(4) @interpolate(flat) length: f32,
-  @location(5) @interpolate(flat) point: u32,
-  // Whether another segment joins at the first point, and at the second one.
-  @location(6) @interpolate(flat) joined: vec2f,
+  // The color, or the value that the colormap turns into the color.
+  @location(0) color: vec4f,
   //#if HARD
-  // Segments that join may both draw a pixel, so there is nothing to compare. A graphics card keeps all these numbers for each corner
-  // until it has drawn the picture, so fewer of them make a long line faster.
+  @location(1) @interpolate(flat) width: f32,
+  //#end
+  //#if DASHES
+  // How far the first point is along the line, and how far the corner is from there, in pixels.
+  @location(2) @interpolate(flat) start: f32,
+  @location(3) along: f32,
+  //#end
+  //#if SOLID
   //#else
-  // On the screen: the point before the segment and its first point, then its second point and the next one.
-  @location(7) @interpolate(flat) before_first: vec4f,
-  @location(8) @interpolate(flat) second_after: vec4f,
-  // Whether to compare with the segment before and with the one after, and whether those two join another one.
-  @location(9) @interpolate(flat) neighbors: vec4f,
-  @location(10) pixel: vec2f,
+  @location(4) @interpolate(flat) point: u32,
+  // On the screen: the two points of the segment, and the segments before and after it.
+  @location(5) @interpolate(flat) ends: vec4f,
+  @location(6) @interpolate(flat) before: vec4f,
+  @location(7) @interpolate(flat) after: vec4f,
+  // From -1 to 1 along and across the segment.
+  @location(8) within: vec2f,
   //#end
 }
 
@@ -53,8 +48,37 @@ fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
 }
 
+fn piece_count() -> u32 { return select(point_count() - 1, point_count() / 2, plot.segments > 0); }
+
+//#if TESTS
+// Where the pieces are, for `hidden.wgsl`: around the two points of a segment. This reads each point once, which the corners of the
+// rectangle would do four times.
+const PIECE_CORNERS = 2u;
+fn piece_corner(piece: u32, corner: u32) -> vec4f {
+  let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
+  // Far outside of the picture, so that `piece_reach` doesn't bring it back.
+  if (!is_point(point)) { return vec4f(1e9, 1e9, 2, 1); }
+  let at = to_clip(point);
+  if (!(at.w > 1e-5)) { return at; }
+  let depth = piece_depth(piece, at.z / at.w, 1, 0.5 * plot.depth_shift);
+  return vec4f(at.xy / at.w, depth, 1);
+}
+// A corner of the rectangle lies as far from its point along the segment as to its side.
+fn piece_reach(piece: u32) -> f32 {
+  let i = select(piece, 2 * piece, plot.segments > 0);
+  let width = scene.px * plot.share_of_width * max(width_at(i), width_at(i + 1));
+  return 1.4143 * (0.5 * max(width, 0.8) + 1);
+}
+//#else
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) piece: u32) -> Corner {
-  return corner_of(listed(piece), corner);
+  return corner_of(drawn(piece, piece_count()), corner);
+}
+
+// The corner `i` of a polygon with `count` corners, an even number, around a circle with the radius 1. They come in pairs from left to right, one
+// below and one above, so that they make a strip of triangles.
+fn around_circle(i: u32, count: u32) -> vec2f {
+  let angle = 6.2831853 * (f32(i >> 1) + 0.5) / f32(count);
+  return vec2f(-cos(angle), (2 * f32(i & 1) - 1) * sin(angle));
 }
 
 fn corner_of(piece: u32, corner: u32) -> Corner {
@@ -62,16 +86,14 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   out.at = NOWHERE;
   let segments = plot.segments > 0;
   let i = select(piece, 2 * piece, segments);
-  out.point = i;
   if (!has_point(i32(i)) || !has_point(i32(i) + 1)) { return out; }
   let has_before = !segments && has_point(i32(i) - 1);
   let has_after = !segments && has_point(i32(i) + 2);
-  out.joined = vec2f(f32(has_before), f32(has_after));
 
   let first = point_at(i);
   let second = point_at(i + 1);
-  // The corners of the rectangle: at the first point and then at the second one, on both sides.
-  let at_second = (corner >> 1) == 1;
+  // First come the corners at the first point and then those at the second one, each pair on both sides.
+  let at_second = 2 * corner >= u32(plot.corners);
   let side = f32(corner & 1) * 2 - 1;
   var share = f32(at_second);
   //#if CUT
@@ -88,22 +110,20 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   share = select(shown.x, shown.y, at_second);
   //#end
 
+  if (shows_nothing(color_at(i)) && shows_nothing(color_at(i + 1))) { return out; }
+
   var a = to_clip(first);
   var b = to_clip(second);
-  //#if HARD
+  //#if SOLID
   //#else
+  out.point = i;
   let before = to_clip(point_at(select(i, i - 1, has_before)));
   let after = to_clip(point_at(select(i + 1, i + 2, has_after)));
+  out.ends = vec4f(to_pixels(a), to_pixels(b));
   // Compare with the neighbors, unless a point is behind the camera or each point has its own width.
   let comparable = !EACH_WIDTH && min(a.w, b.w) > 1e-5;
-  out.neighbors = select(vec4f(0), vec4f(1), vec4<bool>(
-    comparable && has_before && before.w > 1e-5,
-    comparable && has_after && after.w > 1e-5,
-    has_before && has_point(i32(i) - 2),
-    has_after && has_point(i32(i) + 3),
-  ));
-  out.before_first = vec4f(to_pixels(before), to_pixels(a));
-  out.second_after = vec4f(to_pixels(b), to_pixels(after));
+  if (comparable && has_before && before.w > 1e-5) { out.before = neighbor(out.ends.xy, to_pixels(before), plot.cap == 2 || has_point(i32(i) - 2)); }
+  if (comparable && has_after && after.w > 1e-5) { out.after = neighbor(out.ends.zw, to_pixels(after), plot.cap == 2 || has_point(i32(i) + 3)); }
   //#end
 
   // A point behind the camera moves along the segment to just before it.
@@ -116,84 +136,39 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let length = distance(from_px, to_px);
   let along = select(vec2f(1, 0), (to_px - from_px) / length, length > 1e-4);
   let across = vec2f(-along.y, along.x);
-  let width = scene.px * plot.share_of_width * width_at(select(i, i + 1, at_second));
-  out.weight = clamp(width / 0.8, 0, 1);
-  out.half_width = 0.5 * max(width, 0.8);
-  let reach = out.half_width + 1;
-
-  let pixel = mix(from_px, to_px, share) + along * (2 * share - 1) * reach + across * side * reach;
+  var width = scene.px * plot.share_of_width * width_at(select(i, i + 1, at_second));
+  //#if NUMBERS
+  // The user can point at a thin line too.
+  width = max(width, 1.5);
+  //#end
   //#if HARD
-  //#else
-  out.pixel = pixel;
+  out.width = width;
   //#end
-  out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, picture_depth(mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1), 1);
-  out.place = vec2f(mix(-reach, length + reach, share), side * reach);
-  //#if VALUES
-  out.value = mix(color_at(i).x, color_at(i + 1).x, share);
-  //#else
-  out.share = share;
+  //#if DASHES
+  out.start = select(lengths[i], 0, segments);
   //#end
-  out.length = length;
+  // How far the corner is from its point: away from the segment, and to its side.
+  // The corners go around a circle with a corner at each side of the segment. Its halves are the two ends.
+  let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
+  let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
+  let reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
+  // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
+  out.color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
+  let place = share * length + select(-reach.x, reach.x, at_second);
+  //#if DASHES
+  out.along = place;
+  //#end
+  //#if SOLID
+  //#else
+  out.within = vec2f(2 * place / max(length, 1e-6) - 1, side * reach.y / (0.5 * width));
+  //#end
+
+  var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
+  // A graphics card rounds a corner to a small part of a pixel, such as 1/256. Tiny errors of the numbers must not decide in which direction, or
+  // a line would change with its place in the frame. So this rounds first, and it leaves simple fractions, which are common, where they are.
+  pixel = (floor(pixel * 256 + 0.37) + 0.25) / 256;
+  out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1);
   return out;
-}
-
-//#if TESTS
-// Where the pieces are, for `hidden.wgsl`: around the two points of a segment. This reads each point once, which the corners of the
-// rectangle would do four times.
-const PIECE_CORNERS = 2u;
-fn piece_count() -> u32 { return select(position_count() - 1, position_count() / 2, plot.segments > 0); }
-fn piece_corner(piece: u32, corner: u32) -> vec4f {
-  let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
-  // Far outside of the picture, so that `piece_reach` doesn't bring it back.
-  if (!is_point(point)) { return vec4f(1e9, 1e9, 2, 1); }
-  let at = to_clip(point);
-  if (!(at.w > 1e-5)) { return at; }
-  let depth = piece_depth(piece, picture_depth(at.z / at.w, 1, 0.5 * plot.depth_shift), 1);
-  return vec4f(at.xy / at.w, depth, 1);
-}
-// A corner of the rectangle lies as far from its point along the segment as to its side.
-fn piece_reach(piece: u32) -> f32 {
-  let i = select(piece, 2 * piece, plot.segments > 0);
-  let width = scene.px * plot.share_of_width * max(width_at(i), width_at(i + 1));
-  return 1.4143 * (0.5 * max(width, 0.8) + 1);
-}
-//#else
-//#if HARD
-//#else
-// The distance from `p` to the segment between `joint`, where it joins another one, and `other`.
-fn distance_from_joint(p: vec2f, joint: vec2f, other: vec2f, other_joined: bool, half_width: f32) -> f32 {
-  let length = distance(joint, other);
-  let along = select(vec2f(1, 0), (other - joint) / length, length > 1e-4);
-  let x = dot(p - joint, along);
-  let y = abs(dot(p - joint, vec2f(-along.y, along.x)));
-  if (x < 0) { return distance(p, joint); }
-  return select(y, past_end(vec4f(x - length), vec4f(y), other_joined, half_width).x, x > length);
-}
-
-// Only the nearer of two joined segments draws a pixel. If both did, their soft edges would add up, and a line with more
-// points would look thicker. Both compare the same numbers, so exactly one of the two draws.
-fn neighbor_draws(in: Corner) -> bool {
-  // The two segments get slightly different positions for the same pixel.
-  let p = round(in.pixel * 16) / 16;
-  let first = in.before_first.zw;
-  let second = in.second_after.xy;
-  let w = in.half_width;
-  let joined = in.joined > vec2f(0.5);
-  let far = in.neighbors.zw > vec2f(0.5);
-  return (in.neighbors.x > 0.5 && distance_from_joint(p, first, second, joined.y, w) >= distance_from_joint(p, first, in.before_first.xy, far.x, w))
-    || (in.neighbors.y > 0.5 && distance_from_joint(p, second, in.second_after.zw, far.y, w) < distance_from_joint(p, second, first, joined.x, w));
-}
-//#end
-
-// The distance to the segment at places that lie `beyond` its end: round where the line goes on, and else as `cap` says.
-fn past_end(beyond: vec4f, y: vec4f, joined: bool, half_width: f32) -> vec4f {
-  if (joined || plot.cap == 2) { return sqrt(beyond * beyond + y * y); }
-  if (plot.cap == 1) { return max(beyond, y); }
-  return max(beyond + half_width, y);
-}
-fn distance_to_segment(x: vec4f, y: vec4f, in: Corner) -> vec4f {
-  let start = select(y, past_end(-x, y, in.joined.x > 0.5, in.half_width), x < vec4f(0));
-  return select(start, past_end(x - in.length, y, in.joined.y > 0.5, in.half_width), x > vec4f(in.length));
 }
 
 //#if DASHES
@@ -208,60 +183,64 @@ fn distance_to_dash(along: f32, width: f32) -> f32 {
 }
 //#end
 
-// How much of the pixel the segment covers.
-fn coverage(in: Corner) -> f32 {
-  var edge = distance_to_segment(vec4f(in.place.x), vec4f(abs(in.place.y)), in).x - in.half_width;
-  //#if DASHES
-  let start = select(lengths[in.point], 0, plot.segments > 0);
-  edge = max(edge, distance_to_dash(start + in.place.x, 2 * in.half_width));
-  //#end
-  return in.weight * (1 - smoothstep(-0.70710678, 0.70710678, edge));
+//#if SOLID
+//#else
+// A segment that joins another one at `joint`: its direction from there, its length, and 1 if its `other` end is round or 2 if it is cut.
+// All of it is 0 if there is none.
+fn neighbor(joint: vec2f, other: vec2f, is_round: bool) -> vec4f {
+  return vec4f(direction(joint, other), distance(joint, other), select(2.0, 1.0, is_round));
 }
+fn direction(a: vec2f, b: vec2f) -> vec2f { return (b - a) / max(distance(a, b), 1e-4); }
 
-fn line_color(in: Corner) -> vec4f {
-  //#if VALUES
-  return final_color(vec4f(in.value));
-  //#else
-  return final_color(mix(color_at(in.point), color_at(in.point + 1), in.share));
-  //#end
+//#if HARD
+// Which of the four places in the pixel at `p` the `other` segment draws, and not the one that goes from `joint` in the direction `own`: both
+// cover them, but they lie on the side of `other` of the line that halves the angle between the two.
+fn is_nearer(p: vec2f, joint: vec2f, own: vec2f, other: vec4f, half_width: f32, or_equal: bool) -> vec4<bool> {
+  let x = p.x - joint.x + SAMPLES_X;
+  let y = p.y - joint.y - SAMPLES_Y;
+  let along = x * other.x + y * other.y;
+  let across = y * other.x - x * other.y;
+  let beyond = max(max(-along, (along - other.z) * select(1.0, 1e6, other.w > 1)), vec4f(0));
+  // The two segments compute the same number with another sign, so exactly one of them draws.
+  let side = x * (own.x - other.x) + y * (own.y - other.y);
+  let covers = beyond * beyond + across * across <= vec4f(half_width * half_width);
+  return select(vec4<bool>(false), covers & ((side < vec4f(0)) | (vec4<bool>(or_equal) & (side == vec4f(0)))), other.w > 0);
 }
+fn neighbor_draws(in: Corner) -> vec4<bool> {
+  let p = vec2f(in.at.x - scene.corner.x, scene.size.y - in.at.y + scene.corner.y);
+  let own = direction(in.ends.xy, in.ends.zw);
+  return is_nearer(p, in.ends.xy, own, in.before, 0.5 * in.width, false) | is_nearer(p, in.ends.zw, -own, in.after, 0.5 * in.width, true);
+}
+//#end
+//#end
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
-  //#if HARD
-  // As many of the four places as come nearest to the coverage, so that the edge looks smooth, also of a line that is
-  // thinner than a pixel. Segments that join may both cover a place, because they have the same color there.
-  let right = dpdx(in.place);
-  let down = dpdy(in.place);
-  let x = in.place.x + right.x * SAMPLES_X + down.x * SAMPLES_Y;
-  let y = abs(in.place.y + right.y * SAMPLES_X + down.y * SAMPLES_Y);
-  // The small numbers decide between places that are equally near.
-  let far = distance_to_segment(x, y, in) + vec4f(0, 1e-4, 2e-4, 3e-4);
-  let zero = vec4f(0);
-  let one = vec4f(1);
-  let rank = select(zero, one, far.yxxx < far) + select(zero, one, far.zzyy < far) + select(zero, one, far.wwwz < far);
-  out.samples = mask(rank < vec4f(round(4 * coverage(in))));
-  out.color = line_color(in);
-  if (out.samples == 0 || out.color.a <= 0) { discard; }
-  out.color.a = 1;
-  //#else
-  if (neighbor_draws(in)) { discard; }
-  out.color = line_color(in);
+  var color = final_color(in.color);
   //#if PAINTED
-  let along = 2 * in.place.x / max(in.length, 1e-6) - 1;
-  let within = clamp(vec2f(along, in.place.y / in.half_width), vec2f(-1), vec2f(1));
-  out.color = repaint(out.color, 1, in.at, within, in.point);
+  color = repaint(color, 1, in.at, clamp(in.within, vec2f(-1), vec2f(1)), in.point);
   //#end
-  out.color.a *= coverage(in);
   //#if PRESENCE
-  out.color.a *= presence_at(in.point);
+  color.a *= presence_at(in.point);
   //#end
-  if (out.color.a <= 0.001) { discard; }
+  //#if VALUES
+  if (color.a <= 0) { discard; }
+  //#end
   //#if NUMBERS
-  if (out.color.a <= FAINT) { discard; }
   out.part = numbered(in.point);
   //#end
-  paint(&out, out.color, in.at.z);
+  paint(&out, color, in.at.z);
+  //#if HARD
+  var covers = vec4<bool>(true);
+  //#if DASHES
+  let along = in.start + in.along + dpdx(in.along) * SAMPLES_X + dpdy(in.along) * SAMPLES_Y;
+  covers = vec4f(distance_to_dash(along.x, in.width), distance_to_dash(along.y, in.width), distance_to_dash(along.z, in.width), distance_to_dash(along.w, in.width)) < vec4f(0);
+  //#end
+  //#if SOLID
+  //#else
+  covers = covers & !neighbor_draws(in);
+  //#end
+  out.samples = mask(covers);
   //#end
   return out;
 }

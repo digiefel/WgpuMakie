@@ -75,6 +75,7 @@ struct Roles <: Record
     space::Small{UInt8}
     transform_marker::Small{UInt8}
     outline::Small{UInt8}
+    triangles::Small{UInt8}
     width::Small{UInt8}
     scale::Small{UInt8}
     written::Small{UInt8}
@@ -87,6 +88,10 @@ struct Roles <: Record
     interpolate::Small{UInt8}
     counts::Small{UInt8}
     layers::Small{UInt8}
+    last_first::Small{UInt8}
+    corners::Small{UInt8}
+    largest::Small{UInt8}
+    cap::Small{UInt8}
     markerspace::Small{UInt8}
     depth_shift::Small{UInt8}
     first_space::Small{UInt8}
@@ -144,8 +149,11 @@ const EVERY_PLOT = [
     Attribute("presence", 1, 1, FRAGMENT),
     # The number of the plot, which the core fills in.
     Attribute("number", 1, 0),
-    # The layer of its first piece, as 65536 times the first number plus the second, and its depth without layers: see `large.jl`.
-    Attribute("layers", 3, 0),
+    # The layer of its first piece, as 65536 times the first number plus the second, and its depth without layers: see `large.jl`. Without
+    # layers, the first number is -1.
+    Attribute("layers", 3, -1),
+    # 1 if its last piece is drawn first.
+    Attribute("last_first", 1, 0),
 ]
 const SHARED_ATTRIBUTES = length(EVERY_PLOT)
 
@@ -161,13 +169,18 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("pattern_length", 1, 1),
     # How much of its width a line has while it shrinks or grows.
     Attribute("share_of_width", 1, 1),
+    # The largest of the widths.
+    Attribute("largest", 1, 1),
+    # How many corners a segment has, which the core fills in.
+    Attribute("corners", 1, 4),
 ], shader_parts("lines.wgsl"))
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
 # `markerspace`, and turns around the point by the quaternion `rotation`. `marker_offset` moves the point itself. `shape` is
 # a formula: 0 a circle, 1 a rectangle, 2 one with round corners, 4 a triangle, 5 an ellipse, 6 the rectangle of
 # `FastPixel()`: see `pixels.wgsl`. It fills the share `filled` of the marker's rectangle. For 3, the shape comes from curves: `outline` is
-# where they begin in the array `outlines`. `region` is the part of a picture that the marker shows.
+# where they begin in the array `outlines`. If that shape has only straight sides and is the same for all markers, `triangles` has the corners of
+# the triangles that fill it, three for each. `region` is the part of a picture that the marker shows.
 const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("position", 3, 0, VERTEX | COMPUTING),
     Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
@@ -182,6 +195,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("filled", 1, 1),
     Attribute("outline", 1, 0, VERTEX | FRAGMENT),
     Attribute("outlines", 1, 0, VERTEX | FRAGMENT),
+    Attribute("triangles", 2, 0, VERTEX),
     Attribute("region", 4, (0, 0, 1, 1), FRAGMENT),
     Attribute("strokewidth", 1, 0),
     Attribute("strokecolor", 4, (0, 0, 0, 1), FRAGMENT),
@@ -374,11 +388,16 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
 end
 
 const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
-# The parts of a shader that read an attribute, for a plot with these features. A plain rectangle, a circle and a sphere have their color from their corners.
+# The parts of a shader that read an attribute, for a plot with these features. A shape that is drawn as plain triangles,
+# a circle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
-    has_color = features & (SQUARE | ROUND | BALL) != 0 && (key(attribute) == name"color" || key(attribute) == name"colormap")
-    return has_color ? UInt8(VERTEX) : attribute.stages & UInt8(VERTEX | FRAGMENT)
+    if features & (SOLID | ROUND | BALL) != 0
+        key(attribute) == name"color" && return UInt8(VERTEX)
+        ## A line has several colors between its corners.
+        key(attribute) == name"colormap" && return UInt8(VERTEX | FRAGMENT)
+    end
+    return attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
 function is_read(attribute::At{Attribute}, features::Features)
     features & LIMITS != 0 && return key(attribute) in (name"position", name"faces")
@@ -387,6 +406,9 @@ function is_read(attribute::At{Attribute}, features::Features)
     ## A sphere needs no triangles.
     features & BALL != 0 && key(attribute) in (name"corner", name"normal") && return false
     features & FROM_TEXTURE != 0 && key(attribute) == name"color" && return false
+    ## A plain shape needs its triangles in place of its outline.
+    features & SOLID != 0 && key(attribute) in (name"outline", name"outlines") && return false
+    features & SOLID == 0 && key(attribute) == name"triangles" && return false
     return attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
 end
 
@@ -405,7 +427,7 @@ function added_buffers(features::Features)
     tests, lengths = features & (FINDS | SORTS) == 0 ? TESTS : Features(0), features & (SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, FRAGMENT),
-        reads(LENGTHS_BUFFER, DASHES, FRAGMENT), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
+        reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED, VERTEX),
         reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS), writes(LIMITS_BUFFER, LIMITS),
     )
 end
@@ -428,6 +450,7 @@ function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::S
     if !is_many(source)
         text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return plot.", name, t"; }\n")
         key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = false;\n")
+        key(attribute) == name"position" && text!(bytes, t"fn position_count() -> u32 { return 1; }\n")
         return nothing
     end
     key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = true;\n")

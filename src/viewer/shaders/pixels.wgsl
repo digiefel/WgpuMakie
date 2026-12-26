@@ -61,7 +61,7 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
   let shift = plot.scale * marker_offset_at(piece) + vec3f(plot.scale.xy * (offset_at(piece) + 0.5 * size_at(piece)), 0);
   let center = clip / dot(vec4f(from[0].w, from[1].w, from[2].w, from[3].w), clip) + markerspace * vec4f(shift, 0);
   if (!(center.w > 1e-5)) { return; }
-  let depth = piece_depth(piece, picture_depth(center.z, center.w, plot.depth_shift), center.w) / center.w;
+  let depth = piece_depth(piece, center.z, center.w, plot.depth_shift) / center.w;
   if (!(depth >= 0 && depth <= 1)) { return; }
   let sides = sides_of(size_at(piece), center.w);
   let first = round((vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size - 0.5 * sides);
