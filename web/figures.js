@@ -58,7 +58,7 @@ export async function open(canvas) {
      *
      * Returns whether the next picture is another one, because an animation runs or this one was not drawn yet. The page then draws again in the next frame.
      *
-     * `time` is the time for the animations, in seconds from any start, and by default that of the web page. An animation pauses while it stays the same.
+     * `time` is the time for the animations, in seconds from any start, and by default that of the webpage. An animation pauses while it stays the same.
      *
      * @param {Figure} first
      * @param {Figure} [second]

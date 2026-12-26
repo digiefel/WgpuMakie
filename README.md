@@ -1,9 +1,9 @@
 # WgpuMakie.jl
 
 `WgpuMakie` is a Makie backend that draws figures with `wgpu`, in a window on screen, into image
-files, or in a web page with WebGPU. It draws 2D and 3D plots, and it has an editor for the plot
+files, or in a webpage with WebGPU. It draws 2D and 3D plots, and it has an editor for the plot
 and its layout, which stays open beside the figure. The [website](https://digiefel.github.io/WgpuMakie/)
-shows what it can do, with figures that WgpuMakie draws in the page.
+shows what it can do, with figures that WgpuMakie draws in the browser.
 
 ```julia
 using WgpuMakie
@@ -25,7 +25,7 @@ repository and build the viewers there. WgpuMakie then loads those builds in pla
 ```bash
 julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
 julia --project=gen/core gen/core/build.jl library          # the viewer in windows and image files
-julia --project=gen/core gen/core/build.jl web              # the web viewer, with what saved web pages need
+julia --project=gen/core gen/core/build.jl web              # the web viewer, with what saved webpages need
 
 # The same two in Rust
 cd crates && cargo build --release -p wgpu-makie-library   # the viewer in windows and image files
@@ -54,30 +54,30 @@ its own: `display(Grafico.plot_editor(fig))`. Ctrl+Z takes back the last edit th
 
 <img src="docs/pictures/style.png" alt="A Grafico plot, and the panel with its themes and an open color picker" width="700">
 
-## A figure in a web page
+## A figure in a webpage
 
-`save` also writes a figure as a web page:
+`save` also writes a figure as a webpage:
 
 ```julia
 save("points.html", fig; title = "Ten points")
 ```
 
-The page is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
+The webpage is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
 The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn the 3D scenes of `LScene` by dragging them.
 An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
 
-To show the figure inside another page, put both files on the same website, and give the frame the width and height of the figure:
+To show the figure inside another webpage, put both files on the same website, and give the frame the width and height of the figure:
 
 ```html
 <iframe src="points.html" title="Ten points" style="width: 100%; aspect-ratio: 600 / 450; border: 0" loading="lazy"></iframe>
 ```
 
-The viewer draws with WebGPU, which browsers allow in files on the computer and on websites with `https`. Where it is missing, the page shows
+The viewer draws with WebGPU, which browsers allow in files on the computer and on websites with `https`. Where it is missing, the webpage shows
 the picture. The setting `px_per_unit` of `save` chooses how many pixels the picture has.
 
-### Figures in your own page
+### Figures in your own webpage
 
-A page can also draw saved figures itself, for example to go from one to the next as the reader scrolls. Save them with a `folder`:
+A webpage can also draw saved figures itself, for example to go from one to the next as the reader scrolls. Save them with a `folder`:
 
 ```julia
 save("sky.html", sky; folder = "figures")
@@ -85,8 +85,8 @@ save("diagram.html", diagram; folder = "figures")
 ```
 
 `save` puts the viewer into this folder, and the large arrays of the figures. Figures with equal arrays share their files, and on one canvas also
-the memory of the graphics card. Each of the two pages still shows its figure, but needs a web server, because browsers load no files from the disk.
-Your page draws both on one canvas:
+the memory of the graphics card. Each of the two webpages still shows its figure, but needs a web server, because browsers load no files from the disk.
+Your webpage draws both on one canvas:
 
 ```html
 <canvas id="canvas" width="1200" height="900"></canvas>
@@ -101,10 +101,10 @@ viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other:
 </script>
 ```
 
-The page sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
+The webpage sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
 
-The viewer draws only when the page calls `draw`, so the page decides what a scroll, a slider or the time does. `draw` returns true while an animation
-runs, and the web page then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
+The viewer draws only when the webpage calls `draw`, so the webpage decides what a scroll, a slider or the time does. `draw` returns true while an animation
+runs, and the webpage then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
 stays the same.
 
 The first picture of a figure needs new shaders, and until they are ready, the canvas keeps the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
@@ -128,14 +128,14 @@ ax.scene.plots[0].change({ height: 0.5 })
 ```
 
 A plot also shows its present values, such as `ax.scene.plots[0].markersize`. Values of all points, such as `positions`, are only on the graphics
-card, and `await` gives the page a copy, also of points that an animation has moved:
+card, and `await` gives the webpage a copy, also of points that an animation has moved:
 
 ```js
 const points = await ax.scene.plots[0].positions                    // a Float32Array: x, y, x, y, …
 ```
 
 A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
-and the page changes those.
+and the webpage changes those.
 
 `dataLimits` gives the lowest and the highest y of a plot between two values of x, so that a view can follow the data as the reader zooms. The
 answer comes from the graphics card, one or two pictures later:
@@ -144,7 +144,7 @@ answer comes from the graphics card, one or two pictures later:
 const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)
 ```
 
-New data can also come from the page. Save the figure with an empty plot and fixed limits:
+New data can also come from the webpage. Save the figure with an empty plot and fixed limits:
 
 ```julia
 ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))
@@ -163,8 +163,8 @@ socket.onmessage = ({ data }) => {
 }
 ```
 
-A camera moves as in Makie, because the page has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
-computes its ticks and its layout in Julia. The page that `save` writes uses the same functions, so its script is a good start for your own.
+A camera moves as in Makie, because the webpage has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
+computes its ticks and its layout in Julia. The webpage that `save` writes uses the same functions, so its script is a good start for your own.
 
 ## The limits of the data in view
 
@@ -225,13 +225,13 @@ An `Animation` in place of the `Transition` moves a plot without end: see `examp
 
 Julia keeps the figure, and the viewer draws it. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the
 viewer to one file for the desktop, which draws with the library of [wgpu-native](https://github.com/gfx-rs/wgpu-native), and
-to one for web pages. Neither contains Julia or its garbage collector, so other programs can use the viewer too.
+to one for webpages. Neither contains Julia or its garbage collector, so other programs can use the viewer too.
 
 On Linux and Windows the windows have a thread of the library, so they follow their size, show their figure and close while the
 REPL computes or collects garbage. Makie answers the user on Julia's main thread, so zooming waits for the REPL. On macOS, the
 windows wait for the main thread, and the thread of the library only draws.
 
-Pkg installs the web viewers too. `WgpuMakie.web_viewer_folder()` gives the folder of the one in Julia, and a web page
+Pkg installs the web viewers too. `WgpuMakie.web_viewer_folder()` gives the folder of the one in Julia, and a webpage
 imports `openViewer` from its `page.js`. With `viewer = :rust`, it gives the folder of the other one, with `viewer.js`.
 
 ## The viewer in Rust
@@ -245,7 +245,7 @@ keeps it: the message holds the array's address, its length and a *share*, a num
 the array. Julia keeps the array, unchanged, until the viewer stops drawing it and gives the share
 back; `WgpuMakie.shared_bytes()` tells how much Julia keeps this way. For a scatter plot of a
 million points, this takes the viewer's own copies from 28 MB to 2 MB and the first frame from
-85 ms to 55 ms. A viewer in a client or a web page gets the bytes of the arrays in the message.
+85 ms to 55 ms. A viewer in a client or a webpage gets the bytes of the arrays in the message.
 
 ```text
 ┌──────────────────────────┐   wm_send: MessagePack       ┌──────────────────────────────┐
@@ -269,7 +269,7 @@ computation or a garbage collection in Julia never stops a window. On macOS a wi
 be handled on the main thread, which is the REPL's: a task there hands them to the viewer every
 2 ms, as GLMakie does for its windows. While that thread is busy, a window on macOS gets no events,
 but its figure still draws every change that Julia sends from another thread. The same messages
-reach a viewer in a desktop client or a web page.
+reach a viewer in a desktop client or a webpage.
 
 ## The Rust crates
 
@@ -285,7 +285,7 @@ The viewer is a set of crates in [`crates/`](crates/):
 | `wgpu-makie-native` | the windows of the viewer, one event loop for all of them, a drawing thread for each figure, and drawing without a window for `save` |
 | `wgpu-makie-library` | the viewer as the C library `wgpu_makie_viewer`, which Julia loads |
 | `wgpu-makie-embed` | the viewer without a window of its own, for an application that gives it one |
-| `wgpu-makie-web` | the viewer compiled to WebAssembly, which draws with WebGPU in a page |
+| `wgpu-makie-web` | the viewer compiled to WebAssembly, which draws with WebGPU in a webpage |
 
 To build the web viewer in Rust in a clone, run [`web/build.sh`](web/build.sh), as shown above. It
 needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the version in
@@ -295,7 +295,7 @@ needs the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli` at the ver
 
 `julia --project=. -e 'using Pkg; Pkg.test()'` runs the tests from this folder. They include
 `test/web.jl`, which runs on macOS only: it opens a figure of the web viewer in Chrome for Testing,
-and checks the size of the viewer and how fast the page shows the figure against target limits.
+and checks the size of the viewer and how fast the webpage shows the figure against target limits.
 You can also run it alone with
 `julia --project=. test/web.jl`.
 
