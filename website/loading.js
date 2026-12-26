@@ -2,26 +2,30 @@
 import { canDraw } from './helpers.js'
 
 // How the website opens, in seconds. It compiles the shaders of one section after another until scrolling begins. Those that are left then wait until the
-// reader comes near the second section, because the stars turn from then on.
+// reader comes near the second section, because the stars turn from then on. None compiles
+// during the wave, because it would stop.
 //
 //     0                                  5                 6
 //     ├──────────────────────────────────┼─────────────────┤
-//      the stars stream into the plot     the buttons       scrolling begins
-//                                         appear
+//      the stars stream into the plot     a wave of light   scrolling begins,
+//                                         runs through them,  and a button shows it.
+//                                         and they start     The wave ends at 7 s
+//                                         to turn
 //
-export const STARS = 5
-const BUTTONS = 1, root = document.documentElement
-let isLoading = true, end
+export const STARS = 5, WAVE = 2
+const REST = 1, root = document.documentElement
+let isLoading = true, isWaving = false, end, endWave
+const waved = new Promise(resolve => { endWave = resolve })
 /** Resolves when scrolling begins. */
-export const loaded = new Promise(resolve => { end = resolve }).then(() => { isLoading = false; root.classList.remove('loads', 'shows-buttons') })
+export const loaded = new Promise(resolve => { end = resolve }).then(() => { isLoading = false; root.classList.remove('loads') })
 export { end as endLoading }
 
 root.classList.add('loads')
-root.style.setProperty('--buttons', `${BUTTONS}s`)
 /** Begin with the first stars. */
 export function beginLoading() {
-  setTimeout(() => isLoading && root.classList.add('shows-buttons'), 1000 * STARS)
-  setTimeout(end, 1000 * (STARS + BUTTONS))
+  setTimeout(() => { isWaving = true }, 1000 * STARS)
+  setTimeout(end, 1000 * (STARS + REST))
+  setTimeout(endWave, 1000 * (STARS + WAVE))
 }
 // Only the top of the website waits: a reader can also come back to a section farther down, or follow a link to it.
 const leave = () => { if (scrollY > innerHeight / 2) { end(); removeEventListener('scroll', leave) } }
@@ -36,7 +40,8 @@ export function near(el, windows = 0.5) {
 /** Resolves when heavy work for `el` disturbs nobody: while the website loads, or when the reader has not scrolled for a third of a second, or when `el` is about to come into view. */
 export async function calm(el) {
   // One more frame, so that stars appear between two shaders.
-  if (isLoading) return new Promise(requestAnimationFrame)
+  if (isLoading && !isWaving) return new Promise(requestAnimationFrame)
+  if (isWaving) await waved
   await Promise.race([near(el, 1.5), near(document.getElementById('line'), 1.5)])
   await new Promise(resolve => {
     const comes = new IntersectionObserver(([e]) => { if (e.isIntersecting) done() }, { rootMargin: '5%' })
