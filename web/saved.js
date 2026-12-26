@@ -5,24 +5,33 @@ import { open } from 'viewer'
 const box = document.getElementById('figure'), canvas = document.createElement('canvas')
 const viewer = await open(canvas), figure = await viewer.load(document)
 
-let frame = 0, isSeen = true
 function draw() {
-  frame = 0
+  waits = false
   // More than two pixels for each unit of the webpage cost time and show nothing.
   const sharpness = Math.min(devicePixelRatio, 2), size = [box.clientWidth, box.clientHeight].map(length => Math.max(Math.round(length * sharpness), 1))
   // A new size clears the canvas.
   if (canvas.width !== size[0] || canvas.height !== size[1]) [canvas.width, canvas.height] = size
-  // An animation draws in each frame.
-  if (viewer.draw(figure)) later()
+  // An animation needs a new drawing for each frame. An observer doesn't see a change that it makes itself, so the change comes right after it.
+  if (viewer.draw(figure)) setTimeout(later)
 }
-const later = () => { if (isSeen) frame ||= requestAnimationFrame(draw) }
-// What the user does shows at once. Waiting for the next frame would delay it, above all in an `iframe`: there Safari gives only 30 frames per second.
-const drawNow = () => { cancelAnimationFrame(frame); draw() }
+
+// `later` asks for one drawing before the browser shows its next frame, however often it is called until then. The usual way is `requestAnimationFrame`, but
+// in an `iframe` from another address, Safari calls it only 30 times per second until the first tap. A `ResizeObserver` runs before every frame in which its
+// element has another size, so `later` changes the width of an invisible one.
+const clock = document.createElement('div')
+clock.style.cssText = 'position: absolute; visibility: hidden; width: 1px'
+let waits = false, isSeen = true
+function later() {
+  if (waits || !isSeen) return
+  waits = true
+  clock.style.width = clock.style.width === '1px' ? '2px' : '1px'
+}
 
 // The picture of the figure stays until the viewer can draw it.
 await viewer.compile(figure)
 draw()
-box.replaceChildren(canvas)
+box.replaceChildren(canvas, clock)
+new ResizeObserver(draw).observe(clock)
 new ResizeObserver(later).observe(box)
 new IntersectionObserver(([{ isIntersecting }]) => { isSeen = isIntersecting; later() }).observe(box)
 
@@ -73,11 +82,11 @@ box.addEventListener('pointermove', event => {
   if (scene.eyeposition && pointers.size === 1 && event.buttons === 1) scene.rotate(0.008 * up, -0.008 * right)
   else scene.translate(-right * scene.unit[0], -up * scene.unit[1])
   if (pointers.size === 2) scene.zoom(before.far / far, at)
-  drawNow()
+  later()
 })
 for (const name of ['pointerup', 'pointercancel']) box.addEventListener(name, event => {
   if (!pointers.delete(event.pointerId) || !started || name === 'pointercancel') return
-  if (event.timeStamp - clicked < 350) { scene.change(starts.get(scene)); drawNow() }
+  if (event.timeStamp - clicked < 350) { scene.change(starts.get(scene)); later() }
   clicked = event.timeStamp
 })
 box.addEventListener('wheel', event => {
@@ -86,5 +95,5 @@ box.addEventListener('wheel', event => {
   event.preventDefault()
   // One step of a wheel is about 100 pixels, or 3 lines in Firefox. Two fingers that move apart on a touchpad come as a scroll with Ctrl held.
   scene.zoom(Math.exp(event.deltaY * (event.deltaMode ? 0.035 : event.ctrlKey ? 0.01 : 0.001)), at)
-  drawNow()
+  later()
 }, { passive: false })
