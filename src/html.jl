@@ -1,4 +1,4 @@
-# # Saving a figure as a web page
+# # Saving a figure as a webpage
 #
 # `save("<file name>.html", figure)` writes one file, which shows the figure in a browser without Julia:
 #
@@ -10,7 +10,7 @@
 #     │ script         `saved.js`, a short script that uses the viewer                │
 #     └───────────────────────────────────────────────────────────────────────────────┘
 #
-# With a `folder`, what several figures share goes there. The page then loads it, so it needs a web server:
+# With a `folder`, what several figures share goes there. The webpage then loads it, so it needs a web server:
 #
 #     sky.html ─────┬──▶ figures/viewer.js
 #     diagram.html ┤
@@ -18,29 +18,43 @@
 #                  └──▶ figures/a51c07….png        the picture of a figure
 #
 # The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
-# reader can turn the 3D scenes of `LScene` by dragging them, and the shaders of an animation run: see `animations.jl`. Another page can
+# reader can turn, move and zoom scenes without an axis (see `saved.js`), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
 # load the same file with the viewer, and draw it in its own way: see `figures.js`.
 #
-# TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a page, because Makie computes their ticks and lines anew each time, in
+# TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a browser, because Makie computes their ticks and lines anew each time, in
 # Julia.
 
 function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Scene, figure = nothing)
     figure = Makie.get_figure(something(figure, Some(scene)))
-    ## A page can draw moments between two figures, for which their parts need names.
+    ## JavaScript can draw moments between two figures, for which their parts need names.
     description = Description(; transitions = true)
     @lock FIGURE_LOCK begin
         picture = IOBuffer()
         PNGFiles.save(picture, Makie.colorbuffer(screen; figure))
+        rectangles = [add_rectangle!(part) for part in all_scenes(scene) if Makie.cameracontrols(part) isa Makie.Camera2D]
         messages = copy(describe!(description, scene; figure))
         page, folder = folder_of(io), screen.config.folder
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
         arrays, files = save_arrays(description, page, folder)
         contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
+        foreach(Makie.free, rectangles)
         write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = save_picture(take!(picture), page, folder), structure = json(contents),
             description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
     end
     forget!(description)
     return
+end
+
+# The rectangle with which the user zooms a flat scene, hidden until `saved.js` shows it. It is the one that `RectangleZoom` of Makie draws in an `Axis`, which
+# darkens the scene around it. Its points are the corners of the scene, and then those of the rectangle, in pixels. The figure in Julia has it only
+# while it is saved, and the windows that show the figure don't get it.
+function add_rectangle!(scene::Scene)
+    corners = Point2f[(0, 0), (1, 0), (1, 1), (0, 1)]
+    faces = [1 2 5; 5 2 6; 2 3 6; 6 3 7; 3 4 7; 7 4 8; 4 1 8; 8 1 5]
+    part = Scene(scene; current_screens = Makie.MakieScreen[])
+    rectangle = mesh!(part, [corners; corners], faces; space = :pixel, color = (:black, 0.2), shading = NoShading, transparency = true, overdraw = true, visible = false)
+    translate!(rectangle, 0, 0, 1000)
+    return part
 end
 
 # The folder of the file that `save` writes. Makie gives the backend only the open file, which has its path in its name.
@@ -64,7 +78,7 @@ function write_page(io::IO; size, title, color, picture, structure, description,
     <title>$title</title>
     <style>
     body { margin: 0; height: 100vh; height: 100dvh; display: grid; place-items: center; overflow: hidden; background: #$(Colors.hex(RGB(color))) }
-    #figure { position: relative; width: min(100vw, 100vh * $width / $height); width: min(100vw, 100dvh * $width / $height); aspect-ratio: $width / $height }
+    #figure { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; position: relative; width: min(100vw, 100vh * $width / $height); width: min(100vw, 100dvh * $width / $height); aspect-ratio: $width / $height }
     #figure > * { position: absolute; width: 100%; height: 100% }
     </style>
     <div id="figure"><img alt="$title" src="$picture"></div>
@@ -113,7 +127,7 @@ function save_picture(png, page, folder)
     return address(file, page)
 end
 
-# Save the large arrays. Returns those that stay in the page, and the addresses of the files of the others by their numbers.
+# Save the large arrays. Returns those that stay in the HTML file, and the addresses of the files of the others by their numbers.
 save_arrays(description, page, folder::Nothing) = description.new_arrays, Dict{String, Any}()
 # Entries that lie next to each other have similar bytes at the same places, so an array is much smaller after compression if the file has all first bytes
 # of its entries, then all second bytes, and so on. `figures.js` puts them back.
@@ -149,7 +163,7 @@ end
 
 # ## The structure
 #
-# What a page can read and change in a figure, and what `figures.js` needs for it. It has the structure of the figure in Makie. This is that of a
+# What JavaScript can read and change in a figure, and what `figures.js` needs for it. It has the structure of the figure in Makie. This is that of a
 # `scatter` in an `Axis`:
 #
 #     Figure                                    { "content": [{ "type": "Axis", "blockscene": 1, "scene": 2 }],
@@ -189,7 +203,7 @@ function scene_part(description::Description, scene::Scene)
 end
 
 # The place of a camera that Makie can move: a `Camera3D`, or the `Camera2D` of a flat scene. The function for the camera is in `gen/core/makie.jl`,
-# which also says what it reads. Makie turns a 3D scene around `axis` when the user drags it to the side.
+# which also says what it reads.
 camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
@@ -199,9 +213,9 @@ function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings) = camera
     sphere = camera.bounding_sphere[]
     kind = settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic"
-    return object(; axis = settings.fixed_axis[] ? Vec3d(0, 0, upvector[][3] < 0 ? -1 : 1) : normalize(upvector[]),
-        eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
-        camera = object(; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r)))
+    return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
+        camera = object(; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
+            is_perspective = kind == "perspective", has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat))
 end
 
 function plot_part(description::Description, @nospecialize(plot::Plot))
@@ -259,5 +273,5 @@ word_types(::Type{Int32}) = "i"
 word_types(::Type{UInt32}) = "u"
 word_types(type::Type) = join(word_types.(fieldtypes(type)))
 
-# The text goes into a page, which must not find the end of its script in a name.
+# The text goes into the script of an HTML file. If a name contained the end tag of a script, the script would stop there.
 json(contents) = replace(JSON.json(contents; allownan = true, nan = "null", inf = "null", ninf = "null"), "<" => "\\u003c")

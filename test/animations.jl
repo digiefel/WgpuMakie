@@ -5,7 +5,7 @@ using WgpuMakie: Add, Animation, Description, Each, Desktop, Shader, describe!
 
 const CARD = Desktop.device()
 
-# A figure as a window or page shows it: `film(time)` is its picture at that time, and `film()` tells it what changed in the figure.
+# A figure as a window or a browser shows it: `film(time)` is its picture at that time, and `film()` tells it what changed in the figure.
 struct Film
     fig::Figure
     description::Description
@@ -94,7 +94,7 @@ animate(fig, plot, steps...; settings...) = WgpuMakie.play!(fig, Shader(plot => 
         @test film(1 / 60) == picture_of(dots(after((; positions = points, velocity), drift, drift, drift).positions)[1])
     end
 
-    @testset "It runs at its rate, whatever the time between two pictures" begin
+    @testset "It runs at its rate, whatever the time between two frames" begin
         pictures = map((0:(1 / 60):0.5, 0:0.07:0.5)) do times
             fig, plot = dots(points)
             animate(fig, plot, drift; parameters = (; velocity), rate = 30)
@@ -112,7 +112,7 @@ animate(fig, plot, steps...; settings...) = WgpuMakie.play!(fig, Shader(plot => 
         first = after((; positions = points, velocity), on_a_curve)
         @test film(0) == picture_of(dots(first.positions)[1])
         @test film(2 / 60) == picture_of(dots(after(first, drift, drift).positions)[1])
-        ## The page or window doesn't load what the graphics card computes.
+        ## The browser or window doesn't load what the graphics card computes.
         fig, plot = dots(rand(Point2f, 100_000))
         animate(fig, plot, drift; start = on_a_curve, parameters = (; velocity))
         @test sum(sizeof, values((description = Description(); describe!(description, fig); description.new_arrays)); init = 0) < 100_000

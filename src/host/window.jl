@@ -47,7 +47,7 @@ struct Window <: Record
     # The pixels of a unit of the figure.
     scale::Float64
     is_open::Bool
-    # Whether the system asks for the picture again, for example after another window covered this one.
+    # Whether the system asks for the frame again, for example after another window covered this one.
     uncovered::Bool
     minimized::Bool
     hovered::Bool
@@ -57,8 +57,8 @@ struct Window <: Record
     resizes::Bool
     # The request to Wayland to tell when the next frame is due, or null: see `wayland.jl`.
     next_frame::Ptr{Cvoid}
-    # How many pictures it has shown.
-    pictures::Int
+    # How many frames it has shown.
+    frames::Int
 end
 
 function note!(window::At{Window}, event::Event)
@@ -226,7 +226,7 @@ function needs_frame(window::At{Window})
     figure, screen = window.figure, window.screen
     address(figure) == 0 && return false
     (figure.failed || (figure.drawn && !window.uncovered)) && return false
-    ## Wayland tells when the next picture of a figure that moves is due.
+    ## Wayland tells when the next frame of a figure that moves is due.
     window.next_frame != C_NULL && plays(window) && return false
     ## A window that the user put aside has no size.
     return min(screen.width, screen.height) > 0
@@ -246,9 +246,9 @@ function draw_window!(window::At{Window})
         expect_frame!(window)
         played = is_moving(figure.core)
         run!(figure, screen, draw_now!(figure.core, now(window.app), screen.width, screen.height, Float32(window.scale)).items)
-        ## While a transition or an animation runs, the next picture is another one.
+        ## While a transition or an animation runs, the next frame is another one.
         figure.drawn, window.uncovered = !is_moving(figure.core), false
-        window.pictures += 1
+        window.frames += 1
         ## The program may wait until the window shows the figure.
         (figure.failed || played && figure.drawn) && tell_program(window.app)
     end

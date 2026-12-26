@@ -1,7 +1,7 @@
 # # Large plots
 #
 # A plot of a million markers often hides most of them behind the others, and most points of a line of a million points change
-# nothing on the screen. The graphics card finds out which ones count, and draws only those. It does so anew for each picture, so
+# nothing on the screen. The graphics card finds out which ones count, and draws only those. It does so anew for each frame, so
 # the core never looks at the pieces.
 #
 # ## Hidden pieces
@@ -10,11 +10,11 @@
 #
 #     ┌─────────────────────┐   ┌─────────────────────┐   ┌──────────────────────┐
 #     │ draw the pieces     │   │ test every piece:   │   │ draw the pieces that │
-#     │ that were visible   │──▶│ does the picture so │──▶│ are visible but      │
-#     │ in the last picture │   │ far hide it whole?  │   │ missing              │
+#     │ that were visible   │──▶│ does the frame so   │──▶│ are visible but      │
+#     │ in the last frame   │   │ far hide it whole?  │   │ missing              │
 #     └─────────────────────┘   └──────────┬──────────┘   └──────────────────────┘
 #                ▲                         │ the visible pieces,
-#                └─────────────────────────┘ for the next picture
+#                └─────────────────────────┘ for the next frame
 #
 # A piece is left out only if everything in the rectangle around it is nearer than its nearest corner (`hidden.wgsl`), so the picture is
 # the same as with all pieces.
@@ -44,7 +44,7 @@
 #   - those of a plot whose markers differ in size, turn or outline
 #
 # When the markers move on the screen, others are the nearest. So the nearest ones are found before the first drawing, and of the markers
-# that were visible in the last picture, those that are covered now are dropped from the list.
+# that were visible in the last frame, those that are covered now are dropped from the list.
 #
 # ## Markers in order
 #
@@ -56,13 +56,13 @@
 #     in no order                 90                      87                       75
 #
 # Only a tie can come out differently. Where two meshes cross, a place in a pixel can have the same depth in both, and then the one that
-# is drawn later is on top. That can be the other one for a single picture, in which one of them comes into sight.
+# is drawn later is on top. That can be the other one for a single frame, in which one of them comes into sight.
 #
 # The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
 # the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
 # soft edges, and at last those with `transparency = true`:
 #
-#     visible in the last picture ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots with transparency
+#     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots with transparency
 #
 # ## Layers
 #
@@ -478,7 +478,7 @@ function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
     pixels = is_as_pixels(plot) ? prod(pixels_of(core, core.figure.scenes[plot.scene])) : 0
     count == selection.count && pixels == selection.pixels && !selection.is_outdated && return false
-    ## A new buffer is full of zeros. So nothing counts as visible in the last picture, and the next one draws all that is visible.
+    ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated = count, pixels, false
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
@@ -613,8 +613,8 @@ function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, feature
     return nothing
 end
 
-# After a change, find the nearest markers before the first pass. It then draws only those of the last picture that are still the nearest, so
-# that a picture doesn't depend on the one before.
+# After a change, find the nearest markers before the first pass. It then draws only those of the last frame that are still the nearest, so
+# that a frame doesn't depend on the one before.
 function drop_covered!(core::At{Core}, group::Group)
     figure, list, started = core.figure, core.commands, false
     for i in figure.order
