@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # The core of the viewer and the functions of Makie, as WebAssembly for webpages. All jobs use these files, because `save` puts them
-  # into a page, and those of the last release can be older than the code.
+  # The core of the viewer and the functions of Makie, as WebAssembly for browsers. All jobs use these files, because `save` puts them
+  # into the HTML file, and those of the last release can be older than the code.
   web:
     runs-on: ubuntu-22.04
     steps:
@@ -32,8 +32,8 @@ jobs:
           name: web
           path: web/*.wasm
 
-  # The viewer in a webpage: draw figures with it in Chromium. The processor
-  # draws, both in the browser and for the pictures that the page has to match.
+  # The viewer in a browser: draw figures with it in Chromium. The processor
+  # draws, both in the browser and for the pictures that the browser has to match.
   page:
     needs: web
     # The desktop host draws the pictures that Chromium's are compared with. The graphics driver of Ubuntu 22.04 leaves out visible pieces of

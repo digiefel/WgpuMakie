@@ -1,12 +1,12 @@
-# # Drawing a picture
+# # Drawing a frame
 #
-# `draw!` writes the commands for one picture of the figure. Its scenes come in *groups*: a block of the figure, such as an
+# `draw!` writes the commands for one frame of the figure. Its scenes come in *groups*: a block of the figure, such as an
 # axis, with all scenes inside it. Each group starts with new depths, so that a block covers the ones before it. Within
 # a group, the scenes come in the order of the tree, and the plots of a scene from the lowest to the highest:
 #
 #     clear ──▶ group 1: new depths, its plots ──▶ group 2: new depths, its plots ──▶ … ──▶ screen
 #
-# What changed since the last picture goes to the graphics card first. After a zoom that is the camera of one scene.
+# What changed since the last frame goes to the graphics card first. After a zoom that is the camera of one scene.
 
 """
 Write the commands that draw the figure on the screen, `width` x `height` pixels with `px` pixels for each unit of the
@@ -23,7 +23,7 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     return core.commands
 end
 
-# Send what changed since the last picture to the graphics card.
+# Send what changed since the last frame to the graphics card.
 function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32})
     list = open_list!(core)
     core.figure = figure
@@ -350,7 +350,7 @@ has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces ==
 # ## The values of a volume
 #
 # A volume mixes the values around each step of a ray, and a graphics card can do that by itself if they are in a texture. So the core copies the values
-# there. If the card lacks this ability, or if a transition computes the values anew for each picture, the shader reads the eight values from the buffer.
+# there. If the card lacks this ability, or if a transition computes the values anew for each frame, the shader reads the eight values from the buffer.
 
 # Whether the graphics card mixes the values of this plot.
 function reads_texture(core::At{Core}, plot::At{Plot})
@@ -539,12 +539,12 @@ end
 
 """
 Tell the core that the host has compiled another shader. The host leaves out what it has no shader for yet, so the next
-picture computes the lengths of all dashed lines and the points of all large lines again. It also forgets which pieces of
-the large plots were visible in the last picture: if only some of the shaders that find them were ready, the list of those
+frame computes the lengths of all dashed lines and the points of all large lines again. It also forgets which pieces of
+the large plots were visible in the last frame: if only some of the shaders that find them were ready, the list of those
 pieces is wrong.
 """
 function shader_ready!(core::At{Core})
-    ## A page can ask for the shaders of several saved figures before it shows one.
+    ## JavaScript can ask for the shaders of several saved figures before it shows one.
     foreach(compute_again!, core.states)
     compute_again!(core.figure)
     return nothing
@@ -583,7 +583,7 @@ function measure_dashes!(core::At{Core})
     return nothing
 end
 
-# ## The picture
+# ## The frame
 
 is_drawn(core::At{Core}, scene::At{Scene}, plot::At{Plot}) = plot.visible && is_shown(core, scene) && count_pieces(core, plot) > 0
 
@@ -718,7 +718,7 @@ function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Fe
     return nothing
 end
 
-# Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last picture, or those that are missing.
+# Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last frame, or those that are missing.
 function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS

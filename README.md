@@ -104,10 +104,10 @@ The viewer draws only when the webpage calls `draw`, so the webpage decides what
 runs, and the webpage then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
 stays the same.
 
-The first picture of a figure needs new shaders, and until they are ready, the canvas keeps the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
+The first frame of a figure needs new shaders, and until they are ready, the canvas keeps the frame before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
 
 A loaded figure has the same structure as in Makie. `content` has its blocks, such as an `Axis` or an `LScene`, and each of these has a `scene` with its `plots`.
-`change` gives a scene or a plot other values, which the next picture shows:
+`change` gives a scene or a plot other values, which the next frame shows:
 
 ```js
 const [ax, space, flat] = sky.content                               // an Axis, an LScene, and an LScene with `cam2d!`
@@ -135,7 +135,7 @@ A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
 and the webpage changes those.
 
 `dataLimits` gives the lowest and the highest y of a plot between two values of x, so that a view can follow the data as the reader zooms. The
-answer comes from the graphics card, one or two pictures later:
+answer comes from the graphics card, one or two frames later:
 
 ```js
 const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)

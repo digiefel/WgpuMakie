@@ -8,7 +8,7 @@
 #     text of a function                        a part of the plot in the description of the figure
 #          │ window, picture or web page
 #          ▼
-#     color of the plot ──▶ other color         on the graphics card, for each pixel and each picture
+#     color of the plot ──▶ other color         on the graphics card, for each pixel and each frame
 #
 # The core puts the text into the shader of the plot: see `paint.jl` there. A *painter* is such a text with its parameters.
 struct Painter
@@ -16,8 +16,8 @@ struct Painter
     parameters::Parameters
 end
 
-# The painter of a function for this plot. `time` is the name of what changes from one picture to the next: `:time`, the seconds since the first
-# picture, or `:moment`, how far a transition has come from 0 to 1. Only markers, letters and lines have a place `within` each of them.
+# The painter of a function for this plot. `time` is the name of what changes from one frame to the next: `:time`, the seconds since the first
+# frame, or `:moment`, how far a transition has come from 0 to 1. Only markers, letters and lines have a place `within` each of them.
 function Painter(plot::AbstractPlot, f, time::Symbol, parameters::Parameters)
     check_names(parameters, (:color, :place, :within, :time))
     has_within = plot isa Union{Scatter, Makie.Text, Lines, LineSegments}

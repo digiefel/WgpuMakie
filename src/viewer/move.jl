@@ -17,7 +17,7 @@
 
 """
 Show `x_step` times the width of the scene `number` and `y_step` times its height. The point at (`x`, `y`) stays where it is, in pixels from the upper left
-corner of the picture. `step` is the number that the answer of Julia refers to.
+corner of the frame. `step` is the number that the answer of Julia refers to.
 """
 function zoom_scene!(core::At{Core}, step::Int, number::Int, x_step::Float64, y_step::Float64, x::Float64, y::Float64)
     left, top, width, height = exact_place(core, core.states[1].scenes[number].area)
@@ -32,7 +32,7 @@ function shift_scene!(core::At{Core}, step::Int, number::Int, x::Float64, y::Flo
 end
 const SHIFTS, ZOOMS = 1, 2
 
-"The number of the scene at a place of the picture that the user can move, or 0. The place is in pixels from the upper left corner."
+"The number of the scene at a place of the frame that the user can move, or 0. The place is in pixels from the upper left corner."
 function movable_scene(core::At{Core}, x::Float64, y::Float64)
     figure, found = core.states[1], 0
     for i in figure.order

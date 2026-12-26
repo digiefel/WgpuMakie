@@ -35,7 +35,7 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 - `fps::Bool = false`: Show how many frames the window drew in the last second. A window draws only
   when something changes, so the number is the speed of a zoom or a scroll while it goes on.
 - `folder::Union{Nothing, String} = nothing`: For a figure that `save` writes as a web page, put the viewer and the large arrays into this
-  folder, which several figures can share. It is relative to the page. Without it, the page holds everything.
+  folder, which several figures can share. It is relative to the HTML file. Without it, everything is in that file.
 """
 mutable struct ScreenConfig
     title::String
@@ -108,14 +108,14 @@ mutable struct Screen <: Makie.MakieScreen
     window::Union{Nothing, Desktop.Window, Page}
     # Where `colorbuffer` draws.
     picture::Union{Nothing, Desktop.Picture}
-    # The screen that draws pictures of a figure in a web page, because Julia can't read those of the page.
+    # The screen that draws pictures of a figure that shows in a browser, because Julia can't read what the browser drew.
     unseen::Union{Nothing, Screen}
     # The time of the next try after the figure could not be drawn.
     next_try::Float64
     # The times of the first and of the last tick of the figure, by `time_ns()`.
     opened::UInt64
     ticked::UInt64
-    # Whether the figure got a new picture since its last tick, which the next tick tells.
+    # Whether the figure got a new frame since its last tick, which the next tick tells.
     is_new::Bool
     # The time of the last change of the figure and of the last input.
     changed::Float64
@@ -125,13 +125,13 @@ mutable struct Screen <: Makie.MakieScreen
     closed::Base.Event
     # Whether the screen takes the window of the figure displayed before it, as `display(fig)` does.
     shares_window::Bool
-    # Tells when the window or the page got a change of the figure.
+    # Tells when the window or the browser got a change of the figure.
     updated::Observable{Nothing}
     # What Grafico's panel of the plot editor asks of a window.
     services::NamedTuple
     # The tools over the figure, once the user has moved the pointer there.
     tools::Union{Nothing, Tools}
-    # How many pictures the window draws in a second, if the user wants to see it.
+    # How many frames the window draws in a second, if the user wants to see it.
     rate::Union{Nothing, FrameRate}
     # The elevation and the azimuth of each 3D axis before the user turned it.
     views::IdDict{Makie.Axis3, NTuple{2, Float64}}
@@ -151,7 +151,7 @@ function Screen(; config...)
     return Screen(nothing, cfg; shares_window = false)
 end
 new_description(screen::Screen) = Description(; tell = () -> end_rest!(screen))
-# A page looks at its figure again and again.
+# A `Page` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing
 
 Base.show(io::IO, screen::Screen) = print(io, "WgpuMakie.Screen(", isopen(screen) ? "open" : "closed", ")")
@@ -181,7 +181,7 @@ end
 
 # ## Showing a figure
 
-# The screen whose window the next figure takes, and all screens with a window or a page, both under `FIGURE_LOCK`.
+# The screen whose window the next figure takes, and all screens with a window or a `Page`, both under `FIGURE_LOCK`.
 const SHARED_WINDOW = Ref{Union{Nothing, Screen}}(nothing)
 const SCREENS = Screen[]
 const SHOWING = Ref{Union{Nothing, Task}}(nothing)
@@ -217,7 +217,7 @@ function Makie.colorbuffer(screen::Screen, format::Makie.ImageStorageFormat; set
 end
 
 function Makie.backend_show(::Screen, ::IO, ::MIME"image/svg+xml", ::Scene, figure = nothing)
-    return error("WgpuMakie saves figures as PNG files, and as web pages with the ending `.html`.")
+    return error("WgpuMakie saves figures as PNG files, and as webpages with the ending `.html`.")
 end
 
 Makie.backend_showable(::Type{Screen}, ::MIME"image/png") = true
@@ -272,7 +272,7 @@ function open_window!(screen::Screen)
     return
 end
 
-# Makie calls these when it changes the figure. `describe!` finds the change, and the window shows it with its next picture.
+# Makie calls these when it changes the figure. `describe!` finds the change, and the window shows it with its next frame.
 Base.insert!(screen::Screen, ::Scene, @nospecialize(plot::AbstractPlot)) = mark!(screen.description)
 Base.delete!(screen::Screen, ::Scene, @nospecialize(plot::AbstractPlot)) = mark!(screen.description)
 Base.delete!(screen::Screen, ::Scene) = mark!(screen.description)
@@ -323,12 +323,12 @@ Wait until the window of `screen` closes.
 """
 Base.wait(screen::Screen) = (isopen(screen) && !isnothing(screen.window) && wait(screen.closed); screen)
 
-# ## The pictures of the windows
+# ## The frames of the windows
 
 function show_windows()
     in_windows() = filter(screen -> screen.window isa Desktop.Window, SCREENS)
     while !isempty(in_windows())
-        ## While another task changes a figure, the windows keep their picture.
+        ## While another task changes a figure, the windows keep their last frame.
         if trylock(FIGURE_LOCK)
             try
                 Desktop.take_input!()
@@ -400,7 +400,7 @@ end
 start_rest!(screen) = (@atomic screen.window.rests = true; (@atomic screen.description.changed) && Desktop.end_rest!(screen.window))
 # Makie's 3D camera listens to the ticks too, but moves only while the user holds a key.
 needs_ticks(events) = any(((_, listener),) -> !(listener isa Makie.CameraLift) || !isempty(events.keyboardstate), events.tick.listeners)
-# Start again after a failure. Until then the window keeps its picture.
+# Start again after a failure. Until then the window keeps its last frame.
 function try_later!(screen)
     start_drawing!(screen)
     screen.next_try = time() + 1
@@ -671,7 +671,7 @@ function Makie.colorbuffer(screen::Screen; update = true, px_per_unit = nothing,
             picture = screen.picture = Desktop.Picture(Desktop.device(), width, height; is_bgra)
         end
         isnothing(screen.drawing) && start_drawing!(screen)
-        ## The window can show one picture without the tools, too.
+        ## The window can show one frame without the tools, too.
         show_alone(over(screen)) do
             tell_library!(screen)
             Desktop.draw!(screen.drawing, picture, px)
@@ -745,7 +745,7 @@ viewer and the connection can keep up with. Changes that have to wait go togethe
 
 Give the messages of the viewer to [`receive!`](@ref). `close` on the screen ends the updates.
 
-The page shows the figure with `openViewer` of `web/page.js`.
+JavaScript shows the figure with `openViewer` of `web/page.js`.
 """
 function display_in_client(send, fig::Makie.Figure; size = (800, 600), screen_config...)
     config = Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(:size => Tuple(size), screen_config...))
@@ -763,14 +763,14 @@ function open_page!(screen::Screen, send)
     start_drawing!(screen)
     push!(SCREENS, screen)
     open!(page)
-    ## Code on the main thread can change its figures at any time, so their pages follow on that thread. A server that shows
-    ## a figure from another thread keeps the page going while the REPL computes.
+    ## Code on the main thread can change its figures at any time, so what the browser shows follows on that thread. A server that shows
+    ## a figure from another thread keeps its figure going while the REPL computes.
     follow() = show_page(screen, page)
     errormonitor(Threads.threadid() == 1 ? Desktop.start_on_main_thread(follow) : Threads.@spawn follow())
     return
 end
 
-# Show the figure in its page until one of them closes.
+# Show the figure in the browser until one of them closes.
 function show_page(screen::Screen, page::Page)
     while screen.window === page
         wait(page.look)
@@ -794,7 +794,7 @@ receive!(screen::Screen, bytes::AbstractVector{UInt8}) = (page = screen.window; 
 Tell `screen` that the viewer in the client has applied the first `count` messages given to the
 `send` of [`display_in_client`](@ref). A `count` lower than an earlier one changes nothing.
 
-`screen` sends some changes before the viewer has applied the earlier ones, so that the picture follows just as often over a slow
+`screen` sends some changes before the viewer has applied the earlier ones, so that new frames come just as often over a slow
 connection. How many depends on how long the confirmations take.
 """
 confirm!(screen::Screen, count::Integer) = (page = screen.window; page isa Page && confirm!(page, count); nothing)

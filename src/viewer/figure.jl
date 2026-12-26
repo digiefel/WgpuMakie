@@ -57,7 +57,7 @@ struct Selection <: Record
     count::Int
     # How many pixels the scene has, for a plot that is drawn as pixels, and otherwise 0.
     pixels::Int
-    # Whether what the graphics card knows of the last picture may be wrong.
+    # Whether what the graphics card knows of the last frame may be wrong.
     is_outdated::Bool
     bits::UInt32
     blocks::UInt32
@@ -114,7 +114,7 @@ struct Painter <: Record
     text::Items{UInt8}
     # The numbers that its writer gave it, as words of 32 bits.
     parameters::Items{UInt32}
-    # The time of its first picture, or -1.
+    # The time of its first frame, or -1.
     began::Float64
 end
 Painter(region::At{Region}) = Painter(0, Items{UInt8}(region), Items{UInt32}(region), -1)
@@ -250,7 +250,7 @@ struct Animation <: Record
     uniform::UInt32
     changed::Bool
     group::UInt32
-    # The time of the last picture, or -1, how much of the next round has passed since the last one, and the number of rounds so far.
+    # The time of the last frame, or -1, how much of the next round has passed since the last one, and the number of rounds so far.
     last::Float64
     due::Float64
     rounds::Int
@@ -353,10 +353,10 @@ struct Play <: Record
     # How much of the change has happened after equal parts of the time, from 0 to 1.
     ease::Items{Float32}
     seconds::Float64
-    # When the second picture was drawn, in seconds, and how many there were so far, where 2 stands for all more.
+    # When the second frame was drawn, in seconds, and how many there were so far, where 2 stands for all more.
     began::Float64
-    pictures::Int
-    # The moment of the last picture.
+    frames::Int
+    # The moment of the last frame.
     moment::Float32
 end
 
@@ -372,7 +372,7 @@ struct Movement
     y_shift::Float64
 end
 
-# What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next picture will be.
+# What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next frame will be.
 struct Answer <: Record
     commands::Address
     words::Int
@@ -381,7 +381,7 @@ end
 
 """
 The core of the viewer: everything that it keeps, at one place in memory. [`Viewer`](@ref) is a core for a Julia session, and
-`library.jl` has the functions for programs without Julia and for web pages. A core can hold several figures, its *states*, and
+`library.jl` has the functions for programs without Julia and for browsers. A core can hold several figures, its *states*, and
 draw any moment between two of them: see [`draw_between!`](@ref).
 """
 struct Core <: Record
@@ -394,7 +394,7 @@ struct Core <: Record
     # The transition that plays, or 0, and the number of transitions so far.
     play::At{Play}
     plays::Int
-    # The time of the last picture, in seconds from any start.
+    # The time of the last frame, in seconds from any start.
     now::Float64
     commands::Items{UInt32}
     # The pipelines that exist, each by the kind, the features and the arrays that its shader is for.
@@ -407,7 +407,7 @@ struct Core <: Record
     corner::NTuple{2, Float32}
     # The size of the textures for see-through plots, which exist once a figure has one.
     sum_size::NTuple{2, Int}
-    # The size of the last picture of numbers.
+    # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
     # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
     farthest::UInt32
@@ -808,7 +808,7 @@ function read_change!(core::At{Core}, r::At{Reader}, count::Int)
                 read_attribute!(plot, KINDS[plot.kind], r, name)
             end
         elseif field == name"parameters"
-            ## The step and the painters of a plot all have the same parameters. The buffers get them with the next picture.
+            ## The step and the painters of a plot all have the same parameters. The buffers get them with the next frame.
             for i in 1:list!(r)
                 word = whole!(r) % UInt32
                 for own in (plot.step.parameters, plot.passing.parameters, plot.painter.parameters)

@@ -1,28 +1,28 @@
-# # Figures in a web page
+# # Figures in a browser
 #
-# A page draws a figure with the same core as a window does, compiled to WebAssembly. `web/page.js` is its side of this file:
+# A browser, or a webview inside another app, draws a figure with the same core as a window does, compiled to WebAssembly. `web/page.js` is its side of this file:
 #
-#     Julia                                                               page
+#     Julia                                                               browser
 #       │ display_in_client: the whole figure ───────────────────────────▶ │ draws it
 #       │ ◀─────────────────────────────── receive!: size, mouse, keyboard │
 #       │ what changed in the figure, such as the limits of an axis ─────▶ │ draws it again
-#       │ ◀────────────────────────── confirm!: it has the first 2 messages │
+#       │ ◀───────────────────────── confirm!: it has the first 2 messages │
 #
-# For Julia, a page is a window of a [`Screen`](@ref). It has no screen whose refreshes could say when to look for changes, so
+# For Julia, a `Page` is a window of a [`Screen`](@ref). It has no screen whose refreshes could say when to look for changes, so
 # a timer does.
 #
-# A message takes a while to the page, and its confirmation takes a while back. So Julia sends the next changes before the page has
+# A message takes a while to the browser, and its confirmation takes a while back. So Julia sends the next changes before the browser has
 # confirmed the ones before:
 #
 #     Julia   ──1──2──3──4──5──6──7──▶      6 messages are under way when the first confirmation arrives
-#     page    ◀─────────────1──2──3──
+#     browser ◀─────────────1──2──3──
 #
 # The fingers of the user move an axis at once in the browser, and Makie's answer follows: see `move.jl` of the core.
 #
-# If the page or the connection can't keep up, messages queue, and each confirmation takes longer than for a message that travels alone.
-# Then Julia lets fewer messages be under way, so that the picture stays close to what the user does (see `confirm!`).
+# If the browser or the connection can't keep up, messages queue, and each confirmation takes longer than for a message that travels alone.
+# Then Julia lets fewer messages be under way, so that what shows stays close to what the user does (see `confirm!`).
 
-"The page that shows a figure: `send` gets the bytes of each message for it."
+"A figure in a browser: `send` gets the bytes of each message for it."
 mutable struct Page
     const send::Any
     # Its size in pixels, and how many of them a point has.
@@ -35,10 +35,10 @@ mutable struct Page
     steps::Int
     taken::Int
     const lock::ReentrantLock
-    # The number of messages that `send` got, and of those that the page has drawn.
+    # The number of messages that `send` got, and of those that the browser has drawn.
     sent::Int
     drawn::Int
-    # When Julia sent each message that the page has not drawn yet, oldest first, and whether it was the only one under way.
+    # When Julia sent each message that the browser has not drawn yet, oldest first, and whether it was the only one under way.
     const under_way::Vector{Tuple{Float64, Bool}}
     # How many messages can be under way, and the seconds until the confirmation of one that travels alone.
     allowed::Int
@@ -50,17 +50,17 @@ mutable struct Page
 end
 Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], 0, 0, ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing)
 
-"The times per second that Julia looks for changes of a figure in a page."
+"The times per second that Julia looks for changes of a figure in a browser."
 const PAGE_RATE = 60
 
 function Base.getproperty(page::Page, name::Symbol)
     name === :is_drawn && return page.drawn >= page.sent
-    ## The page tells the developer about a failure, in the console of the browser.
+    ## JavaScript tells the developer about a failure, in the console of the browser.
     name === :has_failed && return false
     return getfield(page, name)
 end
 Base.isopen(page::Page) = !isnothing(page.timer)
-# Changes wait while enough messages are under way. So a slow page skips pictures.
+# Changes wait while enough messages are under way. So a slow browser skips frames.
 function look_again!(page::Page)
     @lock(page.lock, length(page.under_way) < page.allowed) || return
     page.refreshed = true
@@ -74,7 +74,7 @@ function Base.close(page::Page)
     notify(page.look)
     return
 end
-# The page chooses its size.
+# The webpage chooses the size of the figure.
 Base.resize!(page::Page, width, height) = page
 function Desktop.events!(page::Page)
     return @lock page.lock begin
@@ -83,7 +83,7 @@ function Desktop.events!(page::Page)
     end
 end
 
-"The figure in a page. An empty description makes the page forget the one before."
+"The figure in a browser. An empty description makes the browser forget the one before."
 struct PageFigure
     page::Page
 end
@@ -96,7 +96,7 @@ Desktop.show!(::Page, figure) = nothing
 wake(::Page) = nothing
 wake(::Desktop.Window) = Desktop.wake()
 Desktop.tell!(figure::PageFigure, bytes, arrays; last) = send!(figure.page, with_arrays(view(bytes, 1:last), arrays))
-# If `send` fails, for example because the connection is gone, the page is closed. The figures in other pages and windows go on.
+# If `send` fails, for example because the connection is gone, the `Page` is closed. The figures in other browsers and windows go on.
 function send!(page::Page, bytes)
     isopen(page) || return
     @lock page.lock begin
@@ -107,13 +107,13 @@ function send!(page::Page, bytes)
         ## `send` can be newer than the task that shows the figures.
         Base.invokelatest(page.send, bytes)
     catch error
-        @error "Failed to send a figure to its page, so the figure is closed" exception = (error, catch_backtrace())
+        @error "Failed to send a figure to the browser, so the figure is closed" exception = (error, catch_backtrace())
         close(page)
     end
     return
 end
 
-# ## The messages of the page
+# ## The messages of the browser
 
 # An event has 4 numbers of 64 bits: its kind, a code, x and y. The kinds are those of a window (`MEANINGS` in `window.jl`), except for
 # files, and 0, which gives the pixels of a point.
@@ -137,7 +137,7 @@ function receive!(page::Page, bytes::AbstractVector{UInt8})
     look_again!(page)
     return
 end
-# The page has drawn the first `count` messages. If they took hardly longer than a message that travels alone, one more can be under way
+# The browser has drawn the first `count` messages. If they took hardly longer than a message that travels alone, one more can be under way
 # for each. Otherwise some waited for others, and half as many can be under way.
 function confirm!(page::Page, count::Integer; now = time())
     @lock page.lock begin

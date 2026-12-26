@@ -45,8 +45,8 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
 
 {
   const { page, errors, settle } = await open('flat', 400, 300)
-  await matches('a page shows the figure', await page.screenshot(), 'flat')
-  check('the title of the page is text', await page.title() === '1 < 2 & "more"', await page.title())
+  await matches('the webpage shows the figure', await page.screenshot(), 'flat')
+  check('the title of the webpage is text', await page.title() === '1 < 2 & "more"', await page.title())
   await page.setViewportSize({ width: 1000, height: 600 })
   await settle()
   const box = await page.locator('canvas').boundingBox(), size = await page.evaluate(() => [document.querySelector('canvas').width, document.querySelector('canvas').height])
@@ -55,13 +55,13 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
 }
 {
   const { page, errors, settle } = await open('space', 600, 300, { hasTouch: true })
-  await matches('a page shows scenes in space', await page.screenshot(), 'space')
+  await matches('the webpage shows scenes in space', await page.screenshot(), 'space')
   const touch = await page.context().newCDPSession(page), finger = (type, ...at) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: at.length ? [{ x: at[0], y: at[1] }] : [] })
   await finger('touchStart', 450, 100)
   for (const y of [110, 130, 160]) await finger('touchMove', 450, y)
   await finger('touchEnd')
   await settle()
-  await matches('a finger that moves down leaves the scene to scroll the page', await page.screenshot(), 'space')
+  await matches('a finger that moves down leaves the scene to scroll the webpage', await page.screenshot(), 'space')
   await page.mouse.move(100, 100)
   await page.mouse.down()
   await page.mouse.move(200, 140, { steps: 5 })
@@ -123,11 +123,11 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   const using = await chromium.launch({ args: ['--disable-features=WebGPU', '--no-sandbox'] }), { page } = await open('flat', 400, 300, { using, isDrawn: false })
   await page.waitForTimeout(500)
   check('without WebGPU there is no canvas', await page.locator('canvas').count() === 0)
-  await matches('without WebGPU, the page shows the picture of the figure', await page.screenshot(), 'flat')
+  await matches('without WebGPU, the webpage shows the picture of the figure', await page.screenshot(), 'flat')
   await using.close()
 }
 
-// ## Another page, with several figures in one viewer
+// ## Another webpage, with several figures in one viewer
 {
   const own = '<!doctype html><title>Own page</title><style>body { margin: 0 }</style><canvas></canvas>'
   const server = createServer((request, response) => {
@@ -146,7 +146,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
     window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'arc-1', 'arc-2', 'arc-higher', 'empty', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
-    /** Draw as a page does, and return the picture as a PNG in Base64. */
+    /** Draw as a user's JavaScript does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
       await viewer.compile(...new Set([first, second ?? first]))
@@ -154,7 +154,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
       return canvas.toDataURL().split(',')[1]
     }
   })
-  /** Draw what a function of the page returns, after it has changed something. */
+  /** Draw what a function in the browser returns, after it has changed something. */
   const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...await (${code})()) })()`), 'base64')
 
   check('two figures with the same points share their files', readdirSync(`${folder}/figures`).filter(file => file.endsWith('.bin')).length === 2, readdirSync(`${folder}/figures`))
@@ -195,7 +195,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     }
     return [empty]
   }`), 'filled')
-  check('the page reads the points that it sent', await page.evaluate(async () => {
+  check('JavaScript reads the points that it sent', await page.evaluate(async () => {
     const points = await figures.empty.content[0].scene.plots[0].positions
     return points.length === 42 && points.every((value, i) => value === Math.fround(i % 2 ? Math.sin((i - 1) / 4) : i / 4))
   }))
@@ -251,7 +251,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   await wait()
   await show('() => [animation]')
   const moved = await page.evaluate(point)
-  check('the page reads the points that a shader has moved', moved[0] !== x && moved[1] === y, [x, y], moved)
+  check('JavaScript reads the points that a shader has moved', moved[0] !== x && moved[1] === y, [x, y], moved)
   const still = await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }")
   await wait()
   check('a parameter stops a shader', await difference(still, await show('() => [animation]')) === 0)

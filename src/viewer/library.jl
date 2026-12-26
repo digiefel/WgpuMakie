@@ -1,7 +1,7 @@
 # # The core for programs without Julia
 #
-# `gen/core/build.jl` compiles these functions to a library for programs in other languages, and to WebAssembly for web pages. The
-# library also has the host for the desktop, whose functions are in `library.jl` there. A page has a host of its own, in JavaScript.
+# `gen/core/build.jl` compiles these functions to a library for programs in other languages, and to WebAssembly for browsers. The
+# library also has the host for the desktop, whose functions are in `library.jl` there. In a browser, the host is written in JavaScript.
 # Both share the memory of the core with the program that uses it, so that no command is copied:
 #
 #     program                                      core
@@ -10,20 +10,20 @@
 #        │ write the message there                   │
 #        │ viewer_read(core, 5000, 1) ─────────────▶ │     read it as figure 1, and return an answer
 #        │ run its commands, which fill buffers      │
-#        │ viewer_draw(core, 0, 1, 1, 0, 800, 600) ▶ │     return an answer with the commands for a picture of figure 1
+#        │ viewer_draw(core, 0, 1, 1, 0, 800, 600) ▶ │     return an answer with the commands for a frame of figure 1
 #        │ run them                                  │
 #        │ viewer_close(core) ─────────────────────▶ │     give the memory back
 #
 # An *answer* is three numbers of 64 bits in the memory of the core: the address of the commands, the number of their 32-bit words, and what comes next:
 #
-#     0    the next picture is the same, unless a message changes the figure
-#     1    a transition plays, so the next picture is another one
-#     2    an animation runs, so the next picture is another one
+#     0    the next frame is the same, unless a message changes the figure
+#     1    a transition plays, so the next frame is another one
+#     2    an animation runs, so the next frame is another one
 #
 # The answer and its commands stay there until the next call with this core.
 #
 # A program can have many cores, for example one for each canvas of a web page. If a message is not a figure description, the core
-# ends the program, or the page's core.
+# ends the program, or in a browser only itself.
 
 function answer!(core::At{Core}, commands::List{UInt32}, next::Int = 0)
     store!(address(core.answer), Answer(place_of(commands, 1), length(commands), next))
@@ -55,12 +55,12 @@ function viewer_read(core::Address, bytes::UInt32, state::UInt32)
     return answer!(At{Core}(core), read!(At{Core}(core), place_of(message, 1), bytes % Int, state % Int))
 end
 
-"The host has compiled a shader, so the next picture draws again what had to wait for it."
+"The host has compiled a shader, so the next frame draws again what had to wait for it."
 viewer_ready(core::Address) = shader_ready!(At{Core}(core))
 
 """
-Draw a saved figure: write the commands for a picture of `width` x `height` pixels. It shows a moment between the figures `first` at 0 and `second` at 1,
-as large as the picture allows, in its middle. For one figure alone, both are the same. Animations go on to the time `now`, in seconds
+Draw a saved figure: write the commands for a frame of `width` x `height` pixels. It shows a moment between the figures `first` at 0 and `second` at 1,
+as large as the frame allows, in its middle. For one figure alone, both are the same. Animations go on to the time `now`, in seconds
 from any start, so let the time stand still while `viewer_ready` has yet to come for a shader. Returns an answer.
 """
 function viewer_draw(core::Address, now::Float64, first::UInt32, second::UInt32, moment::Float32, width::UInt32, height::UInt32)
@@ -71,8 +71,8 @@ function viewer_draw(core::Address, now::Float64, first::UInt32, second::UInt32,
 end
 
 """
-Draw a figure that Makie keeps up to date: write the commands for its picture at the time `now`. `px` is the number of pixels for a unit of the figure. After
-a message `play`, the picture is a moment of the transition. For the time, the same holds as in `viewer_draw`. Returns an answer.
+Draw a figure that Makie keeps up to date: write the commands for its frame at the time `now`. `px` is the number of pixels for a unit of the figure. After
+a message `play`, the frame is a moment of the transition. For the time, the same holds as in `viewer_draw`. Returns an answer.
 """
 function viewer_draw_now(core::Address, now::Float64, width::UInt32, height::UInt32, px::Float32)
     core = At{Core}(core)
@@ -93,7 +93,7 @@ end
 """
 Write the commands that find the box around the part of a plot between two values of x, in the units of its positions: see `find_limits!`. `plot` is its number
 in the figure `state`. The host then reads `LIMITS_WORDS` words from the buffer `LIMITS_FOUND`. The size is that of
-the last picture of `viewer_draw`. Returns an answer.
+the last frame of `viewer_draw`. Returns an answer.
 """
 function viewer_limits(core::Address, state::UInt32, plot::UInt32, left::Float32, right::Float32, width::UInt32, height::UInt32)
     core, state = At{Core}(core), state % Int
@@ -118,7 +118,7 @@ function viewer_array(core::Address, state::UInt32, number::UInt32)
 end
 
 """
-The number of the scene that the user can move at a place of the last picture of `viewer_draw_now`, or 0. The place is in pixels from the upper left corner.
+The number of the scene that the user can move at a place of the last frame of `viewer_draw_now`, or 0. The place is in pixels from the upper left corner.
 """
 viewer_movable(core::Address, x::Float64, y::Float64) = movable_scene(At{Core}(core), x, y) % UInt32
 "Move what the scene `number` shows by `x` pixels to the right and `y` pixels down, before Makie does. `step` is the number of this step: see `move.jl`."

@@ -17,7 +17,7 @@
 # drawing, a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
 # line, and the choice of its points; a marker with sharp edges that is a plain rectangle; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
-# `sorted.wgsl`, the one that drops markers of the last picture that are no longer the nearest, and `pixels.wgsl`:
+# `sorted.wgsl`, the one that drops markers of the last frame that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
 # and the second of these two. `PAINTED` is a plot whose colors a function changes: see `paint.jl`. `FROM_TEXTURE` is a volume
 # with its values in a texture, for which the graphics card mixes them. `ROUND` is a circle with sharp edges and no
@@ -77,7 +77,7 @@ end
 
 # ## Short names
 #
-# A page downloads the text of the shaders, and a browser reads it before it draws. So the core has them with short names and without the
+# A browser downloads the text of the shaders, and reads it before it draws. So the core has them with short names and without the
 # spaces that a shader doesn't need:
 #
 #     in `common.wgsl`    fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }

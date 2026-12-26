@@ -1,7 +1,7 @@
 # # The core in a Julia session
 
 """
-A core of the viewer for a Julia session. `read!` a figure description, and then write a picture of it with `draw!`:
+A core of the viewer for a Julia session. `read!` a figure description, and then write a frame of it with `draw!`:
 
 ```julia
 viewer = Viewer()

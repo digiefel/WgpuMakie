@@ -24,7 +24,7 @@ take(bytes::Int) = Address(Libc.malloc(bytes))
 let_go(block::Address) = Libc.free(Ptr{Cvoid}(block))
 
 # Stop, because the core would read or write outside of its memory. In a Julia session this is an error like any other. A
-# program without Julia has no errors, so its build has another method, which ends the program or the page's core.
+# program without Julia has no errors, so its build has another method, which ends the program, or in a browser the core.
 @noinline fault() = throw(ErrorException("The viewer core has read outside of a list or a message."))
 
 # The address `bytes` bytes further on.
