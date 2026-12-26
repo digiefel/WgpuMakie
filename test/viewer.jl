@@ -1095,6 +1095,17 @@ end
     end
 end
 
+@testset "A plot with overdraw is in front of all others" begin
+    for transparency in (false, true)
+        fig, scene = pixels_scene()
+        scatter!(scene, Point3f(50, 50, 0); color = :red, markersize = 40, overdraw = true, transparency)
+        scatter!(scene, Point3f(50, 50, 1); color = :blue, markersize = 60)
+        img = picture(fig)
+        @test img[50, 50][1] > 250 && img[50, 50][3] < 5
+        @test img[50, 25][3] > 250
+    end
+end
+
 @testset "At its edge, a line with transparency gives a pixel the share of its color that it covers" begin
     fig, scene = pixels_scene()
     lines!(scene, [Point2f(10, 50), Point2f(90, 50)]; color = (:black, 0.5), linewidth = 7)
