@@ -113,6 +113,12 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     draw(px, now) {
       return drawNow({ answer: () => core.viewer_draw_now(id, time, canvas.width, canvas.height, px) }, now)
     },
+    /** The number of the scene that the user can move at a place of the canvas, or 0. The place is in pixels from the upper left corner, here and below. */
+    movable: ([x, y]) => core.viewer_movable(id, x, y),
+    /** Move what a scene shows by `x` pixels to the right and `y` down, before Makie does. `step` is the number of this step: see `move.jl`. */
+    shift: (step, scene, [x, y]) => core.viewer_shift(id, step, scene, x, y),
+    /** Show `width` times the width and `height` times the height of what a scene shows, before Makie does. The place `at` stays where it is. */
+    zoom: (step, scene, [width, height], at) => core.viewer_zoom(id, step, scene, width, height, ...at),
     drawSaved(first, second, moment, now) {
       return drawNow({ answer: () => saved(first, second, moment), isSaved: true }, now)
     },
