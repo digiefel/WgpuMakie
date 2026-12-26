@@ -102,6 +102,11 @@ try {
   await until('a zoom', async () => (await state()).w < 0.9 * start.w)
   check('the wheel zooms', true); await showsPoint()
 
+  // Makie zooms only along x while the user holds x, which works before any click on the figure.
+  await page.keyboard.press('KeyX')
+  await until('a key without a click', async () => (await state()).keys?.split(',').includes('x'))
+  check('a key reaches Makie while the mouse is over the figure', true)
+
   const zoomed = await state()
   await page.mouse.down({ button: 'right' }); await page.mouse.move(x + 40, y, { steps: 4 }); await page.mouse.up({ button: 'right' })
   await until('a pan', async () => (await state()).x < zoomed.x - 0.01)
