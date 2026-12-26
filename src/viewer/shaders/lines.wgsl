@@ -187,6 +187,7 @@ fn neighbor(joint: vec2f, other: vec2f, is_round: bool) -> vec4f {
 }
 fn direction(a: vec2f, b: vec2f) -> vec2f { return (b - a) / max(distance(a, b), 1e-4); }
 
+//#if HARD
 // Which of the four places in the pixel at `p` the `other` segment draws, and not the one that goes from `joint` in the direction `own`: both
 // cover them, but they lie on the side of `other` of the line that halves the angle between the two.
 fn is_nearer(p: vec2f, joint: vec2f, own: vec2f, other: vec4f, half_width: f32, or_equal: bool) -> vec4<bool> {
@@ -205,6 +206,7 @@ fn neighbor_draws(in: Corner) -> vec4<bool> {
   let own = direction(in.ends.xy, in.ends.zw);
   return is_nearer(p, in.ends.xy, own, in.before, 0.5 * in.width, false) | is_nearer(p, in.ends.zw, -own, in.after, 0.5 * in.width, true);
 }
+//#end
 //#end
 
 @fragment fn fs(in: Corner) -> Painted {
