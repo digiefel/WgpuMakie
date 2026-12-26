@@ -135,6 +135,9 @@ end
         @test row(draw!(viewer, fig).picture) == before
         points[] = vcat([Point2f(0, 50), Point2f(NaN)], [Point2f(x, 50) for x in range(10, 110; length = 5001)])
         @test row(draw!(viewer, fig).picture)[12:100] == before[2:90]
+        ## A gap stays empty too where many segments of a large line lie on a pixel.
+        points[] = vcat(Point2f[(0, 50)], [Point2f(35.5 + 0.0005 * (-1)^i, 50) for i in 1:2000])
+        @test !any(row(draw!(OpenViewer(fig, 1000), fig))[32:40])
     end
 
     @testset "A figure stays at the upper left of a picture with another size" begin

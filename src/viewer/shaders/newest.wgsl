@@ -11,8 +11,9 @@ struct Placement { corner: vec2f, depth: f32 }
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let color = textureLoad(line, vec2u(at.xy - placement.corner), 0);
   // What would still show through a marked pixel are the segments that it didn't take, and not the background. They look like those above them.
-  if (color.a >= 2) { return vec4f(color.rgb / max(color.a - 2, 1e-3), 1); }
-  return color;
+  // If the pixel took only segments that have a gap between two dashes there, it stays empty.
+  if (color.a > 2.001) { return vec4f(color.rgb / (color.a - 2), 1); }
+  return select(color, vec4f(0), color.a >= 2);
 }
 //#end
 
