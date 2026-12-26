@@ -583,15 +583,23 @@ function plot_colors(attr)
 end
 function colormap(attr)
     haskey(attr, :alpha_colormap) && !isnothing(attr[:scaled_colorrange][]) || return Attribute[]
+    is_continuous = value_or(attr, :color_mapping_type, Makie.continuous) === Makie.continuous
     shown(name) = (color = value_or(attr, name, nothing); color isa Colorant ? color : RGBAf(0, 0, 0, 0))
     return Attribute[
-        "colormap" => Many{UInt8}([rgbaf(color) for color in attr[:alpha_colormap][]], 4, version(attr, :alpha_colormap)),
+        "colormap" => Many{UInt8}(many_colors(rgbaf.(attr[:alpha_colormap][]), is_continuous), 4, version(attr, :alpha_colormap)),
         "colorrange" => Vec2f(attr[:scaled_colorrange][]),
         "lowclip" => shown(:lowclip_color),
         "highclip" => shown(:highclip_color),
         "nan_color" => shown(:nan_color),
-        "nearest" => value_or(attr, :color_mapping_type, Makie.continuous) !== Makie.continuous,
     ]
+end
+# A value takes the nearest color of the colormap, because each pixel of a large plot would lose time by mixing two. So a continuous colormap gets so
+# many colors that two next to each other look the same.
+function many_colors(colors, is_continuous)
+    is_continuous && 1 < length(colors) < 512 || return colors
+    steps = cld(511, length(colors) - 1)
+    between(i, k) = weighted_color_mean(1 - k / steps, colors[i], colors[i + 1])
+    return push!([between(i, k) for i in 1:(length(colors) - 1) for k in 0:(steps - 1)], colors[end])
 end
 
 # Whether each piece of the plot hides what is behind it. A color that shows nothing, such as Makie's default for missing
@@ -607,6 +615,16 @@ function hides_background(plot, attributes)
     return haskey(attributes, "colormap") && is_opaque(attributes["colormap"]) &&
         all(name -> Colors.alpha(attributes[name]) in (0, 1), ("lowclip", "highclip", "nan_color"))
 end
+
+# The least opacity in the colors of a plot. A point that shows nothing leaves no trace, so it doesn't count.
+function faintest(attributes)
+    color = attributes["color"]
+    color isa Many{Float32} || return faintest(color)
+    haskey(attributes, "colormap") || return 0.0f0
+    return minimum(name -> faintest(attributes[name]), ("colormap", "lowclip", "highclip", "nan_color"))
+end
+faintest(color::Colorant) = (alpha = Float32(Colors.alpha(color)); alpha > 0 ? min(alpha, 1.0f0) : 1.0f0)
+faintest(colors::Many) = minimum(faintest, colors.values; init = 1.0f0)
 
 # The height of all points of a flat plot, as in a 2D axis, and what its markers add to it. `nothing` if the points have several heights or
 # the markers are tilted. The core then knows that what comes later in such a plot is on top.
@@ -658,7 +676,10 @@ function plot_attributes(description, scene, @nospecialize(plot::Union{Lines, Li
         push!(attributes, "pattern" => Many{Float32}(vec(pattern), 1, version(attr, :uniform_pattern)))
         push!(attributes, "pattern_length" => attr[:uniform_pattern_length][])
     end
-    return "lines", append!(attributes, plot_colors(attr))
+    append!(attributes, plot_colors(attr))
+    covered = pattern isa AbstractArray ? count(<(0), pattern) / length(pattern) : 1
+    push!(attributes, "faintest" => Float32(covered * faintest(Dict(attributes))))
+    return "lines", attributes
 end
 
 # ### Markers and letters

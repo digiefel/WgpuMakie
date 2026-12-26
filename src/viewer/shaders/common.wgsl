@@ -110,11 +110,7 @@ fn color_of(value: f32) -> vec4f {
   if (value < low) { return plot.lowclip; }
   if (value > high) { return plot.highclip; }
   if (!(value >= low && value <= high)) { return plot.nan_color; }
-  let last = arrayLength(&colormap) - 1u;
-  let at = clamp((value - low) / max(high - low, 1e-20), 0, 1) * f32(last);
-  if (plot.nearest > 0) { return colormap_at(min(u32(at + 0.5), last)); }
-  let below = min(u32(at), last);
-  return mix(colormap_at(below), colormap_at(min(below + 1u, last)), at - f32(below));
+  return colormap_at(u32((value - low) / max(high - low, 1e-20) * f32(arrayLength(&colormap) - 1u) + 0.5));
 }
 // Whether the color of a value outside of the range, or of a missing one, has no opacity. The colormap is not needed for this.
 fn value_shows_nothing(value: f32) -> bool {

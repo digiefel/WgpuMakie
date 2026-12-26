@@ -1,37 +1,51 @@
-// A line is drawn as plain triangles, one strip for each segment. The graphics card finds which of the four places in a pixel they cover:
+// A line is drawn as one strip of triangles for each segment, in one of two ways.
+//
+// `SOLID`: nothing shows through the line, or it has only separate segments without dashes, such as the lines of a grid. Its triangles have the shape of
+// the segment with its round ends, and the graphics card finds which of the four places in a pixel they cover. Segments of an opaque line overlap where
+// they join, which doesn't show:
 //
 //          3────────────────────────────5
-//        ╱ │                            │ ╲       a segment with round ends, and its corners in their order. A wider line has
-//      1   │                            │   7     more corners, so that its ends look round. An end that `cap` cuts straight
-//      0   │                            │   6     has only the corners 2 and 3, or 4 and 5.
+//        ╱ │                            │ ╲       a segment and its corners in their order. A wider line has more corners, so that its
+//      1   │                            │   7     ends look round. An end that `cap` cuts straight has only the corners 2 and 3,
+//      0   │                            │   6     or 4 and 5.
 //        ╲ │                            │ ╱
 //          2────────────────────────────4
 //
-// Two segments overlap where they join. This doesn't show in a line without transparency (`SOLID`), so its shader for the pixels only gives the
-// color. For any other line, that shader leaves each place to the nearer of the two segments. It also leaves out what lies between two dashes.
+// Otherwise the line has transparency or dashes. Then each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
+// dashes. The segments share a joint in such a way that no pixel gets the color twice:
+//
+//      a gentle turn: both segments end at the same cut       a sharp turn: both have round ends, and each pixel belongs
+//                                                             to the nearer one, on its side of the line that halves the angle
+//           ┌──────────────┬──────────────┐
+//           │  segment 1   │  segment 2   │                                    ╭───┬───╮
+//           └──────────────┴──────────────┘                                    │ 1 │ 2 │
+//                         cut                                                  │  ╱│╲  │
+//                                                                              │ ╱   ╲ │
 
+// The graphics card keeps these numbers for each corner, unless the program for the pixels doesn't use them. A line of a million points has 4 million
+// corners, so each number less saves time.
 struct Corner {
   // Two shaders may draw the same piece, and both have to give a point the same depth.
   @builtin(position) @invariant at: vec4f,
   // The color, or the value that the colormap turns into the color.
-  @location(0) color: vec4f,
-  //#if HARD
-  @location(1) @interpolate(flat) width: f32,
+  //#if VALUES
+  @location(6) @interpolate(linear) value: f32,
+  //#else
+  @location(0) @interpolate(linear) color: vec4f,
   //#end
-  //#if DASHES
-  // How far the first point is along the line, and how far the corner is from there, in pixels.
-  @location(2) @interpolate(flat) start: f32,
-  @location(3) along: f32,
-  //#end
+  @location(1) @interpolate(flat) point: u32,
   //#if SOLID
   //#else
-  @location(4) @interpolate(flat) point: u32,
-  // On the screen: the two points of the segment, and the segments before and after it.
-  @location(5) @interpolate(flat) ends: vec4f,
-  @location(6) @interpolate(flat) before: vec4f,
-  @location(7) @interpolate(flat) after: vec4f,
-  // From -1 to 1 along and across the segment.
-  @location(8) within: vec2f,
+  // How far the pixel is from the first point along the segment and to its side, and half of the line's width there, in pixels.
+  @location(2) @interpolate(linear) within: vec3f,
+  // The length of the segment.
+  @location(3) @interpolate(flat) length: f32,
+  // Where the line stops at the first point and at the second one: see `halfway`.
+  @location(4) @interpolate(linear) stops: vec4f,
+  //#if DASHES
+  // The place in the pattern of the dashes, counted in periods.
+  @location(5) @interpolate(linear) periods: f32,
+  //#end
   //#end
 }
 
@@ -87,6 +101,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let segments = plot.segments > 0;
   let i = select(piece, 2 * piece, segments);
   if (!has_point(i32(i)) || !has_point(i32(i) + 1)) { return out; }
+  out.point = i;
   let has_before = !segments && has_point(i32(i) - 1);
   let has_after = !segments && has_point(i32(i) + 2);
 
@@ -114,135 +129,184 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
 
   var a = to_clip(first);
   var b = to_clip(second);
-  //#if SOLID
-  //#else
-  out.point = i;
-  let before = to_clip(point_at(select(i, i - 1, has_before)));
-  let after = to_clip(point_at(select(i + 1, i + 2, has_after)));
-  out.ends = vec4f(to_pixels(a), to_pixels(b));
-  // Compare with the neighbors, unless a point is behind the camera or each point has its own width.
-  let comparable = !EACH_WIDTH && min(a.w, b.w) > 1e-5;
-  if (comparable && has_before && before.w > 1e-5) { out.before = neighbor(out.ends.xy, to_pixels(before), plot.cap == 2 || has_point(i32(i) - 2)); }
-  if (comparable && has_after && after.w > 1e-5) { out.after = neighbor(out.ends.zw, to_pixels(after), plot.cap == 2 || has_point(i32(i) + 3)); }
-  //#end
-
+  let a_shows = a.w > 1e-5;
+  let b_shows = b.w > 1e-5;
   // A point behind the camera moves along the segment to just before it.
-  if (a.w <= 1e-5 && b.w <= 1e-5) { return out; }
-  if (a.w <= 1e-5) { a = mix(a, b, clamp((1e-4 - a.w) / max(b.w - a.w, 1e-6), 0, 1)); }
-  else if (b.w <= 1e-5) { b = mix(b, a, clamp((1e-4 - b.w) / max(a.w - b.w, 1e-6), 0, 1)); }
+  if (!a_shows && !b_shows) { return out; }
+  if (!a_shows) { a = mix(a, b, clamp((1e-4 - a.w) / max(b.w - a.w, 1e-6), 0, 1)); }
+  else if (!b_shows) { b = mix(b, a, clamp((1e-4 - b.w) / max(a.w - b.w, 1e-6), 0, 1)); }
 
   let from_px = to_pixels(a);
   let to_px = to_pixels(b);
   let length = distance(from_px, to_px);
   let along = select(vec2f(1, 0), (to_px - from_px) / length, length > 1e-4);
   let across = vec2f(-along.y, along.x);
-  var width = scene.px * plot.share_of_width * width_at(select(i, i + 1, at_second));
+  let widths = scene.px * plot.share_of_width * vec2f(width_at(i), width_at(i + 1));
+  //#if SOLID
+  var width = select(widths.x, widths.y, at_second);
   //#if NUMBERS
   // The user can point at a thin line too.
   width = max(width, 1.5);
-  //#end
-  //#if HARD
-  out.width = width;
-  //#end
-  //#if DASHES
-  out.start = select(lengths[i], 0, segments);
   //#end
   // How far the corner is from its point: away from the segment, and to its side.
   // The corners go around a circle with a corner at each side of the segment. Its halves are the two ends.
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
   let reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
-  // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
-  out.color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
-  let place = share * length + select(-reach.x, reach.x, at_second);
-  //#if DASHES
-  out.along = place;
-  //#end
-  //#if SOLID
-  //#else
-  out.within = vec2f(2 * place / max(length, 1e-6) - 1, side * reach.y / (0.5 * width));
-  //#end
-
   var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
+  //#else
+  // A point that comes twice leaves its joint to the segments around it.
+  if (length <= 1e-4 && (has_before || has_after)) { return out; }
+  let half = 0.5 * widths;
+  // The corners on this side at both ends. The edge of the line is soft, so it reaches half a pixel farther.
+  var ends = array<vec2f, 2>(from_px, to_px);
+  // The other end of the segment before, and of the one after.
+  var others = array<vec2f, 2>();
+  var is_sharp = array<bool, 2>();
+  // A straight end stops at its point, or half a line width past it.
+  let is_straight = vec2<bool>(!has_before && plot.cap != 2, !has_after && plot.cap != 2);
+  let past = select(vec2f(0), half * plot.cap, is_straight);
+  for (var e = 0u; e < 2; e++) {
+    let joint = ends[e];
+    let wide = half[e] + 0.5;
+    let away = select(-1.0, 1.0, e == 1);
+    if (select(has_before && a_shows, has_after && b_shows, e == 1)) {
+      let other = to_clip(point_at(select(i - 1, i + 2, e == 1)));
+      if (other.w > 1e-5) {
+        others[e] = to_pixels(other);
+        let next = select(along, away * (others[e] - joint) / max(distance(others[e], joint), 1e-6), distance(others[e], joint) > 1e-4);
+        if (dot(along, next) > 0.5) {
+          let half_turn = normalize(along + next);
+          ends[e] = joint + vec2f(-half_turn.y, half_turn.x) * side * wide / dot(half_turn, along);
+          continue;
+        }
+        is_sharp[e] = true;
+      }
+    }
+    ends[e] += across * side * wide + along * away * select(wide, 0.5 + past[e], is_straight[e]);
+  }
+  // In a tight turn the two cuts meet before the edge of the line, and the segment ends there.
+  let gap = dot(ends[1] - ends[0], along);
+  if (gap < 0) {
+    let until = length / (length - gap);
+    ends[0] = mix(from_px, ends[0], until);
+    ends[1] = mix(to_px, ends[1], until);
+  }
+  //#if CUT
+  if (shown.x > 0) { ends[0] = mix(from_px, to_px, shown.x) + across * side * (mix(half.x, half.y, shown.x) + 0.5); }
+  if (shown.y < 1) { ends[1] = mix(from_px, to_px, shown.y) + across * side * (mix(half.x, half.y, shown.y) + 0.5); }
+  //#end
+  var pixel = select(ends[0], ends[1], at_second);
+  //#end
+  // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
+  let color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
+  //#if VALUES
+  out.value = color.x;
+  //#else
+  out.color = color;
+  //#end
   // A graphics card rounds a corner to a small part of a pixel, such as 1/256. Tiny errors of the numbers must not decide in which direction, or
   // a line would change with its place in the frame. So this rounds first, and it leaves simple fractions, which are common, where they are.
   pixel = (floor(pixel * 256 + 0.37) + 0.25) / 256;
+  //#if SOLID
+  //#else
+  out.length = length + past.x + past.y;
+  let place = dot(pixel - from_px, along);
+  out.within = vec3f(place + past.x, dot(pixel - from_px, across), mix(half.x, half.y, clamp(place / max(length, 1e-4), 0, 1)));
+  out.stops = vec4f(-1);
+  if (is_straight.x) { out.stops = vec4f(dot(from_px - pixel, along) - past.x, 1, out.stops.zw); }
+  if (is_straight.y) { out.stops = vec4f(out.stops.xy, dot(pixel - to_px, along) - past.y, 1); }
+  if (is_sharp[0]) { out.stops = vec4f(halfway(pixel - from_px, others[0] - from_px, along, 1), out.stops.zw); }
+  if (is_sharp[1]) { out.stops = vec4f(out.stops.xy, halfway(pixel - to_px, others[1] - to_px, -along, -1)); }
+  //#if DASHES
+  let period = max(0.5 * (widths.x + widths.y) * plot.pattern_length, 1e-4);
+  out.periods = fract(select(lengths[i], 0, segments) / period) + place / period;
+  //#end
+  //#end
   out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1);
   return out;
 }
 
-//#if DASHES
-// The distance to the nearest dash in pixels, negative inside it, at `along` pixels along the line. `pattern` holds it in line
-// widths, at places evenly spread over one period of `pattern_length` line widths.
-// TODO: GLMakie also moves the dashes next to a joint so that the joint lies in a dash.
-fn distance_to_dash(along: f32, width: f32) -> f32 {
-  let count = i32(pattern_count());
-  let at = fract(along / (width * plot.pattern_length)) * f32(count) - 0.5;
-  let i = i32(floor(at));
-  return width * mix(pattern_at(u32((i + count) % count)), pattern_at(u32((i + 1) % count)), at - floor(at));
-}
-//#end
-
 //#if SOLID
 //#else
-// A segment that joins another one at `joint`: its direction from there, its length, and 1 if its `other` end is round or 2 if it is cut.
-// All of it is 0 if there is none.
-fn neighbor(joint: vec2f, other: vec2f, is_round: bool) -> vec4f {
-  return vec4f(direction(joint, other), distance(joint, other), select(2.0, 1.0, is_round));
+// In a sharp turn, a pixel belongs to the segment on its side of the line that halves the angle. `at` is the place of the pixel seen from the joint, and
+// the segments go from there to `other` and in the direction `own`. The first number is above 0 on the other side of the line, and the second one
+// as far as the other segment goes. The other segment computes the same first number with another sign, and it is large, so exactly one of the
+// two gets the pixel. The line has a small distance from the joint, or some pixels would lie on it. `turn` is 1 for one of the segments and -1 for the other.
+fn halfway(at: vec2f, other: vec2f, own: vec2f, turn: f32) -> vec2f {
+  let next = other / length(other);
+  return 1e5 * vec2f(dot(at, next - own) - turn * 0.00137, dot(other - at, next));
 }
-fn direction(a: vec2f, b: vec2f) -> vec2f { return (b - a) / max(distance(a, b), 1e-4); }
 
-//#if HARD
-// Which of the four places in the pixel at `p` the `other` segment draws, and not the one that goes from `joint` in the direction `own`: both
-// cover them, but they lie on the side of `other` of the line that halves the angle between the two.
-fn is_nearer(p: vec2f, joint: vec2f, own: vec2f, other: vec4f, half_width: f32, or_equal: bool) -> vec4<bool> {
-  let x = p.x - joint.x + SAMPLES_X;
-  let y = p.y - joint.y - SAMPLES_Y;
-  let along = x * other.x + y * other.y;
-  let across = y * other.x - x * other.y;
-  let beyond = max(max(-along, (along - other.z) * select(1.0, 1e6, other.w > 1)), vec4f(0));
-  // The two segments compute the same number with another sign, so exactly one of them draws.
-  let side = x * (own.x - other.x) + y * (own.y - other.y);
-  let covers = beyond * beyond + across * across <= vec4f(half_width * half_width);
-  return select(vec4<bool>(false), covers & ((side < vec4f(0)) | (vec4<bool>(or_equal) & (side == vec4f(0)))), other.w > 0);
-}
-fn neighbor_draws(in: Corner) -> vec4<bool> {
-  let p = vec2f(in.at.x - scene.corner.x, scene.size.y - in.at.y + scene.corner.y);
-  let own = direction(in.ends.xy, in.ends.zw);
-  return is_nearer(p, in.ends.xy, own, in.before, 0.5 * in.width, false) | is_nearer(p, in.ends.zw, -own, in.after, 0.5 * in.width, true);
+//#if DASHES
+// The distance to the nearest dash in pixels, negative inside it. `pattern` holds it in line widths, at places evenly spread over one period.
+// TODO: GLMakie also moves the dashes next to a joint so that the joint lies in a dash.
+fn distance_to_dash(periods: f32, width: f32) -> f32 {
+  let count = pattern_count();
+  let at = fract(periods) * f32(count) + f32(count) - 0.5;
+  let place = u32(at);
+  let i = select(place, place - count, place >= count);
+  return width * mix(pattern_at(i), pattern_at(select(i + 1, 0, i + 1 == count)), fract(at));
 }
 //#end
+
+fn share_of(in: Corner) -> f32 {
+  let half = in.within.z;
+  let beyond = max(max(-in.within.x, in.within.x - in.length), 0);
+  let away = sqrt(beyond * beyond + in.within.y * in.within.y);
+  // How much of the pixel lies between the two edges.
+  var share = clamp(half + 0.5 - away, 0, min(1, 2 * half));
+  let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
+  share *= shown.x * shown.y;
+  //#if DASHES
+  share *= clamp(0.5 - distance_to_dash(in.periods, 2 * half), 0, 1);
+  //#end
+  return share;
+}
 //#end
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
-  var color = final_color(in.color);
+  var given: vec4f;
+  //#if VALUES
+  if (uses(VALUES)) { given = vec4f(in.value); }
+  //#else
+  if (lacks(VALUES)) { given = in.color; }
+  //#end
+  var color = final_color(given_color(given));
+  //#if SOLID
+  //#if VALUES
+  if (color.a <= 0) { discard; }
+  //#end
+  //#else
+  let share = share_of(in);
+  var shown = 1.0;
+  //#if HARD
+  // Of the four places in the pixel, the line gets as many as its share. The others keep their depth, so that what is behind them still shows.
+  out.samples = mask(vec4f(0.125, 0.375, 0.625, 0.875) < vec4f(share));
+  //#else
+  // A pixel without color counts too: see "Lines from the newest segment on" in `large.jl`.
+  shown = share;
+  color.a *= share;
+  //#end
   //#if PAINTED
-  color = repaint(color, 1, in.at, clamp(in.within, vec2f(-1), vec2f(1)), in.point);
+  //#if UNDER
+  // The texture begins at the corner of the scene.
+  let at = vec4f(in.at.xy + scene.corner, in.at.zw);
+  //#else
+  let at = in.at;
+  //#end
+  color = repaint(color, shown, at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
+  //#end
   //#end
   //#if SOLID
   //#else
   color.a *= presence_at(in.point);
   //#end
-  //#if VALUES
-  if (color.a <= 0) { discard; }
-  //#end
   //#if NUMBERS
   out.part = numbered(in.point);
   //#end
   paint(&out, color, in.at.z);
-  //#if HARD
-  var covers = vec4<bool>(true);
-  //#if DASHES
-  let along = in.start + in.along + dpdx(in.along) * SAMPLES_X + dpdy(in.along) * SAMPLES_Y;
-  covers = vec4f(distance_to_dash(along.x, in.width), distance_to_dash(along.y, in.width), distance_to_dash(along.z, in.width), distance_to_dash(along.w, in.width)) < vec4f(0);
-  //#end
-  //#if SOLID
-  //#else
-  covers = covers & !neighbor_draws(in);
-  //#end
-  out.samples = mask(covers);
-  //#end
   return out;
 }
 //#end
