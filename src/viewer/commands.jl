@@ -225,11 +225,26 @@ function bindings!(list, bindings)
 end
 
 """
-Make a pipeline that draws with the shader `code`, written in WGSL with the functions `vs` for the corners and
-`fs` for the pixels. A host may take some time to compile it, and leaves out what is drawn with it until then.
+What a shader for several plots can draw: the plots of a `class` that have only the features and arrays in `with`, and lack only those in `without`. `class`
+is 0 for a shader that only one kind of plot can use.
 """
-function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH)
-    return command!(list, RENDER_PIPELINE, (id, topology, samples, depth.format, depth.test, depth.writes)) do
+struct Coverage
+    class::UInt64
+    with::UInt64
+    without::UInt64
+end
+const ONE_PLOT = Coverage(0, 0, 0)
+"Whether a shader with the coverage `one` can take the place of one with the coverage `other`."
+covers(one::Coverage, other::Coverage) = one.class == other.class && other.with & ~one.with == 0 && other.without & ~one.without == 0
+halves(word::UInt64) = (word % UInt32, (word >> 32) % UInt32)
+
+"""
+Make a pipeline that draws with the shader `code`, written in WGSL with the functions `vs` for the corners and
+`fs` for the pixels. A host may take some time to compile it, and leaves out what is drawn with it until then. If the
+host has another pipeline that covers all that this one does, it takes that one and compiles nothing.
+"""
+function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH, coverage::Coverage = ONE_PLOT)
+    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), topology, samples, depth.format, depth.test, depth.writes)) do
         word!(list, length(targets))
         for target in targets
             word!(list, (target.format, target.blend))

@@ -120,6 +120,12 @@ struct Painter <: Record
 end
 Painter(region::At{Region}) = Painter(0, Items{UInt8}(region), Items{UInt32}(region), -1)
 
+# A pipeline for several plots: see `pipeline_for_several!`.
+struct SharedPipeline
+    coverage::Coverage
+    pipeline::UInt32
+end
+
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` and `given` are the sums of `made` and `given` of its
 # arrays when `group` was made.
@@ -170,6 +176,8 @@ struct Plot <: Record
     arrays::Items{UInt32}
     changed::Bool
     pipeline::UInt32
+    # Whether other plots can have the same pipeline: see `pipeline_for_several!`.
+    shares::Bool
     # The buffers of its shader, and those of the shader that draws the numbers of its pieces.
     group::UInt32
     numbers_group::UInt32
@@ -387,6 +395,7 @@ struct Core <: Record
     commands::Items{UInt32}
     # The pipelines that exist, each by the kind, the features and the arrays that its shader is for.
     pipelines::Index
+    shared::Items{SharedPipeline}
     next::UInt32
     # The size of the picture in pixels, and the pixels of a unit of the figure.
     size::NTuple{2, Int}
@@ -443,7 +452,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool)
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
@@ -679,7 +688,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, false))
+        true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot

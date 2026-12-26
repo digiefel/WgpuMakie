@@ -5,7 +5,7 @@ struct Corner {
   //#if PICTURE
   @location(0) uv: vec2f,
   //#else
-  @location(0) color: vec4f,
+  @location(4) color: vec4f,
   //#end
   //#if WORLD
   @location(1) place: vec3f,
@@ -48,10 +48,11 @@ struct Corner {
   if (is_cut(in.place)) { discard; }
   //#end
   //#if PICTURE
-  out.color = final_color(picture_at(in.uv));
+  if (uses(PICTURE)) { out.color = picture_at(in.uv); }
   //#else
-  out.color = final_color(in.color);
+  if (lacks(PICTURE)) { out.color = in.color; }
   //#end
+  out.color = final_color(out.color);
   //#if PRESENCE
   out.color.a *= plot.presence;
   //#end
@@ -67,7 +68,7 @@ struct Corner {
   //#end
   //#end
   //#if LIT
-  out.color = vec4f(lit(out.color.rgb, in.place, in.normal), out.color.a);
+  if (uses(LIT)) { out.color = vec4f(lit(out.color.rgb, in.place, in.normal), out.color.a); }
   //#end
   //#if PAINTED
   out.color = repaint(out.color, plot.presence, in.at, vec2f(0), 0);

@@ -262,7 +262,7 @@ end
 
 # ## Pipelines and groups
 
-# Make a pipeline, or take the one that another figure made from the same command.
+# Make a pipeline, or take the one that another figure made from the same command, or one that covers this one.
 function make_pipeline!(host::At{Runner}, id::UInt32, operation, stop::Address)
     key = mixed(reinterpret(UInt32, operation) % UInt64, reinterpret(UInt32, host.screen_format) % UInt64)
     place = host.words.at
@@ -271,16 +271,26 @@ function make_pipeline!(host::At{Runner}, id::UInt32, operation, stop::Address)
         place += 4
     end
     card = host.card
+    coverage = operation == ViewerCore.RENDER_PIPELINE ? ViewerCore.Coverage(whole!(host), whole!(host), whole!(host)) : ViewerCore.ONE_PLOT
     at = find(card.pipelines, key)
+    if at == 0 && coverage.class != 0
+        for shared in card.shared
+            shared.format == host.screen_format && ViewerCore.covers(shared.coverage, coverage) && (at = shared.pipeline)
+        end
+    end
     if at == 0
         made = operation == ViewerCore.RENDER_PIPELINE ? make_render_pipeline(host) : make_compute_pipeline(host)
         has_fault(card) && return nothing
         at = address(new!(card.region, made)) % Int
         put!(card.pipelines, key, at)
+        coverage.class == 0 || push!(card.shared, SharedPipeline(coverage, host.screen_format, at))
     end
     put!(host.pipelines, id % UInt64, at)
     return nothing
 end
+
+# A number of 64 bits, whose lower half comes first.
+whole!(host::At{Runner}) = (lower = id!(host); UInt64(id!(host)) << 32 | lower)
 
 # Compile the shader whose text comes next in the commands.
 function make_shader(host::At{Runner})

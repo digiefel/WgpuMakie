@@ -32,6 +32,10 @@ struct Light {
 //#end
 @group(0) @binding(0) var<uniform> scene: Scene;
 
+// A shader can draw several plots of which only some have a feature, such as a colormap. `//#if VALUES` then has what those with one need, and the `//#else`
+// that belongs to it what the others need, and both parts are in the shader. So a part that does harm to the others asks with `uses(VALUES)` or
+// `lacks(VALUES)` which plot this is. In a shader for one plot alone, the answer is always yes, because the shader has only the part for that plot.
+
 fn to_clip(p: vec3f) -> vec4f { return scene.to_clip[u32(plot.space)] * (plot.model * vec4f(p, 1)); }
 fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
 
@@ -112,17 +116,28 @@ fn color_of(value: f32) -> vec4f {
   let below = min(u32(at), last);
   return mix(colormap_at(below), colormap_at(min(below + 1u, last)), at - f32(below));
 }
-fn final_color(value: vec4f) -> vec4f { return color_of(value.x); }
 // Whether the color of a value outside of the range, or of a missing one, has no opacity. The colormap is not needed for this.
-fn shows_nothing(value: vec4f) -> bool {
-  if (value.x < plot.colorrange.x) { return plot.lowclip.a <= 0; }
-  if (value.x > plot.colorrange.y) { return plot.highclip.a <= 0; }
-  return !(value.x >= plot.colorrange.x && value.x <= plot.colorrange.y) && plot.nan_color.a <= 0;
+fn value_shows_nothing(value: f32) -> bool {
+  if (value < plot.colorrange.x) { return plot.lowclip.a <= 0; }
+  if (value > plot.colorrange.y) { return plot.highclip.a <= 0; }
+  return !(value >= plot.colorrange.x && value <= plot.colorrange.y) && plot.nan_color.a <= 0;
 }
-//#else
-fn final_color(color: vec4f) -> vec4f { return color; }
-fn shows_nothing(color: vec4f) -> bool { return color.a <= 0; }
 //#end
+// The color of a piece from what `color_at` gives: a color, or a value in the place of its red.
+fn final_color(given: vec4f) -> vec4f {
+  var color = given;
+  //#if VALUES
+  if (uses(VALUES)) { color = color_of(given.x); }
+  //#end
+  return color;
+}
+fn shows_nothing(given: vec4f) -> bool {
+  var nothing = given.a <= 0;
+  //#if VALUES
+  if (uses(VALUES)) { nothing = value_shows_nothing(given.x); }
+  //#end
+  return nothing;
+}
 
 //#if PICTURE
 // The color or the value of the picture at `uv`, from (0, 0) to (1, 1): of the nearest place, or mixed from four.

@@ -6,6 +6,16 @@
 #     //#if DASHES
 #     edge = max(edge, distance_to_dash(…));
 #     //#end
+#
+# A webpage with many plots would compile many shaders then. So one shader can draw several small plots of a figure, or of a webpage, and has what all of them
+# need. If one has a colormap and the other doesn't, the shader has the lines for both cases and asks for each plot which of them it needs:
+#
+#     plots                                    shader
+#     letters                                  letters
+#     letters, circles                         letters + circles
+#     letters, circles, circles with a map     letters + circles + colormap
+#
+# `pipeline_for_several!` in `frame.jl` makes these shaders.
 
 # The features, one bit each: clip planes, colors from a colormap, colors from a picture, dashes, a plot without transparency
 # whose shader finds what it covers of a pixel, shapes from curves, a stroke or a glow around shapes, the three computations of `lengths.wgsl`, a plot
@@ -39,6 +49,12 @@ struct ShaderPart{Text} <: Record
     text::Text
 end
 
+# `uses(CURVES)` becomes `uses(32u)`, with the bit of the feature.
+function asks_for_feature(call)
+    name, feature = match(r"(\w+)\((\w+)\)", call)
+    return "$name($(1 << (findfirst(==(feature), FEATURES)::Int - 1))u)"
+end
+
 # Cut the file `name` into its parts, without comments and indentation. This runs while Julia compiles the package.
 function shader_parts(name)
     path = joinpath(@__DIR__, "shaders", name)
@@ -65,7 +81,7 @@ function shader_parts(name)
             cut!()
             pop!(open)
         else
-            line = strip(first(split(line, "//")))
+            line = replace(strip(first(split(line, "//"))), r"\b(uses|lacks)\((\w+)\)" => asks_for_feature)
             isempty(line) || println(text, line)
         end
     end
@@ -88,7 +104,7 @@ end
 const NAME = r"\b[A-Za-z_]\w*"
 # The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. `painted` is the function of a painter. The last three are the functions that the
 # graphics card starts.
-const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "COVERS", "lengths", "list", "farthest", "bits", "blocks", "Block", "pixels", "limits", "painted", "values", "mixer", "vs", "fs", "main"]
+const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "COVERS", "uses", "lacks", "lengths", "list", "farthest", "bits", "blocks", "Block", "pixels", "limits", "painted", "values", "mixer", "vs", "fs", "main"]
 
 # Give each name that `texts` declare a short one, the shortest to those that come most often. `kept` keep theirs.
 function short_names(texts::Vector{String}, kept)
@@ -149,9 +165,10 @@ end
     end
 end
 
-function text!(bytes::List{UInt8}, parts::Constants{<:ShaderPart}, features::Features)
+# Write the parts for plots of which some have the features `with` and some lack the features `without`.
+function text!(bytes::List{UInt8}, parts::Constants{<:ShaderPart}, with::Features, without::Features = ~with)
     for part in parts
-        part.with & ~features == 0 && part.without & features == 0 && text!(bytes, part.text)
+        part.with & ~with == 0 && part.without & ~without == 0 && text!(bytes, part.text)
     end
     return nothing
 end

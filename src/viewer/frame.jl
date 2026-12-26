@@ -342,6 +342,8 @@ function features_of(core::At{Core}, plot::At{Plot})
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
     end
+    ## A shader for circles alone is shorter, but it draws nothing else.
+    plot.shares && (features &= ~ROUND)
     plot.way == IN_PARTS && (features |= LISTED)
     plot.way == WITH_FEWER_POINTS && (features |= THINNED)
     features & (LIT | CUT) != 0 && (features |= WORLD)
@@ -469,7 +471,14 @@ function update!(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
     plot.changed || return nothing
+    plot.shares = false
     features = features_of(core, plot)
+    pipeline = UInt32(0)
+    if can_share(core, plot, kind, features)
+        plot.shares = true
+        features = features_of(core, plot)
+        pipeline = pipeline_for_several!(core, plot, kind, features)
+    end
     if has_array(plot, kind.roles.position)
         plot.values[4 * place(kind, kind.roles.position) + 1] = Float32(array_of(core, plot, kind.roles.position).source.width)
     end
@@ -478,9 +487,14 @@ function update!(core::At{Core}, plot::At{Plot})
         first = 4 * place(kind, kind.roles.color)
         plot.values[first + 1], plot.values[first + 2] = Float32(color.size[1]), Float32(color.size[2])
     end
+    if plot.shares
+        needs = needs_of(plot, kind, features)
+        set_value!(plot, kind.roles.has, 1, Float32(needs & 0xffffff))
+        set_value!(plot, kind.roles.has, 2, Float32(needs >> FIRST_ARRAY_BIT))
+    end
     send!(core, plot.uniform, plot.values, plot.pipeline == 0)
     is_as_pixels(plot) && (features = pixel_features(core, plot) | DEPTH)
-    pipeline = pipeline_for!(core, plot, kind, is_as_pixels(plot) ? PIXELS_SHADER : kind.shader, features)
+    pipeline == 0 && (pipeline = pipeline_for!(core, plot, kind, is_as_pixels(plot) ? PIXELS_SHADER : kind.shader, features))
     is_new = features & DASHES != 0 && make_room!(core, plot)
     plot.way == ALL_PIECES || (is_new |= make_room!(core, plot, plot.selection))
     if pipeline != plot.pipeline || made != plot.drawn_with || is_new
@@ -511,6 +525,13 @@ function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::
     list = empty!(core.resources)
     push!(list, core.figure.scenes[plot.scene].uniform)
     push!(list, plot.uniform)
+    if plot.shares && features == features_of(core, plot)
+        ## The shader reads an array that the plot lacks for other plots only, so any array can take its place.
+        for i in 1:length(kind.attributes)
+            is_shared_array(kind.attributes[i]) && push!(list, array_of(core, plot, has_array(plot, i) ? i : kind.roles.position).buffer)
+        end
+        return list
+    end
     for i in 1:length(kind.attributes)
         is_read(kind.attributes[i], features) && has_array(plot, i) && push!(list, array_of(core, plot, i).buffer)
     end
@@ -535,13 +556,101 @@ end
 # their own and 16 ms without.
 const MANY_LAYERS = 1000
 
+# ### One shader for several plots
+#
+# Compiling a shader takes 0.1 s in Safari, and one that draws several kinds of small plots takes little longer. So if a figure needs a new shader, it gets one for
+# all of its plots that can share it. A plot that comes later takes a shader that is there already, if that has all it needs, and so does another figure of the
+# same webpage: the host looks for one.
+#
+# Plots share a shader if they have the same *class*: their kind, and the way in which the graphics card joins their colors with those behind them. A plot with many
+# pieces has a shader for itself, which is faster.
+
+# What a plot needs of a shader: the bits of its features that not all plots of its kind have, and of its arrays.
+function needs_of(plot::At{Plot}, kind::At{<:Kind}, features::Features)
+    needs, bit = features & kind.shares, FIRST_ARRAY_BIT
+    for i in 1:length(kind.attributes)
+        is_shared_array(kind.attributes[i]) || continue
+        has_array(plot, i) && (needs |= UInt64(1) << bit)
+        bit += 1
+    end
+    return needs
+end
+# All bits that `needs_of` can give.
+function all_needs(kind::At{<:Kind})
+    needs, bit = kind.shares, FIRST_ARRAY_BIT
+    for attribute in kind.attributes
+        is_shared_array(attribute) || continue
+        needs |= UInt64(1) << bit
+        bit += 1
+    end
+    return needs
+end
+class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features) = mixed(mixed(plot.kind % UInt64, features & ~kind.shares), UInt64(plot.overdraw))
+
+# Whether the plot can share a shader. Markers with straight sides can't: only as triangles do they fill all pixels between two that touch.
+function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
+    kind.shares != 0 && plot.way == ALL_PIECES && features & (PAINTED | SOLID) == 0 && has_array(plot, kind.roles.position) && count_pieces(core, plot) < MANY_LAYERS || return false
+    for i in 1:length(kind.attributes)
+        attribute = kind.attributes[i]
+        is_shared_array(attribute) && has_array(plot, i) && i != kind.roles.position || continue
+        array_of(core, plot, i).source == shared_source(attribute, features & VALUES != 0) || return false
+    end
+    return array_of(core, plot, kind.roles.position).source.element == DECIMAL
+end
+
+# A pipeline for this plot and all others of the figure that can share it.
+function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
+    class, all = class_of(plot, kind, features), all_needs(kind)
+    with = needs_of(plot, kind, features)
+    without = all & ~with
+    for shared in core.shared
+        covers(shared.coverage, Coverage(class, with, without)) && return shared.pipeline
+    end
+    for other in core.figure.plots
+        other.exists && other.kind == plot.kind && other.overdraw == plot.overdraw && count_pieces(core, other) > 0 || continue
+        its_features = features_of(core, other)
+        can_share(core, other, kind, its_features) || continue
+        its_features &= ~ROUND
+        class_of(other, kind, its_features) == class || continue
+        needs = needs_of(other, kind, its_features)
+        with |= needs
+        without |= all & ~needs
+    end
+    id = new_id!(core)
+    coverage = Coverage(class, with, without)
+    push!(core.shared, SharedPipeline(coverage, id))
+    bindings = empty!(core.bindings)
+    push!(bindings, Binding(READS_UNIFORM, VERTEX | FRAGMENT), Binding(READS_UNIFORM, VERTEX | FRAGMENT))
+    for attribute in kind.attributes
+        is_shared_array(attribute) && push!(bindings, Binding(READS_BUFFER, attribute.stages & UInt8(VERTEX | FRAGMENT)))
+    end
+    shared_text!(empty!(core.shader), kind, with | features & ~kind.shares, without | ~features & ~all)
+    drawing_pipeline!(core, plot, kind, id, features, false, coverage)
+    return id
+end
+
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
 function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::Features)
     computes = features & COMPUTES != 0
     ## A computation needs only the places of the pieces, and not their colors.
     computes && (features &= ~PAINTED)
-    ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
-    covers = !computes && count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot)
+    covers = covers_others(core, plot, features)
+    key = describe_shader!(core, plot, kind, features, covers)
+    known = find(core.pipelines, key)
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, key, Int(id))
+    shader_text!(empty!(core.shader), kind, body, core.sources, features, covers, plot.painter.text)
+    computes ? compute_pipeline!(core.commands, id, core.shader, core.bindings) : drawing_pipeline!(core, plot, kind, id, features, covers)
+    return id
+end
+
+# A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
+covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot)
+
+# Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
+function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
+    computes = features & COMPUTES != 0
     key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1)
     features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
     sources = empty!(core.sources)
@@ -563,25 +672,22 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
         push!(bindings, Binding(READS_VOLUME, FRAGMENT))
         push!(bindings, Binding(MIXES_VALUES, FRAGMENT))
     end
-    known = find(core.pipelines, key)
-    known == 0 || return known % UInt32
-    id = new_id!(core)
-    put!(core.pipelines, key, Int(id))
-    shader_text!(empty!(core.shader), kind, body, sources, features, covers, plot.painter.text)
-    if computes
-        compute_pipeline!(core.commands, id, core.shader, bindings)
+    return key
+end
+
+# Make the pipeline that draws with `core.shader` and `core.bindings`.
+function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id::UInt32, features::Features, covers::Bool, coverage::Coverage = ONE_PLOT)
+    bindings = core.bindings
+    depth = plot.overdraw ? Depth(DEPTH32, ALWAYS, false) : Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
+    topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
+    if features & SEE_THROUGH != 0
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth, coverage)
+    elseif features & NUMBERS != 0
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, coverage)
     else
-        depth = plot.overdraw ? Depth(DEPTH32, ALWAYS, false) : Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
-        topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
-        if features & SEE_THROUGH != 0
-            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth)
-        elseif features & NUMBERS != 0
-            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth)
-        else
-            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth)
-        end
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth, coverage)
     end
-    return id
+    return nothing
 end
 # ## Dashes
 

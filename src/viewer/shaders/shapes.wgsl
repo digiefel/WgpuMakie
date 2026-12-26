@@ -78,10 +78,11 @@ fn corner_of(i: u32, corner: u32) -> Corner {
 
   // Where the corner is, from the center of the marker, as a share of its size.
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
+  var local: vec2f;
   //#if SOLID
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
-  var local = plot.filled * (side - 0.5);
+  local = plot.filled * (side - 0.5);
   if (plot.shape == 3) {
     local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner);
   }
@@ -106,24 +107,28 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   //#end
   //#end
   //#if CURVES
-  // The rectangle fits the outline tightly. That of a letter has less than half the pixels of the rectangle that Makie gives it.
-  var box = vec4f(0, 0, 1, 1);
-  //#if TESTS
+  if (uses(CURVES)) {
+    // The rectangle fits the outline tightly. That of a letter has less than half the pixels of the rectangle that Makie gives it.
+    var box = vec4f(0, 0, 1, 1);
+    //#if TESTS
+    //#else
+    let outline = u32(outline_at(i));
+    if (curve_at(outline) == 0) { return out; }
+    //#if PAINTED
+    //#else
+    box = vec4f(curve_at(outline + 1), curve_at(outline + 2), curve_at(outline + 3), curve_at(outline + 4));
+    //#end
+    //#end
+    out.uv = mix(box.xy - room / out.pixels, box.zw + room / out.pixels, vec2f(side.x, 1 - side.y));
+    local = vec2f(out.uv.x - 0.5, 0.5 - out.uv.y);
+  }
   //#else
-  let outline = u32(outline_at(i));
-  if (curve_at(outline) == 0) { return out; }
-  //#if PAINTED
-  //#else
-  box = vec4f(curve_at(outline + 1), curve_at(outline + 2), curve_at(outline + 3), curve_at(outline + 4));
-  //#end
-  //#end
-  out.uv = mix(box.xy - room / out.pixels, box.zw + room / out.pixels, vec2f(side.x, 1 - side.y));
-  let local = vec2f(out.uv.x - 0.5, 0.5 - out.uv.y);
-  //#else
-  // The rectangle fits the shape tightly, which leaves fewer empty pixels: with many markers above each other, that halves the time. The
-  // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
-  let local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
-  out.uv = 0.5 + vec2f(local.x, -local.y);
+  if (lacks(CURVES)) {
+    // The rectangle fits the shape tightly, which leaves fewer empty pixels: with many markers above each other, that halves the time. The
+    // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
+    local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
+    out.uv = 0.5 + vec2f(local.x, -local.y);
+  }
   //#end
   //#end
   out.at = center + right * local.x * size.x + up * local.y * size.y;
@@ -150,20 +155,20 @@ fn curve_at(i: u32) -> f32 { return outlines_at(i); }
 fn filled(in: Corner, uv: vec2f, pixel: vec2f) -> f32 {
   return covered_share(u32(outline_at(in.piece)), uv - 0.5 * pixel, pixel);
 }
-// How far a place lies inside of the shape, in pixels, negative outside.
-fn inside_shape(in: Corner, uv: vec2f) -> f32 { return inside_outline(in, uv, filled(in, uv, pixel_of(in))); }
-// The same, if the outline covers this `share` of the pixel.
+// How far a place lies inside of the outline, in pixels, negative outside. The outline covers this `share` of the pixel.
 fn inside_outline(in: Corner, uv: vec2f, share: f32) -> f32 {
+  var inside = share - 0.5;
   //#if RIM
-  let far = distance_to_outline(u32(outline_at(in.piece)), uv, in.pixels);
-  return select(-far, far, share > 0.5);
-  //#else
-  return share - 0.5;
+  if (uses(RIM)) {
+    let far = distance_to_outline(u32(outline_at(in.piece)), uv, in.pixels);
+    inside = select(-far, far, share > 0.5);
+  }
   //#end
+  return inside;
 }
 //#else
-// How far a place lies inside of the shape, in pixels, negative outside.
-fn inside_shape(in: Corner, uv: vec2f) -> f32 {
+// How far a place lies inside of a shape with a formula, in pixels, negative outside.
+fn inside_formula(in: Corner, uv: vec2f) -> f32 {
   let half = 0.5 * plot.filled * in.pixels;
   let p = (uv - 0.5) * in.pixels;
   switch u32(plot.shape) {
@@ -204,6 +209,16 @@ fn inside_shape(in: Corner, uv: vec2f) -> f32 {
   }
 }
 //#end
+// How far a place lies inside of the shape, in pixels, negative outside.
+fn inside_shape(in: Corner, uv: vec2f) -> f32 {
+  var inside: f32;
+  //#if CURVES
+  if (uses(CURVES)) { inside = inside_outline(in, uv, filled(in, uv, pixel_of(in))); }
+  //#else
+  if (lacks(CURVES)) { inside = inside_formula(in, uv); }
+  //#end
+  return inside;
+}
 
 //#if WRITTEN
 fn distance_to_line(p: vec2f, a: vec2f, b: vec2f) -> f32 {
@@ -249,13 +264,17 @@ fn pixel_of(in: Corner) -> vec2f { return max(fwidth(in.uv), vec2f(1e-6)); }
 fn soft_step(edge: f32, far: f32) -> f32 { return smoothstep(edge - 0.70710678, edge + 0.70710678, far); }
 
 fn fill_color(in: Corner) -> vec4f {
+  var given: vec4f;
   //#if PICTURE
-  // A picture is stored column by column.
-  let place = mix(region_at(in.piece).xy, region_at(in.piece).zw, clamp(in.uv, vec2f(0), vec2f(1)));
-  return final_color(picture_at(place.yx));
+  if (uses(PICTURE)) {
+    // A picture is stored column by column.
+    let place = mix(region_at(in.piece).xy, region_at(in.piece).zw, clamp(in.uv, vec2f(0), vec2f(1)));
+    given = picture_at(place.yx);
+  }
   //#else
-  return final_color(color_at(in.piece));
+  if (lacks(PICTURE)) { given = color_at(in.piece); }
   //#end
+  return final_color(given);
 }
 
 @fragment fn fs(in: Corner) -> Painted {
@@ -272,68 +291,80 @@ fn fill_color(in: Corner) -> vec4f {
   let stroke = plot.strokewidth * scene.px;
 
   //#if HARD
-  let right = dpdx(in.uv);
-  let down = dpdy(in.uv);
-  let x = in.uv.x + right.x * SAMPLES_X + down.x * SAMPLES_Y;
-  let y = in.uv.y + right.y * SAMPLES_X + down.y * SAMPLES_Y;
-  let inside = vec4f(
-    inside_shape(in, vec2f(x.x, y.x)),
-    inside_shape(in, vec2f(x.y, y.y)),
-    inside_shape(in, vec2f(x.z, y.z)),
-    inside_shape(in, vec2f(x.w, y.w)),
-  );
-  // A marker without a color is a hole inside its stroke.
-  let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
-  let covers = (inside > vec4f(-max(stroke, 0))) & (inside < vec4f(hole));
-  out.samples = mask(covers);
-  if (out.samples == 0) { discard; }
-  let covered = select(vec4f(0), vec4f(1), covers);
-  let on_stroke = select(vec4f(0), covered, inside < vec4f(max(-stroke, 0)));
-  out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, dot(on_stroke, vec4f(1)) / dot(covered, vec4f(1))), 1);
-  //#else
-
-  //#if WRITTEN
-  var color = vec4f(fill.rgb, fill.a * written(in));
-  //#else
-  //#if CURVES
-  let share = filled(in, in.uv, pixel_of(in));
-  let inside = inside_outline(in, in.uv, share);
-  //#else
-  let inside = inside_shape(in, in.uv);
-  let share = soft_step(max(-stroke, 0), inside);
-  //#end
-  var color = vec4f(fill.rgb, fill.a * share);
-  //#if RIM
-  if (stroke != 0) {
-    let on_stroke = soft_step(min(-stroke, 0), inside) - soft_step(max(-stroke, 0), inside);
-    let line = strokecolor_at(in.piece);
-    let behind = select(color, vec4f(line.rgb, 0), inside < -0.5 * stroke);
-    color = mix(behind, line, on_stroke);
+  if (uses(HARD)) {
+    let right = dpdx(in.uv);
+    let down = dpdy(in.uv);
+    let x = in.uv.x + right.x * SAMPLES_X + down.x * SAMPLES_Y;
+    let y = in.uv.y + right.y * SAMPLES_X + down.y * SAMPLES_Y;
+    let inside = vec4f(
+      inside_shape(in, vec2f(x.x, y.x)),
+      inside_shape(in, vec2f(x.y, y.y)),
+      inside_shape(in, vec2f(x.z, y.z)),
+      inside_shape(in, vec2f(x.w, y.w)),
+    );
+    // A marker without a color is a hole inside its stroke.
+    let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
+    let covers = (inside > vec4f(-max(stroke, 0))) & (inside < vec4f(hole));
+    out.samples = mask(covers);
+    if (out.samples == 0) { discard; }
+    let covered = select(vec4f(0), vec4f(1), covers);
+    let on_stroke = select(vec4f(0), covered, inside < vec4f(max(-stroke, 0)));
+    out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, dot(on_stroke, vec4f(1)) / dot(covered, vec4f(1))), 1);
   }
-  if (plot.glowwidth > 0) {
-    let far = (abs(inside) - stroke) / (plot.glowwidth * scene.px);
-    let glow = vec4f(plot.glowcolor.rgb, plot.glowcolor.a * clamp(1 - far, 0, 1));
-    color = mix(glow, color, soft_step(-stroke, inside));
-  }
-  //#end
-  //#if PRESENCE
-  color.a *= presence_at(in.piece);
-  //#end
-  //#end
-  //#if PAINTED
-  //#if RIM
-  let shown = color.a;
   //#else
-  let shown = color.a / max(fill.a, 1e-6);
-  //#end
-  color = repaint(color, shown, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
-  //#end
-  if (color.a <= 0.001) { discard; }
-  //#if NUMBERS
-  if (color.a <= FAINT) { discard; }
-  out.part = numbered(in.piece);
-  //#end
-  paint(&out, color, in.at.z);
+  if (lacks(HARD)) {
+    //#if HARD
+    out.samples = 15;
+    //#end
+    //#if WRITTEN
+    var color = vec4f(fill.rgb, fill.a * written(in));
+    //#else
+    var share: f32;
+    var inside: f32;
+    //#if CURVES
+    if (uses(CURVES)) {
+      share = filled(in, in.uv, pixel_of(in));
+      inside = inside_outline(in, in.uv, share);
+    }
+    //#else
+    if (lacks(CURVES)) {
+      inside = inside_formula(in, in.uv);
+      share = soft_step(max(-stroke, 0), inside);
+    }
+    //#end
+    var color = vec4f(fill.rgb, fill.a * share);
+    //#if RIM
+    if (stroke != 0) {
+      let on_stroke = soft_step(min(-stroke, 0), inside) - soft_step(max(-stroke, 0), inside);
+      let line = strokecolor_at(in.piece);
+      let behind = select(color, vec4f(line.rgb, 0), inside < -0.5 * stroke);
+      color = mix(behind, line, on_stroke);
+    }
+    if (plot.glowwidth > 0) {
+      let far = (abs(inside) - stroke) / (plot.glowwidth * scene.px);
+      let glow = vec4f(plot.glowcolor.rgb, plot.glowcolor.a * clamp(1 - far, 0, 1));
+      color = mix(glow, color, soft_step(-stroke, inside));
+    }
+    //#end
+    //#if PRESENCE
+    color.a *= presence_at(in.piece);
+    //#end
+    //#end
+    //#if PAINTED
+    //#if RIM
+    let shown = color.a;
+    //#else
+    let shown = color.a / max(fill.a, 1e-6);
+    //#end
+    color = repaint(color, shown, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
+    //#end
+    if (color.a <= 0.001) { discard; }
+    //#if NUMBERS
+    if (color.a <= FAINT) { discard; }
+    out.part = numbered(in.piece);
+    //#end
+    paint(&out, color, in.at.z);
+  }
   //#end
   //#end
   return out;
