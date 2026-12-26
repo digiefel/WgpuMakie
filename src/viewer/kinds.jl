@@ -429,10 +429,8 @@ function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::S
     name, type = NAMES[attribute.name].text, VectorType(attribute.width)
     if !is_many(source)
         text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return plot.", name, t"; }\n")
-        key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = false;\n")
         return nothing
     end
-    key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = true;\n")
     text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> ", name, t": array<")
     source.element == DECIMAL ? text!(bytes, t"f32") : text!(bytes, t"u32")
     text!(bytes, t">;\n")

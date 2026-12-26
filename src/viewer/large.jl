@@ -117,7 +117,7 @@ const LARGE = 250_000
 #     1,000,000   15.2     11.0      11.2 *       8.7      5.6      10.5 *    7.5      6.3 *    10.9      7.5 *
 #     3,000,000   59       34        19.5 *      26       15        18.9 *   30       15.6 *    35       18.0 *
 #     10,000,000 211      167        47   *      92       50        36.5 *  127       48.7 *   185       53.3 *
-const LARGE_ROUND, LARGE_REVERSED, FEWEST_REVERSED = 1_000_000, 100_000, 1000
+const LARGE_ROUND, LARGE_REVERSED, FEWEST_REVERSED = 1_000_000, 10_000, 100
 # The segments of a line in space hide each other less than markers do, so they have a limit of their own. A mesh scatter plot counts
 # the triangles of all its meshes. The same measurement, for balls of 98 triangles:
 #

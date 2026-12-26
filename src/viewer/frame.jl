@@ -313,6 +313,7 @@ function features_of(core::At{Core}, plot::At{Plot})
         color.source.width == 1 && has_array(plot, roles.colormap) && (features |= VALUES)
     end
     has_array(plot, roles.pattern) && (features |= DASHES)
+    kind.pieces == EACH_SEGMENT && has_array(plot, roles.width) && (features |= WIDTHS)
     (has_array(plot, roles.presence) || value_of(plot, kind, roles.presence) < 1) && (features |= PRESENCE)
     if kind.pieces == EACH_POINT
         has_array(plot, roles.outlines) && value_of(plot, kind, roles.shape) == 3 && (features |= CURVES)
