@@ -17,13 +17,15 @@ if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoVi
 const start = (section, el) => section(el).catch(error => console.error(error))
 demos(document.getElementById('demos'))
 steps(document.querySelector('.up'), document.querySelector('.down'))
-await start(stars, document.getElementById('stars'))
+const finish = await start(stars, document.getElementById('stars'))
 
-// The other sections wait until the reader comes near the line, because the stars at the top turn, and would stop at each shader that the browser compiles. Then
-// they begin one after another, or when the reader comes near them. All heavy work waits while the reader scrolls.
-let turn = near(document.getElementById('line'), 1.5)
+// The other sections begin one after another while the stars light up, or when the reader comes near them. All heavy work waits while the reader scrolls.
+let turn = Promise.resolve()
+const started = []
 for (const [section, id] of [[line, 'line'], [show, 'show'], [plots2d, 'flat'], [plots3d, 'kinds'], [logo, 'makie']]) {
   const el = document.getElementById(id)
   turn = Promise.race([turn, near(el)]).then(() => calm(el)).then(() => start(section, el))
+  started.push(turn)
 }
+Promise.all(started).then(finish)
 start(size, document.getElementById('size'))
