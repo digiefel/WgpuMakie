@@ -71,6 +71,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
   }
   const show = (now = performance.now() / 1000) => {
+    // Safari would show its last three pictures in turn.
+    if (card.isLost) return false
     // A new size has cleared the canvas, so it needs a picture at once.
     if (unfinished > 1 && size === `${canvas.width} ${canvas.height}`) {
       // A page that draws at each refresh does so before the second one.

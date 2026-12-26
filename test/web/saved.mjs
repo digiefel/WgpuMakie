@@ -224,6 +224,17 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   const changed = await show("() => { figures['arc-2'].content[0].scene.plots[0].change({ height: 0.5 }); return [figures['arc-1'], figures['arc-2'], 0.5] }")
   check('a parameter changes a transition', await difference(changed, higher) === 0)
   check('a plot disappears', await difference(still, await show("() => { animation.content[0].scene.plots[0].change({ visible: false }); return [animation] }")) > 0.01)
+  const [begun, handedIn] = await page.evaluate(async () => {
+    const [create, submit] = [GPUDevice.prototype.createCommandEncoder, GPUQueue.prototype.submit], [plot] = figures.animation.content[0].scene.plots
+    let begun = 0, handedIn = 0
+    GPUDevice.prototype.createCommandEncoder = function (...values) { begun++; return create.apply(this, values) }
+    GPUQueue.prototype.submit = function (lists) { handedIn += lists.length; return submit.call(this, lists) }
+    for (let k = 0; k < 5; k++) { plot.change({ green: k / 5 }); viewer.draw(figures.animation); await new Promise(requestAnimationFrame) }
+    Object.assign(GPUDevice.prototype, { createCommandEncoder: create }); GPUQueue.prototype.submit = submit
+    return [begun, handedIn]
+  })
+  // Safari takes the graphics card away from a page after 1000 lists that it never got.
+  check('the graphics card gets each list of commands that a figure begins', begun > 0 && begun === handedIn, begun, handedIn)
   // The graphics card finishes a picture when the test says so.
   const busy = await page.evaluate(async () => {
     const canvas = document.querySelector('canvas'), { before, after } = figures, real = GPUQueue.prototype.onSubmittedWorkDone, finish = []

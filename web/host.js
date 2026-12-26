@@ -54,8 +54,7 @@ export class Host {
     each((operation, from) => USES.has(operation) && used.add(this.pipelines.get(words[from])))
     const hides = isHidden([...used])
     this.hidden = hides ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
-    this.encoder = this.device.createCommandEncoder()
-    this.pass = this.computing = null
+    this.list = this.pass = this.computing = null
     each((operation, from, to) => PIPELINES.has(operation) || operation.call(this, words.subarray(from, to), floats.subarray(from, to)))
     return hides
   }
@@ -109,6 +108,11 @@ export class Host {
     for (const { texture } of this.textures.values()) texture.destroy()
   }
 
+  /**
+   * The list of commands for the graphics card, which begins with the first one. Many runs have none, because they only write values. Safari takes the graphics card
+   * away from a page after 1000 lists that were never handed in.
+   */
+  get encoder() { return this.list ??= this.device.createCommandEncoder() }
   view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.context.getCurrentTexture()).createView() }
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
