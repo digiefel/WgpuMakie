@@ -49,15 +49,16 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([program ?? load(), device(fail)])
   const core = (await WebAssembly.instantiate(module, {})).exports
   // `ask` asks the core for the last picture again. `waits` says that this picture still has to reach the canvas.
-  let id, host, ask, waits, isPartial, all, frame = 0
+  let id, host, ask, waits, isPartial, all, isAsked, frame = 0
   // How many pictures the graphics card has yet to finish, and the size of the last one.
   let unfinished = 0, size
   // The time in the figure stands still while the page compiles shaders.
   let time, before
+  const drawAll = value => core.viewer_draw_all(id, all = value)
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'))
-    ask = before = undefined, waits = false, all = 1, time = 0
-    core.viewer_draw_all(id, 1)
+    ask = before = undefined, waits = isAsked = false, time = 0
+    drawAll(1)
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
@@ -84,13 +85,14 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     if (!isCompiling) time += now - (before ?? now)
     before = now
     if (waits && isCompiling) return true
-    const { next, wasHidden } = run(ask.answer(), (next, lacks) => { isPartial = lacks; return lacks && (ask.isSaved || next > 0) })
+    if (isAsked && !isCompiling) { drawAll(0); isAsked = false }
+    const { next, wasHidden } = run(ask.answer(), (next, lacks) => { isPartial = lacks; return lacks && (!all || ask.isSaved || next > 0) })
     isPartial &&= !wasHidden
-    // The shaders that find the visible pieces are still missing, or it is time to ask for them.
-    if (wasHidden ? !all : all && !host.isCompiling()) {
-      core.viewer_draw_all(id, all = +!all)
-      frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
-    } else waits = wasHidden
+    waits = wasHidden && all > 0
+    // The canvas has its first frame, so ask for the other shaders.
+    if (!wasHidden && all && !host.isCompiling()) { drawAll(0); frame ||= requestAnimationFrame(() => { frame = 0; show(before) }) }
+    // They are missing, so the frames until `ready` have all pieces.
+    if (wasHidden && !all) { drawAll(1); isAsked = true }
     if (!wasHidden) {
       size = `${canvas.width} ${canvas.height}`
       unfinished++

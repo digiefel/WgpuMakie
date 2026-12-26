@@ -195,7 +195,7 @@ const USES = new Set(OPERATIONS.filter(operation => /^(DISPATCH|DRAW)/.test(oper
 
 // Start to draw with a pipeline, if its shader is compiled.
 Host.prototype.use = function (pipeline, group) {
-  const { made } = this.pipelines.get(pipeline)
+  const made = !this.hidden && this.pipelines.get(pipeline).made
   if (made) { this.pass.setPipeline(made); this.pass.setBindGroup(0, this.groups.get(group)) }
   return !!made
 }
