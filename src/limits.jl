@@ -73,7 +73,7 @@ function limits_on_card(plot, (left, right))
     id = UInt64(objectid(plot))
     @lock FIGURE_LOCK for screen in Makie.root(scene).current_screens
         ## Julia can't read the points on the card of a webpage.
-        screen isa JuliaScreen && isopen(screen) && screen.drawing isa Desktop.Figure || continue
+        screen isa Screen && isopen(screen) && screen.drawing isa Desktop.Figure || continue
         (; description) = screen
         haskey(description.plots, id) && haskey(description.arrays, (id, "position")) || continue
         ## If the points have changed since, Julia doesn't tell the library now: the figure may be in the middle of a change.

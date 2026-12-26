@@ -36,7 +36,7 @@ struct Selection
     plots::Vector{Pair{AbstractPlot, Vector{Int}}}
 end
 
-"The tools of a [`JuliaScreen`](@ref)."
+"The tools of a [`Screen`](@ref)."
 mutable struct Tools
     # The scene with the selection, and in it those of the bar and of the note.
     const scene::Scene

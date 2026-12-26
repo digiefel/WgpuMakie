@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<!-- The home page of WgpuMakie. The other files draw its figures with the renderer of WgpuMakie. -->
+<html lang="en" style="background:#0b0b0e">
+<head>
+<meta charset="utf-8">
+<title>WgpuMakie</title>
+<meta name="description" content="Interactive plots with up to millions of points, in desktop applications or on the web. Made in Julia with Makie, and drawn on the GPU.">
+<meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2317171b'/%3E%3Cpath fill='none' stroke='%23ececee' stroke-width='2.6' d='M16 5c8 4 8 18 0 22c-8-4-8-18 0-22zM6 12c4 8 16 8 20 0M6 20c4-8 16-8 20 0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main>
+<section class="scroll" id="stars" data-lock>
+  <div class="stage">
+    <canvas aria-hidden="true"></canvas>
+    <div class="card first">
+      <h1>WgpuMakie</h1>
+      <a class="makie" href="https://makie.org/">A backend for <img src="pictures/makie.svg" width="118" height="48" alt="Makie"></a>
+      <p>Interactive plots with up to millions of points, in desktop applications or on the web. Made in Julia with Makie, and drawn on the GPU.</p>
+      <div class="buttons"><a class="button" href="#install">Install</a><a class="button quiet" href="https://github.com/digiefel/WgpuMakie">Source code</a></div>
+    </div>
+    <div class="card">
+      <h2>Animated transitions between figures</h2>
+      <pre>ax = Axis(fig[1, 1]; xreversed = true)
+scatter!(ax, longitude, latitude;
+    color, markersize)</pre>
+    </div>
+    <div class="card">
+      <h2>Computed live on the GPU</h2>
+      <pre>ax = Axis(fig[1, 1]; yreversed = true)
+scatter!(ax, colour, brightness;
+    color, markersize)</pre>
+    </div>
+    <div class="card">
+      <h2>Even between different types of plots</h2>
+      <pre>barplot!(fig[1, 1], counts)
+barplot!(fig[2, 2], counts2;
+    direction = :x)</pre>
+    </div>
+    <p class="live" hidden><output></output> points in view</p>
+  </div>
+</section>
+
+<section class="scroll" id="line" data-steps="4">
+  <div class="stage">
+    <canvas aria-hidden="true"></canvas>
+    <canvas class="scale" aria-hidden="true"></canvas>
+    <div class="title">
+      <h2>Explore large datasets interactively</h2>
+      <p class="live"><output>10,000,000</output> points in view</p>
+    </div>
+  </div>
+</section>
+
+<section class="scroll" id="show">
+  <div class="stage">
+    <canvas aria-hidden="true"></canvas>
+    <h2 class="card" data-until="2">Turn one plot into another</h2>
+    <h2 class="card" data-until="5">Move between 2D and 3D</h2>
+    <h2 class="card" data-until="6">Change it while you watch</h2>
+    <div class="card" data-until="7"><h2>Animate every element</h2><p class="hint mouse">Push the markers with the pointer, or drag to turn them</p><p class="hint touch">Hold, then drag to turn</p></div>
+    <div class="controls" inert>
+      <label>Number of markers <output data-count></output><input type="range"></label>
+      <label>Marker size <input type="range" min="0" max="1" step="0.01"></label>
+      <p>Frame time <output data-frame-time></output></p>
+    </div>
+  </div>
+</section>
+
+<section class="wide" id="flat">
+  <h2>2D plots</h2>
+  <div class="grid"><canvas aria-hidden="true"></canvas></div>
+  <div class="themes" role="group" aria-label="Theme">
+    <button value="dark" aria-pressed="true">Dark</button>
+    <button value="light" aria-pressed="false">Light</button>
+    <button value="ggplot2" aria-pressed="false">ggplot2</button>
+    <button value="latex" aria-pressed="false">LaTeX</button>
+  </div>
+</section>
+
+<section class="wide" id="kinds">
+  <h2>3D plots</h2>
+  <p class="hint touch">Hold, then drag to turn them</p>
+  <div class="grid"><canvas aria-hidden="true"></canvas></div>
+</section>
+
+<section class="free" id="how">
+  <h2>How this works</h2>
+  <p class="lead">All figures on this page are authored in <a href="https://makie.org">Makie</a>, a data visualization ecosystem for the <a href="https://julialang.org">Julia</a> programming language.</p>
+  <ol>
+    <li><img src="figures/how-this-works/1-pieces.png" width="1280" height="920" alt="A scatter plot taken apart: its background is a mesh, its grid and its ticks are line segments, its labels are text." loading="lazy"><h3>From Makie to WebGPU</h3><p>Makie converts its high-level recipes to a few primitives drawn by a backend renderer. WgpuMakie is a new renderer, written fully in Julia using WebGPU, compiled to WASM and running in this webpage.</p></li>
+    <li><img src="figures/how-this-works/2-message.png" width="1280" height="920" alt="The message for the points, and the list with their positions." loading="lazy"><h3>From primitives to GPU buffers</h3><p>WgpuMakie receives each primitive with its attributes, and copies the arrays among them into buffers in GPU memory. When something in the figure changes, only the attributes that are new are sent again.</p></li>
+    <li><img src="figures/how-this-works/3-commands.png" width="1280" height="920" alt="Ten drawing commands beside the figure that they draw." loading="lazy"><h3>Drawing the primitives</h3><p>After every change, the figure is drawn again. WgpuMakie goes through the primitives and issues a draw call for each, which tells the GPU what to draw and from which buffers. A small JavaScript binding passes these draw calls on to WebGPU.</p></li>
+    <li><img src="figures/how-this-works/4-pixels.png" width="1280" height="920" alt="The pixels of one marker, enlarged. Those at the edge have a part of the color." loading="lazy"><h3>Shaders and animations</h3><p>The GPU draws each type of primitive with small programs called shaders, which read the buffers and compute the color of every pixel. Shaders can also write to the buffers, so the GPU can animate the elements of a primitive by itself, as transitions between figures, or interactively.</p></li>
+  </ol>
+  <a href="how-a-plot-gets-drawn.html">More information</a>
+</section>
+
+<section class="columns free" id="size">
+  <div>
+    <h2>The renderer behind all of this is 94 kB<span class="note" tabindex="0" role="note" aria-label="About this size">*<small>Compressed with gzip. Unpacked, it is 270 kB. The data of the figures comes on top: about 30 kB for a small plot. The other three are also minified and compressed with gzip: three.js 0.188 with only what points, lines and lit surfaces need, ECharts 6.1 and Plotly.js 4.4 in full.</small></span></h2>
+    <p class="measured" data-measured></p>
+  </div>
+  <div>
+    <dl>
+      <div style="--kb:94"><dt>WgpuMakie</dt><dd>94 kB</dd></div>
+      <div style="--kb:137"><dt>three.js</dt><dd>137 kB</dd></div>
+      <div style="--kb:368"><dt>ECharts</dt><dd>368 kB</dd></div>
+      <div style="--kb:1442"><dt>Plotly.js</dt><dd>1,442 kB</dd></div>
+    </dl>
+  </div>
+  <div class="parts" aria-label="What this page has loaded"></div>
+</section>
+
+<section class="wide" id="demos">
+  <h2>Demos</h2>
+  <div class="turns"><button aria-label="Demo before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><button aria-label="Next demo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>
+  <div class="demos">
+    <a class="demo" href="wind-tunnel.html"><span class="frame"><video poster="pictures/demos/wind-tunnel.webp" muted loop playsinline preload="none" aria-hidden="true"><source src="pictures/demos/wind-tunnel.mp4" type="video/mp4"><source src="pictures/demos/wind-tunnel.webm" type="video/webm"></video></span><b>Wind tunnel</b></a>
+    <a class="demo" href="living-blob.html"><span class="frame"><video poster="pictures/demos/living-blob.webp" muted loop playsinline preload="none" aria-hidden="true"><source src="pictures/demos/living-blob.mp4" type="video/mp4"><source src="pictures/demos/living-blob.webm" type="video/webm"></video></span><b>Animated particles</b></a>
+    <a class="demo" href="four-panels.html"><span class="frame"><img src="pictures/demos/four-panels.webp" alt="" loading="lazy"></span><b>Composite figures</b></a>
+    <a class="demo" href="how-a-plot-gets-drawn.html"><span class="frame"><video poster="pictures/demos/how-a-plot-gets-drawn.webp" muted loop playsinline preload="none" aria-hidden="true"><source src="pictures/demos/how-a-plot-gets-drawn.mp4" type="video/mp4"><source src="pictures/demos/how-a-plot-gets-drawn.webm" type="video/webm"></video></span><b>How WgpuMakie draws plots</b></a>
+    <a class="demo" href="surface-and-meshes.html"><span class="frame"><video poster="pictures/demos/surface-and-meshes.webp" muted loop playsinline preload="none" aria-hidden="true"><source src="pictures/demos/surface-and-meshes.mp4" type="video/mp4"><source src="pictures/demos/surface-and-meshes.webm" type="video/webm"></video></span><b>Surface and meshes</b></a>
+  </div>
+  <div class="marks"></div>
+</section>
+
+<div class="free">
+<section class="columns" id="install">
+  <h2>Install</h2>
+  <div>
+    <pre class="large"><b>using</b> Pkg
+Pkg.add(url = "https://github.com/digiefel/WgpuMakie")
+
+<b>using</b> WgpuMakie
+WgpuMakie.activate!()</pre>
+    <small>For macOS on Apple silicon, and for Linux and Windows on x86-64. Web plots need a modern browser with WebGPU and hardware acceleration turned on.</small>
+  </div>
+</section>
+<section id="makie" aria-label="Makie">
+  <canvas aria-hidden="true"></canvas>
+  <a class="logo" href="https://makie.org/"><img src="pictures/makie.svg" width="480" height="196" alt="Makie"></a>
+  <p>WgpuMakie is possible thanks to Makie and all its contributors.</p>
+</section>
+<footer>
+  <nav aria-label="WgpuMakie"><b>WgpuMakie</b><a href="https://github.com/digiefel/WgpuMakie#readme">Documentation</a><a href="https://github.com/digiefel/WgpuMakie/tree/main/examples">Examples</a><a href="https://github.com/digiefel/WgpuMakie/issues">Report a problem</a><a href="https://github.com/digiefel/WgpuMakie/blob/main/LICENSE">License: MIT</a></nav>
+  <nav aria-label="Related packages"><b>Related</b><a href="https://digiefel.github.io/DataBrowser/">DataBrowser, the app for measurements</a><a href="https://digiefel.github.io/Grafico/">Grafico, plots written as expressions</a></nav>
+  <nav aria-label="Data"><b>Data</b><a href="https://codeberg.org/astronexus/hyg">HYG star catalogue 4.1</a><a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a></nav>
+</footer>
+</div>
+</main>
+<button class="step up" aria-label="Up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+<button class="step down" aria-label="Down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+
+<script type="module" src="start-page.js"></script>
+</body>
+</html>
