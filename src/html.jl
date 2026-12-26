@@ -18,7 +18,7 @@
 #                  └──▶ figures/a51c07….png        the picture of a figure
 #
 # The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
-# reader can turn the 3D scenes of `LScene` by dragging them, and the shaders of an animation run: see `animations.jl`. Another page can
+# reader can turn, move and zoom scenes without an axis (see `saved.js`), and the shaders of an animation run: see `animations.jl`. Another page can
 # load the same file with the viewer, and draw it in its own way: see `figures.js`.
 #
 # TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a page, because Makie computes their ticks and lines anew each time, in
@@ -189,7 +189,7 @@ function scene_part(description::Description, scene::Scene)
 end
 
 # The place of a camera that Makie can move: a `Camera3D`, or the `Camera2D` of a flat scene. The function for the camera is in `gen/core/makie.jl`,
-# which also says what it reads. Makie turns a 3D scene around `axis` when the user drags it to the side.
+# which also says what it reads.
 camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
@@ -199,9 +199,9 @@ function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings) = camera
     sphere = camera.bounding_sphere[]
     kind = settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic"
-    return object(; axis = settings.fixed_axis[] ? Vec3d(0, 0, upvector[][3] < 0 ? -1 : 1) : normalize(upvector[]),
-        eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
-        camera = object(; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r)))
+    return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
+        camera = object(; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
+            is_perspective = kind == "perspective", has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat))
 end
 
 function plot_part(description::Description, @nospecialize(plot::Plot))

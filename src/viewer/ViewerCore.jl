@@ -35,6 +35,7 @@ include("large.jl")
 include("between.jl")
 include("play.jl")
 include("limits.jl")
+include("move.jl")
 include("session.jl")
 include("library.jl")
 
