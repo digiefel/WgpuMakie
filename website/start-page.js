@@ -7,7 +7,7 @@ import { demos } from './demos.js'
 import { logo } from './makie-logo.js'
 import { size } from './loaded-files.js'
 import { steps } from './arrow-keys-and-buttons.js'
-import { calm, near, way } from './helpers.js'
+import { calm, endLoading, loaded, near, way } from './helpers.js'
 
 // First the length of all sections, because the browser chooses from them where scrolling ends.
 for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(section)
@@ -16,16 +16,16 @@ if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoVi
 
 const start = (section, el) => section(el).catch(error => console.error(error))
 demos(document.getElementById('demos'))
-steps(document.querySelector('.up'), document.querySelector('.down'))
-const finish = await start(stars, document.getElementById('stars'))
 
-// The other sections begin one after another while the stars light up, or when the reader comes near them. All heavy work waits while the reader scrolls.
-let turn = Promise.resolve()
-const started = []
+loaded.then(() => steps(document.querySelector('.up'), document.querySelector('.down')))
+
+// The stars at the top come first. The website loads while they appear: one section begins after another, or when the reader comes near it.
+let turn = start(stars, document.getElementById('stars'))
+const all = [turn]
 for (const [section, id] of [[line, 'line'], [show, 'show'], [plots2d, 'flat'], [plots3d, 'kinds'], [logo, 'makie']]) {
   const el = document.getElementById(id)
   turn = Promise.race([turn, near(el)]).then(() => calm(el)).then(() => start(section, el))
-  started.push(turn)
+  all.push(turn)
 }
-Promise.all(started).then(finish)
+Promise.all(all).then(endLoading)
 start(size, document.getElementById('size'))

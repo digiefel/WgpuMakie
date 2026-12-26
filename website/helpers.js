@@ -138,13 +138,29 @@ export function grab(el, move, end = () => {}) {
   for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, e => { if (!last || !e.isPrimary) return; last = undefined; el.classList.remove('held'); end() })
 }
 
-/** Resolves when `el` is less than half a window away. */
-export function near(el) {
-  return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: '50%' }).observe(el))
+/**
+ * How many seconds the website loads, at most: it compiles the shaders of one section after another while the stars at the top appear, and doesn't scroll.
+ * `endLoading` ends it earlier. The shaders that are left then wait until the reader comes near the second section, because the stars turn from then on.
+ */
+export const LOADING = 5
+let isLoading = true, endLoading
+document.documentElement.classList.add('loads')
+/** Resolves when the website has loaded. */
+export const loaded = new Promise(resolve => { endLoading = resolve }).then(() => { isLoading = false; document.documentElement.classList.remove('loads') })
+if (canDraw) setTimeout(endLoading, 1000 * LOADING)
+else endLoading()
+export { endLoading }
+
+/** Resolves when `el` is less than `windows` windows away. */
+export function near(el, windows = 0.5) {
+  return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: `${100 * windows}%` }).observe(el))
 }
-/** Resolves when the reader has not scrolled for a third of a second, or when `el` is about to come into view. */
-export function calm(el) {
-  return new Promise(resolve => {
+/** Resolves when heavy work for `el` disturbs nobody: while the website loads, or when the reader has not scrolled for a third of a second, or when `el` is about to come into view. */
+export async function calm(el) {
+  // One more frame, so that stars appear between two shaders.
+  if (isLoading) return new Promise(requestAnimationFrame)
+  await Promise.race([near(el, 1.5), near(document.getElementById('line'), 1.5)])
+  await new Promise(resolve => {
     const comes = new IntersectionObserver(([e]) => { if (e.isIntersecting) done() }, { rootMargin: '5%' })
     let timer
     const left = () => scrolled + 330 - performance.now()
@@ -158,7 +174,7 @@ export function calm(el) {
   })
 }
 /**
- * Compile the shaders of `figures` and of the way from each to the next, a few at a time, and each time only when the reader has stopped scrolling:
+ * Compile the shaders of `figures` and of the way from each to the next, a few at a time, and each time only when `calm` allows it:
  * Safari holds back every new frame of the page while it compiles a shader, about a tenth of a second when it sees the shader for the first time.
  */
 export async function compile(viewer, section, ...figures) {
