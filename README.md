@@ -187,6 +187,9 @@ function glide(right, up) {                                         // when the 
 }
 ```
 
+If your webpage is shown inside another website, in an `iframe`, Safari calls `requestAnimationFrame` only 30 times per second until the user's first tap or
+click. The function `later` in `web/saved.js` asks for each frame in another way, which gives 60 FPS there from the start.
+
 `scene.unit` has the width and the height in the data that one unit of the figure shows, so `scene.translate(-right * scene.unit[0], -up * scene.unit[1])`
 moves a scene with the pointer. The script of the webpage that `save` writes, `web/saved.js`, does all this for the mouse and for fingers, and is a
 good start for your own.
