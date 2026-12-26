@@ -60,7 +60,7 @@ end
 function spheres()
     fig = Figure(size = (400, 300))
     ax = LScene(fig[1, 1])
-    meshscatter!(ax, randn(Xoshiro(1), Point3f, 10_000) ./ 2; color = 1:10_000, markersize = 0.05)
+    meshscatter!(ax, randn(Xoshiro(1), Point3f, 50_000) ./ 2; color = 1:50_000, markersize = 0.03)
     return fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)
 end
 
