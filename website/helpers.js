@@ -160,7 +160,7 @@ export async function showPictures(stage, ...names) {
 export const scrolling = {
   pause: 35, // how far a locked section scrolls while a finished picture stands still
   change: 60, // how far it scrolls from one picture to the next
-  pull: 0.15, // the part of a change from which the page goes on to a finished picture: 1 is everywhere, 0 is nowhere
+  pull: 0.35, // the part of a change from which the page goes on to a finished picture: 1 is everywhere, 0 is nowhere
   each: true, // whether one swipe stops at the next picture, however fast it is
   follow: 0.4, // how many seconds the picture of a locked section is behind the page
   followFreely: 0.2, // the same for the other sections
