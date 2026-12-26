@@ -1,5 +1,5 @@
 // The page lists the files that it has loaded, and how long they took.
-// The compressed sizes of all files in bytes, because some browsers report 0 for them: `scripts/write-sizes.mjs` writes them.
+// The compressed sizes of all files in bytes, because some browsers report 0 for them: `scripts/write-lists.mjs` writes them.
 import { SIZES } from './figures/sizes.js'
 
 const RENDERER = 'figures/viewer.js'

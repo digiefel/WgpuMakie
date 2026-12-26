@@ -1,10 +1,10 @@
 // The living blob. The figure is a scatter plot with an animation: shaders that living-blob.jl writes in Julia. This page turns the camera, gives the
 // parameters of the animation the values of the sliders, and shows the program.
-import { between, canDraw, fitCanvas, grab, loop, open, smooth, still, unitOf } from './helpers.js'
-import { showProgram } from './program.js'
+import { between, canDraw, fitCanvas, grab, loop, open, smooth, still, unitOf } from '../../helpers.js'
+import { showProgram } from '../program.js'
 
 const PHONE = matchMedia('(pointer: coarse)').matches
-const viewer = canDraw && await open(document.querySelector('#blob canvas')), figure = await viewer?.load?.(`figures/animated-particles/blob-${PHONE ? 'phone' : 'desktop'}.html`)
+const viewer = canDraw && await open(document.querySelector('#blob canvas')), figure = await viewer?.load?.(`../../figures/living-blob/blob-${PHONE ? 'phone' : 'desktop'}.html`)
 const axis = figure?.content.find(({ type }) => type === 'Axis').blockscene.plots.flatMap(plot => [plot, ...plot.plots]).filter(plot => 'seen' in plot)
 const scene = figure?.content.find(({ type }) => type === 'LScene').scene, plot = scene?.plots[0], MOST = plot ? plot.count / 0.4 : 1e6
 // How many units of the figure are one unit of the plot.
@@ -113,6 +113,6 @@ if (canDraw) {
   // The scatter plot stands for a moment, so that the reader sees what becomes the blob.
   setTimeout(() => { if (!lives) go(true) }, 2500)
 } else {
-  stage.innerHTML = '<img class="still" src="pictures/stills/living-blob.webp" alt="A glowing blob of markers.">'
+  stage.innerHTML = '<img class="still" src="still.webp" alt="A glowing blob of markers.">'
   document.querySelector('.panel').remove()
 }
