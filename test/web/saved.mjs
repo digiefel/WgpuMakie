@@ -93,7 +93,7 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   const server = createServer((request, response) => {
     const file = folder + request.url, isThere = existsSync(file) && request.url !== '/'
     response.setHeader('content-type', request.url.endsWith('.js') ? 'text/javascript' : 'text/html')
-    // Many websites let a page load only their own files.
+    // Many websites let a web page load only their own files.
     response.setHeader('content-security-policy', "connect-src 'self'")
     response.end(isThere ? readFileSync(file) : own)
   })
@@ -173,6 +173,16 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     const found = await page.evaluate(([index, left, right]) => figures.limits.content[0].scene.plots[index].dataLimits(left, right), [plot, left, right])
     check(`the limits of a part of ${what}`, found?.join() === expected?.join(), found)
   }
+  const prepared = await page.evaluate(async names => {
+    const { open } = await import('./figures/viewer.js'), canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 200 })
+    const viewer = await open(canvas), both = await Promise.all(names.map(name => viewer.load(`${name}.html`)))
+    await viewer.compile(...both)
+    const pictures = both.map(figure => (viewer.draw(figure), canvas.toDataURL().split(',')[1]))
+    viewer.close()
+    return pictures
+  }, ['prepared-first', 'prepared-second'])
+  await matches('two figures whose shaders are compiled together: the first', Buffer.from(prepared[0], 'base64'), 'prepared-first')
+  await matches('two figures whose shaders are compiled together: the second', Buffer.from(prepared[1], 'base64'), 'prepared-second')
   const wait = () => page.waitForTimeout(300)
   const point = 'figures.animation.content[0].scene.plots[0].positions.then(points => [points[0], points[1]])', [x, y] = await page.evaluate(point)
   await show('() => [animation]')

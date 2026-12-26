@@ -746,10 +746,10 @@ end
 
 # The area and the length of an outline that is drawn at this size.
 function ink_of(outlines, place, size)
-    count, bands = Int(outlines[place + 1]), Int(outlines[place + 2])
+    count = Int(outlines[place + 1])
     area, long = 0.0f0, 0.0f0
     for k in 0:(count - 1)
-        at = place + 2 + 2bands + 6k
+        at = place + FIRST_PIECE + 6k
         a, c, b = (Vec2f(outlines[at + 2j + 1], outlines[at + 2j + 2]) .* size for j in 0:2)
         turn(p, q) = p[1] * q[2] - q[1] * p[2]
         ## The curve lies between the line from its start to its end and the two lines by its control point.
@@ -809,9 +809,9 @@ function ink_map(outlines, letters, corner, side, across, up)
     for letter in Iterators.partition(letters, 5)
         from, size, place = Vec2f(letter[1], letter[2]), Vec2f(letter[3], letter[4]), Int(letter[5])
         minimum(size) > 0 || continue
-        count, bands = Int(outlines[place + 1]), Int(outlines[place + 2])
+        count = Int(outlines[place + 1])
         for k in 0:(count - 1)
-            at = place + 2 + 2bands + 6k
+            at = place + FIRST_PIECE + 6k
             ## An outline counts y from the top.
             a, c, b = ((from + Vec2f(outlines[at + 2j + 1], 1 - outlines[at + 2j + 2]) .* size - corner) / side .* Vec2f(1, lines) for j in 0:2)
             for line in max(1, ceil(Int, min(a[2], b[2]) + 0.5f0)):min(lines * up, ceil(Int, max(a[2], b[2]) - 0.5f0))
@@ -916,6 +916,7 @@ end
 
 function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), attr)
     turned = attr[rotation_name(attr)][]
+    low, high, is_ball = box_and_ball(attr[:vertex_position][], attr[:faces][], value_or(attr, :normal, nothing))
     attributes = AttributeList([
         "position" => each(attr, :positions_transformed_f32c, 3),
         "size" => each(attr, :markersize, 3),
@@ -924,14 +925,37 @@ function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), a
         "transform_marker" => attr[:transform_marker][],
         "corner" => Many{Float32}(attr[:vertex_position][], 3, version(attr, :vertex_position)),
         "faces" => Many{UInt32}(triangles(attr[:faces][]), 3, version(attr, :faces)),
-        "low" => reduce((a, b) -> min.(a, b), attr[:vertex_position][]; init = Vec3f(Inf32)),
-        "high" => reduce((a, b) -> max.(a, b), attr[:vertex_position][]; init = Vec3f(-Inf32)),
+        "low" => low,
+        "high" => high,
+        "ball" => is_ball ? usual_ball(attr, (high[1] - low[1]) / 2) : Vec4f(0),
         "uv_transform" => uv_transform_4x4(_to_mat3(attr[:pattern_uv_transform][])),
         "interpolate" => value_or(attr, :interpolate, false),
     ])
     uvs = attr[:uv][]
     isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, version(attr, :uv)))
     return "meshes", append!(attributes, normals(attr, :normal), in_light(attr), plot_colors(attr))
+end
+
+# The box around a mesh, and whether the mesh is a whole sphere, such as Makie's `Sphere`: all its points and normals are those of a sphere, and its
+# triangles enclose nearly as much. The box is that of the sphere then, whose sides the points don't have to reach.
+function box_and_ball(points, faces, normals)
+    low, high = reduce((a, b) -> min.(a, b), points; init = Vec3f(Inf32)), reduce((a, b) -> max.(a, b), points; init = Vec3f(-Inf32))
+    (isnothing(normals) || isempty(points)) && return low, high, false
+    radius = maximum(high .- low) / 2
+    center = Vec3f(first(points)) - radius * normalize(first(normals))
+    all(((point, normal),) -> norm(Vec3f(point) - center - radius * normalize(normal)) <= 1.0f-3 * radius, zip(points, normals)) || return low, high, false
+    volume = sum(((a, b, c),) -> dot(points[a] - center, cross(points[b] - center, points[c] - center)) / 6, faces; init = 0.0f0)
+    abs(volume) >= 0.95f0 * 4 * Float32(pi) / 3 * radius^3 || return low, high, false
+    return center .- radius, center .+ radius, true
+end
+
+# The middle of the places of a plot, and the usual radius there of a sphere that has this `radius` in the mesh. A thousand places are enough for it.
+function usual_ball(attr, radius)
+    places, sizes = attr[:positions_transformed_f32c][], attr[:markersize][]
+    chosen = filter(i -> all(isfinite, places[i]), eachindex(places)[1:max(1, length(places) ÷ 1000):end])
+    isempty(chosen) && return Vec4f(0)
+    longest = sum(i -> maximum(abs, Makie.sv_getindex(sizes, i)), chosen) / length(chosen)
+    return Vec4f((sum(i -> Makie.to_ndim(Point3f, places[i], 0), chosen) ./ length(chosen))..., radius * longest * maximum(abs, attr[:f32c_scale][]))
 end
 
 # ### Volumes and voxels
@@ -1078,20 +1102,19 @@ function curve!(pieces, a::Vec2f, c::Vec2f, d::Vec2f, b::Vec2f)
     return
 end
 
-# The numbers of an outline as `shapes.wgsl` reads them: how many pieces and bands it has, where the pieces of each band
-# are, all pieces, and then the pieces of each band. A flat piece covers nothing, so the bands leave it out.
+# The numbers of an outline as `curves.wgsl` explains them: how many pieces it has, the box around it, where the pieces of each band are, all pieces, and
+# then where the pieces of each band are. A flat piece covers nothing, so the bands leave it out.
+const BANDS = Tuple((band, bands) for bands in (1, 2, 4, 8, 16) for band in 1:bands)
+const FIRST_PIECE = 5 + 2length(BANDS)
 function outline_values(pieces)
-    bands = clamp(length(pieces) ÷ 8, 1, 16)
-    table, lists = Float32[], Float32[]
-    start = 2 + 2bands + 6length(pieces)
-    for band in 1:bands
-        low, high = (band - 1.5f0) / bands, (band + 0.5f0) / bands
-        near = filter(((a, _, b),) -> a[2] != b[2] && max(a[2], b[2]) >= low && min(a[2], b[2]) <= high, pieces)
-        push!(table, start + length(lists), length(near))
-        foreach(piece -> foreach(point -> append!(lists, point), piece), near)
+    low, high = reduce((a, b) -> min.(a, b), Iterators.flatten(pieces); init = Vec2f(Inf)), reduce((a, b) -> max.(a, b), Iterators.flatten(pieces); init = Vec2f(-Inf))
+    values = isempty(pieces) ? zeros(Float32, 5) : Float32[length(pieces), low..., high...]
+    lists = Float32[]
+    for (band, bands) in BANDS
+        near = findall(((a, _, b),) -> a[2] != b[2] && max(a[2], b[2]) >= (band - 1.5f0) / bands && min(a[2], b[2]) <= (band + 0.5f0) / bands, pieces)
+        push!(values, FIRST_PIECE + 6length(pieces) + length(lists), length(near))
+        append!(lists, FIRST_PIECE .+ 6 .* (near .- 1))
     end
-    values = Float32[length(pieces), bands]
-    append!(values, table)
     foreach(piece -> foreach(point -> append!(values, point), piece), pieces)
     return append!(values, lists)
 end

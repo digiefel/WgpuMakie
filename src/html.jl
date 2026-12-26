@@ -105,7 +105,7 @@ end
 # From how many bytes on an array gets a file of its own.
 const LARGE_ARRAY = 16 * 1024
 
-# The address of the picture: the picture itself, or a file in the folder. A page that draws the figure itself then doesn't load it.
+# The address of the picture: the picture itself, or a file in the folder. A web page that draws the figure itself then doesn't load it.
 save_picture(png, page, folder::Nothing) = "data:image/png;base64,$(base64encode(png))"
 function save_picture(png, page, folder)
     file = joinpath(folder, bytes2hex(sha256(png))[1:16] * ".png")

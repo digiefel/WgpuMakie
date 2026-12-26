@@ -79,6 +79,15 @@ for (name, positions) in ("empty" => Point2f[], "filled" => [Point2f(x, sin(x)) 
     picture(name, fig)
 end
 
+# Two figures that the graphics card has to prepare with computations: the lengths along a dashed line, and the texture of a volume.
+for (name, color, colormap) in (("prepared-first", :red, :viridis), ("prepared-second", :blue, :inferno))
+    fig = Figure(size = (400, 200))
+    volume!(LScene(fig[1, 1]; show_axis = false), [exp(-(x^2 + y^2 + z^2) / 20) for x in -5:6, y in -5:6, z in -5:6]; colormap, algorithm = :mip)
+    lines!(Axis(fig[1, 2]), 0:0.1:10, sin; linestyle = :dash, linewidth = 6, color)
+    page(name, fig; folder = "figures")
+    picture(name, fig)
+end
+
 # A flat scene without an axis.
 let fig = Figure(size = (400, 300)), (; scene) = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = cam2d!))
     lines!(scene, 0:0.1:10, sin; linewidth = 3)
@@ -99,7 +108,7 @@ let fig = Figure(size = (600, 300)), settings = [(; projectiontype, clipping_mod
     picture("cameras-changed", fig)
 end
 
-# Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the page.
+# Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the web page.
 let fig = Figure(size = (400, 300)), plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), 0.1:0.1:0.9, fill(0.2, 9); markersize = 20), height = Observable(0.2)
     arc(before, after, moment, i) = (; positions = (1 - moment) * before.positions[i] + moment * after.positions[i] + Vec3f(0, after.height * sinpi(moment), 0))
     page("arc-1", fig; folder = "figures")

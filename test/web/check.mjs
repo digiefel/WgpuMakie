@@ -14,7 +14,7 @@ const folder = process.argv[2], root = new URL('../..', import.meta.url).pathnam
 const pictures = readdirSync(folder).filter(file => file.endsWith('.pixels'))
 const figures = [...new Set(pictures.map(file => file.replace(/-\d+\.pixels$/, '')))].map(name => ({
   name, width: 800, height: 600, steps: pictures.filter(file => file.startsWith(name)).length,
-  // The moments of a transition, as { "moments": […] }, or the times of an animation, as { "times": […] }. With `plots`, the page gives these plots
+  // The moments of a transition, as { "moments": […] }, or the times of an animation, as { "times": […] }. With `plots`, the web page gives these plots
   // other `parameters`.
   ...existsSync(`${folder}/${name}.json`) && JSON.parse(readFileSync(`${folder}/${name}.json`)),
 }))
