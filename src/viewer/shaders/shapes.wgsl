@@ -92,19 +92,34 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   let room = vec2f(0);
   //#else
   // The room around the shape for its soft edge, its stroke and its glow.
-  let room = vec2f(1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
+  var room = vec2f(1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
+  //#if WRITTEN
+  // The line of the pen: see `written`.
+  room += 0.02 * out.pixels.y;
+  //#end
   //#end
   //#end
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
   //#if CURVES
-  let shape = 1f;
+  // The rectangle fits the outline tightly. That of a letter has less than half the pixels of the rectangle that Makie gives it.
+  var box = vec4f(0, 0, 1, 1);
+  //#if TESTS
+  //#else
+  let outline = u32(outline_at(i));
+  if (curve_at(outline) == 0) { return out; }
+  //#if PAINTED
+  //#else
+  box = vec4f(curve_at(outline + 1), curve_at(outline + 2), curve_at(outline + 3), curve_at(outline + 4));
+  //#end
+  //#end
+  out.uv = mix(box.xy - room / out.pixels, box.zw + room / out.pixels, vec2f(side.x, 1 - side.y));
+  let local = vec2f(out.uv.x - 0.5, 0.5 - out.uv.y);
   //#else
   // The rectangle fits the shape tightly, which leaves fewer empty pixels: with many markers above each other, that halves the time. The
   // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
-  let shape = plot.filled;
-  //#end
-  let local = (side - 0.5) * (shape + 2 * room / out.pixels);
+  let local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
   out.uv = 0.5 + vec2f(local.x, -local.y);
+  //#end
   out.at = center + right * local.x * size.x + up * local.y * size.y;
   out.at.z = piece_depth(i, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);
   return out;
@@ -123,9 +138,9 @@ fn filled(in: Corner, uv: vec2f, pixel: vec2f) -> f32 {
   return covered_share(u32(outline_at(in.piece)), uv - 0.5 * pixel, pixel);
 }
 // How far a place lies inside of the shape, in pixels, negative outside.
-fn inside_shape(in: Corner, uv: vec2f) -> f32 {
-  let pixel = pixel_of(in);
-  let share = filled(in, uv, pixel);
+fn inside_shape(in: Corner, uv: vec2f) -> f32 { return inside_outline(in, uv, filled(in, uv, pixel_of(in))); }
+// The same, if the outline covers this `share` of the pixel.
+fn inside_outline(in: Corner, uv: vec2f, share: f32) -> f32 {
   //#if RIM
   let far = distance_to_outline(u32(outline_at(in.piece)), uv, in.pixels);
   return select(-far, far, share > 0.5);
@@ -274,10 +289,11 @@ fn fill_color(in: Corner) -> vec4f {
   //#if WRITTEN
   var color = vec4f(fill.rgb, fill.a * written(in));
   //#else
-  let inside = inside_shape(in, in.uv);
   //#if CURVES
   let share = filled(in, in.uv, pixel_of(in));
+  let inside = inside_outline(in, in.uv, share);
   //#else
+  let inside = inside_shape(in, in.uv);
   let share = soft_step(max(-stroke, 0), inside);
   //#end
   var color = vec4f(fill.rgb, fill.a * share);

@@ -132,6 +132,18 @@ end
         turn!(C_NULL)
     end
 
+    @testset "A shape with an outline has its area at every size, and its stroke is complete" begin
+        ## An L, which leaves the upper right of its rectangle empty and is not in the middle of the marker.
+        corners = Point2f[(0, 0), (0.6, 0), (0.6, 0.2), (0.2, 0.2), (0.2, 0.8), (0, 0.8)]
+        for size in (4, 12, 30, 80), strokewidth in (0, 3)
+            fig, scene = pixels_scene()
+            scatter!(scene, [15], [15]; marker = Makie.Polygon(corners), markersize = size, color = :black, strokewidth, strokecolor = :black)
+            ## The stroke is round at the five outer corners, and overlaps itself at the inner one.
+            stroke = 2.8 * size * strokewidth + (5pi / 4 - 1) * strokewidth^2
+            @test sum(pixel -> 1 - pixel[1] / 255, picture(fig)) ≈ 0.24 * size^2 + stroke atol = 1
+        end
+    end
+
     @testset "The stroke of an ellipse is as wide at its ends as at its sides" begin
         for marker in (:circle, Circle)
             fig, scene = pixels_scene()
