@@ -80,9 +80,6 @@ function viewer_draw_now(core::Address, now::Float64, width::UInt32, height::UIn
     return answer!(core, list, is_playing(core) ? 1 : is_animated(core) ? 2 : 0)
 end
 
-"Change a parameter of the functions of a plot in the figure `state`: see `set_step_parameter!`."
-viewer_set_step(core::Address, state::UInt32, plot::UInt32, place::UInt32, value::Float32) = set_step_parameter!(At{Core}(core), state % Int, plot % Int, place % Int, value)
-
 """
 Write the commands for a picture whose pixels are the numbers of the plots and of their pieces, within a rectangle of the picture that `viewer_draw` makes
 of the figure `state`: see `draw_numbers!`. Returns an answer.
@@ -91,6 +88,17 @@ function viewer_draw_numbers(core::Address, state::UInt32, width::UInt32, height
     core, state = At{Core}(core), state % Int
     px, corner = middle(core.states[state].size, width % Int, height % Int)
     return answer!(core, draw_numbers!(core, width % Int, height % Int, px, (x % Int, y % Int, columns % Int, rows % Int), state, corner))
+end
+
+"""
+Write the commands that find the box around the part of a plot between two values of x, in the units of its positions: see `find_limits!`. `plot` is its number
+in the figure `state`. The host then reads `LIMITS_WORDS` words from the buffer `LIMITS_FOUND`. The size is that of
+the last picture of `viewer_draw`. Returns an answer.
+"""
+function viewer_limits(core::Address, state::UInt32, plot::UInt32, left::Float32, right::Float32, width::UInt32, height::UInt32)
+    core, state = At{Core}(core), state % Int
+    px, corner = middle(core.states[state].size, width % Int, height % Int)
+    return answer!(core, find_limits!(core, state, plot % Int, left, right, width % Int, height % Int, px, corner))
 end
 
 """
@@ -114,5 +122,5 @@ const LIBRARY = [
     (viewer_open, (UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
-    (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_set_step, (Address, UInt32, UInt32, UInt32, Float32)),
+    (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
 ]
