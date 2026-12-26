@@ -13,21 +13,19 @@ struct Scene {
   px: f32,
   //#if LIT
   light_count: f32,
-  ambient: vec3f,
+  ambient: vec4f,
   lights: array<Light, 64>,
   //#end
 }
 //#if LIT
-// See `Scene` in `figure.jl`.
+// See `Scene` in `figure.jl`. The fourth numbers are those after `_and_`. With `vec3f` in this struct, every shader with light took 70 ms longer to compile
+// on a Mac.
 struct Light {
-  color: vec3f,
-  kind: f32,
-  place: vec3f,
-  first: f32,
-  direction: vec3f,
-  second: f32,
-  side: vec3f,
-  other_side: vec3f,
+  color_and_kind: vec4f,
+  place_and_first: vec4f,
+  direction_and_second: vec4f,
+  side: vec4f,
+  other_side: vec4f,
 }
 //#end
 @group(0) @binding(0) var<uniform> scene: Scene;
