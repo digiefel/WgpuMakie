@@ -19,15 +19,17 @@
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
 # `sorted.wgsl`, the one that drops markers of the last picture that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
-# and the second of these two. `PAINTED` is a plot whose colors a function changes: see `paint.jl`. `LIMITS` is the computation of `limits.wgsl`.
+# and the second of these two. `PAINTED` is a plot whose colors a function changes: see `paint.jl`. `ROUND` is a circle
+# with sharp edges and no stroke, and `REVERSED` a plot whose last marker is drawn first. `LIMITS` is the
+# computation of `limits.wgsl`.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
     "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SQUARE", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "LIMITS")
+    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SQUARE", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "REVERSED", "LIMITS")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, LIMITS = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, REVERSED, LIMITS = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
 # `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.

@@ -177,8 +177,8 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("transform_marker", 1, 0),
     Attribute("shape", 1, 0),
     Attribute("filled", 1, 1),
-    Attribute("outline", 1, 0, FRAGMENT),
-    Attribute("outlines", 1, 0, FRAGMENT),
+    Attribute("outline", 1, 0, VERTEX | FRAGMENT),
+    Attribute("outlines", 1, 0, VERTEX | FRAGMENT),
     Attribute("region", 4, (0, 0, 1, 1), FRAGMENT),
     Attribute("strokewidth", 1, 0),
     Attribute("strokecolor", 4, (0, 0, 0, 1), FRAGMENT),
@@ -365,10 +365,10 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:Sh
 end
 
 const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
-# The parts of a shader that read an attribute, for a plot with these features. A plain rectangle has its color from its corners.
+# The parts of a shader that read an attribute, for a plot with these features. A plain rectangle and a circle have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
-    has_color = features & SQUARE != 0 && (key(attribute) == name"color" || key(attribute) == name"colormap")
+    has_color = features & (SQUARE | ROUND) != 0 && (key(attribute) == name"color" || key(attribute) == name"colormap")
     return has_color ? UInt8(VERTEX) : attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
 function is_read(attribute::At{Attribute}, features::Features)

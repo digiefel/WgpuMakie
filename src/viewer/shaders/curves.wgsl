@@ -5,24 +5,30 @@
 // up or only down. The array `outlines` holds all outlines of the figure one after the other. `curve_at(i)` is its value `i`,
 // and an outline begins at the number `outline`:
 //
-//     ┌─────────┬─────────┬──────────────────────────┬─────────────────────┬────────────────────┐
-//     │ pieces  │ bands   │ for each band: its first │ all pieces, 6 values│ the pieces of band │
-//     │         │         │ value and its pieces     │ for each            │ 1, of band 2, …    │
-//     └─────────┴─────────┴──────────────────────────┴─────────────────────┴────────────────────┘
+//     ┌─────────┬──────────────────────┬──────────────────────────┬─────────────────────┬────────────────────┐
+//     │ how many│ the box around the   │ for each band: where its │ all pieces, 6 values│ where the pieces of│
+//     │ pieces  │ outline: left, top,  │ list starts and how many │ for each            │ band 1 are, of band│
+//     │         │ right and bottom     │ pieces it has            │                     │ 2, …               │
+//     └─────────┴──────────────────────┴──────────────────────────┴─────────────────────┴────────────────────┘
 //
-// A *band* is a horizontal strip of the rectangle. A pixel reads only the pieces of the band that it lies in, so that a
-// large letter with many curves stays fast. A band also has the pieces that lie up to half its height beyond it, which
-// covers the whole pixel, if that is not higher than the band.
+// A *band* is a horizontal strip of the rectangle. A pixel reads only the pieces of the band that it lies in, a few of the 20 or more that a
+// letter has. A band also has the pieces that lie up to half its height beyond it, which covers the whole pixel, if that is not higher than
+// the band. So the rectangle is cut in several ways, and a pixel takes the lowest bands that are as high as itself:
+//
+//     1 band      2 bands      4 bands      8 bands       16 bands
+//     number 0    1 and 2      3 to 6       7 to 14       15 to 30
+const BANDS = 31u;
+const FIRST_BAND = 5u;
+const FIRST_PIECE = FIRST_BAND + 2 * BANDS;
 struct Pieces { first: u32, count: u32 }
 fn pieces_near(outline: u32, y: f32, height: f32) -> Pieces {
-  let bands = curve_at(outline + 1);
-  if (bands * height > 1) { return all_pieces(outline); }
-  let band = u32(clamp(y * bands, 0, bands - 1));
-  let at = outline + 2 + 2 * band;
+  let bands = exp2(clamp(floor(-log2(height)), 0, 4));
+  let band = u32(bands - 1 + clamp(floor(y * bands), 0, bands - 1));
+  let at = outline + FIRST_BAND + 2 * band;
   return Pieces(outline + u32(curve_at(at)), u32(curve_at(at + 1)));
 }
 fn all_pieces(outline: u32) -> Pieces {
-  return Pieces(outline + 2 + 2 * u32(curve_at(outline + 1)), u32(curve_at(outline)));
+  return Pieces(outline + FIRST_PIECE, u32(curve_at(outline)));
 }
 struct Piece { a: vec2f, c: vec2f, b: vec2f }
 fn piece_at(i: u32) -> Piece {
@@ -52,7 +58,7 @@ fn covered_share(outline: u32, low: vec2f, size: vec2f) -> f32 {
   let near = pieces_near(outline, low.y + 0.5 * size.y, size.y);
   var sum = 0.0;
   for (var k = 0u; k < near.count; k++) {
-    let p = piece_at(near.first + 6 * k);
+    let p = piece_at(outline + u32(curve_at(near.first + k)));
     let a = (p.a - low) / size;
     let c = (p.c - low) / size;
     let b = (p.b - low) / size;

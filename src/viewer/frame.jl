@@ -327,16 +327,29 @@ function features_of(core::At{Core}, plot::At{Plot})
     ## A painter can make a pixel see-through.
     is_flat && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through && (features |= HARD)
     kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | CUT) == HARD && value_of(plot, kind, roles.shape) in (1, FAST_PIXEL) && (features |= SQUARE)
+    kind.pieces == EACH_POINT && features & (HARD | RIM | CURVES | WRITTEN) == HARD && is_round(core, plot) && (features |= ROUND)
     plot.see_through && (features |= SEE_THROUGH)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
     end
     plot.has_layers && (features |= LAYERS)
+    plot.has_layers && plot.way == ALL_PIECES && kind.pieces == EACH_POINT && features & HARD != 0 && has_array(plot, roles.position) && (features |= REVERSED)
     plot.way == IN_PARTS && (features |= LISTED)
     plot.way == WITH_FEWER_POINTS && (features |= THINNED)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
     return features
+end
+
+# Whether `shapes.wgsl` can draw the circles of a plot from their centers and radii in pixels. They have to face the user, and an ellipse has to lie
+# along the edges of the screen.
+function is_round(core::At{Core}, plot::At{Plot})
+    kind = KINDS[plot.kind]
+    roles = kind.roles
+    value_of(plot, kind, roles.shape) == 0 && space_of(plot, roles.markerspace) == PIXELS && value_of(plot, kind, roles.transform_marker) == 0 && !has_array(plot, roles.rotation) || return false
+    size, scale, rotation = 4 * place(kind, roles.size), 4 * place(kind, roles.scale), 4 * place(kind, roles.rotation)
+    plot.values[rotation + 1] == 0 && plot.values[rotation + 2] == 0 || return false
+    return plot.values[rotation + 3] == 0 || !has_array(plot, roles.size) && plot.values[size + 1] == plot.values[size + 2] && plot.values[scale + 1] == plot.values[scale + 2]
 end
 
 # The way to look at a volume, by the number of Makie's `RaymarchAlgorithm`. A higher number is that of `contour!`.
@@ -607,7 +620,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             if plot.way != ALL_PIECES
                 own_group = plot.selection.rest[2]
