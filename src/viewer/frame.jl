@@ -530,14 +530,17 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     return plot.selection.blocks
 end
 
-const MANY_LAYERS = 10_000
+# The fewest pieces of an opaque plot that has a shader of its own, so that the graphics card can skip its hidden layers. The other plots share theirs with
+# transparent ones, which a webpage then compiles once for both. With an M1 Pro, 9,000 segments of a wide line across each other take 3 ms with a shader of
+# their own and 16 ms without.
+const MANY_LAYERS = 1000
+
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
 function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::Features)
     computes = features & COMPUTES != 0
     ## A computation needs only the places of the pieces, and not their colors.
     computes && (features &= ~PAINTED)
-    ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them. Only a large
-    ## plot has enough layers to be worth a shader of its own.
+    ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
     covers = !computes && count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot)
     key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1)
     features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
