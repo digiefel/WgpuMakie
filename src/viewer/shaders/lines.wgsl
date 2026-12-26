@@ -191,7 +191,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#else
   out.pixel = pixel;
   //#end
-  out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, picture_depth(mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1), 1);
+  out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1);
   return out;
 }
 
@@ -205,7 +205,7 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   if (!is_point(point)) { return vec4f(1e9, 1e9, 2, 1); }
   let at = to_clip(point);
   if (!(at.w > 1e-5)) { return at; }
-  let depth = piece_depth(piece, picture_depth(at.z / at.w, 1, 0.5 * plot.depth_shift), 1);
+  let depth = piece_depth(piece, at.z / at.w, 1, 0.5 * plot.depth_shift);
   return vec4f(at.xy / at.w, depth, 1);
 }
 // A corner of the rectangle lies as far from its point along the segment as to its side.

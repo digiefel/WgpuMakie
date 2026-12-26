@@ -125,7 +125,7 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   //#end
   //#end
   out.at = center + right * local.x * size.x + up * local.y * size.y;
-  out.at.z = piece_depth(i, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);
+  out.at.z = piece_depth(i, out.at.z, out.at.w, plot.depth_shift);
   return out;
 }
 
