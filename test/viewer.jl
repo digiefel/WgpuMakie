@@ -779,7 +779,8 @@ end
             text!(ax, 0, 0; text = "over", fontsize = 60)
         end,
         "segments" => () -> axis(ax -> linesegments!(ax, [spots; reverse(spots)]; color = [colors; colors], linewidth = 6)),
-        "a line with many colors" => () -> axis(ax -> lines!(ax, spots; color = colors, linewidth = 8)),
+        ## A line with one width is drawn with fewer segments instead.
+        "a line with many colors and widths" => () -> axis(ax -> lines!(ax, spots; color = colors, linewidth = range(7, 9, count))),
         "markers that others show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
             scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
@@ -1028,11 +1029,14 @@ end
     x = range(0, 1; length = count)
     wave = Float32.(sin.(20 .* x))
     wave[count ÷ 3], wave[count ÷ 2] = NaN, 3
-    for (name, y) in ("noise" => randn(Float32, count), "a wave with a gap and a peak" => wave)
+    noise = randn(Float32, count)
+    ## Some points have no color, so what lies behind them shows.
+    colors = [100 < i % 2000 < 400 ? NaN32 : Float32(x[i]) for i in 1:count]
+    for (name, y, color) in (("noise", noise, :blue), ("a wave with a gap and a peak", wave, :blue), ("noise in several colors", noise, x), ("a wave in several colors", wave, x), ("noise with points without a color", noise, colors))
         @testset "$name" begin
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
-            lines!(ax, x, y)
+            lines!(ax, x, y; color)
             one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
             for limits in ((0, 1, -3, 3), (0.3, 0.35, -2, 2), (0.499, 0.501, -1, 4))
                 limits!(ax, limits...)
@@ -1041,7 +1045,7 @@ end
                 differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
                 @test differ < 0.001 * length(seen)
                 drawn, _ = only(count_drawn(other))
-                @test 0 < drawn < count / 10
+                @test 0 < drawn < count / (color isa Symbol ? 10 : 3)
             end
         end
     end

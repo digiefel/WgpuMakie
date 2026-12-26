@@ -90,9 +90,9 @@
 #
 # ## Lines with fewer points
 #
-# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses. For that, the
-# color and the width have to be the same all along the line, and it can't have dashes, because they follow the
-# length through all points.
+# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses, or with its
+# segments if the line has several colors. For that, the width has to be the same all along the line, and it can't have dashes, because they
+# follow the length through all points.
 
 # The fewest pieces of a plot that is drawn in parts. A smaller plot is drawn whole, because the test can take longer than drawing the
 # hidden pieces. Milliseconds for a picture of 3000 x 1726 pixels, with an M1 Pro:
@@ -318,7 +318,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
         roles = KINDS[plot.kind].roles
-        set_value!(plot, roles.last_first, 1, Float32(layers && way == ALL_PIECES && is_reversible(core, plot)))
+        set_value!(plot, roles.last_first, 1, Float32(layers && way in (ALL_PIECES, WITH_FEWER_POINTS) && is_reversible(core, plot)))
         set_value!(plot, roles.layers, 1, layers ? Float32(next >> 16) : -1.0f0)
         layers || continue
         set_value!(plot, roles.layers, 2, Float32(next & 0xffff))
@@ -331,7 +331,7 @@ end
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || hides(core, plot))
 
-# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
+# Whether the last piece of a plot that is not drawn in parts comes first, once the markers have layers.
 is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && hides(core, plot)
 
 # Change number `i` of an attribute that has one value for the whole plot.
@@ -427,7 +427,7 @@ function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
     count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE):MOST_PIECES || return false
-    (has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
+    (has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
     hides(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
@@ -509,8 +509,9 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest[1], pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
     elseif plot.way == WITH_FEWER_POINTS
-        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
-        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
+        colors = color_features(core, plot)
+        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS | colors), resources!(core, plot, kind, BLOCKS | colors))
+        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES | colors & COLORS), resources!(core, plot, kind, CHOOSES | colors & COLORS))
     else
         tests = test_features(plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
@@ -559,17 +560,20 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
     return nothing
 end
 
+# What `thinning.wgsl` needs for a line of several colors.
+color_features(core::At{Core}, plot::At{Plot}) = has_array(plot, KINDS[plot.kind].roles.color) ? COLORS | features_of(core, plot) & VALUES : Features(0)
+
 # Choose the points of each large line that changed or moved on the screen.
 function choose_points!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
         plot.way == WITH_FEWER_POINTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
-        kind, selection = KINDS[plot.kind], plot.selection
+        kind, selection, colors = KINDS[plot.kind], plot.selection, color_features(core, plot)
         started || compute!(list)
         started = true
-        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
-        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
+        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS | colors), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES | colors & COLORS), selection.test, cld(selection.count, TESTED))
         dispatch_lists!(core, selection)
     end
     return nothing

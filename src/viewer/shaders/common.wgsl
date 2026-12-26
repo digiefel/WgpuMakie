@@ -63,7 +63,7 @@ fn depth_without_layers(z: f32) -> f32 { return select(z, plot.layers.z, has_lay
 const DROPPED = 0xffffffffu;
 fn drawn(i: u32, count: u32) -> u32 {
   //#if LISTED
-  return list[1 + i];
+  return list[1 + select(i, list[0] - 1 - i, plot.last_first > 0)];
   //#else
   return select(i, count - 1 - i, plot.last_first > 0);
   //#end

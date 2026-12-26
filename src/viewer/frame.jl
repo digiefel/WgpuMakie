@@ -342,7 +342,7 @@ function features_of(core::At{Core}, plot::At{Plot})
         features |= LIT
     end
     plot.way == IN_PARTS && (features |= LISTED)
-    plot.way == WITH_FEWER_POINTS && (features |= THINNED)
+    plot.way == WITH_FEWER_POINTS && (features |= has_array(plot, roles.color) ? LISTED : THINNED)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
     reads_texture(core, plot) && (features |= FROM_TEXTURE)

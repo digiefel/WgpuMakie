@@ -403,6 +403,8 @@ function is_read(attribute::At{Attribute}, features::Features)
     features & LIMITS != 0 && return key(attribute) in (name"position", name"faces")
     ## A marker is left out only if all in its place have the same color. One without a color leaves its pixels to others.
     features & (FINDS | DOTS) != 0 && key(attribute) in (name"color", name"colormap") && return true
+    ## A line of several colors keeps the segments beside a point without a color.
+    features & BLOCKS != 0 && features & COLORS != 0 && key(attribute) in (name"color", name"colormap") && return true
     ## A sphere needs no triangles.
     features & BALL != 0 && key(attribute) in (name"corner", name"normal") && return false
     features & FROM_TEXTURE != 0 && key(attribute) == name"color" && return false
