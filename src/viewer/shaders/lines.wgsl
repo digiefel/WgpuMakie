@@ -53,7 +53,8 @@ fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
 }
 
-fn in_picture(clip: vec4f) -> vec2f { return scene.corner + (vec2f(0.5, -0.5) * clip.xy / clip.w + 0.5) * scene.size; }
+// In steps of a small part of a pixel, so that the rounding of numbers doesn't decide which places in a pixel are covered.
+fn in_picture(clip: vec4f) -> vec2f { return scene.corner + round((vec2f(0.5, -0.5) * clip.xy / clip.w + 0.5) * scene.size * 1024) / 1024; }
 fn direction(first: vec2f, second: vec2f) -> vec2f {
   let length = distance(first, second);
   return select(vec2f(1, 0), (second - first) / length, length > 1e-4);

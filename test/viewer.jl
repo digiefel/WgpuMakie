@@ -742,7 +742,8 @@ end
             text!(ax, 0, 0; text = "over", fontsize = 60)
         end,
         "segments" => () -> axis(ax -> linesegments!(ax, [spots; reverse(spots)]; color = [colors; colors], linewidth = 6)),
-        "a line with many colors" => () -> axis(ax -> lines!(ax, spots; color = colors, linewidth = 8)),
+        ## A line with one width is drawn with fewer points instead.
+        "a line with many colors and widths" => () -> axis(ax -> lines!(ax, spots; color = colors, linewidth = range(7, 9, count))),
         "markers that others show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
             scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
