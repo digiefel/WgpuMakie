@@ -1,4 +1,4 @@
-include(joinpath(dirname(@__DIR__), "random-walk.jl"))
+include(joinpath(dirname(dirname(@__DIR__)), "scripts", "random-walk.jl"))
 
 # ## The letter and the pixels that the next slides enlarge
 const LETTER = 'a'

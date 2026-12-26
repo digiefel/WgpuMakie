@@ -1,6 +1,7 @@
 # Publish the website of WgpuMakie with GitHub Pages, at https://digiefel.github.io/WgpuMakie/.
 #
-# It builds the viewer and all figures from the code of `main`: see website/build.sh.
+# It builds the viewer and the figures from the code of `main`: see website/build.sh. The figures of the last run are in the Actions cache, and only those whose
+# code has changed since then are made again. So a change to one demo makes the figures of this demo, and a change to a text makes none.
 name: website
 
 on:
@@ -32,6 +33,11 @@ env:
     ~/.julia/registries
     ~/.julia/compiled
     ~/.julia/scratchspaces
+  # What a run makes, for the next one.
+  BUILT: |
+    website/figures
+    web/*.wasm*
+    native
 
 jobs:
   publish:
@@ -44,23 +50,41 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BUILT }}
+          key: website-figures-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: website-figures-
+      - id: build
+        run: |
+          parts=$(julia website/scripts/parts.jl)
+          echo "To build: ${parts:-nothing}"
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
       # Pkg writes the newest versions of all packages to Manifest.toml. The cache has the hash of these files in its name, so each set of
       # versions is saved once, and a run with a new set starts from the newest cache and compiles only what changed.
-      - run: |
+      - if: steps.build.outputs.parts != ''
+        run: |
           for environment in gen/core website/scripts; do
             julia --project=$environment -e 'using Pkg; Pkg.update()'
           done
         env:
           JULIA_PKG_PRECOMPILE_AUTO: 0
       - id: cache
+        if: steps.build.outputs.parts != ''
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.DEPOT }}
           key: ${{ env.JULIA_CPU_TARGET }}-website-${{ hashFiles('gen/core/Manifest.toml', 'website/scripts/Manifest.toml') }}
           restore-keys: ${{ env.JULIA_CPU_TARGET }}-website-
-      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - if: steps.build.outputs.parts != ''
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: sh website/build.sh
-      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && steps.build.outputs.parts != ''
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.BUILT }}
+          key: website-figures-${{ github.run_id }}-${{ github.run_attempt }}
+      - if: github.ref == 'refs/heads/main' && steps.build.outputs.parts != '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.DEPOT }}

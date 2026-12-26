@@ -1,5 +1,5 @@
-// The wind tunnel. The figure is a scatter plot with two shaders written in Julia: one computes the air, the other moves the points. `scripts/demos.jl` saves it.
-import { between, canDraw, fitCanvas, grab, open, still } from './helpers.js'
+// The wind tunnel. The figure is a scatter plot with two shaders written in Julia: one computes the air, the other moves the points. `figures.jl` saves it.
+import { between, canDraw, fitCanvas, grab, open, still } from '../../helpers.js'
 
 const WIDTH = 512, HEIGHT = 256 // of the grid of the air, in which the cylinder has its place
 const FILES = { '100k': '100-thousand', '1M': '1-million', '4M': '4-million' }
@@ -27,7 +27,7 @@ async function show(count) {
   stage.classList.remove('ready')
   stage.append(canvas)
   fitCanvas(canvas, Infinity)
-  const opened = await open(canvas), loaded = await opened.load(`figures/wind-tunnel/${FILES[count]}-points.html`)
+  const opened = await open(canvas), loaded = await opened.load(`../../figures/wind-tunnel/${FILES[count]}-points.html`)
   if (own !== canvas) return opened.close()
   ;[plot] = loaded.content[0].scene.plots
   pulled = cylinder ??= plot.cylinder
@@ -59,6 +59,6 @@ if (canDraw) {
   label()
   show(first).catch(console.error)
 } else {
-  stage.innerHTML = '<img class="still" src="pictures/stills/wind-tunnel.webp" alt="Colored streams of points swirl behind a cylinder.">'
+  stage.innerHTML = '<img class="still" src="still.webp" alt="Colored streams of points swirl behind a cylinder.">'
   document.querySelector('.bar').classList.add('without')
 }

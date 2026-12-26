@@ -9,7 +9,7 @@ function save_picture(draw, name; size = (NARROW, HIGH), part = (1:size[1], 1:si
         f
     end
     pixels(range) = (2first(range) - 1):2last(range)
-    Makie.FileIO.save(joinpath(mkpath(joinpath(dirname(FOLDER), "how-this-works")), "$name.png"), Makie.colorbuffer(figure; px_per_unit = 2)[pixels(part[2]), pixels(part[1])])
+    Makie.FileIO.save(joinpath(mkpath(joinpath(FOLDER, "how-this-works")), "$name.png"), Makie.colorbuffer(figure; px_per_unit = 2)[pixels(part[2]), pixels(part[1])])
     return
 end
 

@@ -1,5 +1,5 @@
-// A film of Makie figures: `scripts/presentation` saves one figure for each step, and the viewer of WgpuMakie draws the moments between two steps.
-import { between, open, smooth } from './helpers.js'
+// A film of Makie figures: `figures.jl` saves one figure for each step, and the viewer of WgpuMakie draws the moments between two steps.
+import { between, open, smooth } from '../../helpers.js'
 
 const EASES = { smooth: t => (smooth(smooth(t)) + smooth(t)) / 2, linear: t => t }
 

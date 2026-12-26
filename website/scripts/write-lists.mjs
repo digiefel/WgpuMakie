@@ -1,16 +1,21 @@
-// node website/scripts/write-sizes.mjs: write how large each file of the home page is after compression into `figures/sizes.js`, for
-// the list of the loaded files, and the size of the renderer into the page. It runs after the figures are saved.
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+// node website/scripts/write-lists.mjs: write the list of the demos into `figures/demos.js`, for the gallery, and how large each file of the home page is after
+// compression into `figures/sizes.js`, for the list of the loaded files. The size of the renderer goes into index.html. It runs after the figures are saved.
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { gzipSync } from 'node:zlib'
 const site = new URL('..', import.meta.url), read = path => readFileSync(new URL(path, site))
-// The pages of the demos have files and figures of their own.
-const own = new Set(['index.html', 'site.css']), DEMOS = /^figures\/(wind-tunnel|animated-particles|surface-and-meshes|composite-figures|presentation)\//
+// Each folder in `demos` with a file `demo.json` is a demo. `place` is its place in the gallery.
+const demos = readdirSync(new URL('demos/', site)).filter(name => existsSync(new URL(`demos/${name}/demo.json`, site)))
+  .map(name => ({ name, ...JSON.parse(read(`demos/${name}/demo.json`)), files: readdirSync(new URL(`demos/${name}/`, site)).filter(file => file.startsWith('card.')).sort() })).sort((a, b) => a.place - b.place)
+writeFileSync(new URL('figures/demos.js', site), `export const DEMOS = ${JSON.stringify(demos, null, 2)}\n`)
+// The pages of the demos have files and figures of their own. The home page loads only their cards, and the pictures that it shows itself.
+const own = new Set(['index.html', 'site.css']), home = String(read('index.html'))
+const isLoaded = path => { const [folder, name, file] = path.split('/'); return folder === 'demos' ? file?.startsWith('card.') : !demos.some(demo => demo.name === name) || file === 'card.html' || home.includes(path) }
 const follow = path => { if (own.has(path)) return; own.add(path); if (!path.startsWith('figures/')) for (const [, next] of String(read(path)).matchAll(/from '(\.[^']+)'/g)) follow(posix.join(posix.dirname(path), next)) }
 follow('start-page.js')
 own.delete('figures/sizes.js')
 const paths = readdirSync(site, { recursive: true }).map(path => path.replaceAll('\\', '/'))
-  .filter(path => own.has(path) || /^(fonts|pictures|figures)\/.*\.(html|bin|png|webp|svg|mp4|webm|woff2)$/.test(path) && !DEMOS.test(path))
+  .filter(path => own.has(path) || /^(fonts|pictures|figures|demos)\/.*\.(html|bin|png|webp|svg|mp4|webm|woff2)$/.test(path) && isLoaded(path) || /^demos\/[^/]+\/card\.js$/.test(path))
 const sizeOf = path => (/\.(js|css|html|svg)$/.test(path) ? gzipSync(read(path)) : read(path)).length
 const lines = paths.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(path => `  '${path}': ${sizeOf(path)},\n`)
 writeFileSync(new URL('figures/sizes.js', site), `export const SIZES = {\n${lines.join('')}}\n`)
@@ -21,4 +26,4 @@ const put = (text, [before, after]) => { if (!before.test(text)) throw new Error
 writeFileSync(new URL('index.html', site), [
   [/all of this is \d+ kB/, `all of this is ${kilobytes} kB`], [/Unpacked, it is \d+ kB/, `Unpacked, it is ${unpacked} kB`],
   [/--kb:\d+"><dt>WgpuMakie<\/dt><dd>\d+ kB/, `--kb:${kilobytes}"><dt>WgpuMakie</dt><dd>${kilobytes} kB`],
-].reduce(put, String(read('index.html'))))
+].reduce(put, home))
