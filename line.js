@@ -4,6 +4,7 @@ import { between, canDraw, drag, fitCanvas, loop, openViewer, screenOf, showPart
 import { calm } from './loading.js'
 
 const LAST = 36 // how many points show at the end
+const ROOM = 3 // the points get markers when each has more pixels than this
 
 export async function line(section) {
   const stage = section.querySelector('.stage'), [canvas, scale] = stage.querySelectorAll('canvas'), title = stage.querySelector('.title'), count = title.querySelector('output')
@@ -53,7 +54,7 @@ export async function line(section) {
     const above = Math.max(height < width ? 0.2 : 0.17, (top + 12) / height), below = 0.17, tall = (high - low) / (1 - above - below)
     showPart(canvas, figure, data, [x - half, x + half, low - below * tall, high + above * tall])
     // The points themselves show when there is room for them.
-    const size = between((width / across - 3) / 1.6, 0, 8), ratio = canvas.width / width
+    const size = between((width / across - ROOM) / 1.6, 0, 8), ratio = canvas.width / width
     markers.change({ visible: size > 0, markersize: size * ratio / unitOf(canvas, figure) })
     viewer.draw(figure)
 
@@ -88,10 +89,11 @@ export async function line(section) {
   await load()
   await document.fonts.load(`13px ${style.fontFamily}`).catch(() => {}) // a canvas doesn't wait for its font
   await calm(section)
-  // The end, the middle and the start of the zoom once, before anyone sees them, because each needs shaders of its own. The start comes last, with its own
-  // vertical range.
+  // The end of the zoom, the moment when the markers appear and the start of the zoom once, before anyone sees them, because each needs shaders of its own.
+  // The start comes last, with its own vertical range.
+  const momentWith = points => (steps - 1) * Math.log(points / many) / Math.log(LAST / many)
   const drawOnce = async () => { wake.once(); await viewer.compile(figure); await answer; wake.once() }
-  for (early of [steps - 1, (steps - 1) / 2, undefined]) {
+  for (early of [steps - 1, momentWith(canvas.clientWidth / (ROOM + 0.1)), undefined]) {
     shown = early ?? momentOf()
     await drawOnce()
   }
