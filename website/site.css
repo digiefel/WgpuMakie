@@ -164,6 +164,7 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 .step:hover { background: #3a3a45; }
 .step:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
 .step:disabled, .loads .step { opacity: 0; pointer-events: none; }
+.shows-buttons .step:not(:disabled) { opacity: 1; transition-duration: .2s, var(--buttons); }
 .up { top: 10px; }
 .down { bottom: 10px; }
 .step svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

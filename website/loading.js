@@ -1,18 +1,33 @@
 // How the start page loads: when each section compiles its shaders, and when scrolling begins. The pages of the demos don't use this.
 import { canDraw } from './helpers.js'
 
-/**
- * How many seconds the website loads, at most: it compiles the shaders of one section after another while the stars at the top appear, and doesn't scroll.
- * `endLoading` ends it earlier. The shaders that are left then wait until the reader comes near the second section, because the stars turn from then on.
- */
-export const LOADING = 5
-let isLoading = true, endLoading
-document.documentElement.classList.add('loads')
-/** Resolves when the website has loaded. */
-export const loaded = new Promise(resolve => { endLoading = resolve }).then(() => { isLoading = false; document.documentElement.classList.remove('loads') })
-if (canDraw) setTimeout(endLoading, 1000 * LOADING)
-else endLoading()
-export { endLoading }
+// How the website opens, in seconds. It compiles the shaders of one section after another until scrolling begins. Those that are left then wait until the
+// reader comes near the second section, because the stars turn from then on.
+//
+//     0                                  5                 6
+//     ├──────────────────────────────────┼─────────────────┤
+//      the stars stream into the plot     the buttons       scrolling begins
+//                                         appear
+//
+export const STARS = 5
+const BUTTONS = 1, root = document.documentElement
+let isLoading = true, end
+/** Resolves when scrolling begins. */
+export const loaded = new Promise(resolve => { end = resolve }).then(() => { isLoading = false; root.classList.remove('loads', 'shows-buttons') })
+export { end as endLoading }
+
+root.classList.add('loads')
+root.style.setProperty('--buttons', `${BUTTONS}s`)
+/** Begin with the first stars. */
+export function beginLoading() {
+  setTimeout(() => isLoading && root.classList.add('shows-buttons'), 1000 * STARS)
+  setTimeout(end, 1000 * (STARS + BUTTONS))
+}
+// Only the top of the website waits: a reader can also come back to a section farther down, or follow a link to it.
+const leave = () => { if (scrollY > innerHeight / 2) { end(); removeEventListener('scroll', leave) } }
+addEventListener('scroll', leave, { passive: true })
+if (canDraw) leave()
+else end()
 
 /** Resolves when `el` is less than `windows` windows away. */
 export function near(el, windows = 0.5) {

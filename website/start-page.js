@@ -21,12 +21,9 @@ demos(document.getElementById('demos'))
 loaded.then(() => steps(document.querySelector('.up'), document.querySelector('.down')))
 
 // The stars at the top come first. The website loads while they appear: one section begins after another, or when the reader comes near it.
-let turn = start(stars, document.getElementById('stars'))
-const all = [turn]
+let turn = stars(document.getElementById('stars')).catch(error => { console.error(error); endLoading() })
 for (const [section, id] of [[line, 'line'], [show, 'show'], [plots2d, 'flat'], [plots3d, 'kinds'], [logo, 'makie']]) {
   const el = document.getElementById(id)
   turn = Promise.race([turn, near(el)]).then(() => calm(el)).then(() => start(section, el))
-  all.push(turn)
 }
-Promise.all(all).then(endLoading)
 start(size, document.getElementById('size'))

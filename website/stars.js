@@ -1,7 +1,7 @@
 // The first section: 108,000 stars in four plots. The figures and the way of each star from one to the next are in `scripts/stars.jl`. This file says when
 // each figure is there, and turns the stars in space, by themselves and as the reader drags them.
 import { atOnce, between, canDraw, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
-import { compile, LOADING } from './loading.js'
+import { beginLoading, compile, loaded, STARS } from './loading.js'
 
 // The moment of each figure, and how the picture gets to it. The four plots of the page are at 0, 1, 2 and 3.
 const STEPS = {
@@ -66,11 +66,11 @@ export async function stars(section) {
   const wake = present(section, (t, now) => {
     if (!figures) return false
     if (screen !== screenOf(canvas)) load().then(wake)
-    // The stars turn until they are a map. They begin when all of them are there and the shaders of the section are compiled.
+    // The stars turn until they are a map. They begin when the website has loaded and the shaders of the section are compiled.
     const isNew = fitCanvas(canvas) || t !== last, streams = share < 1, turns = isCompiled && !streams && t < 0.8 && !still && !stage.classList.contains('held')
     if ((turns || streams) && !isNew && isEarly(now, before)) return true
     if (turns) turn += SPEED * Math.min((now - before) / 1000, 0.1)
-    if (streams) show(share = Math.min(1, (now - (begin ??= now)) / 1000 / LOADING))
+    if (streams) show(share = Math.min(1, (now - (begin ??= now)) / 1000 / STARS))
     before = now
     last = t
     // The stars set out from where the reader has turned them.
@@ -89,8 +89,10 @@ export async function stars(section) {
   await load()
   await viewer.compile(figures[0])
   stage.classList.add('ready')
+  beginLoading()
   wake()
   await compile(viewer, section, ...figures)
+  await loaded // until then, the browser compiles the shaders of the other sections
   isCompiled = true
   wake()
 }
