@@ -56,6 +56,14 @@ function large_plots()
     return fig, () -> limits!(ax, -1, 2, -2, 1)
 end
 
+# So many spheres that they are drawn without triangles.
+function spheres()
+    fig = Figure(size = (400, 300))
+    ax = LScene(fig[1, 1])
+    meshscatter!(ax, randn(Xoshiro(1), Point3f, 1500) ./ 2; color = 1:1500, markersize = 0.1)
+    return fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)
+end
+
 # So many small markers that a computation writes them into the picture, with some that are too large for it.
 function fast_pixels()
     fig = Figure(size = (400, 300))
@@ -78,7 +86,7 @@ end
 # Where the messages of a description end, and its arrays begin.
 messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
-for figure in (lines_and_letters, pictures_and_points, depths, large_plots, fast_pixels, large_fast_pixels)
+for figure in (lines_and_letters, pictures_and_points, depths, large_plots, spheres, fast_pixels, large_fast_pixels)
     fig, change! = figure()
     description, picture = Description(), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)

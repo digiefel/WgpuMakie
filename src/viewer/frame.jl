@@ -321,8 +321,7 @@ end
 # Whether `meshes.wgsl` draws the meshes of a plot as spheres, without triangles. Through a sphere that is see-through or cut, its far side shows.
 function is_ball(core::At{Core}, plot::At{Plot}, features::Features)
     value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.ball) == 1 || return false
-    plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 || return false
-    return count_pieces(core, plot) >= (core.fewest_pieces > 0 ? core.fewest_pieces : MANY_BALLS)
+    return count_pieces(core, plot) >= MANY_BALLS && plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0
 end
 # Whether each piece of a plot is a mesh, whose triangles are in the array `faces`.
 has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces == EACH_PLACE && features_of(core, plot) & BALL == 0
