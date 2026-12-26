@@ -14,7 +14,7 @@
 
 # An array on the graphics card. `size` is the number of its values, the two sides of a picture, or one side of a volume and
 # the product of the two others. `made` counts how often
-# its buffer was made anew, because the plots that use it then need the new one. A `buffer` of 0 means that there is none.
+# its buffer was made anew, because the plots that use it then need the new one, and `given` how often it got new values. A `buffer` of 0 means that there is none.
 struct ArrayPart <: Record
     buffer::UInt32
     source::Source
@@ -22,6 +22,7 @@ struct ArrayPart <: Record
     dims::Int
     bytes::Int
     made::Int
+    given::Int
     # Whether a transition that plays still needs the values, so that new ones go to another buffer: see `play.jl`.
     is_kept::Bool
     # The texture that a volume reads the values from, or 0, its sides, and whether it has the values of the buffer: see `fill_texture!`.
@@ -37,7 +38,7 @@ struct ArrayPart <: Record
     is_waiting::Bool
 end
 ArrayPart(buffer, source, size, dims, bytes, made, is_between = false) =
-    ArrayPart(buffer, source, size, dims, bytes, made, false, 0, (0, 0, 0), false, is_between, false, false, false)
+    ArrayPart(buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false)
 ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
@@ -120,7 +121,7 @@ end
 Painter(region::At{Region}) = Painter(0, Items{UInt8}(region), Items{UInt32}(region), -1)
 
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
-# others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` is the sum of `made` of its
+# others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` and `given` are the sums of `made` and `given` of its
 # arrays when `group` was made.
 struct Plot <: Record
     exists::Bool
@@ -173,6 +174,7 @@ struct Plot <: Record
     group::UInt32
     numbers_group::UInt32
     drawn_with::Int
+    given::Int
     uniform::UInt32
     lengths::Lengths
     # Whether it was disappearing when a new transition stopped the one before.
@@ -611,6 +613,7 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
         return nothing
     end
     array.is_first = array.made == 0
+    array.given += 1
     if array.buffer == 0 || array.bytes != bytes || array.is_kept || array.is_shared
         leave_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
@@ -676,7 +679,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, new_id!(core), new_id!(core), 0, new_id!(core), lengths, false))
+        true, 0, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot

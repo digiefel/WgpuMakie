@@ -33,9 +33,11 @@ mutable struct KnownPlot
     shows::Bool
     @atomic changed::Bool
     listener::Any
+    # The last message about it.
+    const message::Vector{UInt8}
 end
 function KnownPlot(plot, description)
-    known = KnownPlot(plot, 0, 0, 0, false, true, nothing)
+    known = KnownPlot(plot, 0, 0, 0, false, true, nothing, UInt8[])
     ## Before the listener of Makie, which removes most of the names.
     known.listener = on(_ -> (@atomic known.changed = true; mark!(description)), plot.attributes.onchange; priority = 1000)
     return known
@@ -187,7 +189,7 @@ function describe_scenes!(description::Description, root::Scene, over = ())
     end
     remove_missing!(description, scenes, plots)
     put_array!(description, OUTLINES, all_outlines(description))
-    put_if_new!(description, UInt32(0)) do
+    put_if_new!(batch, last_message(description, UInt32(0))) do
         message = open_message!(batch, "put_figure")
         floats!(batch, "size", widths(Makie.viewport(root)[]), 2)
         name!(batch, "scenes")
@@ -198,13 +200,12 @@ function describe_scenes!(description::Description, root::Scene, over = ())
     return frame(batch)
 end
 
-# Write one message with `put!`, and take it back if the last one about the scene `number` was the same.
-function put_if_new!(put!, description::Description, number::UInt32)
-    batch = description.batch
+last_message(description::Description, scene::UInt32) = get!(() -> UInt8[], description.sent, scene)
+# Write one message with `put!`, and take it back if it is the same as the `last` one about this part.
+function put_if_new!(put!, batch::Batch, last::Vector{UInt8})
     start, messages = batch.used, batch.messages
     put!()
     message = view(batch.bytes, (start + 1):batch.used)
-    last = get!(() -> UInt8[], description.sent, number)
     if message == last
         batch.used, batch.messages = start, messages
     else
@@ -266,7 +267,7 @@ function put_scenes!(description::Description, scene::Scene, parent, scenes, plo
     number = get!(() -> new_number!(description, :scene), description.scenes, id)
     get!(() -> listen(scene, description), description.listeners, id)
     push!(scenes, number)
-    put_if_new!(() -> put_scene!(description.batch, scene, number, parent, get(description.names, id, nothing)), description, number)
+    put_if_new!(() -> put_scene!(description.batch, scene, number, parent, get(description.names, id, nothing)), description.batch, last_message(description, number))
     order = Ref(0)
     foreach(plot -> put_plots!(description, scene, number, plot, order, plots), scene.plots)
     foreach(child -> put_scenes!(description, child, number, scenes, plots), scene.children)
@@ -382,12 +383,15 @@ function forget!(description::Description)
     return
 end
 
-# Put a plot, or remove it if it has nothing to draw, such as a text without letters.
+# Put a plot, or remove it if it has nothing to draw, because it is invisible or a text without letters.
 function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     plot = known.plot
     attr = plot.attributes
-    add_computations!(scene, plot, attr)
-    kind, attributes = plot_attributes(description, scene, plot, attr)
+    kind = nothing
+    if attr[:visible][]
+        add_computations!(scene, plot, attr)
+        kind, attributes = plot_attributes(description, scene, plot, attr)
+    end
     if isnothing(kind)
         known.shows && remove_part!(description, "remove_plot", :plot, known.number)
         known.shows = false
@@ -396,6 +400,7 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     if !known.shows
         known.number = new_number!(description, :plot)
         known.shows = true
+        empty!(known.message)
     end
     append!(attributes, every_plot(attr))
     batch, id = description.batch, UInt64(objectid(plot))
@@ -404,6 +409,14 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     isnothing(playing) || (attributes = animated(playing, attributes))
     ## The outlines go last, when all plots have added theirs.
     foreach(((name, value),) -> name == "outlines" || put_array!(description, (id, name), value), attributes)
+    ## Often only the values in its arrays are new.
+    put_if_new!(() -> put_plot!(description, known, kind, attributes, playing, painter), batch, known.message)
+    isnothing(playing) || put_animation!(description, playing, id)
+    return
+end
+function put_plot!(description::Description, known::KnownPlot, kind, attributes, playing, painter)
+    batch, plot = description.batch, known.plot
+    attr, id = plot.attributes, UInt64(objectid(plot))
     message = open_message!(batch, "put_plot")
     field!(batch, "number", known.number)
     field!(batch, "kind", kind)
@@ -416,7 +429,6 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
         put_step!(batch, transition.step)
         put_painter!(batch, "passing", transition.painter)
     end
-    field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     field!(batch, "opaque", hides_background(plot, Dict(attributes)))
     field!(batch, "see_through", Bool(attr[:transparency][]))
@@ -426,7 +438,6 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     foreach(((name, value),) -> put_attribute!(description, id, name, value), attributes)
     close!(batch, list)
     close!(batch, message)
-    isnothing(playing) || put_animation!(description, playing, id)
     return
 end
 
