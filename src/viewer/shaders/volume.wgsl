@@ -1,6 +1,6 @@
 // A volume: values or colors in a box. `boxes.wgsl` finds the ray, and `march` follows it in `samples` steps of equal length.
 
-//#if MIXED
+//#if FROM_TEXTURE
 fn value_at(p: vec3f) -> vec4f { return textureSampleLevel(values, mixer, p, 0); }
 //#else
 // The value at `p`, mixed from the eight around it, or the nearest one.

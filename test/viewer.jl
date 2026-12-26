@@ -226,18 +226,17 @@ end
     end
 
     @testset "A volume looks the same whether the graphics card or the shader mixes its values" begin
-        if DEVICE.card.mixes_values
-            fig, scene = pixels_scene()
-            values = Observable([Float32(sin(i) * cos(j) + k / 4) for i in 1:6, j in 1:5, k in 1:4])
-            volume!(scene, 0 .. 100, 0 .. 100, 0 .. 100, values; algorithm = :mip, colorrange = (0, 2))
-            viewers = [OpenViewer(fig, 0; mixes_values) for mixes_values in (false, true)]
-            ## Each of these changes the values, and the last one also the sides.
-            for change in (identity, reverse, v -> permutedims(v, (3, 1, 2)))
-                values[] = change(values[])
-                one, other = [copy(draw!(viewer, fig)) for viewer in viewers]
-                @test length(unique(one)) > 100
-                @test all(((a, b),) -> all(abs.(Int.(Tuple(a)) .- Int.(Tuple(b))) .<= 3), zip(one, other))
-            end
+        fig, scene = pixels_scene()
+        values = Observable([Float32(sin(i) * cos(j) + k / 4) for i in 1:6, j in 1:5, k in 1:4])
+        volume!(scene, 0 .. 100, 0 .. 100, 0 .. 100, values; algorithm = :mip, colorrange = (0, 2))
+        ## The library lets the graphics card mix them if it can, and a core in this session doesn't.
+        by_card, by_shader = TestViewer(fig), OpenViewer(fig, 0)
+        ## Each of these changes the values, and the last one also the sides.
+        for change in (identity, reverse, v -> permutedims(v, (3, 1, 2)))
+            values[] = change(values[])
+            one, other = copy(draw!(by_card, fig).picture), draw!(by_shader, fig)
+            @test length(unique(one)) > 100
+            @test all(((a, b),) -> all(abs.(Int.(Tuple(a)) .- Int.(Tuple(b))) .<= 3), zip(one, other))
         end
     end
 
@@ -744,6 +743,11 @@ end
             shared = step & ViewerCore.FINDS != 0 ? (kind.roles.size, kind.roles.rotation) : ()
             @test own + sum(i -> !(i in shared) && ViewerCore.is_read(attributes[i], step), 1:length(attributes)) <= 8
         end
+        kind = only(Iterators.filter(kind -> kind.pieces == ViewerCore.EACH_POINT, ViewerCore.KINDS))
+        step = ViewerCore.DOTS | ViewerCore.SOME_LARGE | ViewerCore.SECOND
+        own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
+        ## It runs only if the markers are not turned and not cut by a plane.
+        @test own + sum(i -> !(i in (kind.roles.rotation, kind.roles.clip_planes)) && ViewerCore.is_read(kind.attributes[i], step), 1:length(kind.attributes)) <= 8
     end
 
     @testset "a segment that shows only in the last half pixel of the scene is drawn" begin
@@ -844,6 +848,77 @@ end
         scatter!(ax, [wave; wave]; color = [shades; fill(NaN, count)], markersize = 8)
         seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
         @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
+    end
+end
+
+@testset "The markers `FastPixel()` look the same as pixels and as rectangles" begin
+    count = 3000
+    random = Makie.Random.Xoshiro(1)
+    spots, colors = rand(random, Point2f, count), rand(random, Makie.RGBf, count)
+    cloud = randn(random, Point3f, count)
+    options = (; marker = Makie.FastPixel(), markersize = 2)
+    axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, 0.2, 0.7, 0.3, 0.8)))
+    space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
+    figures = [
+        "in 2D, between a line and a text" => () -> axis() do ax
+            lines!(ax, 0:1, 0:1; color = :red, linewidth = 5)
+            scatter!(ax, spots; color = colors, options...)
+            text!(ax, 0.3, 0.4; text = "over", fontsize = 60)
+        end,
+        "in 3D, through a mesh" => () -> space() do ax
+            scatter!(ax, cloud; color = last.(cloud), colormap = [:blue, :orange], options...)
+            mesh!(ax, Rect3f(Vec3f(-1), Vec3f(2)); color = :green)
+        end,
+        "values without a color" => () -> space(ax -> scatter!(ax, cloud; color = last.(cloud), colorrange = (0, 1), lowclip = :transparent, options...)),
+        "markers of 7 pixels in 2D" => () -> axis(ax -> scatter!(ax, spots; color = colors, marker = Makie.FastPixel(), markersize = 7)),
+        "markers of 7 pixels in 3D" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 7)),
+        "two plots" => () -> axis(ax -> foreach(c -> scatter!(ax, reverse.(spots) .* c; color = colors, options...), (0.9, 1))),
+        "sizes in the units of the data" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 0.5, markerspace = :data)),
+    ]
+    ## The places of the rectangles are not whole pixels, so their edges are mixed colors. This is the share of pixels that differ clearly.
+    differ(one, other) = Base.count(((a, b),) -> maximum(abs.(Int.(a[1:3]) .- Int.(b[1:3]))) > 130, zip(one, other)) / length(one)
+    ## A viewer draws markers in another way if it has many of them, so one that counts 180 as many draws these 3000 like a very large plot.
+    for (name, make) in figures, fewest in (count, 180)
+        fewest == count && contains(name, "7 pixels") && continue
+        @testset "$name, $fewest" begin
+            (rectangles, move_one), (pixels, move_other) = make(), make()
+            one, other = OpenViewer(rectangles, typemax(Int)), OpenViewer(pixels, fewest)
+            seen = draw!(other, pixels)
+            @test differ(draw!(one, rectangles), seen) < 0.03
+            @test any(plot -> ViewerCore.is_as_pixels(plot), ViewerCore.core_of(other.core).states[1].plots)
+            ## Near the camera some markers are too large for pixels.
+            name == "sizes in the units of the data" && @test 0 < first(only(count_drawn(other))) < count
+            @test draw!(other, pixels) == seen
+            move_one()
+            move_other()
+            moved = draw!(other, pixels)
+            @test differ(draw!(one, rectangles), moved) < 0.03
+            @test moved == draw!(OpenViewer(pixels, fewest), pixels) != seen
+        end
+    end
+
+    @testset "a camera without perspective changes the picture as a new viewer draws it" begin
+        fig, _ = space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 0.1, markerspace = :data))
+        viewer = OpenViewer(fig, count)
+        controls = cameracontrols(only(fig.content).scene)
+        for projection in (Makie.Orthographic, Makie.Perspective)
+            before = draw!(viewer, fig)
+            controls.settings.projectiontype[] = projection
+            update_cam!(only(fig.content).scene)
+            @test before != draw!(viewer, fig) == draw!(OpenViewer(fig, count), fig)
+        end
+    end
+
+    @testset "each marker covers as many pixels as its size, and the later one is on top" begin
+        points, names = [Point2f(20.3, 50.3), Point2f(60.7, 50.7), Point2f(61.7, 50.7)], [:red, :lime, :blue]
+        for (side, fewest) in ((2, 48), (2, 3), (3, 3), (16, 3))
+            fig, scene = pixels_scene()
+            scatter!(scene, repeat(points, 16); color = repeat(names, 16), marker = Makie.FastPixel(), markersize = side)
+            viewer = OpenViewer(fig, fewest)
+            seen = draw!(viewer, fig)
+            @test ViewerCore.is_as_pixels(only(ViewerCore.core_of(viewer.core).states[1].plots))
+            @test [count_color(seen, color) for color in names] == [side^2, side, side^2]
+        end
     end
 end
 

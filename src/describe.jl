@@ -683,7 +683,7 @@ function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
     elseif shape == 3
         push!(attributes, "shape" => 3, "outline" => outlines!(description.outlines, attr, marker_name(attr), :font), "outlines" => all_outlines(description))
     else
-        push!(attributes, "shape" => shape)
+        push!(attributes, "shape" => attr[:marker][] isa Makie.FastPixel ? 6 : shape)
     end
     return "shapes", attributes
 end

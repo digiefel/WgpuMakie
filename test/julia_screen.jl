@@ -98,6 +98,34 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test Makie.pick(fig, Point2f(75, 75)) == (meshes, 2)
     end
 
+    @testset "`pick` finds a marker `FastPixel()` in a plot of many" begin
+        ## So many markers that a computation draws them, most of them at one place.
+        many(points, others) = [fill(points, 250_000); others]
+        fig = Figure(size = (100, 100))
+        scene = Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = campixel!)
+        linesegments!(scene, [0, 100], [50, 50]; linewidth = 4)
+        markers = scatter!(scene, many(Point2f(10), Point2f[(30, 50), (50, 50), (50, 50), (70, 50)]); marker = Makie.FastPixel(), markersize = 2)
+        above = linesegments!(scene, [70, 70], [0, 100]; linewidth = 4)
+        Makie.colorbuffer(fig)
+        @test Makie.pick(fig, Point2f(30, 50)) == (markers, 250_001)
+        @test Makie.pick(fig, Point2f(50, 50)) == (markers, 250_003)
+        @test Makie.pick(fig, Point2f(70, 50))[1] === above
+        @test Makie.pick(fig, Point2f(50, 80)) == (nothing, 0)
+
+        ## In 3D, with a marker near the camera that is too large for the computation, and a mesh in front of another marker.
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        points = Point3f[(-1, 0, 0), (0.5, 4, 0), (1, 0, 0)]
+        markers = scatter!(ax, many(Point3f(0, 0, 1), points); marker = Makie.FastPixel(), markersize = 0.1, markerspace = :data)
+        wall = mesh!(ax, Rect3f(Vec3f(0.7, 1, -0.2), Vec3f(0.3, 0.1, 0.4)))
+        cam3d!(ax.scene; eyeposition = Vec3f(0, 6, 0), lookat = Vec3f(0), upvector = Vec3f(0, 0, 1))
+        Makie.colorbuffer(fig)
+        at(point) = Makie.shift_project(ax.scene, Point3d(point))
+        @test Makie.pick(fig, at(points[1])) == (markers, 250_001)
+        @test Makie.pick(fig, at(points[2])) == (markers, 250_002)
+        @test Makie.pick(fig, at(points[3]))[1] === wall
+    end
+
     @testset "pick finds the square under the mouse, whatever its color comes from" begin
         for color in (:red, [:red, :blue, :lime], 1:3), marker in (:rect, :diamond)
             fig = Figure(size = (100, 100))
