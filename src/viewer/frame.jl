@@ -568,8 +568,12 @@ const MANY_LAYERS = 1000
 #
 # Plots share a shader if they have the same *class*: their kind, and the way in which the graphics card joins their colors with those behind them.
 
-# The features that plots with one shader can differ in. Circles alone have no picture, no outline and no stroke.
-shares_of(kind::At{<:Kind}, features::Features) = features & ROUND == 0 ? kind.shares : kind.shares & ~(PICTURE | CURVES | RIM)
+# The features that plots with one shader can differ in. Circles alone and plain shapes have no picture, no outline and no stroke,
+# and plain shapes need no code for sharp edges.
+function shares_of(kind::At{<:Kind}, features::Features)
+    features & (ROUND | SOLID) == 0 && return kind.shares
+    return kind.shares & ~(PICTURE | CURVES | RIM | (features & SOLID != 0 ? HARD : Features(0)))
+end
 # What a plot needs of a shader: the bits of its features that not all plots of its kind have, and of its arrays.
 function needs_of(plot::At{Plot}, kind::At{<:Kind}, features::Features)
     needs, bit = features & shares_of(kind, features), FIRST_ARRAY_BIT
@@ -592,10 +596,11 @@ function all_needs(kind::At{<:Kind}, features::Features)
 end
 class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool) = mixed(mixed(plot.kind % UInt64, features & ~(shares_of(kind, features) | PRESENCE)), UInt64(covers))
 
-# Whether the plot can share a shader. A line with dashes can't, because it reads a buffer that others lack. Markers with straight sides can't either: only as
-# triangles do they fill all pixels between two that touch.
+# Whether the plot can share a shader. A line with dashes can't, because it reads a buffer that others lack. Neither can a marker made of several triangles, because a browser
+# allows only 8 arrays.
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS, WITH_FEWER_POINTS) && features & (PAINTED | DASHES | BALL | (kind.pieces == EACH_SEGMENT ? Features(0) : SOLID) | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
+    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS, WITH_FEWER_POINTS) && features & (PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
+    features & SOLID != 0 && has_array(plot, kind.roles.triangles) && return false
     for i in 1:length(kind.attributes)
         attribute = kind.attributes[i]
         is_shared_array(kind, attribute, features) && has_array(plot, i) && i != kind.roles.position || continue

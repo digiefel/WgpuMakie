@@ -352,10 +352,11 @@ end
 
 const FIRST_ARRAY_BIT = 48
 # Whether the attribute can be an array in a shader for several plots with these features. The first such attribute of the kind has the lowest bit. A shader for
-# circles alone lacks what they don't have.
+# circles alone lacks what they don't have, and so does one for plain shapes.
 is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && key(attribute) != name"triangles" &&
     (kind.shares & CUT != 0 || key(attribute) != name"clip_planes") &&
-    !(features & ROUND != 0 && key(attribute) in (name"outline", name"outlines", name"rotation", name"region", name"strokecolor"))
+    !(features & ROUND != 0 && key(attribute) == name"rotation") &&
+    !(features & (ROUND | SOLID) != 0 && key(attribute) in (name"outline", name"outlines", name"region", name"strokecolor"))
 # The type of its values there. All plots with the shader have the same one. A color is one of 4 bytes, or a value for the colormap.
 function shared_source(attribute::At{Attribute}, gives_values::Bool)
     key(attribute) == name"color" && gives_values && return Source(DECIMAL, 1)
@@ -375,8 +376,8 @@ function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, withou
     binding = 2
     for attribute in kind.attributes
         if !is_shared_array(kind, attribute, with)
-            ## Circles alone have one value for it.
-            is_shared_array(kind, attribute, Features(0)) && read_attribute!(bytes, attribute, ONE_VALUE, 0)
+            ## Circles and plain shapes have one value for it.
+            (is_shared_array(kind, attribute, Features(0)) || with & SOLID != 0 && key(attribute) == name"triangles") && read_attribute!(bytes, attribute, ONE_VALUE, 0)
             continue
         end
         bit = UInt64(1) << (FIRST_ARRAY_BIT + binding - 2)
