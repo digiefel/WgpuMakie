@@ -152,7 +152,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
   let reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
-  out.color = mix(color_at(i), color_at(i + 1), share);
+  // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
+  out.color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
   let place = share * length + select(-reach.x, reach.x, at_second);
   //#if DASHES
   out.along = place;
