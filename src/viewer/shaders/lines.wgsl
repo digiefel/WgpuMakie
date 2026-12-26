@@ -15,7 +15,9 @@ struct Corner {
   @builtin(position) @invariant at: vec4f,
   // The color, or the value that the colormap turns into the color.
   @location(0) color: vec4f,
+  //#if HARD
   @location(1) @interpolate(flat) width: f32,
+  //#end
   //#if DASHES
   // How far the first point is along the line, and how far the corner is from there, in pixels.
   @location(2) @interpolate(flat) start: f32,
@@ -139,7 +141,9 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   // The user can point at a thin line too.
   width = max(width, 1.5);
   //#end
+  //#if HARD
   out.width = width;
+  //#end
   //#if DASHES
   out.start = select(lengths[i], 0, segments);
   //#end
@@ -148,7 +152,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
   let reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
-  out.color = mix(color_at(i), color_at(i + 1), share);
+  // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
+  out.color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
   let place = share * length + select(-reach.x, reach.x, at_second);
   //#if DASHES
   out.along = place;
