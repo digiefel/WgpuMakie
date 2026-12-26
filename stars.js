@@ -20,7 +20,7 @@ const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histog
 export async function stars(section) {
   const stage = section.querySelector('.stage'), canvas = stage.querySelector('canvas')
   if (!canDraw) { showPictures(stage, ...PLOTS.map(name => `stars/${name}`)); return present(section, () => false) }
-  const viewer = await openViewer(canvas), line = stage.querySelector('.live'), count = line.querySelector('output'), cards = stage.querySelectorAll('.card')
+  const viewer = await openViewer(canvas), line = stage.querySelector('.live'), count = line.querySelector('output')
   line.hidden = false
   // The time of the stars in space.
   let seconds = still ? 60 : 0
@@ -37,13 +37,10 @@ export async function stars(section) {
     figures = loaded
     last = undefined
   }
-  // The count appears with the map, because the stars in space go beyond the window. Between two plots it runs from the number of the one to that of the
-  // other, and moves from under the code of the one to under that of the other.
+  // The count appears with the map, because the stars in space go beyond the window. Between two plots it runs from the number of the one to that of the other.
   function showCount(t) {
     const plot = Math.floor(t), from = points[plot], to = points[Math.ceil(t)]
-    const share = smooth(t - plot), [above, below] = [Math.max(plot, 1), Math.max(Math.ceil(t), 1)].map(k => cards[k].offsetHeight / 2)
-    count.textContent = Math.round(from + (to - from) * share).toLocaleString('en')
-    line.style.translate = `0 ${above + (below - above) * share}px`
+    count.textContent = Math.round(from + (to - from) * smooth(t - plot)).toLocaleString('en')
     line.style.opacity = between((t - 0.63) / 0.25, 0, 1)
   }
   const wake = present(section, (t, now) => {

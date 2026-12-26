@@ -64,8 +64,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .title { position: absolute; left: var(--side); right: var(--side); top: clamp(24px, 6vh, 64px); display: flex; justify-content: space-between; align-items: baseline; gap: 24px; pointer-events: none; }
 .live { color: var(--dim); font-size: 19px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .live output { color: var(--ink); }
-/* `stars.js` puts it under the code. */
-#stars .live { position: absolute; left: var(--side); top: calc(50% + 18px); font: 15px/1.2 JuliaMono, monospace; opacity: 0; pointer-events: none; }
+/* Level with the label of the lower axis. The figure is as large as it fits: 1440 x 810 units, or 390 x 700 on a phone. */
+#stars .live { position: absolute; left: var(--side); bottom: calc(50% - min(23.9vw, 42.5svh)); font: 15px/1.2 JuliaMono, monospace; opacity: 0; pointer-events: none; }
 
 /* The second presentation: one line of text above the picture. */
 #show .card { top: clamp(24px, 6vh, 64px); width: auto; max-width: 15em; transform: none; pointer-events: none; font-size: clamp(24px, 2.4vw, 34px); }
@@ -238,7 +238,7 @@ footer a:hover { color: var(--ink); }
   #stars .card:not(.first) { inset: 0; pointer-events: none; }
   #stars .card h2 { position: absolute; left: var(--side); right: var(--side); bottom: calc(var(--above) + 34px); }
   #stars .card pre { position: absolute; left: var(--side); right: var(--side); top: calc(var(--below) + 10px); margin: 0; pointer-events: auto; }
-  #stars .live { left: auto; right: var(--side); top: auto; bottom: calc(var(--above) + 9px); translate: none !important; font-size: 13px; }
+  #stars .live { left: auto; right: var(--side); bottom: calc(var(--above) + 9px); font-size: 13px; }
   .title .live { margin-top: 8px; }
   .grid { flex: none; height: 150vw; }
   #flat .grid { height: 146vw; margin-top: 1vh; }
