@@ -61,9 +61,12 @@ if ARGS[1] == "web"
         target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
         ## StaticCompiler takes the first function for the start of a program, which has no arguments.
         path = compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!)
-        ## Binaryen shortens the code that LLVM made. The options with `strip` leave out the names of the functions, which only a debugger needs.
+        ## Binaryen shortens the code that LLVM made. The linker puts nothing into the first 1024 bytes of the memory, and with `low-memory-unused` Binaryen
+        ## can count on it. `memory-packing` would leave out the zeros between the tables, but gzip stores them in less space than the gaps. The options
+        ## with `strip` leave out the names of the functions, which only a debugger needs.
+        options = `-O3 --low-memory-unused --skip-pass=memory-packing --strip-debug --strip-producers --strip-target-features`
         small = joinpath(mktempdir(), "$name.wasm")
-        run(`$(Binaryen_jll.wasmopt()) -O3 --strip-debug --strip-producers --strip-target-features $path -o $small`)
+        run(`$(Binaryen_jll.wasmopt()) $options $path -o $small`)
         ## `save` puts the compressed file into a webpage. Level 9 makes it smaller than the usual level, and takes longer, so it is done here.
         compressed = "$small.gz"
         run(pipeline(`$(p7zip_jll.p7zip()) a -tgzip -mx9 $compressed $small`; stdout = devnull))

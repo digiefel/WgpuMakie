@@ -32,47 +32,45 @@ const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRE
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
     LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, REVERSED, FROM_TEXTURE, BALL, LIMITS = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
-# A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
-# `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.
-struct ShaderPart{Text} <: Record
-    with::Features
-    without::Features
-    text::Text
-end
+# The core has the text of each file once, and leaves out what a plot doesn't need when it writes a shader. In place of a line `//#if`, `//#else` or
+# `//#end`, the text has *marks*, characters that a shader never has. `with` begins lines for plots that have a feature, `without` lines for those that
+# lack it, and `end` ends both:
+#
+#     //#if DASHES          with DASHES
+#     a                     a
+#     //#else               end, without DASHES
+#     b                     b
+#     //#end                end
+#
+# While Julia compiles the core, a mark is a character for private use. In the core it is one byte: `END_MARK`, or the place of the feature in `FEATURES`
+# after `WITH_MARK` or `WITHOUT_MARK`.
+const END_MARK, WITH_MARK, WITHOUT_MARK = 0x01, 0x80, 0xc0
+const PRIVATE = 0xe000
+mark(byte) = Char(PRIVATE + byte)
+as_bytes(text::String) = UInt8[c >= mark(0) ? UInt8(UInt32(c) - PRIVATE) : UInt8(c) for c in text]
 
-# Cut the file `name` into its parts, without comments and indentation. This runs while Julia compiles the package.
-function shader_parts(name)
+# The text of the file `name`, with marks and without comments and indentation. This runs while Julia compiles the package.
+function marked_text(name)
     path = joinpath(@__DIR__, "shaders", name)
     include_dependency(path)
-    parts, open = ShaderPart{String}[], [(Features(0), Features(0))]
-    text = IOBuffer()
-    function cut!()
-        size = position(text)
-        size > 0 && push!(parts, ShaderPart(open[end]..., String(take!(text))))
-        return
-    end
+    text, open = IOBuffer(), Int[]
     for line in eachline(path)
         line = strip(line)
         if startswith(line, "//#if ")
-            cut!()
-            bit = Features(1) << (findfirst(==(line[7:end]), FEATURES)::Int - 1)
-            push!(open, (open[end][1] | bit, open[end][2]))
+            push!(open, findfirst(==(line[7:end]), FEATURES)::Int - 1)
+            print(text, mark(WITH_MARK + open[end]))
         elseif line == "//#else"
-            cut!()
-            with, without = pop!(open)
-            bit = with & ~open[end][1]
-            push!(open, (open[end][1], without | bit))
+            print(text, mark(END_MARK), mark(WITHOUT_MARK + open[end]))
         elseif line == "//#end"
-            cut!()
             pop!(open)
+            print(text, mark(END_MARK))
         else
             line = strip(first(split(line, "//")))
             isempty(line) || println(text, line)
         end
     end
-    cut!()
-    length(open) == 1 || error("$name has an open //#if")
-    return parts
+    isempty(open) || error("$name has an open //#if")
+    return String(take!(text))
 end
 
 # ## Short names
@@ -150,9 +148,21 @@ end
     end
 end
 
-function text!(bytes::List{UInt8}, parts::Constants{<:ShaderPart}, features::Features)
-    for part in parts
-        part.with & ~features == 0 && part.without & features == 0 && text!(bytes, part.text)
+# Write the lines of a marked text for a plot with these features.
+function text!(bytes::List{UInt8}, text::Constants{UInt8}, features::Features)
+    ## How many marks are open, and which one of them hides the lines, or 0.
+    open = hiding = 0
+    for byte in text
+        if byte == END_MARK
+            open == hiding && (hiding = 0)
+            open -= 1
+        elseif byte >= WITH_MARK
+            open += 1
+            has_feature = (features >> (byte & 0x3f)) & 1 == 1
+            hiding == 0 && has_feature != (byte < WITHOUT_MARK) && (hiding = open)
+        elseif hiding == 0
+            push!(bytes, byte)
+        end
     end
     return nothing
 end
