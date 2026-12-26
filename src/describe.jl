@@ -1076,7 +1076,7 @@ function curve!(pieces, a::Vec2f, c::Vec2f, d::Vec2f, b::Vec2f)
 end
 
 # The numbers of an outline as `curves.wgsl` explains them: how many pieces it has, the box around it, where the pieces of each band are, all pieces, and
-# then the pieces of each band. A flat piece covers nothing, so the bands leave it out.
+# then where the pieces of each band are. A flat piece covers nothing, so the bands leave it out.
 const BANDS = Tuple((band, bands) for bands in (1, 2, 4, 8, 16) for band in 1:bands)
 const FIRST_PIECE = 5 + 2length(BANDS)
 function outline_values(pieces)
@@ -1084,9 +1084,9 @@ function outline_values(pieces)
     values = isempty(pieces) ? zeros(Float32, 5) : Float32[length(pieces), low..., high...]
     lists = Float32[]
     for (band, bands) in BANDS
-        near = filter(((a, _, b),) -> a[2] != b[2] && max(a[2], b[2]) >= (band - 1.5f0) / bands && min(a[2], b[2]) <= (band + 0.5f0) / bands, pieces)
+        near = findall(((a, _, b),) -> a[2] != b[2] && max(a[2], b[2]) >= (band - 1.5f0) / bands && min(a[2], b[2]) <= (band + 0.5f0) / bands, pieces)
         push!(values, FIRST_PIECE + 6length(pieces) + length(lists), length(near))
-        foreach(piece -> foreach(point -> append!(lists, point), piece), near)
+        append!(lists, FIRST_PIECE .+ 6 .* (near .- 1))
     end
     foreach(piece -> foreach(point -> append!(values, point), piece), pieces)
     return append!(values, lists)

@@ -6,9 +6,9 @@
 // and an outline begins at the number `outline`:
 //
 //     ┌─────────┬──────────────────────┬──────────────────────────┬─────────────────────┬────────────────────┐
-//     │ how many│ the box around the   │ for each band: its first │ all pieces, 6 values│ the pieces of band │
-//     │ pieces  │ outline: left, top,  │ value and how many       │ for each            │ 1, of band 2, …    │
-//     │         │ right and bottom     │ pieces it has            │                     │                    │
+//     │ how many│ the box around the   │ for each band: where its │ all pieces, 6 values│ where the pieces of│
+//     │ pieces  │ outline: left, top,  │ list starts and how many │ for each            │ band 1 are, of band│
+//     │         │ right and bottom     │ pieces it has            │                     │ 2, …               │
 //     └─────────┴──────────────────────┴──────────────────────────┴─────────────────────┴────────────────────┘
 //
 // A *band* is a horizontal strip of the rectangle. A pixel reads only the pieces of the band that it lies in, a few of the 20 or more that a
@@ -58,7 +58,7 @@ fn covered_share(outline: u32, low: vec2f, size: vec2f) -> f32 {
   let near = pieces_near(outline, low.y + 0.5 * size.y, size.y);
   var sum = 0.0;
   for (var k = 0u; k < near.count; k++) {
-    let p = piece_at(near.first + 6 * k);
+    let p = piece_at(outline + u32(curve_at(near.first + k)));
     let a = (p.a - low) / size;
     let c = (p.c - low) / size;
     let b = (p.b - low) / size;
