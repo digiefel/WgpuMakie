@@ -14,8 +14,12 @@
 #             left   right   low   high   size of scene
 #
 # The method for these types has the code of Makie's method, taken from its source when `build.jl` runs. So it follows Makie when Makie changes.
+#
+# Makie's functions that turn, move and zoom a camera are here in the same way. They change the numbers of the camera, and `web/figures.js` then asks
+# for new matrices. A flat scene moves with the functions of `src/camera.jl`.
 using Makie
-using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, Sphere
+using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, VecTypes, Sphere
+include(joinpath(ROOT, "src", "camera.jl"))
 
 # One value in the memory of the page. It is read and written like an `Observable`. `Address` is a number of 64 bits, because the compiler would
 # give a pointer the 32 bits of a page, and Julia's types have 64 for it.
@@ -31,8 +35,17 @@ Makie.to_value(place::Place) = place[]
 struct Setting{value} end
 Base.getindex(::Setting{value}) where {value} = value
 
-struct PageCamera{Settings}
+# A value that is read like an `Observable`.
+struct Fixed{T}
+    value::T
+end
+Base.getindex(fixed::Fixed) = fixed.value
+Makie.to_value(fixed::Fixed) = fixed.value
+Makie.to_value(::Setting{value}) where {value} = value
+
+struct PageCamera{Settings, Controls}
     settings::Settings
+    controls::Controls
     eyeposition::Place{Vec3d}
     lookat::Place{Vec3d}
     upvector::Place{Vec3d}
@@ -59,6 +72,11 @@ function Base.getindex(limits::Limits)
     left, right, low, high = (Place{Float64}(limits.address, i)[] for i in 0:3)
     return Rect2d(left, low, right - left, high - low)
 end
+function Base.setindex!(limits::Limits, area::Rect2d)
+    (left, low), (right, high) = extrema(area)
+    foreach((i, value) -> Place{Float64}(limits.address, i)[] = value, 0:3, (left, right, low, high))
+    return area
+end
 struct PageCamera2D
     area::Limits
     last_area::Unused
@@ -67,19 +85,26 @@ end
 struct PageScene
     size::Place{Vec2d}
     camera::Matrices
+    ## The place of the mouse, counted from the lower left corner of the scene.
+    mouse::Vec2d
 end
+PageScene(size, camera) = PageScene(size, camera, Vec2d(0))
 Base.size(scene::PageScene) = Tuple(scene.size[])
+Base.size(scene::PageScene, i) = scene.size[][i]
+Makie.viewport(scene::PageScene) = Fixed(Rect2d(Vec2d(0), scene.size[]))
+Makie.mouseposition_px(scene::PageScene) = scene.mouse
 Makie.widths(scene::PageScene) = scene.size[]
 Makie.camera(scene::PageScene) = scene.camera
 
-# Give `f` a method for these types with the code of the method that it has for `types`.
+# Give `f` a method for these types with the code of the method that it has for `types`. The arguments after `new_types` stay as they are.
 function copy_method!(f, types, new_types)
     path, line = functionloc(f, types)
     lines = readlines(path; keep = true)
     source = Meta.parse(join(lines[line:end]), 1)[1]
     signature = source.args[1]
-    for (argument, type) in zip(signature.args[2:end], new_types)
-        argument.args[2] = type
+    for (i, type) in enumerate(new_types)
+        argument = signature.args[i + 1]
+        signature.args[i + 1] = :($(argument isa Symbol ? argument : argument.args[1])::$type)
     end
     signature.args[1] = GlobalRef(parentmodule(f), nameof(f))
     return Core.eval(parentmodule(f), source)
@@ -87,31 +112,65 @@ end
 copy_method!(Makie.update_cam!, (Scene, Camera3D), (PageScene, PageCamera))
 copy_method!(Makie.update_cam!, (Scene, Camera2D), (PageScene, PageCamera2D))
 
+# What a `Camera3D` says about the keys that keep a turn to one axis. A page has its own keys, so none of them is ever down.
+const NO_KEYS = (fix_x_key = Setting{false}(), fix_y_key = Setting{false}(), fix_z_key = Setting{false}())
+Makie.ispressed(::PageScene, is_down::Bool) = is_down
+copy_method!(Makie._rotate_cam!, (Scene, Camera3D, Vec3d, Bool), (PageScene, PageCamera))
+copy_method!(Makie._translate_cam!, (Scene, Camera3D, Vec3d), (PageScene, PageCamera))
+copy_method!(Makie._zoom!, (Scene, Camera3D, Float64, Bool, Bool), (PageScene, PageCamera))
+
 matrices(numbers::Address) = Matrices(Place{Mat4d}(numbers, 18), Place{Mat4d}(numbers, 34))
-function update_camera!(numbers::Address, settings)
-    camera = PageCamera(settings, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
-        Place{Float64}(numbers, 9), Place{Float64}(numbers, 10), Place{Float64}(numbers, 11), Place{Sphere{Float64}}(numbers, 12))
-    Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 16), matrices(numbers)), camera)
-    return nothing
-end
-function camera_flat(numbers::Address)
-    Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 4), matrices(numbers)), PageCamera2D(Limits(numbers), Unused()))
-    return nothing
-end
+camera(numbers::Address, settings) = PageCamera(settings, NO_KEYS, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
+    Place{Float64}(numbers, 9), Place{Float64}(numbers, 10), Place{Float64}(numbers, 11), Place{Sphere{Float64}}(numbers, 12))
+space(numbers::Address, mouse = Vec2d(0)) = PageScene(Place{Vec2d}(numbers, 16), matrices(numbers), mouse)
+camera_flat(numbers::Address) = (Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 4), matrices(numbers)), flat(numbers)); nothing)
+flat(numbers::Address) = PageCamera2D(Limits(numbers), Unused())
 
 # One function for each pair of settings that a camera can have, for example `camera_perspective_adaptive`.
 const PROJECTIONS = (perspective = Makie.Perspective, orthographic = Makie.Orthographic)
 const CLIPPING = (:static, :view_relative, :bbox_relative, :adaptive)
 const CAMERAS = [
     let settings = (; projectiontype = Setting{kind}(), clipping_mode = Setting{clipping}())
-        @eval $(Symbol(:camera_, name, :_, clipping))(numbers::Address) = update_camera!(numbers, $settings)
+        @eval $(Symbol(:camera_, name, :_, clipping))(numbers::Address) = (Makie.update_cam!(space(numbers), camera(numbers, $settings)); nothing)
     end for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
+]
+
+# ## Turn, move and zoom
+#
+# `x` and `y` are a point in the scene, from its lower left corner, in the same units as its size. The settings come as 0 or 1.
+function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32)
+    settings(center) = (; fixed_axis = Fixed(has_fixed_axis == 1), circular_rotation = Setting{(false, false, false)}(), rotation_center = center)
+    turn(center) = Makie._rotate_cam!(space(numbers), camera(numbers, settings(center)), Vec3d(x, y, z))
+    is_around_lookat == 1 ? turn(Setting{:lookat}()) : turn(Setting{:eyeposition}())
+    return nothing
+end
+function translate(numbers::Address, x::Float64, y::Float64, z::Float64)
+    Makie._translate_cam!(space(numbers), camera(numbers, (;)), Vec3d(x, y, z))
+    return nothing
+end
+function zoom(numbers::Address, step::Float64, x::Float64, y::Float64, is_perspective::UInt32)
+    toward(projectiontype) = Makie._zoom!(space(numbers, Vec2d(x, y)), camera(numbers, (; projectiontype)), step, false, true)
+    is_perspective == 1 ? toward(Setting{Makie.Perspective}()) : toward(Setting{Makie.Orthographic}())
+    return nothing
+end
+# The length in the data of one unit of the figure, at the point that the camera looks at.
+function unit(numbers::Address, is_perspective::UInt32)
+    length(projectiontype) = Makie._compute_diff(1.0, projectiontype, camera(numbers, (;)), space(numbers))
+    return is_perspective == 1 ? length(Setting{Makie.Perspective}()) : length(Setting{Makie.Orthographic}())
+end
+translate_flat(numbers::Address, x::Float64, y::Float64) = move_limits!(flat(numbers), Vec2d(x, y))
+zoom_flat(numbers::Address, step::Float64, x::Float64, y::Float64) = zoom_limits!(flat(numbers), step, Vec2d(x, y) ./ Place{Vec2d}(numbers, 4)[])
+
+const MOVES = [
+    (rotate, (Address, Float64, Float64, Float64, UInt32, UInt32)), (translate, (Address, Float64, Float64, Float64)),
+    (zoom, (Address, Float64, Float64, Float64, UInt32)), (unit, (Address, UInt32)),
+    (translate_flat, (Address, Float64, Float64)), (zoom_flat, (Address, Float64, Float64, Float64)),
 ]
 
 # How many numbers a page makes room for.
 camera_numbers() = UInt32(50)
 
-const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (Address,)) for f in CAMERAS]]
+const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (Address,)) for f in CAMERAS]; MOVES]
 
 # ## What the compiler can't take from Makie and Julia
 

@@ -24,44 +24,65 @@ box.replaceChildren(canvas)
 new ResizeObserver(later).observe(box)
 new IntersectionObserver(([{ isIntersecting }]) => { isSeen = isIntersecting; later() }).observe(box)
 
-// A drag turns a 3D scene: its camera moves around the point that it looks at.
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-const unit = a => a.map(value => value / Math.sqrt(dot(a, a)))
-const turned = (a, axis, angle) => a.map((value, i) => Math.cos(angle) * value + Math.sin(angle) * cross(axis, a)[i] + (1 - Math.cos(angle)) * dot(axis, a) * axis[i])
-
+// ## The user
+//
+//                    3D scene           flat scene with `cam2d!`
+//     drag           turns              moves
+//     right drag     moves              moves
+//     two fingers    move and zoom      move and zoom
+//     scroll         zooms              zooms
+//     double click   shows it as at the start
 const all = scene => [scene, ...scene.children.flatMap(all)]
-const scenes = all(figure.scene).filter(({ eyeposition }) => eyeposition).map(scene => ({ ...scene, move: values => scene.change(values), turn: 0, tilt: 0 }))
+const starts = new Map(all(figure.scene).filter(({ limits, eyeposition }) => limits || eyeposition)
+  .map(scene => [scene, scene.limits ? { limits: scene.limits } : { eyeposition: scene.eyeposition, lookat: scene.lookat, upvector: scene.upvector }]))
 // Places in a figure count from its lower left corner. A scene inside another one comes after it.
-const sceneAt = ({ clientX, clientY }) => {
-  const { left, bottom, width } = box.getBoundingClientRect(), unit = figure.size[0] / width, x = (clientX - left) * unit, y = (bottom - clientY) * unit
-  return scenes.findLast(({ area }) => x >= area[0] && x <= area[0] + area[2] && y >= area[1] && y <= area[1] + area[3])
+const place = ({ clientX, clientY }) => {
+  const { left, bottom, width } = box.getBoundingClientRect(), unit = figure.size[0] / width
+  return [(clientX - left) * unit, (bottom - clientY) * unit]
 }
-function turn(scene, x, y) {
-  const { axis, eyeposition, lookat, upvector } = scene, from = eyeposition.map((value, i) => value - lookat[i]), side = unit(cross(upvector, from))
-  // The reader can look from above or below, but not from beyond the pole.
-  const steepness = Math.asin(dot(unit(from), axis)), limit = Math.max(1.4, Math.abs(steepness))
-  scene.turn -= 0.008 * x
-  scene.tilt = Math.min(Math.max(scene.tilt + 0.008 * y, -limit - steepness), limit - steepness)
-  const move = vector => turned(turned(vector, side, -scene.tilt), axis, scene.turn)
-  scene.move({ eyeposition: move(from).map((value, i) => value + lookat[i]), upvector: move(upvector) })
-  later()
-}
+const sceneAt = ([x, y]) => [...starts.keys()].findLast(({ area }) => x >= area[0] && x <= area[0] + area[2] && y >= area[1] && y <= area[1] + area[3])
 
-let scene, last, isTurning
-// A finger that moves up or down scrolls the page. After a start to the side, it turns the scene in all directions.
+// The pointers that are down: the mouse, or up to two fingers. `started` is where the first went down, until it has moved.
+const pointers = new Map()
+let scene, started, clicked = 0
+const middle = () => {
+  const [a, b = a] = pointers.values()
+  return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], far: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1) }
+}
+// One finger that moves up or down scrolls the page. After a start to the side, it moves the scene in all directions.
 box.style.touchAction = 'pan-y'
+box.addEventListener('touchmove', event => { if (event.touches.length > 1) event.preventDefault() }, { passive: false })
+box.addEventListener('contextmenu', event => event.preventDefault())
 box.addEventListener('pointerdown', event => {
-  scene = event.isPrimary && !event.button ? sceneAt(event) : undefined
-  last = event
-  isTurning = false
-  if (scene) box.setPointerCapture(event.pointerId)
+  if (!pointers.size) scene = sceneAt(place(event))
+  if (!scene || pointers.size === 2) return
+  started = pointers.size ? undefined : event
+  pointers.set(event.pointerId, place(event))
+  box.setPointerCapture(event.pointerId)
 })
 box.addEventListener('pointermove', event => {
-  box.style.cursor = scene ? 'grabbing' : sceneAt(event) ? 'grab' : ''
-  if (!scene || (!isTurning && event.pointerType === 'touch' && Math.abs(event.clientX - last.clientX) < 5)) return
-  isTurning = true
-  turn(scene, event.clientX - last.clientX, event.clientY - last.clientY)
-  last = event
+  box.style.cursor = pointers.size ? 'grabbing' : sceneAt(place(event)) ? 'grab' : ''
+  if (!pointers.has(event.pointerId)) return
+  if (started && event.pointerType === 'touch' && Math.abs(event.clientX - started.clientX) < 5) return
+  started = undefined
+  const before = middle()
+  pointers.set(event.pointerId, place(event))
+  const { at, far } = middle(), right = at[0] - before.at[0], up = at[1] - before.at[1]
+  if (scene.eyeposition && pointers.size === 1 && event.buttons === 1) scene.rotate(0.008 * up, -0.008 * right)
+  else scene.translate(-right * scene.unit[0], -up * scene.unit[1])
+  if (pointers.size === 2) scene.zoom(before.far / far, at)
+  later()
 })
-for (const name of ['pointerup', 'pointercancel']) box.addEventListener(name, () => (scene = undefined))
+for (const name of ['pointerup', 'pointercancel']) box.addEventListener(name, event => {
+  if (!pointers.delete(event.pointerId) || !started || name === 'pointercancel') return
+  if (event.timeStamp - clicked < 350) { scene.change(starts.get(scene)); later() }
+  clicked = event.timeStamp
+})
+box.addEventListener('wheel', event => {
+  const at = place(event), scene = sceneAt(at)
+  if (!scene) return
+  event.preventDefault()
+  // One step of a wheel is about 100 pixels, or 3 lines in Firefox. Two fingers that move apart on a touchpad come as a scroll with Ctrl held.
+  scene.zoom(Math.exp(event.deltaY * (event.deltaMode ? 0.035 : event.ctrlKey ? 0.01 : 0.001)), at)
+  later()
+}, { passive: false })

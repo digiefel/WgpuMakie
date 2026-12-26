@@ -10,6 +10,7 @@
 //     ax.scene.plots[0].change({ markersize: 12 })
 //     const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)   the lowest and the highest y between two values of x
 //     space.scene.change({ eyeposition: [4, 0, 2] })
+//     space.scene.rotate(0, 0.1)                                 turn, move and zoom as Makie does
 //
 // The viewer draws only when the page calls `draw`. If the shaders for this picture are not ready, or the graphics card is still busy with the last two
 // pictures, the canvas keeps the picture before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
@@ -118,12 +119,71 @@ class Scene {
    * @param {Record<string, number[]>} values
    */
   change(values) {
-    if (!this.#camera) fail('A page can move only a 3D scene, or a flat one with `cam2d!`.')
+    if (!this.#camera) fail(NOT_MOVABLE)
     check('This scene', values, this.#known)
     Object.assign(this, values)
-    const { number, settings, lens } = this.#camera, { limits, eyeposition, lookat, upvector, area } = this
-    const matrices = this.#viewer.camera(settings, [...limits ?? [...eyeposition, ...lookat, ...upvector], ...lens, area[2], area[3]])
+    const { number, settings } = this.#camera, { numbers } = this.#makie(settings)
+    const matrices = { projection: [...numbers.subarray(18, 34)], projectionview: [...numbers.subarray(34)] }
     this.#viewer.core.take(messages([{ op: 'put_scene', number, ...matrices }]), new Map(), this.#viewer.state)
+  }
+
+  // The next three do what Makie's functions `rotate_cam!`, `translate_cam!` and `zoom!` do in Julia, with the same numbers. A drag, a scroll or
+  // inertia is a series of such small steps: see `saved.js`.
+  /**
+   * Turn a 3D scene, as `rotate_cam!(scene, Vec3d(x, y, z))` does. The angles are in radians: `x` is up and down, `y` is to the sides, and `z` is
+   * around the direction of view.
+   *
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [z]
+   */
+  rotate(x, y, z = 0) {
+    if (this.limits) fail('A flat scene does not turn.')
+    this.#move('rotate', x, y, z, this.#camera?.has_fixed_axis, this.#camera?.is_around_lookat)
+  }
+  /**
+   * Move the camera to the right, up, and in a 3D scene also backwards, as `translate_cam!(scene, camera, Vec3d(x, y, z))` does. The numbers are lengths in the
+   * data, and `unit` has the length that one unit of the figure shows. So this moves the scene with a pointer that went `right` and `up`:
+   *
+   *     scene.translate(-right * scene.unit[0], -up * scene.unit[1])
+   *
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [z]
+   */
+  translate(x, y, z = 0) {
+    this.limits ? this.#move('translate_flat', x, y) : this.#move('translate', x, y, z)
+  }
+  /**
+   * Show `step` times as much, as `zoom!(scene, step)` does: 0.9 zooms in, and 1.1 zooms out. The point `at` of the figure stays where it is, for
+   * example the place of the pointer. It counts from the lower left corner of the figure, as `area` does. Without it, that is the middle of the scene.
+   *
+   * @param {number} step
+   * @param {[number, number]} [at]
+   */
+  zoom(step, at) {
+    const [left, bottom, width, height] = this.area, [x, y] = at ?? [left + width / 2, bottom + height / 2]
+    this.#move(this.limits ? 'zoom_flat' : 'zoom', step, x - left, y - bottom, this.#camera?.is_perspective)
+  }
+  /** The width and the height in the data that one unit of the figure shows. In a 3D scene, this is so at the point that the camera looks at. */
+  get unit() {
+    const [, , width, height] = this.area, { limits } = this
+    if (limits) return [(limits[1] - limits[0]) / width, (limits[3] - limits[2]) / height]
+    const { result } = this.#makie('unit', this.#camera?.is_perspective)
+    return [result, result]
+  }
+
+  #move(name, ...given) {
+    const { numbers } = this.#makie(name, ...given), moved = {}
+    let at = 0
+    for (const name of this.#known) moved[name] = [...numbers.subarray(at, at += this[name].length)]
+    this.change(moved)
+  }
+
+  // Call a function of `gen/core/makie.jl`, which finds the camera at the start of `numbers` and changes them.
+  #makie(name, ...given) {
+    if (!this.#camera) fail(NOT_MOVABLE)
+    return this.#viewer.camera(name, [...this.#known.flatMap(name => this[name]), ...this.#camera.lens, this.area[2], this.area[3]], given)
   }
 }
 
@@ -230,6 +290,7 @@ class Plot {
 }
 
 const TYPES = { f32: Float32Array, u8: Uint8Array }
+const NOT_MOVABLE = 'JavaScript can move only a 3D scene, or a flat one with `cam2d!`.'
 const fail = message => { throw new Error(message) }
 function check(what, values, known) {
   for (const name in values) if (!known.includes(name)) fail(`${what} has no "${name}" that can change, but ${known.map(name => `"${name}"`).join(', ')}.`)
@@ -241,14 +302,13 @@ const isClear = color => color instanceof Uint8Array ? color.some((value, i) => 
 const WORDS = { f: Float32Array, i: Int32Array, u: Uint32Array }
 const wordsOf = ({ place, types }, { buffer }) => [...types].map((type, i) => [new WORDS[type](buffer), place + i])
 
-// Makie's function for the matrices of a camera with these settings. It reads and writes the numbers in its memory: see `gen/core/makie.jl`.
+// Makie's functions for a camera. They read and write the numbers in their memory: see `gen/core/makie.jl`.
 function cameraOf(makie) {
   const place = makie.memory.grow(1) * 65536
-  return (settings, given) => {
+  return (name, camera, given) => {
     const numbers = new Float64Array(makie.memory.buffer, place, makie.camera_numbers())
-    numbers.set(given)
-    makie[settings](BigInt(place))
-    return { projection: [...numbers.subarray(18, 34)], projectionview: [...numbers.subarray(34)] }
+    numbers.set(camera)
+    return { result: makie[name](BigInt(place), ...given), numbers }
   }
 }
 

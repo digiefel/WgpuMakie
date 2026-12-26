@@ -16,6 +16,7 @@ end
 include("desktop.jl")
 include("viewer.jl")
 include("memory.jl")
+include("camera.jl")
 include("julia_screen.jl")
 include("animations.jl")
 include("transitions.jl")

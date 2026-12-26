@@ -73,6 +73,31 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await matches('the mouse and a finger turn a scene each, as in Makie', await page.screenshot(), 'space-turned')
   check('no errors', !errors.length, ...errors)
 }
+// The user moves and zooms the scene at the point `x`, `y` of the webpage.
+for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60, 230]]) {
+  const { page, errors, settle } = await open(name, name === 'cameras-alone' ? 600 : 400, 300, { hasTouch: true }), first = await page.screenshot()
+  const touch = await page.context().newCDPSession(page), fingers = (type, ...points) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+  const differs = async (what, before) => { await settle(); const now = await page.screenshot(); check(`${name}: ${what}`, await difference(before, now) > 0.005); return now }
+  await page.mouse.move(x, y)
+  await page.mouse.wheel(0, -300)
+  const larger = await differs('a scroll zooms', first)
+  await page.mouse.wheel(0, 300)
+  await settle()
+  check(`${name}: a scroll back shows the same as before`, await difference(first, await page.screenshot()) < 0.01)
+  await page.mouse.wheel(0, -300)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(x + 20, y - 10, { steps: 4 })
+  await page.mouse.up({ button: 'right' })
+  await differs('a drag with the right button moves', larger)
+  await page.mouse.dblclick(x, y)
+  await settle()
+  check(`${name}: a double click shows the scene as it was`, await difference(first, await page.screenshot()) < 0.01)
+  await fingers('touchStart', [x - 10, y], [x + 10, y])
+  for (const by of [15, 20, 30]) await fingers('touchMove', [x - by, y], [x + by, y])
+  await fingers('touchEnd')
+  await differs('two fingers zoom', first)
+  check('no errors', !errors.length, ...errors)
+}
 {
   const { page, errors } = await open('animation', 400, 300), first = await page.screenshot()
   await page.waitForTimeout(500)
@@ -161,11 +186,31 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
     figures['flat-scene'].content[0].scene.change({ limits: [2, 5, -2, 2] })
     return [figures['flat-scene']]
   }`), 'flat-scene-changed')
+  // The same steps as `move_and_zoom!` in `saved.jl`.
+  await page.evaluate(() => {
+    window.moveAndZoom = scene => {
+      const [left, bottom, width, height] = scene.area
+      scene.translate(0.3, -0.2)
+      scene.zoom(1.5)
+      scene.zoom(0.5, [left + width / 4, bottom + height / 4])
+    }
+  })
+  await matches('a flat scene moves and zooms as in Makie', await show(`() => {
+    moveAndZoom(figures['flat-scene'].content[0].scene)
+    return [figures['flat-scene']]
+  }`), 'flat-scene-moved')
   await matches('cameras with all settings', await show('() => [cameras]'), 'cameras')
   await matches('a camera moves as in Makie', await show(`() => {
     for (const { scene } of cameras.content) scene.change({ eyeposition: [6, -3, 1], lookat: [0.5, 0, 0], upvector: [0, 1, 1] })
     return [cameras]
   }`), 'cameras-changed')
+  await matches('cameras with all settings turn, move and zoom as in Makie', await show(`() => {
+    for (const { scene } of cameras.content) {
+      scene.rotate(0.1, -0.2, 0.05)
+      moveAndZoom(scene)
+    }
+    return [cameras]
+  }`), 'cameras-moved')
   await show('() => [figures.limits]')
   for (const [what, plot, left, right, expected] of [['a line', 0, 1, 2.5, [10, 25]], ['a gap in a line', 0, 5, 7, undefined], ['a line of many points', 1, 1000.5, 250000.5, [1000.5, 250000.5]]]) {
     const found = await page.evaluate(([index, left, right]) => figures.limits.content[0].scene.plots[index].dataLimits(left, right), [plot, left, right])

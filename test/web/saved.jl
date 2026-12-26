@@ -88,22 +88,41 @@ for (name, color, colormap) in (("prepared-first", :red, :viridis), ("prepared-s
     picture(name, fig)
 end
 
+# `saved.mjs` does the same to these scenes. The mouse is at a point a quarter of the way through the scene.
+function move_and_zoom!(scene)
+    camera = cameracontrols(scene)
+    translate_cam!(scene, camera, Vec3d(0.3, -0.2, 0))
+    zoom!(scene, 1.5)
+    events(scene).mouseposition[] = Tuple(minimum(viewport(scene)[]) .+ 0.25 .* widths(viewport(scene)[]))
+    zoom!(scene, camera, 0.5, false, true)
+end
+
 # A flat scene without an axis.
 let fig = Figure(size = (400, 300)), (; scene) = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = cam2d!))
     lines!(scene, 0:0.1:10, sin; linewidth = 3)
     page("flat-scene", fig; folder = "figures")
+    page("flat-scene-alone", fig)
     camera = cameracontrols(scene)
     camera.area[] = Rect2d(2, -2, 3, 4)
     Makie.update_cam!(scene, camera)
     picture("flat-scene-changed", fig)
+    move_and_zoom!(scene)
+    picture("flat-scene-moved", fig)
 end
 
 # Cameras with each of Makie's settings, from two sides.
-let fig = Figure(size = (600, 300)), settings = [(; projectiontype, clipping_mode) for projectiontype in (Makie.Perspective, Makie.Orthographic), clipping_mode in (:adaptive, :view_relative, :bbox_relative)]
+let fig = Figure(size = (600, 300)), clipping = ((; clipping_mode = :adaptive), (; clipping_mode = :view_relative, rotation_center = :eyeposition), (; clipping_mode = :bbox_relative, fixed_axis = false))
+    settings = [(; projectiontype, more...) for projectiontype in (Makie.Perspective, Makie.Orthographic), more in clipping]
     scenes = [LScene(fig[i, k]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; settings[i, k]...))) for i in 1:2, k in 1:3]
     foreach(ls -> meshscatter!(ls, randn(Xoshiro(1), Point3f, 50); markersize = 0.2, color = 1:50), scenes)
     page("cameras", fig; folder = "figures")
+    page("cameras-alone", fig)
     picture("cameras", fig)
     foreach(((; scene),) -> Makie.update_cam!(scene, Vec3d(6, -3, 1), Vec3d(0.5, 0, 0), Vec3d(0, 1, 1)), scenes)
     picture("cameras-changed", fig)
+    for (; scene) in scenes
+        rotate_cam!(scene, cameracontrols(scene), Vec3d(0.1, -0.2, 0.05))
+        move_and_zoom!(scene)
+    end
+    picture("cameras-moved", fig)
 end
