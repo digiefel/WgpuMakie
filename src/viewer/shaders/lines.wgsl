@@ -299,10 +299,7 @@ fn share_of(in: Corner) -> f32 {
   color = repaint(color, shown, at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
   //#end
   //#end
-  //#if SOLID
-  //#else
   color.a *= presence_at(in.point);
-  //#end
   //#if NUMBERS
   out.part = numbered(in.point);
   //#end
