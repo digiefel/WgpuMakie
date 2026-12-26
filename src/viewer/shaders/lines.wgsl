@@ -22,6 +22,8 @@
 //                         cut                                                  │  ╱│╲  │
 //                                                                              │ ╱   ╲ │
 
+// The graphics card keeps these numbers for each corner, unless the program for the pixels doesn't use them. A line of a million points has 4 million
+// corners, so each number less saves time.
 struct Corner {
   // Two shaders may draw the same piece, and both have to give a point the same depth.
   @builtin(position) @invariant at: vec4f,
@@ -31,21 +33,19 @@ struct Corner {
   //#else
   @location(0) @interpolate(linear) color: vec4f,
   //#end
-  //#if SOLID
-  //#if NUMBERS
   @location(1) @interpolate(flat) point: u32,
-  //#end
+  //#if SOLID
   //#else
-  // How far the pixel is from the first point along the segment and to its side, and half of the line's width there, in pixels. Last comes the
-  // place in the pattern of the dashes, counted in periods.
-  @location(1) @interpolate(linear) within: vec4f,
-  // Where the line stops: see `stop_at`. And how far the pixel is from the other ends of the segments before and after.
-  @location(2) @interpolate(flat) before: vec3f,
-  @location(3) @interpolate(flat) after: vec3f,
-  @location(4) @interpolate(linear) until: vec2f,
+  // How far the pixel is from the first point along the segment and to its side, and half of the line's width there, in pixels.
+  @location(2) @interpolate(linear) within: vec3f,
   // The length of the segment.
-  @location(5) @interpolate(flat) length: f32,
-  @location(6) @interpolate(flat) point: u32,
+  @location(3) @interpolate(flat) length: f32,
+  // Where the line stops at the first point and at the second one: see `halfway`.
+  @location(4) @interpolate(linear) stops: vec4f,
+  //#if DASHES
+  // The place in the pattern of the dashes, counted in periods.
+  @location(5) @interpolate(linear) periods: f32,
+  //#end
   //#end
 }
 
@@ -101,6 +101,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let segments = plot.segments > 0;
   let i = select(piece, 2 * piece, segments);
   if (!has_point(i32(i)) || !has_point(i32(i) + 1)) { return out; }
+  out.point = i;
   let has_before = !segments && has_point(i32(i) - 1);
   let has_after = !segments && has_point(i32(i) + 2);
 
@@ -146,7 +147,6 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#if NUMBERS
   // The user can point at a thin line too.
   width = max(width, 1.5);
-  out.point = i;
   //#end
   // How far the corner is from its point: away from the segment, and to its side.
   // The corners go around a circle with a corner at each side of the segment. Its halves are the two ends.
@@ -210,28 +210,17 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   pixel = (floor(pixel * 256 + 0.37) + 0.25) / 256;
   //#if SOLID
   //#else
-  out.point = i;
   out.length = length + past.x + past.y;
   let place = dot(pixel - from_px, along);
-  out.within = vec4f(place + past.x, dot(pixel - from_px, across), mix(half.x, half.y, clamp(place / max(length, 1e-4), 0, 1)), 0);
-  out.before = GOES_ON;
-  out.after = GOES_ON;
-  out.until = vec2f(1e6);
-  if (is_straight.x) { out.before = stop_at(from_px - along * past.x, -along); }
-  if (is_straight.y) { out.after = stop_at(to_px + along * past.y, along); }
-  if (is_sharp[0]) {
-    let next = (others[0] - from_px) / distance(others[0], from_px);
-    out.before = halfway(from_px, next, along, 1);
-    out.until.x = SHARP * dot(others[0] - pixel, next);
-  }
-  if (is_sharp[1]) {
-    let next = (others[1] - to_px) / distance(others[1], to_px);
-    out.after = halfway(to_px, next, -along, -1);
-    out.until.y = SHARP * dot(others[1] - pixel, next);
-  }
+  out.within = vec3f(place + past.x, dot(pixel - from_px, across), mix(half.x, half.y, clamp(place / max(length, 1e-4), 0, 1)));
+  out.stops = vec4f(-1);
+  if (is_straight.x) { out.stops = vec4f(dot(from_px - pixel, along) - past.x, 1, out.stops.zw); }
+  if (is_straight.y) { out.stops = vec4f(out.stops.xy, dot(pixel - to_px, along) - past.y, 1); }
+  if (is_sharp[0]) { out.stops = vec4f(halfway(pixel - from_px, others[0] - from_px, along, 1), out.stops.zw); }
+  if (is_sharp[1]) { out.stops = vec4f(out.stops.xy, halfway(pixel - to_px, others[1] - to_px, -along, -1)); }
   //#if DASHES
   let period = max(0.5 * (widths.x + widths.y) * plot.pattern_length, 1e-4);
-  out.within.w = fract(select(lengths[i], 0, segments) / period) + place / period;
+  out.periods = fract(select(lengths[i], 0, segments) / period) + place / period;
   //#end
   //#end
   out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1);
@@ -240,27 +229,13 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
 
 //#if SOLID
 //#else
-// A straight line across the frame, where one end of the segment stops. `(x, y, 1)` times this is how far a pixel is behind it. It is at `joint`, and
-// `direction` leads to what is behind. If it halves the angle between two segments, `direction` is longer than 1, so that each pixel gets the color
-// from only one of the two.
-fn stop_at(joint: vec2f, direction: vec2f) -> vec3f {
-  var at = vec2f(joint.x, scene.size.y - joint.y);
-  //#if UNDER
-  // The texture of a large line begins at the corner of the scene.
-  //#else
-  at += scene.corner;
-  //#end
-  let across = vec2f(direction.x, -direction.y);
-  return vec3f(across, -(across.x * at.x + across.y * at.y));
-}
-const GOES_ON = vec3f(0, 0, -1);
-const SHARP = 1e5;
-
-// The line that halves the angle between two segments, which go from `joint` in the directions `other` and `own`. The other one computes the same
-// numbers with another sign. They are no simple fractions, so that no pixel lies exactly on the line, and `turn`, 1 or -1, gives those to one of the two.
-fn halfway(joint: vec2f, other: vec2f, own: vec2f, turn: f32) -> vec3f {
-  let line = stop_at(joint, other - own);
-  return SHARP * vec3f(line.xy, line.z - turn * 0.00137);
+// In a sharp turn, a pixel belongs to the segment on its side of the line that halves the angle. `at` is the place of the pixel seen from the joint, and
+// the segments go from there to `other` and in the direction `own`. The first number is above 0 on the other side of the line, and the second one
+// as far as the other segment goes. The other segment computes the same first number with another sign, and it is large, so exactly one of the
+// two gets the pixel. The line has a small distance from the joint, or some pixels would lie on it. `turn` is 1 for one of the segments and -1 for the other.
+fn halfway(at: vec2f, other: vec2f, own: vec2f, turn: f32) -> vec2f {
+  let next = other / length(other);
+  return 1e5 * vec2f(dot(at, next - own) - turn * 0.00137, dot(other - at, next));
 }
 
 //#if DASHES
@@ -281,13 +256,10 @@ fn share_of(in: Corner) -> f32 {
   let away = sqrt(beyond * beyond + in.within.y * in.within.y);
   // How much of the pixel lies between the two edges.
   var share = clamp(half + 0.5 - away, 0, min(1, 2 * half));
-  // A pixel behind the line that halves a turn belongs to the other segment, as far as that one goes.
-  let at = vec3f(in.at.xy, 1);
-  let behind = min(vec2f(dot(in.before, at), dot(in.after, at)), in.until);
-  let shown = clamp(0.5 - behind, vec2f(0), vec2f(1));
+  let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
   share *= shown.x * shown.y;
   //#if DASHES
-  share *= clamp(0.5 - distance_to_dash(in.within.w, 2 * half), 0, 1);
+  share *= clamp(0.5 - distance_to_dash(in.periods, 2 * half), 0, 1);
   //#end
   return share;
 }
@@ -295,14 +267,10 @@ fn share_of(in: Corner) -> f32 {
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
-  var color = final_color(vec4f(in.color));
+  var color = final_color(given_color(vec4f(in.color)));
   //#if SOLID
   //#if VALUES
   if (color.a <= 0) { discard; }
-  //#end
-  //#if PRESENCE
-  // It is the same for all segments of such a line.
-  color.a *= presence_at(0);
   //#end
   //#else
   let share = share_of(in);
@@ -324,9 +292,9 @@ fn share_of(in: Corner) -> f32 {
   //#end
   color = repaint(color, shown, at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
   //#end
+  //#end
   //#if PRESENCE
   color.a *= presence_at(in.point);
-  //#end
   //#end
   //#if NUMBERS
   out.part = numbered(in.point);

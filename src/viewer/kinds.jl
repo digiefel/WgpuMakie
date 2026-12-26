@@ -453,10 +453,13 @@ function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::S
     if !is_many(source)
         text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return plot.", name, t"; }\n")
         key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = false;\n")
+        key(attribute) == name"color" && text!(bytes, t"fn given_color(own: vec4f) -> vec4f { return plot.color; }\n")
         key(attribute) == name"position" && text!(bytes, t"fn position_count() -> u32 { return 1; }\n")
         return nothing
     end
     key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = true;\n")
+    ## The color of a pixel. If the plot has one color, a pixel needs none from its corners, which would take time.
+    key(attribute) == name"color" && text!(bytes, t"fn given_color(own: vec4f) -> vec4f { return own; }\n")
     text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> ", name, t": array<")
     source.element == DECIMAL ? text!(bytes, t"f32") : text!(bytes, t"u32")
     text!(bytes, t">;\n")
