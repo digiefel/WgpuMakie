@@ -31,16 +31,30 @@ function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Sc
     @lock FIGURE_LOCK begin
         picture = IOBuffer()
         PNGFiles.save(picture, Makie.colorbuffer(screen; figure))
+        rectangles = [add_rectangle!(part) for part in all_scenes(scene) if Makie.cameracontrols(part) isa Makie.Camera2D]
         messages = copy(describe!(description, scene; figure))
         page, folder = folder_of(io), screen.config.folder
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
         arrays, files = save_arrays(description, page, folder)
         contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
+        foreach(Makie.free, rectangles)
         write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = save_picture(take!(picture), page, folder), structure = json(contents),
             description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
     end
     forget!(description)
     return
+end
+
+# The rectangle with which the user zooms a flat scene, hidden until `saved.js` shows it. It is the one that `RectangleZoom` of Makie draws in an `Axis`, which
+# darkens the scene around it. Its points are the corners of the scene, and then those of the rectangle, in pixels. The figure in Julia has it only
+# while it is saved, and the windows that show the figure don't get it.
+function add_rectangle!(scene::Scene)
+    corners = Point2f[(0, 0), (1, 0), (1, 1), (0, 1)]
+    faces = [1 2 5; 5 2 6; 2 3 6; 6 3 7; 3 4 7; 7 4 8; 4 1 8; 8 1 5]
+    part = Scene(scene; current_screens = Makie.MakieScreen[])
+    rectangle = mesh!(part, [corners; corners], faces; space = :pixel, color = (:black, 0.2), shading = NoShading, transparency = true, overdraw = true, visible = false)
+    translate!(rectangle, 0, 0, 1000)
+    return part
 end
 
 # The folder of the file that `save` writes. Makie gives the backend only the open file, which has its path in its name.
@@ -64,7 +78,7 @@ function write_page(io::IO; size, title, color, picture, structure, description,
     <title>$title</title>
     <style>
     body { margin: 0; height: 100vh; height: 100dvh; display: grid; place-items: center; overflow: hidden; background: #$(Colors.hex(RGB(color))) }
-    #figure { position: relative; width: min(100vw, 100vh * $width / $height); width: min(100vw, 100dvh * $width / $height); aspect-ratio: $width / $height }
+    #figure { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; position: relative; width: min(100vw, 100vh * $width / $height); width: min(100vw, 100dvh * $width / $height); aspect-ratio: $width / $height }
     #figure > * { position: absolute; width: 100%; height: 100% }
     </style>
     <div id="figure"><img alt="$title" src="$picture"></div>

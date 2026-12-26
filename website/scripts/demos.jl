@@ -7,7 +7,7 @@ few(count) = min(count, parse(Int, get(ENV, "MARKERS", "$count")))
 
 # ## Wind tunnel
 set_theme!()
-include_string(Main, readuntil(joinpath(EXAMPLES, "11_fluid.jl"), "\nfigure, "), "11_fluid.jl")
+include_string(@__MODULE__, readuntil(joinpath(EXAMPLES, "11_fluid.jl"), "\nfigure, "), "11_fluid.jl")
 for (name, count) in ("100-thousand" => 100_000, "1-million" => 1_000_000, "4-million" => 4_000_000)
     figure, _ = wind_tunnel(few(count); size = (800, 400))
     save_page("wind-tunnel/$name-points", figure)

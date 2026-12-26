@@ -60,7 +60,9 @@ save("points.html", fig; title = "Ten points")
 
 The webpage is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
 The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn, move and zoom the 3D scenes of
-`LScene`, and move and zoom flat scenes with `cam2d!`, with a mouse or with fingers. A double click shows a scene as it was saved.
+`LScene`, and move and zoom flat scenes with `cam2d!`, with a mouse or with fingers. In a flat scene, the left button of the mouse zooms to a rectangle and
+the right button moves, as in an `Axis` of Makie. A finger moves it, or zooms to a rectangle if it rests for a moment first. A double click shows a scene
+as it was saved.
 An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
 
 To show the figure inside another webpage, put both files on the same website, and give the frame the width and height of the figure:
@@ -186,6 +188,9 @@ function glide(right, up) {                                         // when the 
   requestAnimationFrame(() => glide(0.95 * right, 0.95 * up))
 }
 ```
+
+If your webpage is shown inside another website, in an `iframe`, Safari calls `requestAnimationFrame` only 30 times per second until the user's first tap or
+click. The function `later` in `web/saved.js` asks for each frame in another way, which gives 60 FPS there from the start.
 
 `scene.unit` has the width and the height in the data that one unit of the figure shows, so `scene.translate(-right * scene.unit[0], -up * scene.unit[1])`
 moves a scene with the pointer. The script of the webpage that `save` writes, `web/saved.js`, does all this for the mouse and for fingers, and is a

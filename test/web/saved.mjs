@@ -92,10 +92,27 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   await page.mouse.dblclick(x, y)
   await settle()
   check(`${name}: a double click shows the scene as it was`, await difference(first, await page.screenshot()) < 0.01)
+  await page.mouse.move(x - 30, y + 30)
+  await page.mouse.down()
+  await page.mouse.move(x + 30, y - 40, { steps: 4 })
+  if (name === 'flat-scene-alone') await matches('a drag with the left button shows the rectangle of an `Axis`', (await settle(), await page.waitForTimeout(500), await page.screenshot()), 'flat-scene-rectangle')
+  await page.mouse.up()
+  if (name === 'flat-scene-alone') await matches('and then what is in the rectangle', (await settle(), await page.screenshot()), 'flat-scene-zoomed')
+  else await differs('a drag with the left button turns', first)
+  await page.mouse.dblclick(x, y)
+  await settle()
   await fingers('touchStart', [x - 10, y], [x + 10, y])
   for (const by of [15, 20, 30]) await fingers('touchMove', [x - by, y], [x + by, y])
   await fingers('touchEnd')
   await differs('two fingers zoom', first)
+  if (name === 'flat-scene-alone') {
+    await page.mouse.dblclick(x, y)
+    await fingers('touchStart', [x - 30, y + 30])
+    await page.waitForTimeout(800)
+    await fingers('touchMove', [x + 30, y - 40])
+    await fingers('touchEnd')
+    await matches('a finger that rests first zooms to a rectangle', (await settle(), await page.screenshot()), 'flat-scene-zoomed')
+  }
   check('no errors', !errors.length, ...errors)
 }
 {
@@ -103,6 +120,8 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   const drawings = await page.evaluate(async () => {
     const real = GPUQueue.prototype.onSubmittedWorkDone, frames = async count => { while (count--) await new Promise(requestAnimationFrame) }
     let count = 0
+    // The webpage may still draw its first frames, because the browser reports the size and the position of the figure only after it opens.
+    await frames(10)
     GPUQueue.prototype.onSubmittedWorkDone = function () { count++; return real.call(this) }
     await frames(10)
     const atRest = count
@@ -146,14 +165,27 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
     window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'arc-1', 'arc-2', 'arc-higher', 'empty', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    // The viewer draws nothing while two frames are unfinished, so `show` waits for the last one.
+    const { onSubmittedWorkDone } = GPUQueue.prototype
+    let finished
+    GPUQueue.prototype.onSubmittedWorkDone = function () { return finished = onSubmittedWorkDone.call(this) }
     /** Draw as a user's JavaScript does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
       await viewer.compile(...new Set([first, second ?? first]))
+      await finished
       viewer.draw(first, second, moment)
       return canvas.toDataURL().split(',')[1]
     }
   })
+  // The shaders of `cameras` are new, so they are not ready when `draw` runs.
+  check('a figure is drawn while the shaders of another one compile', await page.evaluate(async () => {
+    const { before, cameras } = figures
+    await viewer.compile(before)
+    const compiled = viewer.compile(cameras), waits = viewer.draw(before)
+    await compiled
+    return !waits
+  }))
   /** Draw what a function in the browser returns, after it has changed something. */
   const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...await (${code})()) })()`), 'base64')
 
@@ -258,6 +290,12 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   await show("() => { animation.content[0].scene.plots[0].change({ speed: 0.01 }); return [animation] }")
   await wait()
   check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
+  const passes = `(async () => {
+    const { viewer, figures: { animation } } = window, [plot] = animation.content[0].scene.plots, [before] = await plot.positions
+    for (const time of [0, 0.1, 0.2, 0.3]) { viewer.draw(animation, animation, 0, time); await new Promise(requestAnimationFrame) }
+    return (await plot.positions)[0] !== before
+  })()`
+  check('an animation goes on when JavaScript begins to give the time', await page.evaluate(passes))
   const { green, speed } = await page.evaluate("(({ green, speed }) => ({ green, speed }))(figures.animation.content[0].scene.plots[0])")
   check('a parameter changes the function for pixels', green === 0.5 && Math.fround(speed) === Math.fround(0.01) &&
     await difference(await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }"),
@@ -281,12 +319,12 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const waited = finish.length === 2
     finish[0]()
     await refresh(4)
-    const drewItself = finish.length === 3
+    const drewItself = finish.length === 3, again = viewer.draw(after)
     GPUQueue.prototype.onSubmittedWorkDone = real
     finish.forEach(done => done())
-    return { drawn, later, kept, waited, drewItself }
+    return { drawn, later, kept, waited, drewItself, again }
   })
-  check('a picture waits while two are unfinished, and then the viewer draws it', String(busy.drawn) === 'false,false' && busy.later && busy.kept && busy.waited && busy.drewItself, busy)
+  check('a picture waits while two are unfinished, and then the viewer draws it', String(busy.drawn) === 'false,false' && busy.later && busy.kept && busy.waited && busy.drewItself && !busy.again, busy)
   for (const [what, change] of [['name', '{ size: 3 }'], ['number of values', '{ positions: new Float32Array(3) }']])
     check(`a wrong ${what} is an error`, await page.evaluate(`(() => { try { figures.before.content[0].scene.plots[0].change(${change}) } catch { return true } })()`))
   check('no errors', !errors.length, ...errors)

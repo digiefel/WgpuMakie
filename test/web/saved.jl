@@ -103,6 +103,20 @@ let fig = Figure(size = (400, 300)), (; scene) = LScene(fig[1, 1]; show_axis = f
     page("flat-scene", fig; folder = "figures")
     page("flat-scene-alone", fig)
     camera = cameracontrols(scene)
+    ## The mouse draws a rectangle from (120, 130) to (180, 60), counted from the upper left corner of the figure. `place` is that point in the data.
+    @assert isempty(filter(part -> any(plot -> plot isa Mesh, part.plots), scene.children)) "`save` left its rectangle in the figure"
+    place((x, y)) = minimum(camera.area[]) .+ (Vec2d(x, 300 - y) .- minimum(viewport(scene)[])) .* widths(camera.area[]) ./ widths(viewport(scene)[])
+    whole, chosen = camera.area[], Rect2d(place((120, 130)), place((180, 60)) .- place((120, 130)))
+    around = [poly!(scene, part; color = (:black, 0.2)) for part in (
+        Rect2d(minimum(whole), Vec2d(widths(whole)[1], minimum(chosen)[2] - minimum(whole)[2])),
+        Rect2d(Vec2d(minimum(whole)[1], maximum(chosen)[2]), Vec2d(widths(whole)[1], maximum(whole)[2] - maximum(chosen)[2])),
+        Rect2d(Vec2d(minimum(whole)[1], minimum(chosen)[2]), Vec2d(minimum(chosen)[1] - minimum(whole)[1], widths(chosen)[2])),
+        Rect2d(Vec2d(maximum(chosen)[1], minimum(chosen)[2]), Vec2d(maximum(whole)[1] - maximum(chosen)[1], widths(chosen)[2])))]
+    picture("flat-scene-rectangle", fig)
+    foreach(part -> delete!(scene, part), around)
+    camera.area[] = chosen
+    Makie.update_cam!(scene, camera)
+    picture("flat-scene-zoomed", fig)
     camera.area[] = Rect2d(2, -2, 3, 4)
     Makie.update_cam!(scene, camera)
     picture("flat-scene-changed", fig)
