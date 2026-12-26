@@ -78,6 +78,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
      * `WgpuMakie.parameter_place` says that the parameter begins, and `plot` is the number of the plot in the description of the state.
      */
     setStep(plot, place, value, state = 1) { core.viewer_set_step(id, state, plot, place, value) },
+    /** Whether the page lost the graphics card, for example after a reset of the card. The figure then draws nothing more. */
+    isLost: () => !!card.isLost,
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
     /** Forget the figure, so that `read` can take another one. */

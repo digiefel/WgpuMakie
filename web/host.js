@@ -22,6 +22,8 @@ export function device(fail = console.error) {
     const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
     const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
     device.onuncapturederror = e => fail(e.error.message)
+    // After a reset of the graphics card, the next figure asks for the card again, and compiles its shaders for it.
+    device.lost.then(() => { device.isLost = true; shared = undefined; pipelines.clear() })
     return device
   })()
 }

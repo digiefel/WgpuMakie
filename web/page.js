@@ -30,7 +30,8 @@ const STEP = 40
  *
  * `first` has the messages that `display_in_client` gave so far. `receive` takes later ones, and `send` gets each message for `receive!`.
  * After the figure has drawn a message, `applied` gets the number of all messages so far, for `confirm!`.
- * `restart` shows another figure in the same canvas, from its first messages. `close` ends the figure.
+ * `restart` shows another figure in the same canvas, from its first messages. It returns false if the page has lost the graphics card, for
+ * example after a reset of the card: then close this viewer and open another one. `close` ends the figure.
  *
  * @param {HTMLElement} element
  * @param {Uint8Array[]} first
@@ -201,7 +202,14 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const stop = onPixels(element, later)
   return {
     receive,
-    restart(first) { if (signal.aborted) return; figure.restart(); count = confirmed = 0; fitted = ''; receive(first) },
+    restart(first) {
+      if (signal.aborted || figure.isLost()) return false
+      figure.restart()
+      count = confirmed = 0
+      fitted = ''
+      receive(first)
+      return true
+    },
     close() {
       stop()
       listening.abort()
