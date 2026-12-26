@@ -13,10 +13,10 @@ edit!(screen, command) = editor(screen)(command)
 "What the plot editor shows about the figure of `screen`."
 editor_state(screen) = editor(screen)(Dict("cmd" => "read_state"))
 
-# Show a figure in a page, where the user can point, click, scroll and type without a window.
+# Show a figure as in a web page, where the user can point, click, scroll and type without a window.
 show_figure(figure; settings...) = WgpuMakie.display_in_client(identity, figure; size = size(figure.scene), settings...)
 
-# The page gives four numbers for each event: see `web/page.js`.
+# The web page gives four numbers for each event: see `web/page.js`.
 function user!(screen::WgpuMakie.Screen, events...)
     WgpuMakie.receive!(screen, reinterpret(UInt8, reduce(vcat, events)))
     @lock WgpuMakie.FIGURE_LOCK WgpuMakie.take_events!(screen)
