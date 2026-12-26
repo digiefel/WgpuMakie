@@ -419,14 +419,16 @@ function start_drawing!(host::At{Runner})
     depth, clears, far = id!(host), next!(words, Bool), decimal!(host)
     end_pass!(host)
     colors = entries_of(C.WGPURenderPassColorAttachment, host)
+    kept = C.WGPUStoreOp_Store
     for _ in 1:number!(host)
         view, resolveTarget, is_cleared = target_view(host, id!(host)), target_view(host, id!(host)), next!(words, Bool)
         clearValue = C.WGPUColor(Float64(decimal!(host)), Float64(decimal!(host)), Float64(decimal!(host)), Float64(decimal!(host)))
+        resolveTarget == C_NULL || (kept = C.WGPUStoreOp_Discard)
         push!(colors, make(C.WGPURenderPassColorAttachment; view, depthSlice = C.WGPU_DEPTH_SLICE_UNDEFINED, resolveTarget,
-            loadOp = is_cleared ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load, storeOp = C.WGPUStoreOp_Store, clearValue))
+            loadOp = is_cleared ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load, storeOp = kept, clearValue))
     end
     depths = make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), depthLoadOp = clears ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load,
-        depthStoreOp = C.WGPUStoreOp_Store, depthClearValue = far)
+        depthStoreOp = kept, depthClearValue = far)
     description = make(C.WGPURenderPassDescriptor; colorAttachmentCount = length(colors), colorAttachments = pointer_to(colors),
         depthStencilAttachment = depth == ViewerCore.NOTHING ? Ptr{C.WGPURenderPassDepthStencilAttachment}(0) : given!(host, depths))
     has_fault(host.card) || (host.drawing = C.wgpuCommandEncoderBeginRenderPass(encoder!(host), given!(host, description)))
