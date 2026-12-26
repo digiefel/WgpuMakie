@@ -148,14 +148,27 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const { open } = await import('./figures/viewer.js'), canvas = document.querySelector('canvas')
     window.viewer = await open(canvas)
     window.figures = Object.fromEntries(await Promise.all(['before', 'after', 'cameras', 'animation', 'flat-scene', 'arc-1', 'arc-2', 'arc-higher', 'empty', 'limits'].map(async name => [name, await viewer.load(`${name}.html`)])))
+    // The viewer draws nothing while two pictures are unfinished, so `show` waits for the last one.
+    const { onSubmittedWorkDone } = GPUQueue.prototype
+    let finished
+    GPUQueue.prototype.onSubmittedWorkDone = function () { return finished = onSubmittedWorkDone.call(this) }
     /** Draw as a page does, and return the picture as a PNG in Base64. */
     window.show = async (first, second, moment) => {
       [canvas.width, canvas.height] = first.size
       await viewer.compile(...new Set([first, second ?? first]))
+      await finished
       viewer.draw(first, second, moment)
       return canvas.toDataURL().split(',')[1]
     }
   })
+  // The shaders of `cameras` are new, so they are not ready when `draw` runs.
+  check('a figure is drawn while the shaders of another one compile', await page.evaluate(async () => {
+    const { before, cameras } = figures
+    await viewer.compile(before)
+    const compiled = viewer.compile(cameras), waits = viewer.draw(before)
+    await compiled
+    return !waits
+  }))
   /** Draw what a function of the page returns, after it has changed something. */
   const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...await (${code})()) })()`), 'base64')
 
@@ -260,6 +273,12 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   await show("() => { animation.content[0].scene.plots[0].change({ speed: 0.01 }); return [animation] }")
   await wait()
   check('a parameter lets a shader go on', await difference(still, await show('() => [animation]')) > 0.01)
+  const passes = `(async () => {
+    const { viewer, figures: { animation } } = window, [plot] = animation.content[0].scene.plots, [before] = await plot.positions
+    for (const time of [0, 0.1, 0.2, 0.3]) { viewer.draw(animation, animation, 0, time); await new Promise(requestAnimationFrame) }
+    return (await plot.positions)[0] !== before
+  })()`
+  check('an animation goes on when the page begins to give the time', await page.evaluate(passes))
   const { green, speed } = await page.evaluate("(({ green, speed }) => ({ green, speed }))(figures.animation.content[0].scene.plots[0])")
   check('a parameter changes the function for pixels', green === 0.5 && Math.fround(speed) === Math.fround(0.01) &&
     await difference(await show("() => { animation.content[0].scene.plots[0].change({ speed: 0 }); return [animation] }"),

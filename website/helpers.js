@@ -96,7 +96,8 @@ export function drag(el, move, end = () => {}) {
   const begin = at => { last = at; el.classList.add('held') }
   const go = at => { move(at[0] - last[0], at[1] - last[1]); last = at }
   const stop = () => { if (last) { last = undefined; el.classList.remove('held'); end() } }
-  el.addEventListener('pointerdown', e => { if (e.button || e.pointerType === 'touch') return; el.setPointerCapture(e.pointerId); begin([e.clientX, e.clientY]) })
+  // A link over the figure keeps its click.
+  el.addEventListener('pointerdown', e => { if (e.button || e.pointerType === 'touch' || e.target.closest('a, button')) return; el.setPointerCapture(e.pointerId); begin([e.clientX, e.clientY]) })
   el.addEventListener('pointermove', e => { if (last && e.pointerType !== 'touch') go([e.clientX, e.clientY]) })
   for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, e => { if (e.pointerType !== 'touch') stop() })
 
@@ -137,29 +138,6 @@ export function grab(el, move, end = () => {}) {
   el.addEventListener('pointermove', e => { if (!last || !e.isPrimary) return; move(e.clientX - last[0], e.clientY - last[1]); last = [e.clientX, e.clientY] })
   for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, e => { if (!last || !e.isPrimary) return; last = undefined; el.classList.remove('held'); end() })
 }
-
-/** Resolves when `el` is less than half a window away. */
-export function near(el) {
-  return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: '50%' }).observe(el))
-}
-/** Resolves when the reader has not scrolled for a third of a second, or when `el` is about to come into view. */
-export function calm(el) {
-  return new Promise(resolve => {
-    const comes = new IntersectionObserver(([e]) => { if (e.isIntersecting) done() }, { rootMargin: '5%' })
-    let timer
-    const left = () => scrolled + 330 - performance.now()
-    // While the page is busy, news of a scroll comes late. So look again after the next pictures.
-    const look = () => requestAnimationFrame(() => requestAnimationFrame(() => (left() > 0 ? wait() : done())))
-    const wait = () => { clearTimeout(timer); timer = setTimeout(look, Math.max(0, left())) }
-    function done() { comes.disconnect(); clearTimeout(timer); removeEventListener('scroll', wait); resolve() }
-    comes.observe(el)
-    addEventListener('scroll', wait, { passive: true })
-    wait()
-  })
-}
-let scrolled = -Infinity
-addEventListener('scroll', () => { scrolled = performance.now() }, { passive: true })
-
 
 /** The address of the picture that `save` made of a figure, for browsers that can't draw it. */
 export async function pictureOf(page) {

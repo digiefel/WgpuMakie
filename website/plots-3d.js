@@ -1,5 +1,6 @@
 // Six plots in space, in one figure: `scripts/plots-3d.jl`. A drag anywhere turns the camera of each.
-import { between, calm, canDraw, drag, fitCanvas, isEarly, loop, openViewer, orbit, screenOf, showPictures, still, TURNING } from './helpers.js'
+import { between, canDraw, drag, fitCanvas, isEarly, loop, openViewer, orbit, screenOf, showPictures, still, TURNING } from './helpers.js'
+import { compile } from './loading.js'
 
 export async function plots3d(section) {
   const box = section.querySelector('.grid'), canvas = box.querySelector('canvas')
@@ -31,8 +32,7 @@ export async function plots3d(section) {
   drag(box, (dx, dy) => { turn -= dx * 0.008; tilt = between(cameras[0].start.tilt + tilt + dy * 0.008, -1.4, 1.4) - cameras[0].start.tilt; pulled = true; wake() }, () => wake())
   fitCanvas(canvas)
   await load()
-  await calm(section)
-  await viewer.compile(figure)
+  await compile(viewer, section, figure)
   box.classList.add('ready')
   wake()
 }

@@ -43,14 +43,16 @@ export class Host {
   }
 
   /**
-   * Run commands. New shaders begin to compile first. If `isHidden` then says so, the picture goes to a texture that nobody sees, and the canvas keeps the
-   * one before. Returns what `isHidden` said.
+   * Run commands. New shaders begin to compile first. `isHidden` then gets the pipelines that the commands use. If it says so, the picture goes to a texture
+   * that nobody sees, and the canvas keeps the one before. Returns what `isHidden` said.
    */
   run(words, isHidden = () => false) {
     const floats = new Float32Array(words.buffer, words.byteOffset, words.length)
     const each = f => { for (let at = 0; at < words.length; at += words[at + 1] + 2) f(OPERATIONS[words[at]], at + 2, at + 2 + words[at + 1]) }
     each((operation, from, to) => PIPELINES.has(operation) && operation.call(this, words.subarray(from, to)))
-    const hides = isHidden()
+    const used = new Set()
+    each((operation, from) => USES.has(operation) && used.add(this.pipelines.get(words[from])))
+    const hides = isHidden([...used])
     this.hidden = hides ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
     this.encoder = this.device.createCommandEncoder()
     this.pass = this.computing = null
@@ -96,8 +98,8 @@ export class Host {
     this.pipelines.set(id, pipeline)
     if (!pipeline.made) pipeline.compiled.then(this.ready)
   }
-  /** Whether a shader that the figure asked for is still being compiled. */
-  isCompiling() { return [...this.pipelines.values()].some(({ made, failed }) => !made && !failed) }
+  /** Whether one of these pipelines is still being compiled, or any that the figure asked for. */
+  isCompiling(pipelines = [...this.pipelines.values()]) { return pipelines.some(({ made, failed }) => !made && !failed) }
   /** Resolves when all shaders that the figure asked for are compiled. */
   compiled() { return Promise.all([...this.pipelines.values()].map(pipeline => pipeline.compiled)) }
 
@@ -189,6 +191,8 @@ const OPERATIONS = [
   function FINISH() { this.end(); this.device.queue.submit([this.encoder.finish()]) },
 ]
 const PIPELINES = new Set(OPERATIONS.filter(operation => operation?.name.endsWith('PIPELINE')))
+// Those that run a pipeline, whose number comes first.
+const USES = new Set(OPERATIONS.filter(operation => operation?.name.startsWith('DRAW') || operation?.name === 'DISPATCH'))
 
 // Start to draw with a pipeline, if its shader is compiled.
 Host.prototype.use = function (pipeline, group) {
