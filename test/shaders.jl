@@ -80,6 +80,16 @@ end
         @test picture(fig) == before
     end
 
+    @testset "Many markers `FastPixel()`" begin
+        places = [Point2f(50 + x, 50 + y) for _ in 1:30 for x in 0:99 for y in 0:99]
+        fig, _ = flat(scene -> scatter!(scene, places; marker = Makie.FastPixel(), markersize = 2, color = :red))
+        before = copy(picture(fig))
+        animation = WgpuMakie.play!(fig, Animation(pixels = red_and_blue_change_places))
+        @test is_color(picture(fig)[100, 100], :blue)
+        close(animation)
+        @test is_color(before[100, 100], :red) && picture(fig) == before
+    end
+
     @testset "The place within a marker" begin
         fig, _ = kinds[1][2]
         whole = copy(picture(fig))

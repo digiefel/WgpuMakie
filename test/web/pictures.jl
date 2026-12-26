@@ -56,10 +56,29 @@ function large_plots()
     return fig, () -> limits!(ax, -1, 2, -2, 1)
 end
 
+# So many small markers that a computation writes them into the picture, with some that are too large for it.
+function fast_pixels()
+    fig = Figure(size = (400, 300))
+    points = randn(Xoshiro(1), Point3f, 300_000)
+    ax = LScene(fig[1, 1])
+    scatter!(ax, points; color = last.(points), marker = Makie.FastPixel(), markersize = 0.1, markerspace = :data)
+    mesh!(ax, Rect3f(Vec3f(-1), Vec3f(3)); color = :orange)
+    return fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)
+end
+
+# Markers of 10 pixels. They are drawn as pixels only in a plot of millions, and most of these are at one place to keep the drawing short.
+function large_fast_pixels()
+    fig = Figure(size = (400, 300))
+    points = fill(Point2f(0), 4_000_000)
+    points[(end - 2999):end] = randn(Xoshiro(1), Point2f, 3000)
+    scatter(fig[1, 1], points; color = first.(points), marker = Makie.FastPixel(), markersize = 5)
+    return fig, () -> limits!(fig.content[1], -1, 1, -1, 1)
+end
+
 # Where the messages of a description end, and its arrays begin.
 messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
-for figure in (lines_and_letters, pictures_and_points, depths, large_plots)
+for figure in (lines_and_letters, pictures_and_points, depths, large_plots, fast_pixels, large_fast_pixels)
     fig, change! = figure()
     description, picture = Description(), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)
