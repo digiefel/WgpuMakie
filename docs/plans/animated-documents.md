@@ -104,9 +104,9 @@ state on each slide:
 From the first slide to the second, the dots stay, the line `f` enters, and the equation enters with
 the new heading. From the second to the third, the dots keep their places and change color.
 
-**WgpuMakie's web viewer** draws saved figures and the moments between them: see "Figures in your own page" in the README.
+**WgpuMakie's web viewer** draws saved figures and the moments between them: see "Figures in your own webpage" in the README.
 
-`describe(figure, shader)` puts a `WgpuMakie.Shader` into the description, so the page can play functions written in Julia.
+`describe(figure, shader)` puts a `WgpuMakie.Shader` into the description, so the webpage can play functions written in Julia.
 
 Each part of a figure has a name, such as `axis 1/x axis/ticklabels`, and parts with the same name in both figures are the
 same thing. They move and change their colors, ticks stay at their values while the axis changes its limits, a text
@@ -141,7 +141,7 @@ and may be replaced.
   each state that the author names, and for sampled values of a slider or of `time`. States share the arrays that
   are equal in them, so a figure whose colors change is saved with its data once.
 - **The web viewer draws every figure, in 2D and in 3D.** The author decided this, so no figure is an SVG. Tanim loads
-  the viewer next to the figure files, once for each page. The page needs WebGPU, and shows a saved picture of the figure
+  the viewer next to the figure files, once for each webpage. The webpage needs WebGPU, and shows a saved picture of the figure
   until the viewer is ready.
 - **Tanim keeps the time, and the viewer draws a moment.** The document says which two states a figure is between and how
   far it has come. A transition can therefore run forward and backward, stop at any point, and follow a scroll bar.
