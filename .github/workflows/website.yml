@@ -6,7 +6,7 @@ name: website
 on:
   push:
     branches: [main]
-    paths: [website/**, src/**, web/**, gen/core/**, examples/11_fluid.jl, .github/workflows/website.yml]
+    paths: [website/**, src/**, web/**, gen/core/**, examples/11_fluid.jl, examples/12_blob.jl, .github/workflows/website.yml]
   workflow_dispatch:
 
 permissions:

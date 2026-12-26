@@ -52,7 +52,7 @@ const CHANGES = (
     end
 """)
 foreach(((old, _),) -> (@assert count(old, BLOB) == 1 old), CHANGES)
-include_string(Main, replace(BLOB, CHANGES...), "blob")
+include_string(@__MODULE__, replace(BLOB, CHANGES...), "blob")
 
 # The clock has a second entry: how far the blob glows, from 0 to 1. It begins when the markers are free, takes three seconds, and goes back when they return.
 count_on(now, i) = (; clock = i == ONE ? now.clock[i] + now.step : clamp(now.clock[i] + now.step * (now.alive > 0.5f0 ? 1.0f0 / 180 : -1.0f0 / 30), 0.0f0, 1.0f0))
