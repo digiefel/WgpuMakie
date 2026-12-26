@@ -531,7 +531,7 @@ function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::
     if plot.shares && features == features_of(core, plot)
         ## The shader reads an array that the plot lacks for other plots only, so any array can take its place.
         for i in 1:length(kind.attributes)
-            is_shared_array(kind.attributes[i], features) && push!(list, array_of(core, plot, has_array(plot, i) ? i : kind.roles.position).buffer)
+            is_shared_array(kind, kind.attributes[i], features) && push!(list, array_of(core, plot, has_array(plot, i) ? i : kind.roles.position).buffer)
         end
         push!(list, plot.way == ALL_PIECES ? array_of(core, plot, kind.roles.position).buffer : buffer_of(core, plot, LIST_BUFFER, which))
         return list
@@ -574,7 +574,7 @@ shares_of(kind::At{<:Kind}, features::Features) = features & ROUND == 0 ? kind.s
 function needs_of(plot::At{Plot}, kind::At{<:Kind}, features::Features)
     needs, bit = features & shares_of(kind, features), FIRST_ARRAY_BIT
     for i in 1:length(kind.attributes)
-        is_shared_array(kind.attributes[i], features) || continue
+        is_shared_array(kind, kind.attributes[i], features) || continue
         has_array(plot, i) && (needs |= UInt64(1) << bit)
         bit += 1
     end
@@ -584,7 +584,7 @@ end
 function all_needs(kind::At{<:Kind}, features::Features)
     needs, bit = shares_of(kind, features), FIRST_ARRAY_BIT
     for attribute in kind.attributes
-        is_shared_array(attribute, features) || continue
+        is_shared_array(kind, attribute, features) || continue
         needs |= UInt64(1) << bit
         bit += 1
     end
@@ -595,10 +595,10 @@ class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool) = m
 # Whether the plot can share a shader. A line with dashes can't, because it reads a buffer that others lack. Markers with straight sides can't either: only as
 # triangles do they fill all pixels between two that touch.
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS, WITH_FEWER_POINTS) && features & (PAINTED | DASHES | BALL | (kind.pieces == EACH_SEGMENT ? Features(0) : SOLID)) == 0 && has_array(plot, kind.roles.position) || return false
+    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS, WITH_FEWER_POINTS) && features & (PAINTED | DASHES | BALL | (kind.pieces == EACH_SEGMENT ? Features(0) : SOLID) | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
     for i in 1:length(kind.attributes)
         attribute = kind.attributes[i]
-        is_shared_array(attribute, features) && has_array(plot, i) && i != kind.roles.position || continue
+        is_shared_array(kind, attribute, features) && has_array(plot, i) && i != kind.roles.position || continue
         array_of(core, plot, i).source == shared_source(attribute, features & VALUES != 0) || return false
     end
     return array_of(core, plot, kind.roles.position).source.element == DECIMAL
@@ -637,7 +637,7 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
     bindings = empty!(core.bindings)
     push!(bindings, Binding(READS_UNIFORM, VERTEX | FRAGMENT), Binding(READS_UNIFORM, VERTEX | FRAGMENT))
     for attribute in kind.attributes
-        is_shared_array(attribute, features) && push!(bindings, Binding(READS_BUFFER, stages_of(attribute, features)))
+        is_shared_array(kind, attribute, features) && push!(bindings, Binding(READS_BUFFER, stages_of(attribute, features)))
     end
     push!(bindings, Binding(READS_BUFFER, VERTEX))
     shared_text!(empty!(core.shader), kind, with | features & ~shares_of(kind, features), without | ~features & ~all, has_many)

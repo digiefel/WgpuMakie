@@ -189,7 +189,8 @@ const LINES = Kind("lines", EACH_SEGMENT, [
 # a formula: 0 a circle, 1 a rectangle, 2 one with round corners, 4 a triangle, 5 an ellipse, 6 the rectangle of
 # `FastPixel()`: see `pixels.wgsl`. It fills the share `filled` of the marker's rectangle. For 3, the shape comes from curves: `outline` is
 # where they begin in the array `outlines`. If that shape has only straight sides and is the same for all markers, `triangles` has the corners of
-# the triangles that fill it, three for each. `region` is the part of a picture that the marker shows.
+# the triangles that fill it, three for each. `region` is the part of a picture that the marker shows. A browser allows 8 arrays for the corners, so markers
+# with clip planes have shaders of their own.
 const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("position", 3, 0, VERTEX | COMPUTING),
     Attribute("color", 4, (0, 0, 0, 1), FRAGMENT),
@@ -214,7 +215,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("written", 1, 0),
     # The strings of a text, for `melting.wgsl`.
     Attribute("strings", 1, 0),
-], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")], CUT | VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
+], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")], VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
 # points away from the surface at each corner of a triangle.
@@ -352,7 +353,8 @@ end
 const FIRST_ARRAY_BIT = 48
 # Whether the attribute can be an array in a shader for several plots with these features. The first such attribute of the kind has the lowest bit. A shader for
 # circles alone lacks what they don't have.
-is_shared_array(attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && key(attribute) != name"triangles" &&
+is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && key(attribute) != name"triangles" &&
+    (kind.shares & CUT != 0 || key(attribute) != name"clip_planes") &&
     !(features & ROUND != 0 && key(attribute) in (name"outline", name"outlines", name"rotation", name"region", name"strokecolor"))
 # The type of its values there. All plots with the shader have the same one. A color is one of 4 bytes, or a value for the colormap.
 function shared_source(attribute::At{Attribute}, gives_values::Bool)
@@ -372,9 +374,9 @@ function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, withou
     text!(bytes, t"fn uses(feature: u32) -> bool { return (u32(plot.has.x) & feature) != 0; }\nfn lacks(feature: u32) -> bool { return !uses(feature); }\n")
     binding = 2
     for attribute in kind.attributes
-        if !is_shared_array(attribute, with)
+        if !is_shared_array(kind, attribute, with)
             ## Circles alone have one value for it.
-            is_shared_array(attribute, Features(0)) && read_attribute!(bytes, attribute, ONE_VALUE, 0)
+            is_shared_array(kind, attribute, Features(0)) && read_attribute!(bytes, attribute, ONE_VALUE, 0)
             continue
         end
         bit = UInt64(1) << (FIRST_ARRAY_BIT + binding - 2)
