@@ -991,11 +991,14 @@ end
     x = range(0, 1; length = count)
     wave = Float32.(sin.(20 .* x))
     wave[count ÷ 3], wave[count ÷ 2] = NaN, 3
-    for (name, y) in ("noise" => randn(Float32, count), "a wave with a gap and a peak" => wave)
+    noise = randn(Float32, count)
+    ## Some points have no color, so what lies behind them shows.
+    colors = [100 < i % 2000 < 400 ? NaN32 : Float32(x[i]) for i in 1:count]
+    for (name, y, color) in (("noise", noise, :blue), ("a wave with a gap and a peak", wave, :blue), ("noise in several colors", noise, x), ("a wave in several colors", wave, x), ("noise with points without a color", noise, colors))
         @testset "$name" begin
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
-            lines!(ax, x, y)
+            lines!(ax, x, y; color)
             one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
             for limits in ((0, 1, -3, 3), (0.3, 0.35, -2, 2), (0.499, 0.501, -1, 4))
                 limits!(ax, limits...)
@@ -1004,7 +1007,7 @@ end
                 differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
                 @test differ < 0.001 * length(seen)
                 drawn, _ = only(count_drawn(other))
-                @test 0 < drawn < count / 10
+                @test 0 < drawn < count / 3
             end
         end
     end

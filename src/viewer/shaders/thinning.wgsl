@@ -17,6 +17,21 @@
 // A flat end of the line can move by less than half the line's width: with all its points, the round joints of the last short segments
 // reach past the end, and with fewer points the end is where `cap` puts it.
 //
+// If the line has several colors, that line through the block would have the wrong ones. So its *segments* are chosen instead, those between
+// two of its points. In a narrow block, all segments lie on top of each other, and the last one is the topmost. The segments after a point
+// cover everything between their lowest and their highest end, because they are joined. So the segment that begins at the point shows only
+// if this point is lower or higher than all points after it in the block:
+//
+//         4             points 1 to 6 of a block, drawn beside each other. From the last to the first:
+//        ╱ ╲   6        6 begins the segment to the next block, so it is drawn
+//     2 ╱   ╲ ╱         5 is lower than 6, so its segment is drawn
+//    ╱ 3     5          4 is higher than 5 and 6, so its segment is drawn
+//   1                   3 and 2 lie between 5 and 4, so their segments are hidden
+//                       1 is lower than all after it, so its segment is drawn
+//
+// Of a block of random points, about twice the logarithm of their number are drawn: 14 segments of 1024. Many points on a smooth curve would
+// all be drawn, although several lie in one pixel. So the ends are compared in steps of half a pixel.
+//
 // The blocks stay as long as the points do (`BLOCKS`). The choice is new for each zoom or pan (`CHOOSES`).
 
 struct Block {
@@ -24,7 +39,7 @@ struct Block {
   low: vec2f,
   high: vec2f,
   // The numbers of the points at the left, the right, the lower and the upper end. In the first one, the highest bit says that a point
-  // of the block is missing, which cuts the line.
+  // of the block is missing, which cuts the line, or has no color, so that it hides nothing.
   ends: vec4u,
 }
 const GAP = 0x80000000u;
@@ -51,6 +66,9 @@ fn joined(a: Block, b: Block) -> Block {
   for (var i = start; i < min(start + 16, position_count()); i++) {
     let p = position_at(i);
     if (is_point(p)) { block = joined(block, Block(p.xy, p.xy, vec4u(i))); } else { block.ends.x |= GAP; }
+    //#if COLORS
+    if (shows_nothing(color_at(i))) { block.ends.x |= GAP; }
+    //#end
   }
   blocks[own + local] = block;
   var count = 256u;
@@ -89,7 +107,38 @@ fn shown_part() -> Shown {
 // The bits of the 32 points from `start` on, if the point `i` is one of them.
 fn bit_of(i: u32, start: u32) -> u32 { return select(0u, 1u << (i - start), i >= start && i < start + 32); }
 
+//#if COLORS
+// The bits of the segments that show in the smallest block `leaf`, which is a part of the narrow block of 16 * 4^level points. The segments
+// go along x if `axis` is 0, and along y if it is 1.
+fn on_top(leaf: u32, start: u32, level: u32, axis: u32, shown: Shown) -> u32 {
+  let own = BLOCKS_EACH * (leaf / 256);
+  // The ends of all points of the narrow block after the point `i`. First come the blocks after this one.
+  var low = 1e38;
+  var high = -1e38;
+  for (var k = 0u; k < level; k++) {
+    let place = (leaf % 256) >> (2 * k);
+    for (var next = place + 1; (next & 3) != 0; next++) {
+      let block = blocks[own + level_start(k) + next];
+      low = min(low, block.low[axis]);
+      high = max(high, block.high[axis]);
+    }
+  }
+  let steps = shown.scale[axis] / NARROW;
+  low = floor((low - shown.low[axis]) * steps);
+  high = floor((high - shown.low[axis]) * steps);
+  var found = 0u;
+  for (var i = min(16 * leaf + 16, position_count()); i > 16 * leaf; i--) {
+    let place = floor((position_at(i - 1)[axis] - shown.low[axis]) * steps);
+    found |= select(0u, bit_of(i - 1, start), place < low || place > high);
+    low = min(low, place);
+    high = max(high, place);
+  }
+  return found;
+}
+//#end
+
 // The bits of the 16 points in the smallest block `leaf`, for the word of 32 points that begins at `start`.
+// If the line has several colors, a bit stands for the segment that begins at the point.
 fn chosen(leaf: u32, start: u32, shown: Shown) -> u32 {
   let own = BLOCKS_EACH * (leaf / 256);
   let place = leaf % 256;
@@ -103,6 +152,9 @@ fn chosen(leaf: u32, start: u32, shown: Shown) -> u32 {
     if (any(block.low > shown.high) || any(block.high < shown.low)) { return ends; }
     let gap = (block.ends.x & GAP) != 0;
     let narrow = (block.high - block.low) * shown.scale < vec2f(NARROW);
+    //#if COLORS
+    if (!gap && any(narrow)) { return on_top(leaf, start, u32(level), select(1u, 0u, narrow.y), shown); }
+    //#end
     if (!gap && narrow.x) { return ends | bit_of(block.ends.z, start) | bit_of(block.ends.w, start); }
     if (!gap && narrow.y) { return ends | bit_of(block.ends.x, start) | bit_of(block.ends.y, start); }
   }
