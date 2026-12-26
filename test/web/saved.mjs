@@ -99,6 +99,21 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   check('no errors', !errors.length, ...errors)
 }
 {
+  const { page, errors } = await open('flat-scene-alone', 400, 300)
+  const drawings = await page.evaluate(async () => {
+    const real = GPUQueue.prototype.onSubmittedWorkDone, frames = async count => { while (count--) await new Promise(requestAnimationFrame) }
+    let count = 0
+    GPUQueue.prototype.onSubmittedWorkDone = function () { count++; return real.call(this) }
+    await frames(10)
+    const atRest = count
+    for (let i = 0; i < 5; i++) document.getElementById('figure').dispatchEvent(new WheelEvent('wheel', { deltaY: -20, clientX: 150, clientY: 100, cancelable: true }))
+    await frames(10)
+    return { atRest, afterFiveMovements: count - atRest }
+  })
+  check('nothing is drawn at rest, and movements between two frames are drawn once', drawings.atRest === 0 && drawings.afterFiveMovements === 1, drawings)
+  check('no errors', !errors.length, ...errors)
+}
+{
   const { page, errors } = await open('animation', 400, 300), first = await page.screenshot()
   await page.waitForTimeout(500)
   check('an animation runs', await difference(first, await page.screenshot()) > 0.01)
