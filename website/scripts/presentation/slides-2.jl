@@ -105,7 +105,6 @@ step!(f -> camera!(f, NEAR, "After a zoom it has other numbers, and the points i
 
 # ## What Julia sends
 slide!("What Julia sends")
-const MsgPack = Base.require(Base.PkgId(Base.UUID("99f44e22-a591-53d1-9472-aa23ef4bd671"), "MsgPack"))
 messages_of(bytes) = MsgPack.unpack(collect(bytes)[5:end])["messages"]
 # What `describe!` gives for the example at first, and after a new size of the markers.
 const SENT = with_theme(THEME) do

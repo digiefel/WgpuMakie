@@ -7,7 +7,7 @@ using WgpuMakie, WebGPU, LinearAlgebra
 using WgpuMakie.Makie, WgpuMakie.Makie.Colors
 using WgpuMakie.Makie.GeometryBasics: Mat4d, Vec3d, Point3d
 using WgpuMakie: Shader, Shaders, Transition, Animation, play!
-WgpuMakie.activate!(viewer = :julia)
+WgpuMakie.activate!()
 
 const GROUND, INK, DIM, GRID = colorant"#0b0b0e", colorant"#ededf0", colorant"#8f8f9a", colorant"#1f1f26"
 const PAGE = Theme(backgroundcolor = GROUND, textcolor = INK, Axis = (; backgroundcolor = :transparent, xgridcolor = GRID, ygridcolor = GRID,
