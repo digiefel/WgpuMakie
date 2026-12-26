@@ -45,7 +45,9 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 fn corner_of(i: u32, corner: u32) -> Corner {
   var out: Corner;
   out.at = NOWHERE;
+  //#if LISTED
   if (i == DROPPED) { return out; }
+  //#end
   //#if WRITTEN
   out.late = f32(i) / f32(position_count());
   //#end
