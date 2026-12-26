@@ -182,7 +182,7 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("corners", 1, 4),
     # The least opacity that a point has, times the share of the line that its dashes cover. 0 if it isn't known.
     Attribute("faintest", 1, 0),
-], shader_parts("lines.wgsl"), CUT | VALUES | WORLD | LISTED | THINNED)
+], shader_parts("lines.wgsl"), CUT | VALUES | WORLD)
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
 # `markerspace`, and turns around the point by the quaternion `rotation`. `marker_offset` moves the point itself. `shape` is
@@ -388,7 +388,7 @@ function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, withou
         end
         binding += 1
     end
-    with & (LISTED | THINNED) != 0 && text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> list: array<u32>;\n")
+    with & LISTED != 0 && text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> list: array<u32>;\n")
     with & PICTURE != 0 && text!(bytes, PICTURE_SIZE)
     text!(bytes, COMMON, with, without)
     text!(bytes, kind.shader, with, without)

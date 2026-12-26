@@ -597,10 +597,12 @@ end
 class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool) = mixed(mixed(plot.kind % UInt64, features & ~(shares_of(kind, features) | PRESENCE)), UInt64(covers))
 
 # Whether the plot can share a shader. A line with dashes can't, because it reads a buffer that others lack. Neither can a marker made of several triangles, because a browser
-# allows only 8 arrays.
+# allows only 8 arrays. A long line has a shader of its own, because each corner would ask which parts apply: with an M1 Pro, a line of a million
+# points would take 30 to 70 % longer.
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS, WITH_FEWER_POINTS) && features & (PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
+    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS) && features & (PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
     features & SOLID != 0 && has_array(plot, kind.roles.triangles) && return false
+    kind.pieces == EACH_SEGMENT && count_pieces(core, plot) >= MANY_LAYERS && return false
     for i in 1:length(kind.attributes)
         attribute = kind.attributes[i]
         is_shared_array(kind, attribute, features) && has_array(plot, i) && i != kind.roles.position || continue

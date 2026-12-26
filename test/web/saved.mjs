@@ -153,6 +153,8 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
       for (const plot of empty.content[0].scene.plots) plot.change({ positions: new Float32Array(points) })
       viewer.draw(empty)
     }
+    // The canvas keeps the picture before while two are unfinished.
+    while (viewer.draw(empty)) await new Promise(requestAnimationFrame)
     return [empty]
   }`), 'filled')
   check('the page reads the points that it sent', await page.evaluate(async () => {
