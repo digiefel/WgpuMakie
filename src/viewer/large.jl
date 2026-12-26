@@ -117,7 +117,7 @@ const LARGE = 250_000
 #     1,000,000   15.2     11.0      11.2 *       8.7      5.6      10.5 *    7.5      6.3 *    10.9      7.5 *
 #     3,000,000   59       34        19.5 *      26       15        18.9 *   30       15.6 *    35       18.0 *
 #     10,000,000 211      167        47   *      92       50        36.5 *  127       48.7 *   185       53.3 *
-const LARGE_ROUND, LARGE_REVERSED = 1_000_000, 100_000
+const LARGE_ROUND, LARGE_REVERSED, FEWEST_REVERSED = 1_000_000, 100_000, 1000
 # The segments of a line in space hide each other less than markers do, so they have a limit of their own. A mesh scatter plot counts
 # the triangles of all its meshes. The same measurement, for balls of 98 triangles:
 #
@@ -273,7 +273,8 @@ end
 
 # Decide it for the plots of a group, which are in the order of drawing.
 function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
-    in_parts = as_pixels = reverses = false
+    in_parts = as_pixels = false
+    reversible = 0
     for k in plots
         plot = figure.plots[k]
         scene = figure.scenes[plot.scene]
@@ -285,9 +286,10 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         elseif is_part(core, plot) && !is_thinned(core, scene, plot)
             in_parts = true
         elseif is_reversible(core, plot)
-            reverses = true
+            reversible += count_pieces(core, plot)
         end
     end
+    reverses = reversible >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_REVERSED)
     ## A graphics card may round the same depth in another way when it computes a marker than when it draws a line. Layers are exact.
     layers = (in_parts || as_pixels || reverses) && find_depths!(core, figure, plots)
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
@@ -333,7 +335,9 @@ end
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || hides(core, plot))
 
 # Whether the last marker of a plot that is drawn whole comes first, once the markers have layers.
-is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && count_pieces(core, plot) >= LARGE_REVERSED && hides(core, plot)
+is_reversible(core::At{Core}, plot::At{Plot}) = has_order(core, plot) && hides(core, plot)
+# A small plot stays as it is, so that it needs no shader of its own.
+has_order(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= FEWEST_REVERSED
 
 # All triangles between points have one layer, because such a plot is drawn whole.
 count_layers(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_FACE ? 1 : count_pieces(core, plot)

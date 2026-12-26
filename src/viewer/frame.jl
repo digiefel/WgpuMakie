@@ -335,7 +335,7 @@ function features_of(core::At{Core}, plot::At{Plot})
         features |= LIT
     end
     plot.has_layers && (features |= LAYERS)
-    plot.has_layers && plot.way == ALL_PIECES && kind.pieces == EACH_POINT && features & HARD != 0 && has_array(plot, roles.position) && (features |= REVERSED)
+    plot.has_layers && plot.way == ALL_PIECES && has_order(core, plot) && features & HARD != 0 && has_array(plot, roles.position) && (features |= REVERSED)
     plot.way == IN_PARTS && (features |= LISTED)
     plot.way == WITH_FEWER_POINTS && (features |= has_array(plot, roles.color) ? LISTED : THINNED)
     features & (LIT | CUT) != 0 && (features |= WORLD)
@@ -616,7 +616,12 @@ function draw_groups!(core::At{Core})
             draw!(core, group, MIXING_PASS)
         else
             render!(list, Attachment(PICTURE_COLORS, resolved, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
-            draw!(core, group)
+            if has_layers(core, group)
+                draw!(core, group, HIDING_PASS)
+                draw!(core, group, MIXING_PASS)
+            else
+                draw!(core, group)
+            end
         end
         see_through && draw_transparent!(core, group, shown_in)
     end
@@ -633,6 +638,20 @@ function has_plots(core::At{Core}, group::Group, see_through::Bool = false)
         for k in scene.plots
             plot = figure.plots[k]
             is_in(group, scene, plot) && is_drawn(core, scene, plot) && (plot.see_through || !see_through) && return true
+        end
+    end
+    return false
+end
+
+# Whether the plots of the group have layers: see `large.jl`.
+function has_layers(core::At{Core}, group::Group)
+    figure = core.figure
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            is_in(group, scene, plot) && is_drawn(core, scene, plot) && return plot.has_layers
         end
     end
     return false
@@ -676,8 +695,11 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
     shown = overlap(on_screen(core, place(core, scene.shown)), area)
     is_empty(shown) && return nothing
     viewport!(core.commands, x, y, width, height, shown)
-    for k in scene.plots
-        plot = core.figure.plots[k]
+    ## With layers, the last plot comes first, so that the graphics card skips what it hides.
+    count = length(scene.plots)
+    backwards = pass == HIDING_PASS && has_layers(core, group)
+    for n in 1:count
+        plot = core.figure.plots[scene.plots[backwards ? count + 1 - n : n]]
         is_in(group, scene, plot) && is_in(pass, core, plot) && is_drawn(core, scene, plot) || continue
         kind = KINDS[plot.kind]
         pieces = count_pieces(core, plot)

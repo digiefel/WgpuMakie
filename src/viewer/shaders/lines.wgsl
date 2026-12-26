@@ -54,7 +54,20 @@ fn has_point(i: i32) -> bool {
 }
 
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) piece: u32) -> Corner {
+  //#if REVERSED
+  return corner_of(select(position_count() - 1, position_count() / 2, plot.segments > 0) - 1 - piece, corner);
+  //#else
+  //#if LISTED
+  //#if LAYERS
+  // The nearest one first, so that the graphics card skips what it hides.
+  return corner_of(list[list[0] - piece], corner);
+  //#else
   return corner_of(listed(piece), corner);
+  //#end
+  //#else
+  return corner_of(piece, corner);
+  //#end
+  //#end
 }
 
 fn corner_of(piece: u32, corner: u32) -> Corner {
