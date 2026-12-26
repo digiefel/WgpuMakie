@@ -62,6 +62,13 @@ let positions = rand(Xoshiro(1), Point2f, 5000), color = first.(positions)
     picture("after", after)
 end
 
+# The limits of a part of these are easy to tell. The second line has far more points than the viewer draws.
+let fig = Figure(size = (400, 300)), ax = Axis(fig[1, 1])
+    lines!(ax, [0, 2, 4, 6, 8], [0, 20, 40, NaN, 1000])
+    lines!(ax, 1:300_000, 1:300_000)
+    page("limits", fig)
+end
+
 # A figure without data, which the page sends, and the same figure with the data.
 for (name, positions) in ("empty" => Point2f[], "filled" => [Point2f(x, sin(x)) for x in 0:0.5:10])
     fig = Figure(size = (400, 300))

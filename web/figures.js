@@ -8,6 +8,7 @@
 //     await viewer.compile(before, after)                        so that all pictures of the two show at once
 //     const [ax, space] = after.content                          an Axis and an LScene, for example, as in Makie
 //     ax.scene.plots[0].change({ markersize: 12 })
+//     const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)   the lowest and the highest y between two values of x
 //     space.scene.change({ eyeposition: [4, 0, 2] })
 //
 // The viewer draws only when the page calls `draw`. If the shaders for this picture are not ready, or the graphics card is still busy with the last two
@@ -161,8 +162,7 @@ class Plot {
    * @param {Record<string, number | boolean | number[] | Float32Array | Uint8Array>} values
    */
   change(values) {
-    const { number, attributes, animation } = this.#own, sent = [], arrays = new Map(), changed = {}
-    if (!number) fail(`This ${this.type} consists of other plots. Change those, which are in its \`plots\`.`)
+    const number = this.#number(), { attributes, animation } = this.#own, sent = [], arrays = new Map(), changed = {}
     check(`This ${this.type}`, values, this.#known)
     for (const [name, value] of Object.entries(values)) {
       const parameter = animation?.parameters[name], attribute = attributes[name]
@@ -188,6 +188,24 @@ class Plot {
     sent.push({ op: 'change_plot', number, visible: this.visible, ...clear, ...painted, attributes: changed })
     if (animation?.number) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
     this.#viewer.core.take(messages(sent), arrays, this.#viewer.state)
+  }
+
+  /**
+   * The lowest and the highest y between two values of x, as `data_limits(plot, left..right)` finds them in Julia, or `undefined` if nothing is
+   * there. The values are those after the scale of the axis: see `change`. The graphics card finds them, so they come a picture or two later. A
+   * hidden plot has no limits.
+   *
+   * @param {number} left
+   * @param {number} right
+   * @returns {Promise<[number, number] | undefined>}
+   */
+  async dataLimits(left, right) {
+    return this.#viewer.core.limits(this.#viewer.state, this.#number(), left, right)
+  }
+
+  // The number of the plot in the core. A plot that consists of others has none.
+  #number() {
+    return this.#own.number ?? fail(`This ${this.type} consists of other plots. Use those, which are in its \`plots\`.`)
   }
 
   // Show a value. Without one, it is an array, which only the graphics card has.

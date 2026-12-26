@@ -461,8 +461,8 @@ function open_list!(core::At{Core})
     return core.commands
 end
 
-# The ids of the textures that the core draws on, and the first id for all else.
-const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, FIRST_FREE = ntuple(UInt32, 8)
+# The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, and the first id for all else.
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, LIMITS_FOUND, LIMITS_GROUP, FIRST_FREE = ntuple(UInt32, 10)
 new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts

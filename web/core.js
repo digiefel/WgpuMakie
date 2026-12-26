@@ -2,6 +2,11 @@
 // `library.jl` explains the functions of the core.
 import { Host, device } from './host.js'
 
+// The buffer with the numbers that `limits.wgsl` finds: see `limits.jl`.
+const LIMITS_FOUND = 8
+// The decimal number with this place in the `order` of `limits.wgsl`.
+const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
+
 let program
 /** Load the core from `source`, a URL or the bytes of `core.wasm`. The page does this once for all figures. */
 export function load(source = new URL('./core.wasm', import.meta.url)) {
@@ -118,6 +123,21 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     async compile(moments) {
       for (const moment of moments) run(saved(...moment), () => true)
       await host.compiled()
+    },
+    /**
+     * The lowest and the highest y of a plot between two values of x, in the units of its positions, or `undefined` if nothing is there. `plot` is its number in
+     * the description of the saved figure `state`. A hidden plot has no limits.
+     */
+    async limits(state, plot, left, right) {
+      const find = () => {
+        run(core.viewer_limits(id, state, plot, left, right, canvas.width, canvas.height))
+        return host.read(LIMITS_FOUND, 7)
+      }
+      let words = find()
+      // The shader for this kind of plot may be new.
+      if (host.isCompiling()) { await Promise.all([words, host.compiled()]); words = find() }
+      const [, , , low, , high] = await words
+      if (high) return [-numberOf(low), numberOf(high)]
     },
     /**
      * Before `take` reads the saved figure `state`, let its array `number` use the place on the graphics card of the array `other` of the figure `from`, which has
