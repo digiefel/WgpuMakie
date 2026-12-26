@@ -43,11 +43,12 @@ fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * sce
 fn is_point(p: vec3f) -> bool { return all(p == p) && all(abs(p) < vec3f(1e30)); }
 
 // The depth in the picture, from 0 to `w`. `z` is the depth of Makie's cameras, from -w to w. A point at the very edge of
-// what the camera shows stays in the picture, whichever way the numbers are rounded: Makie puts labels there.
+// what the camera shows stays in the picture, whichever way the numbers are rounded: Makie puts labels there. A plot with `overdraw` is in front of all others.
 fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {
   let depth = 0.5 * z + 0.5 * w + w * shift;
   let shown = clamp(depth, 0, max(w, 0));
-  return select(depth, shown, abs(depth - shown) <= 1e-6 * w);
+  if (abs(depth - shown) > 1e-6 * w) { return depth; }
+  return select(shown, 0, plot.overdraw > 0);
 }
 
 // The depth of a corner of a piece, from 0 to `w`: that of `picture_depth`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
@@ -55,12 +56,14 @@ fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {
 // its number in the order of drawing, and a higher layer is nearer: see `large.jl`.
 fn has_layers() -> bool { return plot.layers.x >= 0; }
 fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
-  if (!has_layers()) { return picture_depth(z, w, shift); }
+  if (!has_layers() || plot.overdraw > 0) { return picture_depth(z, w, shift); }
   // Decimal numbers next to each other differ by 1 in their bits, so each of 200 million layers has a depth of its own, four
   // such steps nearer than the layer below.
   return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
 }
-fn depth_without_layers(z: f32) -> f32 { return select(z, plot.layers.z, has_layers()); }
+// The depth that decides how much a transparent color counts. That of a plot with `overdraw` counts as one in the middle, because 21 layers at depth 0 are too much
+// for the numbers of the picture.
+fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, has_layers()), 0.5, plot.overdraw > 0); }
 
 // The piece that is drawn as number `i` of `count`. If a large plot leaves out some of its pieces, `list` has the others: their count, and then
 // their numbers. `DROPPED` stands for one that is not drawn after all.

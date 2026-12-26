@@ -8,6 +8,8 @@ const LIMITS_FOUND = 8
 const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
 
 let program
+// How many figures the page has opened.
+let opened = 0
 /** Load the core from `source`, a URL or the bytes of `core.wasm`. The page does this once for all figures. */
 export function load(source = new URL('./core.wasm', import.meta.url)) {
   return (program ??= (async () => WebAssembly.compile(source instanceof URL || typeof source === 'string' ? await (await fetch(source)).arrayBuffer() : source))())
@@ -52,7 +54,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   // The time in the figure stands still while the page compiles shaders.
   let time, before
   const start = () => {
-    const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'))
+    const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'), !opened++)
     ask = before = undefined, waits = false, time = 0
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.

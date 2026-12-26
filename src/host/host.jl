@@ -273,10 +273,11 @@ function make_pipeline!(host::At{Runner}, id::UInt32, operation, stop::Address)
     end
     card = host.card
     coverage = operation == ViewerCore.RENDER_PIPELINE ? ViewerCore.Coverage(whole!(host), whole!(host), whole!(host)) : ViewerCore.ONE_PLOT
+    needed = operation == ViewerCore.RENDER_PIPELINE ? ViewerCore.Coverage(coverage.class, whole!(host), whole!(host)) : ViewerCore.ONE_PLOT
     at = find(card.pipelines, key)
     if at == 0 && coverage.class != 0
         for shared in card.shared
-            shared.format == host.screen_format && ViewerCore.covers(shared.coverage, coverage) && (at = shared.pipeline)
+            shared.format == host.screen_format && ViewerCore.covers(shared.coverage, needed) && (at = shared.pipeline)
         end
     end
     if at == 0

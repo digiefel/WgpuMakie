@@ -431,6 +431,8 @@ struct Core <: Record
     largest_buffer::Int
     # Whether this graphics card can mix the values of a texture of decimal numbers.
     mixes_values::Bool
+    # Whether its host has no other figure yet, whose shaders this one could need.
+    is_first::Bool
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -454,16 +456,17 @@ end
 const EVERY_CARD_ALLOWS = 2^27
 """
 Make a core in new memory from the host. Its graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values` tells whether it can mix the
-values of a texture of decimal numbers.
+values of a texture of decimal numbers. The first figure of a webpage gets the shortest shaders. Those of the others can draw every plot of their class, so that
+the webpage soon needs no new ones.
 """
-function open_core(largest_buffer::Int, mixes_values::Bool)
+function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = true)
     core = At{Core}(take(sizeof(Core)))
     address(core) == 0 && fault()
     store!(address(core.region), Region())
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
@@ -784,6 +787,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
         end
     end
     plot.values[4 * place(KINDS[kind], KINDS[kind].roles.number) + 1] = Float32(number)
+    plot.values[4 * place(KINDS[kind], KINDS[kind].roles.overdraw) + 1] = Float32(plot.overdraw)
     plot.height = plot.values[4 * place(KINDS[kind], KINDS[kind].roles.model) + 15]
     plot.painter.key == before || (plot.painter.began = -1)
     plot.changed = true

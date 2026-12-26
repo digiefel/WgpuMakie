@@ -562,7 +562,7 @@ const MANY_LAYERS = 1000
 # ### One shader for several plots
 #
 # Compiling a shader takes 0.1 s in Safari, and one that draws several kinds of small plots takes little longer. So if a figure needs a new shader, it gets one for
-# all of its plots that can share it. A plot that comes later takes a shader that is there already, if that has all it needs, and so does another figure of the
+# all of its plots that can share it. If that is not the first one of its class, or not the first figure of the webpage, the shader can draw every plot of the class. A plot that comes later takes a shader that is there already, if that has all it needs, and so does another figure of the
 # same webpage: the host looks for one.
 #
 # Plots share a shader if they have the same *class*: their kind, and the way in which the graphics card joins their colors with those behind them. A plot with many
@@ -588,7 +588,7 @@ function all_needs(kind::At{<:Kind})
     end
     return needs
 end
-class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features) = mixed(mixed(plot.kind % UInt64, features & ~(kind.shares | PRESENCE)), UInt64(plot.overdraw))
+class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features) = mixed(plot.kind % UInt64, features & ~(kind.shares | PRESENCE))
 
 # Whether the plot can share a shader. A line with dashes can't, because it reads a buffer that others lack. Markers with straight sides can't either: only as
 # triangles do they fill all pixels between two that touch.
@@ -612,7 +612,7 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
         covers(shared.coverage, Coverage(class, with, all & ~with)) && return shared.pipeline
     end
     for other in core.figure.plots
-        other.exists && other.kind == plot.kind && other.overdraw == plot.overdraw && count_pieces(core, other) > 0 || continue
+        other.exists && other.kind == plot.kind && count_pieces(core, other) > 0 || continue
         its_features = features_of(core, other)
         can_share(core, other, kind, its_features) || continue
         its_features &= ~ROUND
@@ -621,16 +621,22 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
         with |= needs
         without |= all & ~needs & (HARD | CURVES)
     end
+    ## The host may have a shader that covers no more than this.
+    needed = Coverage(class, with, without)
+    is_first = core.is_first
+    for shared in core.shared
+        is_first &= shared.coverage.class != class
+    end
+    is_first || (with = without = all)
     id = new_id!(core)
-    coverage = Coverage(class, with, without)
-    push!(core.shared, SharedPipeline(coverage, id))
+    push!(core.shared, SharedPipeline(needed, id))
     bindings = empty!(core.bindings)
     push!(bindings, Binding(READS_UNIFORM, VERTEX | FRAGMENT), Binding(READS_UNIFORM, VERTEX | FRAGMENT))
     for attribute in kind.attributes
         is_shared_array(attribute) && push!(bindings, Binding(READS_BUFFER, attribute.stages & UInt8(VERTEX | FRAGMENT)))
     end
     shared_text!(empty!(core.shader), kind, with | features & ~kind.shares, without | ~features & ~all)
-    drawing_pipeline!(core, plot, kind, id, features, false, coverage)
+    drawing_pipeline!(core, plot, kind, id, features, false, Coverage(class, with, without), needed)
     return id
 end
 
@@ -659,7 +665,7 @@ counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & U
 # Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
 function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
     computes = features & COMPUTES != 0
-    key = mixed(mixed(plot.kind % UInt64, UInt64(features & ~PRESENCE)), UInt64(plot.overdraw) | UInt64(covers) << 1 | UInt64(counts_layers(core, plot, features)) << 2)
+    key = mixed(mixed(plot.kind % UInt64, UInt64(features & ~PRESENCE)), UInt64(covers) | UInt64(counts_layers(core, plot, features)) << 1)
     features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
     sources = empty!(core.sources)
     bindings = empty!(core.bindings)
@@ -684,19 +690,19 @@ function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, feat
 end
 
 # Make the pipeline that draws with `core.shader` and `core.bindings`.
-function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id::UInt32, features::Features, covers::Bool, coverage::Coverage = ONE_PLOT)
+function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id::UInt32, features::Features, covers::Bool, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
     bindings = core.bindings
-    depth = plot.overdraw ? Depth(DEPTH32, ALWAYS, false) : Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
+    depth = Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
     if features & SEE_THROUGH != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth, coverage)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth, coverage, needed)
     elseif features & NUMBERS != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, coverage)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, coverage, needed)
     elseif features & UNDER != 0
         depth = counts_layers(core, plot, features) ? Depth(STENCIL8, COUNTS_DOWN, false) : NO_DEPTH
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, samples = 1, depth)
     else
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth, coverage)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth, coverage, needed)
     end
     return nothing
 end

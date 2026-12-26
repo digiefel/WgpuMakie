@@ -82,6 +82,7 @@ struct Roles <: Record
     share_of_width::Small{UInt8}
     moment::Small{UInt8}
     number::Small{UInt8}
+    overdraw::Small{UInt8}
     normal::Small{UInt8}
     shading::Small{UInt8}
     algorithm::Small{UInt8}
@@ -151,6 +152,8 @@ const EVERY_PLOT = [
     Attribute("presence", 1, 1, FRAGMENT),
     # The number of the plot, which the core fills in.
     Attribute("number", 1, 0),
+    # 1 if it is in front of all other plots, whatever their depths are.
+    Attribute("overdraw", 1, 0),
     # The layer of its first piece, as 65536 times the first number plus the second, and its depth without layers: see `large.jl`. Without
     # layers, the first number is -1.
     Attribute("layers", 3, -1),

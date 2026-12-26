@@ -81,13 +81,13 @@ export class Host {
 
   // Compile one shader after another. Safari reports shaders that it got together only when all of them are done, and the
   // core asks for the most visible one first.
-  // The figures of a page share their pipelines: one that another figure has asked for, or that covers this one, is not compiled again.
-  compile(id, words, bindings, code, make, coverage = [0, 0]) {
+  // The figures of a page share their pipelines: one that another figure has asked for, or that covers what this one needs, is not compiled again.
+  compile(id, words, bindings, code, make, coverage = [0, 0], needed = coverage) {
     const text = (from, to) => new TextDecoder().decode(new Uint8Array(words.buffer, words.byteOffset + from, to - from).slice())
     // The core writes over the commands before the shader's turn comes.
     const shader = text(4 * code + 4, 4 * code + 4 + words[code]), key = words.subarray(1, code).join() + shader
     const drawsSeveral = coverage[0] || coverage[1]
-    let pipeline = pipelines.get(key) ?? (drawsSeveral && shared.find(other => covers(other.coverage, coverage))?.pipeline)
+    let pipeline = pipelines.get(key) ?? (drawsSeveral && shared.find(other => covers(other.coverage, needed))?.pipeline)
     if (!pipeline) {
       const layout = this.layout(words, bindings)
       pipeline = { layout, made: null }
@@ -143,14 +143,14 @@ const OPERATIONS = [
   },
   function DROP_TEXTURE([id]) { this.textures.get(id)?.texture.destroy(); this.textures.delete(id) },
   function RENDER_PIPELINE(words) {
-    const [topology, count, format, test, depthWriteEnabled, targets] = words.subarray(7)
-    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[13 + 2 * i]] ?? this.format, blend: BLENDS[words[14 + 2 * i]] }))
-    const at = 13 + 2 * targets
+    const [topology, count, format, test, depthWriteEnabled, targets] = words.subarray(11)
+    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[17 + 2 * i]] ?? this.format, blend: BLENDS[words[18 + 2 * i]] }))
+    const at = 17 + 2 * targets
     this.compile(words[0], words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
       layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
       depthStencil: COUNTERS[test] ? { format: FORMATS[format], stencilFront: COUNTERS[test], stencilBack: COUNTERS[test] } : format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled } : undefined,
       vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: colors },
-    }), [...words.subarray(1, 7)])
+    }), [...words.subarray(1, 7)], [...words.subarray(1, 3), ...words.subarray(7, 11)])
   },
   function COMPUTE_PIPELINE(words) {
     this.compile(words[0], words, 1, 2 + 2 * words[1], (layout, module) => this.device.createComputePipelineAsync({ layout, compute: { module, entryPoint: 'main' } }))

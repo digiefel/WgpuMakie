@@ -242,10 +242,10 @@ halves(word::UInt64) = (word % UInt32, (word >> 32) % UInt32)
 """
 Make a pipeline that draws with the shader `code`, written in WGSL with the functions `vs` for the corners and
 `fs` for the pixels. A host may take some time to compile it, and leaves out what is drawn with it until then. If the
-host has another pipeline that covers all that this one does, it takes that one and compiles nothing.
+host has another pipeline that covers what is `needed`, it takes that one and compiles nothing. The shader itself has a `coverage` that can be larger.
 """
-function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH, coverage::Coverage = ONE_PLOT)
-    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), topology, samples, depth.format, depth.test, depth.writes)) do
+function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
+    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), halves(needed.with), halves(needed.without), topology, samples, depth.format, depth.test, depth.writes)) do
         word!(list, length(targets))
         for target in targets
             word!(list, (target.format, target.blend))
