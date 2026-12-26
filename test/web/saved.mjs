@@ -319,12 +319,12 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const waited = finish.length === 2
     finish[0]()
     await refresh(4)
-    const drewItself = finish.length === 3
+    const drewItself = finish.length === 3, again = viewer.draw(after)
     GPUQueue.prototype.onSubmittedWorkDone = real
     finish.forEach(done => done())
-    return { drawn, later, kept, waited, drewItself }
+    return { drawn, later, kept, waited, drewItself, again }
   })
-  check('a picture waits while two are unfinished, and then the viewer draws it', String(busy.drawn) === 'false,false' && busy.later && busy.kept && busy.waited && busy.drewItself, busy)
+  check('a picture waits while two are unfinished, and then the viewer draws it', String(busy.drawn) === 'false,false' && busy.later && busy.kept && busy.waited && busy.drewItself && !busy.again, busy)
   for (const [what, change] of [['name', '{ size: 3 }'], ['number of values', '{ positions: new Float32Array(3) }']])
     check(`a wrong ${what} is an error`, await page.evaluate(`(() => { try { figures.before.content[0].scene.plots[0].change(${change}) } catch { return true } })()`))
   check('no errors', !errors.length, ...errors)
