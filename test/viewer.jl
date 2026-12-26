@@ -1008,7 +1008,7 @@ end
                 differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
                 @test differ < 0.001 * length(seen)
                 drawn, _ = only(count_drawn(other))
-                @test 0 < drawn < count / 3
+                @test 0 < drawn < count / (color isa Symbol ? 10 : 3)
             end
         end
     end
