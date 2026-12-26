@@ -50,10 +50,9 @@ jobs:
           path: ${{ env.DEPOT }}
           key: ${{ env.JULIA_CPU_TARGET }}-web-${{ hashFiles('gen/core/Manifest.toml') }}
           restore-keys: ${{ env.JULIA_CPU_TARGET }}-web-
-      - run: julia -e 'println("processor ", Sys.CPU_NAME)'
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=gen/core gen/core/build.jl web
-      - if: (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && steps.cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.DEPOT }}
@@ -91,7 +90,6 @@ jobs:
           path: ${{ env.DEPOT }}
           key: ${{ env.JULIA_CPU_TARGET }}-page-${{ hashFiles('gen/core/Manifest.toml', 'test/web/Manifest.toml') }}
           restore-keys: ${{ env.JULIA_CPU_TARGET }}-page-
-      - run: julia -e 'println("processor ", Sys.CPU_NAME)'
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
         # Julia then compiles only the packages that the next step loads. Makie is not among them.
         env:
@@ -100,7 +98,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: julia --project=test/web -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=test/web test/web/pictures.jl /tmp/pictures
-      - if: (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && steps.cache.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.DEPOT }}
@@ -152,7 +150,6 @@ jobs:
       - name: Install a display server and lavapipe
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
-      - run: julia -e 'println("processor ", Sys.CPU_NAME)'
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
         env:
           JULIA_PKG_PRECOMPILE_AUTO: 0
@@ -162,7 +159,7 @@ jobs:
           run=""
           if [ "$RUNNER_OS" = Linux ]; then run="xvfb-run -a"; fi
           $run julia --project=. -e 'using Pkg; Pkg.test()'
-      - if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.DEPOT }}
