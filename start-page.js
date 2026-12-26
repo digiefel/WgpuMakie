@@ -12,6 +12,9 @@ import { calm, endLoading, loaded, near } from './loading.js'
 
 // First the length of all sections, because the browser chooses from them where scrolling ends.
 for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(section)
+const start = (section, el) => section(el).catch(error => console.error(error))
+// The list of the loaded files also has a height.
+start(size, document.getElementById('size'))
 // On a reload and on the way back from another webpage, the reader comes back to where they were. A browser can do this too early, while the sections
 // don't have their length yet, and then ends up in another section. So `index.html` tells it to leave this to the website. The place is saved as a
 // section and how far the reader is in it, because the sections above can still grow while the website loads.
@@ -27,7 +30,6 @@ if (sections[at] && ['reload', 'back_forward'].includes(performance.getEntriesBy
 // It also went to the section of the address too early.
 else if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
 
-const start = (section, el) => section(el).catch(error => console.error(error))
 start(demos, document.getElementById('demos'))
 
 loaded.then(() => steps(document.querySelector('.up'), document.querySelector('.down')))
@@ -38,4 +40,3 @@ for (const [section, id] of [[line, 'line'], [show, 'show'], [plots2d, 'flat'], 
   const el = document.getElementById(id)
   turn = Promise.race([turn, near(el)]).then(() => calm(el)).then(() => start(section, el))
 }
-start(size, document.getElementById('size'))
