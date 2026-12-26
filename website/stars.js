@@ -12,7 +12,8 @@ const STEPS = {
   'all-of-the-diagram': [1.65, smooth],
   'of-the-diagram': [1.65],
   'diagram': [2, smooth],
-  'histograms': [3, smooth],
+  'room-for-histograms': [2.35, smooth],
+  'histograms': [3],
 }
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
 
