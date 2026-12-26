@@ -21,15 +21,16 @@
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
 # and the second of these two. `PAINTED` is a plot whose colors a function changes: see `paint.jl`. `FROM_TEXTURE` is a volume
 # with its values in a texture, for which the graphics card mixes them. `ROUND` is a circle with sharp edges and no
-# stroke, and `REVERSED` a plot whose last marker is drawn first.
+# stroke, and `REVERSED` a plot whose last marker is drawn first. `BALL` is a mesh
+# that is a sphere: see `meshes.wgsl`.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
     "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SQUARE", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "REVERSED", "FROM_TEXTURE")
+    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SQUARE", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "REVERSED", "FROM_TEXTURE", "BALL")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, REVERSED, FROM_TEXTURE = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, REVERSED, FROM_TEXTURE, BALL = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
 # `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.

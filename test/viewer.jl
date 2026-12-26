@@ -700,6 +700,33 @@ difference(a, b) = sum(maximum(abs.(Int.(x) .- Int.(y))) for (x, y) in zip(a, b)
     end
 end
 
+@testset "Spheres look the same without triangles" begin
+    ## A plot of 10,000 spheres is drawn without triangles. Most of these have no place, so that a plot with the other 1000 looks the same.
+    count = 1000
+    random = Makie.Random.Xoshiro(1)
+    places, colors = randn(random, Point3f, count) ./ 3, rand(random, Makie.RGBf, count)
+    turns = [Makie.qrotation(Vec3f(1, 2, 3), i) for i in 1:count]
+    for projectiontype in (Makie.Perspective, Makie.Orthographic), (name, eye, markersize) in (
+            ("spheres", Vec3f(2), fill(Vec3f(0.06), count)),
+            ("turned ellipsoids", Vec3f(2), fill(Vec3f(0.03, 0.06, 0.12), count)),
+            ("spheres around the user", Vec3f(0.8, 0, 0), fill(Vec3f(0.03), count)),
+        )
+        @testset "$name, $projectiontype" begin
+            pictures = map((9000, 0)) do missing
+                fig = Figure(size = (200, 200))
+                scene = LScene(fig[1, 1]; show_axis = false).scene
+                add(values, value) = [values; fill(value, missing)]
+                meshscatter!(scene, add(places, Point3f(NaN)); color = add(colors, colors[1]), markersize = add(markersize, markersize[1]), rotation = add(turns, turns[1]))
+                cam3d!(scene; projectiontype)
+                Makie.update_cam!(scene, eye, Vec3f(0))
+                copy(picture(fig; px = 2))
+            end
+            differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 40, zip(pictures...))
+            @test 0 < differ < 0.01 * length(first(pictures))
+        end
+    end
+end
+
 @testset "A large plot looks the same without the pieces that are hidden" begin
     count = 2000
     ## Always the same numbers, because two pieces with the same depth at one place may give a pixel another color.
