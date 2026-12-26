@@ -1,7 +1,7 @@
-// The first section: 108,000 stars in four plots. The figures and the way of each star from one to the next are in `scripts/stars.jl`. This file says when
-// each figure is there, and turns the stars in space, by themselves and as the reader drags them.
+// The first section: 108,000 stars in four plots. The figures and the way of each star, from the first moment on, are in `scripts/stars.jl`. This file
+// says when each figure is there, and gives the stars in space the time and the angles to which the reader has dragged them.
 import { atOnce, between, canDraw, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
-import { beginLoading, compile, loaded, STARS } from './loading.js'
+import { beginLoading, compile, STARS, WAVE } from './loading.js'
 
 // The moment of each figure, and how the picture gets to it. The four plots of the page are at 0, 1, 2 and 3.
 const STEPS = {
@@ -15,44 +15,23 @@ const STEPS = {
   'histograms': [3, smooth],
 }
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
-const SPEED = 0.05 // how fast the stars turn, in radians per second
-
-/**
- * Stream the stars into a plot, from the farthest to those near the Sun. Returns a function that shows those which are there at `share`, from 0 to 1.
- *
- * They come while the website loads. Safari shows no new frame while it compiles a shader, so anything that moves would stop again and again. Stars that
- * appear at their places hide this better.
- */
-async function stream(plot) {
-  // Red, green, blue and alpha of each star, and its place around the Sun.
-  const colors = await plot.color, places = await plot.positions, now = colors.slice(), many = colors.length / 4
-  const distances = Float32Array.from({ length: many }, (_, i) => Math.hypot(...places.subarray(3 * i, 3 * i + 3)))
-  // When each star begins to show. The random part blurs the edge of the stars that are there.
-  const begins = new Float32Array(many)
-  Uint32Array.from(begins.keys()).sort((a, b) => distances[b] - distances[a]).forEach((i, before) => { begins[i] = 0.88 * before / many + 0.12 * Math.random() })
-  return share => {
-    const front = 0.05 + 1.05 * share ** 1.3 // slower at first
-    for (let i = 0; i < many; i++) now[4 * i + 3] = colors[4 * i + 3] * between((front - begins[i]) / 0.1, 0, 1)
-    plot.change({ color: now })
-  }
-}
 
 export async function stars(section) {
   const stage = section.querySelector('.stage'), canvas = stage.querySelector('canvas')
   if (!canDraw) { showPictures(stage, ...PLOTS.map(name => `stars/${name}`)); return present(section, () => false) }
   const viewer = await openViewer(canvas), line = stage.querySelector('.live'), count = line.querySelector('output')
   line.hidden = false
-  let screen, figures, camera, way, points, turn = 0, tilt = 0, before = 0, last, show, begin, share = still ? 1 : 0, isCompiled = false
+  // The time of the stars in space.
+  let seconds = still ? 60 : 0
+  let screen, figures, start, way, points, turn = 0, tilt = 0, before, last, isReady = false
 
   async function load() {
     screen = screenOf(canvas)
     const loaded = await Promise.all(NAMES.map(name => viewer.figure(`stars/${name}`))), scenes = loaded.map(figure => figure.content.at(-1).scene)
     if (screen !== screenOf(canvas)) return load()
-    camera = orbit(scenes[0])
+    start = orbit(scenes[0]).start
     way = scenes[1].plots[0]
-    // A window of another size gets all stars at once.
-    if (share < 1 && figures) show(share = 1)
-    if (share < 1) show = await stream(scenes[0].plots[0])
+    way.change({ streams: STARS, wave: WAVE })
     points = await Promise.all(PLOTS.map(async name => (await scenes[NAMES.indexOf(name)].plots[0].positions).length / 3))
     figures = loaded
     last = undefined
@@ -66,33 +45,31 @@ export async function stars(section) {
   const wake = present(section, (t, now) => {
     if (!figures) return false
     if (screen !== screenOf(canvas)) load().then(wake)
-    // The stars turn until they are a map. They begin when the website has loaded and the shaders of the section are compiled.
-    const isNew = fitCanvas(canvas) || t !== last, streams = share < 1, turns = isCompiled && !streams && t < 0.8 && !still && !stage.classList.contains('held')
-    if ((turns || streams) && !isNew && isEarly(now, before)) return true
-    if (turns) turn += SPEED * Math.min((now - before) / 1000, 0.1)
-    if (streams) show(share = Math.min(1, (now - (begin ??= now)) / 1000 / STARS))
+    // The time runs until the stars are a map, and after the opening it stands still while the reader drags them.
+    const isNew = fitCanvas(canvas) || t !== last, opens = seconds < STARS + WAVE + 1
+    const runs = isReady && !still && (opens || (t < 0.8 && !stage.classList.contains('held')))
+    if (runs && !opens && !isNew && isEarly(now, before)) return true
+    if (runs) seconds += (now - (before ?? now)) / 1000
     before = now
     last = t
-    // The stars set out from where the reader has turned them.
-    if (t < 1) { camera.to(turn, tilt); way.change({ turn, tilt }) }
+    if (t < 1) way.change({ seconds, turn, tilt })
     showCount(t)
-    return drawMoment(viewer, figures, Object.values(STEPS), t) || turns || streams
+    // At the moment 0 the viewer would show the first figure without the function that has the stream and the wave.
+    return drawMoment(viewer, figures, Object.values(STEPS), Math.max(t, 0.0001)) || runs
   })
   drag(stage, (dx, dy) => {
     turn -= dx * 0.005
-    tilt = between(camera.start.tilt + tilt + dy * 0.005, -1.4, 1.4) - camera.start.tilt
+    tilt = between(start.tilt + tilt + dy * 0.005, -1.4, 1.4) - start.tilt
     last = undefined
     wake()
   }, () => wake())
 
   fitCanvas(canvas)
   await load()
-  await viewer.compile(figures[0])
+  await viewer.compile(figures[0], figures[1])
+  isReady = true
   stage.classList.add('ready')
   beginLoading()
   wake()
-  await compile(viewer, section, ...figures)
-  await loaded // until then, the browser compiles the shaders of the other sections
-  isCompiled = true
-  wake()
+  await compile(viewer, section, ...figures.slice(1))
 }
