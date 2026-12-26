@@ -38,6 +38,9 @@ export function unpackFigure(file) {
  * Some pictures need shaders that the page has yet to compile. Until they are ready, the canvas keeps the picture before, and then the figure draws
  * itself. Only a still figure of Makie shows each of its plots as soon as it can.
  *
+ * The first frames draw all pieces of the large plots, which needs the fewest shaders. The canvas shows them while the page compiles those that find the
+ * visible pieces.
+ *
  * A page can draw at each refresh of the screen, even if the graphics card needs longer than that for a picture. The pictures would then wait in line,
  * and show the reader what they did several pictures ago. So while two pictures are unfinished, the canvas also keeps the picture before, and `draw`
  * returns true. The figure draws itself if the page doesn't.
@@ -46,19 +49,21 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([program ?? load(), device(fail)])
   const core = (await WebAssembly.instantiate(module, {})).exports
   // `ask` asks the core for the last picture again. `waits` says that this picture still has to reach the canvas.
-  let id, host, ask, waits, frame = 0
+  let id, host, ask, waits, isPartial, all, frame = 0
   // How many pictures the graphics card has yet to finish, and the size of the last one.
   let unfinished = 0, size
   // The time in the figure stands still while the page compiles shaders.
   let time, before
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'))
-    ask = before = undefined, waits = false, time = 0
+    ask = before = undefined, waits = false, all = 1, time = 0
+    core.viewer_draw_all(id, 1)
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
       core.viewer_ready(id)
-      if (ask && !(waits && host.isCompiling())) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
+      // While shaders compile, only a frame that shows without some of its plots gets better.
+      if (ask && (isPartial || !host.isCompiling())) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
     }, fail)
   }
   const stop = () => { cancelAnimationFrame(frame); frame = 0; host.close(); core.viewer_close(id); id = undefined }
@@ -66,7 +71,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   const run = (answer, isHidden = () => false) => {
     const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
     // The host reads the commands in the memory of the core.
-    return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), () => isHidden(Number(next))) }
+    return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), lacks => isHidden(Number(next), lacks)) }
   }
   const show = (now = performance.now() / 1000) => {
     // A new size has cleared the canvas, so it needs a picture at once.
@@ -79,8 +84,13 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     if (!isCompiling) time += now - (before ?? now)
     before = now
     if (waits && isCompiling) return true
-    const { next, wasHidden } = run(ask.answer(), next => host.isCompiling() && (ask.isSaved || next > 0))
-    waits = wasHidden
+    const { next, wasHidden } = run(ask.answer(), (next, lacks) => { isPartial = lacks; return lacks && (ask.isSaved || next > 0) })
+    isPartial &&= !wasHidden
+    // The shaders that find the visible pieces are still missing, or it is time to ask for them.
+    if (wasHidden ? !all : all && !host.isCompiling()) {
+      core.viewer_draw_all(id, all = +!all)
+      frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
+    } else waits = wasHidden
     if (!wasHidden) {
       size = `${canvas.width} ${canvas.height}`
       unfinished++

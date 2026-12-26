@@ -59,6 +59,12 @@ end
 viewer_ready(core::Address) = shader_ready!(At{Core}(core))
 
 """
+Whether the next frames draw all pieces of every plot, also of the large ones, which needs fewer shaders (`large.jl`). So a host can show a figure
+before it has compiled those that find the visible pieces.
+"""
+viewer_draw_all(core::Address, all::UInt32) = set_fewest_pieces!(At{Core}(core), all == 0 ? 0 : typemax(Int))
+
+"""
 Draw a saved figure: write the commands for a picture of `width` x `height` pixels. It shows a moment between the figures `first` at 0 and `second` at 1,
 as large as the picture allows, in its middle. For one figure alone, both are the same. Animations go on to the time `now`, in seconds
 from any start, so let the time stand still while `viewer_ready` has yet to come for a shader. Returns an answer.
@@ -119,7 +125,7 @@ end
 
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
-    (viewer_open, (UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
+    (viewer_open, (UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_draw_all, (Address, UInt32)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
