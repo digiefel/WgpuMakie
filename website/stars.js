@@ -18,17 +18,21 @@ const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histog
 const SPEED = 0.05 // how fast the stars turn, in radians per second
 
 /**
- * Stream the stars into a plot, in random order. Returns a function that shows those which are there at `share`, from 0 to 1.
+ * Stream the stars into a plot, from the farthest to those near the Sun. Returns a function that shows those which are there at `share`, from 0 to 1.
  *
- * They come while the website loads. Safari shows no new frame while it compiles a shader, so anything that moves would stop again and again. In stars that
- * appear at their places, nobody sees this.
+ * They come while the website loads. Safari shows no new frame while it compiles a shader, so anything that moves would stop again and again. Stars that
+ * appear at their places hide this better.
  */
 async function stream(plot) {
-  // Red, green, blue and alpha of each star.
-  const colors = await plot.color, now = colors.slice(), begins = Float32Array.from({ length: colors.length / 4 }, () => Math.random())
+  // Red, green, blue and alpha of each star, and its place around the Sun.
+  const colors = await plot.color, places = await plot.positions, now = colors.slice(), many = colors.length / 4
+  const distances = Float32Array.from({ length: many }, (_, i) => Math.hypot(...places.subarray(3 * i, 3 * i + 3)))
+  // When each star begins to show. The random part blurs the edge of the stars that are there.
+  const begins = new Float32Array(many)
+  Uint32Array.from(begins.keys()).sort((a, b) => distances[b] - distances[a]).forEach((i, before) => { begins[i] = 0.88 * before / many + 0.12 * Math.random() })
   return share => {
-    const front = 0.1 + share ** 2 // few at first
-    for (let i = 0; i < begins.length; i++) now[4 * i + 3] = colors[4 * i + 3] * between((front - begins[i]) / 0.1, 0, 1)
+    const front = 0.05 + 1.05 * share ** 1.3 // slower at first
+    for (let i = 0; i < many; i++) now[4 * i + 3] = colors[4 * i + 3] * between((front - begins[i]) / 0.1, 0, 1)
     plot.change({ color: now })
   }
 }
