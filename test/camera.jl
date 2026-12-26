@@ -7,5 +7,6 @@
     events(scene).mouseposition[] = (100.0, 60.0)
     @test limits(() -> zoom!(scene, camera, 0.9, false, true)) ≈ limits(() -> events(scene).scroll[] = (0.0, 1.0))
     @test limits(() -> zoom!(scene, 0.5)) ≈ Rect2d(3, 3.5, 4, 3)
+    @test limits(() -> zoom!(scene, Vec2d(0.5, 1))) ≈ Rect2d(3, 2, 4, 6)
     @test limits(() -> translate_cam!(scene, camera, Vec2d(2, -1))) ≈ Rect2d(3, 1, 8, 6)
 end

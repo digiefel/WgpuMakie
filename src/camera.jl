@@ -20,7 +20,8 @@ end
 """
     zoom!(scene, camera::Camera2D, step, cad = false, at_mouse = false)
 
-Show `step` times as much of the data in each direction: 0.5 zooms in, 2 zooms out. The middle of the scene stays where it is, or the point under the
+Show `step` times as much of the data: 0.5 zooms in, 2 zooms out. `step` can also have a number for each direction, so that `Vec2d(0.5, 1)`
+stretches x and leaves y as it is. The middle of the scene stays where it is, or the point under the
 mouse with `at_mouse = true`. `cad` has no effect in a flat scene. `zoom!(scene, step)` does the same around the middle.
 """
 function Makie.zoom!(scene, camera::Makie.Camera2D, step, cad = false, at_mouse = false)
@@ -37,7 +38,7 @@ end
 # `still` is the point that stays where it is: (0, 0) is the lower left corner of the scene, and (1, 1) the upper right one.
 function zoom_limits!(camera, step, still)
     area = camera.area[]
-    size = step * Makie.widths(area)
+    size = step .* Makie.widths(area)
     camera.area[] = Rect2d(minimum(area) + still .* (Makie.widths(area) - size), size)
     return
 end

@@ -159,12 +159,12 @@ function unit(numbers::Address, is_perspective::UInt32)
     return is_perspective == 1 ? length(Setting{Makie.Perspective}()) : length(Setting{Makie.Orthographic}())
 end
 translate_flat(numbers::Address, x::Float64, y::Float64) = move_limits!(flat(numbers), Vec2d(x, y))
-zoom_flat(numbers::Address, step::Float64, x::Float64, y::Float64) = zoom_limits!(flat(numbers), step, Vec2d(x, y) ./ Place{Vec2d}(numbers, 4)[])
+zoom_flat(numbers::Address, x_step::Float64, y_step::Float64, x::Float64, y::Float64) = zoom_limits!(flat(numbers), Vec2d(x_step, y_step), Vec2d(x, y) ./ Place{Vec2d}(numbers, 4)[])
 
 const MOVES = [
     (rotate, (Address, Float64, Float64, Float64, UInt32, UInt32)), (translate, (Address, Float64, Float64, Float64)),
     (zoom, (Address, Float64, Float64, Float64, UInt32)), (unit, (Address, UInt32)),
-    (translate_flat, (Address, Float64, Float64)), (zoom_flat, (Address, Float64, Float64, Float64)),
+    (translate_flat, (Address, Float64, Float64)), (zoom_flat, (Address, Float64, Float64, Float64, Float64)),
 ]
 
 # How many numbers a page makes room for.

@@ -173,6 +173,7 @@ A scene has three functions that move its camera. They run Makie's own code, so 
 | `scene.rotate(0.1, 0.2)` | `rotate_cam!(scene, camera, Vec3d(0.1, 0.2, 0))`, for a 3D scene |
 | `scene.translate(1, 2)` | `translate_cam!(scene, camera, Vec3d(1, 2, 0))` |
 | `scene.zoom(0.9)` | `zoom!(scene, 0.9)` |
+| `scene.zoom([0.9, 1])` | `zoom!(scene, Vec2d(0.9, 1))`, for a flat scene: only x |
 
 Makie has the last two only for 3D scenes, and WgpuMakie adds them for flat scenes with `cam2d!`. JavaScript can also give `zoom` the point of the
 figure that stays where it is, and Julia takes the place of the mouse with `zoom!(scene, camera, 0.9, false, true)`.

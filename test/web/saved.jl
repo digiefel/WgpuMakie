@@ -107,6 +107,7 @@ let fig = Figure(size = (400, 300)), (; scene) = LScene(fig[1, 1]; show_axis = f
     Makie.update_cam!(scene, camera)
     picture("flat-scene-changed", fig)
     move_and_zoom!(scene)
+    zoom!(scene, Vec2d(0.5, 1))
     picture("flat-scene-moved", fig)
 end
 

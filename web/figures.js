@@ -158,15 +158,18 @@ class Scene {
     this.limits ? this.#move('translate_flat', x, y) : this.#move('translate', x, y, z)
   }
   /**
-   * Show `step` times as much, as `zoom!(scene, step)` does: 0.9 zooms in, and 1.1 zooms out. The point `at` of the figure stays where it is, for
+   * Show `step` times as much, as `zoom!(scene, step)` does: 0.9 zooms in, and 1.1 zooms out. In a flat scene, `step` can also be two numbers, for
+   * x and y, so that `[0.9, 1]` stretches x alone. The point `at` of the figure stays where it is, for
    * example the place of the pointer. It counts from the lower left corner of the figure, as `area` does. Without it, that is the middle of the scene.
    *
-   * @param {number} step
+   * @param {number | [number, number]} step
    * @param {[number, number]} [at]
    */
   zoom(step, at) {
     const [left, bottom, width, height] = this.area, [x, y] = at ?? [left + width / 2, bottom + height / 2]
-    this.#move(this.limits ? 'zoom_flat' : 'zoom', step, x - left, y - bottom, this.#camera?.is_perspective)
+    if (this.limits) return this.#move('zoom_flat', ...Array.isArray(step) ? step : [step, step], x - left, y - bottom)
+    if (Array.isArray(step)) fail('A 3D scene zooms by one number.')
+    this.#move('zoom', step, x - left, y - bottom, this.#camera?.is_perspective)
   }
   /** The width and the height in the data that one unit of the figure shows. In a 3D scene, this is so at the point that the camera looks at. */
   get unit() {

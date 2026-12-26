@@ -198,7 +198,9 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     }
   })
   await matches('a flat scene moves and zooms as in Makie', await show(`() => {
-    moveAndZoom(figures['flat-scene'].content[0].scene)
+    const { scene } = figures['flat-scene'].content[0]
+    moveAndZoom(scene)
+    scene.zoom([0.5, 1])
     return [figures['flat-scene']]
   }`), 'flat-scene-moved')
   await matches('cameras with all settings', await show('() => [cameras]'), 'cameras')
