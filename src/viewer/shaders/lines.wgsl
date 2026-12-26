@@ -197,7 +197,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#end
   var pixel = select(ends[0], ends[1], at_second);
   //#end
-  out.color = mix(color_at(i), color_at(i + 1), share);
+  // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
+  out.color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
   // A graphics card rounds a corner to a small part of a pixel, such as 1/256. Tiny errors of the numbers must not decide in which direction, or
   // a line would change with its place in the frame. So this rounds first, and it leaves simple fractions, which are common, where they are.
   pixel = (floor(pixel * 256 + 0.37) + 0.25) / 256;
