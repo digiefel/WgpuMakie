@@ -175,12 +175,6 @@ public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimatio
             viewer.tools = viewer.window = nothing
             forget!(viewer.description)
         end
-        ## `save("….html", figure)`, in one file and with a folder. Only the viewer and the picture are missing: see `html.jl`.
-        mktempdir() do page
-            for figure in (fig, deep), folder in (nothing, page)
-                open(io -> write_figure(io, figure.scene, figure, UInt8[], page, folder; title = "Precompile", viewer = ""), joinpath(page, "figure.html"), "w")
-            end
-        end
     end
 end
 # What needs a graphics card or a window.
@@ -192,9 +186,6 @@ precompile(Tuple{typeof(open_window!), Screen})
 precompile(Tuple{typeof(name_all!), Screen})
 precompile(Tuple{typeof(attach!), Screen, Makie.Scene, Makie.Figure})
 precompile(Tuple{typeof(Desktop.device)})
-precompile(Tuple{typeof(Makie.merge_screen_config), Type{ScreenConfig}, Dict{Symbol, Any}})
-precompile(Tuple{typeof(save_viewer), String, Nothing})
-precompile(Tuple{typeof(save_viewer), String, String})
 precompile(Tuple{typeof(show_windows)})
 precompile(Tuple{Type{Screen}, Makie.Scene, ScreenConfig, IOStream, MIME"image/png"})
 for Figure in (Makie.Figure, Makie.FigureAxisPlot)
