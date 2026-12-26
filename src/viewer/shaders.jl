@@ -14,7 +14,7 @@
 # or clip planes, plots that are see-through in any order (`draw_transparent!`), depths that the shader finds itself, voxels, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
 # are places in the colormap, and surfaces inside each other. The last row is mostly for large plots (`large.jl`): a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
-# line, and the choice of its points; `SOLID`, a line or a marker without transparency that is drawn as plain triangles; and at last a plot of which only the nearest
+# line, and the choice of its points; `SOLID`, a line or a marker whose triangles all have to be drawn whole, because it has no transparency; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
 # `sorted.wgsl`, the one that drops markers of the last picture that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,

@@ -246,7 +246,7 @@ end
 function hides(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.see_through || return false
     features = features_of(core, plot)
-    return features & (HARD | SOLID) != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
+    return features & SOLID != 0 || features & HARD != 0 && KINDS[plot.kind].pieces != EACH_SEGMENT || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
 
 # Decide for each plot how it is drawn.

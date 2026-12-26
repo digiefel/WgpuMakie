@@ -323,18 +323,17 @@ function features_of(core::At{Core}, plot::At{Plot})
     if value_of(plot, kind, roles.written) > 0
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
-    is_flat = kind.pieces in (EACH_POINT, EACH_SEGMENT)
     ## A painter can make a pixel see-through.
-    if is_flat && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through
+    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through
         if features & (RIM | PRESENCE | WRITTEN) == 0 && has_plain_shape(plot, kind)
             features = features & ~CURVES | SOLID
-            ## The shader still has to find out what of a pixel lies between two dashes.
-            features & DASHES != 0 && (features |= HARD)
         elseif kind.pieces == EACH_POINT
             features |= HARD
             features & (RIM | CURVES | WRITTEN) == 0 && is_round(core, plot) && (features |= ROUND)
         end
     end
+    ## The shader has to find out what of a pixel lies between two dashes or belongs to the next segment.
+    kind.pieces == EACH_SEGMENT && (features & DASHES != 0 || features & SOLID == 0) && (features |= HARD)
     ## Through a sphere that is see-through or cut, its far side shows.
     plot.are_small_balls && plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
@@ -369,13 +368,13 @@ function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
     roles = kind.roles
     kind.pieces == ONE_BOX && return 14
     has_triangles(core, plot, kind) && return 3 * length(array_of(core, plot, roles.faces))
-    kind.pieces in (EACH_POINT, EACH_SEGMENT) && features_of(core, plot) & SOLID != 0 || return 4
     if kind.pieces == EACH_SEGMENT
         value_of(plot, kind, roles.segments) > 0 && value_of(plot, kind, roles.cap) != 2 && return 4
         ## The strip has the two corners at the sides of the segment twice.
         return round_corners(core.px * value_of(plot, kind, roles.share_of_width) * value_of(plot, kind, roles.largest) / 2) + 2
     end
-    return value_of(plot, kind, roles.shape) == 3 ? length(array_of(core, plot, roles.triangles)) : 4
+    is_filled = kind.pieces == EACH_POINT && features_of(core, plot) & SOLID != 0 && value_of(plot, kind, roles.shape) == 3
+    return is_filled ? length(array_of(core, plot, roles.triangles)) : 4
 end
 # The fewest corners with which a circle of this radius in pixels looks round. The sides of a polygon with n corners lie up to (π / n)² / 2 of the
 # radius inside of the circle, which has to be less than `ROUGHNESS` pixels. The ends of a line need two corners that lie opposite to each other,
@@ -758,7 +757,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | SOLID | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | SOLID | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED | DASHES) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             own_group = plot.numbers_group
             group!(core, plot, kind, own_group, pipeline, features)
@@ -769,7 +768,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
             faces = array_of(core, plot, kind.roles.faces)
             draw_indexed!(core.commands, pipeline, own_group, faces.buffer, 3 * length(faces), pieces)
         else
-            draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces != ONE_BOX ? 4 : corners_of(core, plot, kind), pieces)
+            draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces == EACH_POINT ? 4 : corners_of(core, plot, kind), pieces)
         end
     end
     return nothing
