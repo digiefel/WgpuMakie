@@ -108,7 +108,7 @@ let fig = Figure(size = (600, 300)), settings = [(; projectiontype, clipping_mod
     picture("cameras-changed", fig)
 end
 
-# Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the web page.
+# Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the webpage.
 let fig = Figure(size = (400, 300)), plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), 0.1:0.1:0.9, fill(0.2, 9); markersize = 20), height = Observable(0.2)
     arc(before, after, moment, i) = (; positions = (1 - moment) * before.positions[i] + moment * after.positions[i] + Vec3f(0, after.height * sinpi(moment), 0))
     page("arc-1", fig; folder = "figures")
