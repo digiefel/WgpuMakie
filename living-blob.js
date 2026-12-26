@@ -18,7 +18,7 @@ const SLIDERS = [
   ['attraction', 'Attraction', 0, 0.003, 0.0005],
   ['muscles', 'Muscles', 0, 0.008, 0.002],
   ['current', 'Current', 0, 0.001, 0.0001],
-  ['trembling', 'Trembling', 0, 4, 1],
+  ['wandering', 'Wandering', 0, 4, 1],
   ['glow', 'Glow', 0, 40, 10],
 ]
 
