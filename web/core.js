@@ -73,6 +73,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
   }
   const show = (now = performance.now() / 1000) => {
+    // Safari would show its last three frames in turn.
+    if (card.isLost) return false
     // A new size has cleared the canvas, so it needs a frame at once.
     late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
     // The frame that waits is drawn below. If it only shows the same moment again, nobody needs to ask for another one.
