@@ -608,7 +608,7 @@ end
 # Whether a line is large, and something shows through it. The nearer one of two crossing segments has to be the newer one, so its scene can have
 # no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_SEGMENT && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
-    !plot.see_through && !plot.overdraw && features_of(core, plot) & SOLID == 0
+    !plot.see_through && !plot.overdraw && (!plot.opaque || features_of(core, plot) & SOLID == 0)
 
 # After how many segments a pixel takes no more of them. A faint line needs more until nothing shows through, and so does a thin one, which covers
 # only a part of most pixels. A counter goes only to 255, so a line that needs more, or whose opacity isn't known, has none.

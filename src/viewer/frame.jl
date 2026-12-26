@@ -324,6 +324,10 @@ function features_of(core::At{Core}, plot::At{Plot})
     if value_of(plot, kind, roles.written) > 0
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
+    ## Separate segments, such as the lines of a grid, have no joints, so each of them can be drawn whole even if something shows through it.
+    if kind.pieces == EACH_SEGMENT && !plot.opaque && value_of(plot, kind, roles.segments) > 0 && plot.way != NEWEST_FIRST && features & (PRESENCE | DASHES | PAINTED) == 0
+        features |= SOLID
+    end
     ## A painter can make a pixel see-through.
     if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through
         if features & (RIM | PRESENCE | WRITTEN | DASHES) == 0 && has_plain_shape(plot, kind)

@@ -1,7 +1,8 @@
 // A line is drawn as one strip of triangles for each segment, in one of two ways.
 //
-// `SOLID`: nothing shows through the line. Its triangles have the shape of the segment with its round ends, and the graphics card finds which of the
-// four places in a pixel they cover. Segments overlap where they join, which doesn't show:
+// `SOLID`: nothing shows through the line, or it has only separate segments without dashes, such as the lines of a grid. Its triangles have the shape of
+// the segment with its round ends, and the graphics card finds which of the four places in a pixel they cover. Segments of an opaque line overlap where
+// they join, which doesn't show:
 //
 //          3────────────────────────────5
 //        ╱ │                            │ ╲       a segment and its corners in their order. A wider line has more corners, so that its
