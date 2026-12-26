@@ -213,7 +213,7 @@ fn inside_formula(in: Corner, uv: vec2f) -> f32 {
 fn inside_shape(in: Corner, uv: vec2f) -> f32 {
   var inside: f32;
   //#if CURVES
-  if (uses(CURVES)) { inside = inside_outline(in, uv, filled(in, uv, pixel_of(in))); }
+  if (uses(CURVES)) { inside = inside_outline(in, uv, filled(in, uv, pixel_size())); }
   //#else
   if (lacks(CURVES)) { inside = inside_formula(in, uv); }
   //#end
@@ -228,8 +228,7 @@ fn distance_to_line(p: vec2f, a: vec2f, b: vec2f) -> f32 {
 // How much a letter covers of a pixel while the text is written: a pen draws its outline first, and then it fills. The
 // letters follow each other. A text that disappears does the same backwards.
 fn written(in: Corner) -> f32 {
-  // A browser wants this computed for every pixel, so before any `return`.
-  let pixel = pixel_of(in);
+  let pixel = pixel_size();
   let time = clamp(1.4 * plot.presence - 0.4 * in.late, 0, 1);
   if (time <= 0) { return 0; }
   let drawn = smoothstep(0, 0.65, time);
@@ -260,7 +259,11 @@ fn written(in: Corner) -> f32 {
 }
 //#end
 
-fn pixel_of(in: Corner) -> vec2f { return max(fwidth(in.uv), vec2f(1e-6)); }
+// How `uv` changes from one pixel to the next, to the right and down. `fs` finds this before any `if`: inside of one, an M1 Pro gives wrong numbers where the
+// two triangles of a marker meet.
+var<private> to_right: vec2f;
+var<private> to_below: vec2f;
+fn pixel_size() -> vec2f { return max(abs(to_right) + abs(to_below), vec2f(1e-6)); }
 fn soft_step(edge: f32, far: f32) -> f32 { return smoothstep(edge - 0.70710678, edge + 0.70710678, far); }
 
 fn fill_color(in: Corner) -> vec4f {
@@ -286,16 +289,16 @@ fn fill_color(in: Corner) -> vec4f {
   if (out.samples == 0) { discard; }
   out.color = vec4f(in.color.rgb, 1);
   //#else
+  to_right = dpdx(in.uv);
+  to_below = dpdy(in.uv);
   let fill = fill_color(in);
   // The stroke lies outside the shape, or inside it if its width is negative.
   let stroke = plot.strokewidth * scene.px;
 
   //#if HARD
   if (uses(HARD)) {
-    let right = dpdx(in.uv);
-    let down = dpdy(in.uv);
-    let x = in.uv.x + right.x * SAMPLES_X + down.x * SAMPLES_Y;
-    let y = in.uv.y + right.y * SAMPLES_X + down.y * SAMPLES_Y;
+    let x = in.uv.x + to_right.x * SAMPLES_X + to_below.x * SAMPLES_Y;
+    let y = in.uv.y + to_right.y * SAMPLES_X + to_below.y * SAMPLES_Y;
     let inside = vec4f(
       inside_shape(in, vec2f(x.x, y.x)),
       inside_shape(in, vec2f(x.y, y.y)),
@@ -323,7 +326,7 @@ fn fill_color(in: Corner) -> vec4f {
     var inside: f32;
     //#if CURVES
     if (uses(CURVES)) {
-      share = filled(in, in.uv, pixel_of(in));
+      share = filled(in, in.uv, pixel_size());
       inside = inside_outline(in, in.uv, share);
     }
     //#else
