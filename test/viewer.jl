@@ -986,6 +986,35 @@ end
     @test ==(pictures...)
 end
 
+@testset "Arrows look like the mesh that Makie makes of them, also after a zoom" begin
+    points = [Point2f(x, y) for x in 0:3 for y in 0:3]
+    directions = [Vec2f(cos(3x), sin(2y)) for (x, y) in points]
+    for (name, options) in ("a tail from a function" => (; taillength = 9), "a wide shaft and a tip of its own" => (; shaftwidth = 9, tip = Rect2f(0, -0.5, 1, 1)), "transparent" => (; alpha = 0.4))
+        @testset "$name" begin
+            figures = map((false, true)) do as_mesh
+                fig = Figure(size = (400, 300))
+                ax = Axis(fig[1, 1])
+                ## Without the line that Makie draws around the mesh.
+                plot = arrows2d!(ax, points, directions; color = first.(points), strokemask = 0, options...)
+                as_mesh || return fig, ax
+                plot.visible = false
+                meshes = plot.meshes
+                colors = lift((meshes, colors) -> [c for (mesh, c) in zip(meshes, colors) for _ in Makie.GeometryBasics.coordinates(mesh)], meshes, plot.merged_colors)
+                mesh!(ax, lift(meshes -> merge(map(identity, meshes)), meshes); color = colors, space = :pixel, shading = NoShading)
+                return fig, ax
+            end
+            viewers = map(((fig, _),) -> TestViewer(fig), figures)
+            for limits in ((-1, 5, -1, 5), (0, 2, 0.5, 2))
+                pictures = map(viewers, figures) do viewer, (fig, ax)
+                    limits!(ax, limits...)
+                    draw!(viewer, fig).picture
+                end
+                @test ==(pictures...)
+            end
+        end
+    end
+end
+
 @testset "A large line looks the same with fewer points" begin
     count = 100_000
     x = range(0, 1; length = count)
