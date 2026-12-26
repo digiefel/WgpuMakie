@@ -1,0 +1,10 @@
+[deps]
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+MeshIO = "7269a6da-0436-5bbc-96c2-40638cbb6118"
+MsgPack = "99f44e22-a591-53d1-9472-aa23ef4bd671"
+WebGPU = "dad199e3-5799-4fab-9790-d33d234725f6"
+WgpuMakie = "7c8e2f1a-4b6d-4e9a-8c3f-1d5e7a9b2c4d"
+
+[sources]
+WgpuMakie = {path = "../.."}
