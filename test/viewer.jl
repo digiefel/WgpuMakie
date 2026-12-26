@@ -130,6 +130,11 @@ end
         points[] = [Point2f(10, 50), Point2f(40, 50), Point2f(110, 50)]
         after = row(draw!(viewer, fig).picture)
         @test !any(after[1:9]) && after[12:100] == before[2:90]
+        ## The dashes go on over many points, and start again after a missing one.
+        points[] = [Point2f(x, 50) for x in range(0, 100; length = 5001)]
+        @test row(draw!(viewer, fig).picture) == before
+        points[] = vcat([Point2f(0, 50), Point2f(NaN)], [Point2f(x, 50) for x in range(10, 110; length = 5001)])
+        @test row(draw!(viewer, fig).picture)[12:100] == before[2:90]
     end
 
     @testset "A figure stays at the upper left of a picture with another size" begin

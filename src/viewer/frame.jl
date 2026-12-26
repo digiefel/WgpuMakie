@@ -579,7 +579,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
 end
 # ## Dashes
 
-const BLOCK = 256   # as in `lengths.wgsl`
+const BLOCK = 1024   # as in `lengths.wgsl`
 
 # Give the plot a buffer for the lengths along its line, and return whether that is a new one.
 function make_room!(core::At{Core}, plot::At{Plot})
@@ -627,7 +627,8 @@ function measure_dashes!(core::At{Core})
         points, groups = plot.lengths.count, plot.lengths.groups
         started || compute!(core.commands)
         started = true
-        for (own, feature, times) in ((groups[1], FIRST, cld(points, 64BLOCK)), (groups[2], SECOND, 1), (groups[3], THIRD, cld(points, BLOCK)))
+        for (own, feature, times) in ((groups[1], FIRST, cld(points, 64BLOCK)), (groups[2], SECOND, 1), (groups[3], THIRD, cld(points, 256)))
+            feature == FIRST || points > BLOCK || break
             pipeline = pipeline_for!(core, plot, kind, LENGTHS, feature)
             group!(core.commands, own, pipeline, resources!(core, plot, kind, feature))
             dispatch!(core.commands, pipeline, own, times)
