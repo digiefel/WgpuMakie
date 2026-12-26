@@ -38,11 +38,12 @@ struct Lengths <: Record
 end
 
 # What decides which pieces of a large plot are drawn, or which points of a large line: see `large.jl`. `count` is the number of pieces or
-# points that the buffers have room for, and 0 if they don't exist. `is_line` tells that they are for the points of a line. `test` and `groups` are the buffers of the computations, and `rest` those
-# to draw the pieces that are missing, or all pieces.
+# points that the buffers have room for, and 0 if they don't exist. `test` and `groups` are the buffers of the
+# computations, and `rest` those to draw the pieces that are missing, or all pieces.
 struct Selection <: Record
     count::Int
-    is_line::Bool
+    # How many pixels the scene has, for a plot that is drawn as pixels, and otherwise 0.
+    pixels::Int
     # Whether what the graphics card knows of the last picture may be wrong.
     is_outdated::Bool
     bits::UInt32
@@ -57,8 +58,9 @@ struct Selection <: Record
     rest::NTuple{2, UInt32}
 end
 
-# How a plot is drawn: all of its pieces, without the hidden ones, or as a line with fewer points.
-@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS
+# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, or as pixels, where the markers that are too
+# large for that are drawn as rectangles.
+@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
 
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record
@@ -591,7 +593,7 @@ end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    selection = Selection(0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+    selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))

@@ -124,6 +124,9 @@ function run_next!(host::At{Runner})
         write_buffer!(host, id, offset, place, count)
     elseif operation == ViewerCore.FILL
         fill_buffer!(host, id!(host), id!(host), number!(host))
+    elseif operation == ViewerCore.CLEAR
+        end_pass!(host)
+        C.wgpuCommandEncoderClearBuffer(encoder!(host), buffer(host, id!(host)), UInt64(0), C.WGPU_WHOLE_SIZE)
     elseif operation == ViewerCore.DROP_BUFFER
         drop_buffer!(host, id!(host))
     elseif operation == ViewerCore.TEXTURE

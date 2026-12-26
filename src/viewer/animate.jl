@@ -216,8 +216,6 @@ end
 # Run programs one after the other. Each reads what the ones before have written.
 function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, order::List{Int})
     list = core.commands
-    ## The programs can move the markers of a large plot, so other ones may be the nearest in their places: see `large.jl`.
-    core.nearest_of = NOTHING
     if animation.changed
         animation.changed = false
         write_words!(list, animation.uniform, animation.parameters)
