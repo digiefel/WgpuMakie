@@ -130,10 +130,10 @@ function run_next!(host::At{Runner})
     elseif operation == ViewerCore.DROP_BUFFER
         drop_buffer!(host, id!(host))
     elseif operation == ViewerCore.TEXTURE
-        id, width, height, kind = id!(host), number!(host), number!(host), next!(words, ViewerCore.Format)
+        id, width, height, depth, kind = id!(host), number!(host), number!(host), number!(host), next!(words, ViewerCore.Format)
         samples, usage, levels = number!(host), number!(host), number!(host)
         drop_texture!(host, id)
-        put!(host.textures, id % UInt64, address(open_texture!(host.region, host.card, width, height, format(host, kind); samples, usage, levels)) % Int)
+        put!(host.textures, id % UInt64, address(open_texture!(host.region, host.card, width, height, format(host, kind); depth, samples, usage, levels)) % Int)
     elseif operation == ViewerCore.DROP_TEXTURE
         drop_texture!(host, id!(host))
     elseif operation == ViewerCore.RENDER_PIPELINE || operation == ViewerCore.COMPUTE_PIPELINE
@@ -299,6 +299,13 @@ function layout_entry(access::ViewerCore.Access, stages::UInt32, binding::Int)
     access == ViewerCore.WRITES_BUFFER && return buffer(C.WGPUBufferBindingType_Storage)
     access == ViewerCore.READS_TEXTURE && return texture(C.WGPUTextureSampleType_UnfilterableFloat, false)
     access == ViewerCore.READS_SAMPLES && return texture(C.WGPUTextureSampleType_UnfilterableFloat, true)
+    access == ViewerCore.READS_VOLUME && return make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
+        texture = make(C.WGPUTextureBindingLayout; sampleType = C.WGPUTextureSampleType_Float, viewDimension = C.WGPUTextureViewDimension_3D))
+    access == ViewerCore.WRITES_VOLUME && return make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
+        storageTexture = make(C.WGPUStorageTextureBindingLayout; access = C.WGPUStorageTextureAccess_WriteOnly, format = C.WGPUTextureFormat_R32Float,
+            viewDimension = C.WGPUTextureViewDimension_3D))
+    access == ViewerCore.MIXES_VALUES && return make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
+        sampler = make(C.WGPUSamplerBindingLayout; type = C.WGPUSamplerBindingType_Filtering))
     return texture(C.WGPUTextureSampleType_Depth, access == ViewerCore.READS_DEPTH_SAMPLES)
 end
 
@@ -368,8 +375,9 @@ end
 function make_group!(host::At{Runner}, id::UInt32, pipeline_id::UInt32)
     entries = entries_of(C.WGPUBindGroupEntry, host)
     for binding in 0:(number!(host) - 1)
-        is_texture, resource, level = next!(host.words, Bool), id!(host), number!(host)
-        push!(entries, is_texture ? make(C.WGPUBindGroupEntry; binding, textureView = texture(host, resource).views[level + 1]) :
+        kind, resource, level = number!(host), id!(host), number!(host)
+        push!(entries, kind == 2 ? make(C.WGPUBindGroupEntry; binding, sampler = host.card.mixer) :
+            kind == 1 ? make(C.WGPUBindGroupEntry; binding, textureView = texture(host, resource).views[level + 1]) :
             make(C.WGPUBindGroupEntry; binding, buffer = buffer(host, resource), size = C.WGPU_WHOLE_SIZE))
     end
     description = make(C.WGPUBindGroupDescriptor; layout = pipeline(host, pipeline_id).layout, entryCount = length(entries), entries = pointer_to(entries))

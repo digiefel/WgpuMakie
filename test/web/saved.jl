@@ -79,6 +79,15 @@ for (name, positions) in ("empty" => Point2f[], "filled" => [Point2f(x, sin(x)) 
     picture(name, fig)
 end
 
+# Two figures that the graphics card has to prepare with computations: the lengths along a dashed line, and the texture of a volume.
+for (name, color, colormap) in (("prepared-first", :red, :viridis), ("prepared-second", :blue, :inferno))
+    fig = Figure(size = (400, 200))
+    volume!(LScene(fig[1, 1]; show_axis = false), [exp(-(x^2 + y^2 + z^2) / 20) for x in -5:6, y in -5:6, z in -5:6]; colormap, algorithm = :mip)
+    lines!(Axis(fig[1, 2]), 0:0.1:10, sin; linestyle = :dash, linewidth = 6, color)
+    page(name, fig; folder = "figures")
+    picture(name, fig)
+end
+
 # A flat scene without an axis.
 let fig = Figure(size = (400, 300)), (; scene) = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = cam2d!))
     lines!(scene, 0:0.1:10, sin; linewidth = 3)

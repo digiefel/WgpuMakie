@@ -24,13 +24,20 @@ struct ArrayPart <: Record
     made::Int
     # Whether a transition that plays still needs the values, so that new ones go to another buffer: see `play.jl`.
     is_kept::Bool
+    # The texture that a volume reads the values from, or 0, its sides, and whether it has the values of the buffer: see `fill_texture!`.
+    texture::UInt32
+    counts::NTuple{3, Int}
+    is_copied::Bool
+    # Whether a transition computes the values.
+    is_between::Bool
     # Whether it has the values that first came, whether arrays of other figures use the same buffer, and whether the message with these values has
     # yet to come: see `share_array!`.
     is_first::Bool
     is_shared::Bool
     is_waiting::Bool
 end
-ArrayPart(buffer, source, size, dims, bytes, made) = ArrayPart(buffer, source, size, dims, bytes, made, false, false, false, false)
+ArrayPart(buffer, source, size, dims, bytes, made, is_between = false) =
+    ArrayPart(buffer, source, size, dims, bytes, made, false, 0, (0, 0, 0), false, is_between, false, false, false)
 ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
@@ -136,6 +143,8 @@ struct Plot <: Record
     depth::Float64
     has_layers::Bool
     way::Way
+    # Whether its pieces are many small spheres, which need no triangles: see `large.jl`.
+    are_small_balls::Bool
     # Whether only the nearest marker in each place is drawn.
     keeps_nearest::Bool
     selection::Selection
@@ -396,6 +405,8 @@ struct Core <: Record
     fewest_pieces::Int
     # The most bytes that a buffer can have on this graphics card.
     largest_buffer::Int
+    # Whether this graphics card can mix the values of a texture of decimal numbers.
+    mixes_values::Bool
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -417,15 +428,18 @@ end
 
 # Every graphics card allows 128 MB in a buffer.
 const EVERY_CARD_ALLOWS = 2^27
-"Make a core in new memory from the host, whose graphics card allows `largest_buffer` bytes in a buffer."
-function open_core(largest_buffer::Int)
+"""
+Make a core in new memory from the host. Its graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values` tells whether it can mix the
+values of a texture of decimal numbers.
+"""
+function open_core(largest_buffer::Int, mixes_values::Bool)
     core = At{Core}(take(sizeof(Core)))
     address(core) == 0 && fault()
     store!(address(core.region), Region())
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
     push!(core.states, figure)
@@ -604,6 +618,7 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
         array.made += 1
     end
     has_values && bytes > 0 && fill!(core.commands, array.buffer, number, bytes)
+    array.is_copied = false
     return nothing
 end
 
@@ -638,6 +653,12 @@ function remove_array!(core::At{Core}, number::Int)
     leave_buffer!(core, array)
     array.buffer == 0 || drop_buffer!(core.commands, array.buffer)
     array.buffer = 0
+    drop_texture!(core, array)
+    return nothing
+end
+function drop_texture!(core::At{Core}, array::At{ArrayPart})
+    array.texture == 0 || drop_texture!(core.commands, array.texture)
+    array.texture, array.counts, array.is_copied = 0, (0, 0, 0), false
     return nothing
 end
 
@@ -652,7 +673,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         (new_id!(core), new_id!(core)))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, new_id!(core), 0, new_id!(core), lengths, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
