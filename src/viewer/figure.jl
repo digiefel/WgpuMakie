@@ -765,13 +765,14 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
     return nothing
 end
 
-# What changes in a plot that the figure has: `number` comes first, and then any of `visible`, `opaque` and `attributes`. All else stays.
+# What changes in a plot that the figure has: `number` comes first, and then any of `visible`, `opaque`, `attributes` and `parameters`. All else stays.
 function read_change!(core::At{Core}, r::At{Reader}, count::Int)
     skip!(r)
     plot = core.figure.plots[whole!(r)]
     plot.exists || fault()
     for _ in 2:count
         field = name!(r)
+        plot.changed |= field != name"parameters"
         if field == name"visible"
             plot.visible = is_true!(r)
         elseif field == name"opaque"
@@ -784,12 +785,17 @@ function read_change!(core::At{Core}, r::At{Reader}, count::Int)
                 read_attribute!(plot, KINDS[plot.kind], r, name)
             end
         elseif field == name"parameters"
-            read_words!(plot.painter.parameters, r)
+            ## The step and the painters of a plot all have the same parameters. The buffers get them with the next picture.
+            for i in 1:list!(r)
+                word = whole!(r) % UInt32
+                for own in (plot.step.parameters, plot.passing.parameters, plot.painter.parameters)
+                    i <= length(own) && (own[i] = word)
+                end
+            end
         else
             skip!(r)
         end
     end
-    plot.changed = true
     return nothing
 end
 

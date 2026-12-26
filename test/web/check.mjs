@@ -14,14 +14,14 @@ const folder = process.argv[2], root = new URL('../..', import.meta.url).pathnam
 const pictures = readdirSync(folder).filter(file => file.endsWith('.pixels'))
 const figures = [...new Set(pictures.map(file => file.replace(/-\d+\.pixels$/, '')))].map(name => ({
   name, width: 800, height: 600, steps: pictures.filter(file => file.startsWith(name)).length,
-  // The moments of a transition, as { "moments": […] }, or the times of an animation, as { "times": […] }. With `plots`, the page gives a
-  // parameter of these plots the `value`.
+  // The moments of a transition, as { "moments": […] }, or the times of an animation, as { "times": […] }. With `plots`, the webpage gives these plots
+  // other `parameters`.
   ...existsSync(`${folder}/${name}.json`) && JSON.parse(readFileSync(`${folder}/${name}.json`)),
 }))
 
 // This runs in the page. It draws all steps of a figure, and returns the share of pixels that differ in each by more than 20 of 255.
-const draw = async ({ name, steps, moments, times, plots = [], place, value, width, height }) => {
-  const { openFigure } = await import('/web/core.js'), { queue } = await (await import('/web/host.js')).device()
+const draw = async ({ name, steps, moments, times, plots = [], parameters, width, height }) => {
+  const { openFigure } = await import('/web/core.js'), { messages } = await import('/web/figures.js'), { queue } = await (await import('/web/host.js')).device()
   const bytes = async file => new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer())
   const canvas = Object.assign(document.createElement('canvas'), { width, height })
   const copy = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d')
@@ -32,8 +32,8 @@ const draw = async ({ name, steps, moments, times, plots = [], place, value, wid
   for (let step = 0; step < steps; step++) {
     if (times) { if (!step) figure.read(await bytes(`${name}-0.description`)) }
     else if (!moments) figure.read(await bytes(`${name}-${step}.description`))
+    if (!step) for (const number of plots) figure.take(messages([{ op: 'change_plot', number, parameters }]), new Map())
     const show = () => moments ? figure.drawSaved(1, 2, moments[step]) : figure.draw(2, times?.[step])
-    if (!step) for (const plot of plots) figure.setStep(plot, place, value)
     show()
     await figure.compiled()
     // A picture would wait while two are unfinished.

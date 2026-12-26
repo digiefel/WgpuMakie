@@ -283,7 +283,8 @@ compute!(list) = command!(list, COMPUTE)
 dispatch!(list, pipeline, group, x, y = 1, z = 1) = command!(list, DISPATCH, pipeline, group, x, y, z)
 
 # A texture to draw on. The colors that it has stay, or the picture starts with the color `clear`. The picture is
-# `resolved` into another texture by the mean of the samples of each pixel.
+# `resolved` into another texture by the mean of the samples of each pixel. After that, the graphics card forgets the samples and
+# their depths, because to save them takes longer than to draw a small figure.
 struct Attachment
     texture::UInt32
     resolved::UInt32

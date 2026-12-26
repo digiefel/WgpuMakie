@@ -41,7 +41,7 @@ export async function open(canvas) {
       const state = ++count, { files, messages, arrays, ...figure } = await readPage(source)
       const isThere = ([number, address]) => places.get(address)?.some(place => core.share(state, number, place))
       const missing = files.filter(file => !isThere(file))
-      const loaded = await Promise.all(missing.map(([, address]) => read(address)))
+      const loaded = await Promise.all(missing.map(([, address, width]) => read(address, width)))
       // Another figure with the same file can have come in the meantime.
       missing.forEach((file, i) => isThere(file) || arrays.set(file[0], loaded[i]))
       for (const [number, address] of files) places.set(address, [...places.get(address) ?? [], [state, number]])
@@ -59,12 +59,15 @@ export async function open(canvas) {
      *
      * Returns whether the next picture is another one, because an animation runs or this one was not drawn yet. The page then draws again in the next frame.
      *
+     * `time` is the time for the animations, in seconds from any start, and by default that of the webpage. An animation pauses while it stays the same.
+     *
      * @param {Figure} first
      * @param {Figure} [second]
      * @param {number} [moment]
+     * @param {number} [time]
      * @returns {boolean}
      */
-    draw: (first, second = first, moment = 0) => core.drawSaved(first.state, second.state, moment),
+    draw: (first, second = first, moment = 0, time) => core.drawSaved(first.state, second.state, moment, time),
     /**
      * Compile all shaders for these figures, and for the moments between each and the next, so that `draw` shows them at once. The canvas keeps its
      * picture. Wait for this before the reader sees the canvas, or before a transition begins.
@@ -201,9 +204,9 @@ class Plot {
     this.#own = own
     Object.assign(this, { type, visible })
     for (const [name, attribute] of Object.entries(own.attributes ?? {})) this.#show(name, attribute.value)
-    if (own.animation) own.animation.words = Uint32Array.from(own.animation.words)
-    for (const [name, parameter] of Object.entries(own.animation?.parameters ?? {})) {
-      const numbers = wordsOf(parameter, own.animation.words).map(([words, at]) => words[at])
+    if (own.shader) own.shader.words = Uint32Array.from(own.shader.words)
+    for (const [name, parameter] of Object.entries(own.shader?.parameters ?? {})) {
+      const numbers = wordsOf(parameter, own.shader.words).map(([words, at]) => words[at])
       this[name] = numbers.length > 1 ? numbers : numbers[0]
     }
     this.#known = Object.keys(this).filter(name => name !== 'type')
@@ -213,8 +216,8 @@ class Plot {
   /**
    * Change the plot. The next picture shows it.
    *
-   * It has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has them for its type, and the parameters of its
-   * animation by their own names. `markersize` is one number. Points, colors and widths are either one value for all, such as
+   * It has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has them for its type, and by their own names the parameters of its
+   * animation, or of the transition to its figure. `markersize` is one number. Points, colors and widths are either one value for all, such as
    * `[1, 0, 0, 1]`, or a typed array with the numbers of all points one after the other. Positions are those after the scale of the axis: on a
    * `log10` axis, x = 100 has the position 2. A `Float32Array` of colors has a number for each point, which the colormap of the plot turns into
    * a color. A `Uint8Array` has red, green, blue and alpha for each, up to 255.
@@ -222,14 +225,17 @@ class Plot {
    * @param {Record<string, number | boolean | number[] | Float32Array | Uint8Array>} values
    */
   change(values) {
-    const number = this.#number(), { attributes, animation } = this.#own, sent = [], arrays = new Map(), changed = {}
+    const number = this.#number(), { attributes, shader } = this.#own, sent = [], arrays = new Map(), changed = {}, plot = {}
     check(`This ${this.type}`, values, this.#known)
     for (const [name, value] of Object.entries(values)) {
-      const parameter = animation?.parameters[name], attribute = attributes[name]
+      const parameter = shader?.parameters[name], attribute = attributes[name]
       if (parameter) {
-        const given = [value].flat(), places = wordsOf(parameter, animation.words)
+        const given = [value].flat(), places = wordsOf(parameter, shader.words)
         if (given.length !== places.length) fail(`"${name}" of this ${this.type} has ${places.length} numbers, and not ${given.length}.`)
         places.forEach(([words, at], i) => { words[at] = given[i] })
+        plot.parameters = shader.words
+      } else if (name === 'visible') {
+        plot.visible = value
       } else if (attribute?.each) {
         for (const [part, numbers] of Object.entries(attribute.each)) changed[part] = numbers.map(number => number * value)
       } else if (ArrayBuffer.isView(value)) {
@@ -243,10 +249,11 @@ class Plot {
       this.#show(name, ArrayBuffer.isView(value) ? undefined : value)
     }
     // Something shows through a color with an alpha below 1, so the viewer has to draw what is behind it.
-    const clear = values.color && isClear(values.color) ? { opaque: false } : {}
-    const painted = animation?.paints ? { parameters: animation.words } : {}
-    sent.push({ op: 'change_plot', number, visible: this.visible, ...clear, ...painted, attributes: changed })
-    if (animation?.number) sent.push({ op: 'put_parameters', number: animation.number, parameters: animation.words })
+    if (values.color && isClear(values.color)) plot.opaque = false
+    if (Object.keys(changed).length) plot.attributes = changed
+    sent.push({ op: 'change_plot', number, ...plot })
+    // The functions of an animation for elements are a part of their own.
+    if (plot.parameters && shader.number) sent.push({ op: 'put_parameters', number: shader.number, parameters: shader.words })
     this.#viewer.core.take(messages(sent), arrays, this.#viewer.state)
   }
 
@@ -317,29 +324,33 @@ function cameraOf(makie) {
 const get = async (url, settings) => { const answer = await fetch(url, settings); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
 
 // A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
-// in files of their own, and `files` has the number and the address of each.
+// in files of their own, and `files` has the number and the address of each, and how many bytes an entry has.
 async function readPage(source) {
   const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
   const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
   const structure = page.getElementById('structure'), description = page.getElementById('description')
   if (!structure || !description) fail(`${url} is not a page that WgpuMakie saved.`)
   const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
-  return { ...figure, messages, arrays, files: Object.entries(figure.files).map(([number, name]) => [Number(number), new URL(name, url).href]) }
+  return { ...figure, messages, arrays, files: Object.entries(figure.files).map(([number, { file, width }]) => [Number(number), new URL(file, url).href, width]) }
 }
 
 // The name of a file with an array comes from its bytes, so the browser can always take it from its cache.
-const read = async address => new Uint8Array(await (await get(address, { cache: 'force-cache' })).arrayBuffer())
+const read = async (address, width) => joinRows(await inflate((await get(address, { cache: 'force-cache' })).body), width)
 
-// The bytes of a text in Base64, which are compressed with gzip.
-async function unpack(text) {
-  const bytes = Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), letter => letter.charCodeAt(0))
-  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+// The bytes of a text in Base64, which are compressed with gzip. Some websites forbid `fetch` of a `data:` address, so this decodes the text itself.
+const unpack = async text => inflate(new Blob([Uint8Array.from(atob(text.trim()), letter => letter.charCodeAt(0))]).stream())
+const inflate = async stream => new Uint8Array(await new Response(stream.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+// A file has the first bytes of all entries of an array, then the second ones, and so on: see `save_arrays` in `html.jl`.
+function joinRows(rows, width) {
+  const bytes = new Uint8Array(rows.length)
+  for (let row = 0, from = 0; row < width; row++) for (let to = row; to < bytes.length; to += width) bytes[to] = rows[from++]
+  return bytes
 }
 
 // ## Writing messages
 
 // The viewer reads messages in MessagePack: see `figure.jl`. All kinds of values that they need are here.
-function messages(list) {
+export function messages(list) {
   const bytes = pack({ op: 'batch', messages: list }), file = new Uint8Array(4 + bytes.length)
   new DataView(file.buffer).setUint32(0, bytes.length, true)
   file.set(bytes, 4)

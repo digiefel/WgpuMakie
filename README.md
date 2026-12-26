@@ -104,8 +104,10 @@ viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other:
 The webpage sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
 
 The viewer draws only when the webpage calls `draw`, so the webpage decides what a scroll, a slider or the time does. `draw` returns true while an animation
-runs, and the webpage then draws again in the next frame. The first picture of a figure needs new shaders, and until they are ready, the canvas keeps
-the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
+runs, and the webpage then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
+stays the same.
+
+The first picture of a figure needs new shaders, and until they are ready, the canvas keeps the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
 
 A loaded figure has the same structure as in Makie. `content` has its blocks, such as an `Axis` or an `LScene`, and each of these has a `scene` with its `plots`.
 `change` gives a scene or a plot other values, which the next picture shows:
@@ -116,6 +118,13 @@ ax.scene.plots[0].change({ color: [1, 0, 0, 1], markersize: 12 })
 ax.scene.plots[0].change({ positions: new Float32Array([0, 0, 1, 2]) })
 space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // the camera
 flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, right, low and high
+```
+
+A plot with an animation, or with a [transition of your own](#figures-that-move), also takes the parameters of its functions, by the names that they
+have in Julia:
+
+```js
+ax.scene.plots[0].change({ height: 0.5 })
 ```
 
 A plot also shows its present values, such as `ax.scene.plots[0].markersize`. Values of all points, such as `positions`, are only on the graphics
