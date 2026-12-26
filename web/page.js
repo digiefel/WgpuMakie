@@ -30,7 +30,8 @@ const STEP = 40
  *
  * `first` has the messages that `display_in_client` gave so far. `receive` takes later ones, and `send` gets each message for `receive!`.
  * After the figure has drawn a message, `applied` gets the number of all messages so far, for `confirm!`.
- * `restart` shows another figure in the same canvas, from its first messages. `close` ends the figure.
+ * `restart` shows another figure in the same canvas, from its first messages. It returns false if the page has lost the graphics card, for
+ * example after a reset of the card: then close this viewer and open another one. `close` ends the figure.
  *
  * @param {HTMLElement} element
  * @param {Uint8Array[]} first
@@ -152,8 +153,10 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   }
   on(canvas, 'pointerup', lift)
   on(canvas, 'pointercancel', lift)
-  on(canvas, 'pointerenter', () => tell(INSIDE, 1))
-  on(canvas, 'pointerleave', () => tell(INSIDE, 0))
+  let inside = false
+  const enter = now => { inside = now; tell(INSIDE, +now) }
+  on(canvas, 'pointerenter', () => enter(true))
+  on(canvas, 'pointerleave', () => enter(false))
   on(canvas, 'contextmenu', event => event.preventDefault())
   // Makie zooms, in Julia, so the connection delays the picture. In Chromium, with a small figure:
   //
@@ -175,25 +178,35 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
 
   const held = new Set()
   const release = () => { for (const key of held) tell(KEY, key, 0); held.clear() }
-  on(canvas, 'keydown', event => {
+  const pressKey = event => {
     const key = KEYS[event.code]
     if (key) { held.add(key); tell(KEY, key, event.repeat ? 2 : 1) }
+  }
+  on(canvas, 'keydown', event => {
+    pressKey(event)
     // On Windows, AltGr counts as Ctrl and Alt, and types characters such as @.
     const shortcut = (event.ctrlKey || event.metaKey) && !event.getModifierState('AltGraph')
     if (event.key.length === 1 && !shortcut) tell(TEXT, event.key.codePointAt(0))
     // The browser keeps its own shortcuts, such as F5, and Tab still leaves the figure.
     if (!shortcut && event.key !== 'Tab' && !/^F\d+$/.test(event.key)) event.preventDefault()
   })
-  on(canvas, 'keyup', event => {
+  // Holding x or y limits a zoom to that direction, also before the first click on the figure. So while the mouse is over it,
+  // the figure gets the keys that nothing else on the page takes as text.
+  on(window, 'keydown', event => {
+    if (inside && !event.target?.closest?.('canvas, input, textarea, select, [contenteditable]')) pressKey(event)
+  })
+  // With `capture`, the rest of the page can't stop the event before it comes here, which would leave the key down.
+  on(window, 'keyup', event => {
     const key = KEYS[event.code]
     if (!key || !held.delete(key)) return
     tell(KEY, key, 0)
     // macOS doesn't tell when a key goes up while Cmd is down.
     if (key === KEYS.MetaLeft || key === KEYS.MetaRight) release()
-  })
+  }, { capture: true })
   on(canvas, 'focus', () => tell(FOCUS, 1))
-  // The canvas doesn't hear of a key that goes up elsewhere.
   on(canvas, 'blur', () => { release(); tell(FOCUS, 0) })
+  // The page doesn't hear of a key that goes up in another window.
+  on(window, 'blur', release)
 
   element.replaceChildren(canvas)
   fit()
@@ -201,7 +214,14 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const stop = onPixels(element, later)
   return {
     receive,
-    restart(first) { if (signal.aborted) return; figure.restart(); count = confirmed = 0; fitted = ''; receive(first) },
+    restart(first) {
+      if (signal.aborted || figure.isLost()) return false
+      figure.restart()
+      count = confirmed = 0
+      fitted = ''
+      receive(first)
+      return true
+    },
     close() {
       stop()
       listening.abort()

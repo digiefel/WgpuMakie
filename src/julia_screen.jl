@@ -11,9 +11,10 @@
 #     code of the user, such as `x[] = 3` ──┘                          └─────▶ picture, for `save`
 #
 # One task, `show_windows`, does this for all figures with a window, each time that its screen shows a new frame. It runs on
-# Julia's main thread, as the code of the user does, because that code can change a figure at any time. The thread of the library
-# then draws the figures that changed. So while the REPL computes or Julia collects garbage, zooming waits, and the window still
-# follows its size, shows its figure and closes. On macOS, the window belongs to the main thread and waits too.
+# Julia's main thread, as the code of the user does, because that code can change a figure at any time. A figure in a web page
+# has a task of its own, `show_page`. The thread of the library then draws the figures that changed. So while the REPL computes
+# or Julia collects garbage, zooming waits, and the window still follows its size, shows its figure and closes. On macOS, the
+# window belongs to the main thread and waits too.
 
 """
     JuliaScreen
@@ -109,7 +110,7 @@ end
 
 # ## Showing a figure
 
-# The screen whose window the next figure takes, and all screens with a window, both under `FIGURE_LOCK`.
+# The screen whose window the next figure takes, and all screens with a window or a page, both under `FIGURE_LOCK`.
 const SHARED_JULIA_WINDOW = Ref{Union{Nothing, JuliaScreen}}(nothing)
 const JULIA_SCREENS = JuliaScreen[]
 const SHOWING = Ref{Union{Nothing, Task}}(nothing)
@@ -127,7 +128,7 @@ function Base.display(screen::JuliaScreen, scene::Scene; figure = nothing, unuse
         tell_library!(screen)
         ## The thread of the library draws the figure in the window, just after `display` returns.
         Desktop.show!(screen.window, screen.drawing)
-        if isnothing(SHOWING[]) || istaskdone(SHOWING[])
+        if screen.window isa Desktop.Window && (isnothing(SHOWING[]) || istaskdone(SHOWING[]))
             SHOWING[] = Desktop.start_on_main_thread(show_windows)
         end
     end
@@ -251,12 +252,13 @@ Base.wait(screen::JuliaScreen) = (isopen(screen) && !isnothing(screen.window) &&
 # ## The pictures of the windows
 
 function show_windows()
-    while !isempty(JULIA_SCREENS)
+    in_windows() = filter(screen -> screen.window isa Desktop.Window, JULIA_SCREENS)
+    while !isempty(in_windows())
         ## While another task changes a figure, the windows keep their picture.
         if trylock(FIGURE_LOCK)
             try
                 Desktop.take_input!()
-                foreach(show_changes!, copy(JULIA_SCREENS))
+                foreach(show_changes!, in_windows())
             finally
                 unlock(FIGURE_LOCK)
             end
@@ -627,6 +629,19 @@ function open_page!(screen::JuliaScreen, send)
     start_drawing!(screen)
     push!(JULIA_SCREENS, screen)
     open!(page)
+    ## Code on the main thread can change its figures at any time, so their pages follow on that thread. A server that shows
+    ## a figure from another thread keeps the page going while the REPL computes.
+    follow() = show_page(screen, page)
+    errormonitor(Threads.threadid() == 1 ? Desktop.start_on_main_thread(follow) : Threads.@spawn follow())
+    return
+end
+
+# Show the figure in its page until one of them closes.
+function show_page(screen::JuliaScreen, page::Page)
+    while screen.window === page
+        wait(page.look)
+        @lock FIGURE_LOCK screen.window === page && show_changes!(screen)
+    end
     return
 end
 receive!(screen::JuliaScreen, bytes::AbstractVector{UInt8}) = (page = screen.window; page isa Page && receive!(page, bytes); nothing)

@@ -24,6 +24,8 @@ export function device(fail = console.error) {
     const requiredFeatures = adapter.features.has('float32-filterable') ? ['float32-filterable'] : []
     const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
     device.onuncapturederror = e => fail(e.error.message)
+    // After a reset of the graphics card, the next figure asks for the card again, and compiles its shaders for it.
+    device.lost.then(() => { device.isLost = true; shared = undefined; pipelines.clear() })
     return device
   })()
 }
@@ -165,9 +167,9 @@ const OPERATIONS = [
     const words = new Uint32Array(floats.buffer, floats.byteOffset, floats.length), NONE = 0xffffffff
     const colorAttachments = Array.from({ length: count }, (_, i) => {
       const at = 4 + 7 * i, [texture, resolved, cleared] = words.subarray(at)
-      return { view: this.view(texture), resolveTarget: resolved === NONE ? undefined : this.view(resolved), clearValue: [...floats.subarray(at + 3, at + 7)], loadOp: cleared ? 'clear' : 'load', storeOp: 'store' }
+      return { view: this.view(texture), resolveTarget: resolved === NONE ? undefined : this.view(resolved), clearValue: [...floats.subarray(at + 3, at + 7)], loadOp: cleared ? 'clear' : 'load', storeOp: resolved === NONE ? 'store' : 'discard' }
     })
-    const depthStencilAttachment = depth === NONE ? undefined : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: 'store' }
+    const depthStencilAttachment = depth === NONE ? undefined : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: colorAttachments[0].resolveTarget ? 'discard' : 'store' }
     this.pass = this.encoder.beginRenderPass({ colorAttachments, depthStencilAttachment })
   },
   function VIEWPORT(words, floats) {
