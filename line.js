@@ -34,6 +34,7 @@ export async function line(section, before) {
 
   let shown = 0, pan = 0, isEarly = true
   const wake = loop(stage, (now, seconds) => {
+    if (!figure) return false // the reader is here before the figure
     if (screen !== screenOf(canvas)) load().then(wake)
     fitCanvas(canvas)
     const goal = isEarly ? steps - 1 : momentOf()
