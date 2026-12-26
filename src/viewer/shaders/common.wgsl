@@ -46,12 +46,12 @@ fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {
   return select(depth, shown, abs(depth - shown) <= 1e-6 * w);
 }
 
-// The depth of a corner of a piece, from 0 to `w`: `z`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
+// The depth of a corner of a piece, from 0 to `w`: that of `picture_depth`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
 // all at one depth, and draws what comes later over the rest. If a figure has many pieces there, each one gets a *layer*,
 // its number in the order of drawing, and a higher layer is nearer: see `large.jl`.
 fn has_layers() -> bool { return plot.layers.x >= 0; }
-fn piece_depth(piece: u32, z: f32, w: f32) -> f32 {
-  if (!has_layers()) { return z; }
+fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
+  if (!has_layers()) { return picture_depth(z, w, shift); }
   // Decimal numbers next to each other differ by 1 in their bits, so each of 200 million layers has a depth of its own, four
   // such steps nearer than the layer below.
   return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
