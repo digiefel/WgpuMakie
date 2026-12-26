@@ -792,8 +792,8 @@ end
                 clip_planes = [Plane3f(Vec3f(1, 0, 0), -0.5)])
         end,
     ]
-    ## The places where two frames differ, and both colors there.
-    differences(a, b) = [(i, a[i], b[i]) for i in CartesianIndices(a) if a[i] != b[i]]
+    ## The places where two frames differ, and both colors there. A graphics card may round a color differently in two shaders, so one step of 255 is allowed.
+    differences(a, b) = [(i, a[i], b[i]) for i in CartesianIndices(a) if maximum(abs.(Int.(a[i]) .- Int.(b[i]))) > 1]
     for (name, make) in figures
         @testset "$name" begin
             (whole, move_whole), (parts, move_parts) = make(), make()
