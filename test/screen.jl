@@ -1,9 +1,9 @@
-# The screen of the Julia viewer: figures in windows and pictures, the user's input, and the plot at a place. On Linux, the
+# The screen: figures in windows and pictures, the user's input, and the plot at a place. On Linux, the
 # tests need a display, such as Xvfb.
 using Test
 using WgpuMakie
 import Grafico
-using WgpuMakie: Desktop, Description, describe!, JuliaScreen
+using WgpuMakie: Desktop, Description, describe!, Screen
 using WgpuMakie.Makie: Mouse, Keyboard
 using WgpuMakie.Makie.Dates: DateTime, Day
 using WgpuMakie.Makie.Random: Xoshiro
@@ -21,8 +21,8 @@ function hover!(screen, ax, x, y)
 end
 is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue(color) < 0.1
 
-@testset "The screen of the Julia viewer" begin
-    WgpuMakie.activate!(; viewer = :julia)
+@testset "The screen" begin
+    WgpuMakie.activate!()
 
     @testset "`save` writes the picture of a figure" begin
         fig = Figure(size = (200, 100))
@@ -194,7 +194,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         y = Observable([1.0, 3, 2])
         plot = scatter!(ax, 1:3, y; markersize = 20)
         screen = display(fig)
-        @test screen isa JuliaScreen && isopen(screen)
+        @test screen isa Screen && isopen(screen)
         @test eventually(() -> screen.window.is_drawn)
         @test events(fig).window_open[]
         @test Makie.getscreen(fig.scene) === screen
@@ -397,7 +397,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             wait(own)
             @test !isopen(own) && isopen(next)
             close(next)
-            @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+            @test eventually(() -> isempty(WgpuMakie.SCREENS))
         end
     end
 
@@ -410,7 +410,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             push!(states, tick.state)
             moves[] && (points[] = [Point2f(1, 1), Point2f(2, 1 + length(states) % 2)])
         end
-        screen = WgpuMakie.display_in_client(identity, fig; size = (300, 200), viewer = :julia)
+        screen = WgpuMakie.display_in_client(identity, fig; size = (300, 200))
         ## The page draws each message at once.
         last_are(state) = (WgpuMakie.confirm!(screen, 1_000_000); length(states) > 10 && all(==(state), states[(end - 5):end]))
         @test eventually(() -> last_are(Makie.RegularRenderTick))
@@ -435,7 +435,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test eventually(() -> length(messages) == 2 && size(fig.scene) == (400, 300))
         @test size(Makie.colorbuffer(screen)) == (600, 800) && length(messages) == 2
         close(screen)
-        @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+        @test eventually(() -> isempty(WgpuMakie.SCREENS))
     end
 
     @testset "A page gets the changes while the main thread computes" begin
@@ -443,7 +443,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         sent = Threads.Atomic{Int}(0)
         fig = scatter(1:3; color).figure
         ## A server shows figures from its own tasks, on other threads than the REPL.
-        screen = fetch(Threads.@spawn WgpuMakie.display_in_client(_ -> Threads.atomic_add!(sent, 1), fig; size = (300, 200), viewer = :julia))
+        screen = fetch(Threads.@spawn WgpuMakie.display_in_client(_ -> Threads.atomic_add!(sent, 1), fig; size = (300, 200)))
         WgpuMakie.confirm!(screen, 1)
         color[] = :blue
         ## A computation that never lets another task run.
@@ -458,7 +458,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     @testset "A page far away gets the next changes early" begin
         color = Observable(:red)
         arrived = Channel{Float64}(Inf)
-        screen = WgpuMakie.display_in_client(bytes -> Base.put!(arrived, time()), scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+        screen = WgpuMakie.display_in_client(bytes -> Base.put!(arrived, time()), scatter(1:3; color).figure; size = (300, 200))
         ## The connection delays each message and its confirmation by 0.3 s together.
         page = Threads.@spawn for (i, sent) in enumerate(arrived)
             sleep(max(sent + 0.3 - time(), 0.001))
@@ -507,7 +507,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         connected = Ref(true)
         messages = Vector{UInt8}[]
         lost, other = map((_ -> connected[] || error("The connection is gone"), bytes -> push!(messages, bytes))) do send
-            WgpuMakie.display_in_client(send, scatter(1:3; color).figure; size = (300, 200), viewer = :julia)
+            WgpuMakie.display_in_client(send, scatter(1:3; color).figure; size = (300, 200))
         end
         connected[] = false
         color[] = :blue
@@ -525,13 +525,13 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     middle(area) = minimum(area) .+ widths(area) ./ 2
     # Show the figure in a page, and give the screen and a function that presses a button of the bar.
     function with_tools(use, fig; options...)
-        screen = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene), viewer = :julia, options...)
+        screen = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene), options...)
         try
             do!(screen, moved(fig, (100, 100)))
             use(screen, i -> do!(screen, moved(fig, middle(WgpuMakie.button_area(screen.tools, i))), button(1), button(0)))
         finally
             close(screen)
-            @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+            @test eventually(() -> isempty(WgpuMakie.SCREENS))
         end
     end
     note(screen) = screen.tools.note.visible[] ? only(screen.tools.parts[:text].text[]) : ""
@@ -539,7 +539,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     @testset "The bar shows as soon as the pointer comes, before anything else changes" begin
         messages = Vector{UInt8}[]
         fig = scatter(1:3; figure = (; size = (300, 200))).figure
-        screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200), viewer = :julia)
+        screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200))
         @test eventually(() -> !isempty(messages))
         do!(screen)
         sleep(0.2)
@@ -547,7 +547,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         do!(screen, moved(fig, (100, 100)))
         @test eventually(() -> length(messages) > count)
         close(screen)
-        @test eventually(() -> isempty(WgpuMakie.JULIA_SCREENS))
+        @test eventually(() -> isempty(WgpuMakie.SCREENS))
     end
 
     @testset "The bar comes with the pointer, and no picture has it" begin
@@ -888,5 +888,5 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         WgpuMakie.forget!(description)
     end
 
-    WgpuMakie.activate!(; viewer = :julia)
+    WgpuMakie.activate!()
 end

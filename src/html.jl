@@ -24,7 +24,7 @@
 # TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a page, because Makie computes their ticks and lines anew each time, in
 # Julia.
 
-function Makie.backend_show(screen::Union{Screen, JuliaScreen}, io::IO, ::MIME"text/html", scene::Scene, figure = nothing)
+function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Scene, figure = nothing)
     figure = Makie.get_figure(something(figure, Some(scene)))
     ## A page can draw moments between two figures, for which their parts need names.
     description = Description(; transitions = true)
