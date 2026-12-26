@@ -149,6 +149,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       const place = core.viewer_array(id, state, number), bytes = Number(place >> 32n)
       return (await host.read(Number(place & 0xffffffffn), Math.ceil(bytes / 4))).buffer.slice(0, bytes)
     },
+    /** Whether the browser lost the graphics card, for example after a reset of the card. The figure then draws nothing more. */
+    isLost: () => !!card.isLost,
     /** Resolves when all shaders are compiled that the last picture needs. */
     compiled: () => host.compiled(),
     /** Forget the figure, so that `read` can take another one. */
