@@ -92,10 +92,27 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   await page.mouse.dblclick(x, y)
   await settle()
   check(`${name}: a double click shows the scene as it was`, await difference(first, await page.screenshot()) < 0.01)
+  await page.mouse.move(x - 30, y + 30)
+  await page.mouse.down()
+  await page.mouse.move(x + 30, y - 40, { steps: 4 })
+  if (name === 'flat-scene-alone') await matches('a drag with the left button shows the rectangle of an `Axis`', (await settle(), await page.waitForTimeout(500), await page.screenshot()), 'flat-scene-rectangle')
+  await page.mouse.up()
+  if (name === 'flat-scene-alone') await matches('and then what is in the rectangle', (await settle(), await page.screenshot()), 'flat-scene-zoomed')
+  else await differs('a drag with the left button turns', first)
+  await page.mouse.dblclick(x, y)
+  await settle()
   await fingers('touchStart', [x - 10, y], [x + 10, y])
   for (const by of [15, 20, 30]) await fingers('touchMove', [x - by, y], [x + by, y])
   await fingers('touchEnd')
   await differs('two fingers zoom', first)
+  if (name === 'flat-scene-alone') {
+    await page.mouse.dblclick(x, y)
+    await fingers('touchStart', [x - 30, y + 30])
+    await page.waitForTimeout(800)
+    await fingers('touchMove', [x + 30, y - 40])
+    await fingers('touchEnd')
+    await matches('a finger that rests first zooms to a rectangle', (await settle(), await page.screenshot()), 'flat-scene-zoomed')
+  }
   check('no errors', !errors.length, ...errors)
 }
 {
