@@ -541,7 +541,8 @@ each(attr, name, value, width) = value
 # What `EVERY_PLOT` in `kinds.jl` lists.
 function every_plot(attr)
     attributes = AttributeList([
-        "model" => attr[haskey(attr, :model_f32c) ? :model_f32c : :model][],
+        ## The matrix of a mesh of arrows would make Makie compute that mesh.
+        "model" => attr[haskey(attr, :arrow_model) ? :arrow_model : haskey(attr, :model_f32c) ? :model_f32c : :model][],
         "space" => space_number(attr[:space][]),
         "depth_shift" => attr[:depth_shift][],
     ])
@@ -629,6 +630,7 @@ function add_computations!(scene, @nospecialize(plot::Union{Lines, LineSegments}
 end
 
 function plot_attributes(description, scene, @nospecialize(plot::Union{Lines, LineSegments}), attr)
+    isnothing(arrows_of(plot)) || return nothing, AttributeList()
     attributes = AttributeList([
         "position" => each(attr, :positions_transformed_f32c, 3),
         "width" => each(attr, :uniform_linewidth, 1),
@@ -859,6 +861,87 @@ function between(sums, x, j)
     return (1 - x + i) * sums[i + 1, j] + (x - i) * sums[i + 2, j]
 end
 
+# ### Arrows
+#
+# Makie draws the arrows of `arrows2d!` as one mesh and a thin line around it. Their size is in pixels, so all their corners move whenever the axis does,
+# and Makie then makes a mesh for each part of each arrow, joins these meshes and finds their outlines. That took 220 ms for 10,000 arrows. So the
+# corners are computed here, from what Makie computes for each arrow: its start, its direction and the sizes of its parts. The line around the mesh gives
+# it soft edges in GLMakie and makes it wider by `strokemask`. This viewer smooths the edges of every mesh, so it draws the arrows at their
+# full width and leaves the line out.
+
+# The plot of arrows that `plot` is the mesh or the line of, or `nothing`.
+arrows_of(@nospecialize(plot)) = plot.parent isa Makie.Poly && plot.parent.parent isa Makie.Arrows2D ? plot.parent.parent : nothing
+
+function add_computations!(scene, @nospecialize(plot::Makie.Mesh), attr)
+    arrows = arrows_of(plot)
+    if !isnothing(arrows) && !haskey(attr, :arrow_corners)
+        own = arrows.attributes
+        names = [:pixel_startpoints, :pixel_directions, :sortperm_startpoints, :arrow_metrics, :should_component_render, :tail, :shaft, :tip]
+        Makie.ComputePipeline.register_computation!(own, names, [:arrow_corners, :arrow_faces, :corners_of_parts]) do given, _, _
+            starts, directions, order, metrics, is_drawn, shapes... = values(given)
+            return arrow_mesh(starts, directions, order, metrics, is_drawn, shapes)
+        end
+        ## Most often only the corners move. The other arrays are equal to those before, and then the viewer keeps them.
+        Makie.ComputePipeline.map!(own, [:merged_colors, :corners_of_parts], :arrow_colors) do colors, counts
+            return RGBAf[color for (color, count) in zip(convert(Vector{RGBAf}, colors), counts) for _ in 1:count]
+        end
+        foreach(name -> Makie.ComputePipeline.add_input!(attr, name, own[name]), (:arrow_corners, :arrow_faces, :arrow_colors))
+        Makie.ComputePipeline.add_input!(attr, :arrow_model, own[:model])
+    end
+    return _ensure_clip_planes!(attr)
+end
+
+# The corners and the triangles of a shape.
+const ArrowPart = Tuple{Vector{Point2f}, Vector{GeometryBasics.GLTriangleFace}}
+
+# One mesh of all arrows: its corners in pixels, its triangles, and how many corners each part of each arrow has. `order` has the arrows from the back
+# to the front, and `metrics` the length and the width of the tail, the shaft and the tip of each.
+function arrow_mesh(starts, directions, order, metrics, is_drawn, shapes)
+    corners, faces, counts = Point3f[], GeometryBasics.GLTriangleFace[], Int[]
+    ## A shape has a length and a width of 1. A function makes the shape for each arrow, at its size.
+    parts = Tuple{Int, Union{Nothing, ArrowPart}}[(k, shapes[k] isa Function ? nothing : arrow_part(shapes[k])) for k in 1:3 if is_drawn[k]]
+    for i in order
+        start, (x, y) = starts[i], directions[i]
+        along = Vec2f(x, y) / max(hypot(x, y), 1.0f-20)
+        offset = 0.0f0
+        for (k, part) in parts
+            before, size = length(corners), Vec2f(metrics[i][2k - 1], max(0, metrics[i][2k]))
+            if isnothing(part)
+                made = arrow_part(Makie._get_arrow_shape(shapes[k], size..., metrics[i]))::ArrowPart
+                add_arrow_part!(corners, faces, made..., start, along, offset, Vec2f(1))
+            else
+                add_arrow_part!(corners, faces, part..., start, along, offset, size)
+            end
+            push!(counts, length(corners) - before)
+            offset += size[1]
+        end
+    end
+    return corners, faces, counts
+end
+function arrow_part(shape)
+    mesh = Makie.poly_convert(shape)
+    return Point2f[Point2f(p[1], p[2]) for p in GeometryBasics.coordinates(mesh)], collect(GeometryBasics.GLTriangleFace, GeometryBasics.decompose(GeometryBasics.GLTriangleFace, mesh))
+end
+function add_arrow_part!(corners, faces, points::Vector{Point2f}, triangles::Vector{GeometryBasics.GLTriangleFace}, start, along, offset, size)
+    before = length(corners)
+    for p in points
+        x, y = p[1] * size[1] + offset, p[2] * size[2]
+        push!(corners, Point3f(start[1] + along[1] * x - along[2] * y, start[2] + along[2] * x + along[1] * y, start[3]))
+    end
+    for face in triangles
+        push!(faces, face .+ before)
+    end
+    return
+end
+
+function arrow_attributes(attr)
+    return "triangles", AttributeList([
+        "position" => each(attr, :arrow_corners, 3),
+        "faces" => Many{UInt32}(attr[:arrow_faces][], 3, version(attr, :arrow_faces)),
+        "color" => colors(attr, :arrow_colors, attr[:arrow_colors][]),
+    ])
+end
+
 # ### Triangles
 
 function add_computations!(scene, @nospecialize(plot::Union{Heatmap, Image}), attr)
@@ -899,6 +982,7 @@ function plot_attributes(description, scene, @nospecialize(plot::Union{Heatmap, 
     return triangles_between(attr, positions, faces, uvs, uv_transform, changes, Bool(value_or(attr, :interpolate, false)))
 end
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Mesh), attr)
+    haskey(attr, :arrow_corners) && return arrow_attributes(attr)
     uv_transform = haskey(attr, :pattern_uv_transform) ? _to_mat3(attr[:pattern_uv_transform][]) : Makie.Mat3f(Makie.I)
     kind, attributes = triangles_between(attr, attr[:positions_transformed_f32c][], attr[:faces][], value_or(attr, :texturecoordinates, nothing), uv_transform,
         version(attr, :positions_transformed_f32c, :faces), Bool(value_or(attr, :interpolate, false)))
