@@ -350,6 +350,8 @@ function show_changes!(screen::Screen)
     try
         take_events!(screen)
         state = screen.is_new ? Makie.RegularRenderTick : Makie.SkippedRenderTick
+        ## The browser waits for an answer to each step, also if it changed nothing.
+        screen.window isa Page && screen.window.taken != screen.description.answered && mark!(screen.description)
         screen.is_new = false
         ## The time of a rest is no step of an animation.
         is_rested = screen.window isa Desktop.Window && screen.window.rested
@@ -417,6 +419,16 @@ function lay_out!(screen::Screen)
     return
 end
 
+# A drag with the tool for selecting, or with a new text or shape, is for the tools, so the browser moves no axis then.
+function find_movable!(screen::Screen)
+    page, tools = screen.window, screen.tools
+    page isa Page && !isnothing(screen.figure) || return
+    screen.description.steps = page.taken
+    is_for_tools = !isnothing(tools) && (tools.selects || !isnothing(tools.adds))
+    is_for_tools ? empty!(screen.description.movable) : find_movable!(screen.description, screen.figure)
+    return
+end
+
 # What the viewer draws over the figure.
 over(screen::Screen) = filter(!isnothing, (screen.tools, screen.rate))
 
@@ -424,6 +436,7 @@ over(screen::Screen) = filter(!isnothing, (screen.tools, screen.rate))
 function tell_library!(screen::Screen)
     try
         batch = screen.description.batch
+        find_movable!(screen)
         describe!(screen.description, screen.scene; over = over(screen), screen.figure)
         ## Names and ticks cost time, and only a transition needs them.
         screen.description.transitions = time() < screen.plays_until
@@ -611,6 +624,25 @@ function take_event!(screen, events, event::Desktop.Pinched)
     give_scroll!(screen, events, (0.0, log(max(1 + event.growth, 1.0e-3)) / -log(1 - ZOOM_PER_STEP)))
     held || press!(events, Keyboard.left_control, Keyboard.release)
     return
+end
+# Fingers on a touchscreen move an axis: see `FingerShift`.
+function take_event!(screen, events, event::Desktop.Shifted)
+    ax = axis_with(screen, event.scene)
+    isnothing(ax) || Makie.process_axis_event(ax, FingerShift(Vec2d(event.x, -event.y) ./ screen.window.scale))
+    return
+end
+function take_event!(screen, events, event::Desktop.Zoomed)
+    ax = axis_with(screen, event.scene)
+    isnothing(ax) && return
+    place = Makie.viewport(ax.scene)[]
+    Makie.process_axis_event(ax, FingerZoom(Vec2d(event.x, event.y), (Vec2d(events.mouseposition[]) .- minimum(place)) ./ widths(place)))
+    return
+end
+# The axis whose scene has this number in the browser.
+function axis_with(screen, number)
+    isnothing(screen.figure) && return nothing
+    found = findfirst(block -> block isa Makie.Axis && get(screen.description.scenes, objectid(block.scene), 0) == number, screen.figure.content)
+    return isnothing(found) ? nothing : screen.figure.content[found]
 end
 # The share of an axis that a step of a scroll leaves out, by Makie's default for `zoomspeed`.
 const ZOOM_PER_STEP = 0.1

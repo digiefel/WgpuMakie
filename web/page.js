@@ -3,12 +3,13 @@
 //     display_in_client ── bytes ──▶ page.js ── receive ──▶ core ──▶ canvas
 //     receive!          ◀─ bytes ─── page.js ◀── send ───── mouse, keyboard, fingers, size
 //
-// Julia does everything else, such as the new limits of an axis after a zoom. `page.jl` has the other side.
+// Julia does everything else, such as the new limits of an axis after a zoom. `page.jl` has the other side. Only when fingers move an axis, the core shows
+// it at once, before the answer of Julia: see `move.jl`.
 import { openFigure } from './core.js'
 import { onPixels } from './pixels.js'
 
 // What happened, as numbers: see `MEANINGS` in `window.jl`. Each event has 4 numbers of 64 bits: its kind, a code, x and y.
-const SCALE = 0, SIZE = 1, MOVE = 2, BUTTON = 3, KEY = 4, TEXT = 5, INSIDE = 6, FOCUS = 7, SCROLL = 9, PINCH = 10
+const SCALE = 0, SIZE = 1, MOVE = 2, BUTTON = 3, KEY = 4, TEXT = 5, INSIDE = 6, FOCUS = 7, SCROLL = 9, PINCH = 10, SHIFT = 11, ZOOM = 12, STEPS = 13
 
 // The number that GLFW, and with it Makie, gives a key, by the browser's name for its place on the keyboard.
 const KEYS = {
@@ -47,7 +48,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const listening = new AbortController(), { signal } = listening
 
   // All events until the next frame go to Julia as one message.
-  let events = [], count = 0, confirmed = 0, frame = 0, changed = false, plays = false
+  let events = [], step = 0, told = 0, count = 0, confirmed = 0, frame = 0, changed = false, plays = false
   const tell = (kind, code = 0, x = 0, y = 0) => { events.push(kind, code, x, y); later() }
   const later = () => { frame ||= requestAnimationFrame(show) }
   // A new size clears the canvas, so the browser draws at once with the last layout, and again when that of Julia comes.
@@ -69,6 +70,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     changed = false
     if (plays) later()
     if (count > confirmed) applied(confirmed = count)
+    if (step > told) events.push(STEPS, told = step, 0, 0)
     if (events.length) send(new Uint8Array(Float64Array.from(events).buffer))
     events = []
   }
@@ -77,7 +79,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     if (signal.aborted) return
     for (const message of messages) {
       // An empty description comes before one that starts anew.
-      if (message.length === 4) figure.restart()
+      if (message.length === 4) { figure.restart(); axis = 0 }
       else figure.read(message)
       count++
     }
@@ -105,13 +107,26 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   on(canvas, 'pointermove', event => isTouch(event) || move(place(event)))
   for (const name of ['pointerup', 'pointercancel']) on(canvas, name, event => { if (!isTouch(event)) { move(place(event)); button(event, false) } })
 
-  // One finger that moves is the left button of a mouse, and two fingers are its right button, which pans. They also zoom, as they move
-  // apart or together. Two taps in a row are a click with Ctrl held, which shows the whole axis again.
-  const LEFT = 0, RIGHT = 1, fingers = new Map()
-  let down, started, tapped = 0
+  // ## Fingers
+  //
+  //                    axis                                             anything else, such as a 3D axis, a slider or a button
+  //     tap            click                                            click
+  //     two taps       shows everything, as a click with Ctrl does      the same
+  //     one finger     moves                                            drags, as the left button of a mouse does
+  //     hold, then
+  //     move           drags: Makie draws its rectangle to zoom         drags
+  //     two fingers    move and zoom. Beside each other, they           move and zoom, as the right button of a mouse and a scroll do
+  //                    stretch only x, and above each other only y
+  //
+  // While a tool of the bar waits for a drag, for example to select points, an axis counts as anything else.
+  const LEFT = 0, RIGHT = 1, HOLD = 500, fingers = new Map()
+  // The button that the fingers hold down, where and when the first finger started if it hasn't moved yet, and the axis under it, or 0.
+  let down, started, axis = 0, directions, timer, tapped = 0
   const middle = () => {
     const [a, b = a] = [...fingers.values()]
-    return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], far: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1) }
+    // Fingers that are close together in one direction would zoom without limit there.
+    const apart = [0, 1].map(i => Math.max(Math.abs(a[i] - b[i]), 20 * devicePixelRatio))
+    return { at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], apart, far: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1) }
   }
   const hold = pressed => {
     if (down === pressed) return
@@ -119,26 +134,55 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     if (pressed !== undefined) { move(middle().at); tell(BUTTON, pressed, 1) }
     down = pressed
   }
+  const moveAxis = (before, now) => {
+    const by = [0, 1].map(i => now.at[i] - before.at[i])
+    move(now.at)
+    figure.shift(++step, axis, by)
+    tell(SHIFT, axis, ...by)
+    if (fingers.size === 2) {
+      const shown = directions === 'both' ? [before.far / now.far, before.far / now.far] : [0, 1].map(i => i === directions ? before.apart[i] / now.apart[i] : 1)
+      figure.zoom(++step, axis, shown, now.at)
+      tell(ZOOM, axis, ...shown)
+    }
+    changed = true
+  }
   on(canvas, 'pointerdown', event => {
-    if (!isTouch(event)) return
+    if (!isTouch(event) || fingers.size === 2) return
+    clearTimeout(timer)
     fingers.set(event.pointerId, place(event))
-    started = fingers.size === 1 ? place(event) : undefined
-    hold(fingers.size === 2 ? RIGHT : undefined)
+    if (fingers.size === 1) {
+      started = place(event)
+      axis = figure.movable(started)
+      if (axis) timer = setTimeout(() => { started = undefined; hold(LEFT) }, HOLD)
+      return
+    }
+    started = undefined
+    // The direction of the line between the fingers, within 30 degrees.
+    const [a, b] = [...fingers.values()], [x, y] = [0, 1].map(i => Math.abs(a[i] - b[i]))
+    directions = y < 0.58 * x ? 0 : x < 0.58 * y ? 1 : 'both'
+    hold(axis ? undefined : RIGHT)
   })
   on(canvas, 'pointermove', event => {
     if (!isTouch(event) || !fingers.has(event.pointerId)) return
     const before = middle(), at = place(event)
-    // A finger is never quite still.
-    if (started && Math.hypot(at[0] - started[0], at[1] - started[1]) < 6 * devicePixelRatio) return
-    if (started) hold(LEFT)
-    started = undefined
+    if (started) {
+      // A finger is never quite still.
+      if (Math.hypot(at[0] - started[0], at[1] - started[1]) < 6 * devicePixelRatio) return
+      clearTimeout(timer)
+      started = undefined
+      if (!axis) hold(LEFT)
+      // An axis starts to move from here, without a jump.
+      else return void fingers.set(event.pointerId, at)
+    }
     fingers.set(event.pointerId, at)
     const now = middle()
+    if (axis && down === undefined) return moveAxis(before, now)
     move(now.at)
     if (fingers.size === 2) tell(PINCH, 0, now.far / before.far - 1)
   })
   const lift = event => {
     if (!isTouch(event) || !fingers.has(event.pointerId)) return
+    clearTimeout(timer)
     if (started && event.type === 'pointerup') {
       const again = event.timeStamp - tapped < 350
       if (again) tell(KEY, KEYS.ControlLeft, 1)
@@ -158,7 +202,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   on(canvas, 'pointerenter', () => enter(true))
   on(canvas, 'pointerleave', () => enter(false))
   on(canvas, 'contextmenu', event => event.preventDefault())
-  // Makie zooms, in Julia, so the connection delays the frame. In Chromium, with a small figure:
+  // A scroll zooms in Julia, so the connection delays the frame. In Chromium, with a small figure:
   //
   //     there and back     from the last scroll to the frame     frames per second, for 15 scrolls per second
   //     0 ms               11 ms                                   15
@@ -217,13 +261,14 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     restart(first) {
       if (signal.aborted || figure.isLost()) return false
       figure.restart()
-      count = confirmed = 0
+      count = confirmed = axis = 0
       fitted = ''
       receive(first)
       return true
     },
     close() {
       stop()
+      clearTimeout(timer)
       listening.abort()
       cancelAnimationFrame(frame)
       figure.close()

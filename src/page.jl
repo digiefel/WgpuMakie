@@ -17,6 +17,8 @@
 #     Julia   ──1──2──3──4──5──6──7──▶      6 messages are under way when the first confirmation arrives
 #     browser ◀─────────────1──2──3──
 #
+# The fingers of the user move an axis at once in the browser, and Makie's answer follows: see `move.jl` of the core.
+#
 # If the browser or the connection can't keep up, messages queue, and each confirmation takes longer than for a message that travels alone.
 # Then Julia lets fewer messages be under way, so that what shows stays close to what the user does (see `confirm!`).
 
@@ -29,6 +31,9 @@ mutable struct Page
     scale::Float64
     # What the user did since the last look, from any task, under `lock`.
     const events::Vector{Desktop.Event}
+    # The number of the last step of the fingers in `events`, and of the last one that Makie took.
+    steps::Int
+    taken::Int
     const lock::ReentrantLock
     # The number of messages that `send` got, and of those that the browser has drawn.
     sent::Int
@@ -43,7 +48,7 @@ mutable struct Page
     const look::Base.Event
     timer::Union{Nothing, Timer}
 end
-Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing)
+Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], 0, 0, ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing)
 
 "The times per second that Julia looks for changes of a figure in a browser."
 const PAGE_RATE = 60
@@ -72,7 +77,10 @@ end
 # The webpage chooses the size of the figure.
 Base.resize!(page::Page, width, height) = page
 function Desktop.events!(page::Page)
-    return @lock page.lock splice!(page.events, eachindex(page.events))
+    return @lock page.lock begin
+        page.taken = page.steps
+        splice!(page.events, eachindex(page.events))
+    end
 end
 
 "The figure in a browser. An empty description makes the browser forget the one before."
@@ -109,13 +117,17 @@ end
 
 # An event has 4 numbers of 64 bits: its kind, a code, x and y. The kinds are those of a window (`MEANINGS` in `window.jl`), except for
 # files, and 0, which gives the pixels of a point.
-const PAGE_EVENTS = (1:7..., 9, 10)
+const PAGE_EVENTS = (1:7..., 9:12...)
+# The kind of the entry after the steps of the fingers, whose code is the number of the last one: see `move.jl` of the core.
+const STEPS = 13
 function receive!(page::Page, bytes::AbstractVector{UInt8})
     numbers = reinterpret(Float64, collect(bytes))
     @lock page.lock for i in 1:4:(length(numbers) - 3)
         kind, code = round(Int, numbers[i]), round(Int, numbers[i + 1])
         if kind == 0
             page.scale = numbers[i + 2]
+        elseif kind == STEPS
+            page.steps = code
         elseif kind in PAGE_EVENTS
             event = Desktop.MEANINGS[kind](Desktop.GivenEvent(kind, code, numbers[i + 2], numbers[i + 3], C_NULL))
             event isa Desktop.Resized && ((page.width, page.height) = (event.width, event.height))
