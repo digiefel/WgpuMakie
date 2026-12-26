@@ -332,6 +332,8 @@ function features_of(core::At{Core}, plot::At{Plot})
             features & (RIM | CURVES | WRITTEN) == 0 && is_round(core, plot) && (features |= ROUND)
         end
     end
+    ## Separate segments have no joints, so all of them are drawn whole, also with transparency.
+    kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) > 0 && features & (PAINTED | PRESENCE) == 0 && (features |= SOLID)
     ## The shader has to find out what of a pixel lies between two dashes or belongs to the next segment.
     kind.pieces == EACH_SEGMENT && (features & DASHES != 0 || features & SOLID == 0) && (features |= HARD)
     ## Through a sphere that is see-through or cut, its far side shows.

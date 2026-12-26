@@ -24,11 +24,10 @@ struct Corner {
   //#if SOLID
   //#else
   @location(4) @interpolate(flat) point: u32,
-  // On the screen: the point before the segment and its first point, then its second point and the next one.
-  @location(5) @interpolate(flat) before_first: vec4f,
-  @location(6) @interpolate(flat) second_after: vec4f,
-  // Whether to compare with the segment before and with the one after, and whether the other ends of those two are round.
-  @location(7) @interpolate(flat) neighbors: vec4f,
+  // On the screen: the two points of the segment, and the segments before and after it.
+  @location(5) @interpolate(flat) ends: vec4f,
+  @location(6) @interpolate(flat) before: vec4f,
+  @location(7) @interpolate(flat) after: vec4f,
   // From -1 to 1 along and across the segment.
   @location(8) within: vec2f,
   //#end
@@ -118,16 +117,11 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   out.point = i;
   let before = to_clip(point_at(select(i, i - 1, has_before)));
   let after = to_clip(point_at(select(i + 1, i + 2, has_after)));
+  out.ends = vec4f(to_pixels(a), to_pixels(b));
   // Compare with the neighbors, unless a point is behind the camera or each point has its own width.
   let comparable = !EACH_WIDTH && min(a.w, b.w) > 1e-5;
-  out.neighbors = select(vec4f(0), vec4f(1), vec4<bool>(
-    comparable && has_before && before.w > 1e-5,
-    comparable && has_after && after.w > 1e-5,
-    plot.cap == 2 || has_point(i32(i) - 2),
-    plot.cap == 2 || has_point(i32(i) + 3),
-  ));
-  out.before_first = vec4f(to_pixels(before), to_pixels(a));
-  out.second_after = vec4f(to_pixels(b), to_pixels(after));
+  if (comparable && has_before && before.w > 1e-5) { out.before = neighbor(out.ends.xy, to_pixels(before), plot.cap == 2 || has_point(i32(i) - 2)); }
+  if (comparable && has_after && after.w > 1e-5) { out.after = neighbor(out.ends.zw, to_pixels(after), plot.cap == 2 || has_point(i32(i) + 3)); }
   //#end
 
   // A point behind the camera moves along the segment to just before it.
@@ -186,25 +180,30 @@ fn distance_to_dash(along: f32, width: f32) -> f32 {
 
 //#if SOLID
 //#else
-// Whether the segment from `joint` to `other` draws the place `p`, and not the one from `joint` to `own`: both cover it, but it lies on the
-// side of `other` of the line that halves the angle between them.
-fn is_nearer(p: vec2f, joint: vec2f, own: vec2f, other: vec2f, is_round: bool, half_width: f32, or_equal: bool) -> bool {
-  let from_joint = p - joint;
-  let length = distance(joint, other);
-  let toward = (other - joint) / max(length, 1e-4);
-  let along = dot(from_joint, toward);
-  if ((along > length && !is_round) || distance(from_joint, toward * clamp(along, 0, length)) > half_width) { return false; }
-  // The two segments compute the same number with another sign, so exactly one of them draws.
-  let side = dot(from_joint, (own - joint) / max(distance(joint, own), 1e-4) - toward);
-  return side < 0 || (or_equal && side == 0);
+// A segment that joins another one at `joint`: its direction from there, its length, and 1 if its `other` end is round or 2 if it is cut.
+// All of it is 0 if there is none.
+fn neighbor(joint: vec2f, other: vec2f, is_round: bool) -> vec4f {
+  return vec4f(direction(joint, other), distance(joint, other), select(2.0, 1.0, is_round));
 }
-fn neighbor_draws(p: vec2f, in: Corner) -> bool {
-  let first = in.before_first.zw;
-  let second = in.second_after.xy;
-  let neighbors = in.neighbors > vec4f(0.5);
-  let first_draws = neighbors.x && is_nearer(p, first, second, in.before_first.xy, neighbors.z, 0.5 * in.width, false);
-  let second_draws = neighbors.y && is_nearer(p, second, first, in.second_after.zw, neighbors.w, 0.5 * in.width, true);
-  return first_draws || second_draws;
+fn direction(a: vec2f, b: vec2f) -> vec2f { return (b - a) / max(distance(a, b), 1e-4); }
+
+// Which of the four places in the pixel at `p` the `other` segment draws, and not the one that goes from `joint` in the direction `own`: both
+// cover them, but they lie on the side of `other` of the line that halves the angle between the two.
+fn is_nearer(p: vec2f, joint: vec2f, own: vec2f, other: vec4f, half_width: f32, or_equal: bool) -> vec4<bool> {
+  let x = p.x - joint.x + SAMPLES_X;
+  let y = p.y - joint.y - SAMPLES_Y;
+  let along = x * other.x + y * other.y;
+  let across = y * other.x - x * other.y;
+  let beyond = max(max(-along, (along - other.z) * select(1.0, 1e6, other.w > 1)), vec4f(0));
+  // The two segments compute the same number with another sign, so exactly one of them draws.
+  let side = x * (own.x - other.x) + y * (own.y - other.y);
+  let covers = beyond * beyond + across * across <= vec4f(half_width * half_width);
+  return select(vec4<bool>(false), covers & ((side < vec4f(0)) | (vec4<bool>(or_equal) & (side == vec4f(0)))), other.w > 0);
+}
+fn neighbor_draws(in: Corner) -> vec4<bool> {
+  let p = vec2f(in.at.x - scene.corner.x, scene.size.y - in.at.y + scene.corner.y);
+  let own = direction(in.ends.xy, in.ends.zw);
+  return is_nearer(p, in.ends.xy, own, in.before, 0.5 * in.width, false) | is_nearer(p, in.ends.zw, -own, in.after, 0.5 * in.width, true);
 }
 //#end
 
@@ -226,17 +225,14 @@ fn neighbor_draws(p: vec2f, in: Corner) -> bool {
   paint(&out, color, in.at.z);
   //#if HARD
   var covers = vec4<bool>(true);
-  for (var k = 0; k < 4; k++) {
-    let sample = vec2f(SAMPLES_X[k], SAMPLES_Y[k]);
-    //#if DASHES
-    covers[k] = distance_to_dash(in.start + in.along + dot(sample, vec2f(dpdx(in.along), dpdy(in.along))), in.width) < 0;
-    //#end
-    //#if SOLID
-    //#else
-    let place = in.at.xy + sample - scene.corner;
-    covers[k] = covers[k] && !neighbor_draws(vec2f(place.x, scene.size.y - place.y), in);
-    //#end
-  }
+  //#if DASHES
+  let along = in.start + in.along + dpdx(in.along) * SAMPLES_X + dpdy(in.along) * SAMPLES_Y;
+  covers = vec4f(distance_to_dash(along.x, in.width), distance_to_dash(along.y, in.width), distance_to_dash(along.z, in.width), distance_to_dash(along.w, in.width)) < vec4f(0);
+  //#end
+  //#if SOLID
+  //#else
+  covers = covers & !neighbor_draws(in);
+  //#end
   out.samples = mask(covers);
   //#end
   return out;
