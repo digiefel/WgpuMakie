@@ -8,6 +8,7 @@ const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: su
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
   { texture: { multisampled: true, sampleType: 'unfilterable-float' } }, { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
+  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
 ]
 
 /** The graphics card, which all figures of the page share. */
@@ -20,7 +21,8 @@ export function device(fail = console.error) {
     const adapter = await navigator.gpu?.requestAdapter()
     if (!adapter) throw new Error('This browser cannot draw with WebGPU.')
     const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
-    const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
+    const requiredFeatures = adapter.features.has('float32-filterable') ? ['float32-filterable'] : []
+    const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
     device.onuncapturederror = e => fail(e.error.message)
     return device
   })()
@@ -109,9 +111,9 @@ const OPERATIONS = [
     if (whole < count) { const rest = new Uint8Array(4); rest.set(bytes.subarray(whole, count)); this.device.queue.writeBuffer(this.buffers.get(id), whole, rest) }
   },
   function DROP_BUFFER([id]) { this.buffers.get(id)?.destroy(); this.buffers.delete(id) },
-  function TEXTURE([id, width, height, format, sampleCount, usage, mipLevelCount]) {
+  function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
     this.textures.get(id)?.texture.destroy()
-    const texture = this.device.createTexture({ size: [width, height], format: FORMATS[format] ?? this.format, sampleCount, usage, mipLevelCount })
+    const texture = this.device.createTexture({ size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage, mipLevelCount })
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
   function DROP_TEXTURE([id]) { this.textures.get(id)?.texture.destroy(); this.textures.delete(id) },
@@ -130,8 +132,8 @@ const OPERATIONS = [
   },
   function GROUP(words) {
     const entries = Array.from({ length: words[2] }, (_, binding) => {
-      const [isTexture, id, level] = words.subarray(3 + 3 * binding)
-      return { binding, resource: isTexture ? this.textures.get(id).levels[level] : { buffer: this.buffers.get(id) } }
+      const [kind, id, level] = words.subarray(3 + 3 * binding)
+      return { binding, resource: kind === 2 ? this.mixer ??= this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) : kind ? this.textures.get(id).levels[level] : { buffer: this.buffers.get(id) } }
     })
     this.groups.set(words[0], this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries }))
   },

@@ -7,10 +7,10 @@ struct OpenViewer
     figure::Desktop.Figure
     picture::Desktop.Picture
 end
-# `fewest` is the number of pieces from which on a plot is drawn in parts.
-function OpenViewer(fig, fewest)
+# `fewest` is the number of pieces from which on a plot is drawn in parts, and `mixes_values` tells whether the graphics card mixes the values of volumes.
+function OpenViewer(fig, fewest; mixes_values = false)
     picture = Desktop.Picture(DEVICE, size(fig.scene)...)
-    viewer = OpenViewer(Description(), ViewerCore.Viewer(), Desktop.Figure(DEVICE, picture), picture)
+    viewer = OpenViewer(Description(), ViewerCore.Viewer(ViewerCore.EVERY_CARD_ALLOWS, mixes_values), Desktop.Figure(DEVICE, picture), picture)
     ViewerCore.set_fewest_pieces!(viewer.core, fewest)
     return viewer
 end

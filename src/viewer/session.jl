@@ -16,7 +16,7 @@ mutable struct Viewer
     core::At{Core}
     # A copy of the last commands, so that they stay valid while the host runs them.
     const commands::Commands
-    Viewer(largest_buffer = EVERY_CARD_ALLOWS) = finalizer(close, new(open_core(largest_buffer), Commands()))
+    Viewer(largest_buffer = EVERY_CARD_ALLOWS, mixes_values = false) = finalizer(close, new(open_core(largest_buffer, mixes_values), Commands()))
 end
 function Base.close(viewer::Viewer)
     address(viewer.core) == 0 && return
