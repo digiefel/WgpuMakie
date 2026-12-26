@@ -1,8 +1,18 @@
-// A marker or a letter is a rectangle at a point. The shader for the pixels computes what its shape covers: from a
-// formula, as for a circle, or from the curves of its outline.
+// A marker without transparency is drawn as the triangles that fill its shape: two for a square, and those of `triangles` for
+// any other shape with straight sides, such as a hexagon. The graphics card finds which of the four places in a pixel they cover, so the shader for
+// the pixels only has to give the color.
+//
+// Any other marker, such as a circle or one with a stroke, and a letter are a rectangle at a point. The shader for the pixels computes what the shape
+// covers: from a formula, as for a circle, or from the curves of its outline.
 //
 // A place in the rectangle is `uv`, from (0, 0) at its top left to (1, 1) at its bottom right.
 
+//#if SOLID
+struct Corner {
+  @builtin(position) @invariant at: vec4f,
+  @location(0) @interpolate(flat) color: vec4f,
+}
+//#else
 struct Corner {
   @builtin(position) @invariant at: vec4f,
   @location(0) uv: vec2f,
@@ -13,15 +23,13 @@ struct Corner {
   // Where the letter comes in its text, from 0 to 1.
   @location(3) @interpolate(flat) late: f32,
   //#end
-  //#if SQUARE
-  @location(3) @interpolate(flat) color: vec4f,
-  //#end
   //#if ROUND
   @location(3) @interpolate(flat) color: vec4f,
   // The center in the picture, in pixels, and 1 / the radius along x and along y.
   @location(4) @interpolate(flat) circle: vec4f,
   //#end
 }
+//#end
 
 fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 // From the directions of the marker to those of its space.
@@ -31,20 +39,13 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 }
 
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
-  //#if REVERSED
-  return corner_of(position_count() - 1 - i, corner);
-  //#else
-  return corner_of(listed(i), corner);
-  //#end
+  return corner_of(drawn(i, position_count()), corner);
 }
 
 fn corner_of(i: u32, corner: u32) -> Corner {
   var out: Corner;
   out.at = NOWHERE;
-  out.piece = i;
-  //#if LISTED
   if (i == DROPPED) { return out; }
-  //#end
   //#if WRITTEN
   out.late = f32(i) / f32(position_count());
   //#end
@@ -73,19 +74,23 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   let middle = plot.scale.xy * (offset_at(i) + 0.5 * size_at(i));
   let center = base + right * middle.x + up * middle.y;
 
+  // Where the corner is, from the center of the marker, as a share of its size.
+  let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
+  //#if SOLID
+  out.color = final_color(color_at(i));
+  if (out.color.a <= 0) { return out; }
+  var local = plot.filled * (side - 0.5);
+  if (plot.shape == 3) {
+    local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner);
+  }
+  //#else
+  out.piece = i;
   // How many pixels a step of 1 to the right and up is, near the center.
   let right_px = 0.5 * scene.size * (right.xy - center.xy / center.w * right.w) / center.w;
   let up_px = 0.5 * scene.size * (up.xy - center.xy / center.w * up.w) / center.w;
   out.pixels = abs(size) * max(vec2f(length(right_px), length(up_px)), vec2f(1e-6));
-  //#if SQUARE
-  // The two triangles are the marker itself. So the graphics card finds which samples it covers, and all pixels of it have one color. The
-  // cost of a million small markers is in their pixels, so this makes them several times faster.
-  out.color = final_color(color_at(i));
-  if (out.color.a <= 0) { return out; }
-  let room = vec2f(0);
-  //#else
   //#if ROUND
-  // As for a square, the color is the same for all pixels. The circle has no soft edge, so its rectangle needs no room around it.
+  // All pixels of the circle have one color, and it has no soft edge, so its rectangle needs no room around it.
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * out.pixels));
@@ -98,8 +103,6 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   room += 0.02 * out.pixels.y;
   //#end
   //#end
-  //#end
-  let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
   //#if CURVES
   // The rectangle fits the outline tightly. That of a letter has less than half the pixels of the rectangle that Makie gives it.
   var box = vec4f(0, 0, 1, 1);
@@ -120,6 +123,7 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   let local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
   out.uv = 0.5 + vec2f(local.x, -local.y);
   //#end
+  //#end
   out.at = center + right * local.x * size.x + up * local.y * size.y;
   out.at.z = piece_depth(i, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);
   return out;
@@ -131,6 +135,13 @@ const PIECE_CORNERS = 4u;
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
 fn piece_reach(piece: u32) -> f32 { return 0; }
+//#else
+//#if SOLID
+@fragment fn fs(in: Corner) -> Painted {
+  var out: Painted;
+  out.color = in.color;
+  return out;
+}
 //#else
 //#if CURVES
 fn curve_at(i: u32) -> f32 { return outlines_at(i); }
@@ -247,13 +258,6 @@ fn fill_color(in: Corner) -> vec4f {
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
-  //#if SQUARE
-  //#if NUMBERS
-  out.part = numbered(in.piece);
-  //#else
-  out.color = vec4f(in.color.rgb, 1);
-  //#end
-  //#else
   //#if ROUND
   let x = (in.at.x - in.circle.x + SAMPLES_X) * in.circle.z;
   let y = (in.at.y - in.circle.y + SAMPLES_Y) * in.circle.w;
@@ -330,7 +334,7 @@ fn fill_color(in: Corner) -> vec4f {
   paint(&out, color, in.at.z);
   //#end
   //#end
-  //#end
   return out;
 }
+//#end
 //#end

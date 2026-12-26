@@ -106,9 +106,9 @@
 #
 # In a loose cloud, few markers hide others, so the test only costs time, and never more than 2.5 ms.
 const LARGE = 250_000
-# Circles without a stroke have a shorter shader (`ROUND` in `shapes.wgsl`), so drawing hidden ones costs less. The last circle of a flat plot is also
-# drawn first, if the plot has `LARGE_REVERSED` circles or more. The graphics card then skips most pixels of the circles behind it. The same measurement
-# for circles of 9 pixels in a picture of 2560 x 1440. The star marks the way that is used:
+# Circles without a stroke and markers that are drawn as plain triangles have a shorter shader (`ROUND` and `SOLID`), so drawing hidden ones costs
+# less. The last piece of a flat plot is also drawn first, if the plot has `LARGE_REVERSED` pieces or more. The graphics card then skips most pixels
+# of the pieces behind it. The same measurement for circles of 9 pixels in a picture of 2560 x 1440. The star marks the way that is used:
 #
 #                  in no order in a plane            a time series             on a sphere       loose in space
 #                  whole  reversed  in parts    whole  reversed  in parts    whole  in parts    whole  in parts
@@ -117,7 +117,7 @@ const LARGE = 250_000
 #     1,000,000   15.2     11.0      11.2 *       8.7      5.6      10.5 *    7.5      6.3 *    10.9      7.5 *
 #     3,000,000   59       34        19.5 *      26       15        18.9 *   30       15.6 *    35       18.0 *
 #     10,000,000 211      167        47   *      92       50        36.5 *  127       48.7 *   185       53.3 *
-const LARGE_ROUND, LARGE_REVERSED = 1_000_000, 100_000
+const LARGE_SHORT, LARGE_REVERSED = 1_000_000, 20_000
 # The segments of a line in space hide each other less than markers do, so they have a limit of their own. A mesh scatter plot counts
 # the triangles of all its meshes. The same measurement, for balls of 98 triangles:
 #
@@ -186,7 +186,7 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     roles = kind.roles
     count = count_pieces(core, plot)
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE
-    count >= fewest && features_of(core, plot) & (SQUARE | PRESENCE) == SQUARE && value_of(plot, kind, roles.shape) == FAST_PIXEL || return ALL_PIECES
+    count >= fewest && features_of(core, plot) & SOLID != 0 && value_of(plot, kind, roles.shape) == FAST_PIXEL || return ALL_PIECES
     16 * prod(pixels_of(core, scene)) <= core.largest_buffer || return ALL_PIECES
     ## The sides of the markers have to be those of the screen.
     first = 4 * place(kind, roles.rotation)
@@ -223,7 +223,7 @@ function is_large(core::At{Core}, plot::At{Plot})
     count <= MOST_PIECES || return false
     kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) || return false
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
-    kind.pieces == EACH_POINT && return count >= (features_of(core, plot) & ROUND == 0 ? LARGE : LARGE_ROUND)
+    kind.pieces == EACH_POINT && return count >= (features_of(core, plot) & (SOLID | ROUND) == 0 ? LARGE : LARGE_SHORT)
     kind.pieces == EACH_SEGMENT && return count >= (plot.is_flat ? LARGE : LARGE_IN_SPACE)
     features_of(core, plot) & BALL == 0 || return true
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
@@ -246,7 +246,7 @@ end
 function hides(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.see_through || return false
     features = features_of(core, plot)
-    return features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
+    return features & (HARD | SOLID) != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
 
 # Decide for each plot how it is drawn.
@@ -317,13 +317,12 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
+        roles = KINDS[plot.kind].roles
+        set_value!(plot, roles.last_first, 1, Float32(layers && way == ALL_PIECES && is_reversible(core, plot)))
+        set_value!(plot, roles.layers, 1, layers ? Float32(next >> 16) : -1.0f0)
         layers || continue
-        first = 4 * place(KINDS[plot.kind], KINDS[plot.kind].roles.layers)
-        numbers = (Float32(next >> 16), Float32(next & 0xffff), Float32(plot.depth))
-        for i in 1:3
-            plot.changed |= plot.values[first + i] != numbers[i]
-            plot.values[first + i] = numbers[i]
-        end
+        set_value!(plot, roles.layers, 2, Float32(next & 0xffff))
+        set_value!(plot, roles.layers, 3, Float32(plot.depth))
         next += count_layers(core, plot)
     end
     in_parts && make_farthest!(core, figure, plots)
@@ -332,8 +331,16 @@ end
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || hides(core, plot))
 
-# Whether the last marker of a plot that is drawn whole comes first, once the markers have layers.
-is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && count_pieces(core, plot) >= LARGE_REVERSED && hides(core, plot)
+# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
+is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && hides(core, plot)
+
+# Change number `i` of an attribute that has one value for the whole plot.
+function set_value!(plot::At{Plot}, attribute, i::Int, value::Float32)
+    i += 4 * place(KINDS[plot.kind], attribute)
+    plot.changed |= plot.values[i] != value
+    plot.values[i] = value
+    return nothing
+end
 
 # All triangles between points have one layer, because such a plot is drawn whole.
 count_layers(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_FACE ? 1 : count_pieces(core, plot)
@@ -492,7 +499,7 @@ end
 # Bring the groups up to date that decide which of its pieces are drawn.
 function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
-    corners = has_triangles(core, plot, kind) ? 3 * length(array_of(core, plot, kind.roles.faces)) : 4
+    corners = corners_of(core, plot, kind)
     write_whole!(list, selection.draws, 0, (corners,))
     write_whole!(list, selection.draws, 20, (corners,))
     group!(list, selection.list_group, list_pipeline!(core, FIRST), selection.bits, selection.lists..., selection.draws)
@@ -514,7 +521,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     end
     return nothing
 end
-test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | LAYERS | SEE_THROUGH) | (plot.keeps_nearest ? NEAREST : Features(0))
+test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | SEE_THROUGH) | (plot.keeps_nearest ? NEAREST : Features(0))
 find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
 
 # Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
@@ -570,7 +577,7 @@ end
 
 # The features of the computations of `pixels.wgsl`, without the step, and of the rectangle that shows the pixels, without its `DEPTH`.
 function pixel_features(core::At{Core}, plot::At{Plot})
-    features = DOTS | features_of(core, plot) & (VALUES | LAYERS)
+    features = DOTS | features_of(core, plot) & VALUES
     plot.way == SMALL_AS_PIXELS && return features | SOME_LARGE
     plot.way == GATHERED_AS_PIXELS && return features | ONE_PIXEL
     return plot.way == SPREAD_AS_PIXELS ? features | ONE_PIXEL | SPREADS : features

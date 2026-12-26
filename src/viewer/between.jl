@@ -297,6 +297,8 @@ function can_mix(core::At{Core}, a::At{Figure}, p::At{Plot}, b::At{Figure}, q::A
     for i in 1:length(kind.attributes)
         kind.attributes[i].steps && i != roles.space && !have_one_value(p, q, kind, i) && return false
         (has_array(p, i) || has_array(q, i)) || continue
+        ## Another marker has other triangles, and its outline too.
+        i == roles.triangles && continue
         if i in (roles.faces, roles.pattern, roles.outlines, roles.clip_planes)
             has_array(p, i) == has_array(q, i) || return false
             i == roles.outlines || length_of(a, p, i) == length_of(b, q, i) || return false
@@ -378,7 +380,7 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     in_picture = has_one_place(a, first) && has_one_place(b, from)
     for n in 1:length(plot.arrays)
         first.arrays[n] == from.arrays[n] == 0 && continue
-        if n in (roles.faces, roles.pattern, roles.outline, roles.outlines, roles.clip_planes)
+        if n in (roles.faces, roles.pattern, roles.outline, roles.outlines, roles.triangles, roles.clip_planes)
             from.arrays[n] == 0 || (plot.arrays[n] = share!(figure, b.arrays[from.arrays[n]]))
         elseif !(from.step.pipeline != 0 && writes(from.step, n))
             one = array_or_value!(core, between, a, first, n, b, from)
