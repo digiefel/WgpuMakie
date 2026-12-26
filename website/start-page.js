@@ -16,7 +16,7 @@ for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(s
 if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
 
 const start = (section, el) => section(el).catch(error => console.error(error))
-demos(document.getElementById('demos'))
+start(demos, document.getElementById('demos'))
 
 loaded.then(() => steps(document.querySelector('.up'), document.querySelector('.down')))
 

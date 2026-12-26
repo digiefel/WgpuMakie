@@ -13,6 +13,13 @@ for (name, count) in ("100-thousand" => 100_000, "1-million" => 1_000_000, "4-mi
     save_page("wind-tunnel/$name-points", figure)
 end
 
+## The card in the gallery is small, and a phone draws it too: so it has few and large markers. Those in a tunnel with fewer cells move for less work.
+let (figure, _) = wind_tunnel(10_000; width = 320, height = 200, size = (640, 400))
+    plot = only(only(filter(block -> block isa Axis, figure.content)).scene.plots)
+    plot.marker, plot.markersize = :circle, 5
+    save_page("wind-tunnel/card", figure)
+end
+
 # ## Animated particles
 set_theme!(PAGE)
 module Blob
@@ -29,9 +36,18 @@ for (name, most) in (("desktop", 1_000_000), ("phone", 300_000))
     save_page("animated-particles/blob-$name", figure, axis => fades())
 end
 
+let (figure, axis, plot, _) = Blob.living_blob(10_000; count = 10_000, size = (960, 600))
+    plot.marker, plot.markersize = :circle, 14
+    save_page("animated-particles/card", figure, axis => fades())
+end
+
 # ## Surface and meshes
 set_theme!()
-save_page("surface-and-meshes/figure", run_program("surface-and-meshes.jl")(:fig))
+let figure = run_program("surface-and-meshes.jl")(:fig)
+    save_page("surface-and-meshes/figure", figure)
+    resize!(figure, 960, 600)
+    save_page("surface-and-meshes/card", figure)
+end
 
 # ## Composite figures: the figure after each part of the program
 set_theme!()

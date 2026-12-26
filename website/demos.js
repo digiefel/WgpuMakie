@@ -1,5 +1,6 @@
-// The gallery of the demos: recordings that play while they can be seen, and buttons for those who can't scroll sideways.
+// The gallery of the demos: figures and recordings that move while they can be seen, and buttons for those who can't scroll sideways.
 import { still } from './helpers.js'
+import { drawCards } from './demo-cards.js'
 
 export function demos(section) {
   const row = section.querySelector('.demos'), [before, after] = section.querySelectorAll('.turns button'), cards = [...row.children]
@@ -21,4 +22,5 @@ export function demos(section) {
   row.addEventListener('scroll', show, { passive: true })
   addEventListener('resize', show)
   show()
+  return drawCards(section, cards)
 }
