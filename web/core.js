@@ -40,7 +40,7 @@ export function unpackFigure(file) {
  *
  * A page can draw at each refresh of the screen, even if the graphics card needs longer than that for a picture. The pictures would then wait in line,
  * and show the reader what they did several pictures ago. So while two pictures are unfinished, the canvas also keeps the picture before, and `draw`
- * returns true. The figure draws itself if the page doesn't.
+ * returns true. As soon as the graphics card has finished one, the figure draws itself.
  */
 export async function openFigure(canvas, { fail = console.error } = {}) {
   const [module, card] = await Promise.all([program ?? load(), device(fail)])
@@ -49,13 +49,15 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   let id, host, ask, waits, frame = 0
   // The pipelines of this picture. Shaders for other pictures can compile meanwhile, and don't stop it.
   let used = []
-  // How many pictures the graphics card has yet to finish, and the size of the last one.
-  let unfinished = 0, size
+  // How many pictures the graphics card has yet to finish, the size of the last one, and the time of another one that waits for the card.
+  let unfinished = 0, size, late
+  // What the last picture showed, unless a message has come since, and whether the next one is another by itself.
+  let shown, moves = false
   // The time in the figure stands still while the page compiles shaders.
   let time, before
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'))
-    ask = before = undefined, waits = false, used = [], time = 0
+    ask = before = late = shown = undefined, waits = moves = false, used = [], time = 0
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.
       if (own !== id) return
@@ -63,7 +65,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       if (ask && !(waits && host.isCompiling(used))) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
     }, fail)
   }
-  const stop = () => { cancelAnimationFrame(frame); frame = 0; host.close(); core.viewer_close(id); id = undefined }
+  const stop = () => { cancelAnimationFrame(frame); frame = 0; late = undefined; host.close(); core.viewer_close(id); id = undefined }
   // Run the commands of an answer of the core: see `library.jl`. `isHidden` gets the third number of the answer.
   const run = (answer, isHidden = () => false) => {
     const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
@@ -72,13 +74,11 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   }
   const show = (now = performance.now() / 1000) => {
     // A new size has cleared the canvas, so it needs a picture at once.
-    if (unfinished > 1 && size === `${canvas.width} ${canvas.height}`) {
-      // A page that draws at each refresh does so before the second one.
-      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { frame = 0; show(before) }) })
-      return true
-    }
+    late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
+    // The picture that waits is drawn below. If it only shows the same moment again, nobody needs to ask for another one.
+    if (late !== undefined) return moves || shown !== ask.moment
     const isCompiling = host.isCompiling(used)
-    // A page can go over to a time of its own, which begins earlier. The time in the figure never goes back.
+    // A webpage can go over to a time of its own, which begins earlier. The time in the figure never goes back.
     if (!isCompiling) time += Math.max(now - (before ?? now), 0)
     before = now
     if (waits && isCompiling) return true
@@ -87,7 +87,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     if (!wasHidden) {
       size = `${canvas.width} ${canvas.height}`
       unfinished++
-      card.queue.onSubmittedWorkDone().finally(() => unfinished--)
+      shown = ask.moment, moves = next > 0
+      card.queue.onSubmittedWorkDone().finally(() => { unfinished--; if (late !== undefined) show(late) })
     }
     return waits || next > 0
   }
@@ -113,14 +114,21 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
       new Uint8Array(core.memory.buffer, place, messages.length).set(messages)
       host.arrays = arrays
       run(core.viewer_read(id, messages.length, state))
+      shown = undefined
       // The arrays are on the graphics card now.
       host.arrays = undefined
     },
     draw(px, now) {
-      return drawNow({ answer: () => core.viewer_draw_now(id, time, canvas.width, canvas.height, px) }, now)
+      return drawNow({ answer: () => core.viewer_draw_now(id, time, canvas.width, canvas.height, px), moment: 'live' }, now)
     },
+    /** The number of the scene that the user can move at a place of the canvas, or 0. The place is in pixels from the upper left corner, here and below. */
+    movable: ([x, y]) => core.viewer_movable(id, x, y),
+    /** Move what a scene shows by `x` pixels to the right and `y` down, before Makie does. `step` is the number of this step: see `move.jl`. */
+    shift: (step, scene, [x, y]) => core.viewer_shift(id, step, scene, x, y),
+    /** Show `width` times the width and `height` times the height of what a scene shows, before Makie does. The place `at` stays where it is. */
+    zoom: (step, scene, [width, height], at) => core.viewer_zoom(id, step, scene, width, height, ...at),
     drawSaved(first, second, moment, now) {
-      return drawNow({ answer: () => saved(first, second, moment), isSaved: true }, now)
+      return drawNow({ answer: () => saved(first, second, moment), moment: `${first} ${second} ${moment}`, isSaved: true }, now)
     },
     /** Compile the shaders for moments, each `[first, second, moment]`, so that `drawSaved` shows them at once. The canvas keeps its picture. */
     async compile(moments) {

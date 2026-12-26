@@ -189,6 +189,10 @@ struct Scene <: Record
     projection::NTuple{16, Float32}
     projectionview::NTuple{16, Float32}
     exists::Bool
+    # `projection` and `projectionview` as the last message gave them. The user can have moved the scene since: see `move.jl`.
+    told::NTuple{2, NTuple{16, Float32}}
+    # Whether the user can shift the scene in x and in y, and zoom it in x and in y: 0 if not. Scenes with the same number move together.
+    moves::NTuple{4, UInt32}
     name::UInt64
     parent::Int
     clear::Bool
@@ -356,6 +360,18 @@ struct Play <: Record
     moment::Float32
 end
 
+# A movement or a zoom of the user that Makie has not answered yet: see `move.jl`. A place x between -1 and 1 in the scene goes to `x_scale` * x + `x_shift`,
+# and y in the same way. `kind` is `SHIFTS` or `ZOOMS`.
+struct Movement
+    number::Int
+    scene::Int
+    kind::Int
+    x_scale::Float64
+    x_shift::Float64
+    y_scale::Float64
+    y_shift::Float64
+end
+
 # What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next picture will be.
 struct Answer <: Record
     commands::Address
@@ -424,6 +440,9 @@ struct Core <: Record
     ranked::Items{Ranked}
     spare_ranked::Items{Ranked}
     group_plots::Items{Int}
+    # What the user did since Makie's last answer, oldest first, and the number of the last step that Makie knows: see `move.jl`.
+    steps::Items{Movement}
+    answered::Int
 end
 
 # Every graphics card allows 128 MB in a buffer.
@@ -441,7 +460,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool)
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{Movement}(region), 0))
     push!(core.states, figure)
     return core
 end
@@ -483,6 +502,7 @@ function read!(core::At{Core}, bytes::Address, count::Int, state::Int)
         pass!(r, 4)
         read_message!(core, r)
     end
+    state == 1 && repeat_steps!(core, core.answered)
     core.finished = true
     return core.commands
 end
@@ -529,6 +549,9 @@ function read_message!(core::At{Core}, r::At{Reader})
         read_figure!(core, r, count)
     elseif op == name"play"
         read_play!(core, r, count)
+    elseif op == name"answer"
+        skip!(r)
+        core.answered = whole!(r)
     elseif op == name"remove_array"
         skip!(r)
         remove_array!(core, whole!(r))
@@ -896,7 +919,7 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
+    false, (NO_MATRIX, NO_MATRIX), (0, 0, 0, 0), 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
@@ -930,6 +953,9 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
             scene.projection = floats!(r, Val(16))
         elseif field == name"projectionview"
             scene.projectionview = floats!(r, Val(16))
+        elseif field == name"moves"
+            list!(r)
+            scene.moves = ntuple(_ -> whole!(r) % UInt32, Val(4))
         elseif field == name"ambient"
             scene.ambient = floats!(r, Val(3))
         elseif field == name"lights"
@@ -941,6 +967,7 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
             skip!(r)
         end
     end
+    scene.told = (scene.projection, scene.projectionview)
     scene.changed = true
     return nothing
 end

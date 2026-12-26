@@ -117,10 +117,22 @@ function viewer_array(core::Address, state::UInt32, number::UInt32)
     return UInt64(array.bytes) << 32 | array.buffer
 end
 
+"""
+The number of the scene that the user can move at a place of the last picture of `viewer_draw_now`, or 0. The place is in pixels from the upper left corner.
+"""
+viewer_movable(core::Address, x::Float64, y::Float64) = movable_scene(At{Core}(core), x, y) % UInt32
+"Move what the scene `number` shows by `x` pixels to the right and `y` pixels down, before Makie does. `step` is the number of this step: see `move.jl`."
+viewer_shift(core::Address, step::UInt32, number::UInt32, x::Float64, y::Float64) = shift_scene!(At{Core}(core), step % Int, number % Int, x, y)
+"Show `x_step` times the width and `y_step` times the height of the scene `number`, before Makie does. The point at (`x`, `y`) stays where it is."
+viewer_zoom(core::Address, step::UInt32, number::UInt32, x_step::Float64, y_step::Float64, x::Float64, y::Float64) =
+    zoom_scene!(At{Core}(core), step % Int, number % Int, x_step, y_step, x, y)
+
 # The functions with the types of their arguments, for the compiler.
 const LIBRARY = [
     (viewer_open, (UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
+    (viewer_movable, (Address, Float64, Float64)), (viewer_shift, (Address, UInt32, UInt32, Float64, Float64)),
+    (viewer_zoom, (Address, UInt32, UInt32, Float64, Float64, Float64, Float64)),
 ]

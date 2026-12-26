@@ -69,6 +69,11 @@ mutable struct Description
     const ticks::Dict{UInt64, Makie.LineAxis}
     # The number of each animation, and the versions of it and of its parameters, by the id of its plot.
     const animations::Dict{UInt64, NTuple{3, UInt64}}
+    # The scenes that the browser can move before Makie does, by the id of the scene: see `find_movable!`.
+    const movable::Dict{UInt64, NTuple{4, UInt32}}
+    # The number of the last step of the user's fingers that the figure has, and of the last one that the browser was told.
+    steps::Int
+    answered::Int
     transitions::Bool
     # The transition that the next messages start: see `play!`.
     play::Any
@@ -80,7 +85,7 @@ end
 
 Description(; transitions = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
     Dict{UInt32, Many}(),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), transitions, nothing, true, tell, Dict{UInt64, Vector{Any}}())
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), Dict{UInt64, NTuple{4, UInt32}}(), 0, 0, transitions, nothing, true, tell, Dict{UInt64, Vector{Any}}())
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -180,6 +185,12 @@ function describe_scenes!(description::Description, root::Scene, over = ())
     @atomic description.changed = false
     isnothing(description.play) || put_play!(batch, description.play...)
     description.play = nothing
+    if description.steps != description.answered
+        message = open_message!(batch, "answer")
+        field!(batch, "steps", UInt32(description.steps))
+        close!(batch, message)
+        description.answered = description.steps
+    end
     scenes, plots = UInt32[], Set{UInt64}()
     @lock FIGURE_LOCK begin
         put_scenes!(description, root, 0, scenes, plots)
@@ -266,7 +277,7 @@ function put_scenes!(description::Description, scene::Scene, parent, scenes, plo
     number = get!(() -> new_number!(description, :scene), description.scenes, id)
     get!(() -> listen(scene, description), description.listeners, id)
     push!(scenes, number)
-    put_if_new!(() -> put_scene!(description.batch, scene, number, parent, get(description.names, id, nothing)), description, number)
+    put_if_new!(() -> put_scene!(description.batch, scene, number, parent, get(description.names, id, nothing), get(description.movable, id, nothing)), description, number)
     order = Ref(0)
     foreach(plot -> put_plots!(description, scene, number, plot, order, plots), scene.plots)
     foreach(child -> put_scenes!(description, child, number, scenes, plots), scene.children)
@@ -289,7 +300,7 @@ scroll_offset(scene::Scene) = scroll_offset(Makie.cameracontrols(scene))
 scroll_offset(camera) = hasproperty(camera, :scroll_offset) ? camera.scroll_offset : nothing
 scene_offset(scene::Scene) = (offset = scroll_offset(scene); isnothing(offset) ? Vec2f(0) : Vec2f(offset[]))
 
-function put_scene!(batch::Batch, scene::Scene, number, parent, name)
+function put_scene!(batch::Batch, scene::Scene, number, parent, name, moves)
     area, shown = place_of(scene)
     message = open_message!(batch, "put_scene")
     field!(batch, "number", number)
@@ -303,6 +314,7 @@ function put_scene!(batch::Batch, scene::Scene, number, parent, name)
     field!(batch, "z", Float32(scene.transformation.model[][3, 4]))
     floats!(batch, "projection", scene.camera.projection[], 16)
     floats!(batch, "projectionview", scene.camera.projectionview[], 16)
+    isnothing(moves) || (name!(batch, "moves"); list!(batch, 4); foreach(group -> value!(batch, group), moves))
     put_lights!(batch, scene)
     close!(batch, message)
     return

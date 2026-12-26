@@ -28,10 +28,13 @@ const julia = spawn('julia', [`--project=${project}`, `${root}/test/web/live.jl`
 const say = line => julia.stdin.write(line + '\n')
 const first = []
 let opened = false, answer
+// How long a message takes from Julia to the browser, and also back, in milliseconds.
+let delay = 0
+const later = f => delay ? setTimeout(f, delay) : f()
 createInterface({ input: julia.stdout }).on('line', line => {
   if (line[0] === 'S') return answer(line.slice(1).split(' '))
   if (line[0] !== 'M') return console.log(line)
-  if (opened) page.evaluate(text => window.receive(text), line.slice(1)).catch(() => {})
+  if (opened) later(() => page.evaluate(text => window.receive(text), line.slice(1)).catch(() => {}))
   else first.push(line.slice(1))
 })
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -46,7 +49,7 @@ const check = (name, ok, ...rest) => { failed += !ok; console.log(ok ? 'ok   ' :
 const near = (a, b, tolerance = 1) => Math.abs(a - b) <= tolerance
 
 await until('the first messages', () => first.length > 0)
-await page.exposeFunction('tellJulia', say)
+await page.exposeFunction('tellJulia', line => { later(() => say(line)) })
 await page.goto(`http://localhost:${server.address().port}/`)
 opened = true
 await page.evaluate(async first => {
@@ -141,11 +144,38 @@ try {
   for (const d of [10, 20, 30, 40]) await touch('touchMove', [280 - d, 200], [320 + d, 200])
   await touch('touchEnd')
   await until('a pinch', async () => (await state()).w < 0.7 * before.w)
-  check('two fingers zoom', true)
+  check('two fingers beside each other stretch only x', near((await state()).h, before.h, 1e-6), await state())
   const tap = async () => { await touch('touchStart', [300, 200]); await touch('touchEnd') }
   await tap(); await tap()
   await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
   check('two taps show the whole axis', true)
+
+  // The connection is slow now: the answer of Julia takes two seconds. The marker stays under the finger all the time.
+  await showsPoint()
+  delay = 1000
+  await touch('touchStart', [x, y]); await touch('touchMove', [x + 10, y])
+  const began = Date.now(), away = []
+  for (let i = 1; i <= 10; i++) {
+    await touch('touchMove', [x + 10 + 10 * i, y])
+    away.push(await isRed(x + 10 * i, 450 - y))
+  }
+  const took = Date.now() - began
+  while (Date.now() < began + took + 2500) away.push(await isRed(x + 100, 450 - y))
+  await touch('touchEnd')
+  check(`an axis stays under the finger, before and after the answer (${away.length} times)`, away.every(Boolean), away)
+  delay = 0; await wait(1200)
+  const settled = await state()
+  check('Makie has the same limits in the end', near(settled.placeX, x + 100) && near(settled.w, start.w, 1e-6), settled)
+  await tap(); await tap()
+  await until('a double tap', async () => near((await state()).x, start.x, 1e-3))
+
+  await touch('touchStart', [x - 60, y - 10]); await wait(700)
+  for (const i of [1, 2, 3]) await touch('touchMove', [x - 60 + 40 * i, y - 10 + 25 * i])
+  await touch('touchEnd')
+  await until('a rectangle', async () => (await state()).w < 0.9 * start.w)
+  check('a finger that holds first draws the rectangle to zoom', true)
+  await tap(); await tap()
+  await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
 
   // The bar has its three buttons at the upper right: zoom, select and tooltips. A drag that selects doesn't zoom.
   const press = async i => { await page.mouse.move(600 - 6 - 26 * (3 - i) + 13, 19); await page.mouse.down(); await page.mouse.up() }
