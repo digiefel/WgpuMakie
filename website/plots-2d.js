@@ -1,6 +1,7 @@
 // Six plots in two dimensions, in one figure: `scripts/plots-2d.jl`. They grow to their values while the reader scrolls to them: a transition of WgpuMakie. The
 // buttons below show them in another theme of Makie.
-import { between, canDraw, compile, fitCanvas, loop, openViewer, screenOf, showPictures, smooth, still } from './helpers.js'
+import { between, canDraw, fitCanvas, loop, openViewer, screenOf, showPictures, smooth, still } from './helpers.js'
+import { compile } from './loading.js'
 
 export async function plots2d(section) {
   const box = section.querySelector('.grid'), canvas = box.querySelector('canvas'), buttons = [...section.querySelectorAll('.themes button')]

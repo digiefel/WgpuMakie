@@ -1,6 +1,7 @@
 // The first section: 108,000 stars in four plots. The figures and the way of each star from one to the next are in `scripts/stars.jl`. This file says when
 // each figure is there, and turns the stars in space, by themselves and as the reader drags them.
-import { atOnce, between, canDraw, compile, drag, drawMoment, fitCanvas, isEarly, LOADING, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
+import { atOnce, between, canDraw, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
+import { compile, LOADING } from './loading.js'
 
 // The moment of each figure, and how the picture gets to it. The four plots of the page are at 0, 1, 2 and 3.
 const STEPS = {

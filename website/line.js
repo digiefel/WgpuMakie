@@ -1,6 +1,7 @@
 // The second section: one line of ten million points, which `scripts/line.jl` makes. The graphics card computes them with a function in Julia. This file moves
 // the camera and draws the axis: it calculates the ticks anew for each view.
-import { between, calm, canDraw, drag, fitCanvas, loop, openViewer, screenOf, showPart, showPictures, still, unitOf, way } from './helpers.js'
+import { between, canDraw, drag, fitCanvas, loop, openViewer, screenOf, showPart, showPictures, still, unitOf, way } from './helpers.js'
+import { calm } from './loading.js'
 
 const LAST = 36 // how many points show at the end
 
