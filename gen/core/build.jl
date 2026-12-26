@@ -2,7 +2,8 @@
 # collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-#     julia --project=gen/core gen/core/build.jl web               for browsers: web/core.wasm, the core, and web/makie.wasm, functions of Makie
+#     julia --project=gen/core gen/core/build.jl web               for browsers: web/core.wasm, the core, and web/makie.wasm, functions of Makie,
+#                                                                  and a compressed copy of each
 #     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
 #                                                                  the core and the host. It uses the library of wgpu
 #     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
@@ -12,6 +13,7 @@ using StaticTools: StaticTools, StaticString
 using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
 # StaticCompiler links with the compiler of Clang_jll and the linker of LLD_jll if they are loaded.
 import Clang_jll, LLD_jll, wgpu_native_jll
+import Binaryen_jll, p7zip_jll
 
 const ROOT = dirname(dirname(@__DIR__))
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
@@ -56,10 +58,16 @@ if ARGS[1] == "web"
             isempty(missing_functions) || error("A browser does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
         end
         exports = ["--export=$(nameof(f))" for (f, _) in functions]
-        ## Without `--strip-all`, the file has the names of its functions, for a debugger.
-        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --strip-all`), retarget = true)
+        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
         ## StaticCompiler takes the first function for the start of a program, which has no arguments.
-        install(compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!), joinpath(ROOT, "web"))
+        path = compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!)
+        ## Binaryen shortens the code that LLVM made. The options with `strip` leave out the names of the functions, which only a debugger needs.
+        small = joinpath(mktempdir(), "$name.wasm")
+        run(`$(Binaryen_jll.wasmopt()) -O3 --strip-debug --strip-producers --strip-target-features $path -o $small`)
+        ## `save` puts the compressed file into a webpage. Level 9 makes it smaller than the usual level, and takes longer, so it is done here.
+        compressed = "$small.gz"
+        run(pipeline(`$(p7zip_jll.p7zip()) a -tgzip -mx9 $compressed $small`; stdout = devnull))
+        install.((small, compressed), joinpath(ROOT, "web"))
     end
     start() = UInt32(0)
     # WebAssembly has no errors of Julia, so the core ends.
