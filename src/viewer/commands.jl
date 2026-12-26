@@ -115,7 +115,7 @@ end
 # What a buffer or a texture is for. The numbers are those of WebGPU.
 # A test reads a buffer back with `READ_BACK`.
 const READ_BACK, INDEX, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0040, 0x0080, 0x0100
-const COPIED, TEXTURE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0010
+const COPIED, TEXTURE_BINDING, STORAGE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0008, 0x0010
 
 "Make a buffer of `size` bytes on the graphics card."
 buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)
@@ -180,8 +180,10 @@ const NOTHING = typemax(UInt32)
 
 "Make a texture that the graphics card draws on, with `samples` colors in each pixel."
 function texture!(list, id, width, height, format::Format; samples = 1, usage = ATTACHMENT, levels = 1)
-    return command!(list, TEXTURE, id, width, height, format, samples, usage, levels)
+    return command!(list, TEXTURE, id, width, height, 0, format, samples, usage, levels)
 end
+"Make a texture with a decimal number in each cell of a box. A shader can fill it, and read values that the graphics card mixes from the cells around a place."
+volume_texture!(list, id, counts) = command!(list, TEXTURE, id, counts, R32, 1, TEXTURE_BINDING | STORAGE_BINDING, 1)
 drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 
 # ## Pipelines
@@ -189,7 +191,7 @@ drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 # A *pipeline* is a shader compiled for the graphics card, with the settings to draw with it.
 
 # What a shader reads or writes, in the order of the numbers after `@binding`, and the stage that uses it.
-@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES NO_ACCESS
+@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES READS_VOLUME WRITES_VOLUME MIXES_VALUES NO_ACCESS
 const VERTEX, FRAGMENT, COMPUTING = 0x1, 0x2, 0x4
 struct Binding
     access::Access
@@ -254,16 +256,20 @@ struct Level
 end
 resource(buffer::Integer) = (0, buffer, 0)
 resource(level::Level) = (1, level.texture, level.level)
+# What tells a shader how to mix the values of a texture: those around a place, in proportion to their distance.
+struct Mixer end
+resource(::Mixer) = (2, 0, 0)
 
 "Make a group: the buffers and textures for the bindings of `pipeline`, in their order."
 function group!(list, id, pipeline, resources...)
     return command!(list, GROUP, id, pipeline, length(resources), map(resource, resources))
 end
-function group!(list, id, pipeline, buffers::Union{Vector{UInt32}, List{UInt32}})
-    return command!(list, GROUP, (id, pipeline, length(buffers))) do
+function group!(list, id, pipeline, buffers::Union{Vector{UInt32}, List{UInt32}}, others...)
+    return command!(list, GROUP, (id, pipeline, length(buffers) + length(others))) do
         for buffer in buffers
             word!(list, resource(buffer))
         end
+        word!(list, map(resource, others))
     end
 end
 drop_group!(list, id) = command!(list, DROP_GROUP, id)

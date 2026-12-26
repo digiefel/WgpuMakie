@@ -52,7 +52,7 @@ function large_plots()
     lines!(ax, range(-3, 3; length = 100_000), randn(random, 100_000); linewidth = 2)
     ## Markers beside each other have nearly the same color, so their edges look the same with any graphics driver.
     points = randn(random, Point2f, 260_000) ./ 2
-    scatter!(ax, points; color = first.(points), markersize = 4)
+    scatter!(ax, points; color = first.(points), marker = Rect, markersize = 4)
     return fig, () -> limits!(ax, -1, 2, -2, 1)
 end
 

@@ -77,6 +77,8 @@
 #     └──────────────────┴──────────────────────────────┴──────────────┘
 #     farthest ─────────────────────────────────────────────────▶ nearest
 #
+# With layers, a plot that is drawn whole can start with its last marker, the nearest one, so that the graphics card skips what this one hides.
+#
 # If neither the depth nor layers can decide it, each plot is drawn whole. An example is a mesh scatter plot in a 2D axis, because its
 # meshes have heights of their own.
 #
@@ -104,6 +106,18 @@
 #
 # In a loose cloud, few markers hide others, so the test only costs time, and never more than 2.5 ms.
 const LARGE = 250_000
+# Circles without a stroke have a shorter shader (`ROUND` in `shapes.wgsl`), so drawing hidden ones costs less. The last circle of a flat plot is also
+# drawn first, if the plot has `LARGE_REVERSED` circles or more. The graphics card then skips most pixels of the circles behind it. The same measurement
+# for circles of 9 pixels in a picture of 2560 x 1440. The star marks the way that is used:
+#
+#                  in no order in a plane            a time series             on a sphere       loose in space
+#                  whole  reversed  in parts    whole  reversed  in parts    whole  in parts    whole  in parts
+#     100,000      1.6      1.6 *                 1.6      1.6 *              1.0 *              1.0 *
+#     250,000      3.2      2.9 *     7.2         2.5      1.9 *     6.1      2.1 *    2.6       2.7 *    2.8
+#     1,000,000   15.2     11.0      11.2 *       8.7      5.6      10.5 *    7.5      6.3 *    10.9      7.5 *
+#     3,000,000   59       34        19.5 *      26       15        18.9 *   30       15.6 *    35       18.0 *
+#     10,000,000 211      167        47   *      92       50        36.5 *  127       48.7 *   185       53.3 *
+const LARGE_ROUND, LARGE_REVERSED = 1_000_000, 100_000
 # The segments of a line in space hide each other less than markers do, so they have a limit of their own. A mesh scatter plot counts
 # the triangles of all its meshes. The same measurement, for balls of 98 triangles:
 #
@@ -209,7 +223,7 @@ function is_large(core::At{Core}, plot::At{Plot})
     count <= MOST_PIECES || return false
     kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) || return false
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
-    kind.pieces == EACH_POINT && return count >= LARGE
+    kind.pieces == EACH_POINT && return count >= (features_of(core, plot) & ROUND == 0 ? LARGE : LARGE_ROUND)
     kind.pieces == EACH_SEGMENT && return count >= (plot.is_flat ? LARGE : LARGE_IN_SPACE)
     features_of(core, plot) & BALL == 0 || return true
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
@@ -259,7 +273,7 @@ end
 
 # Decide it for the plots of a group, which are in the order of drawing.
 function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
-    in_parts = as_pixels = false
+    in_parts = as_pixels = reverses = false
     for k in plots
         plot = figure.plots[k]
         scene = figure.scenes[plot.scene]
@@ -270,12 +284,14 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
             as_pixels = true
         elseif is_part(core, plot) && !is_thinned(core, scene, plot)
             in_parts = true
+        elseif is_reversible(core, plot)
+            reverses = true
         end
     end
     ## A graphics card may round the same depth in another way when it computes a marker than when it draws a line. Layers are exact.
-    layers = (in_parts || as_pixels) && find_depths!(core, figure, plots)
+    layers = (in_parts || as_pixels || reverses) && find_depths!(core, figure, plots)
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
-    layers &= in_parts || as_pixels
+    layers &= in_parts || as_pixels || reverses
     if layers
         ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
@@ -315,6 +331,9 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
 end
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || hides(core, plot))
+
+# Whether the last marker of a plot that is drawn whole comes first, once the markers have layers.
+is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && count_pieces(core, plot) >= LARGE_REVERSED && hides(core, plot)
 
 # All triangles between points have one layer, because such a plot is drawn whole.
 count_layers(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_FACE ? 1 : count_pieces(core, plot)
