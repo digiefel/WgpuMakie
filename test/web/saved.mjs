@@ -114,6 +114,14 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
       return canvas.toDataURL().split(',')[1]
     }
   })
+  // The shaders of `cameras` are new, so they are not ready when `draw` runs.
+  check('a figure is drawn while the shaders of another one compile', await page.evaluate(async () => {
+    const { before, cameras } = figures
+    await viewer.compile(before)
+    const compiled = viewer.compile(cameras), waits = viewer.draw(before)
+    await compiled
+    return !waits
+  }))
   /** Draw what a function of the page returns, after it has changed something. */
   const show = async code => Buffer.from(await page.evaluate(`(async () => { const { before, after, cameras, animation } = figures; return await show(...await (${code})()) })()`), 'base64')
 
