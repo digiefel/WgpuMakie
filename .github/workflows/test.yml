@@ -4,8 +4,10 @@
 # its own build and Chrome, so it runs on a developer's computer only.
 name: test
 
+# A push to a branch is tested once it has a pull request. To test it without one, start the workflow by hand.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -50,6 +52,9 @@ jobs:
           version: "1.13"
       - uses: julia-actions/cache@v2
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+        # Julia then compiles only the packages that the next step loads. Makie is not among them.
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: 0
       - run: julia --project=gen/core gen/core/build.jl library
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: julia --project=test/web -e 'using Pkg; Pkg.instantiate()'
@@ -77,6 +82,8 @@ jobs:
           version: "1.13"
       - uses: julia-actions/cache@v2
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: 0
       - run: julia --project=gen/core gen/core/build.jl library
       - run: julia --project=. -e 'using Pkg; Pkg.test(test_args = ["desktop"])'
 
@@ -114,6 +121,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libxkbcommon-x11-0
       # The library of the Julia viewer.
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: 0
       - run: julia --project=gen/core gen/core/build.jl library
       - name: Julia tests
         run: |
