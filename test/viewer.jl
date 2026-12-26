@@ -792,18 +792,20 @@ end
                 clip_planes = [Plane3f(Vec3f(1, 0, 0), -0.5)])
         end,
     ]
+    ## The places where two frames differ, and both colors there.
+    differences(a, b) = [(i, a[i], b[i]) for i in CartesianIndices(a) if a[i] != b[i]]
     for (name, make) in figures
         @testset "$name" begin
             (whole, move_whole), (parts, move_parts) = make(), make()
             one, other = OpenViewer(whole, typemax(Int)), OpenViewer(parts, count - 1)
-            @test draw!(one, whole) == draw!(other, parts)
+            @test differences(draw!(one, whole), draw!(other, parts)) == []
             draw!(other, parts)
             visible, missing = first(count_drawn(other))
             @test 0 < visible < 0.98count && missing == 0
             ## Pieces that were hidden come into sight.
             move_whole()
             move_parts()
-            @test draw!(one, whole) == draw!(other, parts)
+            @test differences(draw!(one, whole), draw!(other, parts)) == []
             @test first(count_drawn(other))[2] > 0
         end
     end
