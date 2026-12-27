@@ -334,13 +334,7 @@ fn share_of(in: Corner) -> f32 {
   color.a *= share;
   //#end
   //#if PAINTED
-  //#if UNDER
-  // The texture begins at the corner of the scene.
-  let at = vec4f(in.at.xy + scene.corner, in.at.zw);
-  //#else
-  let at = in.at;
-  //#end
-  color = repaint(color, shown, at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
+  color = repaint(color, shown, in.at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
   //#end
   //#end
   color.a *= presence_at(in.point);

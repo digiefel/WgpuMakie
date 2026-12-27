@@ -376,13 +376,7 @@ fn fill_color(in: Corner) -> vec4f {
     //#else
     let shown = color.a / max(fill.a, 1e-6);
     //#end
-    //#if UNDER
-    // The texture begins at the corner of the scene.
-    let at = vec4f(in.at.xy + scene.corner, in.at.zw);
-    //#else
-    let at = in.at;
-    //#end
-    color = repaint(color, shown, at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
+    color = repaint(color, shown, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
     //#end
     //#if UNDER
     // A pixel in a corner of the rectangle keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`. An outline can leave so much
