@@ -813,7 +813,8 @@ end
             text!(ax, 0, 0; text = "over", fontsize = 60)
         end,
         "segments in 3D" => () -> space(ax -> linesegments!(ax, repeat(spiral; inner = 2)[2:(end - 1)]; color = repeat(colors; inner = 2)[2:(end - 1)], linewidth = 12)),
-        "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = colors, linewidth = 12)),
+        ## Two neighbors have the same depth at their joint, so either can be on top there. With a slow change of color, that makes no difference.
+        "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = 1:count, colormap = :hsv, linewidth = 12)),
         "markers that others show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
             scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
