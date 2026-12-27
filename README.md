@@ -59,7 +59,10 @@ save("points.html", fig; title = "Ten points")
 ```
 
 The webpage is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
-The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn the 3D scenes of `LScene` by dragging them.
+The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn, move and zoom the 3D scenes of
+`LScene`, and move and zoom flat scenes with `cam2d!`, with a mouse or with fingers. In a flat scene, the left button of the mouse zooms to a rectangle and
+the right button moves, as in an `Axis` of Makie. A finger moves it, or zooms to a rectangle if it rests for a moment first. A double click shows a scene
+as it was saved.
 An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
 
 To show the figure inside another webpage, put both files on the same website, and give the frame the width and height of the figure:
@@ -103,10 +106,10 @@ The viewer draws only when the webpage calls `draw`, so the webpage decides what
 runs, and the webpage then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
 stays the same.
 
-The first picture of a figure needs new shaders, and until they are ready, the canvas keeps the picture before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
+The first frame of a figure needs new shaders, and until they are ready, the canvas keeps the frame before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
 
 A loaded figure has the same structure as in Makie. `content` has its blocks, such as an `Axis` or an `LScene`, and each of these has a `scene` with its `plots`.
-`change` gives a scene or a plot other values, which the next picture shows:
+`change` gives a scene or a plot other values, which the next frame shows:
 
 ```js
 const [ax, space, flat] = sky.content                               // an Axis, an LScene, and an LScene with `cam2d!`
@@ -134,7 +137,7 @@ A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
 and the webpage changes those.
 
 `dataLimits` gives the lowest and the highest y of a plot between two values of x, so that a view can follow the data as the reader zooms. The
-answer comes from the graphics card, one or two pictures later:
+answer comes from the graphics card, one or two frames later:
 
 ```js
 const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)
@@ -159,8 +162,41 @@ socket.onmessage = ({ data }) => {
 }
 ```
 
-A camera moves as in Makie, because the webpage has Makie's own function for it. The limits and the size of an `Axis` can't change, since Makie
-computes its ticks and its layout in Julia. The webpage that `save` writes uses the same functions, so its script is a good start for your own.
+### Turn, move and zoom
+
+A scene has three functions that move its camera. They run Makie's own code, so the same numbers do the same in Julia, where `camera` is
+`cameracontrols(scene)`:
+
+| JavaScript | Julia |
+|---|---|
+| `scene.rotate(0.1, 0.2)` | `rotate_cam!(scene, camera, Vec3d(0.1, 0.2, 0))`, for a 3D scene |
+| `scene.translate(1, 2)` | `translate_cam!(scene, camera, Vec3d(1, 2, 0))` |
+| `scene.zoom(0.9)` | `zoom!(scene, 0.9)` |
+| `scene.zoom([0.9, 1])` | `zoom!(scene, Vec2d(0.9, 1))`, for a flat scene: only x |
+
+Makie has the last two only for 3D scenes, and WgpuMakie adds them for flat scenes with `cam2d!`. JavaScript can also give `zoom` the point of the
+figure that stays where it is, and Julia takes the place of the mouse with `zoom!(scene, camera, 0.9, false, true)`.
+
+Each function is one step, and your code decides which steps a movement of the user makes. For example, a drag with inertia in JavaScript, where `right` and
+`up` are the last movement of the pointer in units of the figure:
+
+```js
+const drag = (right, up) => { scene.rotate(0.008 * up, -0.008 * right); viewer.draw(figure) }
+function glide(right, up) {                                         // when the user lets go
+  if (Math.hypot(right, up) < 0.1) return
+  drag(right, up)
+  requestAnimationFrame(() => glide(0.95 * right, 0.95 * up))
+}
+```
+
+If your webpage is shown inside another website, in an `iframe`, Safari calls `requestAnimationFrame` only 30 times per second until the user's first tap or
+click. The function `later` in `web/saved.js` asks for each frame in another way, which gives 60 FPS there from the start.
+
+`scene.unit` has the width and the height in the data that one unit of the figure shows, so `scene.translate(-right * scene.unit[0], -up * scene.unit[1])`
+moves a scene with the pointer. The script of the webpage that `save` writes, `web/saved.js`, does all this for the mouse and for fingers, and is a
+good start for your own.
+
+The limits and the size of an `Axis` can't change in a saved figure, since Makie computes its ticks and its layout in Julia.
 
 ## The limits of the data in view
 

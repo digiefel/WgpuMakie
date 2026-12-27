@@ -15,7 +15,7 @@
 #
 # A shader can't change an array that it reads, because other pieces still need the old values. So each array that a program writes has a second
 # buffer, its *spare*. The program writes the spare, and then the two change places. The plots use the array as always, and get the new buffer
-# with their next picture:
+# with their next frame:
 #
 #                      program 1         program 1         program 2
 #     cells        A ───────────▶ B  ───────────▶ A
@@ -24,11 +24,11 @@
 # A program can also add to the entries of an array, many pieces to the same entry, for example to count the particles in each cell. For this it
 # has the array itself and not the spare, and needs no order among the pieces.
 #
-# The animation runs by the time that the host tells with each picture, as transitions do. While a transition plays, the
+# The animation runs by the time that the host tells with each frame, as transitions do. While a transition plays, the
 # kept figure still needs its buffers, so an array that both figures have gets another one, as when a message changes it. The transition then
 # goes from the values that the array had to those that the animation gives it meanwhile.
 
-# The most rounds for one picture. A graphics card that can't keep up shows a slower animation, and not ever fewer pictures.
+# The most rounds for one frame. A graphics card that can't keep up shows a slower animation, and not ever fewer frames.
 const MOST_ROUNDS = 4
 # The pieces that a shader computes together, and the most of such groups in a row: see `WgpuMakieWebGPUExt`.
 const TOGETHER_PIECES, MOST_GROUPS = 64, 1024
@@ -161,7 +161,7 @@ end
 
 # ## Running
 
-"Whether the figure has an animation or a painter, so that the next picture is another one although no message came."
+"Whether the figure has an animation or a painter, so that the next frame is another one although no message came."
 is_animated(core::At{Core}) = !isempty(core.states) && is_animated(core.states[1])
 function is_animated(figure::At{Figure})
     for animation in figure.animations
@@ -176,7 +176,7 @@ function advance!(core::At{Core}, figure::At{Figure}, now::Float64)
         animation.exists || continue
         animation.last >= 0 && (animation.due += max(now - animation.last, 0.0) * animation.rate)
         animation.last = now
-        ## A picture of the transition needs the first values at once.
+        ## A frame of the transition needs the first values at once.
         animation.rounds == 0 && is_playing(core) && start_animation!(core, figure, animation)
         ## The time between two refreshes is never quite the same. With a part of a round to spare, a screen with 60 refreshes per second still
         ## gets one round for each, and not none and then two.
@@ -192,7 +192,7 @@ function advance!(core::At{Core}, figure::At{Figure}, now::Float64)
     end
     return nothing
 end
-# Until the first round, each picture computes the first values anew: the host may not have had the shaders for the picture before.
+# Until the first round, each frame computes the first values anew: the host may not have had the shaders for the frame before.
 function start_animations!(core::At{Core}, figure::At{Figure})
     for animation in figure.animations
         animation.exists && animation.rounds == 0 && start_animation!(core, figure, animation)

@@ -16,7 +16,7 @@
 # are places in the colormap, and surfaces inside each other. The last row is mostly for large plots (`large.jl`): a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
 # line, and the choice of its points; `SOLID`, a line or a marker whose triangles are all drawn whole, because nothing shows through them; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
-# `sorted.wgsl`, the one that drops markers of the last picture that are no longer the nearest, and `pixels.wgsl`:
+# `sorted.wgsl`, the one that drops markers of the last frame that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
 # and the second of these two. `PAINTED` is a plot whose colors a function changes: see `paint.jl`. `FROM_TEXTURE` is a volume
 # with its values in a texture, for which the graphics card mixes them. `ROUND` is a circle with sharp edges and no
@@ -32,52 +32,50 @@ const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRE
     LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
     LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
-# A part of a shader's text, for a plot that has the features `with` and none of the features `without`.
-# `Text` is a `String` while Julia compiles the core, and then the place of the text in the table of `constants.jl`.
-struct ShaderPart{Text} <: Record
-    with::Features
-    without::Features
-    text::Text
-end
+# The core has the text of each file once, and leaves out what a plot doesn't need when it writes a shader. In place of a line `//#if`, `//#else` or
+# `//#end`, the text has *marks*, characters that a shader never has. `with` begins lines for plots that have a feature, `without` lines for those that
+# lack it, and `end` ends both:
+#
+#     //#if DASHES          with DASHES
+#     a                     a
+#     //#else               end, without DASHES
+#     b                     b
+#     //#end                end
+#
+# While Julia compiles the core, a mark is a character for private use. In the core it is one byte: `END_MARK`, or the place of the feature in `FEATURES`
+# after `WITH_MARK` or `WITHOUT_MARK`.
+const END_MARK, WITH_MARK, WITHOUT_MARK = 0x01, 0x80, 0xc0
+const PRIVATE = 0xe000
+mark(byte) = Char(PRIVATE + byte)
+as_bytes(text::String) = UInt8[c >= mark(0) ? UInt8(UInt32(c) - PRIVATE) : UInt8(c) for c in text]
 
-# Cut the file `name` into its parts, without comments and indentation. This runs while Julia compiles the package.
-function shader_parts(name)
+# The text of the file `name`, with marks and without comments and indentation. This runs while Julia compiles the package.
+function marked_text(name)
     path = joinpath(@__DIR__, "shaders", name)
     include_dependency(path)
-    parts, open = ShaderPart{String}[], [(Features(0), Features(0))]
-    text = IOBuffer()
-    function cut!()
-        size = position(text)
-        size > 0 && push!(parts, ShaderPart(open[end]..., String(take!(text))))
-        return
-    end
+    text, open = IOBuffer(), Int[]
     for line in eachline(path)
         line = strip(line)
         if startswith(line, "//#if ")
-            cut!()
-            bit = Features(1) << (findfirst(==(line[7:end]), FEATURES)::Int - 1)
-            push!(open, (open[end][1] | bit, open[end][2]))
+            push!(open, findfirst(==(line[7:end]), FEATURES)::Int - 1)
+            print(text, mark(WITH_MARK + open[end]))
         elseif line == "//#else"
-            cut!()
-            with, without = pop!(open)
-            bit = with & ~open[end][1]
-            push!(open, (open[end][1], without | bit))
+            print(text, mark(END_MARK), mark(WITHOUT_MARK + open[end]))
         elseif line == "//#end"
-            cut!()
             pop!(open)
+            print(text, mark(END_MARK))
         else
             line = strip(first(split(line, "//")))
             isempty(line) || println(text, line)
         end
     end
-    cut!()
-    length(open) == 1 || error("$name has an open //#if")
-    return parts
+    isempty(open) || error("$name has an open //#if")
+    return String(take!(text))
 end
 
 # ## Short names
 #
-# A page downloads the text of the shaders, and a browser reads it before it draws. So the core has them with short names and without the
+# A browser downloads the text of the shaders, and reads it before it draws. So the core has them with short names and without the
 # spaces that a shader doesn't need:
 #
 #     in `common.wgsl`    fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
@@ -150,9 +148,21 @@ end
     end
 end
 
-function text!(bytes::List{UInt8}, parts::Constants{<:ShaderPart}, features::Features)
-    for part in parts
-        part.with & ~features == 0 && part.without & features == 0 && text!(bytes, part.text)
+# Write the lines of a marked text for a plot with these features.
+function text!(bytes::List{UInt8}, text::Constants{UInt8}, features::Features)
+    ## How many marks are open, and which one of them hides the lines, or 0.
+    open = hiding = 0
+    for byte in text
+        if byte == END_MARK
+            open == hiding && (hiding = 0)
+            open -= 1
+        elseif byte >= WITH_MARK
+            open += 1
+            has_feature = (features >> (byte & 0x3f)) & 1 == 1
+            hiding == 0 && has_feature != (byte < WITHOUT_MARK) && (hiding = open)
+        elseif hiding == 0
+            push!(bytes, byte)
+        end
     end
     return nothing
 end

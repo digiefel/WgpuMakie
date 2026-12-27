@@ -1,7 +1,7 @@
 # # Transitions with a step
 #
 # When a figure turns into another one, the points of a plot move on straight lines: see `between.jl` of the core. A *step* is a function of Julia that
-# computes any other way for them. The graphics card runs it for each moment that shows, so a million points cost Julia and the page nothing.
+# computes any other way for them. The graphics card runs it for each moment that shows, so a million points cost Julia and the browser nothing.
 #
 #     bend(before, after, moment, i) = …        a function of Julia
 #          │ WebGPU.jl: Julia ──▶ LLVM ──▶ WGSL

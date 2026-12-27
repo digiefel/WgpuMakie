@@ -1,4 +1,4 @@
-// The host of the viewer in a web page. It runs the commands of the viewer core with WebGPU, and knows nothing about plots.
+// The host of the viewer in a browser. It runs the commands of the viewer core with WebGPU, and knows nothing about plots.
 // `commands.jl` explains the commands, which arrive as rows of 32-bit words: an operation, the number of its arguments, and
 // the arguments.
 
@@ -15,9 +15,9 @@ const READS = [
   { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
 ]
 
-/** The graphics card, which all figures of the page share. */
+/** The graphics card, which all figures share. */
 let shared
-// The pipelines of the page, by all that makes them, and the end of the line of shaders that wait to be compiled.
+// The pipelines of all figures, by all that makes them, and the end of the line of shaders that wait to be compiled.
 const pipelines = new Map()
 let compiling = Promise.resolve()
 export function device(fail = console.error) {
@@ -47,17 +47,18 @@ export class Host {
   }
 
   /**
-   * Run commands. New shaders begin to compile first. If `isHidden` then says so, the picture goes to a texture that nobody sees, and the canvas keeps the
-   * one before. Returns what `isHidden` said.
+   * Run commands. New shaders begin to compile first. `isHidden` then gets the pipelines that the commands use. If it says so, the frame goes to a texture
+   * that nobody sees, and the canvas keeps the one before. Returns what `isHidden` said.
    */
   run(words, isHidden = () => false) {
     const floats = new Float32Array(words.buffer, words.byteOffset, words.length)
     const each = f => { for (let at = 0; at < words.length; at += words[at + 1] + 2) f(OPERATIONS[words[at]], at + 2, at + 2 + words[at + 1]) }
     each((operation, from, to) => PIPELINES.has(operation) && operation.call(this, words.subarray(from, to)))
-    const hides = isHidden()
+    const used = new Set()
+    each((operation, from) => USES.has(operation) && used.add(this.pipelines.get(words[from])))
+    const hides = isHidden([...used])
     this.hidden = hides ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
-    this.encoder = this.device.createCommandEncoder()
-    this.pass = this.computing = null
+    this.list = this.pass = this.computing = null
     each((operation, from, to) => PIPELINES.has(operation) || operation.call(this, words.subarray(from, to), floats.subarray(from, to)))
     return hides
   }
@@ -80,7 +81,7 @@ export class Host {
 
   // Compile one shader after another. Safari reports shaders that it got together only when all of them are done, and the
   // core asks for the most visible one first.
-  // The figures of a page share their pipelines: one that another figure has asked for is not compiled again.
+  // The figures share their pipelines: one that another figure has asked for is not compiled again.
   compile(id, words, bindings, code, make) {
     const text = (from, to) => new TextDecoder().decode(new Uint8Array(words.buffer, words.byteOffset + from, to - from).slice())
     // The core writes over the commands before the shader's turn comes.
@@ -100,8 +101,8 @@ export class Host {
     this.pipelines.set(id, pipeline)
     if (!pipeline.made) pipeline.compiled.then(this.ready)
   }
-  /** Whether a shader that the figure asked for is still being compiled. */
-  isCompiling() { return [...this.pipelines.values()].some(({ made, failed }) => !made && !failed) }
+  /** Whether one of these pipelines is still being compiled, or any that the figure asked for. */
+  isCompiling(pipelines = [...this.pipelines.values()]) { return pipelines.some(({ made, failed }) => !made && !failed) }
   /** Resolves when all shaders that the figure asked for are compiled. */
   compiled() { return Promise.all([...this.pipelines.values()].map(pipeline => pipeline.compiled)) }
 
@@ -131,6 +132,11 @@ export class Host {
     this.turn = 1 - this.turn
   }
 
+  /**
+   * The list of commands for the graphics card, which begins with the first one. Many runs have none, because they only write values. Safari takes the graphics card
+   * away from a page after 1000 lists that were never handed in.
+   */
+  get encoder() { return this.list ??= this.device.createCommandEncoder() }
   view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.context.getCurrentTexture()).createView() }
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
@@ -222,6 +228,8 @@ const OPERATIONS = [
   function FINISH() { this.end(); this.takeTurn(); this.device.queue.submit([this.encoder.finish()]) },
 ]
 const PIPELINES = new Set(OPERATIONS.filter(operation => operation?.name.endsWith('PIPELINE')))
+// Those that run a pipeline, whose number comes first.
+const USES = new Set(OPERATIONS.filter(operation => operation?.name.startsWith('DRAW') || operation?.name === 'DISPATCH'))
 
 // Start to draw with a pipeline, if its shader is compiled.
 Host.prototype.use = function (pipeline, group) {
