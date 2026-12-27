@@ -215,6 +215,8 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("written", 1, 0),
     # The strings of a text, for `melting.wgsl`.
     Attribute("strings", 1, 0),
+    # The least opacity that a marker has, 0 if it isn't known.
+    Attribute("faintest", 1, 0),
 ], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")], VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`

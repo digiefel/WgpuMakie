@@ -36,9 +36,11 @@ struct ArrayPart <: Record
     is_first::Bool
     is_shared::Bool
     is_waiting::Bool
+    # Whether the host has two copies of its buffer: see `TAKES_TURNS`.
+    has_copies::Bool
 end
 ArrayPart(buffer, source, size, dims, bytes, made, is_between = false) =
-    ArrayPart(buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false)
+    ArrayPart(buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false, false)
 ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
@@ -72,7 +74,7 @@ struct Selection <: Record
     rest::UInt32
 end
 
-# The texture on which a large line is drawn from its newest segment on, the counters of its pixels, and what puts the line onto the frame: see
+# The texture on which a large plot is drawn from its newest piece on, the counters of its pixels, and what puts the plot onto the frame: see
 # `large.jl`. `size` is that of the scene in pixels, or (0, 0) if nothing of this exists.
 struct Newest <: Record
     size::NTuple{2, Int}
@@ -82,7 +84,7 @@ struct Newest <: Record
     group::UInt32
 end
 
-# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, as a line from its newest segment on, or as pixels, where the markers that are too
+# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, or as pixels, where the markers that are too
 # large for that are drawn as rectangles.
 @enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS NEWEST_FIRST AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
 
@@ -450,6 +452,8 @@ struct Core <: Record
     ranked::Items{Ranked}
     spare_ranked::Items{Ranked}
     group_plots::Items{Int}
+    # The buffers that the last commands read for the last time. The next list drops them, because the graphics card gets the commands only at their end.
+    unused::Items{UInt32}
 end
 
 # Every graphics card allows 128 MB in a buffer.
@@ -468,7 +472,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region)))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{UInt32}(region)))
     push!(core.states, figure)
     return core
 end
@@ -483,7 +487,11 @@ end
 
 # The list of commands, empty if the last one was complete.
 function open_list!(core::At{Core})
-    core.finished && empty!(core.commands)
+    if core.finished
+        empty!(core.commands)
+        foreach(id -> drop_buffer!(core.commands, id), core.unused)
+        empty!(core.unused)
+    end
     core.finished = false
     return core.commands
 end
@@ -640,8 +648,9 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     if array.buffer == 0 || array.bytes != bytes || array.is_kept || array.is_shared
         leave_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
+        array.has_copies = bytes <= LARGEST_COPIED
         ## A buffer cannot be empty.
-        buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX | READ_BACK)
+        buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX | READ_BACK | (array.has_copies ? TAKES_TURNS : 0x0000))
         array.bytes = bytes
         array.made += 1
     end
@@ -649,6 +658,10 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     array.is_copied = false
     return nothing
 end
+
+# Small arrays, such as the ticks of an axis, can change in each frame, and a second copy of them needs little memory. TODO: A large array that changes in each
+# frame still makes the graphics card finish the frame before.
+const LARGEST_COPIED = 2^16
 
 # Figures with equal arrays can use one buffer. Before the message with the array `number` of a new figure comes, let it use the buffer of the array `other` of
 # the figure `from`, so that the host needs no values for it. That fails if this one has other values by now, or none. When one of the two gets new values
@@ -659,6 +672,7 @@ function share_array!(core::At{Core}, state::Int, number::Int, from::Int, other:
     source.is_shared = true
     array.buffer, array.bytes, array.made = source.buffer, source.bytes, 1
     array.is_first = array.is_shared = array.is_waiting = true
+    array.has_copies = source.has_copies
     return true
 end
 

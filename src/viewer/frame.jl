@@ -301,7 +301,8 @@ function count_pieces(core::At{Core}, plot::At{Plot})
     return value_of(plot, kind, kind.roles.segments) > 0 ? points ÷ 2 : max(points - 1, 0)
 end
 
-function features_of(core::At{Core}, plot::At{Plot})
+# `way` is how the plot is drawn: see `Way`.
+function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     kind = KINDS[plot.kind]
     roles = kind.roles
     features = has_painter(plot) ? PAINTED : Features(0)
@@ -325,11 +326,11 @@ function features_of(core::At{Core}, plot::At{Plot})
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
     ## Separate segments, such as the lines of a grid, have no joints, so each of them can be drawn whole even if something shows through it.
-    if kind.pieces == EACH_SEGMENT && !plot.opaque && value_of(plot, kind, roles.segments) > 0 && plot.way != NEWEST_FIRST && features & (DASHES | PAINTED) == 0
+    if kind.pieces == EACH_SEGMENT && !plot.opaque && value_of(plot, kind, roles.segments) > 0 && way != NEWEST_FIRST && features & (DASHES | PAINTED) == 0
         features |= SOLID
     end
     ## A painter can make a pixel see-through.
-    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through
+    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && way != NEWEST_FIRST && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through
         if features & (RIM | PRESENCE | WRITTEN | DASHES) == 0 && has_plain_shape(plot, kind)
             features = features & ~CURVES | SOLID
         elseif kind.pieces == EACH_POINT
@@ -345,9 +346,10 @@ function features_of(core::At{Core}, plot::At{Plot})
     end
     ## A shader for circles alone is shorter and faster, but it draws nothing else.
     plot.shares && count_pieces(core, plot) < MANY_LAYERS && (features &= ~ROUND)
-    plot.way == IN_PARTS && (features |= LISTED)
-    plot.way == WITH_FEWER_POINTS && (features |= THINNED)
-    kind.pieces == EACH_SEGMENT && features & SOLID == 0 && (features |= plot.way == NEWEST_FIRST ? UNDER : HARD)
+    way == IN_PARTS && (features |= LISTED)
+    way == WITH_FEWER_POINTS && (features |= THINNED)
+    way == NEWEST_FIRST && (features |= UNDER)
+    kind.pieces == EACH_SEGMENT && features & (SOLID | UNDER) == 0 && (features |= HARD)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
     reads_texture(core, plot) && (features |= FROM_TEXTURE)

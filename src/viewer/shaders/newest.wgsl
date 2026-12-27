@@ -1,4 +1,4 @@
-// The end of a large line that was drawn from its newest segment on: see "Lines from the newest segment on" in `large.jl`.
+// The end of a plot that was drawn from its newest piece on: see "Plots from the newest piece on" in `large.jl`.
 
 //#if FIRST
 // Mark each pixel that took no more segments, with an opacity above 1.

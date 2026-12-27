@@ -94,7 +94,7 @@
 # color and the width have to be the same all along the line, and it can't have dashes, because they follow the
 # length through all points.
 
-# ## Lines from the newest segment on
+# ## Plots from the newest piece on
 #
 # A line with transparency gets darker where it crosses itself, and in a dense one, thousands of segments can lie on a pixel. But after the newest
 # ones, nothing shows through any more. So such a line is drawn on a texture of its own, the newest segment first and each other one under it. Every
@@ -105,17 +105,25 @@
 #     counter                           2             1             0
 #
 # Then the pixels whose counter is at 0 become opaque in the color that they have, because the segments that they didn't take look like those above
-# them. At last, `newest.wgsl` puts the texture onto the frame, in the layer of the line. Milliseconds for a frame of a line of 1 million points,
-# dashed, with the opacity 0.3 and a color for each point, 2560 x 1440 pixels and an M1 Pro:
+# them. At last, `newest.wgsl` puts the texture onto the frame, in the layer of the line. An opaque line is one with the opacity 1, whose counters
+# start lower. Markers with transparency are drawn in the same way. Milliseconds for a frame of 1 million points with a color for each, 2560 x 1440
+# pixels and an M1 Pro:
 #
-#                                                   noise around a curve    random walk    curve
-#     all segments, with 4 places in each pixel     414                     59             39
-#     from the newest segment on                    10                      6.2            3.9
+#                                                         all pieces    from the newest on
+#     line, noise around a curve, dashed, opacity 0.3     414             8.3
+#     line, noise around a curve, opaque                   34             5.1
+#     line, random walk, opaque                             7.5           4.1
+#     circles of 9 pixels along a noisy curve, 0.3         33             5.5
+#     circles of 9 pixels at random places, 0.3            21            15
+#     stars of 20 pixels at random places, 0.3            190           100
 #
 # Two things make most of the difference between 10 and 26 ms for the noise: a short shader for the pixels, and few numbers that the corners pass to it.
 #
-# So the shader for the pixels may never leave a pixel out, or the card could skip none before it: it gives those between two dashes no color, and
-# they count as well. In space, a nearer segment can be older, so there a line is drawn whole.
+# A graphics card is fastest if the shader for the pixels never leaves a pixel out. The one for lines gives those between two dashes no color, and
+# they count as well. But the empty corners of circles may not count: along a dense curve they can be all that a pixel gets before its counter is
+# at 0. So the shader for markers leaves them out. Opaque markers gain nothing, because the depth already skips what lies behind them.
+#
+# In space, a nearer piece can be older, so there a plot is drawn whole.
 
 # The fewest pieces of a plot that is drawn in parts. A smaller plot is drawn whole, because the test can take longer than drawing the
 # hidden pieces. Milliseconds for a picture of 3000 x 1726 pixels, with an M1 Pro:
@@ -212,7 +220,7 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     roles = kind.roles
     count = count_pieces(core, plot)
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE
-    count >= fewest && features_of(core, plot) & SOLID != 0 && value_of(plot, kind, roles.shape) == FAST_PIXEL || return ALL_PIECES
+    count >= fewest && features_of(core, plot, ALL_PIECES) & SOLID != 0 && value_of(plot, kind, roles.shape) == FAST_PIXEL || return ALL_PIECES
     16 * prod(pixels_of(core, scene)) <= core.largest_buffer || return ALL_PIECES
     ## The sides of the markers have to be those of the screen.
     first = 4 * place(kind, roles.rotation)
@@ -248,9 +256,11 @@ function is_large(core::At{Core}, plot::At{Plot})
     kind, count = KINDS[plot.kind], count_pieces(core, plot)
     count <= MOST_PIECES || return false
     kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) || return false
+    ## A line in a plane is drawn from its newest segment on.
+    kind.pieces == EACH_SEGMENT && plot.is_flat && return false
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
-    kind.pieces == EACH_POINT && return count >= (features_of(core, plot) & (SOLID | ROUND) == 0 ? LARGE : LARGE_SHORT)
-    kind.pieces == EACH_SEGMENT && return count >= (plot.is_flat ? LARGE : LARGE_IN_SPACE)
+    kind.pieces == EACH_POINT && return count >= (features_of(core, plot, ALL_PIECES) & (SOLID | ROUND) == 0 ? LARGE : LARGE_SHORT)
+    kind.pieces == EACH_SEGMENT && return count >= LARGE_IN_SPACE
     features_of(core, plot) & BALL == 0 || return true
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
 end
@@ -268,10 +278,11 @@ function are_small_balls(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     return core.px * scene.area[4] / 2 * radius * root(up[2]^2 + up[6]^2 + up[10]^2) <= LARGEST_BALL * distance
 end
 
-# Whether nothing shows through a piece of the plot, not even at its edges.
-function hides(core::At{Core}, plot::At{Plot})
+# Whether nothing shows through a piece of the plot, not even at its edges. On a texture of its own, a plot has soft edges.
+hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && can_hide(core, plot)
+function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.see_through || return false
-    features = features_of(core, plot)
+    features = features_of(core, plot, ALL_PIECES)
     return features & SOLID != 0 || features & HARD != 0 && KINDS[plot.kind].pieces != EACH_SEGMENT || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
 
@@ -357,10 +368,10 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     return nothing
 end
 
-is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || hides(core, plot))
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || can_hide(core, plot))
 
 # Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
-is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && hides(core, plot)
+is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && can_hide(core, plot)
 
 # Change number `i` of an attribute that has one value for the whole plot.
 function set_value!(plot::At{Plot}, attribute, i::Int, value::Float32)
@@ -389,13 +400,13 @@ end
 function keeps_order(core::At{Core}, figure::At{Figure}, plots::List{Int}, layers::Bool)
     for (n, k) in enumerate(plots)
         plot = figure.plots[k]
-        hides(core, plot) || continue
+        can_hide(core, plot) || continue
         in_line = !layers && looks_along_axis(figure.scenes[plot.scene], plot)
         ## Two pieces of it can have one depth, and then the later one has to be on top.
         in_line && is_large(core, plot) && return false
         for i in 1:(n - 1)
             before = figure.plots[plots[i]]
-            (hides(core, before) || before.see_through) && continue
+            (can_hide(core, before) || before.see_through) && continue
             in_line && looks_along_axis(figure.scenes[before.scene], before) && return false
         end
     end
@@ -454,7 +465,7 @@ function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
     count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE):MOST_PIECES || return false
     (has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
-    hides(core, plot) || return false
+    can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
 end
@@ -557,7 +568,7 @@ find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS |
 function can_keep_nearest(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
-    kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && hides(core, plot) && features_of(core, plot) & (RIM | PICTURE) == 0 || return false
+    kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && can_hide(core, plot) && features_of(core, plot) & (RIM | PICTURE) == 0 || return false
     has_array(plot, roles.color) && !plot.has_layers && return false
     (has_array(plot, roles.size) || has_array(plot, roles.rotation) || has_array(plot, roles.outline)) && return false
     ## A picture of 4000 x 2500 pixels needs 180 MB, and some graphics cards allow only 128 in a buffer.
@@ -603,25 +614,26 @@ function choose_points!(core::At{Core})
     return nothing
 end
 
-# ### Lines from the newest segment on
+# ### Plots from the newest piece on
 
-# Whether a line is large, and something shows through it. The nearer one of two crossing segments has to be the newer one, so its scene can have
-# no depth: see `choose_ways!`.
-can_go_under(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_SEGMENT && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
-    !plot.see_through && !plot.overdraw && (!plot.opaque || features_of(core, plot) & SOLID == 0)
+# Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
+# can have no depth: see `choose_ways!`.
+can_go_under(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
+    !plot.see_through && !plot.overdraw && (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
 
-# After how many segments a pixel takes no more of them. A faint line needs more until nothing shows through, and so does a thin one, which covers
-# only a part of most pixels. A counter goes only to 255, so a line that needs more, or whose opacity isn't known, has none.
+# After how many pieces a pixel takes no more of them. A faint plot needs more until nothing shows through, and so does a thin line or a small marker,
+# which covers only a part of most pixels. A counter goes only to 255, so a plot that needs more, or whose opacity isn't known, has none.
 function most_layers(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     has_array(plot, roles.presence) || has_painter(plot) ? (return typemax(Int)) : nothing
-    width = core.px * value_of(plot, kind, roles.largest) * value_of(plot, kind, roles.share_of_width)
+    width = kind.pieces == EACH_SEGMENT ? core.px * value_of(plot, kind, roles.largest) * value_of(plot, kind, roles.share_of_width) :
+        has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
     opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * width / (width + 1)
     return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
 end
 
-# Draw each large line that changed or moved on the screen.
+# Draw each such plot that changed or moved on the screen.
 function draw_newest!(core::At{Core})
     figure, list = core.figure, core.commands
     for i in figure.order, k in figure.scenes[i].plots

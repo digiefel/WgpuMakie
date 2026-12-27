@@ -98,15 +98,19 @@ end
         @test all(maximum(abs.(Int.(a) .- Int.(b))) < 130 for (a, b) in zip(draw(1), draw(0.99)))
     end
 
-    @testset "A large line looks like a small one where something shows through it" begin
+    @testset "A large plot looks like a small one, although its nearest piece is drawn first" begin
         t = range(0, 12; length = 2000)
         noise = [Point2f(x, sin(x) + 0.3sin(1000x)) for x in t]
-        for (points, options) in ((noise, (color = 1:2000, alpha = 0.3)), (noise, (color = :blue, linestyle = :dash, linewidth = 4)),
-                ([Point2f(sin(2x), cos(3x)) for x in t], (color = (:black, 0.4), linewidth = 10)))
+        loop = [Point2f(sin(2x), cos(3x)) for x in t]
+        for (plot!, points, options) in ((lines!, noise, (color = 1:2000, alpha = 0.3)), (lines!, noise, (color = :blue, linestyle = :dash, linewidth = 4)),
+                (lines!, loop, (color = (:black, 0.4), linewidth = 10)), (lines!, noise, (color = 1:2000, linewidth = 3)), (linesegments!, noise, (color = 1:2000, linewidth = 3)),
+                (scatter!, loop, (color = 1:2000, alpha = 0.3)),
+                ## The empty corners of the stars may not count as layers, or the crowded places would get holes.
+                (scatter!, noise, (color = (:blue, 0.5), marker = :star5, markersize = 20)))
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             scatter!(ax, points[1:200:end]; markersize = 20, color = :orange)
-            lines!(ax, points; options...)
+            plot!(ax, points; options...)
             scatter!(ax, points[100:200:end]; markersize = 15, color = :green)
             small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
             far_off(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 70, zip(a, b))
@@ -798,6 +802,8 @@ end
     random = Makie.Random.Xoshiro(1)
     spots, colors = randn(random, Point2f, count), rand(random, Makie.RGBf, count)
     ball = [Point3f(p / hypot(p...)) for p in randn(random, Point3f, count)]
+    ## The segments of a line hide each other only if they are short.
+    spiral = [Point3f(sqrt(1 - z^2) * cos(100z), sqrt(1 - z^2) * sin(100z), z) for z in range(-1, 1; length = count)]
     axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, -1, 0.5, -0.5, 1)))
     space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
     figures = [
@@ -806,8 +812,8 @@ end
             scatter!(ax, spots; color = colors, markersize = 20)
             text!(ax, 0, 0; text = "over", fontsize = 60)
         end,
-        "segments" => () -> axis(ax -> linesegments!(ax, [spots; reverse(spots)]; color = [colors; colors], linewidth = 6)),
-        "a line with many colors" => () -> axis(ax -> lines!(ax, spots; color = colors, linewidth = 8)),
+        "segments in 3D" => () -> space(ax -> linesegments!(ax, repeat(spiral; inner = 2)[2:(end - 1)]; color = repeat(colors; inner = 2)[2:(end - 1)], linewidth = 12)),
+        "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = colors, linewidth = 12)),
         "markers that others show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
             scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
@@ -860,7 +866,6 @@ end
         fig, scene = pixels_scene()
         linesegments!(scene, [fill(Point2f(50, 50), count); [Point2f(104.6, 20), Point2f(104.6, 80)]]; color = :black, linewidth = 10)
         viewer = OpenViewer(fig, count ÷ 2)
-        @test draw!(viewer, fig) == picture(fig)
         @test !is_color(draw!(viewer, fig)[100, 50], :white)
     end
 

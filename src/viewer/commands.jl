@@ -115,6 +115,9 @@ end
 # What a buffer or a texture is for. The numbers are those of WebGPU.
 # The host copies a buffer with `READ_BACK` for itself: see `limits.jl`. A test reads others back, too.
 const READ_BACK, INDEX, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0040, 0x0080, 0x0100
+# Not in WebGPU: the buffer gets new values in many frames, as each `UNIFORM` does, and no shader writes into it. The host then makes two, so that the
+# graphics card can still read one while the next values come: see "Two copies" in `host.jl`.
+const TAKES_TURNS = 0x00010000
 const COPIED, TEXTURE_BINDING, STORAGE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0008, 0x0010
 
 "Make a buffer of `size` bytes on the graphics card."

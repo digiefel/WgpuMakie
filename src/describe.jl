@@ -735,7 +735,13 @@ function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
     else
         push!(attributes, "shape" => attr[:marker][] isa Makie.FastPixel ? 6 : shape)
     end
+    push!(attributes, "faintest" => faintest_marker(Dict(attributes)))
     return "shapes", attributes
+end
+# The least opacity of a marker, which its stroke can have too. A glow fades out, and a picture can have any opacity, so there it isn't known.
+function faintest_marker(attributes)
+    attributes["glowwidth"] > 0 || haskey(attributes, "region") ? (return 0.0f0) : nothing
+    return attributes["strokewidth"] == 0 ? faintest(attributes) : min(faintest(attributes), faintest(attributes["strokecolor"]))
 end
 # The formulas of these two take the graphics card far less time for each pixel than the curves of their outline.
 const CIRCLE, SQUARE = Makie.to_spritemarker(:circle), Makie.to_spritemarker(:rect)

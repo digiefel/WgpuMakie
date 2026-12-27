@@ -27,7 +27,7 @@ c_value(::Type{T}, value) where {T} = value isa T ? value : as(T, value)
 view_of(text::Letters) = C.WGPUStringView(Ptr{Cchar}(place_of(text)), length(text) % Csize_t)
 
 # The numbers of the C headers that the binding lacks, because the headers make them variables.
-const MAP_READ, COPY_TARGET = 0x0001, 0x0008    # what a buffer is for
+const MAP_READ, COPY_SOURCE, COPY_TARGET = 0x0001, 0x0004, 0x0008    # what a buffer is for
 const DRAW_ON = 0x0010                         # what a texture is for
 const EVERY_COLOR = 0x000f
 
