@@ -160,7 +160,7 @@ export async function showPictures(stage, ...names) {
 export const scrolling = {
   pause: 35, // how far a locked section scrolls while a finished picture stands still
   change: 60, // how far it scrolls from one picture to the next
-  pull: 0.15, // the part of a change from which the page goes on to a finished picture: 1 is everywhere, 0 is nowhere
+  pull: 0.15, // how close the next picture must be for the page to go on to it, as a part of a change: 0 is never
   each: true, // whether one swipe stops at the next picture, however fast it is
   follow: 0.4, // how many seconds the picture of a locked section is behind the page
   followFreely: 0.2, // the same for the other sections
@@ -209,12 +209,13 @@ export function way(section) {
       const start = first + k * (pause + change) - skipped(), top = Math.max(start, 0), pauses = start + pause - top
       if (even) { put(section, 'rest', top - 10, 120); continue }
       if (!locked) { put(section, 'rest', top, 100 + pauses); continue }
-      // The page scrolls freely inside of a place that is taller than the window, so the last place reaches to the end of the page.
-      const last = k === count - 1, rest = put(last ? main : section, 'rest lock', top, last ? 0 : 100 + pauses)
-      rest.style.scrollSnapStop = scrolling.each ? 'always' : 'normal'
-      // Where the page may also end in the middle of a change, there is a place at each hundredth of the window.
-      const caught = (scrolling.pull * change) / 2
-      for (let at = caught; !last && scrolling.pull < 1 && at <= change - caught; at++) put(section, 'lock', top + pauses + at, 101)
+      // A fast swipe stops in the middle of the pause at each picture. After the last picture the page scrolls freely, as it does inside of a
+      // place that is taller than the window.
+      const last = k === count - 1, middle = top + pauses / 2
+      put(last ? main : section, 'rest picture', top, last ? 0 : 100 + pauses)
+      put(last ? main : section, 'lock', middle, last ? 0 : 1).style.scrollSnapStop = scrolling.each ? 'always' : 'normal'
+      // The page may also end anywhere between two pictures, so there is a place at each hundredth of the window.
+      for (let at = 1; !last && at < pause / 2 + change + pause / 2; at++) put(section, 'lock', middle + at, 1)
     }
     if (locked) document.documentElement.classList.toggle('snaps', scrolling.pull > 0)
   }
