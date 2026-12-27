@@ -126,7 +126,7 @@ show_value(v) = v isa Dict ? "array $(Int(v["array"]))" : v isa AbstractVector ?
 function message!(f, message; at = (80, 610), lit = "")
     x, y = at
     box!(f, (x, y - 318), (500, 340), "message")
-    fields = [("op", message["op"]), ("kind", message["kind"]), ("visible", message["visible"])]
+    fields = [("op", message["op"]), ("kind", message["kind"]), ("opaque", message["opaque"])]
     append!(fields, [(k, message["attributes"][k]) for k in ("position", "size", "color", "strokewidth", "space")])
     for (n, (name, value)) in enumerate(fields)
         code!(f, name, (x + 24, y - 38 * n + 18); size = 19, color = name == lit ? ORANGE : DIM, name = "field $name", change = :fade)
@@ -190,10 +190,10 @@ const COMMANDS = with_theme(THEME) do
     list
 end
 println(length(COMMANDS), " commands")
-# What each command draws, in the order of the list: the arguments of DRAW are a pipeline, a group, the corners of a piece, and the number of pieces.
+# What each command draws, in the order of the list: the arguments of DRAW are a pipeline, a group, the corners of a piece, the number of pieces, and the first piece.
 const PARTS = ["", "", "background", "3 lines of the grid", "3 lines of the grid", "4 letters", "8 letters", "3 ticks", "3 ticks", "1 line", "1 line", "", "40 markers", "", ""]
 @assert [name for (name, _) in COMMANDS] == ["RENDER"; "VIEWPORT"; "DRAW_INDEXED"; fill("DRAW", 8); "VIEWPORT"; "DRAW"; "VIEWPORT"; "FINISH"]
-@assert [last(a) for (name, a) in COMMANDS if name == "DRAW"] == [3, 3, 4, 8, 3, 3, 1, 1, 40]
+@assert [a[4] for (name, a) in COMMANDS if name == "DRAW"] == [3, 3, 4, 8, 3, 3, 1, 1, 40]
 const PICTURE = ((640, 180), (560, 400))
 function commands!(f, done)
     box!(f, (70, 105), (460, 560), "list")
