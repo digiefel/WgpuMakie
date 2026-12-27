@@ -33,9 +33,11 @@ mutable struct KnownPlot
     shows::Bool
     @atomic changed::Bool
     listener::Any
+    # The last message about it.
+    const message::Vector{UInt8}
 end
 function KnownPlot(plot, description)
-    known = KnownPlot(plot, 0, 0, 0, false, true, nothing)
+    known = KnownPlot(plot, 0, 0, 0, false, true, nothing, UInt8[])
     ## Before the listener of Makie, which removes most of the names.
     known.listener = on(_ -> (@atomic known.changed = true; mark!(description)), plot.attributes.onchange; priority = 1000)
     return known
@@ -198,7 +200,7 @@ function describe_scenes!(description::Description, root::Scene, over = ())
     end
     remove_missing!(description, scenes, plots)
     put_array!(description, OUTLINES, all_outlines(description))
-    put_if_new!(description, UInt32(0)) do
+    put_if_new!(batch, last_message(description, UInt32(0))) do
         message = open_message!(batch, "put_figure")
         floats!(batch, "size", widths(Makie.viewport(root)[]), 2)
         name!(batch, "scenes")
@@ -209,13 +211,12 @@ function describe_scenes!(description::Description, root::Scene, over = ())
     return frame(batch)
 end
 
-# Write one message with `put!`, and take it back if the last one about the scene `number` was the same.
-function put_if_new!(put!, description::Description, number::UInt32)
-    batch = description.batch
+last_message(description::Description, scene::UInt32) = get!(() -> UInt8[], description.sent, scene)
+# Write one message with `put!`, and take it back if it is the same as the `last` one about this part.
+function put_if_new!(put!, batch::Batch, last::Vector{UInt8})
     start, messages = batch.used, batch.messages
     put!()
     message = view(batch.bytes, (start + 1):batch.used)
-    last = get!(() -> UInt8[], description.sent, number)
     if message == last
         batch.used, batch.messages = start, messages
     else
@@ -277,7 +278,7 @@ function put_scenes!(description::Description, scene::Scene, parent, scenes, plo
     number = get!(() -> new_number!(description, :scene), description.scenes, id)
     get!(() -> listen(scene, description), description.listeners, id)
     push!(scenes, number)
-    put_if_new!(() -> put_scene!(description.batch, scene, number, parent, get(description.names, id, nothing), get(description.movable, id, nothing)), description, number)
+    put_if_new!(() -> put_scene!(description.batch, scene, number, parent, get(description.names, id, nothing), get(description.movable, id, nothing)), description.batch, last_message(description, number))
     order = Ref(0)
     foreach(plot -> put_plots!(description, scene, number, plot, order, plots), scene.plots)
     foreach(child -> put_scenes!(description, child, number, scenes, plots), scene.children)
@@ -394,12 +395,16 @@ function forget!(description::Description)
     return
 end
 
-# Put a plot, or remove it if it has nothing to draw, such as a text without letters.
+# Put a plot, or remove it if it has nothing to draw, because it is invisible or a text without letters. A browser gets the
+# invisible ones too, because JavaScript can show them without Makie.
 function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     plot = known.plot
     attr = plot.attributes
-    add_computations!(scene, plot, attr)
-    kind, attributes = plot_attributes(description, scene, plot, attr)
+    kind = nothing
+    if attr[:visible][] || description.transitions
+        add_computations!(scene, plot, attr)
+        kind, attributes = plot_attributes(description, scene, plot, attr)
+    end
     if isnothing(kind)
         known.shows && remove_part!(description, "remove_plot", :plot, known.number)
         known.shows = false
@@ -408,6 +413,7 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     if !known.shows
         known.number = new_number!(description, :plot)
         known.shows = true
+        empty!(known.message)
     end
     append!(attributes, every_plot(attr))
     batch, id = description.batch, UInt64(objectid(plot))
@@ -416,6 +422,14 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     isnothing(playing) || (attributes = animated(playing, attributes))
     ## The outlines go last, when all plots have added theirs.
     foreach(((name, value),) -> name == "outlines" || put_array!(description, (id, name), value), attributes)
+    ## Often only the values in its arrays are new.
+    put_if_new!(() -> put_plot!(description, known, kind, attributes, playing, painter), batch, known.message)
+    isnothing(playing) || put_animation!(description, playing, id)
+    return
+end
+function put_plot!(description::Description, known::KnownPlot, kind, attributes, playing, painter)
+    batch, plot = description.batch, known.plot
+    attr, id = plot.attributes, UInt64(objectid(plot))
     message = open_message!(batch, "put_plot")
     field!(batch, "number", known.number)
     field!(batch, "kind", kind)
@@ -427,18 +441,18 @@ function put_plot!(description::Description, scene::Scene, known::KnownPlot)
         transition = transition_of(plot)
         put_step!(batch, transition.step)
         put_painter!(batch, "passing", transition.painter)
+        field!(batch, "visible", Bool(attr[:visible][]))
     end
-    field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
-    field!(batch, "opaque", hides_background(plot, Dict(attributes)))
+    by_name = Dict(attributes)
+    field!(batch, "opaque", hides_background(plot, by_name))
     field!(batch, "see_through", Bool(attr[:transparency][]))
-    plane = plane_of(kind, Dict(attributes))
+    plane = plane_of(kind, by_name)
     isnothing(plane) || !isnothing(playing) && leaves_plane(playing) || field!(batch, "plane", plane)
     list = open!(batch, "attributes")
     foreach(((name, value),) -> put_attribute!(description, id, name, value), attributes)
     close!(batch, list)
     close!(batch, message)
-    isnothing(playing) || put_animation!(description, playing, id)
     return
 end
 
@@ -480,7 +494,8 @@ function put_ticks!(batch, name, values::Vector)
     return
 end
 
-const AttributeList = Vector{Pair{String, Any}}
+# `Attribute[…]` says the type of a list, so that Julia doesn't search for it in each frame.
+const Attribute = Pair{String, Any}
 
 # An array goes in a message of its own, if the viewer lacks this version of it.
 put_array!(description::Description, key, value) = nothing
@@ -555,11 +570,11 @@ largest(values) = isempty(values) ? 0.0f0 : maximum(largest, values)
 
 # What `EVERY_PLOT` in `kinds.jl` lists.
 function every_plot(attr)
-    attributes = AttributeList([
+    attributes = Attribute[
         "model" => attr[haskey(attr, :model_f32c) ? :model_f32c : :model][],
         "space" => space_number(attr[:space][]),
         "depth_shift" => attr[:depth_shift][],
-    ])
+    ]
     count = Int(attr[:uniform_num_clip_planes][])
     if count > 0
         push!(attributes, "clip_planes" => Many{Float32}(attr[:uniform_clip_planes][][1:count], 4, version(attr, :uniform_clip_planes, :uniform_num_clip_planes)))
@@ -577,20 +592,20 @@ colors(attr, name, color) = rgbaf(color)
 
 function plot_colors(attr)
     color = colors(attr, :scaled_color, plot_color(attr))
-    attributes = AttributeList(["color" => color])
+    attributes = Attribute["color" => color]
     return color isa Many{Float32} ? append!(attributes, colormap(attr)) : attributes
 end
 function colormap(attr)
-    haskey(attr, :alpha_colormap) && !isnothing(attr[:scaled_colorrange][]) || return AttributeList()
+    haskey(attr, :alpha_colormap) && !isnothing(attr[:scaled_colorrange][]) || return Attribute[]
     shown(name) = (color = value_or(attr, name, nothing); color isa Colorant ? color : RGBAf(0, 0, 0, 0))
-    return AttributeList([
+    return Attribute[
         "colormap" => Many{UInt8}([rgbaf(color) for color in attr[:alpha_colormap][]], 4, version(attr, :alpha_colormap)),
         "colorrange" => Vec2f(attr[:scaled_colorrange][]),
         "lowclip" => shown(:lowclip_color),
         "highclip" => shown(:highclip_color),
         "nan_color" => shown(:nan_color),
         "nearest" => value_or(attr, :color_mapping_type, Makie.continuous) !== Makie.continuous,
-    ])
+    ]
 end
 
 # Whether each piece of the plot hides what is behind it. A color that shows nothing, such as Makie's default for missing
@@ -644,13 +659,13 @@ function add_computations!(scene, @nospecialize(plot::Union{Lines, LineSegments}
 end
 
 function plot_attributes(description, scene, @nospecialize(plot::Union{Lines, LineSegments}), attr)
-    attributes = AttributeList([
+    attributes = Attribute[
         "position" => each(attr, :positions_transformed_f32c, 3),
         "width" => each(attr, :uniform_linewidth, 1),
         "largest" => largest(attr[:uniform_linewidth][]),
         "cap" => Float32(_linecap_code(attr[:linecap][])),
         "segments" => plot isa LineSegments,
-    ])
+    ]
     pattern = attr[:uniform_pattern][]
     pattern isa ShaderAbstractions.AbstractSampler && (pattern = pattern.data)
     if pattern isa AbstractArray
@@ -674,7 +689,7 @@ end
 
 function markers(attr, markerspace, rotation)
     turned = attr[rotation][]
-    return AttributeList([
+    return Attribute[
         "size" => each(attr, :quad_scale, 2),
         "offset" => each(attr, :quad_offset, 2),
         "marker_offset" => each(attr, :marker_offset, 3),
@@ -685,7 +700,7 @@ function markers(attr, markerspace, rotation)
         "strokewidth" => _scalar_width_value(attr[:strokewidth][]),
         "glowwidth" => _scalar_width_value(attr[:glowwidth][]),
         "glowcolor" => rgbaf(attr[:glowcolor][]),
-    ])
+    ]
 end
 
 function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
@@ -721,7 +736,7 @@ const CIRCLE, SQUARE = Makie.to_spritemarker(:circle), Makie.to_spritemarker(:re
 share_of_quad(atlas, path) = 1 / maximum(Makie.bezierpath_pad_scale_factor(atlas, path))
 
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), attr)
-    isempty(attr[:glyphindices][]) && return nothing, AttributeList()
+    isempty(attr[:glyphindices][]) && return nothing, Attribute[]
     attributes = markers(attr, space_number(attr[:markerspace][]), :text_rotation)
     push!(attributes,
         "position" => each(attr, :per_char_positions_transformed_f32c, 3),
@@ -896,17 +911,17 @@ end
 
 function in_light(attr)
     names = (:diffuse, :specular, :shininess, :backlight)
-    return AttributeList(["shading" => attr[:use_shading][]; [string(name) => attr[name][] for name in names]])
+    return Attribute["shading" => attr[:use_shading][]; [string(name) => attr[name][] for name in names]]
 end
 uv_transform_4x4(m) = Makie.Mat4f(m[1:3, 1]..., 0, m[1:3, 2]..., 0, m[1:3, 3]..., 0, 0, 0, 0, 1)
 
 function triangles_between(attr, positions, faces, uvs, uv_transform, changes, interpolate)
-    attributes = AttributeList([
+    attributes = Attribute[
         "position" => Many{Float32}(positions, min(3, length(eltype(positions))), changes),
         "faces" => Many{UInt32}(triangles(faces), 3, changes),
         "uv_transform" => uv_transform_4x4(uv_transform),
         "interpolate" => interpolate,
-    ])
+    ]
     isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, changes))
     return "triangles", append!(attributes, plot_colors(attr))
 end
@@ -936,13 +951,13 @@ end
 
 function normals(attr, name)
     values = value_or(attr, name, nothing)
-    return isnothing(values) ? AttributeList() : AttributeList(["normal" => Many{Float32}(values, 3, version(attr, name))])
+    return isnothing(values) ? Attribute[] : Attribute["normal" => Many{Float32}(values, 3, version(attr, name))]
 end
 
 function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), attr)
     turned = attr[rotation_name(attr)][]
     low, high, is_ball = box_and_ball(attr[:vertex_position][], attr[:faces][], value_or(attr, :normal, nothing))
-    attributes = AttributeList([
+    attributes = Attribute[
         "position" => each(attr, :positions_transformed_f32c, 3),
         "size" => each(attr, :markersize, 3),
         "rotation" => turned isa Number ? Makie.to_rotation(Float32(turned)) : each(attr, rotation_name(attr), 4),
@@ -955,7 +970,7 @@ function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), a
         "ball" => is_ball ? usual_ball(attr, (high[1] - low[1]) / 2) : Vec4f(0),
         "uv_transform" => uv_transform_4x4(_to_mat3(attr[:pattern_uv_transform][])),
         "interpolate" => value_or(attr, :interpolate, false),
-    ])
+    ]
     uvs = attr[:uv][]
     isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, version(attr, :uv)))
     return "meshes", append!(attributes, normals(attr, :normal), in_light(attr), plot_colors(attr))
@@ -987,12 +1002,12 @@ end
 
 function box(attr, values)
     sides = (attr[:x][], attr[:y][], attr[:z][])
-    return AttributeList(["low" => Vec3f(first.(sides)), "high" => Vec3f(last.(sides)), "counts" => Vec3f(size(values))])
+    return Attribute["low" => Vec3f(first.(sides)), "high" => Vec3f(last.(sides)), "counts" => Vec3f(size(values))]
 end
 
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Volume), attr)
     values = attr[:volume][]
-    isempty(values) && return nothing, AttributeList()
+    isempty(values) && return nothing, Attribute[]
     attributes = append!(box(attr, values), in_light(attr))
     push!(attributes, "color" => colors(attr, :volume, values), "algorithm" => Int(attr[:algorithm][]), "interpolate" => attr[:interpolate][])
     foreach(name -> push!(attributes, string(name) => attr[name][]), (:samples, :absorption, :isovalue, :isorange))
@@ -1001,7 +1016,7 @@ end
 
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Voxels), attr)
     chunk = attr[:chunk_u8][]
-    isempty(chunk) && return nothing, AttributeList()
+    isempty(chunk) && return nothing, Attribute[]
     colored = haskey(attr, :voxel_color) ? :voxel_color : :voxel_colormap
     attributes = append!(box(attr, chunk), in_light(attr))
     push!(attributes, "cells" => Many{UInt8}(four_by_four(chunk), 4, version(attr, :chunk_u8)), "gap" => attr[:gap][])
@@ -1009,17 +1024,17 @@ function plot_attributes(description, scene, @nospecialize(plot::Makie.Voxels), 
     return "voxels", attributes
 end
 # A color for each number.
-voxel_colors(attr, scene, name, colors::AbstractVector) = AttributeList(["colormap" => Many{UInt8}(voxel_palette(i -> rgbaf(colors[i]), length(colors)), 4, version(attr, name))])
+voxel_colors(attr, scene, name, colors::AbstractVector) = Attribute["colormap" => Many{UInt8}(voxel_palette(i -> rgbaf(colors[i]), length(colors)), 4, version(attr, name))]
 # A picture, of which each side of a voxel shows a part. Without parts, each side shows the whole picture.
 function voxel_colors(attr, scene, name, picture::AbstractMatrix)
     haskey(attr, :packed_uv_transform) || Makie.add_computation!(attr, scene, Val(:voxel_uv_transform))
     parts, versions = sides_of(attr[:packed_uv_transform][]), version(attr, :packed_uv_transform)
-    return AttributeList([
+    return Attribute[
         "color" => colors(attr, name, picture),
         "interpolate" => attr[:interpolate][],
         "sides" => Many{Float32}(parts, 2, versions),
         "colormap" => Many{UInt8}(voxel_palette(_ -> RGBAf(1, 1, 1, 1), length(parts) ÷ 18), 4, versions),
-    ])
+    ]
 end
 # The colors of the numbers from 0 to 255. Number 0 is empty, and so are those after `count`.
 voxel_palette(color, count) = [i in 1:count ? color(i) : RGBAf(0, 0, 0, 0) for i in 0:255]
