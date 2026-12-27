@@ -66,9 +66,10 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const show = () => {
     frame = 0
     fit()
+    if (coasts) coast(performance.now())
     if ((changed || plays) && count) plays = figure.draw(devicePixelRatio)
     changed = false
-    if (plays) later()
+    if (plays || coasts) later()
     if (count > confirmed) applied(confirmed = count)
     if (step > told) events.push(STEPS, told = step, 0, 0)
     if (events.length) send(new Uint8Array(Float64Array.from(events).buffer))
@@ -79,7 +80,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     if (signal.aborted) return
     for (const message of messages) {
       // An empty description comes before one that starts anew.
-      if (message.length === 4) { figure.restart(); axis = 0 }
+      if (message.length === 4) { figure.restart(); axis = coastTime = 0; coasts = false }
       else figure.read(message)
       count++
     }
@@ -109,7 +110,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
 
   // ## Fingers
   //
-  //                    axis                                             anything else, such as a 3D axis, a slider or a button
+  //                    axis, or contents that scroll                    anything else, such as a 3D axis, a slider or a button
   //     tap            click                                            click
   //     two taps       shows everything, as a click with Ctrl does      the same
   //     one finger     moves                                            drags, as the left button of a mouse does
@@ -118,10 +119,23 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   //     two fingers    move and zoom. Beside each other, they           move and zoom, as the right button of a mouse and a scroll do
   //                    stretch only x, and above each other only y
   //
+  // Contents that scroll move up and down, and coast after a flick. Over them, a finger that starts sideways drags, for example a slider.
   // While a tool of the bar waits for a drag, for example to select points, an axis counts as anything else.
   const LEFT = 0, RIGHT = 1, HOLD = 500, fingers = new Map()
   // The button that the fingers hold down, where and when the first finger started if it hasn't moved yet, and the axis under it, or 0.
   let down, started, axis = 0, directions, timer, tapped = 0
+  // How fast the finger scrolls, in pixels per second, when it last moved, and for how long the contents under it coast. While they do, `coasts` is true.
+  let speed = 0, moved = 0, coastTime = 0, coasts = false, stopped = false
+  // Move contents that coast by as much as they cover until `now`, in milliseconds. A touch stops them, and presses nothing.
+  const coast = now => {
+    const slower = speed * Math.exp((moved - now) / 1000 / coastTime), by = [0, (speed - slower) * coastTime]
+    figure.shift(++step, axis, by)
+    tell(SHIFT, axis, ...by)
+    speed = slower
+    moved = now
+    coasts = Math.abs(speed) > 10 * devicePixelRatio
+    changed = true
+  }
   const middle = () => {
     const [a, b = a] = [...fingers.values()]
     // Fingers that are close together in one direction would zoom without limit there.
@@ -139,6 +153,9 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     move(now.at)
     figure.shift(++step, axis, by)
     tell(SHIFT, axis, ...by)
+    const time = performance.now()
+    speed = speed * Math.exp((moved - time) / 40) + by[1] / 0.04
+    moved = time
     if (fingers.size === 2) {
       const shown = directions === 'both' ? [before.far / now.far, before.far / now.far] : [0, 1].map(i => i === directions ? before.apart[i] / now.apart[i] : 1)
       figure.zoom(++step, axis, shown, now.at)
@@ -151,8 +168,12 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     clearTimeout(timer)
     fingers.set(event.pointerId, place(event))
     if (fingers.size === 1) {
+      stopped = coasts
+      coasts = false
+      speed = 0
       started = place(event)
       axis = figure.movable(started)
+      coastTime = axis && figure.coastTime(axis)
       if (axis) timer = setTimeout(() => { started = undefined; hold(LEFT) }, HOLD)
       return
     }
@@ -169,6 +190,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
       // A finger is never quite still.
       if (Math.hypot(at[0] - started[0], at[1] - started[1]) < 6 * devicePixelRatio) return
       clearTimeout(timer)
+      if (coastTime && Math.abs(at[0] - started[0]) > Math.abs(at[1] - started[1])) axis = coastTime = 0
       started = undefined
       if (!axis) hold(LEFT)
       // An axis starts to move from here, without a jump.
@@ -183,13 +205,20 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const lift = event => {
     if (!isTouch(event) || !fingers.has(event.pointerId)) return
     clearTimeout(timer)
-    if (started && event.type === 'pointerup') {
+    if (started && event.type === 'pointerup' && !stopped) {
       const again = event.timeStamp - tapped < 350
       if (again) tell(KEY, KEYS.ControlLeft, 1)
       hold(LEFT)
       hold()
       if (again) tell(KEY, KEYS.ControlLeft, 0)
       tapped = again ? 0 : event.timeStamp
+    }
+    if (!started && coastTime && down === undefined && fingers.size === 1) {
+      const now = performance.now()
+      speed *= Math.exp((moved - now) / 40)
+      moved = now
+      coasts = Math.abs(speed) > 50 * devicePixelRatio
+      later()
     }
     started = undefined
     hold()
@@ -200,7 +229,9 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   let inside = false
   const enter = now => { inside = now; tell(INSIDE, +now) }
   on(canvas, 'pointerenter', () => enter(true))
-  on(canvas, 'pointerleave', () => enter(false))
+  on(canvas, 'pointerleave', event => isTouch(event) || enter(false))
+  // A finger leaves the canvas whenever it lifts, but the user can still want a button of the bar. So the bar stays until a touch elsewhere.
+  on(window, 'pointerdown', event => { if (inside && isTouch(event) && event.target !== canvas) enter(false) }, { capture: true })
   on(canvas, 'contextmenu', event => event.preventDefault())
   // A scroll zooms in Julia, so the connection delays the frame. In Chromium, with a small figure:
   //

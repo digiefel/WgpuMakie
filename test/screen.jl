@@ -137,6 +137,9 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test first.(Makie.pick_sorted(fig.scene, near, 10)) == [map, points]
         points.visible = false
         @test Makie.pick(fig, place(ax, 3, 2)) == (map, 6)
+        ## Markers with a color each have another shader.
+        colored = scatter!(ax, [1, 2, 3], [2, 2, 2]; markersize = 30, color = [:red, :green, :blue])
+        @test Makie.pick(fig, place(ax, 3, 2)) == (colored, 3)
     end
 
     @testset "`pick` finds voxels and the places of a mesh" begin
@@ -528,6 +531,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         screen = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene), options...)
         try
             do!(screen, moved(fig, (100, 100)))
+            @test eventually(() -> isnothing(screen.tools) || screen.tools.bar.visible[])
             use(screen, i -> do!(screen, moved(fig, middle(WgpuMakie.button_area(screen.tools, i))), button(1), button(0)))
         finally
             close(screen)

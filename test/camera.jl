@@ -46,3 +46,50 @@ include("core.jl")
     close(screen)
     close(viewer)
 end
+
+# Contents of 500 points in a window of 200, which has scrolled down by 100.
+struct Scrolls <: Makie.AbstractCamera
+    scroll_offset::Observable{Vec2f}
+    scroll_limits::Any
+end
+@testset "a finger scrolls contents at once, up to their end, unless it starts on a handle" begin
+    fig = Figure(size = (300, 200))
+    offset = Observable(Vec2f(0, -200))
+    moved = Scene(fig.scene; viewport = Observable(Rect2i(0, 0, 300, 500)), camera = Makie.campixel!)
+    handle = Rect2f(0, 400, 50, 20)
+    limits() = (; up = 0 - offset[][2], down = offset[][2] + 300, coast_time = 0.3, drags = [handle + offset[]])
+    Makie.cameracontrols!(moved, Scrolls(offset, limits))
+    inner = Scene(moved; viewport = Observable(Rect2i(100, 250, 50, 50)), camera = Makie.campixel!)
+    foreach(scene -> scatter!(scene, [Point2f(20, 20)]), (moved, inner))
+    on(_ -> (offset[] = Vec2f(0, clamp(offset[][2] - WgpuMakie.FINGERS[].points, -300, 0)); Consume(true)), Makie.events(fig).scroll)
+
+    viewer, count = ViewerCore.Viewer(), Ref(0)
+    screen = WgpuMakie.display_in_client(fig; size = (300, 200)) do bytes
+        length(bytes) > 4 && ViewerCore.read!(viewer, bytes[1:(4 + reinterpret(UInt32, bytes[1:4])[1])])
+        count[] += 1
+    end
+    wait_for(f) = @test timedwait(f, 20) === :ok
+    wait_for(() -> haskey(screen.description.scenes, objectid(inner)) && length(viewer.core.states[1].scenes) > 2)
+    ViewerCore.draw_now!(viewer, 0.0, 300, 200, 1.0f0)
+    places() = [(; scene.area, scene.shown) for scene in (viewer.core.states[1].scenes[Int(screen.description.scenes[objectid(scene)])] for scene in (moved, inner))]
+    finds(x, y) = ViewerCore.movable_scene(viewer.core, x, y)
+    number = finds(200.0, 100.0)
+    @test number == screen.description.scenes[objectid(moved)]
+    @test ViewerCore.coast_time(viewer.core, number) ≈ 0.3f0
+    ViewerCore.shift_scene!(viewer.core, 1, number, 5.0, -50.0)
+    @test places()[1] == (; area = (0, -150, 300, 500), shown = (0, 0, 300, 200))
+    @test places()[2] == (; area = (100, 100, 50, 50), shown = (100, 100, 50, 50))
+    ViewerCore.shift_scene!(viewer.core, 2, number, 0.0, 100.0)
+    ## This brings the handle into the window, 30 points below its upper edge.
+    @test finds(20.0, 40.0) == 0
+    @test finds(20.0, 60.0) == number
+    ViewerCore.shift_scene!(viewer.core, 3, number, 0.0, -500.0)
+    at_once = first.(places())
+    @test at_once[1][2] == 0
+    WgpuMakie.confirm!(screen, count[])
+    WgpuMakie.receive!(screen, collect(reinterpret(UInt8, Float64[2, 0, 200, 100, 11, number, 5, -50, 11, number, 0, 100, 11, number, 0, -500, 13, 3, 0, 0])))
+    wait_for(() -> isempty(viewer.core.steps))
+    @test first.(places()) == at_once
+    close(screen)
+    close(viewer)
+end

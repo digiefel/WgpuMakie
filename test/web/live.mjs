@@ -177,7 +177,21 @@ try {
   await tap(); await tap()
   await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
 
-  // The bar has its three buttons at the upper right: zoom, select and tooltips. A drag that selects doesn't zoom.
+  // The bar has its three buttons at the upper right: zoom, select and tooltips. A drag that selects doesn't zoom. The first tap shows
+  // the bar, and presses no button. The bar then stays after the finger lifts.
+  await page.mouse.move(700, 500); await wait(500)
+  const slide = async () => { for (const [i, type] of [[0, 'touchStart'], [1, 'touchMove'], [2, 'touchMove'], [3, 'touchMove']]) await touch(type, [x - 60 + 30 * i, y]); await touch('touchEnd') }
+  const tapOn = async i => { await touch('touchStart', [600 - 6 - 26 * (3 - i) + 13, 19]); await touch('touchEnd'); await wait(500) }
+  await tapOn(1); await slide()
+  await until('a finger that moves the axis', async () => (await state()).x < start.x - 0.1)
+  await tapOn(1)
+  const selecting = await state()
+  await slide(); await wait(500)
+  check('a tap on the bar that shows chooses the tool for selecting', near((await state()).x, selecting.x, 1e-6))
+  await tapOn(0); await tap(); await tap()
+  await until('a double tap', async () => near((await state()).x, start.x, 1e-3))
+  check('a tap on the bar leaves the tool again', true)
+
   const press = async i => { await page.mouse.move(600 - 6 - 26 * (3 - i) + 13, 19); await page.mouse.down(); await page.mouse.up() }
   const drag = async () => { await page.mouse.move(x - 60, y - 10); await page.mouse.down(); await page.mouse.move(x + 60, y + 60, { steps: 4 }); await page.mouse.up() }
   await page.mouse.move(300, 300); await press(2); await press(1); await drag()
