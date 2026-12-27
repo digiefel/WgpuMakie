@@ -96,7 +96,8 @@ export function drag(el, move, end = () => {}) {
   const begin = at => { last = at; el.classList.add('held') }
   const go = at => { move(at[0] - last[0], at[1] - last[1]); last = at }
   const stop = () => { if (last) { last = undefined; el.classList.remove('held'); end() } }
-  el.addEventListener('pointerdown', e => { if (e.button || e.pointerType === 'touch') return; el.setPointerCapture(e.pointerId); begin([e.clientX, e.clientY]) })
+  // A link over the figure keeps its click.
+  el.addEventListener('pointerdown', e => { if (e.button || e.pointerType === 'touch' || e.target.closest('a, button')) return; el.setPointerCapture(e.pointerId); begin([e.clientX, e.clientY]) })
   el.addEventListener('pointermove', e => { if (last && e.pointerType !== 'touch') go([e.clientX, e.clientY]) })
   for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, e => { if (e.pointerType !== 'touch') stop() })
 
@@ -138,29 +139,6 @@ export function grab(el, move, end = () => {}) {
   for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, e => { if (!last || !e.isPrimary) return; last = undefined; el.classList.remove('held'); end() })
 }
 
-/** Resolves when `el` is less than half a window away. */
-export function near(el) {
-  return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: '50%' }).observe(el))
-}
-/** Resolves when the reader has not scrolled for a third of a second, or when `el` is about to come into view. */
-export function calm(el) {
-  return new Promise(resolve => {
-    const comes = new IntersectionObserver(([e]) => { if (e.isIntersecting) done() }, { rootMargin: '5%' })
-    let timer
-    const left = () => scrolled + 330 - performance.now()
-    // While the page is busy, news of a scroll comes late. So look again after the next pictures.
-    const look = () => requestAnimationFrame(() => requestAnimationFrame(() => (left() > 0 ? wait() : done())))
-    const wait = () => { clearTimeout(timer); timer = setTimeout(look, Math.max(0, left())) }
-    function done() { comes.disconnect(); clearTimeout(timer); removeEventListener('scroll', wait); resolve() }
-    comes.observe(el)
-    addEventListener('scroll', wait, { passive: true })
-    wait()
-  })
-}
-let scrolled = -Infinity
-addEventListener('scroll', () => { scrolled = performance.now() }, { passive: true })
-
-
 /** The address of the picture that `save` made of a figure, for browsers that can't draw it. */
 export async function pictureOf(page) {
   const url = new URL(page, location), saved = new DOMParser().parseFromString(await (await fetch(url)).text(), 'text/html')
@@ -182,7 +160,7 @@ export async function showPictures(stage, ...names) {
 export const scrolling = {
   pause: 35, // how far a locked section scrolls while a finished picture stands still
   change: 60, // how far it scrolls from one picture to the next
-  pull: 0.15, // the part of a change from which the page goes on to a finished picture: 1 is everywhere, 0 is nowhere
+  pull: 0.15, // how close the next picture must be for the page to go on to it, as a part of a change: 0 is never
   each: true, // whether one swipe stops at the next picture, however fast it is
   follow: 0.4, // how many seconds the picture of a locked section is behind the page
   followFreely: 0.2, // the same for the other sections
@@ -231,12 +209,13 @@ export function way(section) {
       const start = first + k * (pause + change) - skipped(), top = Math.max(start, 0), pauses = start + pause - top
       if (even) { put(section, 'rest', top - 10, 120); continue }
       if (!locked) { put(section, 'rest', top, 100 + pauses); continue }
-      // The page scrolls freely inside of a place that is taller than the window, so the last place reaches to the end of the page.
-      const last = k === count - 1, rest = put(last ? main : section, 'rest lock', top, last ? 0 : 100 + pauses)
-      rest.style.scrollSnapStop = scrolling.each ? 'always' : 'normal'
-      // Where the page may also end in the middle of a change, there is a place at each hundredth of the window.
-      const caught = (scrolling.pull * change) / 2
-      for (let at = caught; !last && scrolling.pull < 1 && at <= change - caught; at++) put(section, 'lock', top + pauses + at, 101)
+      // A fast swipe stops in the middle of the pause at each picture. After the last picture the page scrolls freely, as it does inside of a
+      // place that is taller than the window.
+      const last = k === count - 1, middle = top + pauses / 2
+      put(last ? main : section, 'rest picture', top, last ? 0 : 100 + pauses)
+      put(last ? main : section, 'lock', middle, last ? 0 : 1).style.scrollSnapStop = scrolling.each ? 'always' : 'normal'
+      // The page may also end anywhere between two pictures, so there is a place at each hundredth of the window.
+      for (let at = 1; !last && at < pause / 2 + change + pause / 2; at++) put(section, 'lock', middle + at, 1)
     }
     if (locked) document.documentElement.classList.toggle('snaps', scrolling.pull > 0)
   }

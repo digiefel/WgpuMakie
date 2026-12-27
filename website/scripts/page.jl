@@ -14,7 +14,9 @@ const PAGE = Theme(backgroundcolor = GROUND, textcolor = INK, Axis = (; backgrou
     topspinevisible = false, rightspinevisible = false, leftspinecolor = DIM, bottomspinecolor = DIM, xtickcolor = DIM, ytickcolor = DIM, xticklabelcolor = DIM, yticklabelcolor = DIM))
 set_theme!(PAGE)
 
-const FIGURES = joinpath(dirname(@__DIR__), "figures")
+const FIGURES, EXAMPLES = joinpath(dirname(@__DIR__), "figures"), joinpath(dirname(dirname(@__DIR__)), "examples")
+# `MARKERS=20000` makes demos with fewer points, for tests on a computer without a graphics card.
+few(count) = min(count, parse(Int, get(ENV, "MARKERS", "$count")))
 """
 Save a figure for the page, with the shaders for the way to it or with animations: `save_page("stars/map-phone", figure)`. All figures of a folder share
 their arrays, and `figures/viewer.js` draws the figures of all folders.
@@ -45,6 +47,6 @@ fades() = Animation(; pixels = dim, parameters = (; seen = 1.0))
 # Run a program that the website shows, up to the line that opens a window. Returns a function that gives its values by their names.
 function run_program(file)
     space = Module()
-    Base.include_string(space, first(split(read(joinpath(dirname(@__DIR__), file), String), r"^display"m)), file)
+    Base.include_string(space, first(split(read(file, String), r"^display"m)), basename(file))
     return name -> Base.invokelatest(getglobal, space, name)
 end
