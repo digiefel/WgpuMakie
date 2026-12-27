@@ -132,6 +132,9 @@ end
         lower = lines!(ax, curve(0); color = (:blue, 0.5), linewidth = 3)
         upper = lines!(ax, curve(1); color = :orange, linewidth = 3)
         between = scatter!(ax, curve(1)[1:100:end]; markersize = 15, color = :green)
+        lines!(ax, curve(1.5)[1:50:end]; linewidth = 6, color = :magenta)
+        lines!(ax, curve(1.8); color = :gray, alpha = 0.6)
+        text!(ax, 6, 0; text = "between", fontsize = 40)
         lines!(ax, curve(2); color = (:black, 0.01), linewidth = 8)
         lines!(ax, curve(3); color = (:red, 0.4), linewidth = 3)
         elsewhere = lines!(other, curve(0); color = :blue)
@@ -142,7 +145,7 @@ end
         looks_right() = (drawn = draw!(large, fig); @test far_off(draw!(small, fig), drawn) <= 200; @test drawn == draw!(OpenViewer(fig, 1000), fig); drawn)
         looks_right()
         ## With one texture for all, a change of one axis leaves the others as they are.
-        for plot in (between, ax.scene.plots[4], ax.scene.plots[5], inset.scene.plots[1])
+        for plot in (between, ax.scene.plots[4:end]..., inset.scene.plots[1])
             plot.visible = false
         end
         inset.blockscene.visible = false
