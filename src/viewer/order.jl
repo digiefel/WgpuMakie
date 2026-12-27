@@ -13,7 +13,8 @@
 #
 # A piece is a marker, a letter, a segment of a line, a triangle, one of the meshes of a mesh scatter plot, or a volume. Its middle says how far away it is.
 # So two large triangles that cross each other are still drawn one after the other. Each mesh of a mesh scatter plot is drawn
-# twice, first the sides that face away from the user and then the others. A small sphere is drawn once, with both sides: see `meshes.wgsl`. These pieces don't write their depth, because they hide nothing.
+# twice, first the sides that face away from the user and then the others. A small sphere is drawn once, with both sides: see `meshes.wgsl`. These pieces don't write their depth,
+# because they hide nothing. Large plots are drawn in the opposite order: see "From the nearest piece on" below.
 #
 # Each kind of plot has its own shader, and the graphics card can only draw the pieces of one plot at a time. So if a scene has several such plots, the space
 # between their nearest and their farthest piece is cut into slices:
@@ -32,8 +33,6 @@
 # The most pieces and plots that `order.wgsl` can sort. The plots of a scene with more are drawn as they come.
 const MOST_ORDERED, MOST_ORDERED_PLOTS = 1 << 24, 256
 const MOST_SLICE_BITS, DIGIT_BITS = 6, 8
-# The fewest pieces for which the graphics card looks for the depth where a pixel needs no more: see "Where to stop".
-const FEWEST_COUNTED = 20_000
 const RUNS, ORDERED_AT_ONCE, STARTS_AND_COUNTS = 256, 4096, 260   # as in `order.wgsl`
 
 # Find the plots in space that something shows through, and those that need an order.
@@ -133,7 +132,7 @@ function set_order!(core::At{Core}, figure::At{Figure}, group::Group, plots::Lis
     drop_order!(core, ordering)
     ordering.count = count
     ordering.list, ordering.packed, ordering.distances, ordering.draws, ordering.places, ordering.group = ntuple(_ -> new_id!(core), Val(6))
-    buffer!(list, ordering.list, 4 * (RUNS + 1 + count + bit_words(count)), STORAGE)
+    buffer!(list, ordering.list, 4 * (RUNS + count), STORAGE)
     buffer!(list, ordering.packed, 4 * count, STORAGE)
     buffer!(list, ordering.distances, 4 * (STARTS_AND_COUNTS + RUNS * cld(count, ORDERED_AT_ONCE)), STORAGE)
     buffer!(list, ordering.draws, 20 * RUNS, STORAGE | INDIRECT)
@@ -141,8 +140,6 @@ function set_order!(core::At{Core}, figure::At{Figure}, group::Group, plots::Lis
     group!(list, ordering.group, order_pipeline!(core), ordering.places, ordering.list, ordering.packed, ordering.distances, ordering.draws)
     return nothing
 end
-# Enough words for a bit of each piece, where each plot begins with a new word.
-bit_words(count::Int) = cld(count, 32) + MOST_ORDERED_PLOTS
 order_pipeline!(core::At{Core}) = shared_pipeline!(core, ORDER, ORDERED, ntuple(i -> Binding(i == 1 ? READS_UNIFORM : WRITES_BUFFER, COMPUTING), 5))
 function drop_order!(core::At{Core}, ordering::At{Ordering})
     ordering.count == 0 && return nothing
@@ -173,7 +170,6 @@ function sort_pieces!(core::At{Core})
         changed || moved || continue
         changed && describe_order!(core, ordering)
         ordering.is_outdated = false
-        core.was_sorted = true
         compute!(list)
         for k in ordering.plots
             plot = figure.plots[k]
@@ -192,7 +188,7 @@ end
 function describe_order!(core::At{Core}, ordering::At{Ordering})
     figure, words = core.figure, empty!(core.resources)
     plot_bits, slice_bits = bits_of(ordering)
-    push!(words, ordering.count % UInt32, cld(ordering.count, ORDERED_AT_ONCE) % UInt32, plot_bits % UInt32, slice_bits % UInt32)
+    push!(words, ordering.count % UInt32, UInt32(ordering.layers > 0), plot_bits % UInt32, slice_bits % UInt32)
     first = 0
     for k in ordering.plots
         push!(words, first % UInt32)
@@ -225,185 +221,185 @@ function describe_order!(core::At{Core}, ordering::At{Ordering})
     return nothing
 end
 
-# The runs of an ordering, a plot in a slice each. `run_of` returns the first upper digit of the pieces in a run, and the number of the plot.
+# The runs of an ordering, a plot in a slice each, in the order of drawing. `run_of` returns the first upper digit of the pieces in a run, and the number of the plot.
 count_runs(ordering::At{Ordering}) = length(ordering.plots) << bits_of(ordering)[2]
 function run_of(ordering::At{Ordering}, run::Int)
     plot_bits, slice_bits = bits_of(ordering)
     count = length(ordering.plots)
+    ## If the nearest piece comes first, `order.wgsl` turns round the bits of the digits.
+    is_backwards = ordering.layers > 0
+    is_backwards && (run = count_runs(ordering) + 1 - run)
     slice, n = (run - 1) ÷ count, (run - 1) % count
-    return ((slice << plot_bits) + n) << (DIGIT_BITS - plot_bits - slice_bits), ordering.plots[n + 1]
+    digits = 1 << (DIGIT_BITS - plot_bits - slice_bits)
+    digit = ((slice << plot_bits) + n) * digits
+    return is_backwards ? 256 - digits - digit : digit, ordering.plots[n + 1]
 end
 
-# ## Where to stop
+# ## From the nearest piece on
 #
-# In a dense plot, hundreds of pieces can lie on a pixel, but after the nearest ones nothing shows through any more. So before the graphics card draws a
-# large plot, it draws the pieces once without a color, from the nearest to the farthest. Each pixel counts them and keeps the depth of the last one that
-# it needs. Then that depth becomes the depth of the frame, as if something opaque lay there, and the graphics card skips all pieces behind it:
+# In a dense plot, hundreds of pieces can lie on a pixel, but behind the nearest ones nothing shows through any more. So a large plot is drawn in the
+# opposite order, the nearest piece first and each other one under it. Every pixel has a counter, and once it is at 0, the graphics card skips the pixel.
+# "Plots from the newest piece on" in `large.jl` explains this for 2D plots, whose newest piece is the nearest.
 #
-#     opacity 0.5, 9 layers     nearest ─▶ 1  2  3  4  5  6  7  8  9 │ 10  11  12  …
-#                                                                    └── nothing of these is drawn
+# The pieces go on a texture of their own, which then covers the frame. In space, something opaque can lie between them. So the texture has depths too,
+# which it takes from the frame after everything opaque is there:
 #
-# A piece counts only where it surely covers the pixel, so a circle counts as the square inside it. Meshes, triangles, lines and
-# markers with holes don't count, but what lies behind that depth is left out of them too.
+#     ┌──────────────────┐ depths  ┌────────────────────────────────┐ colors  ┌─────────────────────┐
+#     │ draw all plots   │────────▶│ draw the pieces, the nearest   │────────▶│ put the texture     │
+#     │ that hide what   │         │ first, where nothing opaque is │         │ onto the frame      │
+#     │ is behind them   │         │ nearer and the counter isn't 0 │         │ (`newest.wgsl`)     │
+#     └──────────────────┘         └────────────────────────────────┘         └─────────────────────┘
 #
-# Even a piece that lies behind that depth everywhere takes time, because the graphics card first finds its corners and its pixels. So `farthest.wgsl` and
-# `hidden.wgsl` find these pieces, as they do for a large opaque plot, and the shader of the plot leaves them out. The answer is a bit for each
-# piece, after the numbers of the pieces in `list`:
+# Milliseconds for a frame of 2560 x 1440 pixels with an M1 Pro, for circles with the opacity 0.3 in a cloud, while the camera turns:
 #
-#     list     where the runs begin     pieces, the farthest first     bits of plot A     bits of plot B
-#              257 words                a word each                    32 to a word       32 to a word
+#                                        the farthest first    the nearest first
+#     40,000 circles of 12 pixels               8                    0.9
+#     100,000 of 9 pixels                       6.6                  1.5
+#     1,000,000 of 3 pixels                    26                    8.2
+#     1,000,000 of 9 pixels                    74                    9.7
 #
-# All this happens only when the pieces are sorted again.
+# The texture has one color for a pixel and the frame has four, so the edges of a mesh or a surface are less smooth on it. That is why small plots stay in the
+# other order. The texture takes 12 bytes for each pixel.
 
-# The pieces that a pixel takes let at most 1/400 of the light through.
-const MOST_LIGHT = 6.0f0
-# How many pieces with these opacities a pixel needs, or 0 if it isn't known, or more than a counter can count.
-function layers_needed(core::At{Core}, plot::At{Plot})
-    kind = KINDS[plot.kind]
-    roles = kind.roles
-    opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence)
-    opacity >= 1 && return 2
-    return opacity * 250 > MOST_LIGHT ? 2 + unsafe_trunc(Int, MOST_LIGHT / opacity) : 0
-end
-function can_count(core::At{Core}, plot::At{Plot})
-    kind = KINDS[plot.kind]
-    roles = kind.roles
-    plot.way == FARTHEST_FIRST && !plot.overdraw && !has_painter(plot) && !has_array(plot, roles.presence) || return false
-    features = features_of(core, plot)
-    is_plain = kind.pieces == EACH_POINT ? value_of(plot, kind, roles.shape) != 3 && features & (PICTURE | WRITTEN) == 0 : features & BALL != 0
-    return is_plain && layers_needed(core, plot) > 0
-end
-is_counted(core::At{Core}, plot::At{Plot}) = plot.ordering > 0 && core.orderings[plot.ordering].is_counted && can_count(core, plot)
-counting_features(core::At{Core}, plot::At{Plot}) =
-    ORDERED | COUNTS | features_of(core, plot) & (CUT | VALUES) | (KINDS[plot.kind].pieces == EACH_POINT ? SOLID : BALL | DEPTH | HARD)
+# The fewest markers, segments and small spheres that are drawn in this way.
+const FEWEST_NEAREST_FIRST = 20_000
+# How many pieces of a mesh or a surface with an unknown opacity a pixel shows at most.
+const MOST_SIDES = 64
 
-# Find the orderings that are worth it. The scenes of two of them can't lie over each other, because their pieces would count together.
-function choose_counted!(core::At{Core}, figure::At{Figure})
+goes_nearest_first(core::At{Core}, plot::At{Plot}) = plot.ordering > 0 && core.orderings[plot.ordering].layers > 0
+# Choose the order of the pieces for each ordering.
+function choose_nearest_first!(core::At{Core}, figure::At{Figure})
+    is_used = false
     for ordering in core.orderings
-        before, ordering.is_counted = ordering.is_counted, false
-        count = 0
-        for k in ordering.plots
-            plot = figure.plots[k]
-            can_count(core, plot) || continue
-            count += count_pieces(core, plot)
-        end
-        ordering.is_counted = count >= (core.fewest_pieces > 0 ? core.fewest_pieces : FEWEST_COUNTED) && !is_over_another(core, ordering)
-        words = bit_words(ordering.count)
-        for k in ordering.plots
-            plot = figure.plots[k]
-            plot.changed |= ordering.is_counted != before
-            set_value!(plot, KINDS[plot.kind].roles.first_in_order, 2, is_counted(core, plot) ? Float32(words) : 0.0f0)
-            words -= cld(count_pieces(core, plot), 32)
-        end
-        ordering.is_counted && make_farthest!(core, figure, empty!(core.group_plots))
+        layers = layers_from_nearest(core, figure, ordering)
+        is_used |= layers > 0
+        layers == ordering.layers && continue
+        ordering.layers, ordering.is_outdated = layers, true
+        foreach(k -> (figure.plots[k].changed = true), ordering.plots)
+    end
+    list, size = core.commands, is_used ? core.size : (0, 0)
+    size == core.deep_size && return nothing
+    core.deep_size, core.has_deep_group, core.has_deep_over_group = size, false, false
+    if is_used
+        texture!(list, DEEP_COLORS, size..., RGBA16; usage = ATTACHMENT | TEXTURE_BINDING)
+        texture!(list, DEEP_COUNTERS, size..., DEPTH24_STENCIL8)
+    else
+        drop_texture!(list, DEEP_COLORS)
+        drop_texture!(list, DEEP_COUNTERS)
+        foreach(id -> drop_group!(list, id), (DEEP_GROUP, DEEP_OVER_GROUP, DEPTHS_GROUP))
     end
     return nothing
 end
-
-# Find the depth behind which each pixel needs no more pieces, and the pieces that lie behind it everywhere.
-function count_near_pieces!(core::At{Core})
-    figure, list, layers, made_for = core.figure, core.commands, 0, core.farthest_made % UInt64
-    for ordering in core.orderings
-        ordering.is_counted || continue
-        made_for = mixed(made_for, ordering.list % UInt64)
-        for k in ordering.plots
-            is_counted(core, figure.plots[k]) && (layers = max(layers, layers_needed(core, figure.plots[k])))
-        end
-    end
-    made_for = mixed(made_for, layers % UInt64)
-    made_for == core.covered_for && !core.was_sorted && return nothing
-    core.covered_for, core.was_sorted = made_for, false
-    size = layers > 0 ? core.size : (0, 0)
-    if size != core.covered_size
-        core.covered_size = size
-        if layers == 0
-            drop_texture!(list, COVERED_DEPTHS)
-            drop_group!(list, COVERED_GROUP)
-            drop_group!(list, COVERED_SQUARES)
-        else
-            texture!(list, COVERED_DEPTHS, size..., DEPTH24_STENCIL8; usage = ATTACHMENT | TEXTURE_BINDING)
-            group!(list, COVERED_GROUP, covered_pipeline!(core, false), Level(COVERED_DEPTHS, 0))
-        end
-    end
-    layers == 0 && return nothing
-    group!(list, COVERED_SQUARES, farthest_pipeline!(core, COUNTS), Level(COVERED_DEPTHS, 0), core.farthest)
-    render!(list; depth = COVERED_DEPTHS, far = layers)
-    for ordering in core.orderings
-        ordering.is_counted || continue
-        before = 0
-        for run in count_runs(ordering):-1:1
-            digit, k = run_of(ordering, run)
-            plot = figure.plots[k]
-            is_counted(core, plot) || continue
-            plot.scene == before || viewport!(core, figure.scenes[plot.scene])
-            before = plot.scene
-            draw_indirect!(list, pipeline_for!(core, plot, KINDS[plot.kind], KINDS[plot.kind].shader, counting_features(core, plot)), plot.selection.rest, ordering.draws, 20 * digit)
-        end
-    end
-    viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
-    ## A pixel that needs more pieces than there are takes all.
-    draw!(list, covered_pipeline!(core, true), NO_GROUP, 3)
-    compute!(list)
-    dispatch!(list, farthest_pipeline!(core, COUNTS), COVERED_SQUARES, tiles(core)...)
-    for ordering in core.orderings, k in ordering.plots
+# After how many pieces a pixel needs no more of them, or 0 if the plots are small or their opacity isn't known.
+function layers_from_nearest(core::At{Core}, figure::At{Figure}, ordering::At{Ordering})
+    most, others, large = 0, 0, 0
+    for k in ordering.plots
         plot = figure.plots[k]
-        is_counted(core, plot) || continue
-        kind = KINDS[plot.kind]
-        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, TESTS | COUNTS | features_of(core, plot) & CUT), plot.selection.drop_group, cld(count_pieces(core, plot), TESTED))
+        kind, count = KINDS[plot.kind], count_pieces(core, plot)
+        if kind.pieces in (EACH_FACE, ONE_BOX)
+            others = min(others + count, MOST_SIDES)
+            continue
+        end
+        layers = most_layers(core, plot)
+        layers > 255 && (layers = count)
+        layers > 255 && return 0
+        most = max(most, layers)
+        (kind.pieces != EACH_PLACE || plot.are_small_balls) && (large += count)
     end
+    return large >= (core.fewest_pieces > 0 ? core.fewest_pieces : FEWEST_NEAREST_FIRST) && most + others <= 255 ? most + others : 0
+end
+
+# Draw the pieces on their texture. With `takes_depths`, they stay behind what the frame has already.
+function draw_nearest_first!(core::At{Core}, ordering::At{Ordering}, takes_depths::Bool)
+    list = core.commands
+    render!(list, Attachment(DEEP_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = DEEP_COUNTERS, far = ordering.layers)
+    if takes_depths
+        viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
+        draw!(list, deep_pipeline!(core, SECOND), DEPTHS_GROUP, 3)
+    end
+    draw_runs!(core, ordering)
+    viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
+    draw!(list, marking_pipeline!(core, false, DEEP_FORMAT), NO_GROUP, 3)
     return nothing
 end
-# Whether the scene of the ordering lies over that of an earlier one that counts its pieces.
-function is_over_another(core::At{Core}, ordering::At{Ordering})
-    own = shown_part(core, core.figure.scenes[core.figure.plots[ordering.plots[1]].scene])
-    for other in core.orderings
-        other == ordering && return false
-        other.is_counted && !is_empty(overlap(own, shown_part(core, core.figure.scenes[core.figure.plots[other.plots[1]].scene]))) && return true
-    end
-    return false
-end
-# Draws the largest depth where a pixel needs more pieces if `needs_more`, or else copies the depths to the frame.
-function covered_pipeline!(core::At{Core}, needs_more::Bool)
-    key = UInt64(COUNTS | (needs_more ? FIRST : Features(0)))
+const DEEP_FORMAT = DEPTH24_STENCIL8
+# Draws the depths of the frame on the texture with the feature `SECOND`, and with `THIRD` the texture onto a frame that has other plots.
+function deep_pipeline!(core::At{Core}, step::Features)
+    key = UInt64(UNDER | DEPTH | step)
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
-    text!(empty!(core.shader), COVERED, needs_more ? FIRST : Features(0))
-    if needs_more
-        pipeline!(core.commands, id, core.shader, (); targets = (), topology = TRIANGLES, depth = Depth(DEPTH24_STENCIL8, COUNTS_DEPTHS, true))
-        group!(core.commands, NO_GROUP, id)
+    text!(empty!(core.shader), NEWEST, step)
+    depths = Binding(READS_DEPTH_SAMPLES, FRAGMENT)
+    if step == SECOND
+        pipeline!(core.commands, id, core.shader, (depths,); targets = (Target(RGBA16, UNDERLIE),), topology = TRIANGLES, depth = Depth(DEEP_FORMAT, ALWAYS, true))
     else
-        pipeline!(core.commands, id, core.shader, (Binding(READS_DEPTH, FRAGMENT),); targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4,
-            depth = Depth(DEPTH32, AS_NEAR, true))
+        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT), depths); targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4)
     end
     return id
 end
 
-# Draw the plots of a group that something shows through, after all others.
-function draw_see_through!(core::At{Core}, group::Group, area::Rectangle = (0, 0, core.size[1], core.size[2]))
-    figure, list = core.figure, core.commands
-    for ordering in core.orderings
-        ordering.scene == group.scene && is_in(group, figure.scenes[figure.plots[ordering.plots[1]].scene], figure.plots[ordering.plots[1]]) || continue
-        if ordering.is_counted
-            viewport!(list, 0, 0, core.size..., area)
-            draw!(list, covered_pipeline!(core, false), COVERED_GROUP, 3)
-        end
-        before = 0
-        for run in 1:count_runs(ordering)
-            digit, k = run_of(ordering, run)
+# The number of the ordering of a group, or 0.
+function find_order(core::At{Core}, group::Group)
+    figure = core.figure
+    for (n, ordering) in enumerate(core.orderings)
+        plot = figure.plots[ordering.plots[1]]
+        ordering.scene == group.scene && is_in(group, figure.scenes[plot.scene], plot) && return n
+    end
+    return 0
+end
+# Whether the group has plots without an ordering.
+function has_others(core::At{Core}, group::Group)
+    figure = core.figure
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
             plot = figure.plots[k]
-            plot.scene == before || viewport!(core, figure.scenes[plot.scene], area)
-            before = plot.scene
-            kind = KINDS[plot.kind]
-            if has_triangles(core, plot, kind)
-                draw_indexed_indirect!(list, plot.pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, ordering.draws, 20 * digit)
-            else
-                draw_indirect!(list, plot.pipeline, plot.group, ordering.draws, 20 * digit)
-            end
+            plot.ordering == 0 && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
         end
+    end
+    return false
+end
+
+# Draw the plots of a group that something shows through, after all others. If the group `is_split`, that needs another pass, the last one that draws on `resolved`.
+function draw_see_through!(core::At{Core}, group::Group, number::Int, is_split::Bool, resolved::UInt32)
+    list = core.commands
+    number == 0 && return draw!(core, group, SEE_THROUGH_PASS)
+    ordering = core.orderings[number]
+    ordering.layers == 0 && return draw_runs!(core, ordering)
+    if is_split
+        if !core.has_deep_over_group
+            group!(list, DEPTHS_GROUP, deep_pipeline!(core, SECOND), Level(PICTURE_DEPTHS, 0))
+            group!(list, DEEP_OVER_GROUP, deep_pipeline!(core, THIRD), Level(DEEP_COLORS, 0), Level(PICTURE_DEPTHS, 0))
+            core.has_deep_over_group = true
+        end
+        draw_nearest_first!(core, ordering, true)
+        render!(list, Attachment(PICTURE_COLORS, resolved, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+        viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
+        draw!(list, deep_pipeline!(core, THIRD), DEEP_OVER_GROUP, 3, 2)
         return nothing
     end
-    draw!(core, group, SEE_THROUGH_PASS, area)
+    core.has_deep_group || group!(list, DEEP_GROUP, newest_pipeline!(core), Level(DEEP_COLORS, 0))
+    core.has_deep_group = true
+    viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
+    draw!(list, newest_pipeline!(core), DEEP_GROUP, 3)
+    return nothing
+end
+function draw_runs!(core::At{Core}, ordering::At{Ordering})
+    figure, list, before = core.figure, core.commands, 0
+    for run in 1:count_runs(ordering)
+        digit, k = run_of(ordering, run)
+        plot = figure.plots[k]
+        plot.scene == before || viewport!(core, figure.scenes[plot.scene])
+        before = plot.scene
+        kind = KINDS[plot.kind]
+        if has_triangles(core, plot, kind)
+            draw_indexed_indirect!(list, plot.pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, ordering.draws, 20 * digit)
+        else
+            draw_indirect!(list, plot.pipeline, plot.group, ordering.draws, 20 * digit)
+        end
+    end
     return nothing
 end

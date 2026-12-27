@@ -4,7 +4,7 @@
 // the farthest piece of all plots are: `distances` has the largest of all numbers, and the largest of all their complements, because 0 is what
 // `order.wgsl` leaves there for the next frame.
 
-const RUNS = 257u;
+const RUNS = 256u;
 // A piece that is not drawn, and one that lies in front of all others.
 const MISSING = 0xffffffffu;
 const IN_FRONT = 0u;
@@ -35,7 +35,7 @@ fn distance_of(piece: u32) -> u32 {
   var farthest = 0u;
   for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
     let own = distance_of(piece);
-    list[RUNS + u32(plot.first_in_order.x) + piece] = own;
+    list[RUNS + u32(plot.first_in_order) + piece] = own;
     if (own != MISSING && own != IN_FRONT) {
       nearest = max(nearest, ~own);
       farthest = max(farthest, own);

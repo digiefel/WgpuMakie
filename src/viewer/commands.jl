@@ -212,8 +212,8 @@ end
 @enum Topology::UInt32 TRIANGLES STRIP
 # Which depths draw: every depth, only a nearer one, or one that is as near. With the format `STENCIL8`, each pixel has a counter in place of a
 # depth: `COUNTS_DOWN` draws until it is at 0, one less each time, and `COUNTED` draws only where it is.
-# With `DEPTH24_STENCIL8`, `COUNTS_DEPTHS` counts down in the same way, and the texture keeps the farthest of the depths that it counted.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_DEPTHS
+# `COUNTS_NEAR` counts down too, but only where it is as near as the depth.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_NEAR
 # A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format
@@ -318,7 +318,7 @@ attachment(texture, resolved, clear) = Attachment(texture, resolved, true, clear
 
 """
 Start to draw on `attachments`, with the depths or counters in the texture `depth` if there is one. They start at
-`far`, or stay if it is `nothing`. With depths and counters, the depths start at 0, and the counters at `far` and are lost at the end.
+`far`, or stay if it is `nothing`. With depths and counters, the depths start at 1 and the counters at `far`, and both are lost at the end.
 """
 function render!(list, attachments...; depth = NOTHING, far = nothing)
     return command!(list, RENDER, (depth, far !== nothing, far === nothing ? 0.0f0 : Float32(far), length(attachments))) do

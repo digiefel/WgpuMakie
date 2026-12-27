@@ -45,7 +45,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     end
     choose_order!(core, figure)
     choose_ways!(core, figure)
-    choose_counted!(core, figure)
+    choose_nearest_first!(core, figure)
     for i in figure.order
         scene = figure.scenes[i]
         is_shown(core, scene) || continue
@@ -308,6 +308,8 @@ end
 function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     kind = KINDS[plot.kind]
     roles = kind.roles
+    ## Whether each piece is drawn under those before it.
+    goes_under = way == NEWEST_FIRST || way == FARTHEST_FIRST && goes_nearest_first(core, plot)
     features = has_painter(plot) ? PAINTED : Features(0)
     has_array(plot, roles.clip_planes) && (features |= CUT)
     is_picture = false
@@ -329,11 +331,11 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
     ## Separate segments, such as the lines of a grid, have no joints, so each of them can be drawn whole even if something shows through it.
-    if kind.pieces == EACH_SEGMENT && !plot.opaque && value_of(plot, kind, roles.segments) > 0 && way != NEWEST_FIRST && features & (DASHES | PAINTED) == 0
+    if kind.pieces == EACH_SEGMENT && !plot.opaque && value_of(plot, kind, roles.segments) > 0 && !goes_under && features & (DASHES | PAINTED) == 0
         features |= SOLID
     end
     ## A painter can make a pixel see-through.
-    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && way != NEWEST_FIRST && features & PAINTED == 0 && !plot.overdraw && !is_picture
+    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && !goes_under && features & PAINTED == 0 && !plot.overdraw && !is_picture
         if features & (RIM | PRESENCE | WRITTEN | DASHES) == 0 && has_plain_shape(plot, kind)
             features = features & ~CURVES | SOLID
         elseif kind.pieces == EACH_POINT
@@ -352,7 +354,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     way == IN_PARTS && (features |= LISTED)
     way == FARTHEST_FIRST && (features |= ORDERED)
     way == WITH_FEWER_POINTS && (features |= THINNED)
-    way == NEWEST_FIRST && (features |= UNDER)
+    goes_under && (features |= UNDER)
     kind.pieces == EACH_SEGMENT && features & (SOLID | UNDER) == 0 && (features |= HARD)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
@@ -473,7 +475,6 @@ function update!(core::At{Core}, plot::At{Plot})
         given += core.figure.arrays[number].given
     end
     plot.way == FARTHEST_FIRST && (made += Int(core.orderings[plot.ordering].list) << 32)
-    is_counted(core, plot) && (made = mixed(made % UInt64, core.farthest_made % UInt64) % Int)
     ## An animation can have moved the pieces.
     plot.changed |= made != plot.drawn_with || given != plot.given
     plot.given = given
@@ -511,12 +512,6 @@ function update!(core::At{Core}, plot::At{Plot})
         plot.pipeline, plot.drawn_with = pipeline, made
         group!(core, plot, kind, plot.group, pipeline, features)
         measures = TESTS | MEASURES | features & CUT
-        if is_counted(core, plot)
-            counting = counting_features(core, plot)
-            group!(core, plot, kind, plot.selection.rest, pipeline_for!(core, plot, kind, kind.shader, counting), counting)
-            tests = TESTS | COUNTS | features & CUT
-            group!(core.commands, plot.selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
-        end
         plot.way == FARTHEST_FIRST && group!(core.commands, plot.selection.test, pipeline_for!(core, plot, kind, kind.shader, measures), resources!(core, plot, kind, measures))
     end
     if has_selection(plot)
@@ -689,7 +684,7 @@ end
 covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot)
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on.
-counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & UNDER != 0 && most_layers(core, plot) <= 255
+counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 255
 
 # Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
 function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
@@ -725,10 +720,8 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
     if features & NUMBERS != 0
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, coverage, needed)
-    elseif features & COUNTS != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (), topology, depth = Depth(DEPTH24_STENCIL8, COUNTS_DEPTHS, true))
     elseif features & UNDER != 0
-        depth = counts_layers(core, plot, features) ? Depth(STENCIL8, COUNTS_DOWN, false) : NO_DEPTH
+        depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, COUNTS_DOWN, false) : NO_DEPTH
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, samples = 1, depth)
     else
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth, coverage, needed)
@@ -810,14 +803,19 @@ function draw_groups!(core::At{Core})
     for group in figure.groups
         groups += has_plots(core, group)
     end
-    count_near_pieces!(core)
     groups == 0 && return render!(list, Attachment(PICTURE_COLORS, SCREEN, true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
     core.rounds > 0 && draw_round!(core, 1)
     drawn = 0
     for group in figure.groups
         has_plots(core, group) || continue
         drawn += 1
-        resolved = drawn == groups ? UInt32(SCREEN) : NOTHING
+        last = drawn == groups ? UInt32(SCREEN) : NOTHING
+        ## Plots that are drawn from their nearest piece on go on a texture of their own, which needs the depths of the others: see `order.jl`.
+        ordering = find_order(core, group)
+        goes_over = ordering > 0 && core.orderings[ordering].layers > 0
+        is_split = goes_over && has_others(core, group)
+        goes_over && !is_split && draw_nearest_first!(core, core.orderings[ordering], false)
+        resolved = is_split ? NOTHING : last
         if is_in_parts(core, group)
             drop_covered!(core, group)
             render!(list, Attachment(PICTURE_COLORS, NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
@@ -835,7 +833,7 @@ function draw_groups!(core::At{Core})
                 draw!(core, group)
             end
         end
-        draw_see_through!(core, group)
+        draw_see_through!(core, group, ordering, is_split, last)
     end
     return nothing
 end

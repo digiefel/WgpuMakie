@@ -17,15 +17,13 @@ function open_texture!(region::At{Region}, card::At{Card}, width, height, format
     for level in 0:(levels - 1)
         push!(texture.views, view_level(region, texture.handle, level, depth == 0 ? C.WGPUTextureViewDimension_2D : C.WGPUTextureViewDimension_3D))
     end
-    ## A shader can read only the depths of a texture that has counters too.
-    format == C.WGPUTextureFormat_Depth24PlusStencil8 && push!(texture.views, view_level(region, texture.handle, 0, C.WGPUTextureViewDimension_2D, true))
     return texture
 end
 give_back!(region::At{Region}, given::Ptr{T}) where {T} = give_back!(region, Address(given), sizeof(T))
 
-function view_level(region::At{Region}, texture, level, dimension = C.WGPUTextureViewDimension_2D, depth_only = false)
+function view_level(region::At{Region}, texture, level, dimension = C.WGPUTextureViewDimension_2D)
     description = make(C.WGPUTextureViewDescriptor; dimension, baseMipLevel = level, mipLevelCount = 1, arrayLayerCount = 1,
-        aspect = depth_only ? C.WGPUTextureAspect_DepthOnly : C.WGPUTextureAspect_All)
+        aspect = C.WGPUTextureAspect_All)
     given = given!(region, description)
     view = C.wgpuTextureCreateView(texture, given)
     give_back!(region, given)

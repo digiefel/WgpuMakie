@@ -90,12 +90,13 @@ fn in_scene(at: vec2f, depth: f32) -> vec3f {
   return place.xyz / place.w;
 }
 
-@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32) -> Corner {
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Corner {
+  let corner = own_corner(i);
   let piece = drawn(instance, position_count());
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;
-  if (piece == DROPPED || !is_point(position_at(piece)) || shows_nothing(color_at(piece))) { return out; }
+  if (!is_point(position_at(piece)) || shows_nothing(color_at(piece))) { return out; }
   out.color = final_color(color_at(piece));
   let radius = 0.5 * (plot.high - plot.low);
   out.center = moved_to(piece, 0.5 * (plot.low + plot.high));
@@ -125,20 +126,10 @@ fn in_scene(at: vec2f, depth: f32) -> vec3f {
     high = min(at + (half + far) / k + room, vec2f(1));
     if (any(low >= high)) { return out; }
   } else if (middle.w + length(sides[3]) <= 0) { return out; }
-  //#if COUNTS
-  // A rectangle inside the sphere.
-  let sizes = abs(size_at(piece));
-  let share = 0.5 * 0.7071 * min(min(sizes.x, sizes.y), sizes.z) / max(max(sizes.x, sizes.y), sizes.z);
-  let inside = mix(low, high, 0.5 + share * vec2f(f32(corner >> 1) * 2 - 1, f32(corner & 1) * 2 - 1));
-  let depth = to_picture(out.center);
-  if (depth.w <= 0) { return out; }
-  out.at = vec4f(inside, depth.z / depth.w, 1);
-  //#else
   let place = mix(low, high, vec2f(f32(corner >> 1), f32(corner & 1)));
   out.at = vec4f(place, 0.5, 1);
   out.start = (in_scene(place, clamp(middle.z / max(middle.w, 1e-20), -1, 1)) - out.center) * across / volume;
   out.way = (in_scene(place, 1) - in_scene(place, -1)) * across / volume;
-  //#end
   return out;
 }
 
@@ -172,6 +163,11 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   }
   out.samples = mask(hits);
   if (out.samples == 0) { discard; }
+  //#if UNDER
+  // The texture has one color for a pixel, so the edge of the sphere is fainter there.
+  let share = dot(select(vec4f(0), vec4f(0.25), hits), vec4f(1));
+  out.samples = 15;
+  //#end
   //#else
   if (!is_hit(in.start, in.way)) { discard; }
   //#end
@@ -208,6 +204,9 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   if (color.a <= FAINT) { discard; }
   //#end
   //#end
+  //#if UNDER
+  color.a *= share;
+  //#end
   paint(&out, color);
   return out;
 }
@@ -232,6 +231,10 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   let sides = size_at(piece) * plot.scale;
   let is_mirrored = sides.x * sides.y * sides.z < 0;
   out.is_near = select(instance % 2, 1 - instance % 2, is_mirrored);
+  //#if UNDER
+  // The near side comes first.
+  out.is_near = 1 - out.is_near;
+  //#end
   //#end
   let place = moved_to(piece, corner_at(i));
   out.at = to_picture(place);

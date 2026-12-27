@@ -442,7 +442,7 @@ end
         end
     end
 
-    @testset "A dense plot looks the same without the pieces that nothing shows of: $name" for (name, add!) in (
+    @testset "A dense plot looks the same from the nearest piece on: $name" for (name, add!) in (
             "circles" => (scene, points, color) -> scatter!(scene, points; color, markersize = 12),
             "spheres" => (scene, points, color) -> meshscatter!(scene, points; color, markersize = 0.05),
             "circles and spheres" => (scene, points, color) -> (scatter!(scene, points[1:2:end]; color = color[1:2:end], markersize = 12); meshscatter!(scene, points[2:2:end]; color = color[2:2:end], markersize = 0.05)),
@@ -453,8 +453,10 @@ end
         ax = LScene(fig[1, 1]; show_axis = false)
         add!(ax, points, [RGBAf(p[1] + 0.5, p[2] + 0.5, p[3] + 0.5, 0.4) for p in points])
         mesh!(ax, Rect3f(Point3f(-0.3), Vec3f(1)); color = :gray)
-        whole, short = [copy(draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000)]
-        @test maximum(maximum(abs.(Int.(a) .- Int.(b))) for (a, b) in zip(whole, short)) <= 3
+        farthest_first, nearest_first = [copy(draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000)]
+        ## The edges of spheres and of the box are a little different, because the texture has one color for a pixel.
+        differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 20, zip(farthest_first, nearest_first))
+        @test differ <= (name == "circles" ? 0 : 0.02) * length(nearest_first)
     end
 
     @testset "Plots that something shows through can hide, become opaque and come back" begin
@@ -887,6 +889,7 @@ end
                 scene = LScene(fig[1, 1]; show_axis = false).scene
                 add(values, value) = [values; fill(value, missing)]
                 meshscatter!(scene, add(places, Point3f(NaN)); color = RGBAf.(add(colors, colors[1]), alpha), markersize = add(markersize, markersize[1]), rotation = add(turns, turns[1]))
+                lines!(scene, places[1:2]; color = (:black, 0.5))
                 cam3d!(scene; projectiontype)
                 Makie.update_cam!(scene, eye, Vec3f(0))
                 copy(picture(fig; px = 2))

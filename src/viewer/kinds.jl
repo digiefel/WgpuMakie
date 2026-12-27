@@ -160,9 +160,8 @@ const EVERY_PLOT = [
     Attribute("layers", 3, -1),
     # 1 if its last piece is drawn first.
     Attribute("last_first", 1, 0),
-    # The place of its first piece among those of all plots that are drawn from the farthest piece to the nearest, and how many words before the end of their
-    # list the bits of its pieces begin, or 0 if it has none: see `order.jl`.
-    Attribute("first_in_order", 2, 0),
+    # The place of its first piece among those of all plots that are drawn from the farthest piece to the nearest: see `order.jl`.
+    Attribute("first_in_order", 1, 0),
     # The features of the plot and its arrays, each as the sum of their bits, for a shader that draws several plots.
     Attribute("has", 2, 0),
 ]
@@ -320,7 +319,7 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "covered")])
+const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order")])
 const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
@@ -328,7 +327,7 @@ const TABLE = UInt8[]
 const KINDS = pack!(TABLE, ALL_KINDS)
 const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, COVERED = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
+const COMMON, LENGTHS, MIX, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 
@@ -358,7 +357,7 @@ function text!(bytes::List{UInt8}, type::VectorType)
     return text!(bytes, t"mat4x4f")
 end
 
-const FIRST_ARRAY_BIT = 51
+const FIRST_ARRAY_BIT = 50
 # Whether the attribute can be an array in a shader for several plots with these features. The first such attribute of the kind has the lowest bit. A shader for
 # circles alone lacks what they don't have, and so does one for plain shapes.
 is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && key(attribute) != name"triangles" &&
@@ -500,7 +499,7 @@ function added_buffers(features::Features)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, FRAGMENT),
         reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED | ORDERED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & (DROPS | COUNTS) == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES | (features & TESTS != 0 ? COUNTS : Features(0))), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
+        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)

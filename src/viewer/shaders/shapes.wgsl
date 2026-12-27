@@ -46,7 +46,9 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 fn corner_of(i: u32, corner: u32) -> Corner {
   var out: Corner;
   out.at = NOWHERE;
+  //#if LISTED
   if (i == DROPPED) { return out; }
+  //#end
   //#if WRITTEN
   out.late = f32(i) / f32(position_count());
   //#end
@@ -82,10 +84,6 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   local = plot.filled * (side - 0.5);
-  //#if COUNTS
-  // The square inside a circle. It lies inside the other shapes with a formula, or covers a little more of a triangle.
-  if (plot.shape != 1) { local *= 0.7071; }
-  //#end
   if (plot.shape == 3) {
     local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner);
   }
@@ -386,7 +384,17 @@ fn fill_color(in: Corner) -> vec4f {
     //#end
     color = repaint(color, shown, at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
     //#end
+    //#if UNDER
+    // A pixel in a corner of the rectangle keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`. An outline can leave so much
+    // of its rectangle empty that these would use up the counters.
+    //#if CURVES
     if (color.a <= 0.001) { discard; }
+    //#else
+    color.a = max(color.a, 1e-5);
+    //#end
+    //#else
+    if (color.a <= 0.001) { discard; }
+    //#end
     //#if NUMBERS
     if (color.a <= FAINT) { discard; }
     out.part = numbered(in.piece);

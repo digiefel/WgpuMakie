@@ -8,6 +8,8 @@
 //     two plots           6         1        9
 //     eight plots         5         3        8
 //
+// With `is_backwards`, the nearest piece comes first. Then all bits of the keys are turned round, and the first round reads the pieces from the last one on.
+//
 // The keys are sorted by their lower 8 bits, the *digit*, and then by their upper 8 bits. Pieces with the same digit keep their order. So of two
 // at the same depth, the later one is on top. Three steps sort by one digit, for *blocks* of 4096 pieces each:
 //
@@ -16,12 +18,12 @@
 //     PLACE     each piece goes to the next place of its digit and block
 //
 // The first round reads `list` and writes `packed`, whose words have the upper digit of a piece and its number. The second round reads those and writes the
-// numbers of the pieces into `list`. The first `RUNS` words of `list` say where the pieces of each upper digit begin,
-// and the word after each of those where they end.
+// numbers of the pieces into `list`. The first 256 words of `list` say where the pieces of each upper digit begin.
 
 struct Places {
   count: u32,
-  blocks: u32,
+  // 1 if the nearest piece comes first.
+  is_backwards: u32,
   plot_bits: u32,
   slice_bits: u32,
   // The place of the first piece of each plot, and the number of pieces for all places after the last plot.
@@ -37,7 +39,7 @@ struct Places {
 // Five numbers for each upper digit, which draw the run of pieces that begins there: see `order.jl`.
 @group(0) @binding(4) var<storage, read_write> draws: array<u32>;
 
-const RUNS = 257u;
+const RUNS = 256u;
 const MISSING = 0xffffffffu;
 const IN_FRONT = 0u;
 const BLOCK = 4096u;
@@ -48,6 +50,7 @@ const COUNT = 1u;
 const ADD = 2u;
 
 fn to_distance(bits: u32) -> f32 { return bitcast<f32>(select(~bits, bits & 0x7fffffffu, bits >= 0x80000000u)); }
+fn blocks() -> u32 { return (places.count + BLOCK - 1) / BLOCK; }
 fn first_of(place: u32) -> u32 { return places.firsts[place / 4][place % 4]; }
 
 fn key_of(piece: u32) -> u32 {
@@ -69,7 +72,7 @@ fn key_of(piece: u32) -> u32 {
 }
 
 // The plot whose pieces have this upper digit.
-fn plot_of(digit: u32) -> u32 { return (digit >> (8 - places.plot_bits - places.slice_bits)) & ((1u << places.plot_bits) - 1); }
+fn plot_of(digit: u32) -> u32 { return ((digit ^ (0xff * places.is_backwards)) >> (8 - places.plot_bits - places.slice_bits)) & ((1u << places.plot_bits) - 1); }
 
 // What the round has at the place `i`: a piece and its digit, or `MISSING`.
 struct Entry { digit: u32, value: u32 }
@@ -80,9 +83,11 @@ fn entry_at(i: u32, is_second: bool) -> Entry {
     let digit = word >> 24;
     return Entry(digit, (word & 0xffffff) - first_of(plot_of(digit)));
   }
-  if (i >= places.count || list[RUNS + i] == MISSING) { return Entry(MISSING, 0); }
-  let key = key_of(i);
-  return Entry(key & 0xff, ((key >> 8) << 24) | i);
+  if (i >= places.count) { return Entry(MISSING, 0); }
+  let piece = select(i, places.count - 1 - i, places.is_backwards == 1);
+  if (list[RUNS + piece] == MISSING) { return Entry(MISSING, 0); }
+  let key = key_of(piece) ^ (0xffff * places.is_backwards);
+  return Entry(key & 0xff, ((key >> 8) << 24) | piece);
 }
 
 var<workgroup> counts: array<atomic<u32>, 256>;
@@ -108,15 +113,15 @@ var<workgroup> halves: array<atomic<u32>, 256>;
       if (entry.digit != MISSING) { atomicAdd(&counts[entry.digit], 1); }
     }
     workgroupBarrier();
-    distances[COUNTS + places.blocks * local + group.x] = atomicLoad(&counts[local]);
+    distances[COUNTS + blocks() * local + group.x] = atomicLoad(&counts[local]);
     return;
   }
 
   if (step == ADD) {
     // Each invocation has a digit.
     var sum = 0u;
-    for (var block = 0u; block < places.blocks; block++) {
-      let at = COUNTS + places.blocks * local + block;
+    for (var block = 0u; block < blocks(); block++) {
+      let at = COUNTS + blocks() * local + block;
       let own = distances[at];
       distances[at] = sum;
       sum += own;
@@ -127,7 +132,7 @@ var<workgroup> halves: array<atomic<u32>, 256>;
     return;
   }
 
-  starts[local] = distances[STARTS + local] + distances[COUNTS + places.blocks * local + group.x];
+  starts[local] = distances[STARTS + local] + distances[COUNTS + blocks() * local + group.x];
   let bit = 1u << (local % 32);
   for (var part = 0u; part < parts; part++) {
     atomicStore(&halves[local], 0);
@@ -175,10 +180,9 @@ fn add_digits(is_second: bool) {
   distances[1] = 0;
   let width = 1u << (8 - places.plot_bits - places.slice_bits);
   for (var digit = 0u; digit < 256; digit += width) {
+    list[digit] = starts[digit];
     var stop = sum;
     if (digit + width < 256) { stop = starts[digit + width]; }
-    list[digit] = starts[digit];
-    list[digit + 1] = stop;
     let count = stop - starts[digit];
     let plot = plot_of(digit);
     let times = places.times[plot / 4][plot % 4];

@@ -120,12 +120,12 @@
 # Two things make most of the difference between 10 and 26 ms for the noise: a short shader for the pixels, and few numbers that the corners pass to it.
 #
 # A piece also counts at the pixels in its rectangle that it doesn't color. In a dense plot, the newest pieces can use up the counter of a pixel in this
-# way, and it would stay empty. Leaving such pixels out in the shader prevents that, and the shader for markers does so. For lines it is too slow: the
+# way, and it would stay empty. Leaving such pixels out in the shader prevents that, and the shader for markers with an outline does so. For lines it is too slow: the
 # noise takes 21 ms then and not 8, because the graphics card can skip a full pixel only after its shader has run. So a line leaves a trace of its color
-# there, too faint to see, and a pixel whose counter is at 0 takes that color. The gaps between dashes stay empty. Opaque markers gain nothing from
+# there, too faint to see, and a pixel whose counter is at 0 takes that color. The gaps between dashes stay empty. A marker without an outline does the same. Opaque markers gain nothing from
 # all this, because the depth already skips what lies behind them.
 #
-# In space, a nearer piece can be older, so there the pieces are sorted: see `order.jl`.
+# In space, a nearer piece can be older, so there the pieces are sorted first: see "From the nearest piece on" in `order.jl`.
 #
 # The texture is as large as the frame, with 8 bytes for the color of a pixel and 1 for its counter. All plots of the figure share it, so many large
 # plots need no more memory than one. The plots of an axis go under each other as their pieces do, the last plot first, and the counters skip what
@@ -513,8 +513,10 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     end
     core.farthest_size == core.size && core.has_places == has_places && return nothing
     core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
-    core.farthest_made += 1
-    buffer!(core.commands, core.farthest, farthest_bytes(core, has_places), STORAGE)
+    list = core.commands
+    buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
+    pipeline = farthest_pipeline!(core)
+    group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
     end
@@ -537,15 +539,7 @@ function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Feat
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
 list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST_BINDINGS)
-# The one that finds the depths of the squares of the picture, or of the texture `COVERED_DEPTHS` with the feature `COUNTS`.
-farthest_pipeline!(core::At{Core}, features::Features = Features(0)) =
-    shared_pipeline!(core, FARTHEST, features, (Binding(features == COUNTS ? READS_DEPTH : READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
-# Its group for the picture.
-function farthest_group!(core::At{Core})
-    core.farthest_grouped == core.farthest_made || group!(core.commands, core.farthest_group, farthest_pipeline!(core), Level(PICTURE_DEPTHS, 0), core.farthest)
-    core.farthest_grouped = core.farthest_made
-    return core.farthest_group
-end
+farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
@@ -684,9 +678,11 @@ function most_layers(core::At{Core}, plot::At{Plot})
     roles = kind.roles
     has_array(plot, roles.presence) || has_painter(plot) ? (return typemax(Int)) : nothing
     width = kind.pieces == EACH_SEGMENT ? core.px * value_of(plot, kind, roles.largest) * value_of(plot, kind, roles.share_of_width) :
-        has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
-    opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * width / (width + 1)
-    return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
+        kind.pieces == EACH_PLACE || has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
+    opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * (kind.pieces == EACH_PLACE ? 1 : width / (width + 1))
+    ## The corners of a marker's rectangle count too, unless it has an outline: see `shapes.wgsl`.
+    share = kind.pieces == EACH_POINT && features_of(core, plot) & CURVES == 0 ? 0.75f0 : 1.0f0
+    return opacity * (share * 255 - FEWEST_LAYERS) > OPACITIES ? unsafe_trunc(Int, (FEWEST_LAYERS + OPACITIES / opacity) / share) : typemax(Int)
 end
 
 # Find the round in which each such plot is drawn: see "Plots from the newest piece on".
@@ -846,15 +842,15 @@ function newest_pipeline!(core::At{Core})
         targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4, depth = Depth(DEPTH32, AS_NEAR, false))
     return id
 end
-# Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0.
-function marking_pipeline!(core::At{Core}, empties::Bool)
-    key = UInt64(UNDER | (empties ? SECOND : FIRST))
+# Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0. `format` is that of the counters.
+function marking_pipeline!(core::At{Core}, empties::Bool, format::Format = STENCIL8)
+    key = UInt64(UNDER | (empties ? SECOND : FIRST) | (format == STENCIL8 ? Features(0) : DEPTH))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
     text!(empty!(core.shader), NEWEST, FIRST)
-    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, empties ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(STENCIL8, empties ? ALWAYS : COUNTED, false))
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, empties ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(format, empties ? ALWAYS : COUNTED, false))
     group!(core.commands, NO_GROUP, id)
     return id
 end
@@ -897,7 +893,7 @@ end
 function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     core.nearest_of = plot.selection.bits
     list, (columns, rows) = core.commands, tiles(core)
-    dispatch!(list, farthest_pipeline!(core), farthest_group!(core), columns, rows, 2)
+    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows, 2)
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
     has_array(plot, kind.roles.color) &&
         dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
@@ -929,7 +925,7 @@ end
 function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
     compute!(list)
-    dispatch!(list, farthest_pipeline!(core), farthest_group!(core), columns, rows)
+    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows)
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
