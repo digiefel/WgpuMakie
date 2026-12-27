@@ -180,7 +180,7 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 .step { position: fixed; z-index: 3; left: 50%; translate: -50%; width: 40px; height: 40px; padding: 10px; border: 0; border-radius: 50%; background: rgb(32 32 39 / .82); color: var(--ink); cursor: pointer; transition: background .2s, opacity .2s; }
 .step:hover { background: #3a3a45; }
 .step:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
-.step:disabled, .loads .step, .shows-code .down { opacity: 0; pointer-events: none; }
+.step:disabled, .loads .step { opacity: 0; pointer-events: none; }
 /* When scrolling begins, the lower button comes, and its arrow falls into it a little later. */
 html:not(.loads) .down { animation: pop .55s .3s backwards cubic-bezier(.3, 1.9, .5, 1); }
 html:not(.loads) .down svg { animation: drop .5s .45s backwards cubic-bezier(.3, 1.6, .5, 1); }
@@ -253,6 +253,7 @@ footer a:hover { color: var(--ink); }
   #stars h2.card { bottom: calc(var(--above) + 16px); pointer-events: none; }
   .code { top: auto; right: var(--side); bottom: 84px; transform: none; font-size: 11px; line-height: 1.35; }
   /* In the place of the button that scrolls down. */
+  .shows-code .down { opacity: 0; pointer-events: none; }
   .player { position: absolute; top: 100%; left: 50%; translate: -50%; margin-top: 12px; }
   .player button { width: 42px; height: 42px; padding: 11px; }
   .title .live { margin-top: 8px; }
