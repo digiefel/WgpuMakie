@@ -130,7 +130,7 @@
 # The texture is as large as the frame, with 8 bytes for the color of a pixel and 1 for its counter. All plots of the figure share it, so many large
 # plots need no more memory than one. The plots of an axis go under each other as their pieces do, the last plot first, and the counters skip what
 # an earlier plot hides. Axes that lie next to each other use different parts of the texture. But a small plot between two large ones is drawn on the
-# frame itself, and has to come after the lower one. So the texture is used again, in a second *round*, which is all that is drawn on it at once:
+# frame itself, and has to come after the lower one. So the texture is used again, in a second *round*:
 #
 #     plots of an axis          on the texture                on the frame
 #
@@ -194,7 +194,8 @@ const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
-# The most pieces of several axes that are drawn on that texture at once.
+# The most pieces of several axes that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
+# an M1 Pro, and 24 ms with a pass for each.
 const MOST_AT_ONCE = 1_000_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
@@ -748,15 +749,23 @@ end
 function draw_round!(core::At{Core}, round::Int)
     figure, list = core.figure, core.commands
     core.round = round
-    keeps, counts, outdated = core.rounds == 1 && core.newest_figure == figure, false, false
-    for i in figure.order, k in figure.scenes[i].plots
-        figure.plots[k].round == round || continue
-        counts = most_layers(core, figure.plots[k]) <= 255
-        outdated |= figure.scenes[i].is_outdated
+    keeps, counts, outdated, scenes = core.rounds == 1 && core.newest_figure == figure, false, false, 0
+    for i in figure.order
+        scene, count = figure.scenes[i], 0
+        for k in scene.plots
+            figure.plots[k].round == round || continue
+            counts = most_layers(core, figure.plots[k]) <= 255
+            count += 1
+        end
+        count > 0 && (scenes += 1; outdated |= scene.is_outdated)
     end
     keeps && !outdated && return nothing
-    ## Without counters, the triangle that empties the place of one scene has no pipeline.
-    keeps &= counts
+    ## A triangle empties the place of one scene. A browser takes some time to compile its shader, so it begins before a scene needs it.
+    if counts && scenes > 1
+        marking_pipeline!(core, true)
+    else
+        keeps = false
+    end
     core.newest_figure = core.rounds == 1 ? figure : At{Figure}(0)
     before, pieces = 0, 0
     for i in figure.order
