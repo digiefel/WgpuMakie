@@ -139,16 +139,16 @@ end
         lines!(inset, curve(4); color = (:purple, 0.4))
         translate!(inset.blockscene, 0, 0, 200)
         small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
-        looks_right() = (seen = draw!(large, fig); @test far_off(draw!(small, fig), seen) <= 200; @test seen == draw!(OpenViewer(fig, 1000), fig); seen)
+        looks_right() = (drawn = draw!(large, fig); @test far_off(draw!(small, fig), drawn) <= 200; @test drawn == draw!(OpenViewer(fig, 1000), fig); drawn)
         looks_right()
         ## With one texture for all, a change of one axis leaves the others as they are.
         for plot in (between, ax.scene.plots[4], ax.scene.plots[5], inset.scene.plots[1])
             plot.visible = false
         end
         inset.blockscene.visible = false
-        seen = copy(looks_right())
+        before = copy(looks_right())
         limits!(other, 2, 4, -1, 1)
-        @test looks_right() != seen
+        @test looks_right() != before
         lower.visible = false
         looks_right()
         upper.visible = false
