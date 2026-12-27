@@ -1,0 +1,19 @@
+name: trial
+on:
+  push:
+    branches: [claude/windows-dashes-trial]
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: julia --project=trial -e 'using Pkg; Pkg.develop(path = "."); Pkg.add(["Makie", "Colors", "GeometryBasics"])'
+      - run: |
+          for v in v0 v1 v2 v3; do cp trial/$v.wgsl src/viewer/shaders/lines.wgsl; julia --project=trial trial/run.jl $v || true; done
