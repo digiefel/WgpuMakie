@@ -33,6 +33,13 @@ const EVERY_COLOR = 0x000f
 
 # ## The card
 
+# A pipeline that draws all plots with this coverage, on screens with this format. `pipeline` is the address of the `Pipeline`.
+struct SharedPipeline
+    coverage::ViewerCore.Coverage
+    format::C.WGPUTextureFormat
+    pipeline::Int
+end
+
 """
 The graphics card, with the pipelines compiled for it so far. Compiling a pipeline takes a while, so every figure draws with the
 same card.
@@ -50,6 +57,8 @@ struct Card <: Record
     region::Region
     # The pipelines, by the hash of the command that asked for them, and of the format of the screen.
     pipelines::Index
+    # Those that can draw several plots, for a figure that needs one like them.
+    shared::Items{SharedPipeline}
     # Guards the card and all that draws with it: the figures and the screens. A thread holds it while it draws or reads a message.
     lock::Lock
     # `fault()` is a C function of the program, or null: see `escape_fault`.
@@ -137,7 +146,7 @@ function open_card()
     address(card) == 0 && fault()
     store!(address(card.region), Region())
     region = card.region
-    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, 0, false, C_NULL, load(Region, address(region)), Index(region), Lock(), C_NULL, Lock(), Region(), Items{UInt8}(card.faults_region)))
+    store!(address(card), Card(C_NULL, C_NULL, C_NULL, C_NULL, 0, false, C_NULL, load(Region, address(region)), Index(region), Items{SharedPipeline}(region), Lock(), C_NULL, Lock(), Region(), Items{UInt8}(card.faults_region)))
     set_up!(card.lock)
     set_up!(card.faults_lock)
     if !(find_adapter!(card, MODERN) || find_adapter!(card, EVERY_INTERFACE))

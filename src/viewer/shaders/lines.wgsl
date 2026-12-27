@@ -29,7 +29,7 @@ struct Corner {
   @builtin(position) @invariant at: vec4f,
   // The color, or the value that the colormap turns into the color.
   //#if VALUES
-  @location(0) @interpolate(linear) color: f32,
+  @location(6) @interpolate(linear) value: f32,
   //#else
   @location(0) @interpolate(linear) color: vec4f,
   //#end
@@ -50,13 +50,18 @@ struct Corner {
 }
 
 // The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
-//#if THINNED
-fn point_count() -> u32 { return list[0]; }
-fn point_number(i: u32) -> u32 { return list[1 + i]; }
-//#else
-fn point_count() -> u32 { return position_count(); }
-fn point_number(i: u32) -> u32 { return i; }
-//#end
+fn point_count() -> u32 {
+  //#if THINNED
+  if (uses(THINNED)) { return list[0]; }
+  //#end
+  return position_count();
+}
+fn point_number(i: u32) -> u32 {
+  //#if THINNED
+  if (uses(THINNED)) { return list[1 + i]; }
+  //#end
+  return i;
+}
 fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
@@ -232,7 +237,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
   let color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
   //#if VALUES
-  out.color = color.x;
+  out.value = color.x;
   //#else
   out.color = color;
   //#end
@@ -303,7 +308,13 @@ fn share_of(in: Corner) -> f32 {
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
-  var color = final_color(given_color(vec4f(in.color)));
+  var given: vec4f;
+  //#if VALUES
+  if (uses(VALUES)) { given = vec4f(in.value); }
+  //#else
+  if (lacks(VALUES)) { given = in.color; }
+  //#end
+  var color = final_color(given_color(given));
   //#if SOLID
   //#if VALUES
   if (color.a <= 0) { discard; }
@@ -328,9 +339,7 @@ fn share_of(in: Corner) -> f32 {
   color = repaint(color, shown, at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
   //#end
   //#end
-  //#if PRESENCE
   color.a *= presence_at(in.point);
-  //#end
   //#if NUMBERS
   out.part = numbered(in.point);
   //#end

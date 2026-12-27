@@ -431,8 +431,6 @@ function keeps_order(core::At{Core}, figure::At{Figure}, plots::List{Int}, layer
         for i in 1:(n - 1)
             before = figure.plots[plots[i]]
             (can_hide(core, before) || before.see_through) && continue
-            ## It would now be drawn after this plot, over it.
-            before.overdraw && return false
             in_line && looks_along_axis(figure.scenes[before.scene], before) && return false
         end
     end
@@ -517,7 +515,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
     list = core.commands
     buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
-    pipeline = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+    pipeline = farthest_pipeline!(core)
     group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
@@ -540,7 +538,8 @@ function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Feat
     return id
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
-list_pipeline!(core::At{Core}, feature::Features) = shared_pipeline!(core, LISTS, feature, LIST_BINDINGS)
+list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST_BINDINGS)
+farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST
@@ -566,7 +565,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     corners = corners_of(core, plot, kind)
     write_whole!(list, selection.draws, 0, (corners,))
     write_whole!(list, selection.draws, 20, (corners,))
-    group!(list, selection.list_group, list_pipeline!(core, FIRST), selection.bits, selection.lists..., selection.draws)
+    group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
     if is_as_pixels(plot)
         step = pixel_features(core, plot) | FIRST
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
@@ -580,7 +579,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
         plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
         plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
-        is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | FIRST), resources!(core, plot, kind, tests | SORTS))
+        is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS), resources!(core, plot, kind, tests | SORTS))
         group!(list, selection.rest, plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
@@ -617,9 +616,9 @@ end
 # Turn the bits of a plot into its lists.
 function dispatch_lists!(core::At{Core}, selection::At{Selection})
     groups = cld(selection.count, TESTED)
-    dispatch!(core.commands, list_pipeline!(core, FIRST), selection.list_group, cld(groups, 64))
-    dispatch!(core.commands, list_pipeline!(core, SECOND), selection.list_group, 1)
-    dispatch!(core.commands, list_pipeline!(core, THIRD), selection.list_group, groups)
+    for (step, count) in enumerate((cld(groups, 32), 1, groups))
+        dispatch!(core.commands, list_pipeline!(core), selection.list_group, count, step)
+    end
     return nothing
 end
 
@@ -892,7 +891,7 @@ end
 function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     core.nearest_of = plot.selection.bits
     list, (columns, rows) = core.commands, tiles(core)
-    dispatch!(list, shared_pipeline!(core, FARTHEST, NEAREST, (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows, 2)
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
     has_array(plot, kind.roles.color) &&
         dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
@@ -924,7 +923,7 @@ end
 function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
     compute!(list)
-    dispatch!(list, shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING))), core.farthest_group, columns, rows)
+    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows)
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
@@ -947,8 +946,8 @@ end
 is_sorted(plot::At{Plot}) = plot.has_layers && KINDS[plot.kind].pieces == EACH_POINT
 function sort_visible!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, tests::Features)
     groups = cld(plot.selection.count, TESTED)
-    for (step, count) in ((FIRST, groups), (SECOND, 1), (THIRD, groups))
-        dispatch!(core.commands, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS | step), plot.selection.sort_group, count)
+    for (step, count) in enumerate((groups, 1, groups))
+        dispatch!(core.commands, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS), plot.selection.sort_group, count, step)
     end
     return nothing
 end

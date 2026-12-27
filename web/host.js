@@ -16,12 +16,15 @@ const READS = [
 ]
 
 /** The graphics card, which all figures share. */
-let shared
+let card
 // The pipelines of all figures, by all that makes them, and the end of the line of shaders that wait to be compiled.
 const pipelines = new Map()
+// Those of them that can draw several plots, with their `Coverage` in `commands.jl`: six words for the class, what the plots may have, and what they may lack.
+const shared = []
+const covers = (one, other) => one.every((word, i) => i < 2 ? word === other[i] : !(other[i] & ~word))
 let compiling = Promise.resolve()
 export function device(fail = console.error) {
-  return shared ??= (async () => {
+  return card ??= (async () => {
     const adapter = await navigator.gpu?.requestAdapter()
     if (!adapter) throw new Error('This browser cannot draw with WebGPU.')
     const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
@@ -29,7 +32,7 @@ export function device(fail = console.error) {
     const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
     device.onuncapturederror = e => fail(e.error.message)
     // After a reset of the graphics card, the next figure asks for the card again, and compiles its shaders for it.
-    device.lost.then(() => { device.isLost = true; shared = undefined; pipelines.clear() })
+    device.lost.then(() => { device.isLost = true; card = undefined; pipelines.clear(); shared.length = 0 })
     return device
   })()
 }
@@ -81,16 +84,18 @@ export class Host {
 
   // Compile one shader after another. Safari reports shaders that it got together only when all of them are done, and the
   // core asks for the most visible one first.
-  // The figures share their pipelines: one that another figure has asked for is not compiled again.
-  compile(id, words, bindings, code, make) {
+  // The figures share their pipelines: one that another figure has asked for, or that covers what this one needs, is not compiled again.
+  compile(id, words, bindings, code, make, coverage = [0, 0], needed = coverage) {
     const text = (from, to) => new TextDecoder().decode(new Uint8Array(words.buffer, words.byteOffset + from, to - from).slice())
     // The core writes over the commands before the shader's turn comes.
     const shader = text(4 * code + 4, 4 * code + 4 + words[code]), key = words.subarray(1, code).join() + shader
-    let pipeline = pipelines.get(key)
+    const drawsSeveral = coverage[0] || coverage[1]
+    let pipeline = pipelines.get(key) ?? (drawsSeveral && shared.find(other => covers(other.coverage, needed))?.pipeline)
     if (!pipeline) {
       const layout = this.layout(words, bindings)
       pipeline = { layout, made: null }
       pipelines.set(key, pipeline)
+      if (drawsSeveral) shared.push({ coverage, pipeline })
       pipeline.compiled = compiling = compiling.then(async () => {
         const module = this.device.createShaderModule({ code: shader })
         const { messages } = await module.getCompilationInfo(), faults = messages.filter(({ type }) => type === 'error')
@@ -169,14 +174,14 @@ const OPERATIONS = [
   },
   function DROP_TEXTURE([id]) { this.textures.get(id)?.texture.destroy(); this.textures.delete(id) },
   function RENDER_PIPELINE(words) {
-    const [id, topology, count, format, test, depthWriteEnabled, targets] = words
-    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[7 + 2 * i]] ?? this.format, blend: BLENDS[words[8 + 2 * i]] }))
-    const at = 7 + 2 * targets
-    this.compile(id, words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
+    const [topology, count, format, test, depthWriteEnabled, targets] = words.subarray(11)
+    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[17 + 2 * i]] ?? this.format, blend: BLENDS[words[18 + 2 * i]] }))
+    const at = 17 + 2 * targets
+    this.compile(words[0], words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
       layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
       depthStencil: COUNTERS[test] ? { format: FORMATS[format], stencilFront: COUNTERS[test], stencilBack: COUNTERS[test] } : format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled } : undefined,
       vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: colors },
-    }))
+    }), [...words.subarray(1, 7)], [...words.subarray(1, 3), ...words.subarray(7, 11)])
   },
   function COMPUTE_PIPELINE(words) {
     this.compile(words[0], words, 1, 2 + 2 * words[1], (layout, module) => this.device.createComputePipelineAsync({ layout, compute: { module, entryPoint: 'main' } }))

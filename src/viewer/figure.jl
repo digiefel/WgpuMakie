@@ -122,6 +122,12 @@ struct Painter <: Record
 end
 Painter(region::At{Region}) = Painter(0, Items{UInt8}(region), Items{UInt32}(region), -1)
 
+# A pipeline for several plots: see `pipeline_for_several!`.
+struct SharedPipeline
+    coverage::Coverage
+    pipeline::UInt32
+end
+
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` and `given` are the sums of `made` and `given` of its
 # arrays when `group` was made.
@@ -174,6 +180,8 @@ struct Plot <: Record
     arrays::Items{UInt32}
     changed::Bool
     pipeline::UInt32
+    # Whether other plots can have the same pipeline: see `pipeline_for_several!`.
+    shares::Bool
     # The buffers of its shader, and those of the shader that draws the numbers of its pieces.
     group::UInt32
     numbers_group::UInt32
@@ -413,6 +421,7 @@ struct Core <: Record
     commands::Items{UInt32}
     # The pipelines that exist, each by the kind, the features and the arrays that its shader is for.
     pipelines::Index
+    shared::Items{SharedPipeline}
     next::UInt32
     # The size of the picture in pixels, and the pixels of a unit of the figure.
     size::NTuple{2, Int}
@@ -443,6 +452,8 @@ struct Core <: Record
     largest_buffer::Int
     # Whether this graphics card can mix the values of a texture of decimal numbers.
     mixes_values::Bool
+    # Whether its host has no other figure yet, whose shaders this one could need.
+    is_first::Bool
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -471,16 +482,17 @@ end
 const EVERY_CARD_ALLOWS = 2^27
 """
 Make a core in new memory from the host. Its graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values` tells whether it can mix the
-values of a texture of decimal numbers.
+values of a texture of decimal numbers. The first figure of a webpage gets the shortest shaders. Those of the others can draw every plot of their class, so that
+the webpage soon needs no new ones.
 """
-function open_core(largest_buffer::Int, mixes_values::Bool)
+function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = true)
     core = At{Core}(take(sizeof(Core)))
     address(core) == 0 && fault()
     store!(address(core.region), Region())
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{UInt32}(region), Items{Movement}(region), 0))
     push!(core.states, figure)
@@ -730,7 +742,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
+        true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -814,6 +826,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
         end
     end
     plot.values[4 * place(KINDS[kind], KINDS[kind].roles.number) + 1] = Float32(number)
+    plot.values[4 * place(KINDS[kind], KINDS[kind].roles.overdraw) + 1] = Float32(plot.overdraw)
     plot.height = plot.values[4 * place(KINDS[kind], KINDS[kind].roles.model) + 15]
     plot.painter.key == before || (plot.painter.began = -1)
     plot.changed = true

@@ -2,11 +2,16 @@
 // missing (`hidden.wgsl`). A list has the number of pieces and then the pieces, in the order of the plot, because of two at the same depth
 // the later one is on top. A large line uses the first list for its points (`thinning.wgsl`).
 //
-// Three computations follow each other, because the graphics card works on many pieces at once. For *groups* of 1024 pieces each:
+// Three steps follow each other, because the graphics card works on many pieces at once. For *groups* of 1024 pieces each:
 //
-//     FIRST     count the bits of each group                    sums:    3  0  5
-//     SECOND    add up the counts before each group             places:  0  3  3     the list has 8 pieces
-//     THIRD     each group writes its pieces from its place on
+//     COUNT     count the bits of each group                    sums:    3  0  5
+//     ADD       add up the counts before each group             places:  0  3  3     the list has 8 pieces
+//     WRITE     each group writes its pieces from its place on
+//
+// One shader does all three. The number of rows of workgroups tells it the step, and only the first row works.
+const COUNT = 1u;
+const ADD = 2u;
+const WRITE = 3u;
 
 // 32 words for the bits of each group that are visible, then as many for those that are missing, then two sums for each group.
 @group(0) @binding(0) var<storage, read_write> bits: array<u32>;
@@ -19,18 +24,24 @@ fn group_count() -> u32 { return arrayLength(&bits) / 66; }
 fn bits_of(word: u32) -> vec2u { return vec2u(bits[word], bits[32 * group_count() + word]); }
 fn sums_at(group: u32) -> u32 { return 64 * group_count() + 2 * group; }
 
-//#if FIRST
-@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= group_count()) { return; }
-  var sum = vec2u(0);
-  for (var word = 32 * id.x; word < 32 * id.x + 32; word++) { sum += countOneBits(bits_of(word)); }
-  bits[sums_at(id.x)] = sum.x;
-  bits[sums_at(id.x) + 1] = sum.y;
+@compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
+  if (id.y > 0) { return; }
+  switch (workgroups.y) {
+    case COUNT: { count_bits(32 * id.x + local); }
+    case ADD: { if (local == 0) { add_counts(); } }
+    default: { write_pieces(id.x, local); }
+  }
 }
-//#end
 
-//#if SECOND
-@compute @workgroup_size(1) fn main() {
+fn count_bits(group: u32) {
+  if (group >= group_count()) { return; }
+  var sum = vec2u(0);
+  for (var word = 32 * group; word < 32 * group + 32; word++) { sum += countOneBits(bits_of(word)); }
+  bits[sums_at(group)] = sum.x;
+  bits[sums_at(group) + 1] = sum.y;
+}
+
+fn add_counts() {
   var sum = vec2u(0);
   for (var group = 0u; group < group_count(); group++) {
     let at = sums_at(group);
@@ -44,13 +55,11 @@ fn sums_at(group: u32) -> u32 { return 64 * group_count() + 2 * group; }
   draws[1] = sum.x;
   draws[6] = sum.y;
 }
-//#end
 
-//#if THIRD
-@compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let word = 32 * group.x + local;
-  var at = 1 + vec2u(bits[sums_at(group.x)], bits[sums_at(group.x) + 1]);
-  for (var before = 32 * group.x; before < word; before++) { at += countOneBits(bits_of(before)); }
+fn write_pieces(group: u32, local: u32) {
+  let word = 32 * group + local;
+  var at = 1 + vec2u(bits[sums_at(group)], bits[sums_at(group) + 1]);
+  for (var before = 32 * group; before < word; before++) { at += countOneBits(bits_of(before)); }
   let own = bits_of(word);
   for (var rest = own.x; rest != 0; rest &= rest - 1) {
     visible[at.x] = 32 * word + firstTrailingBit(rest);
@@ -61,4 +70,3 @@ fn sums_at(group: u32) -> u32 { return 64 * group_count() + 2 * group; }
     at.y++;
   }
 }
-//#end

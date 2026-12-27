@@ -1122,6 +1122,83 @@ end
     @test ==(pictures...)
 end
 
+@testset "A plot looks the same alone and beside plots of the same type with other colors, sizes and shapes" begin
+    x, colors = [15, 40, 60, 85], [RGBAf(1, 0, 0, 0.5), RGBAf(0, 1, 0, 1), RGBAf(0, 0, 1, 0.2), RGBAf(0, 0, 0, 1)]
+    points = Point2f.(x, [30, 70, 45, 80])
+    kinds = (
+        "markers" => (
+            scene -> scatter!(scene, points; color = :red, markersize = 20),
+            scene -> scatter!(scene, points; color = 1:4, markersize = [10, 20, 30, 15], strokewidth = 2),
+            scene -> scatter!(scene, points; color = colors, marker = [:star5, :circle, :rect, 'g'], markersize = 25),
+            scene -> scatter!(scene, points; color = (:blue, 0.3), marker = :star5, markersize = 30, rotation = [0, 1, 2, 3]),
+            scene -> text!(scene, 10, 40; text = "Text", fontsize = 30),
+        ),
+        "lines" => (
+            scene -> lines!(scene, points; color = :red, linewidth = 3),
+            scene -> lines!(scene, points; color = (:red, 0.4), linewidth = 12),
+            scene -> lines!(scene, points; color = 1:4, linewidth = 8),
+            scene -> lines!(scene, points; color = colors, linewidth = 8),
+            scene -> linesegments!(scene, points; color = 1:4, linewidth = [2, 2, 9, 9]),
+        ),
+        "meshes" => (
+            scene -> poly!(scene, Rect2f(20, 20, 50, 60); color = :red),
+            scene -> band!(scene, x, [10, 20, 10, 20], [60, 80, 70, 90]; color = [1:4; 1:4]),
+            scene -> image!(scene, 10 .. 90, 20 .. 80, [RGBf(i / 4, j / 4, 0) for i in 1:4, j in 1:4]; interpolate = false),
+            scene -> mesh!(scene, Rect2f(20, 20, 50, 60); color = colors),
+        ),
+    )
+    @testset "$name" for (name, plots) in kinds
+        ## The figure has a scene for each plot, and only the scenes in `shown` have theirs.
+        draw(shown) = begin
+            fig = Figure(size = (100 * length(plots), 100))
+            for i in shown
+                plots[i](Scene(fig.scene; viewport = Rect2i(100 * (i - 1), 0, 100, 100), camera = campixel!))
+            end
+            return picture(fig)
+        end
+        together = draw(eachindex(plots))
+        @testset "plot $i" for i in eachindex(plots)
+            place = (100 * (i - 1) + 1):(100 * i)
+            @test together[place, :] == draw((i,))[place, :]
+        end
+    end
+end
+
+@testset "A plot with overdraw is in front of all others" begin
+    for transparency in (false, true)
+        fig, scene = pixels_scene()
+        scatter!(scene, Point3f(50, 50, 0); color = :red, markersize = 40, overdraw = true, transparency)
+        scatter!(scene, Point3f(50, 50, 1); color = :blue, markersize = 60)
+        img = picture(fig)
+        @test img[50, 50][1] > 250 && img[50, 50][3] < 5
+        @test img[50, 25][3] > 250
+    end
+end
+
+@testset "At its edge, a line with transparency gives a pixel the share of its color that it covers" begin
+    fig, scene = pixels_scene()
+    lines!(scene, [Point2f(10, 50), Point2f(90, 50)]; color = (:black, 0.5), linewidth = 7)
+    darkness = sum(1 - pixel[1] / 255 for pixel in picture(fig)[50, :])
+    @test darkness ≈ 0.5 * 7 atol = 0.05
+end
+
+@testset "Six axes need no more shaders than two" begin
+    count_shaders(axes) = begin
+        fig = Figure(size = (900, 600))
+        for i in 1:axes
+            ax = Axis(fig[fldmod1(i, 3)...])
+            lines!(ax, 1:20, rand(20); color = isodd(i) ? :red : (:blue, 0.5))
+            lines!(ax, 1:20, rand(20); color = isodd(i) ? (:red, 0.5) : :blue)
+            scatter!(ax, 1:20, rand(20); color = isodd(i) ? (1:20) : :green, marker = isodd(i) ? :circle : :star5)
+        end
+        viewer = OpenViewer(fig, typemax(Int))
+        draw!(viewer, fig)
+        core = ViewerCore.core_of(viewer.core)
+        return count(entry -> entry.value != 0, core.pipelines.entries) + length(core.shared)
+    end
+    @test 0 < count_shaders(6) <= count_shaders(2)
+end
+
 @testset "A large line looks the same with fewer points" begin
     count = 100_000
     x = range(0, 1; length = count)
