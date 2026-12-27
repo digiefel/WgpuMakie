@@ -244,13 +244,13 @@ function draw_window!(window::At{Window})
     ## The program has told nothing about the figure so far.
     if !isempty(figure.core.states)
         expect_frame!(window)
-        played = is_moving(figure.core)
         run!(figure, screen, draw_now!(figure.core, now(window.app), screen.width, screen.height, Float32(window.scale)).items)
         ## While a transition or an animation runs, the next frame is another one.
         figure.drawn, window.uncovered = !is_moving(figure.core), false
         window.frames += 1
-        ## The program may wait until the window shows the figure.
-        (figure.failed || played && figure.drawn) && tell_program(window.app)
+        ## The program may wait until the window shows the figure, and no longer look at the window: a frame can take longer than the second
+        ## after which a window rests, for example if the graphics card first compiles shaders.
+        (figure.failed || figure.drawn) && tell_program(window.app)
     end
     unlock_for!(figure)
     return true
