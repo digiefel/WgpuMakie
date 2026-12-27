@@ -101,7 +101,7 @@ fn around_circle(i: u32, count: u32) -> vec2f {
 // 1/10,000 of a pixel, so such a segment alone gives a wrong direction, and the cuts at its joints would leave holes. Points about a quarter of a pixel
 // away give the right one. Near an end of the line, the points on one side are enough. The result is 0 if the segments are longer, or if the line turns
 // before those points.
-fn direction_at(point: u32, joint: vec2f, both: f32) -> vec2f {
+fn direction_at(point: u32, both: f32) -> vec2f {
   if (both > 0.125) { return vec2f(0); }
   let steps = i32(min(0.5 / max(both, 1e-4), 1000)) + 1;
   let i = i32(point);
@@ -195,13 +195,14 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
       let other = to_clip(point_at(select(i - 1, i + 2, e == 1)));
       if (other.w > 1e-5) {
         others[e] = to_pixels(other);
-        let forward = direction_at(select(i, i + 1, e == 1), joint, length + distance(others[e], joint));
-        if (dot(along, forward) > 0.5) {
+        let next = select(along, away * (others[e] - joint) / max(distance(others[e], joint), 1e-6), distance(others[e], joint) > 1e-4);
+        // Both segments at the joint have to end at the same cut, or a hole stays between them.
+        let forward = direction_at(select(i, i + 1, e == 1), length + distance(others[e], joint));
+        if (dot(along, forward) > 0.5 && dot(next, forward) > 0.5) {
           ends[e] = joint + vec2f(-forward.y, forward.x) * side * wide;
           directions[e] = forward;
           continue;
         }
-        let next = select(along, away * (others[e] - joint) / max(distance(others[e], joint), 1e-6), distance(others[e], joint) > 1e-4);
         if (dot(along, next) > 0.5) {
           let half_turn = normalize(along + next);
           ends[e] = joint + vec2f(-half_turn.y, half_turn.x) * side * wide / dot(half_turn, along);
