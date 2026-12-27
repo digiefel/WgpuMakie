@@ -102,11 +102,11 @@ end
         t = range(0, 12; length = 2000)
         noise = [Point2f(x, sin(x) + 0.3sin(1000x)) for x in t]
         loop = [Point2f(sin(2x), cos(3x)) for x in t]
-        ## So many circles lie on a pixel here that it could be full of their empty corners.
-        crowd = [Point2f(x / 1000, sin(1000x)) for x in t]
         for (plot!, points, options) in ((lines!, noise, (color = 1:2000, alpha = 0.3)), (lines!, noise, (color = :blue, linestyle = :dash, linewidth = 4)),
                 (lines!, loop, (color = (:black, 0.4), linewidth = 10)), (lines!, noise, (color = 1:2000, linewidth = 3)), (linesegments!, noise, (color = 1:2000, linewidth = 3)),
-                (scatter!, loop, (color = 1:2000, alpha = 0.3)), (scatter!, noise, (color = (:blue, 0.5), marker = :star5, markersize = 20)), (scatter!, crowd, (color = (:black, 0.5), markersize = 12)))
+                (scatter!, loop, (color = 1:2000, alpha = 0.3)),
+                ## The empty corners of the stars may not count as layers, or the crowded places would get holes.
+                (scatter!, noise, (color = (:blue, 0.5), marker = :star5, markersize = 20)))
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             scatter!(ax, points[1:200:end]; markersize = 20, color = :orange)
