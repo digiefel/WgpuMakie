@@ -270,12 +270,13 @@ function can_count(core::At{Core}, plot::At{Plot})
     roles = kind.roles
     plot.way == FARTHEST_FIRST && !plot.overdraw && !has_painter(plot) && !has_array(plot, roles.presence) || return false
     features = features_of(core, plot)
+    kind.pieces == EACH_POINT || return false
     is_plain = kind.pieces == EACH_POINT ? value_of(plot, kind, roles.shape) != 3 && features & (PICTURE | WRITTEN) == 0 : features & BALL != 0
     return is_plain && layers_needed(core, plot) > 0
 end
 is_counted(core::At{Core}, plot::At{Plot}) = plot.ordering > 0 && core.orderings[plot.ordering].is_counted && can_count(core, plot)
 counting_features(core::At{Core}, plot::At{Plot}) =
-    ORDERED | COUNTS | features_of(core, plot) & (CUT | VALUES) | (KINDS[plot.kind].pieces == EACH_POINT ? SOLID : BALL | DEPTH | HARD)
+    ORDERED | COUNTS | UNDER | features_of(core, plot) & (CUT | VALUES | RIM)
 
 # Find the orderings that are worth it. The scenes of two of them can't lie over each other, because their pieces would count together.
 function choose_counted!(core::At{Core}, figure::At{Figure})
@@ -292,7 +293,7 @@ function choose_counted!(core::At{Core}, figure::At{Figure})
         for k in ordering.plots
             plot = figure.plots[k]
             plot.changed |= ordering.is_counted != before
-            set_value!(plot, KINDS[plot.kind].roles.first_in_order, 2, is_counted(core, plot) ? Float32(words) : 0.0f0)
+            set_value!(plot, KINDS[plot.kind].roles.first_in_order, 2, 0.0f0)
             words -= cld(count_pieces(core, plot), 32)
         end
         ordering.is_counted && make_farthest!(core, figure, empty!(core.group_plots))
@@ -307,7 +308,7 @@ function count_near_pieces!(core::At{Core})
         ordering.is_counted || continue
         made_for = mixed(made_for, ordering.list % UInt64)
         for k in ordering.plots
-            is_counted(core, figure.plots[k]) && (layers = max(layers, layers_needed(core, figure.plots[k])))
+            is_counted(core, figure.plots[k]) && (layers = max(layers, min(most_layers(core, figure.plots[k]), 255)))
         end
     end
     made_for = mixed(made_for, layers % UInt64)
@@ -317,17 +318,17 @@ function count_near_pieces!(core::At{Core})
     if size != core.covered_size
         core.covered_size = size
         if layers == 0
-            drop_texture!(list, COVERED_DEPTHS)
-            drop_group!(list, COVERED_GROUP)
-            drop_group!(list, COVERED_SQUARES)
+            drop_texture!(list, NEWEST_COLORS)
+            drop_texture!(list, NEWEST_COUNTERS)
+            drop_group!(list, NEWEST_GROUP)
         else
-            texture!(list, COVERED_DEPTHS, size..., DEPTH24_STENCIL8; usage = ATTACHMENT | TEXTURE_BINDING)
-            group!(list, COVERED_GROUP, covered_pipeline!(core, false), Level(COVERED_DEPTHS, 0))
+            texture!(list, NEWEST_COLORS, size..., RGBA16; usage = ATTACHMENT | TEXTURE_BINDING)
+            texture!(list, NEWEST_COUNTERS, size..., STENCIL8)
+            group!(list, NEWEST_GROUP, newest_pipeline!(core), Level(NEWEST_COLORS, 0))
         end
     end
     layers == 0 && return nothing
-    group!(list, COVERED_SQUARES, farthest_pipeline!(core, COUNTS), Level(COVERED_DEPTHS, 0), core.farthest)
-    render!(list; depth = COVERED_DEPTHS, far = layers)
+    render!(list, Attachment(NEWEST_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = NEWEST_COUNTERS, far = layers)
     for ordering in core.orderings
         ordering.is_counted || continue
         before = 0
@@ -342,7 +343,8 @@ function count_near_pieces!(core::At{Core})
     end
     viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
     ## A pixel that needs more pieces than there are takes all.
-    draw!(list, covered_pipeline!(core, true), NO_GROUP, 3)
+    draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
+    return nothing
     compute!(list)
     dispatch!(list, farthest_pipeline!(core, COUNTS), COVERED_SQUARES, tiles(core)...)
     for ordering in core.orderings, k in ordering.plots
@@ -387,7 +389,8 @@ function draw_see_through!(core::At{Core}, group::Group, area::Rectangle = (0, 0
         ordering.scene == group.scene && is_in(group, figure.scenes[figure.plots[ordering.plots[1]].scene], figure.plots[ordering.plots[1]]) || continue
         if ordering.is_counted
             viewport!(list, 0, 0, core.size..., area)
-            draw!(list, covered_pipeline!(core, false), COVERED_GROUP, 3)
+            draw!(list, newest_pipeline!(core), NEWEST_GROUP, 3)
+            return nothing
         end
         before = 0
         for run in 1:count_runs(ordering)
