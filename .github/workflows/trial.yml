@@ -14,6 +14,8 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl library
       - run: julia --project=trial -e 'using Pkg; Pkg.develop(path = "."); Pkg.add(["Makie", "Colors", "GeometryBasics"])'
       - run: |
-          for v in v0 v1 v2 v3; do cp trial/$v.wgsl src/viewer/shaders/lines.wgsl; julia --project=trial trial/run.jl $v || true; done
+          for v in v0 v1 v2 v3 v4 v5 v6; do cp trial/$v.wgsl src/viewer/shaders/lines.wgsl; julia --project=trial trial/run.jl $v || true; done
