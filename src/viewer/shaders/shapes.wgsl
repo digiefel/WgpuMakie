@@ -435,7 +435,7 @@ fn fill_color(in: Corner) -> vec4f {
     if (color.a <= FAINT) { discard; }
     out.part = numbered(in.piece);
     //#end
-    paint(&out, color);
+    paint(&out, color, in.at.z);
   }
   //#end
   //#end

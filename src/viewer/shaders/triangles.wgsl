@@ -86,7 +86,7 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   //#if PAINTED
   out.color = repaint(out.color, plot.presence, in.at, vec2f(0), 0);
   //#end
-  paint(&out, out.color);
+  paint(&out, out.color, in.at.z);
   return out;
 }
 //#end

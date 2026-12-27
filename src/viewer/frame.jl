@@ -335,7 +335,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
         features |= SOLID
     end
     ## A painter can make a pixel see-through.
-    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && !goes_under && features & PAINTED == 0 && !plot.overdraw && !is_picture
+    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && !goes_under && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.transparency
         if features & (RIM | PRESENCE | WRITTEN | DASHES) == 0 && has_plain_shape(plot, kind)
             features = features & ~CURVES | SOLID
         elseif kind.pieces == EACH_POINT
@@ -343,9 +343,10 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
             features & (RIM | CURVES | WRITTEN) == 0 && is_round(core, plot) && (features |= ROUND)
         end
     end
-    ## Through a sphere that is cut, its far side shows.
-    plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
+    ## Through a sphere that is cut or mixes its colors without an order, its far side shows.
+    plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
+    plot.transparency && (features |= SEE_THROUGH | TRANSPARENCY)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
     end
@@ -718,7 +719,9 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     bindings, has_runs = core.bindings, features & ORDERED != 0
     depth = Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
-    if features & NUMBERS != 0
+    if features & TRANSPARENCY != 0
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth, coverage, needed)
+    elseif features & NUMBERS != 0
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, has_runs, coverage, needed)
     elseif features & UNDER != 0
         fronts = features & COUNTS != 0
@@ -810,7 +813,9 @@ function draw_groups!(core::At{Core})
     for group in figure.groups
         has_plots(core, group) || continue
         drawn += 1
-        last = drawn == groups ? UInt32(SCREEN) : NOTHING
+        shown_in = drawn == groups ? UInt32(SCREEN) : NOTHING
+        transparency = has_plots(core, group, true)
+        last = transparency ? NOTHING : shown_in
         ## Plots that are drawn from their nearest piece on go on a texture of their own, which needs the depths of the others: see `order.jl`.
         ordering = find_order(core, group)
         goes_over = ordering > 0 && core.orderings[ordering].layers > 0
@@ -835,6 +840,7 @@ function draw_groups!(core::At{Core})
             end
         end
         draw_see_through!(core, group, ordering, is_split, last)
+        transparency && draw_transparent!(core, group, shown_in)
     end
     return nothing
 end
@@ -843,14 +849,15 @@ go_on!(core::At{Core}, group::Group, resolved::UInt32) =
     render!(core.commands, Attachment(PICTURE_COLORS, last_round(core, group) > core.round ? NOTHING : resolved, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = PICTURE_DEPTHS)
 # Whether a plot of a scene in the group belongs to it.
 is_in(group::Group, scene::At{Scene}, plot::At{Plot}) = group.raised == (scene.parent == 0 && plot.height > RAISED)
-function has_plots(core::At{Core}, group::Group)
+# `transparency` asks only for plots that `draw_transparent!` draws.
+function has_plots(core::At{Core}, group::Group, transparency::Bool = false)
     figure = core.figure
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
-            is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
+            is_in(group, scene, plot) && is_drawn(core, scene, plot) && (plot.transparency || !transparency) && return true
         end
     end
     return false
@@ -885,12 +892,14 @@ function is_in_parts(core::At{Core}, group::Group)
 end
 
 # Which plots to draw, and how. The last three are those of a group in parts: the plots that hide something, their missing pieces, and the
-# plots that mix with what is behind them. Those of `SEE_THROUGH_PASS` come after all others: see `order.jl`.
-@enum Pass OPAQUE_PASS SEE_THROUGH_PASS NUMBERS_PASS HIDING_PASS MISSING_PASS MIXING_PASS
+# plots that mix with what is behind them. Those of `SEE_THROUGH_PASS` come after all others (`order.jl`),
+# and at last those of `TRANSPARENCY_PASS`.
+@enum Pass OPAQUE_PASS SEE_THROUGH_PASS TRANSPARENCY_PASS NUMBERS_PASS HIDING_PASS MISSING_PASS MIXING_PASS
 function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     pass == NUMBERS_PASS && return true
     pass == SEE_THROUGH_PASS && return plot.see_through
-    plot.see_through && return false
+    pass == TRANSPARENCY_PASS && return plot.transparency
+    (plot.see_through || plot.transparency) && return false
     pass == OPAQUE_PASS && return true
     pass == MISSING_PASS && return plot.way == IN_PARTS
     return hides(core, plot) == (pass == HIDING_PASS)
@@ -940,7 +949,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES) | NUMBERS
             ## A marker is a rectangle here, but a line keeps its shape.
             kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
@@ -977,6 +986,44 @@ function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::
         draw_indirect!(core.commands, plot.pipeline, group, selection.draws, offset)
     end
     return nothing
+end
+
+# ### Plots with `transparency = true`
+#
+# The colors of such a plot are mixed without an order, so that each piece shows, also where large ones cross. The colors are only about right,
+# because nothing tells which piece is in front. Other plots that something shows through are sorted: see `order.jl`. The pieces go into two textures,
+# after all other plots of the group:
+#
+#     SUM_COLORS   the sum of the colors, in which a near or solid piece counts more
+#     SUM_HIDES    how much of the background still shows: (1 - opacity 1) * (1 - opacity 2) * …
+#
+# `together.wgsl` then divides the sum by its weights, and lays this mean color over the picture. This is the method of McGuire
+# and Bavoil, "Weighted Blended Order-Independent Transparency" (2013).
+function draw_transparent!(core::At{Core}, group::Group, shown_in::UInt32)
+    list = core.commands
+    pipeline = together_pipeline!(core)
+    if core.sum_size != core.size
+        core.sum_size = core.size
+        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+        texture!(list, SUM_HIDES, core.size..., R8; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+        group!(list, TOGETHER_GROUP, pipeline, Level(SUM_COLORS, 0), Level(SUM_HIDES, 0))
+    end
+    render!(list, Attachment(SUM_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)), Attachment(SUM_HIDES, NOTHING, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)); depth = PICTURE_DEPTHS)
+    draw!(core, group, TRANSPARENCY_PASS)
+    render!(list, Attachment(PICTURE_COLORS, shown_in, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+    draw!(list, pipeline, TOGETHER_GROUP, 3)
+    return nothing
+end
+
+function together_pipeline!(core::At{Core})
+    known = find(core.pipelines, UInt64(TRANSPARENCY))
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, UInt64(TRANSPARENCY), Int(id))
+    text!(empty!(core.shader), TOGETHER, Features(0))
+    pipeline!(core.commands, id, core.shader, (Binding(READS_SAMPLES, FRAGMENT), Binding(READS_SAMPLES, FRAGMENT));
+        targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4)
+    return id
 end
 
 # ## What is at a place

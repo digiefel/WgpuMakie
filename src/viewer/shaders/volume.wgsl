@@ -146,7 +146,7 @@ fn march(ray: Ray) -> Seen {
   //#if PAINTED
   color = repaint(color, plot.presence, in.at, vec2f(0), 0);
   //#end
-  paint(&out, color);
+  paint(&out, color, out.depth);
   return out;
 }
 //#end

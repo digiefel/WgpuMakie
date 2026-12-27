@@ -318,6 +318,7 @@ function format(host::At{Runner}, format::ViewerCore.Format)
     format == ViewerCore.R32U && return C.WGPUTextureFormat_R32Uint
     format == ViewerCore.RG32U && return C.WGPUTextureFormat_RG32Uint
     format == ViewerCore.STENCIL8 && return C.WGPUTextureFormat_Stencil8
+    format == ViewerCore.R8 && return C.WGPUTextureFormat_R8Unorm
     format == ViewerCore.DEPTH24_STENCIL8 && return C.WGPUTextureFormat_Depth24PlusStencil8
     return C.WGPUTextureFormat_RGBA16Float
 end
@@ -371,6 +372,7 @@ function layout_entry(access::ViewerCore.Access, stages::UInt32, binding::Int)
     access == ViewerCore.READS_BUFFER && return buffer(C.WGPUBufferBindingType_ReadOnlyStorage)
     access == ViewerCore.WRITES_BUFFER && return buffer(C.WGPUBufferBindingType_Storage)
     access == ViewerCore.READS_TEXTURE && return texture(C.WGPUTextureSampleType_UnfilterableFloat, false)
+    access == ViewerCore.READS_SAMPLES && return texture(C.WGPUTextureSampleType_UnfilterableFloat, true)
     access == ViewerCore.READS_VOLUME && return make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
         texture = make(C.WGPUTextureBindingLayout; sampleType = C.WGPUTextureSampleType_Float, viewDimension = C.WGPUTextureViewDimension_3D))
     access == ViewerCore.WRITES_VOLUME && return make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
@@ -399,7 +401,8 @@ function blend_state(blend::ViewerCore.Blend)
     part(source, target) = C.WGPUBlendComponent(C.WGPUBlendOperation_Add, source, target)
     both = blend == ViewerCore.COVER ? part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha) :
         blend == ViewerCore.ADD ? part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_One) :
-        blend == ViewerCore.UNDERLIE ? part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero)
+        blend == ViewerCore.UNDERLIE ? part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One) :
+        blend == ViewerCore.EMPTY ? part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
     return C.WGPUBlendState(both, both)
 end
 

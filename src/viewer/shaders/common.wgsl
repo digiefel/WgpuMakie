@@ -59,6 +59,10 @@ fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
   // such steps nearer than the layer below.
   return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
 }
+// The depth that decides how much a transparent color counts. That of a plot with `overdraw` counts as one in the middle, because 21 layers at depth 0 are too much
+// for the numbers of the picture.
+fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, has_layers()), 0.5, plot.overdraw > 0); }
+
 // What the graphics card gives each corner of a piece.
 struct Given {
   @builtin(vertex_index) corner: u32,
@@ -168,10 +172,15 @@ fn picture_at(uv: vec2f) -> vec4f {
 }
 //#end
 
-// Give the pixel a color.
-fn paint(out: ptr<function, Painted>, color: vec4f) {
+// Give the pixel a color at a depth from 0 to 1.
+fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
   // The color is multiplied by its opacity already.
   (*out).color = vec4f(color.rgb * color.a, color.a);
+  //#if TRANSPARENCY
+  // What is near counts more in the mean of the colors.
+  (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth_without_layers(depth), 0, 1), 3)), 1e-2, 3e3);
+  (*out).hides = vec4f(color.a);
+  //#end
 }
 
 //#if PAINTED
@@ -192,6 +201,10 @@ struct Painted {
   @location(1) color: vec4f,
   //#else
   @location(0) color: vec4f,
+  //#if TRANSPARENCY
+  // How much of what lies behind is hidden.
+  @location(1) hides: vec4f,
+  //#end
   //#end
   //#if DEPTH
   @builtin(frag_depth) depth: f32,

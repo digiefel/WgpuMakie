@@ -46,7 +46,8 @@ function depths()
     return fig, () -> (heights[] = -heights[])
 end
 
-# Plots in space that something shows through, whose pieces the graphics card sorts together, and one so dense that it leaves out the hidden ones.
+# Plots in space that something shows through, whose pieces the graphics card sorts together, a box whose color is mixed without an order,
+# and a plot so dense that it leaves out the hidden ones.
 function sorted_by_depth()
     random = Xoshiro(1)
     fig = Figure(size = (400, 300))
@@ -57,6 +58,7 @@ function sorted_by_depth()
     linesegments!(ax, places(100); color = 1:100, colormap = (:plasma, 0.5), linewidth = range(2, 8; length = 100))
     meshscatter!(ax, places(50); color = 1:50, colormap = (:viridis, 0.5), markersize = range(0.02, 0.1; length = 50))
     mesh!(ax, Sphere(Point3f(0), 0.4f0); color = (:red, 0.3))
+    mesh!(ax, Rect3f(Point3f(-0.2), Vec3f(0.6)); color = (:blue, 0.3), transparency = true)
     dense = LScene(fig[1, 2]; show_axis = false)
     points = randn(random, Point3f, 30_000) ./ 2
     scatter!(dense, points; color = first.(points), colormap = (:viridis, 0.4), markersize = 10)

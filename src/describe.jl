@@ -446,6 +446,7 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     by_name = Dict(attributes)
     field!(batch, "opaque", hides_background(plot, by_name))
+    field!(batch, "transparency", Bool(attr[:transparency][]))
     plane = plane_of(kind, by_name)
     isnothing(plane) || !isnothing(playing) && leaves_plane(playing) || field!(batch, "plane", plane)
     list = open!(batch, "attributes")

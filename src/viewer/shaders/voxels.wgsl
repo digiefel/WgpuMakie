@@ -124,7 +124,7 @@ fn axis_of(ts: vec3f, t: f32) -> vec3f {
   //#if PAINTED
   color = repaint(color, plot.presence, in.at, vec2f(0), piece);
   //#end
-  paint(&out, color);
+  paint(&out, color, out.depth);
   return out;
 }
 //#end

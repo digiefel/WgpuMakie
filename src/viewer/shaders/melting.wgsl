@@ -189,6 +189,6 @@ fn fullness(ink: vec2f, liquid: Liquid) -> f32 {
   color = repaint(color, color.a, in.at, vec2f(0), in.string);
   //#end
   if (color.a <= 0.001) { discard; }
-  paint(&out, color);
+  paint(&out, color, in.at.z);
   return out;
 }

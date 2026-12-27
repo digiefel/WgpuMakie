@@ -470,6 +470,28 @@ end
         @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(all_pieces, few_pieces)) <= 40
     end
 
+    @testset "With `transparency = true`, crossing planes mix, in whichever order they come: $name" for (name, count) in ("beside sorted plots" => 100, "beside plots drawn from the nearest piece on" => 2000)
+        random = Makie.Random.Xoshiro(1)
+        spots, colors = [Point3f(0, isodd(i) ? 2.5 : -2.5, 0) .+ 0.2f0 .* randn(random, Point3f) for i in 1:count], RGBAf.(rand(random, Makie.RGBf, count), 0.5)
+        function planes(order, opacity = 0.5)
+            fig = Figure(size = (200, 200))
+            ax = LScene(fig[1, 1]; show_axis = false)
+            scatter!(ax, spots; color = colors, markersize = 8)
+            for (x, color) in [(-1, (:red, opacity)), (1, (:blue, opacity))][order]
+                mesh!(ax, Point3f[(-1, -1, -x), (1, -1, x), (1, 1, x), (-1, 1, -x)], [1 2 3; 1 3 4]; color, transparency = true, shading = NoShading)
+            end
+            update_cam!(ax.scene, Vec3f(0, 0, 5), Vec3f(0), Vec3f(0, 1, 0))
+            return copy(draw!(OpenViewer(fig, 1000), fig))
+        end
+        frame = planes(1:2)
+        @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(frame, planes(2:-1:1))) <= 1
+        ## The plane that is nearer on its side counts more there.
+        left, right = frame[85, 100], frame[115, 100]
+        @test left[3] > right[3] && left[1] < right[1] || left[3] < right[3] && left[1] > right[1]
+        ## Whatever is beside the planes looks the same as without them.
+        @test frame[:, 1:40] == planes(1:2, 0)[:, 1:40]
+    end
+
     @testset "Plots that something shows through can hide, become opaque and come back" begin
         fig = Figure(size = (100, 100))
         ax = LScene(fig[1, 1]; show_axis = false)
@@ -952,6 +974,10 @@ end
         "segments in 3D" => () -> space(ax -> linesegments!(ax, repeat(spiral; inner = 2)[2:(end - 1)]; color = repeat(colors; inner = 2)[2:(end - 1)], linewidth = 12)),
         ## Two neighbors have the same depth at their joint, so either can be on top there. With a slow change of color, that makes no difference.
         "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = 1:count, colormap = :hsv, linewidth = 12)),
+        "markers that others with `transparency = true` show through" => () -> axis() do ax
+            scatter!(ax, spots; color = colors, markersize = 20)
+            scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
+        end,
         "markers that others show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
             scatter!(ax, -spots[1:(count ÷ 2)]; color = (:red, 0.3), markersize = 10)

@@ -60,7 +60,8 @@
 #
 # The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
 # the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
-# soft edges, and at last, in space, those that something shows through (`order.jl`):
+# soft edges, and at last, in space, those that something shows through (`order.jl`),
+# and those with `transparency = true`:
 #
 #     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots with transparency
 #
@@ -306,7 +307,7 @@ end
 # Whether nothing shows through a piece of the plot, not even at its edges. On a texture of its own, a plot has soft edges.
 hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && can_hide(core, plot)
 function can_hide(core::At{Core}, plot::At{Plot})
-    plot.opaque && !plot.overdraw || return false
+    plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
     return features & SOLID != 0 || features & HARD != 0 && KINDS[plot.kind].pieces != EACH_SEGMENT || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
@@ -356,10 +357,10 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts || as_pixels || reverses || goes_under
     if layers
-        ## From the back to the front.
+        ## From the back to the front. A plot with `transparency = true` comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
         for i in plots
-            push!(ranked, Ranked(-figure.plots[i].depth, 0, i))
+            push!(ranked, Ranked(-figure.plots[i].depth, figure.plots[i].transparency, i))
         end
         take_sorted!(plots, core)
     end
@@ -395,7 +396,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
     return nothing
 end
 
-is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && can_hide(core, plot)
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.transparency || can_hide(core, plot))
 
 # Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
 is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && can_hide(core, plot)
@@ -433,7 +434,7 @@ function keeps_order(core::At{Core}, figure::At{Figure}, plots::List{Int}, layer
         in_line && is_large(core, plot) && return false
         for i in 1:(n - 1)
             before = figure.plots[plots[i]]
-            (can_hide(core, before) || before.see_through) && continue
+            (can_hide(core, before) || before.see_through || before.transparency) && continue
             in_line && looks_along_axis(figure.scenes[before.scene], before) && return false
         end
     end
@@ -587,7 +588,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     end
     return nothing
 end
-test_features(plot::At{Plot}, features::Features) = TESTS | features & CUT | (plot.keeps_nearest ? NEAREST : Features(0))
+test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | TRANSPARENCY) | (plot.keeps_nearest ? NEAREST : Features(0))
 find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
 
 # Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
@@ -647,7 +648,7 @@ end
 # can have no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
     (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
-has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
+has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw && !plot.transparency
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
 function find_between!(core::At{Core}, group::Group)

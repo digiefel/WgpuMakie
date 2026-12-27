@@ -338,7 +338,7 @@ fn share_of(in: Corner) -> f32 {
   //#if NUMBERS
   out.part = numbered(in.point);
   //#end
-  paint(&out, color);
+  paint(&out, color, in.at.z);
   return out;
 }
 //#end

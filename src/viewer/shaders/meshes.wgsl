@@ -207,7 +207,7 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   //#if UNDER
   color.a *= share;
   //#end
-  paint(&out, color);
+  paint(&out, color, out.depth);
   return out;
 }
 //#else
@@ -288,7 +288,7 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   //#if PAINTED
   color = repaint(color, presence_at(in.piece), in.at, vec2f(0), in.piece);
   //#end
-  paint(&out, color);
+  paint(&out, color, in.at.z);
   return out;
 }
 //#end
