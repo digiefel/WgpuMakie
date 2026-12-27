@@ -1,10 +1,10 @@
 # The first section: 108,000 stars in four plots.
 # julia --project=website/scripts website/scripts/stars.jl
 #
-#     figure    in space    only stars  map of     only     only stars    by color and     the same with
-#                                       the sky    stars                  brightness       two histograms
-#     way           sphere      axes      axes       stars       axes          the axes make
-#                   unrolls     come      leave      move        come          room
+#     figure    in space    only stars  map of     only     only stars    by color and     with room for      with two
+#                                       the sky    stars                  brightness       two histograms     histograms
+#     way           sphere      axes      axes       stars       axes          the axes make        stars fly
+#                   unrolls     come      leave      move        come          room                 into the bars
 #
 # How far the reader scrolls for each, and how the speed changes on the way, is in `stars.js`.
 #
@@ -180,19 +180,53 @@ function sky_figure(screen, has_axis; comes_from_space = false)
     return figure, (Makie.Text => Shaders.Write, shadow => Shaders.Fade)
 end
 
-# `kind` is `:stars`, `:axis` or `:histograms`, and `kept` are the numbers of the stars that show.
+# ## From the diagram to the histograms
+
+# One star in twenty flies into the bar that counts it: straight up into the histogram of the colors, and to the right into that of the brightness. The bars
+# begin one after another, and each star arrives when its bar is as high as the star's place in it:
+#
+#     moment     0.3                0.5                0.95
+#                 ∙                     ∙                ▇▇
+#                  ∙ ∙              ▇▇ ∙                 ▇▇ ▇▇
+#                ▁▁▁▁▁▁▁▁▁▁▁▁      ▁▇▇▇▇▁▁▁▁▁▁▁      ▁▇▇▇▇▇▇▇▇▁▁
+#
+const BARS, BAR_COUNT, FLIGHT = colorant"#8ea4ff", 60, 0.25f0
+# The moment at which the bar `bar`, counted from 0, is as high as `height`, where 1 is the end of its axis.
+fills_at(bar, height) = FLIGHT + 0.25f0 * bar / BAR_COUNT + 0.45f0 * height
+# In the scene of an axis, the places go from -1 to 1. The bars grow in the direction `up`, and follow each other in the direction `along`.
+function fill_bars(now, moment, i)
+    height, along = (dot(now.up, now.place) + 1) / 2, (dot(now.along, now.place) + 1) / 2
+    return Vec4f(now.color[1], now.color[2], now.color[3], fills_at(floor(BAR_COUNT * along), height) < moment)
+end
+# `before` has the place of the star in the diagram, and `after` that in its bar. The third number of the latter is the moment at which the star arrives.
+function fly_into_bar(before, after, moment, i)
+    from, to, color = before.positions[i], after.positions[i], after.color[i]
+    share = clamp((moment - after.data_positions[i][3]) / FLIGHT + 1, 0.0f0, 1.0f0)
+    way, blue = share^2, share^4
+    return (; positions = Point3f(between(from[1], to[1], way), between(from[2], to[2], way), 0),
+        color = Vec4f(between(color[1], after.bars[1], blue), between(color[2], after.bars[2], blue), between(color[3], after.bars[3], blue), min(6 * share, 1.0f0) * (share < 1)))
+end
+
+# `kind` is `:stars`, `:axis`, `:room` or `:histograms`, and `kept` are the numbers of the stars that show.
 const LIMITS = ((-0.4, 2.1), (-8, 16))
 function diagram_figure(screen, kind, kept = 1:N)
     figure = Figure(; size = screen.size, figure_padding = screen.padding, screen.fontsize)
-    has_histograms = kind == :histograms
+    has_histograms, ways = kind in (:room, :histograms), ()
     axis = Axis(figure[has_histograms ? 2 : 1, 1]; yreversed = true, xlabel = "Colour, from blue to red", ylabel = "Brightness (absolute magnitude)", xticks = 0:0.5:2, yticks = -5:5:15, limits = LIMITS)
     if has_histograms
-        top = Axis(figure[1, 1]; ylabel = "Stars", limits = (LIMITS[1], (0, nothing)))
-        right = Axis(figure[2, 2]; xlabel = "Stars", yreversed = true, xticks = screen.size[1] > 800 ? (0:5000:10000) : [0, 8000], limits = ((0, nothing), LIMITS[2]))
-        for (axis, values, (low, high), direction) in ((top, color, LIMITS[1], :y), (right, ABSOLUTE, LIMITS[2], :x))
-            edges = range(low, high; length = 61)
+        histograms = map(((color, LIMITS[1]), (ABSOLUTE, LIMITS[2]))) do (values, (low, high))
+            edges = range(low, high; length = BAR_COUNT + 1)
             counts = [count(v -> a <= v < b, values) for (a, b) in zip(edges[1:end-1], edges[2:end])]
-            barplot!(axis, (edges[1:end-1] .+ edges[2:end]) ./ 2, counts; color = colorant"#8ea4ff", gap = 0.15, width = step(edges), direction)
+            return (; values, edges, counts, most = 1.05 * maximum(counts))
+        end
+        top = Axis(figure[1, 1]; ylabel = "Stars", limits = (LIMITS[1], (0, histograms[1].most)))
+        right = Axis(figure[2, 2]; xlabel = "Stars", yreversed = true, xticks = screen.size[1] > 800 ? (0:5000:10000) : [0, 8000], limits = ((0, histograms[2].most), LIMITS[2]))
+        ways = (top => Shaders.Write, right => Shaders.Write)
+        if kind == :histograms
+            ways = map(((top, histograms[1], :y, (; up = Vec2f(0, 1), along = Vec2f(1, 0))), (right, histograms[2], :x, (; up = Vec2f(1, 0), along = Vec2f(0, -1))))) do (axis, (; edges, counts), direction, parameters)
+                bars = barplot!(axis, (edges[1:end-1] .+ edges[2:end]) ./ 2, counts; color = BARS, gap = 0.15, width = step(edges), direction)
+                return bars => Transition(; pixels = fill_bars, parameters)
+            end
         end
         hidexdecorations!(top; grid = false); hideydecorations!(right; grid = false)
         rowsize!(figure.layout, 1, Relative(0.22)); colsize!(figure.layout, 2, Relative(0.22))
@@ -204,11 +238,30 @@ function diagram_figure(screen, kind, kept = 1:N)
     inside(p) = LIMITS[1][1] <= p[1] <= LIMITS[1][2] && LIMITS[2][1] <= p[2] <= LIMITS[2][2]
     colors, markersize = star_colors(alpha), ifelse.(inside.(DIAGRAM), sizes(size), Ref(Vec2f(0)))
     stars!(block, DIAGRAM[kept], colors[kept], markersize[kept])
-    ways = ()
     if kind == :stars
         delete!(axis)
     elseif has_histograms
-        ways = (top => Shaders.Write, right => Shaders.Write)
+        flying = [i for i in 1:20:N if inside(DIAGRAM[i])]
+        Makie.update_state_before_display!(figure)
+        above, beside = top.scene.viewport[], right.scene.viewport[]
+        ## The bar of a star, and a height in it by chance.
+        function place((; values, edges, counts, most), i, seed)
+            bar = clamp(searchsortedlast(edges, values[i]), 1, BAR_COUNT)
+            height = mod(i * 0.618034 + seed, 1) * counts[bar] / most
+            return height, fills_at(bar - 1, height)
+        end
+        ## The same places in the units of the diagram.
+        function in_top(i)
+            height, arrives = place(histograms[1], i, 0)
+            return Point3f(DIAGRAM[i][1], LIMITS[2][1] - (minimum(above)[2] + height * above.widths[2] - maximum(area)[2]) * 24 / area.widths[2], arrives)
+        end
+        function in_right(i)
+            height, arrives = place(histograms[2], i, 0.5)
+            return Point3f(LIMITS[1][2] + (minimum(beside)[1] + height * beside.widths[1] - maximum(area)[1]) * 2.5 / area.widths[1], DIAGRAM[i][2], arrives)
+        end
+        places = kind == :room ? repeat(DIAGRAM[flying], 2) : short.([in_top.(flying); in_right.(flying)], 512)
+        flights = stars!(block, places, repeat([RGBAf(RGBf(c), 0) for c in colors[flying]], 2), round(16 * 2.4 * screen.small) / 16)
+        kind == :histograms && (ways = (ways..., flights => Transition(; elements = fly_into_bar, parameters = (; bars = Vec3f(BARS.r, BARS.g, BARS.b)))))
     else
         shadow = labels!(block, Point2f[(1.4, -5.2), (0.88, 7.8), (0.42, 11.2)]; text = ["giants", "stars like the Sun", "white dwarfs"], fontsize = screen.fontsize + 1,
             align = [(:left, :center), (:right, :center), (:left, :center)])
@@ -257,5 +310,6 @@ for (screen_name, screen) in pairs(SCREENS)
     save_step("all-of-the-diagram", diagram_figure(screen, :stars)[1:2])
     save_step("of-the-diagram", diagram_figure(screen, :stars, kept)[1:2])
     save_step("diagram", diagram_figure(screen, :axis, kept)[1:2])
+    save_step("room-for-histograms", diagram_figure(screen, :room, kept)[1:2])
     save_step("histograms", diagram_figure(screen, :histograms, kept)[1:2])
 end
