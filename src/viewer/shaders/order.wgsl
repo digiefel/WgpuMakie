@@ -114,7 +114,10 @@ var<workgroup> halves: array<atomic<u32>, 256>;
       if (entry.digit != MISSING) { atomicAdd(&counts[entry.digit], 1); }
     }
     workgroupBarrier();
-    distances[COUNTS + blocks() * local + group.x] = atomicLoad(&counts[local]);
+    // Windows' software graphics card crashes if each invocation reads one of the numbers here, so the first one reads them all.
+    if (local == 0) {
+      for (var digit = 0u; digit < 256; digit++) { distances[COUNTS + blocks() * digit + group.x] = atomicLoad(&counts[digit]); }
+    }
     return;
   }
 
