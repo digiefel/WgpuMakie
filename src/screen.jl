@@ -426,6 +426,7 @@ function find_movable!(screen::Screen)
     screen.description.steps = page.taken
     is_for_tools = !isnothing(tools) && (tools.selects || !isnothing(tools.adds))
     is_for_tools ? empty!(screen.description.movable) : find_movable!(screen.description, screen.figure)
+    find_scrolls!(empty!(screen.description.scrolls), screen.scene)
     return
 end
 
@@ -635,10 +636,16 @@ function take_event!(screen, events, event::Desktop.Pinched)
     held || press!(events, Keyboard.left_control, Keyboard.release)
     return
 end
-# Fingers on a touchscreen move an axis: see `FingerShift`.
+# Fingers on a touchscreen move an axis: see `FingerShift`. Over contents that scroll, the browser has already found where they stop, as for a touchpad.
 function take_event!(screen, events, event::Desktop.Shifted)
     ax = axis_with(screen, event.scene)
-    isnothing(ax) || Makie.process_axis_event(ax, FingerShift(Vec2d(event.x, -event.y) ./ screen.window.scale))
+    if isnothing(ax)
+        points = event.y / screen.window.scale
+        steps = (0.0, points / PIXELS_PER_SCROLL_STEP)
+        points == 0 || Base.ScopedValues.with(() -> give_scroll!(screen, events, steps), FINGERS => (; phase = :unknown, points))
+        return
+    end
+    Makie.process_axis_event(ax, FingerShift(Vec2d(event.x, -event.y) ./ screen.window.scale))
     return
 end
 function take_event!(screen, events, event::Desktop.Zoomed)

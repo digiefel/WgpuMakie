@@ -191,8 +191,14 @@ struct Scene <: Record
     exists::Bool
     # `projection` and `projectionview` as the last message gave them. The user can have moved the scene since: see `move.jl`.
     told::NTuple{2, NTuple{16, Float32}}
+    # The same for `area` and `shown`.
+    told_places::NTuple{2, NTuple{4, Float32}}
     # Whether the user can shift the scene in x and in y, and zoom it in x and in y: 0 if not. Scenes with the same number move together.
     moves::NTuple{4, UInt32}
+    # How the user can scroll the contents of the scene, or nothing: see `scroll_scene!`.
+    scrolls::Items{Float32}
+    # How far up the user has moved the contents since the last message, in units of the figure.
+    scrolled::Float64
     name::UInt64
     parent::Int
     clear::Bool
@@ -361,7 +367,7 @@ struct Play <: Record
 end
 
 # A movement or a zoom of the user that Makie has not answered yet: see `move.jl`. A place x between -1 and 1 in the scene goes to `x_scale` * x + `x_shift`,
-# and y in the same way. `kind` is `SHIFTS` or `ZOOMS`.
+# and y in the same way. `kind` is `SHIFTS`, `ZOOMS`, or `SCROLLS`, which moves the contents of the scene up by `y_shift` units of the figure.
 struct Movement
     number::Int
     scene::Int
@@ -919,7 +925,7 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, (NO_MATRIX, NO_MATRIX), (0, 0, 0, 0), 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
+    false, (NO_MATRIX, NO_MATRIX), ((0, 0, 0, 0), (0, 0, 0, 0)), (0, 0, 0, 0), Items{Float32}(region), 0, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
@@ -933,6 +939,8 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     scene.exists = true
     ## The message has no `moves` if the user can't move the scene, for example while a tool waits for a drag.
     scene.moves = (0, 0, 0, 0)
+    empty!(scene.scrolls)
+    scene.scrolled = 0
     for _ in 2:count
         field = name!(r)
         if field == name"name"
@@ -958,6 +966,10 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
         elseif field == name"moves"
             list!(r)
             scene.moves = ntuple(_ -> whole!(r) % UInt32, Val(4))
+        elseif field == name"scrolls"
+            for _ in 1:list!(r)
+                push!(scene.scrolls, Float32(number!(r)))
+            end
         elseif field == name"ambient"
             scene.ambient = floats!(r, Val(3))
         elseif field == name"lights"
@@ -970,6 +982,7 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
         end
     end
     scene.told = (scene.projection, scene.projectionview)
+    scene.told_places = (scene.area, scene.shown)
     scene.changed = true
     return nothing
 end

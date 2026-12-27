@@ -127,6 +127,8 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
     movable: ([x, y]) => core.viewer_movable(id, x, y),
     /** Move what a scene shows by `x` pixels to the right and `y` down, before Makie does. `step` is the number of this step: see `move.jl`. */
     shift: (step, scene, [x, y]) => core.viewer_shift(id, step, scene, x, y),
+    /** How long the contents of a scene move on after a finger lifts, in seconds, or 0 if they don't scroll. */
+    coastTime: scene => core.viewer_coast_time(id, scene),
     /** Show `width` times the width and `height` times the height of what a scene shows, before Makie does. The place `at` stays where it is. */
     zoom: (step, scene, [width, height], at) => core.viewer_zoom(id, step, scene, width, height, ...at),
     drawSaved(first, second, moment, now) {
