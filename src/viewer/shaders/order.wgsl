@@ -193,7 +193,6 @@ fn add_digits(is_second: bool) {
     if (eighths == 0) {
       draws[5 * digit] = 3 * count;
       draws[5 * digit + 1] = 1;
-      draws[5 * digit + 2] = 3 * starts[digit];
     } else {
       draws[5 * digit + 1] = eighths * count / 8;
     }

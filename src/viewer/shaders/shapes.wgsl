@@ -38,14 +38,14 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   return turn(q, own);
 }
 
-@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
-  let own = own_corner(corner);
+@vertex fn vs(given: Given) -> Corner {
+  let i = given.instance;
   //#if COUNTS
   let place = i % (SQUARE_AFTER + 1);
   is_square = place == SQUARE_AFTER;
-  return corner_of(drawn(SQUARE_AFTER * (i / (SQUARE_AFTER + 1)) + place % SQUARE_AFTER, position_count()), own);
+  return corner_of(drawn(given, SQUARE_AFTER * (i / (SQUARE_AFTER + 1)) + place % SQUARE_AFTER, position_count()), given.corner);
   //#else
-  return corner_of(drawn(i, position_count()), own);
+  return corner_of(drawn(given, i, position_count()), given.corner);
   //#end
 }
 

@@ -132,7 +132,7 @@ function set_order!(core::At{Core}, figure::At{Figure}, group::Group, plots::Lis
     drop_order!(core, ordering)
     ordering.count = count
     ordering.list, ordering.packed, ordering.distances, ordering.draws, ordering.places, ordering.group = ntuple(_ -> new_id!(core), Val(6))
-    buffer!(list, ordering.list, 4 * (RUNS + count), STORAGE)
+    buffer!(list, ordering.list, 4 * (RUNS + count), STORAGE | CORNERS)
     buffer!(list, ordering.packed, 4 * count, STORAGE)
     buffer!(list, ordering.distances, 4 * (STARTS_AND_COUNTS + RUNS * cld(count, ORDERED_AT_ONCE)), STORAGE)
     buffer!(list, ordering.draws, 20 * RUNS, STORAGE | INDIRECT)
@@ -210,12 +210,7 @@ function describe_order!(core::At{Core}, ordering::At{Ordering})
     for run in 1:count_runs(ordering)
         digit, k = run_of(ordering, run)
         plot = figure.plots[k]
-        kind, at = KINDS[plot.kind], 5 * digit
-        ## The number of the run goes to the shader in the upper bits of the numbers of the corners: see `own_corner` in `common.wgsl`.
-        upper = kind.pieces == ONE_BOX ? UInt32(0) : (digit << 22) % UInt32
-        kind.pieces == EACH_FACE && continue
-        words[at + 1] = corners_of(core, plot, kind) % UInt32
-        words[at + (has_triangles(core, plot, kind) ? 4 : 3)] = upper
+        KINDS[plot.kind].pieces == EACH_FACE || (words[5 * digit + 1] = corners_of(core, plot, KINDS[plot.kind]) % UInt32)
     end
     write_words!(core.commands, ordering.draws, words)
     return nothing
@@ -395,6 +390,7 @@ function draw_runs!(core::At{Core}, ordering::At{Ordering})
         plot.scene == before || viewport!(core, figure.scenes[plot.scene])
         before = plot.scene
         kind = KINDS[plot.kind]
+        start_run!(list, ordering.list, digit)
         if has_triangles(core, plot, kind)
             draw_indexed_indirect!(list, plot.pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, ordering.draws, 20 * digit)
         else

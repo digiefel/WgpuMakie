@@ -715,17 +715,17 @@ end
 
 # Make the pipeline that draws with `core.shader` and `core.bindings`.
 function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id::UInt32, features::Features, covers::Bool, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
-    bindings = core.bindings
+    bindings, has_runs = core.bindings, features & ORDERED != 0
     depth = Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
     if features & NUMBERS != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, has_runs, coverage, needed)
     elseif features & UNDER != 0
         fronts = features & COUNTS != 0
         depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, samples = 1, depth)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, samples = 1, depth, has_runs)
     else
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth, has_runs, coverage, needed)
     end
     return nothing
 end

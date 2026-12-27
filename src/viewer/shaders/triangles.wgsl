@@ -28,11 +28,11 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   return at;
 }
 //#else
-@vertex fn vs(@builtin(vertex_index) corner: u32) -> Corner {
+@vertex fn vs(given: Given) -> Corner {
   //#if ORDERED
-  let i = faces[3 * list[RUNS + corner / 3] + corner % 3];
+  let i = faces[3 * drawn(given, given.corner / 3, 0) + given.corner % 3];
   //#else
-  let i = corner;
+  let i = given.corner;
   //#end
   var out: Corner;
   var p = position_at(i);

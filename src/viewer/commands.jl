@@ -35,6 +35,7 @@
     DISPATCH
     RENDER
     VIEWPORT
+    START_RUN
     DRAW
     DRAW_INDEXED
     DRAW_INDIRECT
@@ -114,7 +115,7 @@ end
 
 # What a buffer or a texture is for. The numbers are those of WebGPU.
 # The host copies a buffer with `READ_BACK` for itself: see `limits.jl`. A test reads others back, too.
-const READ_BACK, INDEX, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0040, 0x0080, 0x0100
+const READ_BACK, INDEX, CORNERS, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0020, 0x0040, 0x0080, 0x0100
 # Not in WebGPU: the buffer gets new values in many frames, as each `UNIFORM` does, and no shader writes into it. The host then makes two, so that the
 # graphics card can still read one while the next values come: see "Two copies" in `host.jl`.
 const TAKES_TURNS = 0x00010000
@@ -249,9 +250,10 @@ halves(word::UInt64) = (word % UInt32, (word >> 32) % UInt32)
 Make a pipeline that draws with the shader `code`, written in WGSL with the functions `vs` for the corners and
 `fs` for the pixels. A host may take some time to compile it, and leaves out what is drawn with it until then. If the
 host has another pipeline that covers what is `needed`, it takes that one and compiles nothing. The shader itself has a `coverage` that can be larger.
+If the pipeline `has_runs`, each corner gets the number of `start_run!` at `@location(0)`.
 """
-function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
-    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), halves(needed.with), halves(needed.without), topology, samples, depth.format, depth.test, depth.writes)) do
+function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH, has_runs = false, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
+    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), halves(needed.with), halves(needed.without), topology, samples, depth.format, depth.test, depth.writes, has_runs)) do
         word!(list, length(targets))
         for target in targets
             word!(list, (target.format, target.blend))
@@ -334,6 +336,12 @@ Draw into the rectangle of the texture from (`x`, `y`), its left upper corner, i
 of `scissor`, a rectangle of whole pixels: its left, top, width and height.
 """
 viewport!(list, x, y, width, height, scissor) = command!(list, VIEWPORT, Float32(x), Float32(y), Float32(width), Float32(height), scissor)
+
+"""
+Give all corners that are drawn next the whole number at the place `i` of `buffer`, counted from 0. WebGPU also has a number that a draw command adds to those of
+the corners or the pieces, but DirectX doesn't show it to a shader if the graphics card wrote the command.
+"""
+start_run!(list, buffer, i) = command!(list, START_RUN, buffer, 4i)
 
 "Draw `corners` corners, `pieces` times. The shader counts the pieces from `first` on."
 draw!(list, pipeline, group, corners, pieces = 1, first = 0) = command!(list, DRAW, pipeline, group, corners, pieces, first)

@@ -59,12 +59,24 @@ fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
   // such steps nearer than the layer below.
   return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
 }
+// What the graphics card gives each corner of a piece.
+struct Given {
+  @builtin(vertex_index) corner: u32,
+  @builtin(instance_index) instance: u32,
+  //#if ORDERED
+  // Pieces that are drawn in the order of their distance come in several *runs*, and this is the place of the first piece of the run: see `order.wgsl`.
+  @location(0) start: u32,
+  //#end
+}
+//#if ORDERED
+const RUNS = 256u;
+//#end
 // The piece that is drawn as number `i` of `count`. If a large plot leaves out some of its pieces, `list` has the others: their count, and then
 // their numbers. `DROPPED` stands for one that is not drawn after all.
 const DROPPED = 0xffffffffu;
-fn drawn(i: u32, count: u32) -> u32 {
+fn drawn(given: Given, i: u32, count: u32) -> u32 {
   //#if ORDERED
-  return list[RUNS + list[run] + i];
+  return list[RUNS + given.start + i];
   //#else
   //#if LISTED
   if (uses(LISTED)) { return list[1 + i]; }
@@ -72,19 +84,6 @@ fn drawn(i: u32, count: u32) -> u32 {
   return select(i, count - 1 - i, plot.last_first > 0);
   //#end
 }
-
-// The number of a corner of the piece. If pieces are drawn in the order of their distance, `list` has several *runs* of pieces, and the number of the
-// run is in the upper bits: see `order.wgsl`.
-//#if ORDERED
-const RUNS = 256u;
-var<private> run: u32;
-fn own_corner(i: u32) -> u32 {
-  run = i >> 22;
-  return i & 0x3fffff;
-}
-//#else
-fn own_corner(i: u32) -> u32 { return i; }
-//#end
 
 // A corner outside of the picture, for a piece that is not drawn.
 const NOWHERE = vec4f(2, 2, 2, 1);

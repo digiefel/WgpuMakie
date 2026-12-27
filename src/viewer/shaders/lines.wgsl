@@ -92,10 +92,7 @@ fn piece_reach(piece: u32) -> f32 {
   return 1.4143 * (0.5 * max(width, 0.8) + 1);
 }
 //#else
-@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) piece: u32) -> Corner {
-  let own = own_corner(corner);
-  return corner_of(drawn(piece, piece_count()), own);
-}
+@vertex fn vs(given: Given) -> Corner { return corner_of(drawn(given, given.instance, piece_count()), given.corner); }
 
 // The corner `i` of a polygon with `count` corners, an even number, around a circle with the radius 1. They come in pairs from left to right, one
 // below and one above, so that they make a strip of triangles.

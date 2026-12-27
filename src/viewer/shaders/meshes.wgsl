@@ -90,9 +90,9 @@ fn in_scene(at: vec2f, depth: f32) -> vec3f {
   return place.xyz / place.w;
 }
 
-@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Corner {
-  let corner = own_corner(i);
-  let piece = drawn(instance, position_count());
+@vertex fn vs(given: Given) -> Corner {
+  let corner = given.corner;
+  let piece = drawn(given, given.instance, position_count());
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;
@@ -211,12 +211,12 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   return out;
 }
 //#else
-@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32) -> Corner {
-  let i = own_corner(corner);
+@vertex fn vs(given: Given) -> Corner {
+  let i = given.corner;
   //#if ORDERED
-  let piece = drawn(instance / 2, position_count());
+  let piece = drawn(given, given.instance / 2, position_count());
   //#else
-  let piece = drawn(instance, position_count());
+  let piece = drawn(given, given.instance, position_count());
   //#end
   var out: Corner;
   out.at = NOWHERE;
@@ -230,7 +230,7 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   // The far side of a mesh comes first. A mesh that is mirrored has its corners in the opposite order.
   let sides = size_at(piece) * plot.scale;
   let is_mirrored = sides.x * sides.y * sides.z < 0;
-  out.is_near = select(instance % 2, 1 - instance % 2, is_mirrored);
+  out.is_near = select(given.instance % 2, 1 - given.instance % 2, is_mirrored);
   //#if UNDER
   // The near side comes first.
   out.is_near = 1 - out.is_near;
