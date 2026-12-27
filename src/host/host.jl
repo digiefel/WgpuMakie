@@ -209,7 +209,7 @@ function run_next!(host::At{Runner})
         C.wgpuRenderPassEncoderSetScissorRect(host.drawing, id!(host), id!(host), id!(host), id!(host))
     elseif operation == ViewerCore.DRAW
         set_drawing!(host, id!(host), id!(host))
-        C.wgpuRenderPassEncoderDraw(host.drawing, id!(host), id!(host), 0x00000000, 0x00000000)
+        C.wgpuRenderPassEncoderDraw(host.drawing, id!(host), id!(host), 0x00000000, id!(host))
     elseif operation == ViewerCore.DRAW_INDEXED
         set_drawing!(host, id!(host), id!(host))
         C.wgpuRenderPassEncoderSetIndexBuffer(host.drawing, buffer(host, id!(host)), C.WGPUIndexFormat_Uint32, UInt64(0), C.WGPU_WHOLE_SIZE)
@@ -398,7 +398,8 @@ function blend_state(blend::ViewerCore.Blend)
     part(source, target) = C.WGPUBlendComponent(C.WGPUBlendOperation_Add, source, target)
     both = blend == ViewerCore.COVER ? part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha) :
         blend == ViewerCore.ADD ? part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_One) :
-        blend == ViewerCore.UNDERLIE ? part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
+        blend == ViewerCore.UNDERLIE ? part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One) :
+        blend == ViewerCore.EMPTY ? part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
     return C.WGPUBlendState(both, both)
 end
 

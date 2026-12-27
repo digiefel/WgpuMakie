@@ -54,7 +54,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     measure_dashes!(core)
     choose_points!(core)
     write_pixels!(core)
-    draw_newest!(core)
+    plan_rounds!(core)
     ## A scene outside of the picture keeps its changes until it comes into view, such as an item of a list that scrolls.
     for i in figure.order
         is_shown(core, figure.scenes[i]) || continue
@@ -510,7 +510,6 @@ function update!(core::At{Core}, plot::At{Plot})
     elseif plot.selection.count > 0
         drop_selection!(core.commands, plot.selection)
     end
-    plot.way == NEWEST_FIRST || drop_newest!(core.commands, plot.newest)
     return nothing
 end
 
@@ -796,6 +795,7 @@ function draw_groups!(core::At{Core})
         groups += has_plots(core, group)
     end
     groups == 0 && return render!(list, Attachment(PICTURE_COLORS, SCREEN, true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+    core.rounds > 0 && draw_round!(core, 1)
     drawn = 0
     for group in figure.groups
         has_plots(core, group) || continue
@@ -808,14 +808,14 @@ function draw_groups!(core::At{Core})
             render!(list, Attachment(PICTURE_COLORS, NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
             draw!(core, group, HIDING_PASS)
             test_pieces!(core, group)
-            render!(list, Attachment(PICTURE_COLORS, resolved, false, clear); depth = PICTURE_DEPTHS)
+            go_on!(core, group, resolved)
             draw!(core, group, MISSING_PASS)
-            draw!(core, group, MIXING_PASS)
+            draw!(core, group, MIXING_PASS; resolved)
         else
-            render!(list, Attachment(PICTURE_COLORS, resolved, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+            render!(list, Attachment(PICTURE_COLORS, last_round(core, group) > core.round ? NOTHING : resolved, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
             if has_layers(core, group)
                 draw!(core, group, HIDING_PASS)
-                draw!(core, group, MIXING_PASS)
+                draw!(core, group, MIXING_PASS; resolved)
             else
                 draw!(core, group)
             end
@@ -824,6 +824,9 @@ function draw_groups!(core::At{Core})
     end
     return nothing
 end
+# Draw on the frame again, after something else was drawn. Only the last time for a group, the samples go into the texture `resolved`.
+go_on!(core::At{Core}, group::Group, resolved::UInt32) =
+    render!(core.commands, Attachment(PICTURE_COLORS, last_round(core, group) > core.round ? NOTHING : resolved, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = PICTURE_DEPTHS)
 # Whether a plot of a scene in the group belongs to it.
 is_in(group::Group, scene::At{Scene}, plot::At{Plot}) = group.raised == (scene.parent == 0 && plot.height > RAISED)
 # `see_through` asks only for plots that `draw_transparent!` draws.
@@ -880,18 +883,22 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     return hides(core, plot) == (pass == HIDING_PASS)
 end
 
-function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]))
+function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]); resolved::UInt32 = NOTHING)
     for i in core.figure.order
         scene = core.figure.scenes[i]
-        scene.group == group.scene && is_shown(core, scene) && draw!(core, group, scene, area, pass)
+        scene.group == group.scene && is_shown(core, scene) && draw!(core, group, scene, area, pass, resolved)
     end
     return nothing
 end
-function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, pass::Pass)
+# Draw only where the scene shows, in `area`.
+function viewport!(core::At{Core}, scene::At{Scene}, area::Rectangle = (0, 0, core.size[1], core.size[2]))
     x, y, width, height = on_screen(core, place(core, scene.area))
-    shown = overlap(on_screen(core, place(core, scene.shown)), area)
-    is_empty(shown) && return nothing
-    viewport!(core.commands, x, y, width, height, shown)
+    return viewport!(core.commands, x, y, width, height, overlap(on_screen(core, place(core, scene.shown)), area))
+end
+function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, pass::Pass, resolved::UInt32)
+    is_empty(overlap(on_screen(core, place(core, scene.shown)), area)) && return nothing
+    viewport!(core, scene, area)
+    round = 0
     ## With layers, the last plot comes first, so that the graphics card skips what it hides.
     count = length(scene.plots)
     backwards = pass == HIDING_PASS && has_layers(core, group)
@@ -904,7 +911,15 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
             draw_pixels!(core, plot, kind, pass == NUMBERS_PASS ? NUMBERS : Features(0))
             continue
         elseif plot.way == NEWEST_FIRST && pass != NUMBERS_PASS
-            draw!(core.commands, newest_pipeline!(core), plot.newest.group, 3)
+            ## The plots of a round are on one texture.
+            plot.round == round && continue
+            round = plot.round
+            if round != core.round
+                draw_round!(core, round)
+                go_on!(core, group, resolved)
+                viewport!(core, scene, area)
+            end
+            draw!(core.commands, newest_pipeline!(core), NEWEST_GROUP, 3, 1, layer_of(plot))
             continue
         elseif plot.way != ALL_PIECES && pass != NUMBERS_PASS
             draw_selected!(core, plot, kind, pass)

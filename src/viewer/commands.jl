@@ -202,8 +202,9 @@ struct Binding
 end
 
 # How a new color joins the one that is there: replace it, cover it by its opacity, add to it, let through
-# as much of it as the new color says, or go under it, where only as much of the new color shows as the old one lets through.
-@enum Blend::UInt32 REPLACE COVER ADD LET_THROUGH UNDERLIE
+# as much of it as the new color says, or go under it, where only as much of the new color shows as the old one lets through. `EMPTY` leaves
+# neither of them.
+@enum Blend::UInt32 REPLACE COVER ADD LET_THROUGH UNDERLIE EMPTY
 struct Target
     format::Format
     blend::Blend
@@ -332,8 +333,8 @@ of `scissor`, a rectangle of whole pixels: its left, top, width and height.
 """
 viewport!(list, x, y, width, height, scissor) = command!(list, VIEWPORT, Float32(x), Float32(y), Float32(width), Float32(height), scissor)
 
-"Draw `corners` corners, `pieces` times."
-draw!(list, pipeline, group, corners, pieces = 1) = command!(list, DRAW, pipeline, group, corners, pieces)
+"Draw `corners` corners, `pieces` times. The shader counts the pieces from `first` on."
+draw!(list, pipeline, group, corners, pieces = 1, first = 0) = command!(list, DRAW, pipeline, group, corners, pieces, first)
 
 "Draw the corners whose numbers are in the buffer `indices`, `pieces` times."
 draw_indexed!(list, pipeline, group, indices, corners, pieces = 1) = command!(list, DRAW_INDEXED, pipeline, group, indices, corners, pieces)

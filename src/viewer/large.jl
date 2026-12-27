@@ -97,7 +97,7 @@
 # ## Plots from the newest piece on
 #
 # A line with transparency gets darker where it crosses itself, and in a dense one, thousands of segments can lie on a pixel. But after the newest
-# ones, nothing shows through any more. So such a line is drawn on a texture of its own, the newest segment first and each other one under it. Every
+# ones, nothing shows through any more. So such a line is drawn on an empty texture, the newest segment first and each other one under it. Every
 # pixel has a counter, and once it is at 0, the graphics card skips the pixel:
 #
 #     opacity 0.5, a counter from 3     segment 9     segment 8     segment 7     segments 1 to 6
@@ -126,6 +126,22 @@
 # all this, because the depth already skips what lies behind them.
 #
 # In space, a nearer piece can be older, so there a plot is drawn whole.
+#
+# The texture is as large as the frame, with 8 bytes for the color of a pixel and 1 for its counter. All plots of the figure share it, so many large
+# plots need no more memory than one. The plots of an axis go under each other as their pieces do, the last plot first, and the counters skip what
+# an earlier plot hides. Axes that lie next to each other use different parts of the texture. But a small plot between two large ones is drawn on the
+# frame itself, and has to come after the lower one. So the texture is used again, in a second *round*:
+#
+#     plots of an axis          on the texture                on the frame
+#
+#     line C, large      ┐
+#                        ├──▶   round 2: C, then B under it   4. round 2
+#     line B, large      ┘
+#     text, small                                             3. text
+#     line A, large      ───▶   round 1: A                    2. round 1
+#     grid, small                                             1. grid
+#
+# Most figures have one round. Then the texture keeps what it has, and only the axes in which a large plot changed or moved are drawn again.
 
 # The fewest pieces of a plot that is drawn in parts. A smaller plot is drawn whole, because the test can take longer than drawing the
 # hidden pieces. Milliseconds for a picture of 3000 x 1726 pixels, with an M1 Pro:
@@ -178,6 +194,9 @@ const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
+# The most pieces of several axes that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
+# an M1 Pro, and 24 ms with a pass for each.
+const MOST_AT_ONCE = 1_000_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
@@ -635,35 +654,148 @@ function most_layers(core::At{Core}, plot::At{Plot})
     return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
 end
 
-# Draw each such plot that changed or moved on the screen.
-function draw_newest!(core::At{Core})
+# Find the round in which each such plot is drawn: see "Plots from the newest piece on".
+function plan_rounds!(core::At{Core})
     figure, list = core.figure, core.commands
-    for i in figure.order, k in figure.scenes[i].plots
-        scene, plot = figure.scenes[i], figure.plots[k]
-        plot.way == NEWEST_FIRST && (scene.changed || plot.changed || has_painter(plot)) && is_drawn(core, scene, plot) || continue
-        kind, newest = KINDS[plot.kind], plot.newest
-        x, y, width, height = on_screen(core, place(core, scene.area))
-        if newest.size != (width, height)
-            newest.size == (0, 0) && buffer!(list, newest.placement, 16, UNIFORM)
-            newest.size = (width, height)
-            texture!(list, newest.colors, width, height, RGBA16; usage = ATTACHMENT | TEXTURE_BINDING)
-            texture!(list, newest.counters, width, height, STENCIL8)
-            group!(list, newest.group, newest_pipeline!(core), newest.placement, Level(newest.colors, 0))
+    core.rounds = core.round = 0
+    foreach(plot -> (plot.round = 0), figure.plots)
+    foreach(i -> (figure.scenes[i].round = 0), figure.order)
+    counted = false
+    for group in figure.groups, i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        ## The last plot of the scene, if it goes into a round.
+        before = 0
+        for k in scene.plots
+            plot = figure.plots[k]
+            is_in(group, scene, plot) && is_in(MIXING_PASS, core, plot) && is_drawn(core, scene, plot) || continue
+            if plot.way != NEWEST_FIRST
+                before = 0
+                continue
+            end
+            counts = most_layers(core, plot) <= 255
+            joins = core.rounds > 0 && counts == counted && (before > 0 ? is_next(core, group, figure.plots[before], plot) : is_free(core, scene))
+            joins || (core.rounds += 1)
+            plot.round = scene.round = core.rounds
+            counted, before = counts, k
         end
-        layer = (unsafe_trunc(UInt32, value_at(plot, kind.roles.layers, 1)) << 16) + unsafe_trunc(UInt32, value_at(plot, kind.roles.layers, 2))
-        write!(list, newest.placement, 0, (Float32(x), Float32(y), layer_depth(layer), 0.0f0))
-        most = most_layers(core, plot)
-        sums = Attachment(newest.colors, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
-        most > 255 ? render!(list, sums) : render!(list, sums; depth = newest.counters, far = Float32(most))
-        viewport!(list, 0, 0, width, height, (0, 0, width, height))
-        draw!(list, plot.pipeline, plot.group, 4, count_pieces(core, plot))
-        most > 255 || draw!(list, marking_pipeline!(core), NO_GROUP, 3)
+    end
+    for i in figure.order
+        scene, drawn = figure.scenes[i], UInt64(0)
+        for k in scene.plots
+            plot = figure.plots[k]
+            plot.round > 0 || continue
+            drawn = mixed(drawn, k % UInt64)
+            scene.is_outdated |= plot.changed || has_painter(plot)
+        end
+        scene.is_outdated |= scene.changed || drawn != scene.newest
+        scene.newest = drawn
+    end
+    size = core.rounds > 0 ? core.size : (0, 0)
+    size == core.newest_size && return nothing
+    core.newest_size, core.newest_figure = size, At{Figure}(0)
+    if core.rounds == 0
+        drop_texture!(list, NEWEST_COLORS)
+        drop_texture!(list, NEWEST_COUNTERS)
+        drop_group!(list, NEWEST_GROUP)
+        return nothing
+    end
+    texture!(list, NEWEST_COLORS, size..., RGBA16; usage = ATTACHMENT | TEXTURE_BINDING)
+    texture!(list, NEWEST_COUNTERS, size..., STENCIL8)
+    group!(list, NEWEST_GROUP, newest_pipeline!(core), Level(NEWEST_COLORS, 0))
+    return nothing
+end
+shown_part(core::At{Core}, scene::At{Scene}) = on_screen(core, place(core, scene.shown))
+# Whether no plot of the last round lies in the place of the scene.
+function is_free(core::At{Core}, scene::At{Scene})
+    for i in core.figure.order
+        other = core.figure.scenes[i]
+        other.round == core.rounds && !is_empty(overlap(shown_part(core, other), shown_part(core, scene))) && return false
+    end
+    return true
+end
+# Whether no other plot has a depth between those of two plots of a scene.
+function is_next(core::At{Core}, group::Group, one::At{Plot}, other::At{Plot})
+    figure = core.figure
+    own = figure.scenes[one.scene]
+    first, last = minmax(layer_of(one), layer_of(other))
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            plot.way != NEWEST_FIRST && is_in(group, scene, plot) && is_drawn(core, scene, plot) && first < layer_of(plot) < last &&
+                !is_empty(overlap(shown_part(core, scene), shown_part(core, own))) && return false
+        end
+    end
+    return true
+end
+# The last round with a plot of the group.
+function last_round(core::At{Core}, group::Group)
+    last = 0
+    for i in core.figure.order
+        scene = core.figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            is_in(group, scene, core.figure.plots[k]) && (last = max(last, core.figure.plots[k].round))
+        end
+    end
+    return last
+end
+
+# Draw the plots of a round on their texture, the last plot first. If the frame has only one round, the texture keeps the plots of all scenes that
+# look the same as in the last frame.
+function draw_round!(core::At{Core}, round::Int)
+    figure, list = core.figure, core.commands
+    core.round = round
+    keeps, counts, outdated, scenes = core.rounds == 1 && core.newest_figure == figure, false, false, 0
+    for i in figure.order
+        scene, count = figure.scenes[i], 0
+        for k in scene.plots
+            figure.plots[k].round == round || continue
+            counts = most_layers(core, figure.plots[k]) <= 255
+            count += 1
+        end
+        count > 0 && (scenes += 1; outdated |= scene.is_outdated)
+    end
+    keeps && !outdated && return nothing
+    ## A triangle empties the place of one scene. A browser takes some time to compile its shader, so it begins before a scene needs it.
+    if counts && scenes > 1
+        marking_pipeline!(core, true)
+    else
+        keeps = false
+    end
+    core.newest_figure = core.rounds == 1 ? figure : At{Figure}(0)
+    before, pieces = 0, 0
+    for i in figure.order
+        scene, most, own = figure.scenes[i], 0, 0
+        keeps && !scene.is_outdated && continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            plot.round == round || continue
+            most, own = max(most, most_layers(core, plot)), own + count_pieces(core, plot)
+        end
+        most > 0 || continue
+        if before == 0 || counts && (most != before || pieces + own > MOST_AT_ONCE)
+            colors = Attachment(NEWEST_COLORS, NOTHING, before == 0 && !keeps, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
+            counts ? render!(list, colors; depth = NEWEST_COUNTERS, far = Float32(most)) : render!(list, colors)
+            before, pieces = most, 0
+        end
+        pieces += own
+        viewport!(core, scene)
+        keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
+        for n in length(scene.plots):-1:1
+            plot = figure.plots[scene.plots[n]]
+            plot.round == round && draw!(list, plot.pipeline, plot.group, 4, count_pieces(core, plot))
+        end
+        counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
+        scene.is_outdated = false
     end
     return nothing
 end
 value_at(plot::At{Plot}, attribute, i::Int) = plot.values[4 * place(KINDS[plot.kind], attribute) + i]
-# The depth of a layer, as `piece_depth` in `common.wgsl` computes it.
-layer_depth(layer::UInt32) = reinterpret(Float32, 0x3f7ffff0 - 0x4 * layer)
+# The layer of the first piece of a plot.
+layer_of(plot::At{Plot}) = (layers = KINDS[plot.kind].roles.layers; (unsafe_trunc(UInt32, value_at(plot, layers, 1)) << 16) + unsafe_trunc(UInt32, value_at(plot, layers, 2)))
 
 function newest_pipeline!(core::At{Core})
     known = find(core.pipelines, UInt64(UNDER))
@@ -671,29 +803,21 @@ function newest_pipeline!(core::At{Core})
     id = new_id!(core)
     put!(core.pipelines, UInt64(UNDER), Int(id))
     text!(empty!(core.shader), NEWEST, Features(0))
-    pipeline!(core.commands, id, core.shader, (Binding(READS_UNIFORM, VERTEX | FRAGMENT), Binding(READS_TEXTURE, FRAGMENT));
+    pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),);
         targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4, depth = Depth(DEPTH32, AS_NEAR, false))
     return id
 end
-function marking_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(UNDER | FIRST))
+# Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0.
+function marking_pipeline!(core::At{Core}, empties::Bool)
+    key = UInt64(UNDER | (empties ? SECOND : FIRST))
+    known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(UNDER | FIRST), Int(id))
+    put!(core.pipelines, key, Int(id))
     text!(empty!(core.shader), NEWEST, FIRST)
-    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, ADD),), topology = TRIANGLES, depth = Depth(STENCIL8, COUNTED, false))
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, empties ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(STENCIL8, empties ? ALWAYS : COUNTED, false))
     group!(core.commands, NO_GROUP, id)
     return id
-end
-
-function drop_newest!(list, newest::At{Newest})
-    newest.size == (0, 0) && return nothing
-    drop_texture!(list, newest.colors)
-    drop_texture!(list, newest.counters)
-    drop_buffer!(list, newest.placement)
-    drop_group!(list, newest.group)
-    newest.size = (0, 0)
-    return nothing
 end
 
 # The features of the computations of `pixels.wgsl`, without the step, and of the rectangle that shows the pixels, without its `DEPTH`.
