@@ -18,16 +18,16 @@ still(now, i) = (ends = now.places[i]; Point3f(ends[1] + now.scattered * (ends[3
 # The reader chooses how many markers there are. The others are far away and don't act on the rest. Neighbors in the scatter plot follow each other in
 # the arrays, so the ones that show must be spread evenly over any few markers in a row: multiples of the golden ratio, without their whole part, are.
 # A marker that comes back begins at the place of another.
-const AWAY = Point3f(1.0f6, 0, 0)
+const OUT_OF_VIEW = Point3f(1.0f6, 0, 0)
 shows(now, i) = Float32((i % UInt32 * 0x9e3779b1) >> 8) / 2.0f0^24 < now.count / length(now.positions)
-is_away(place) = place[1] > 1.0f5
+is_out_of_view(place) = place[1] > 1.0f5
 function begins(now, i)
     now.pull > 0.5f0 && return still(now, i)
     return now.positions[clamp(unsafe_trunc(Int32, random(i, now.clock[1], 7ONE) * length(now.positions)), ONE, length(now.positions) % Int32)]
 end
 
 # The page can ask for shorter steps, and for more of them each second: `step` is the length of a step in sixtieths of a second. The numbers of the
-# example are for a step of 1. What a step leaves of something is a power of `step`, and a random movement grows with its square root.
+# example are for a step of 1. What a step leaves of something is a power of `step`.
 left(now, share) = max(1.0f0 - share, 1.0f-9)^now.step
 part_of(now, share) = 1.0f0 - left(now, share)
 const CHANGES = (
@@ -40,15 +40,15 @@ const CHANGES = (
     "velocity += 0.3f0 * exp(-sum(abs2, place - now.pointer) / 0.05f0) *" => "velocity += part_of(now, 0.3f0 * exp(-sum(abs2, place - now.pointer) / 0.05f0)) *",
     "velocity *= 0.96f0" => "velocity *= left(now, 0.04f0)",
     "velocity *= now.alive * (1 - now.pull)" => "velocity *= left(now, 1 - now.alive * (1 - now.pull))",
-    "place += velocity + (0.004f0" => "place += now.step * velocity + sqrt(now.step) * (0.004f0",
+    "place += velocity + (0.0008f0" => "place += now.step * velocity + now.step * (0.0008f0",
     "place += now.pull *" => "place += part_of(now, now.pull) *",
     "at_rest = length(now.positions) *" => "at_rest = now.count *",
-    "is_inside = all(ONE .<= cell .<= SIDE)" => "is_inside = !is_away(place) && all(ONE .<= cell .<= SIDE)",
+    "is_inside = all(ONE .<= cell .<= SIDE)" => "is_inside = !is_out_of_view(place) && all(ONE .<= cell .<= SIDE)",
     "place, velocity, time = now.positions[i], now.velocity[i], now.clock[1] / 60\n" => """place, velocity, time = now.positions[i], now.velocity[i], now.clock[1] / 60
-    shows(now, i) || return (; positions = AWAY, velocity = Vec3f(0))
-    if is_away(place)
+    shows(now, i) || return (; positions = OUT_OF_VIEW, velocity = Vec3f(0))
+    if is_out_of_view(place)
         place = begins(now, i)
-        is_away(place) && return (; positions = AWAY, velocity = Vec3f(0))
+        is_out_of_view(place) && return (; positions = OUT_OF_VIEW, velocity = Vec3f(0))
     end
 """)
 foreach(((old, _),) -> (@assert count(old, BLOB) == 1 old), CHANGES)
