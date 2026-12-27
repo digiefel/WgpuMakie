@@ -305,9 +305,6 @@ fn fill_color(in: Corner) -> vec4f {
   // The stroke lies outside the shape, or inside it if its width is negative.
   let stroke = plot.strokewidth * scene.px;
 
-  //#if WRITTEN
-  // `written` finds how much of the pixel is covered.
-  //#else
   // A soft edge needs the center of the pixel, and a hard one the four places where the graphics card keeps a color. One loop does both, because the graphics
   // card then has the long code of the outlines only once.
   var places = 1u;
@@ -335,7 +332,6 @@ fn fill_color(in: Corner) -> vec4f {
     }
     //#end
   }
-  //#end
   //#if HARD
   if (uses(HARD)) {
     if (samples == 0) { discard; }
