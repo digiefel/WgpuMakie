@@ -133,12 +133,12 @@ fn in_scene(at: vec2f, depth: f32) -> vec3f {
   let depth = to_picture(out.center);
   if (depth.w <= 0) { return out; }
   out.at = vec4f(inside, depth.z / depth.w, 1);
-  return out;
-  //#end
+  //#else
   let place = mix(low, high, vec2f(f32(corner >> 1), f32(corner & 1)));
   out.at = vec4f(place, 0.5, 1);
   out.start = (in_scene(place, clamp(middle.z / max(middle.w, 1e-20), -1, 1)) - out.center) * across / volume;
   out.way = (in_scene(place, 1) - in_scene(place, -1)) * across / volume;
+  //#end
   return out;
 }
 

@@ -240,8 +240,8 @@ end
 #     opacity 0.5, 9 layers     nearest ─▶ 1  2  3  4  5  6  7  8  9 │ 10  11  12  …
 #                                                                    └── nothing of these is drawn
 #
-# A piece counts only where it surely covers the pixel, so a circle counts as the square inside it. Pieces that can't count, such as meshes, triangles and
-# markers with holes, are left out behind that depth too.
+# A piece counts only where it surely covers the pixel, so a circle counts as the square inside it. Meshes, triangles, lines and
+# markers with holes don't count, but what lies behind that depth is left out of them too.
 
 # The pieces that a pixel takes let at most 1/400 of the light through.
 const MOST_LIGHT = 6.0f0
@@ -261,24 +261,35 @@ function can_count(core::At{Core}, plot::At{Plot})
     is_plain = kind.pieces == EACH_POINT ? value_of(plot, kind, roles.shape) != 3 && features & (PICTURE | WRITTEN) == 0 : features & BALL != 0
     return is_plain && layers_needed(core, plot) > 0
 end
+is_counted(core::At{Core}, plot::At{Plot}) = plot.ordering > 0 && core.orderings[plot.ordering].is_counted && can_count(core, plot)
 counting_features(core::At{Core}, plot::At{Plot}) =
     ORDERED | COUNTS | features_of(core, plot) & (CUT | VALUES) | (KINDS[plot.kind].pieces == EACH_POINT ? SOLID : BALL | DEPTH | HARD)
 
-# Find the depth behind which each pixel needs no more pieces.
-function count_near_pieces!(core::At{Core})
-    figure, list, layers = core.figure, core.commands, 0
+# Find the orderings that are worth it. The scenes of two of them can't lie over each other, because their pieces would count together.
+function choose_counted!(core::At{Core}, figure::At{Figure})
     for ordering in core.orderings
-        ordering.is_counted = false
+        before, ordering.is_counted = ordering.is_counted, false
         count = 0
         for k in ordering.plots
             plot = figure.plots[k]
             can_count(core, plot) || continue
             count += count_pieces(core, plot)
         end
-        count >= (core.fewest_pieces > 0 ? core.fewest_pieces : FEWEST_COUNTED) && !is_over_another(core, ordering) || continue
-        ordering.is_counted = true
+        ordering.is_counted = count >= (core.fewest_pieces > 0 ? core.fewest_pieces : FEWEST_COUNTED) && !is_over_another(core, ordering)
         for k in ordering.plots
-            can_count(core, figure.plots[k]) && (layers = max(layers, layers_needed(core, figure.plots[k])))
+            figure.plots[k].changed |= ordering.is_counted != before
+        end
+    end
+    return nothing
+end
+
+# Find the depth behind which each pixel needs no more pieces.
+function count_near_pieces!(core::At{Core})
+    figure, list, layers = core.figure, core.commands, 0
+    for ordering in core.orderings
+        ordering.is_counted || continue
+        for k in ordering.plots
+            is_counted(core, figure.plots[k]) && (layers = max(layers, layers_needed(core, figure.plots[k])))
         end
     end
     size = layers > 0 ? core.size : (0, 0)
@@ -300,7 +311,7 @@ function count_near_pieces!(core::At{Core})
         for run in count_runs(ordering):-1:1
             digit, k = run_of(ordering, run)
             plot = figure.plots[k]
-            can_count(core, plot) || continue
+            is_counted(core, plot) || continue
             plot.scene == before || viewport!(core, figure.scenes[plot.scene])
             before = plot.scene
             draw_indirect!(list, pipeline_for!(core, plot, KINDS[plot.kind], KINDS[plot.kind].shader, counting_features(core, plot)), plot.selection.rest, ordering.draws, 20 * digit)
@@ -311,7 +322,7 @@ function count_near_pieces!(core::At{Core})
     draw!(list, covered_pipeline!(core, true), NO_GROUP, 3)
     return nothing
 end
-# Whether the scene of the ordering lies over that of an earlier one that counts its pieces. They would count together.
+# Whether the scene of the ordering lies over that of an earlier one that counts its pieces.
 function is_over_another(core::At{Core}, ordering::At{Ordering})
     own = shown_part(core, core.figure.scenes[core.figure.plots[ordering.plots[1]].scene])
     for other in core.orderings

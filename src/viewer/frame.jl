@@ -45,6 +45,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     end
     choose_order!(core, figure)
     choose_ways!(core, figure)
+    choose_counted!(core, figure)
     for i in figure.order
         scene = figure.scenes[i]
         is_shown(core, scene) || continue
@@ -471,7 +472,7 @@ function update!(core::At{Core}, plot::At{Plot})
         made += core.figure.arrays[number].made
         given += core.figure.arrays[number].given
     end
-    plot.way == FARTHEST_FIRST && (made += Int(core.orderings[plot.ordering].list) << 32)
+    plot.way == FARTHEST_FIRST && (made += Int(core.orderings[plot.ordering].list) << 32 + Int(is_counted(core, plot)) << 62)
     ## An animation can have moved the pieces.
     plot.changed |= made != plot.drawn_with || given != plot.given
     plot.given = given
@@ -509,7 +510,10 @@ function update!(core::At{Core}, plot::At{Plot})
         plot.pipeline, plot.drawn_with = pipeline, made
         group!(core, plot, kind, plot.group, pipeline, features)
         measures = TESTS | MEASURES | features & CUT
-        can_count(core, plot) && group!(core, plot, kind, plot.selection.rest, pipeline_for!(core, plot, kind, kind.shader, counting_features(core, plot)), counting_features(core, plot))
+        if is_counted(core, plot)
+            counting = counting_features(core, plot)
+            group!(core, plot, kind, plot.selection.rest, pipeline_for!(core, plot, kind, kind.shader, counting), counting)
+        end
         plot.way == FARTHEST_FIRST && group!(core.commands, plot.selection.test, pipeline_for!(core, plot, kind, kind.shader, measures), resources!(core, plot, kind, measures))
     end
     if has_selection(plot)
