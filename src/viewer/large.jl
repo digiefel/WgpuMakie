@@ -195,7 +195,7 @@ const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
-# The most pieces of several axes that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
+# The most pieces of several plots that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
 # an M1 Pro, and 24 ms with a pass for each.
 const MOST_AT_ONCE = 1_000_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
@@ -361,7 +361,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
         take_sorted!(plots, core)
     end
     layers && goes_under && find_between!(core, group)
-    next = 0
+    next, in_parts_now = 0, false
     for k in plots
         plot = figure.plots[k]
         scene = figure.scenes[plot.scene]
@@ -369,12 +369,14 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
         else
-            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : layers && (can_go_under(core, plot) || goes_under && plot.is_between) ? NEWEST_FIRST : ALL_PIECES
+            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
+                layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
         end
         plot.changed |= way != plot.way || layers != plot.has_layers
         ## Each way has other buffers.
         way != plot.way && (plot.selection.is_outdated = true)
         plot.way, plot.has_layers = way, layers
+        in_parts_now |= way == IN_PARTS
         keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
@@ -386,7 +388,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
         set_value!(plot, roles.layers, 3, Float32(plot.depth))
         next += count_layers(core, plot)
     end
-    in_parts && make_farthest!(core, figure, plots)
+    in_parts_now && make_farthest!(core, figure, plots)
     return nothing
 end
 
@@ -661,7 +663,7 @@ function find_between!(core::At{Core}, group::Group)
             for k in (last == 0 ? n : last + 1):(n - 1)
                 lower, between = figure.plots[scene.plots[last]], figure.plots[scene.plots[k]]
                 is_in(group, scene, between) && is_drawn(core, scene, between) || continue
-                between.is_between = has_shader_for_under(between) && way_as_pixels(core, scene, between) == ALL_PIECES && !is_thinned(core, scene, between) && !is_part(core, between) &&
+                between.is_between = has_shader_for_under(between) && way_as_pixels(core, scene, between) == ALL_PIECES && !is_thinned(core, scene, between) &&
                     lower.depth >= between.depth >= plot.depth && (most_layers(core, lower) <= 255) == (most_layers(core, between) <= 255)
             end
             last = n
@@ -794,27 +796,31 @@ function draw_round!(core::At{Core}, round::Int)
         keeps = false
     end
     core.newest_figure = core.rounds == 1 ? figure : At{Figure}(0)
-    before, pieces = 0, 0
+    empties, before, pieces = !keeps, 0, 0
     for i in figure.order
-        scene, most, own = figure.scenes[i], 0, 0
+        scene, most = figure.scenes[i], 0
         keeps && !scene.is_outdated && continue
         for k in scene.plots
-            plot = figure.plots[k]
-            plot.round == round || continue
-            most, own = max(most, most_layers(core, plot)), own + count_pieces(core, plot)
+            figure.plots[k].round == round && (most = max(most, most_layers(core, figure.plots[k])))
         end
         most > 0 || continue
-        if before == 0 || counts && (most != before || pieces + own > MOST_AT_ONCE)
-            colors = Attachment(NEWEST_COLORS, NOTHING, before == 0 && !keeps, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
-            counts ? render!(list, colors; depth = NEWEST_COUNTERS, far = Float32(most)) : render!(list, colors)
-            before, pieces = most, 0
-        end
-        pieces += own
-        viewport!(core, scene)
-        keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
+        ## The counters start again for each axis, unless they start at the same number.
+        starts, first = !counts || most == before ? nothing : most, true
         for n in length(scene.plots):-1:1
             plot = figure.plots[scene.plots[n]]
-            plot.round == round && draw!(list, plot.pipeline, plot.group, 4, count_pieces(core, plot))
+            plot.round == round || continue
+            count = count_pieces(core, plot)
+            if before == 0 || starts !== nothing || pieces + count > MOST_AT_ONCE
+                colors = Attachment(NEWEST_COLORS, NOTHING, empties, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
+                counts ? render!(list, colors; depth = NEWEST_COUNTERS, far = starts) : render!(list, colors)
+                viewport!(core, scene)
+                starts, empties, before, pieces = nothing, false, most, 0
+            elseif first
+                viewport!(core, scene)
+            end
+            first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
+            draw!(list, plot.pipeline, plot.group, 4, count)
+            first, pieces = false, pieces + count
         end
         counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
         scene.is_outdated = false

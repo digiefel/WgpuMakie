@@ -501,9 +501,8 @@ function start_drawing!(host::At{Runner})
             loadOp = is_cleared ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load, storeOp = kept, clearValue))
     end
     started = clears ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load
-    ## Nothing needs the counters after the pass.
     depths = depth != ViewerCore.NOTHING && texture(host, depth).format == C.WGPUTextureFormat_Stencil8 ?
-        make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), stencilLoadOp = started, stencilStoreOp = C.WGPUStoreOp_Discard, stencilClearValue = unsafe_trunc(UInt32, far)) :
+        make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), stencilLoadOp = started, stencilStoreOp = kept, stencilClearValue = unsafe_trunc(UInt32, far)) :
         make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), depthLoadOp = started, depthStoreOp = kept, depthClearValue = far)
     description = make(C.WGPURenderPassDescriptor; colorAttachmentCount = length(colors), colorAttachments = pointer_to(colors),
         depthStencilAttachment = depth == ViewerCore.NOTHING ? Ptr{C.WGPURenderPassDepthStencilAttachment}(0) : given!(host, depths))
