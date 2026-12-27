@@ -35,7 +35,6 @@
     DISPATCH
     RENDER
     VIEWPORT
-    COUNTER
     DRAW
     DRAW_INDEXED
     DRAW_INDIRECT
@@ -212,8 +211,8 @@ struct Target
 end
 @enum Topology::UInt32 TRIANGLES STRIP
 # Which depths draw: every depth, only a nearer one, or one that is as near. With the format `STENCIL8`, each pixel has a counter in place of a
-# depth: `COUNTS_DOWN` draws until it is at 0, one less each time, `COUNTED` draws only where it is, and `STARTS` sets it to the number of `counter!`.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED STARTS
+# depth: `COUNTS_DOWN` draws until it is at 0, one less each time, and `COUNTED` draws only where it is.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED
 # A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format
@@ -318,9 +317,6 @@ Draw into the rectangle of the texture from (`x`, `y`), its left upper corner, i
 of `scissor`, a rectangle of whole pixels: its left, top, width and height.
 """
 viewport!(list, x, y, width, height, scissor) = command!(list, VIEWPORT, Float32(x), Float32(y), Float32(width), Float32(height), scissor)
-
-"Say with which number a pipeline with the test `STARTS` starts the counters of its pixels."
-counter!(list, number) = command!(list, COUNTER, number)
 
 "Draw `corners` corners, `pieces` times. The shader counts the pieces from `first` on."
 draw!(list, pipeline, group, corners, pieces = 1, first = 0) = command!(list, DRAW, pipeline, group, corners, pieces, first)

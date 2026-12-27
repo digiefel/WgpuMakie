@@ -1,7 +1,7 @@
 // The end of plots that were drawn from their newest piece on: see "Plots from the newest piece on" in `large.jl`.
 
 //#if FIRST
-// Mark each pixel that took no more pieces, with an opacity above 1. The start of a round draws the same triangle, but only for the counters.
+// Mark each pixel that took no more pieces, with an opacity above 1. The same triangle empties a scene that is drawn again.
 @fragment fn fs() -> @location(0) vec4f { return vec4f(0, 0, 0, 2); }
 //#else
 // Put the plots of a scene onto the frame, at the depth of their layer.

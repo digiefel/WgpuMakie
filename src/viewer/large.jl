@@ -194,6 +194,8 @@ const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
+# The most pieces of several axes that are drawn on that texture at once.
+const MOST_AT_ONCE = 1_000_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
@@ -753,24 +755,27 @@ function draw_round!(core::At{Core}, round::Int)
         outdated |= figure.scenes[i].is_outdated
     end
     keeps && !outdated && return nothing
-    ## Only a triangle that also starts the counters can empty the place of one scene.
+    ## Without counters, the triangle that empties the place of one scene has no pipeline.
     keeps &= counts
     core.newest_figure = core.rounds == 1 ? figure : At{Figure}(0)
-    colors = Attachment(NEWEST_COLORS, NOTHING, !keeps, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
-    counts ? render!(list, colors; depth = NEWEST_COUNTERS, far = 0.0f0) : render!(list, colors)
+    before, pieces = 0, 0
     for i in figure.order
-        scene, most = figure.scenes[i], 0
+        scene, most, own = figure.scenes[i], 0, 0
         keeps && !scene.is_outdated && continue
         for k in scene.plots
-            figure.plots[k].round == round && (most = max(most, most_layers(core, figure.plots[k])))
+            plot = figure.plots[k]
+            plot.round == round || continue
+            most, own = max(most, most_layers(core, plot)), own + count_pieces(core, plot)
         end
         most > 0 || continue
-        viewport!(core, scene)
-        if counts
-            counter!(list, most)
-            draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
-            counter!(list, 0)
+        if before == 0 || counts && (most != before || pieces + own > MOST_AT_ONCE)
+            colors = Attachment(NEWEST_COLORS, NOTHING, before == 0 && !keeps, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
+            counts ? render!(list, colors; depth = NEWEST_COUNTERS, far = Float32(most)) : render!(list, colors)
+            before, pieces = most, 0
         end
+        pieces += own
+        viewport!(core, scene)
+        keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
         for n in length(scene.plots):-1:1
             plot = figure.plots[scene.plots[n]]
             plot.round == round && draw!(list, plot.pipeline, plot.group, 4, count_pieces(core, plot))
@@ -794,15 +799,15 @@ function newest_pipeline!(core::At{Core})
         targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4, depth = Depth(DEPTH32, AS_NEAR, false))
     return id
 end
-# Draws a triangle that empties a scene and starts its counters if it `starts`, or else marks the pixels whose counter is at 0.
-function marking_pipeline!(core::At{Core}, starts::Bool)
-    key = UInt64(UNDER | (starts ? SECOND : FIRST))
+# Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0.
+function marking_pipeline!(core::At{Core}, empties::Bool)
+    key = UInt64(UNDER | (empties ? SECOND : FIRST))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
     text!(empty!(core.shader), NEWEST, FIRST)
-    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, starts ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(STENCIL8, starts ? STARTS : COUNTED, false))
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, empties ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(STENCIL8, empties ? ALWAYS : COUNTED, false))
     group!(core.commands, NO_GROUP, id)
     return id
 end
