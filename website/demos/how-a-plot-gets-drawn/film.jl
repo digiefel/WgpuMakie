@@ -112,13 +112,16 @@ struct Beat
     hold::Float64
     ease::String
 end
-struct Slide
-    title::String
-    beats::Vector{Beat}
+mutable struct Slide
+    const title::String
+    const beats::Vector{Beat}
+    picture::Int   # the step that the list below the presentation shows
 end
 # The folder of the presentation, how many steps it has so far, and its slides.
 const FOLDER, COUNT, SLIDES = joinpath(dirname(dirname(@__DIR__)), "figures", "how-a-plot-gets-drawn"), Ref(0), Slide[]
-slide!(title) = (push!(SLIDES, Slide(title, Beat[])); nothing)
+slide!(title) = (push!(SLIDES, Slide(title, Beat[], 0)); nothing)
+"Show the newest step in the list of the slides. Without this, the list shows the last step of the slide."
+picture!() = (SLIDES[end].picture = COUNT[]; nothing)
 beat!(steps, seconds, hold, ease = "smooth") = push!(SLIDES[end].beats, Beat(steps, seconds, hold, ease))
 function figure_of(draw)
     return with_theme(THEME) do
@@ -219,8 +222,9 @@ function play!(change!, figure, shader = Shader(); duration = 1, hold = 0, ease 
     return
 end
 
-"Write the list of the slides, for the page. Each has beats: the steps that it goes through, for how many seconds, and how long the picture then stands still."
+"Write the list of the slides, for the page. Each has a picture, which is the number of a step, and beats: the steps that it goes through, for how many seconds, and how long the picture then stands still."
 function write_slides()
+    foreach(s -> s.picture == 0 && (s.picture = s.beats[end].steps[end]), SLIDES)
     JSON.json(joinpath(FOLDER, "slides.json"), SLIDES)
     cp(joinpath(FOLDER, "arrays", "viewer.js"), joinpath(dirname(FOLDER), "viewer.js"); force = true)
     println(COUNT[], " steps, ", sum(sum(b.seconds + b.hold for b in s.beats) for s in SLIDES), " s")

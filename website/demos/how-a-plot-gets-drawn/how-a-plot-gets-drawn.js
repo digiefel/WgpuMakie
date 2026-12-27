@@ -3,21 +3,20 @@ import { between, canDraw, pictureOf, still } from '../../helpers.js'
 import { openFilm } from './film.js'
 
 const $ = name => document.querySelector(name), stage = $('.film .stage'), canvas = $('.film canvas'), line = $('.timeline'), tip = $('.timeline output'), list = $('.slides')
-const FOLDER = '../../figures/how-a-plot-gets-drawn', { slides, seconds: LENGTH } = await openFilm(FOLDER), lastStep = slide => `${FOLDER}/step-${slide.beats.at(-1).steps.at(-1)}.html`
+const FOLDER = '../../figures/how-a-plot-gets-drawn', { slides, seconds: LENGTH } = await openFilm(FOLDER), pageOf = slide => `${FOLDER}/step-${slide.picture}.html`
 // The address can name a slide, as in #3.
 const asked = Number(location.hash.slice(1))
 let time = slides[asked - 1]?.from ?? 0, plays = false, frame = 0, before = 0, shown, screen
 
 const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 const slideAt = at => slides.findIndex(slide => at < slide.to) >= 0 ? slides.findIndex(slide => at < slide.to) : slides.length - 1
-// The picture of a slide is the one at its end.
 const pictures = slides.map((slide, k) => {
   const piece = document.createElement('i')
   piece.style.flexGrow = slide.to - slide.from
   line.append(piece)
   const item = document.createElement('li'), button = document.createElement('button')
   const picture = Object.assign(new Image(1280, 720), { alt: '', loading: 'lazy' })
-  pictureOf(lastStep(slide)).then(url => { picture.src = url })
+  pictureOf(pageOf(slide)).then(url => { picture.src = url })
   button.append(picture)
   button.append(slide.title)
   button.addEventListener('click', () => { stage.scrollIntoView({ block: 'nearest' }); if (screen) { go(slide.from); play(true) } })
@@ -112,7 +111,7 @@ if (canDraw) {
   stage.classList.add('ready')
   if (!still) play(true)
 } else {
-  stage.innerHTML = `<img class="still" src="${await pictureOf(lastStep(slides[slideAt(time)]))}" alt="" style="object-fit:contain">`
+  stage.innerHTML = `<img class="still" src="${await pictureOf(pageOf(slides[slideAt(time)]))}" alt="" style="object-fit:contain">`
   $('.loading').textContent = ''
   $('.controls-row').innerHTML = '<p>This browser cannot draw with WebGPU, so it shows one picture of each slide.</p>'
 }
