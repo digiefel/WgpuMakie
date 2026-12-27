@@ -459,7 +459,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
 end
 
 # A pipeline for a computation that knows nothing of the kinds of plots.
-function shared_pipeline!(core::At{Core}, code::Constants{<:ShaderPart}, features::Features, bindings::Tuple)
+function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Features, bindings::Tuple)
     key = mixed(reinterpret(UInt64, code), UInt64(features))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32

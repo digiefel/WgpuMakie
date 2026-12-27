@@ -478,7 +478,7 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
 end
 
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
-function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, features::Features)
+function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{UInt8}, features::Features)
     computes = features & COMPUTES != 0
     ## A computation needs only the places of the pieces, and not their colors.
     computes && (features &= ~PAINTED)
