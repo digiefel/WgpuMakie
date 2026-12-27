@@ -105,8 +105,8 @@ export async function stars(section) {
     for (const field of card.querySelectorAll('.number')) changeNumber(field, (value, isHeld) => {
       numbers[field.name] = value
       give(field.name)
+      if (!again.isOn) before = undefined
       again.begin(k, isHeld, field.name === 'duration' ? value : 2)
-      before = undefined
       last = undefined
       wake()
     })
