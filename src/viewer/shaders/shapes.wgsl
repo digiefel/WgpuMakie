@@ -126,8 +126,8 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * out.pixels));
   let room = vec2f(0);
   //#else
-  // The room around the shape for its soft edge, its stroke and its glow.
-  var room = vec2f(1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
+  // The room around the shape for its soft edge, which ends at 0.7071 pixels (see `soft_step`), its stroke and its glow.
+  var room = vec2f(0.7072 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
   //#if WRITTEN
   // The line of the pen: see `written`.
   room += 0.02 * out.pixels.y;
@@ -155,9 +155,11 @@ fn corner_of(i: u32, corner: u32) -> Corner {
     // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
     local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
     //#if COUNTS
-    // The square inside a circle. It lies inside the other shapes with a formula too, or covers a little more of a triangle.
+    // The largest square inside of a circle. With 0.8 of the diameter and not 0.71, its corners stick out, and a smooth dense curve gets holes again. The
+    // marker with shape 4, a small triangle, is rare and doesn't count.
     if (is_inside(number)) {
-      local = (side - 0.5) * plot.filled * select(0.7071, 1.0, plot.shape == 1 || plot.shape == 6);
+      let share = select(select(0.7071, 1.0, plot.shape == 1 || plot.shape == 6), 0.0, plot.shape == 4);
+      local = (side - 0.5) * plot.filled * share;
       out.pixels = vec2f(0);
     }
     //#end
@@ -341,6 +343,10 @@ fn fill_color(in: Corner) -> vec4f {
   //#else
   to_right = dpdx(in.uv);
   to_below = dpdy(in.uv);
+  //#if COUNTS
+  // The rectangle that counts has no color.
+  if (in.pixels.x == 0) { return out; }
+  //#end
   let fill = fill_color(in);
   // The stroke lies outside the shape, or inside it if its width is negative.
   let stroke = plot.strokewidth * scene.px;
@@ -412,8 +418,6 @@ fn fill_color(in: Corner) -> vec4f {
     color = repaint(color, shown, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
     //#end
     //#if COUNTS
-    // The rectangle that counts has no color.
-    if (in.pixels.x == 0) { color = vec4f(0); }
     //#else
     if (color.a <= 0.001) { discard; }
     //#end
