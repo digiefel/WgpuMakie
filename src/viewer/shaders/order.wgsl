@@ -28,9 +28,9 @@ struct Places {
   slice_bits: u32,
   // The place of the first piece of each plot, and the number of pieces for all places after the last plot.
   firsts: array<vec4u, 64>,
-  // How often each piece of a plot is drawn, times 2: 3 is once, and a square for every second one (see `shapes.wgsl`). 0 is for a plot that is drawn as a
+  // How often each piece of a plot is drawn, times 8: 10 is once, and a square for every fourth one (see `shapes.wgsl`). 0 is for a plot that is drawn as a
   // single long piece of triangles.
-  halves: array<vec4u, 64>,
+  eighths: array<vec4u, 64>,
 }
 @group(0) @binding(0) var<uniform> places: Places;
 @group(0) @binding(1) var<storage, read_write> list: array<u32>;
@@ -186,13 +186,13 @@ fn add_digits(is_second: bool) {
     if (digit + width < 256) { stop = starts[digit + width]; }
     let count = stop - starts[digit];
     let plot = plot_of(digit);
-    let halves = places.halves[plot / 4][plot % 4];
-    if (halves == 0) {
+    let eighths = places.eighths[plot / 4][plot % 4];
+    if (eighths == 0) {
       draws[5 * digit] = 3 * count;
       draws[5 * digit + 1] = 1;
       draws[5 * digit + 2] = 3 * starts[digit];
     } else {
-      draws[5 * digit + 1] = halves * count / 2;
+      draws[5 * digit + 1] = eighths * count / 8;
     }
   }
 }

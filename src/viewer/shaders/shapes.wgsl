@@ -41,8 +41,9 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
   let own = own_corner(corner);
   //#if COUNTS
-  is_square = i % 3 == 2;
-  return corner_of(drawn(2 * (i / 3) + (i % 3) % 2, position_count()), own);
+  let place = i % (SQUARE_AFTER + 1);
+  is_square = place == SQUARE_AFTER;
+  return corner_of(drawn(SQUARE_AFTER * (i / (SQUARE_AFTER + 1)) + place % SQUARE_AFTER, position_count()), own);
   //#else
   return corner_of(drawn(i, position_count()), own);
   //#end
@@ -52,17 +53,17 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 // ## Where a marker counts
 //
 // If each marker is drawn under those before it, a pixel has a counter and takes no more markers once that is at 0: see "Plots from the newest piece on" in
-// `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So after two markers, the graphics card
+// `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So after four markers, the graphics card
 // draws a square inside of the first one. It has no color, and only squares count:
 //
-//     instance     0          1          2            3          4          5
-//     draws        marker 0   marker 1   square in 0  marker 2   marker 3   square in 2
-//     corners      clockwise  clockwise  counter-     clockwise  clockwise  counter-
-//                                        clockwise                          clockwise
+//     instance     0          1          2          3          4                  5          …
+//     draws        marker 0   marker 1   marker 2   marker 3   square in 0        marker 4   …
+//     corners      clockwise  clockwise  clockwise  clockwise  counterclockwise   clockwise  …
 //
-// The graphics card tells them apart by the direction of their corners. With a square for each marker, a pixel is full after fewer markers, but a million circles
-// have more corners, which take longer than that saves. And a shader that uses `discard` for the empty pixels takes 26 ms for them, because the graphics card
+// The graphics card tells them apart by the direction of their corners. With a square for each marker, a pixel is full after fewer markers, but the
+// squares themselves take longer than that saves. And a shader that uses `discard` for the empty pixels takes 26 ms for them, because the graphics card
 // then runs it for each marker on a full pixel.
+const SQUARE_AFTER = 4u;
 var<private> is_square: bool;
 //#end
 

@@ -196,6 +196,8 @@ const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
+# After how many markers without an outline a square follows that counts, as in `shapes.wgsl`: one of 1, 2, 4 and 8.
+const SQUARE_AFTER = 4
 # The most pieces of several plots that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
 # an M1 Pro, and 24 ms with a pass for each.
 const MOST_AT_ONCE = 1_000_000
@@ -682,10 +684,10 @@ function most_layers(core::At{Core}, plot::At{Plot})
         kind.pieces == EACH_PLACE || has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
     if features_of(core, plot) & COUNTS != 0
         ## If n markers with the opacity a cover a pixel, they leave (1 - a)ⁿ of what is behind them. `darkness` is a little less than -log(1 - a), so with this
-        ## n, not more than exp(-OPACITIES) is left, which is 1 of 400. Every second marker counts.
+        ## n, not more than exp(-OPACITIES) is left, which is 1 of 400.
         opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence)
         darkness = opacity + opacity^2 / 2 + opacity^3 / 3
-        return darkness * 506 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / 2darkness) : typemax(Int)
+        return SQUARE_AFTER * darkness * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / (SQUARE_AFTER * darkness)) : typemax(Int)
     end
     opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * (kind.pieces == EACH_PLACE ? 1 : width / (width + 1))
     return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
@@ -826,8 +828,8 @@ function draw_round!(core::At{Core}, round::Int)
                 viewport!(core, scene)
             end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
-            ## Every second marker has a square that counts: see `shapes.wgsl`.
-            draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ 2 : count)
+            ## Some markers have a square that counts: see `shapes.wgsl`.
+            draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
             first, pieces = false, pieces + count
         end
         counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
