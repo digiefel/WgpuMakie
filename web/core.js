@@ -3,7 +3,7 @@
 import { Host, device } from './host.js'
 
 // The buffer with the numbers that `limits.wgsl` finds: see `limits.jl`.
-const LIMITS_FOUND = 8
+const LIMITS_FOUND = 5
 // The decimal number with this place in the `order` of `limits.wgsl`.
 const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
 

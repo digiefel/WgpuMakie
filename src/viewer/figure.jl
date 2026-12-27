@@ -539,6 +539,7 @@ function open_list!(core::At{Core})
 end
 
 # The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, of a group without buffers, and the first id for all else.
+# `web/core.js` has a copy of `LIMITS_FOUND`.
 const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, FIRST_FREE = ntuple(UInt32, 11)
 new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
