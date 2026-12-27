@@ -34,9 +34,9 @@ function graph_step!(f, sentence; code, lit = (), markersize = 10, color = "yell
     code!(f, code, (70, 655); size = 26, name = "code $code")
     say!(f, sentence)
 end
-const FIRST_GRAPH = "Makie computes what a plot needs, and knows which value comes from which."
+const FIRST_GRAPH = "Makie computes values from the arguments, and remembers which value depends on which."
 step!(f -> graph_step!(f, FIRST_GRAPH; code = "plot = scatter(x, y)"); seconds = 1.4, hold = 3.4)
-const AGAIN = "After a change, it computes again only what depends on it."
+const AGAIN = "When a value changes, Makie computes again only the values that depend on it."
 step!(f -> graph_step!(f, AGAIN; code = "plot.markersize = 20", lit = (:markersize, :quad_scale), markersize = 20); seconds = 1, hold = 2.6)
 step!(f -> graph_step!(f, AGAIN; code = "plot.color = :red", lit = (:color, :scaled_color), markersize = 20, color = "red"); seconds = 1, hold = 2.2)
 step!(f -> graph_step!(f, "With a logarithmic axis, the points get new positions."; code = "axis.yscale = log10", lit = (:transformed,), markersize = 20, color = "red", log = true); seconds = 1.4, hold = 3)
@@ -67,7 +67,7 @@ function chain!(f, step, limits; log = true, screen = false)
     ring!(ax)
     lines = Any[("the numbers", pair_text(XS[PICKED], YS[PICKED]), INK)]
     log && push!(lines, ("log10 of y", pair_text(XS[PICKED], three(p[2])), INK))
-    step >= 2 && push!(lines, ("in the picture, from -1 to 1", pair_text(three(q[1]), three(q[2])), INK))
+    step >= 2 && push!(lines, ("in the axis, from -1 to 1", pair_text(three(q[1]), three(q[2])), INK))
     step >= 3 && push!(lines, ("in pixels", pair_text(round(Int, at[1]), round(Int, H - at[2])), ORANGE))
     for (n, (what, value, color)) in enumerate(lines)
         y = 590 - 122 * (n - 1)
@@ -83,9 +83,9 @@ function chain!(f, step, limits; log = true, screen = false)
     return m
 end
 step!(f -> (chain!(f, 1, LINEAR_LIMITS; log = false); say!(f, "Take one point of the plot.")); seconds = 1.3, hold = 1.8)
-step!(f -> (chain!(f, 1, WIDE); say!(f, "The axis can have a scale. Here Makie takes the logarithm of each y.")); seconds = 2, hold = 2.4)
-step!(f -> (chain!(f, 2, WIDE); say!(f, "The camera turns the limits of the axis into a square from -1 to 1.")); seconds = 1, hold = 3)
-step!(f -> (chain!(f, 3, WIDE); say!(f, "The graphics card stretches this square over the pixels of the axis.")); seconds = 1, hold = 2.6)
+step!(f -> (chain!(f, 1, WIDE); say!(f, "This axis has a logarithmic scale, so Makie takes the logarithm of each y.")); seconds = 2, hold = 2.4)
+step!(f -> (chain!(f, 2, WIDE); say!(f, "The camera maps the limits of the axis to -1 and 1, both for x and for y.")); seconds = 1, hold = 3)
+step!(f -> (chain!(f, 3, WIDE); say!(f, "The graphics card maps this range to the pixels of the axis.")); seconds = 1, hold = 2.6)
 function camera!(f, limits, sentence)
     ax = example!(f, BIG...; LOG..., limits)
     points!(ax; size = 11)
@@ -100,8 +100,8 @@ function camera!(f, limits, sentence)
     line!(f, [(466, 495), (476, 495), (476, 288), (466, 288)], "camera right"; color = DIM)
     say!(f, sentence)
 end
-step!(f -> camera!(f, WIDE, "The camera is a matrix of 16 numbers."); seconds = 1.2, hold = 2)
-step!(f -> camera!(f, NEAR, "After a zoom it has other numbers, and the points in memory stay as they are."); seconds = 2.2, hold = 3)
+step!(f -> camera!(f, WIDE, "Makie stores the camera as a matrix of 16 numbers."); seconds = 1.2, hold = 2)
+step!(f -> camera!(f, NEAR, "A zoom changes these numbers. The positions of the points in memory stay the same."); seconds = 2.2, hold = 3)
 
 # ## What Julia sends
 slide!("What Julia sends")
@@ -153,7 +153,7 @@ step!(; seconds = 1.2, hold = 3.4) do f
     message!(f, SHAPES; lit = "position")
     numbers!(f)
     arrow!(f, (420, 477), (692, 477), "to the array"; color = ORANGE)
-    say!(f, "Long lists of numbers follow as they lie in memory.")
+    say!(f, "Long lists of numbers, such as the positions, follow as raw bytes.")
 end
 function sizes!(f, both)
     counts = (total(SENT.first), total(SENT.second))
@@ -167,7 +167,7 @@ function sizes!(f, both)
         txt!(f, string(cld(count, 1000) == 1 ? count : replace(string(count), r"(?<=\d)(?=(\d{3})+$)" => ",")) * " bytes", (80 + long + 18, y - 59); size = 22)
     end
 end
-step!(f -> (sizes!(f, false); say!(f, "The whole figure, with its axis, takes this much.")); seconds = 1.2, hold = 2.2)
+step!(f -> (sizes!(f, false); say!(f, "At first, WgpuMakie sends the whole figure with its axis.")); seconds = 1.2, hold = 2.2)
 step!(f -> (sizes!(f, true); say!(f, "After a change, only the primitives that changed are sent again.")); seconds = 1, hold = 3)
 
 # ## Commands for the graphics card
@@ -212,14 +212,14 @@ end
 const ORDERS = "The renderer turns the messages into commands for the graphics card."
 step!(f -> (commands!(f, 0); say!(f, ORDERS)); seconds = 1.2, hold = 2)
 for n in (3, 5, 7, 9, 11, 13)
-    step!(f -> (commands!(f, n); say!(f, n < 13 ? ORDERS : "$(length(COMMANDS)) commands draw this picture.")); seconds = 0.45, hold = n == 13 ? 3 : 0.45)
+    step!(f -> (commands!(f, n); say!(f, n < 13 ? ORDERS : "$(length(COMMANDS)) commands draw the whole figure.")); seconds = 0.45, hold = n == 13 ? 3 : 0.45)
 end
 function hosts!(f, both)
     box!(f, (420, 500), (440, 110), "core"; border = both ? LINE : INK)
     txt!(f, "Renderer", (640, 572); size = 25, align = (:center, :center))
     txt!(f, "written in Julia", (640, 535); size = 17, color = DIM, align = (:center, :center))
     both || return
-    for (n, (x, title, how)) in enumerate(((150, "In a window", "a library for your computer"), (690, "In a web page", "WebAssembly")))
+    for (n, (x, title, how)) in enumerate(((150, "On the desktop", "a library for your computer"), (690, "In the browser", "WebAssembly")))
         box!(f, (x, 300), (440, 110), "host $n")
         txt!(f, title, (x + 220, 372); size = 25, align = (:center, :center))
         txt!(f, how, (x + 220, 335); size = 17, color = DIM, align = (:center, :center))
@@ -230,4 +230,4 @@ function hosts!(f, both)
     txt!(f, "Graphics card", (640, 170); size = 25, align = (:center, :center))
 end
 step!(f -> (hosts!(f, false); say!(f, "The renderer itself is a small Julia program.")); seconds = 1.2, hold = 1.6)
-step!(f -> (hosts!(f, true); say!(f, "It is compiled twice, and gives the same commands in both places.")); seconds = 1, hold = 3.4)
+step!(f -> (hosts!(f, true); say!(f, "It is compiled once for the desktop and once for the browser, and gives the same commands in both.")); seconds = 1, hold = 3.4)
