@@ -129,17 +129,18 @@
 #
 # The texture is as large as the frame, with 8 bytes for the color of a pixel and 1 for its counter. All plots of the figure share it, so many large
 # plots need no more memory than one. The plots of an axis go under each other as their pieces do, the last plot first, and the counters skip what
-# an earlier plot hides. Axes that lie next to each other use different parts of the texture. But a small plot between two large ones is drawn on the
-# frame itself, and has to come after the lower one. So the texture is used again, in a second *round*:
+# an earlier plot hides. Small lines and markers between two large plots go there too. Axes that lie next to each other use different parts of the
+# texture. But a text, an image or a mesh between two large plots is drawn on the frame itself, and has to come after the lower one. So the texture
+# is used again, in a second *round*:
 #
-#     plots of an axis          on the texture                on the frame
+#     plots of an axis          on the texture                 on the frame
 #
 #     line C, large      ┐
-#                        ├──▶   round 2: C, then B under it   4. round 2
-#     line B, large      ┘
-#     text, small                                             3. text
-#     line A, large      ───▶   round 1: A                    2. round 1
-#     grid, small                                             1. grid
+#     markers, small     ├──▶   round 2: C, then the markers   4. round 2
+#     line B, large      ┘      and B under it
+#     text                                                     3. text
+#     line A, large      ───▶   round 1: A                     2. round 1
+#     grid                                                     1. grid
 #
 # Most figures have one round. Then the texture keeps what it has, and only the axes in which a large plot changed or moved are drawn again.
 
@@ -324,13 +325,13 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
                 is_in(group, scene, figure.plots[k]) && is_drawn(core, scene, figure.plots[k]) && push!(plots, k)
             end
         end
-        choose_ways!(core, figure, plots)
+        choose_ways!(core, figure, group, plots)
     end
     return nothing
 end
 
 # Decide it for the plots of a group, which are in the order of drawing.
-function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
+function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int})
     in_parts = as_pixels = reverses = goes_under = false
     for k in plots
         plot = figure.plots[k]
@@ -344,9 +345,8 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
             in_parts = true
         elseif is_reversible(core, plot)
             reverses = true
-        elseif can_go_under(core, plot)
-            goes_under = true
         end
+        goes_under |= can_go_under(core, plot)
     end
     ## A graphics card may round the same depth in another way when it computes a marker than when it draws a line. Layers are exact.
     layers = (in_parts || as_pixels || reverses || goes_under) && find_depths!(core, figure, plots)
@@ -360,6 +360,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         end
         take_sorted!(plots, core)
     end
+    layers && goes_under && find_between!(core, group)
     next = 0
     for k in plots
         plot = figure.plots[k]
@@ -368,7 +369,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
         else
-            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
+            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : in_parts && is_part(core, plot) ? IN_PARTS : layers && (can_go_under(core, plot) || goes_under && plot.is_between) ? NEWEST_FIRST : ALL_PIECES
         end
         plot.changed |= way != plot.way || layers != plot.has_layers
         ## Each way has other buffers.
@@ -640,8 +641,34 @@ end
 
 # Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
 # can have no depth: see `choose_ways!`.
-can_go_under(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
-    !plot.see_through && !plot.overdraw && (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
+can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
+    (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
+has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.see_through && !plot.overdraw
+
+# Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
+function find_between!(core::At{Core}, group::Group)
+    figure = core.figure
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        ## The place of the last such plot.
+        last = 0
+        for n in 1:length(scene.plots)
+            plot = figure.plots[scene.plots[n]]
+            is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
+            plot.is_between = false
+            can_go_under(core, plot) && !is_thinned(core, scene, plot) || continue
+            for k in (last == 0 ? n : last + 1):(n - 1)
+                lower, between = figure.plots[scene.plots[last]], figure.plots[scene.plots[k]]
+                is_in(group, scene, between) && is_drawn(core, scene, between) || continue
+                between.is_between = has_shader_for_under(between) && way_as_pixels(core, scene, between) == ALL_PIECES && !is_thinned(core, scene, between) && !is_part(core, between) &&
+                    lower.depth >= between.depth >= plot.depth && (most_layers(core, lower) <= 255) == (most_layers(core, between) <= 255)
+            end
+            last = n
+        end
+    end
+    return nothing
+end
 
 # After how many pieces a pixel takes no more of them. A faint plot needs more until nothing shows through, and so does a thin line or a small marker,
 # which covers only a part of most pixels. A counter goes only to 255, so a plot that needs more, or whose opacity isn't known, has none.
