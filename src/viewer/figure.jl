@@ -129,7 +129,7 @@ struct SharedPipeline
     pipeline::UInt32
 end
 
-# The order in which the pieces of the `plots` in a group are drawn, from the farthest to the nearest: see `order.jl`. `key` is a number made from the plots and
+# The order in which the pieces of the `plots` in a group are drawn, by their distance: see `order.jl`. `key` is a number made from the plots and
 # how many pieces they have, and `count` is the number of all pieces.
 struct Ordering <: Record
     key::UInt64

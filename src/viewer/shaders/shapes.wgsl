@@ -43,7 +43,28 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   return corner_of(drawn(i, position_count()), own);
 }
 
+//#if COUNTS
+// ## Where a marker counts
+//
+// If each marker is drawn under those before it, a pixel has a counter and takes no more markers once that is at 0: see "Plots from the newest piece on" in
+// `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So a marker has a second, smaller
+// rectangle inside of its shape. That one has no color, and only that one counts:
+//
+//     ┌───────────┐      corners 0 to 3: the marker. They go clockwise, so the counters stay as they are.
+//     │  ╭─────╮  │      corners 6 to 9: the rectangle inside. They go counterclockwise.
+//     │  │     │  │      corners 4 and 5 lie on 3 and 6, because all triangles of a marker are one strip.
+//     │  ╰─────╯  │
+//     └───────────┘
+//
+// Without this, a shader with `discard` would do. But then the graphics card runs it for each marker on a full pixel, and a million circles take 26 ms and not 10.
+fn is_inside(corner: u32) -> bool { return corner > 4; }
+//#end
+
+//#if COUNTS
+fn corner_of(i: u32, number: u32) -> Corner {
+//#else
 fn corner_of(i: u32, corner: u32) -> Corner {
+//#end
   var out: Corner;
   out.at = NOWHERE;
   //#if LISTED
@@ -77,6 +98,11 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   let middle = plot.scale.xy * (offset_at(i) + 0.5 * size_at(i));
   let center = base + right * middle.x + up * middle.y;
 
+  //#if COUNTS
+  // A marker that is mirrored has its corners in the opposite order.
+  let is_mirrored = (right.x * up.y - right.y * up.x) * size.x * size.y < 0;
+  let corner = select(min(number, 3u), max(number, 6u) - 6, is_inside(number)) ^ select(0u, 1u, is_mirrored == is_inside(number));
+  //#end
   // Where the corner is, from the center of the marker, as a share of its size.
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
   var local: vec2f;
@@ -128,6 +154,13 @@ fn corner_of(i: u32, corner: u32) -> Corner {
     // The rectangle fits the shape tightly, which leaves fewer empty pixels: with many markers above each other, that halves the time. The
     // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
     local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
+    //#if COUNTS
+    // The square inside a circle. It lies inside the other shapes with a formula too, or covers a little more of a triangle.
+    if (is_inside(number)) {
+      local = (side - 0.5) * plot.filled * select(0.7071, 1.0, plot.shape == 1 || plot.shape == 6);
+      out.pixels = vec2f(0);
+    }
+    //#end
     out.uv = 0.5 + vec2f(local.x, -local.y);
   }
   //#end
@@ -378,14 +411,9 @@ fn fill_color(in: Corner) -> vec4f {
     //#end
     color = repaint(color, shown, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
     //#end
-    //#if UNDER
-    // A pixel in a corner of the rectangle keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`. An outline can leave so much
-    // of its rectangle empty that these would use up the counters.
-    //#if CURVES
-    if (color.a <= 0.001) { discard; }
-    //#else
-    color.a = max(color.a, 1e-5);
-    //#end
+    //#if COUNTS
+    // The rectangle that counts has no color.
+    if (in.pixels.x == 0) { color = vec4f(0); }
     //#else
     if (color.a <= 0.001) { discard; }
     //#end

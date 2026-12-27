@@ -415,12 +415,14 @@ function make_render_pipeline(host::At{Runner})
     shader = make_shader(host)
     fragment = make(C.WGPUFragmentState; _module = shader, entryPoint = view_of(t"fs"), targetCount = length(colors), targets = pointer_to(colors))
     ## Each pixel compares 0 with its counter.
-    face = make(C.WGPUStencilFaceState; failOp = C.WGPUStencilOperation_Keep, depthFailOp = C.WGPUStencilOperation_Keep,
-        compare = depth.test in (ViewerCore.COUNTS_DOWN, ViewerCore.COUNTS_NEAR) ? C.WGPUCompareFunction_Less : depth.test == ViewerCore.COUNTED ? C.WGPUCompareFunction_Equal : C.WGPUCompareFunction_Always,
-        passOp = depth.test in (ViewerCore.COUNTS_DOWN, ViewerCore.COUNTS_NEAR) ? C.WGPUStencilOperation_DecrementClamp : C.WGPUStencilOperation_Keep)
-    compare = depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : depth.test in (ViewerCore.AS_NEAR, ViewerCore.COUNTS_NEAR) ? C.WGPUCompareFunction_LessEqual : C.WGPUCompareFunction_Always
+    is_near = depth.test in (ViewerCore.COUNTS_NEAR, ViewerCore.FRONTS_NEAR)
+    counts = is_near || depth.test in (ViewerCore.COUNTS_DOWN, ViewerCore.FRONTS_DOWN)
+    face(is_counted) = make(C.WGPUStencilFaceState; failOp = C.WGPUStencilOperation_Keep, depthFailOp = C.WGPUStencilOperation_Keep,
+        compare = counts ? C.WGPUCompareFunction_Less : depth.test == ViewerCore.COUNTED ? C.WGPUCompareFunction_Equal : C.WGPUCompareFunction_Always,
+        passOp = is_counted ? C.WGPUStencilOperation_DecrementClamp : C.WGPUStencilOperation_Keep)
+    compare = depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : is_near || depth.test == ViewerCore.AS_NEAR ? C.WGPUCompareFunction_LessEqual : C.WGPUCompareFunction_Always
     depths = make(C.WGPUDepthStencilState; format = format(host, depth.format), depthWriteEnabled = depth.writes ? C.WGPUOptionalBool_True : C.WGPUOptionalBool_False,
-        depthCompare = compare, stencilFront = face, stencilBack = face, stencilReadMask = typemax(UInt32), stencilWriteMask = typemax(UInt32))
+        depthCompare = compare, stencilFront = face(counts), stencilBack = face(counts && !(depth.test in (ViewerCore.FRONTS_DOWN, ViewerCore.FRONTS_NEAR))), stencilReadMask = typemax(UInt32), stencilWriteMask = typemax(UInt32))
     description = make(C.WGPURenderPipelineDescriptor; layout = pipeline_layout,
         vertex = make(C.WGPUVertexState; _module = shader, entryPoint = view_of(t"vs")),
         primitive = make(C.WGPUPrimitiveState; topology = topology == ViewerCore.STRIP ? C.WGPUPrimitiveTopology_TriangleStrip : C.WGPUPrimitiveTopology_TriangleList,

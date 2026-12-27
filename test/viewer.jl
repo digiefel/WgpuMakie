@@ -459,6 +459,17 @@ end
         @test differ <= (name == "circles" ? 0 : 0.02) * length(nearest_first)
     end
 
+    @testset "A dense curve of circles has no holes, $name" for (name, add_axis, point) in (
+            ("in a plane", Axis, (t, noise) -> Point2f(t, sin(6t) + noise)),
+            ("in space", place -> LScene(place; show_axis = false), (t, noise) -> Point3f(t, sin(6t) + noise, t)),
+        )
+        random = Makie.Random.Xoshiro(1)
+        fig = Figure(size = (200, 200))
+        scatter!(add_axis(fig[1, 1]), [point(t, 0.2f0 * randn(random, Float32)) for t in range(0.0f0, 2.0f0, 60_000)]; color = (:blue, 0.3), markersize = 9)
+        all_pieces, few_pieces = [copy(draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000)]
+        @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(all_pieces, few_pieces)) <= 40
+    end
+
     @testset "Plots that something shows through can hide, become opaque and come back" begin
         fig = Figure(size = (100, 100))
         ax = LScene(fig[1, 1]; show_axis = false)

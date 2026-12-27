@@ -120,9 +120,10 @@
 # Two things make most of the difference between 10 and 26 ms for the noise: a short shader for the pixels, and few numbers that the corners pass to it.
 #
 # A piece also counts at the pixels in its rectangle that it doesn't color. In a dense plot, the newest pieces can use up the counter of a pixel in this
-# way, and it would stay empty. Leaving such pixels out in the shader prevents that, and the shader for markers with an outline does so. For lines it is too slow: the
-# noise takes 21 ms then and not 8, because the graphics card can skip a full pixel only after its shader has run. So a line leaves a trace of its color
-# there, too faint to see, and a pixel whose counter is at 0 takes that color. The gaps between dashes stay empty. A marker without an outline does the same. Opaque markers gain nothing from
+# way, and it would stay empty. Leaving such pixels out in the shader prevents that, and the shader for markers with an outline does so. For lines and
+# circles it is too slow: the noise takes 21 ms then and not 8, because the graphics card can skip a full pixel only after its shader has run. So a line
+# leaves a trace of its color there, too faint to see, and a pixel whose counter is at 0 takes that color. The gaps between dashes stay empty. A circle
+# or another marker without an outline counts only inside of its shape: see "Where a marker counts" in `shapes.wgsl`. Opaque markers gain nothing from
 # all this, because the depth already skips what lies behind them.
 #
 # In space, a nearer piece can be older, so there the pieces are sorted first: see "From the nearest piece on" in `order.jl`.
@@ -679,10 +680,13 @@ function most_layers(core::At{Core}, plot::At{Plot})
     has_array(plot, roles.presence) || has_painter(plot) ? (return typemax(Int)) : nothing
     width = kind.pieces == EACH_SEGMENT ? core.px * value_of(plot, kind, roles.largest) * value_of(plot, kind, roles.share_of_width) :
         kind.pieces == EACH_PLACE || has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
+    if features_of(core, plot) & COUNTS != 0
+        ## Each piece that counts covers the whole pixel.
+        opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence)
+        return opacity * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
+    end
     opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * (kind.pieces == EACH_PLACE ? 1 : width / (width + 1))
-    ## The corners of a marker's rectangle count too, unless it has an outline: see `shapes.wgsl`.
-    share = kind.pieces == EACH_POINT && features_of(core, plot) & CURVES == 0 ? 0.75f0 : 1.0f0
-    return opacity * (share * 255 - FEWEST_LAYERS) > OPACITIES ? unsafe_trunc(Int, (FEWEST_LAYERS + OPACITIES / opacity) / share) : typemax(Int)
+    return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
 end
 
 # Find the round in which each such plot is drawn: see "Plots from the newest piece on".
@@ -820,7 +824,7 @@ function draw_round!(core::At{Core}, round::Int)
                 viewport!(core, scene)
             end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
-            draw!(list, plot.pipeline, plot.group, 4, count)
+            draw!(list, plot.pipeline, plot.group, corners_of(core, plot, KINDS[plot.kind]), count)
             first, pieces = false, pieces + count
         end
         counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)

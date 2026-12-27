@@ -354,7 +354,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     way == IN_PARTS && (features |= LISTED)
     way == FARTHEST_FIRST && (features |= ORDERED)
     way == WITH_FEWER_POINTS && (features |= THINNED)
-    goes_under && (features |= UNDER)
+    goes_under && (features |= kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN) == 0 ? UNDER | COUNTS : UNDER)
     kind.pieces == EACH_SEGMENT && features & (SOLID | UNDER) == 0 && (features |= HARD)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
@@ -387,6 +387,8 @@ function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
         ## The strip has the two corners at the sides of the segment twice.
         return round_corners(core.px * value_of(plot, kind, roles.share_of_width) * value_of(plot, kind, roles.largest) / 2) + 2
     end
+    ## With a rectangle that counts: see `shapes.wgsl`.
+    features_of(core, plot) & COUNTS != 0 && return 10
     is_filled = kind.pieces == EACH_POINT && features_of(core, plot) & SOLID != 0 && value_of(plot, kind, roles.shape) == 3
     return is_filled ? length(array_of(core, plot, roles.triangles)) : 4
 end
@@ -721,7 +723,8 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     if features & NUMBERS != 0
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, coverage, needed)
     elseif features & UNDER != 0
-        depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, COUNTS_DOWN, false) : NO_DEPTH
+        fronts = features & COUNTS != 0
+        depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, samples = 1, depth)
     else
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth, coverage, needed)
@@ -939,7 +942,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | LISTED | THINNED | UNDER | ORDERED | PAINTED | DASHES) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES) | NUMBERS
             ## A marker is a rectangle here, but a line keeps its shape.
             kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)

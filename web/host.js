@@ -7,8 +7,9 @@ const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { src
 // `TAKES_TURNS` of `commands.jl`.
 const TAKES_TURNS = 0x10000
 const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }]
-// How a pixel compares 0 with its counter, for the last three tests of `DepthTest`.
-const COUNTERS = { 3: { compare: 'less', passOp: 'decrement-clamp' }, 4: { compare: 'equal' }, 5: { compare: 'less', passOp: 'decrement-clamp' } }
+// How a pixel compares 0 with its counter, for the last five tests of `DepthTest`. With the last two, only the front of a triangle counts.
+const COUNTS_DOWN = { compare: 'less', passOp: 'decrement-clamp' }
+const COUNTERS = { 3: COUNTS_DOWN, 4: { compare: 'equal' }, 5: COUNTS_DOWN, 6: COUNTS_DOWN, 7: COUNTS_DOWN }
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
   { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
@@ -179,7 +180,7 @@ const OPERATIONS = [
     const at = 17 + 2 * targets
     this.compile(words[0], words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
       layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
-      depthStencil: format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal', 'always', 'always', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled, stencilFront: COUNTERS[test], stencilBack: COUNTERS[test] } : undefined,
+      depthStencil: format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal', 'always', 'always', 'less-equal', 'always', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled, stencilFront: COUNTERS[test], stencilBack: test > 5 ? { compare: 'less' } : COUNTERS[test] } : undefined,
       vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: colors },
     }), [...words.subarray(1, 7)], [...words.subarray(1, 3), ...words.subarray(7, 11)])
   },

@@ -212,8 +212,9 @@ end
 @enum Topology::UInt32 TRIANGLES STRIP
 # Which depths draw: every depth, only a nearer one, or one that is as near. With the format `STENCIL8`, each pixel has a counter in place of a
 # depth: `COUNTS_DOWN` draws until it is at 0, one less each time, and `COUNTED` draws only where it is.
-# `COUNTS_NEAR` counts down too, but only where it is as near as the depth.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_NEAR
+# `COUNTS_NEAR` counts down too, but only where it is as near as the depth. `FRONTS_DOWN` and `FRONTS_NEAR` are the same, but only triangles whose corners go
+# counterclockwise count. The others are drawn until the counter is at 0 and leave it as it is.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_NEAR FRONTS_DOWN FRONTS_NEAR
 # A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format

@@ -160,7 +160,7 @@ const EVERY_PLOT = [
     Attribute("layers", 3, -1),
     # 1 if its last piece is drawn first.
     Attribute("last_first", 1, 0),
-    # The place of its first piece among those of all plots that are drawn from the farthest piece to the nearest: see `order.jl`.
+    # The place of its first piece among those of all plots that are drawn in the order of their distance: see `order.jl`.
     Attribute("first_in_order", 1, 0),
     # The features of the plot and its arrays, each as the sum of their bits, for a shader that draws several plots.
     Attribute("has", 2, 0),
@@ -357,7 +357,7 @@ function text!(bytes::List{UInt8}, type::VectorType)
     return text!(bytes, t"mat4x4f")
 end
 
-const FIRST_ARRAY_BIT = 50
+const FIRST_ARRAY_BIT = 51
 # Whether the attribute can be an array in a shader for several plots with these features. The first such attribute of the kind has the lowest bit. A shader for
 # circles alone lacks what they don't have, and so does one for plain shapes.
 is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && key(attribute) != name"triangles" &&

@@ -1,4 +1,4 @@
-// Sort the pieces of several plots from the farthest to the nearest: see `order.jl`. `list` has their distances from `distances.wgsl`, plot by plot.
+// Sort the pieces of several plots by their distance: see `order.jl`. `list` has their distances from `distances.wgsl`, plot by plot.
 //
 // A piece gets a *key* of 16 bits, and a small key is drawn early. If the pieces belong to several plots, the space between the nearest and the farthest
 // piece is cut into slices, and the pieces of a slice are drawn plot by plot:

@@ -73,7 +73,7 @@ fn drawn(i: u32, count: u32) -> u32 {
   //#end
 }
 
-// The number of a corner of the piece. If pieces are drawn from the farthest to the nearest, `list` has several *runs* of pieces, and the number of the
+// The number of a corner of the piece. If pieces are drawn in the order of their distance, `list` has several *runs* of pieces, and the number of the
 // run is in the upper bits: see `order.wgsl`.
 //#if ORDERED
 const RUNS = 256u;
