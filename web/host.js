@@ -2,16 +2,16 @@
 // `commands.jl` explains the commands, which arrive as rows of 32-bit words: an operation, the number of its arguments, and
 // the arguments.
 
-const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'r8unorm', 'stencil8']
-const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }
+const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'stencil8']
+const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }
 // `TAKES_TURNS` of `commands.jl`.
 const TAKES_TURNS = 0x10000
-const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: through, alpha: through }, { color: under, alpha: under }, { color: empty, alpha: empty }]
+const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }]
 // How a pixel compares 0 with its counter, for the last two tests of `DepthTest`.
 const COUNTERS = { 3: { compare: 'less', passOp: 'decrement-clamp' }, 4: { compare: 'equal' } }
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
-  { texture: { multisampled: true, sampleType: 'unfilterable-float' } }, { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
+  { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
   { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
 ]
 

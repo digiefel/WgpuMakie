@@ -175,7 +175,7 @@ drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 # ## Textures
 
 # How a texture saves a pixel. A shader for `SCREEN_FORMAT` fits the screen, whose format the host knows. `STENCIL8` is a counter from 0 to 255.
-@enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 R8 STENCIL8
+@enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 STENCIL8
 
 # The texture that the user sees: a window, a canvas of a web page, or a picture that is saved.
 const SCREEN = 0
@@ -194,17 +194,16 @@ drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 # A *pipeline* is a shader compiled for the graphics card, with the settings to draw with it.
 
 # What a shader reads or writes, in the order of the numbers after `@binding`, and the stage that uses it.
-@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES READS_VOLUME WRITES_VOLUME MIXES_VALUES NO_ACCESS
+@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_DEPTH READS_DEPTH_SAMPLES READS_VOLUME WRITES_VOLUME MIXES_VALUES NO_ACCESS
 const VERTEX, FRAGMENT, COMPUTING = 0x1, 0x2, 0x4
 struct Binding
     access::Access
     stages::UInt8
 end
 
-# How a new color joins the one that is there: replace it, cover it by its opacity, add to it, let through
-# as much of it as the new color says, or go under it, where only as much of the new color shows as the old one lets through. `EMPTY` leaves
-# neither of them.
-@enum Blend::UInt32 REPLACE COVER ADD LET_THROUGH UNDERLIE EMPTY
+# How a new color joins the one that is there: replace it, cover it by its opacity, add to it, or go under it,
+# where only as much of the new color shows as the old one lets through. `EMPTY` leaves neither of them.
+@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY
 struct Target
     format::Format
     blend::Blend

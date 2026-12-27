@@ -46,6 +46,20 @@ function depths()
     return fig, () -> (heights[] = -heights[])
 end
 
+# Plots in space that something shows through, whose pieces the graphics card sorts together.
+function sorted_by_depth()
+    random = Xoshiro(1)
+    fig = Figure(size = (400, 300))
+    ax = LScene(fig[1, 1]; show_axis = false)
+    places(count) = rand(random, Point3f, count) .- Point3f(0.5)
+    ## A browser allows 8 arrays for the corners of a plot, so these markers differ in all that they can.
+    scatter!(ax, places(500); color = 1:500, colormap = (:viridis, 0.5), markersize = range(6, 20; length = 500), rotation = range(0, 3; length = 500), marker = :hexagon)
+    linesegments!(ax, places(100); color = 1:100, colormap = (:plasma, 0.5), linewidth = range(2, 8; length = 100))
+    meshscatter!(ax, places(50); color = 1:50, colormap = (:viridis, 0.5), markersize = range(0.02, 0.1; length = 50))
+    mesh!(ax, Sphere(Point3f(0), 0.4f0); color = (:red, 0.3))
+    return fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 2.0, 0.0)
+end
+
 # So many markers that the hidden ones are left out, a line that is drawn with fewer points, and one with transparency that is drawn from its end on.
 function large_plots()
     random = Xoshiro(1)
@@ -89,7 +103,7 @@ end
 # Where the messages of a description end, and its arrays begin.
 messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
-for figure in (lines_and_letters, pictures_and_points, depths, large_plots, spheres, fast_pixels, large_fast_pixels)
+for figure in (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)
     fig, change! = figure()
     description, picture = Description(), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)

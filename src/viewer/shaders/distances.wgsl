@@ -14,7 +14,7 @@ fn distance_of(piece: u32) -> u32 {
   let first = piece_corner(piece, 0);
   let last = piece_corner(piece, PIECE_CORNERS - 1);
   // A missing point, or one beyond all that the camera shows.
-  if (first.z == 2 && first.w == 1 || last.z == 2 && last.w == 1) { return MISSING; }
+  if ((first.z == 2 && first.w == 1) || (last.z == 2 && last.w == 1)) { return MISSING; }
   // A triangle has three corners. In all other pieces, the first and the last one lie opposite to each other.
   var middle = 0.5 * (first + last);
   if (PIECE_CORNERS == 3) { middle = (2 * middle + piece_corner(piece, 1)) / 3; }

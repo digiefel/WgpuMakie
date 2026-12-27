@@ -441,6 +441,22 @@ end
             @test all(middle .>= 0.6 .* (nearest.r, nearest.g, nearest.b) .- 0.01) && all(middle .<= 0.6 .* (nearest.r, nearest.g, nearest.b) .+ 0.41)
         end
     end
+
+    @testset "Plots that something shows through can hide, become opaque and come back" begin
+        fig = Figure(size = (100, 100))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        plots = [scatter!(ax, [Point3f(0, 0, i), Point3f(0.1, 0, -i)]; color = [(:red, 0.5), (:blue, 0.5)], markersize = 40) for i in 1:2]
+        viewer = TestViewer(fig)
+        first = draw!(viewer, fig).picture
+        plots[1].visible = plots[2].visible = false
+        @test draw!(viewer, fig).picture != first
+        plots[2].visible = true
+        plots[2].color = [:red, :blue]
+        @test draw!(viewer, fig).picture == picture(fig)
+        plots[1].visible = true
+        plots[2].color = [(:red, 0.5), (:blue, 0.5)]
+        @test draw!(viewer, fig).picture == first
+    end
 end
 
 @testset "The viewer gets only what changed, and draws the same as a new one" begin

@@ -46,10 +46,9 @@ function choose_order!(core::At{Core}, figure::At{Figure})
             scene.group == group.scene || continue
             for k in scene.plots
                 plot = figure.plots[k]
-                is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
-                if plot.opaque || KINDS[plot.kind].pieces == EACH_STRING
-                    plot.changed |= plot.see_through
-                    plot.see_through = false
+                is_in(group, scene, plot) || continue
+                if !is_drawn(core, scene, plot) || plot.opaque || KINDS[plot.kind].pieces == EACH_STRING
+                    leave_order!(plot)
                     continue
                 end
                 push!(plots, k)
@@ -75,6 +74,14 @@ function choose_order!(core::At{Core}, figure::At{Figure})
         give_back!(ordering.plots)
         give_back!(core.region, ordering)
     end
+    return nothing
+end
+
+# Draw a plot without an ordering. Its ordering may soon belong to other plots, so this holds for a plot that is not on the screen too.
+function leave_order!(plot::At{Plot})
+    plot.changed |= plot.see_through || plot.ordering > 0
+    plot.ordering > 0 && (plot.way = ALL_PIECES)
+    plot.see_through, plot.ordering = false, 0
     return nothing
 end
 
