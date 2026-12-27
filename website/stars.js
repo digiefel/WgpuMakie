@@ -16,8 +16,6 @@ const STEPS = {
   'room-for-histograms': [2.35, smooth],
   'histograms': [3],
 }
-// Where the way to each plot stands still while the reader drags one of its numbers: where the number changes most.
-const HELD = [0, 0.25, 1.4, 2.6]
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
 
 /** All plots of a figure that take the parameter `name`. */
@@ -27,32 +25,54 @@ function plotsWith(figure, name) {
 }
 
 /**
- * Plays the transition to one of the plots again, after the reader has changed a number of its code. `moment(t, passed)` gives the moment to draw, where `t`
- * is that of the scroll and `passed` the seconds since the last frame.
+ * Which moment to draw. It is that of the scroll, with two exceptions.
  *
- *     the reader    drags the number          lets go                                          scrolls
- *     moment        in the middle of the way  back to the plot before, then to the plot again  that of the scroll
+ * The scroll only starts the transition from the map to the diagram, or back. It then takes the `duration` in the code beside the map:
+ *
+ *     scroll    1.00   1.04          1.96   2.00
+ *               map    starts        starts diagram
+ *                      forward ──▶   ◀── backward
+ *
+ * When the reader changes a number, they see the transition that comes next, and then the plot again:
+ *
+ *     the reader    drags the number          lets go
+ *     moment        in the middle of the way  back to the plot, forward to the next one, a rest, and back
  */
-function replay() {
-  let plot, at, phase, seconds
+function pace() {
+  const MAP = 1, DIAGRAM = 2
+  let at, target, last = MAP, isLate = false, shown, duration = 2
+  const step = (goal, by) => { at = goal > at ? Math.min(at + by, goal) : Math.max(at - by, goal) }
+  const near = (goal, passed) => { at += (goal - at) * (1 - Math.exp(-passed / 0.12)) }
+
+  function preview(passed) {
+    const { plot, seconds } = shown
+    if (shown.phase === 'held') near(plot + 0.6, passed)
+    else if (shown.phase === 'back') { step(plot, 3 * passed); if (at === plot) shown.phase = 'forward' }
+    else if (shown.phase === 'forward') { step(plot + 1, passed / seconds); if (at === plot + 1) shown.phase = 'rest' }
+    else if ((shown.rest -= passed) < 0) { step(plot, 1.5 * passed); if (at === plot) shown = undefined }
+  }
   return {
-    begin(k, isHeld, duration) {
-      if (still) return
-      if (plot !== k) at = k
-      plot = k
-      phase = isHeld ? 'held' : 'back'
-      seconds = duration
-    },
-    get isOn() { return plot !== undefined },
-    moment(t, passed) {
-      if (plot === undefined) return t
-      if (Math.abs(t - plot) > 0.05) phase = 'left'
-      const near = goal => { at += (goal - at) * (1 - Math.exp(-passed / 0.12)) }
-      if (phase === 'held') near(HELD[plot])
-      if (phase === 'back') { at = Math.max(at - 3 * passed, plot - 1); if (at === plot - 1) phase = 'forth' }
-      else if (phase === 'forth') { at += passed / seconds; if (at >= plot) plot = undefined }
-      if (phase === 'left') { near(t); if (Math.abs(at - t) < 0.01) plot = undefined }
-      return plot === undefined ? t : at
+    set duration(seconds) { duration = seconds },
+    /** Show the transition from `plot` to the next one, in so many seconds. */
+    show(plot, isHeld, seconds = 2) { if (!still) shown = { plot, seconds, phase: isHeld ? 'held' : 'back', rest: 0.8 } },
+    get isMoving() { return !!shown || at !== target },
+    /** The moment to draw when that of the scroll is `scrolled`, `passed` seconds after the last one. */
+    moment(scrolled, passed) {
+      if (still) return at = target = scrolled
+      if (shown && Math.abs(scrolled - shown.plot) > 0.04) { shown = undefined; isLate = true }
+      if (shown) { preview(passed); return at }
+      const isBetween = scrolled >= MAP && scrolled <= DIAGRAM
+      if (scrolled <= MAP + 0.04) last = MAP
+      if (scrolled >= DIAGRAM - 0.04) last = DIAGRAM
+      if (!isBetween) target = scrolled
+      else if (scrolled <= MAP + 0.04 || scrolled >= DIAGRAM - 0.04) target = last
+      else target = MAP + DIAGRAM - last
+      at ??= target
+      if (isBetween && at >= MAP && at <= DIAGRAM) { step(target, passed / duration); isLate = at !== target }
+      // The reader has scrolled on before a transition was over.
+      else if (isLate && Math.abs(target - at) > 0.02) near(target, passed)
+      else { at = target; isLate = false }
+      return at
     },
   }
 }
@@ -66,7 +86,7 @@ export async function stars(section) {
   let screen, figures, start, way, turn = 0, tilt = 0, before, last, isReady = false
 
   // The numbers that the reader has changed. The figures take them as parameters, except for the duration.
-  const numbers = {}, again = replay()
+  const numbers = {}, clock = pace()
   const give = name => { for (const figure of figures ?? []) for (const plot of plotsWith(figure, name)) plot.change({ [name]: numbers[name] }) }
 
   async function load() {
@@ -82,12 +102,12 @@ export async function stars(section) {
   }
   const wake = present(section, (scrolled, now) => {
     if (!figures) return false
-    const isPlaying = again.isOn, t = again.moment(scrolled, before ? between((now - before) / 1000, 0, 0.1) : 0)
+    const t = clock.moment(scrolled, before ? between((now - before) / 1000, 0, 0.1) : 0), isPlaying = clock.isMoving
     if (screen !== screenOf(canvas)) load().then(wake)
     // The time runs until the stars are a map, and after the opening it stands still while the reader drags them.
     const isNew = fitCanvas(canvas) || t !== last, opens = seconds < STARS + WAVE + 1
     const runs = isPlaying || isReady && !still && (opens || (t < 0.8 && !stage.classList.contains('held')))
-    if (runs && !opens && !isNew && isEarly(now, before)) return true
+    if (runs && !isPlaying && !opens && !isNew && isEarly(now, before)) return true
     if (runs && !still) seconds += (now - (before ?? now)) / 1000
     before = now
     last = t
@@ -105,8 +125,11 @@ export async function stars(section) {
     for (const field of card.querySelectorAll('.number')) changeNumber(field, (value, isHeld) => {
       numbers[field.name] = value
       give(field.name)
-      if (!again.isOn) before = undefined
-      again.begin(k, isHeld, field.name === 'duration' ? value : 2)
+      if (!clock.isMoving) before = undefined
+      if (field.name === 'duration') clock.duration = value
+      // The duration only shows once the transition plays.
+      if (field.name !== 'duration') clock.show(k, isHeld)
+      else if (!isHeld) clock.show(k, false, value)
       last = undefined
       wake()
     })

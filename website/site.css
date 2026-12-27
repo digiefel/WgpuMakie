@@ -240,8 +240,8 @@ footer a:hover { color: var(--ink); }
   #show .card, .title { top: 60px; bottom: auto; }
   .title { display: block; }
   .live { font-size: 16px; }
-  /* From the top: title, figure, code. The figure is 390 x 700 units, with its axes from 182 above its middle to 82 below. */
-  #stars { --travel: 12px; --above: calc(50% + min(46.7vw, 26svh)); --below: calc(50% + min(21vw, 11.7svh)); }
+  /* From the top: title, figure, code. The figure is 390 x 700 units, with its axes from 182 above its middle to 100 below. */
+  #stars { --travel: 12px; --above: calc(50% + min(46.7vw, 26svh)); --below: calc(50% + min(25.6vw, 14.3svh)); }
   #stars .card:not(.first) { inset: 0; pointer-events: none; }
   #stars .card h2 { position: absolute; left: var(--side); right: var(--side); bottom: calc(var(--above) + 16px); }
   #stars .card pre { font-size: min(11px, 100cqw / 26.2); line-height: 1.35; position: absolute; left: var(--side); right: var(--side); top: calc(var(--below) + 10px); margin: 0; pointer-events: auto; }

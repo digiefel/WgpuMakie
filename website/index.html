@@ -24,22 +24,6 @@
     </div>
     <div class="card">
       <h2>Explore large datasets, then present them</h2>
-      <pre><i>radius</i> = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">
-
-<b>function</b> unroll(star, sky, t, <i>radius</i>)
-    bend = 1 - t
-    lon, lat = bend .* deg2rad.(sky)
-    middle = <i>radius</i> / bend - <i>radius</i>
-    r = middle + norm(star)^bend * <i>radius</i>^t
-
-    x = r * cos(lat) * sin(lon)
-    y = r * sin(lat)
-    z = middle - r * cos(lat) * cos(lon)
-    <b>return</b> Point3f(x, y, z)
-<b>end</b></pre>
-    </div>
-    <div class="card">
-      <h2>With animated transitions</h2>
       <pre><i>duration</i> = <input class="number" name="duration" aria-label="duration" inputmode="decimal" autocomplete="off" value="2.0" data-least="0.5" data-most="8" data-step="0.1">
 
 play!(fig; <i>duration</i>) <b>do</b>
@@ -48,7 +32,7 @@ play!(fig; <i>duration</i>) <b>do</b>
 <b>end</b></pre>
     </div>
     <div class="card">
-      <h2>Even between different types of plots</h2>
+      <h2>With animated transitions</h2>
       <pre><i>flight</i> = <input class="number" name="flight" aria-label="flight" inputmode="decimal" autocomplete="off" value="0.25" data-least="0.02" data-most="0.3" data-step="0.01">
 
 <b>function</b> fly(from, to, start, t, <i>flight</i>)
@@ -60,6 +44,7 @@ play!(fig; <i>duration</i>) <b>do</b>
     <b>return</b> t > start + <i>flight</i>
 <b>end</b></pre>
     </div>
+    <div class="card"><h2>Even between different types of plots</h2></div>
   </div>
 </section>
 
