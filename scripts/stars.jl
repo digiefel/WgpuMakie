@@ -69,12 +69,12 @@ light_of_wave(since) = 0 < since < 0.6f0 ? min(since / 0.08f0, 1.0f0) * (1 - sin
 #
 #     bend = 1   ( ∙ )     bend = 0.5   \___/     bend = 0   _____
 #
-# `middle` is how far the middle of the sphere has moved away behind the map.
-function unroll(star, sky, moment, radius)
-    bend = 1 - moment
+# `t` is the moment, from 0 to 1, and `middle` how far the middle of the sphere has moved away behind the map.
+function unroll(star, sky, t, radius)
+    bend = 1 - t
     lon, lat = bend .* deg2rad.(sky)
     middle = radius / bend - radius
-    r = middle + norm(star)^bend * radius^moment
+    r = middle + norm(star)^bend * radius^t
 
     x = r * cos(lat) * sin(lon)
     y = r * sin(lat)
@@ -199,13 +199,13 @@ end
 #                  ∙ ∙              ▇▇ ∙                 ▇▇ ▇▇
 #                ▁▁▁▁▁▁▁▁▁▁▁▁      ▁▇▇▇▇▁▁▁▁▁▁▁      ▁▇▇▇▇▇▇▇▇▁▁
 #
-function fly(from, to, start, moment, flight)
-    way = clamp((moment - start) / flight, 0, 1)
+function fly(from, to, start, t, flight)
+    way = clamp((t - start) / flight, 0, 1)
     return from + way^2 * (to - from)
 end
 
-function has_arrived(start, moment, flight)
-    return moment > start + flight
+function has_arrived(start, t, flight)
+    return t > start + flight
 end
 
 const BARS, BAR_COUNT, FLIGHT = colorant"#8ea4ff", 60, 0.25
