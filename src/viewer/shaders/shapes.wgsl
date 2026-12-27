@@ -42,7 +42,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   let own = own_corner(corner);
   //#if COUNTS
   is_square = i % 3 == 2;
-  return corner_of(drawn(2 * (i / 3) + (i % 3 & 1), position_count()), own);
+  return corner_of(drawn(2 * (i / 3) + (i % 3) % 2, position_count()), own);
   //#else
   return corner_of(drawn(i, position_count()), own);
   //#end
