@@ -311,7 +311,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const [create, submit] = [GPUDevice.prototype.createCommandEncoder, GPUQueue.prototype.submit], [plot] = figures.animation.content[0].scene.plots
     let begun = 0, handedIn = 0
     GPUDevice.prototype.createCommandEncoder = function (...values) { begun++; return create.apply(this, values) }
-    GPUQueue.prototype.submit = function (lists) { handedIn += lists.length; return submit.call(this, lists) }
+    GPUQueue.prototype.submit = function (lists) { window.queue = this; handedIn += lists.length; return submit.call(this, lists) }
     for (let k = 0; k < 5; k++) { plot.change({ green: k / 5 }); viewer.draw(figures.animation); await new Promise(requestAnimationFrame) }
     Object.assign(GPUDevice.prototype, { createCommandEncoder: create }); GPUQueue.prototype.submit = submit
     return [begun, handedIn]
@@ -325,6 +325,9 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     ;[canvas.width, canvas.height] = before.size
     await viewer.compile(before, after)
     await new Promise(done => setTimeout(done, 200))
+    // A slow graphics card may still draw a picture from before, which would count as one of the two.
+    await queue.onSubmittedWorkDone()
+    await refresh(1)
     GPUQueue.prototype.onSubmittedWorkDone = () => new Promise(done => finish.push(done))
     const drawn = [viewer.draw(before), viewer.draw(before)], first = canvas.toDataURL()
     const later = viewer.draw(after), kept = canvas.toDataURL() === first

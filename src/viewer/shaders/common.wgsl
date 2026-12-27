@@ -63,14 +63,30 @@ fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
 // for the numbers of the picture.
 fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, has_layers()), 0.5, plot.overdraw > 0); }
 
+// What the graphics card gives each corner of a piece.
+struct Given {
+  @builtin(vertex_index) corner: u32,
+  @builtin(instance_index) instance: u32,
+  //#if ORDERED
+  // Pieces that are drawn in the order of their distance come in several *runs*, and this is the place of the first piece of the run: see `order.wgsl`.
+  @location(0) start: u32,
+  //#end
+}
+//#if ORDERED
+const RUNS = 256u;
+//#end
 // The piece that is drawn as number `i` of `count`. If a large plot leaves out some of its pieces, `list` has the others: their count, and then
 // their numbers. `DROPPED` stands for one that is not drawn after all.
 const DROPPED = 0xffffffffu;
-fn drawn(i: u32, count: u32) -> u32 {
+fn drawn(given: Given, i: u32, count: u32) -> u32 {
+  //#if ORDERED
+  return list[RUNS + given.start + i];
+  //#else
   //#if LISTED
   if (uses(LISTED)) { return list[1 + i]; }
   //#end
   return select(i, count - 1 - i, plot.last_first > 0);
+  //#end
 }
 
 // A corner outside of the picture, for a piece that is not drawn.
@@ -160,7 +176,7 @@ fn picture_at(uv: vec2f) -> vec4f {
 fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
   // The color is multiplied by its opacity already.
   (*out).color = vec4f(color.rgb * color.a, color.a);
-  //#if SEE_THROUGH
+  //#if TRANSPARENCY
   // What is near counts more in the mean of the colors.
   (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth_without_layers(depth), 0, 1), 3)), 1e-2, 3e3);
   (*out).hides = vec4f(color.a);
@@ -185,7 +201,7 @@ struct Painted {
   @location(1) color: vec4f,
   //#else
   @location(0) color: vec4f,
-  //#if SEE_THROUGH
+  //#if TRANSPARENCY
   // How much of what lies behind is hidden.
   @location(1) hides: vec4f,
   //#end

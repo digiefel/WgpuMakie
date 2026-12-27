@@ -2,17 +2,18 @@
 // `commands.jl` explains the commands, which arrive as rows of 32-bit words: an operation, the number of its arguments, and
 // the arguments.
 
-const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'r8unorm', 'stencil8']
-const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }
+const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'stencil8', 'depth24plus-stencil8', 'r8unorm']
+const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
 // `TAKES_TURNS` of `commands.jl`.
 const TAKES_TURNS = 0x10000
-const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: through, alpha: through }, { color: under, alpha: under }, { color: empty, alpha: empty }]
-// How a pixel compares 0 with its counter, for the last two tests of `DepthTest`.
-const COUNTERS = { 3: { compare: 'less', passOp: 'decrement-clamp' }, 4: { compare: 'equal' } }
+const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }]
+// How a pixel compares 0 with its counter, for the last five tests of `DepthTest`. With the last two, only the front of a triangle counts.
+const COUNTS_DOWN = { compare: 'less', passOp: 'decrement-clamp' }
+const COUNTERS = { 3: COUNTS_DOWN, 4: { compare: 'equal' }, 5: COUNTS_DOWN, 6: COUNTS_DOWN, 7: COUNTS_DOWN }
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
-  { texture: { multisampled: true, sampleType: 'unfilterable-float' } }, { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
-  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
+  { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
+  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} }, { texture: { multisampled: true, sampleType: 'unfilterable-float' } },
 ]
 
 /** The graphics card, which all figures share. */
@@ -174,13 +175,14 @@ const OPERATIONS = [
   },
   function DROP_TEXTURE([id]) { this.textures.get(id)?.texture.destroy(); this.textures.delete(id) },
   function RENDER_PIPELINE(words) {
-    const [topology, count, format, test, depthWriteEnabled, targets] = words.subarray(11)
-    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[17 + 2 * i]] ?? this.format, blend: BLENDS[words[18 + 2 * i]] }))
-    const at = 17 + 2 * targets
+    const [topology, count, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
+    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[18 + 2 * i]] ?? this.format, blend: BLENDS[words[19 + 2 * i]] }))
+    const at = 18 + 2 * targets
     this.compile(words[0], words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
       layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
-      depthStencil: COUNTERS[test] ? { format: FORMATS[format], stencilFront: COUNTERS[test], stencilBack: COUNTERS[test] } : format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled } : undefined,
-      vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: colors },
+      depthStencil: format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal', 'always', 'always', 'less-equal', 'always', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled, stencilFront: COUNTERS[test], stencilBack: test > 5 ? { compare: 'less' } : COUNTERS[test] } : undefined,
+      // All corners get the same number, because the next one is 0 bytes further.
+      vertex: { module, entryPoint: 'vs', buffers: hasRuns ? [{ arrayStride: 0, stepMode: 'instance', attributes: [{ format: 'uint32', offset: 0, shaderLocation: 0 }] }] : [] }, fragment: { module, entryPoint: 'fs', targets: colors },
     }), [...words.subarray(1, 7)], [...words.subarray(1, 3), ...words.subarray(7, 11)])
   },
   function COMPUTE_PIPELINE(words) {
@@ -211,14 +213,15 @@ const OPERATIONS = [
       const at = 4 + 7 * i, [texture, resolved, cleared] = words.subarray(at)
       return { view: this.view(texture), resolveTarget: resolved === NONE ? undefined : this.view(resolved), clearValue: [...floats.subarray(at + 3, at + 7)], loadOp: cleared ? 'clear' : 'load', storeOp: resolved === NONE ? 'store' : 'discard' }
     })
-    const hasCounters = depth !== NONE && this.textures.get(depth).texture.format === 'stencil8'
-    const depthStencilAttachment = depth === NONE ? undefined : hasCounters ? { view: this.view(depth), stencilClearValue: floats[2], stencilLoadOp: clears ? 'clear' : 'load', stencilStoreOp: 'store' } : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: colorAttachments[0].resolveTarget ? 'discard' : 'store' }
+    const format = this.textures.get(depth)?.texture.format
+    const depthStencilAttachment = depth === NONE ? undefined : format === 'depth24plus-stencil8' ? { view: this.view(depth), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard', stencilClearValue: floats[2], stencilLoadOp: 'clear', stencilStoreOp: 'discard' } : format === 'stencil8' ? { view: this.view(depth), stencilClearValue: floats[2], stencilLoadOp: clears ? 'clear' : 'load', stencilStoreOp: 'store' } : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: colorAttachments[0].resolveTarget ? 'discard' : 'store' }
     this.pass = this.encoder.beginRenderPass({ colorAttachments, depthStencilAttachment })
   },
   function VIEWPORT(words, floats) {
     this.pass.setViewport(floats[0], floats[1], floats[2], floats[3], 0, 1)
     this.pass.setScissorRect(words[4], words[5], words[6], words[7])
   },
+  function START_RUN([buffer, offset]) { this.pass.setVertexBuffer(0, this.buffer(buffer), offset) },
   function DRAW([pipeline, group, corners, pieces, first]) { if (this.use(pipeline, group)) this.pass.draw(corners, pieces, 0, first) },
   function DRAW_INDEXED([pipeline, group, indices, corners, pieces]) {
     if (!this.use(pipeline, group)) return

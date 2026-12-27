@@ -38,11 +38,43 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   return turn(q, own);
 }
 
-@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
-  return corner_of(drawn(i, position_count()), corner);
+@vertex fn vs(given: Given) -> Corner {
+  let i = given.instance;
+  //#if COUNTS
+  let place = i % (SQUARE_AFTER + 1);
+  is_square = place == SQUARE_AFTER;
+  return corner_of(drawn(given, SQUARE_AFTER * (i / (SQUARE_AFTER + 1)) + place % SQUARE_AFTER, position_count()), given.corner);
+  //#else
+  return corner_of(drawn(given, i, position_count()), given.corner);
+  //#end
 }
 
-fn corner_of(i: u32, corner: u32) -> Corner {
+//#if COUNTS
+// ## Where a marker counts
+//
+// If each marker is drawn under those before it, a pixel has a counter and takes no more markers once that is at 0: see "Plots from the newest piece on" in
+// `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So after every two markers, the graphics
+// card draws a square inside of the first one. It has no color, and only squares count:
+//
+//     instance     0          1          2                  3          4          5
+//     draws        marker 0   marker 1   square in 0        marker 2   marker 3   square in 2
+//     corners      clockwise  clockwise  counterclockwise   clockwise  clockwise  counterclockwise
+//
+// The graphics card tells them apart by the direction of their corners. With fewer squares, a pixel is full only after more markers, and with more of them, the
+// squares take longer than that saves. A shader that uses `discard` for the empty pixels needs no squares, but then the graphics card runs it for each marker on a
+// full pixel. Milliseconds for a frame of circles of 9 pixels with the opacity 0.3, 2560 x 1440 pixels and an M1 Pro:
+//
+//                                                       a square after every marker   2 markers   4 markers   8 markers
+//     1,000,000 in a cloud                                        12.7                   11.8        10.9        10.7
+//     100,000 in a cloud, with an axis and an opaque box           2.4                    2.8         3.7         4.6
+//     1,000,000 along a noisy curve in a plane                    10.3                    7.6         7.1         6.8
+//     1,000,000 at random places in a plane                       17.8                   17.5        17.1        16.3
+const SQUARE_AFTER = 2u;
+var<private> is_square: bool;
+//#end
+
+fn corner_of(i: u32, number: u32) -> Corner {
+  var corner = number;
   var out: Corner;
   out.at = NOWHERE;
   //#if LISTED
@@ -76,6 +108,11 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   let middle = plot.scale.xy * (offset_at(i) + 0.5 * size_at(i));
   let center = base + right * middle.x + up * middle.y;
 
+  //#if COUNTS
+  // A marker that is mirrored has its corners in the opposite order.
+  let is_mirrored = (right.x * up.y - right.y * up.x) * size.x * size.y < 0;
+  corner ^= select(0u, 1u, is_mirrored == is_square);
+  //#end
   // Where the corner is, from the center of the marker, as a share of its size.
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
   var local: vec2f;
@@ -99,8 +136,8 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * out.pixels));
   let room = vec2f(0);
   //#else
-  // The room around the shape for its soft edge, its stroke and its glow.
-  var room = vec2f(1 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
+  // The room around the shape for its soft edge, which ends at 0.7071 pixels (see `soft_step`), its stroke and its glow.
+  var room = vec2f(0.7072 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
   //#if WRITTEN
   // The line of the pen: see `written`.
   room += 0.02 * out.pixels.y;
@@ -127,6 +164,15 @@ fn corner_of(i: u32, corner: u32) -> Corner {
     // The rectangle fits the shape tightly, which leaves fewer empty pixels: with many markers above each other, that halves the time. The
     // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
     local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
+    //#if COUNTS
+    // The largest square inside of a circle. With 0.8 of the diameter and not 0.71, its corners stick out, and a smooth dense curve gets holes again. The
+    // marker with shape 4, a small triangle, is rare and doesn't count.
+    if (is_square) {
+      let share = select(select(0.7071, 1.0, plot.shape == 1 || plot.shape == 6), 0.0, plot.shape == 4);
+      local = (side - 0.5) * plot.filled * share;
+      out.pixels = vec2f(0);
+    }
+    //#end
     out.uv = 0.5 + vec2f(local.x, -local.y);
   }
   //#end
@@ -307,6 +353,10 @@ fn fill_color(in: Corner) -> vec4f {
   //#else
   to_right = dpdx(in.uv);
   to_below = dpdy(in.uv);
+  //#if COUNTS
+  // The square that counts has no color.
+  if (in.pixels.x == 0) { return out; }
+  //#end
   let fill = fill_color(in);
   // The stroke lies outside the shape, or inside it if its width is negative.
   let stroke = plot.strokewidth * scene.px;
@@ -375,15 +425,12 @@ fn fill_color(in: Corner) -> vec4f {
     //#else
     let shown = color.a / max(fill.a, 1e-6);
     //#end
-    //#if UNDER
-    // The texture begins at the corner of the scene.
-    let at = vec4f(in.at.xy + scene.corner, in.at.zw);
+    color = repaint(color, shown, in.at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
+    //#end
+    //#if COUNTS
     //#else
-    let at = in.at;
-    //#end
-    color = repaint(color, shown, at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
-    //#end
     if (color.a <= 0.001) { discard; }
+    //#end
     //#if NUMBERS
     if (color.a <= FAINT) { discard; }
     out.part = numbered(in.piece);
