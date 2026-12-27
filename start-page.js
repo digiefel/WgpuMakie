@@ -15,8 +15,22 @@ const start = (section, el) => section(el).catch(error => console.error(error))
 start(demos, document.getElementById('demos'))
 // Then the length of all other sections, because the browser chooses from them where scrolling ends.
 for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(section)
-// The browser went to the section of the address before the sections had their length.
-if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
+// The list of the loaded files also has a height.
+start(size, document.getElementById('size'))
+// On a reload and on the way back from another webpage, the reader comes back to where they were. A browser can do this too early, while the sections
+// don't have their length yet, and then ends up in another section. So `index.html` tells it to leave this to the website. The place is saved as a
+// section and how far the reader is in it, because the sections above can still grow while the website loads.
+const sections = [...document.querySelectorAll('section')]
+addEventListener('pagehide', () => {
+  const at = sections.findLastIndex(section => section.getBoundingClientRect().top <= 1)
+  sessionStorage.setItem('place', JSON.stringify([at, -sections[at]?.getBoundingClientRect().top]))
+})
+const [at, far] = JSON.parse(sessionStorage.getItem('place') ?? '[]')
+if (sections[at] && ['reload', 'back_forward'].includes(performance.getEntriesByType('navigation')[0]?.type)) {
+  scrollTo({ top: scrollY + sections[at].getBoundingClientRect().top + far, behavior: 'instant' })
+}
+// It also went to the section of the address too early.
+else if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
 
 loaded.then(() => steps(document.querySelector('.up'), document.querySelector('.down')))
 
@@ -26,4 +40,3 @@ for (const [section, id] of [[line, 'line'], [show, 'show'], [plots2d, 'flat'], 
   const el = document.getElementById(id)
   turn = Promise.race([turn, near(el)]).then(() => calm(el)).then(() => start(section, el))
 }
-start(size, document.getElementById('size'))

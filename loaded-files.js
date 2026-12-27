@@ -87,6 +87,8 @@ function breakdown(box) {
     }
     draw()
   }
+  // The list gets its height at once, before the website scrolls to the section of the address, which can be below it.
+  add([...performance.getEntriesByType('navigation'), ...performance.getEntriesByType('resource')])
   // Figures load when the reader comes near them, so the list grows.
   for (const type of ['navigation', 'resource']) new PerformanceObserver(list => add(list.getEntries())).observe({ type, buffered: true })
 }
