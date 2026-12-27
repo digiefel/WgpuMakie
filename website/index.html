@@ -24,13 +24,13 @@
     </div>
     <div class="card">
       <h2>Explore large datasets, then present them</h2>
-      <pre>radius = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">
+      <pre><i>radius</i> = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">
 
-<b>function</b> unroll(star, sky, moment, radius)
-    bend = 1 - moment
+<b>function</b> unroll(star, sky, t, <i>radius</i>)
+    bend = 1 - t
     lon, lat = bend .* deg2rad.(sky)
-    middle = radius / bend - radius
-    r = middle + norm(star)^bend * radius^moment
+    middle = <i>radius</i> / bend - <i>radius</i>
+    r = middle + norm(star)^bend * <i>radius</i>^t
 
     x = r * cos(lat) * sin(lon)
     y = r * sin(lat)
@@ -40,24 +40,24 @@
     </div>
     <div class="card">
       <h2>With animated transitions</h2>
-      <pre>duration = <input class="number" name="duration" aria-label="duration" inputmode="decimal" autocomplete="off" value="2.0" data-least="0.5" data-most="8" data-step="0.1">
+      <pre><i>duration</i> = <input class="number" name="duration" aria-label="duration" inputmode="decimal" autocomplete="off" value="2.0" data-least="0.5" data-most="8" data-step="0.1">
 
-play!(fig; duration) <b>do</b>
+play!(fig; <i>duration</i>) <b>do</b>
     stars[1] = colour
     stars[2] = brightness
 <b>end</b></pre>
     </div>
     <div class="card">
       <h2>Even between different types of plots</h2>
-      <pre>flight = <input class="number" name="flight" aria-label="flight" inputmode="decimal" autocomplete="off" value="0.25" data-least="0.02" data-most="0.3" data-step="0.01">
+      <pre><i>flight</i> = <input class="number" name="flight" aria-label="flight" inputmode="decimal" autocomplete="off" value="0.25" data-least="0.02" data-most="0.3" data-step="0.01">
 
-<b>function</b> fly(from, to, start, moment, flight)
-    way = clamp((moment - start) / flight, 0, 1)
+<b>function</b> fly(from, to, start, t, <i>flight</i>)
+    way = clamp((t - start) / <i>flight</i>, 0, 1)
     <b>return</b> from + way^2 * (to - from)
 <b>end</b>
 
-<b>function</b> has_arrived(start, moment, flight)
-    <b>return</b> moment > start + flight
+<b>function</b> has_arrived(start, t, <i>flight</i>)
+    <b>return</b> t > start + <i>flight</i>
 <b>end</b></pre>
     </div>
   </div>
