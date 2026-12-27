@@ -3,6 +3,7 @@
 # A texture on the graphics card, and how a shader or a drawing sees each of its levels.
 struct Texture <: Record
     handle::C.WGPUTexture
+    format::C.WGPUTextureFormat
     views::Items{C.WGPUTextureView}
 end
 
@@ -11,7 +12,7 @@ function open_texture!(region::At{Region}, card::At{Card}, width, height, format
     description = make(C.WGPUTextureDescriptor; usage, dimension = depth == 0 ? C.WGPUTextureDimension_2D : C.WGPUTextureDimension_3D, size = C.WGPUExtent3D(width % UInt32, height % UInt32, max(depth, 1) % UInt32),
         format, mipLevelCount = levels, sampleCount = samples)
     given = given!(region, description)
-    texture = new!(region, Texture(C.wgpuDeviceCreateTexture(card.device, given), Items{C.WGPUTextureView}(region)))
+    texture = new!(region, Texture(C.wgpuDeviceCreateTexture(card.device, given), format, Items{C.WGPUTextureView}(region)))
     give_back!(region, given)
     for level in 0:(levels - 1)
         push!(texture.views, view_level(region, texture.handle, level, depth == 0 ? C.WGPUTextureViewDimension_2D : C.WGPUTextureViewDimension_3D))

@@ -54,6 +54,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     measure_dashes!(core)
     choose_points!(core)
     write_pixels!(core)
+    plan_rounds!(core)
     ## A scene outside of the picture keeps its changes until it comes into view, such as an item of a list that scrolls.
     for i in figure.order
         is_shown(core, figure.scenes[i]) || continue
@@ -300,7 +301,8 @@ function count_pieces(core::At{Core}, plot::At{Plot})
     return value_of(plot, kind, kind.roles.segments) > 0 ? points ÷ 2 : max(points - 1, 0)
 end
 
-function features_of(core::At{Core}, plot::At{Plot})
+# `way` is how the plot is drawn: see `Way`.
+function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     kind = KINDS[plot.kind]
     roles = kind.roles
     features = has_painter(plot) ? PAINTED : Features(0)
@@ -323,27 +325,29 @@ function features_of(core::At{Core}, plot::At{Plot})
     if value_of(plot, kind, roles.written) > 0
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
+    ## Separate segments, such as the lines of a grid, have no joints, so each of them can be drawn whole even if something shows through it.
+    if kind.pieces == EACH_SEGMENT && !plot.opaque && value_of(plot, kind, roles.segments) > 0 && way != NEWEST_FIRST && features & (DASHES | PAINTED) == 0
+        features |= SOLID
+    end
     ## A painter can make a pixel see-through.
-    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through
-        if features & (RIM | PRESENCE | WRITTEN) == 0 && has_plain_shape(plot, kind)
+    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && way != NEWEST_FIRST && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.see_through
+        if features & (RIM | PRESENCE | WRITTEN | DASHES) == 0 && has_plain_shape(plot, kind)
             features = features & ~CURVES | SOLID
         elseif kind.pieces == EACH_POINT
             features |= HARD
             features & (RIM | CURVES | WRITTEN) == 0 && is_round(core, plot) && (features |= ROUND)
         end
     end
-    ## Separate segments have no joints, so all of them are drawn whole, also with transparency.
-    kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) > 0 && features & (PAINTED | PRESENCE) == 0 && (features |= SOLID)
-    ## The shader has to find out what of a pixel lies between two dashes or belongs to the next segment.
-    kind.pieces == EACH_SEGMENT && (features & DASHES != 0 || features & SOLID == 0) && (features |= HARD)
     ## Through a sphere that is see-through or cut, its far side shows.
     plot.are_small_balls && plot.opaque && !plot.overdraw && !plot.see_through && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
     end
-    plot.way == IN_PARTS && (features |= LISTED)
-    plot.way == WITH_FEWER_POINTS && (features |= THINNED)
+    way == IN_PARTS && (features |= LISTED)
+    way == WITH_FEWER_POINTS && (features |= THINNED)
+    way == NEWEST_FIRST && (features |= UNDER)
+    kind.pieces == EACH_SEGMENT && features & (SOLID | UNDER) == 0 && (features |= HARD)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
     reads_texture(core, plot) && (features |= FROM_TEXTURE)
@@ -371,7 +375,7 @@ function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
     kind.pieces == ONE_BOX && return 14
     has_triangles(core, plot, kind) && return 3 * length(array_of(core, plot, roles.faces))
     if kind.pieces == EACH_SEGMENT
-        value_of(plot, kind, roles.segments) > 0 && value_of(plot, kind, roles.cap) != 2 && return 4
+        (features_of(core, plot) & SOLID == 0 || value_of(plot, kind, roles.segments) > 0 && value_of(plot, kind, roles.cap) != 2) && return 4
         ## The strip has the two corners at the sides of the segment twice.
         return round_corners(core.px * value_of(plot, kind, roles.share_of_width) * value_of(plot, kind, roles.largest) / 2) + 2
     end
@@ -482,15 +486,15 @@ function update!(core::At{Core}, plot::At{Plot})
     is_as_pixels(plot) && (features = pixel_features(core, plot) | DEPTH)
     pipeline = pipeline_for!(core, plot, kind, is_as_pixels(plot) ? PIXELS_SHADER : kind.shader, features)
     is_new = features & DASHES != 0 && make_room!(core, plot)
-    plot.way == ALL_PIECES || (is_new |= make_room!(core, plot, plot.selection))
+    has_selection(plot) && (is_new |= make_room!(core, plot, plot.selection))
     if pipeline != plot.pipeline || made != plot.drawn_with || is_new
         plot.pipeline, plot.drawn_with = pipeline, made
         group!(core, plot, kind, plot.group, pipeline, features)
     end
-    if plot.way == ALL_PIECES
-        plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
-    else
+    if has_selection(plot)
         update_selection!(core, plot, kind, features)
+    elseif plot.selection.count > 0
+        drop_selection!(core.commands, plot.selection)
     end
     return nothing
 end
@@ -542,7 +546,8 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
     computes && (features &= ~PAINTED)
     ## A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
     covers = !computes && count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot)
-    key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1)
+    counts = features & UNDER != 0 && most_layers(core, plot) <= 255
+    key = mixed(mixed(plot.kind % UInt64, UInt64(features)), UInt64(plot.overdraw) | UInt64(covers) << 1 | UInt64(counts) << 2)
     features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
     sources = empty!(core.sources)
     bindings = empty!(core.bindings)
@@ -577,6 +582,8 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
             pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth)
         elseif features & NUMBERS != 0
             pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth)
+        elseif features & UNDER != 0
+            pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, samples = 1, depth = counts ? Depth(STENCIL8, COUNTS_DOWN, false) : NO_DEPTH)
         else
             pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth)
         end
@@ -585,7 +592,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
 end
 # ## Dashes
 
-const BLOCK = 256   # as in `lengths.wgsl`
+const BLOCK = 1024   # as in `lengths.wgsl`
 
 # Give the plot a buffer for the lengths along its line, and return whether that is a new one.
 function make_room!(core::At{Core}, plot::At{Plot})
@@ -633,7 +640,8 @@ function measure_dashes!(core::At{Core})
         points, groups = plot.lengths.count, plot.lengths.groups
         started || compute!(core.commands)
         started = true
-        for (own, feature, times) in ((groups[1], FIRST, cld(points, 64BLOCK)), (groups[2], SECOND, 1), (groups[3], THIRD, cld(points, BLOCK)))
+        for (own, feature, times) in ((groups[1], FIRST, cld(points, 64BLOCK)), (groups[2], SECOND, 1), (groups[3], THIRD, cld(points, 256)))
+            feature == FIRST || points > BLOCK || break
             pipeline = pipeline_for!(core, plot, kind, LENGTHS, feature)
             group!(core.commands, own, pipeline, resources!(core, plot, kind, feature))
             dispatch!(core.commands, pipeline, own, times)
@@ -658,6 +666,7 @@ function draw_groups!(core::At{Core})
         groups += has_plots(core, group)
     end
     groups == 0 && return render!(list, Attachment(PICTURE_COLORS, SCREEN, true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+    core.rounds > 0 && draw_round!(core, 1)
     drawn = 0
     for group in figure.groups
         has_plots(core, group) || continue
@@ -670,14 +679,14 @@ function draw_groups!(core::At{Core})
             render!(list, Attachment(PICTURE_COLORS, NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
             draw!(core, group, HIDING_PASS)
             test_pieces!(core, group)
-            render!(list, Attachment(PICTURE_COLORS, resolved, false, clear); depth = PICTURE_DEPTHS)
+            go_on!(core, group, resolved)
             draw!(core, group, MISSING_PASS)
-            draw!(core, group, MIXING_PASS)
+            draw!(core, group, MIXING_PASS; resolved)
         else
-            render!(list, Attachment(PICTURE_COLORS, resolved, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+            render!(list, Attachment(PICTURE_COLORS, last_round(core, group) > core.round ? NOTHING : resolved, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
             if has_layers(core, group)
                 draw!(core, group, HIDING_PASS)
-                draw!(core, group, MIXING_PASS)
+                draw!(core, group, MIXING_PASS; resolved)
             else
                 draw!(core, group)
             end
@@ -686,6 +695,9 @@ function draw_groups!(core::At{Core})
     end
     return nothing
 end
+# Draw on the frame again, after something else was drawn. Only the last time for a group, the samples go into the texture `resolved`.
+go_on!(core::At{Core}, group::Group, resolved::UInt32) =
+    render!(core.commands, Attachment(PICTURE_COLORS, last_round(core, group) > core.round ? NOTHING : resolved, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = PICTURE_DEPTHS)
 # Whether a plot of a scene in the group belongs to it.
 is_in(group::Group, scene::At{Scene}, plot::At{Plot}) = group.raised == (scene.parent == 0 && plot.height > RAISED)
 # `see_through` asks only for plots that `draw_transparent!` draws.
@@ -742,18 +754,22 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     return hides(core, plot) == (pass == HIDING_PASS)
 end
 
-function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]))
+function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]); resolved::UInt32 = NOTHING)
     for i in core.figure.order
         scene = core.figure.scenes[i]
-        scene.group == group.scene && is_shown(core, scene) && draw!(core, group, scene, area, pass)
+        scene.group == group.scene && is_shown(core, scene) && draw!(core, group, scene, area, pass, resolved)
     end
     return nothing
 end
-function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, pass::Pass)
+# Draw only where the scene shows, in `area`.
+function viewport!(core::At{Core}, scene::At{Scene}, area::Rectangle = (0, 0, core.size[1], core.size[2]))
     x, y, width, height = on_screen(core, place(core, scene.area))
-    shown = overlap(on_screen(core, place(core, scene.shown)), area)
-    is_empty(shown) && return nothing
-    viewport!(core.commands, x, y, width, height, shown)
+    return viewport!(core.commands, x, y, width, height, overlap(on_screen(core, place(core, scene.shown)), area))
+end
+function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, pass::Pass, resolved::UInt32)
+    is_empty(overlap(on_screen(core, place(core, scene.shown)), area)) && return nothing
+    viewport!(core, scene, area)
+    round = 0
     ## With layers, the last plot comes first, so that the graphics card skips what it hides.
     count = length(scene.plots)
     backwards = pass == HIDING_PASS && has_layers(core, group)
@@ -765,13 +781,26 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         if is_as_pixels(plot)
             draw_pixels!(core, plot, kind, pass == NUMBERS_PASS ? NUMBERS : Features(0))
             continue
+        elseif plot.way == NEWEST_FIRST && pass != NUMBERS_PASS
+            ## The plots of a round are on one texture.
+            plot.round == round && continue
+            round = plot.round
+            if round != core.round
+                draw_round!(core, round)
+                go_on!(core, group, resolved)
+                viewport!(core, scene, area)
+            end
+            draw!(core.commands, newest_pipeline!(core), NEWEST_GROUP, 3, 1, layer_of(plot))
+            continue
         elseif plot.way != ALL_PIECES && pass != NUMBERS_PASS
             draw_selected!(core, plot, kind, pass)
             continue
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | SOLID | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED | DASHES) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | LISTED | THINNED | UNDER | PAINTED | DASHES) | NUMBERS
+            ## A marker is a rectangle here, but a line keeps its shape.
+            kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             own_group = plot.numbers_group
             group!(core, plot, kind, own_group, pipeline, features)

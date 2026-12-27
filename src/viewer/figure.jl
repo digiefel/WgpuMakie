@@ -36,9 +36,11 @@ struct ArrayPart <: Record
     is_first::Bool
     is_shared::Bool
     is_waiting::Bool
+    # Whether the host has two copies of its buffer: see `TAKES_TURNS`.
+    has_copies::Bool
 end
 ArrayPart(buffer, source, size, dims, bytes, made, is_between = false) =
-    ArrayPart(buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false)
+    ArrayPart(buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false, false)
 ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
@@ -72,9 +74,9 @@ struct Selection <: Record
     rest::UInt32
 end
 
-# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, or as pixels, where the markers that are too
+# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, or as pixels, where the markers that are too
 # large for that are drawn as rectangles.
-@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
+@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS NEWEST_FIRST AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
 
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record
@@ -144,6 +146,8 @@ struct Plot <: Record
     depth::Float64
     has_layers::Bool
     way::Way
+    # Whether it is a small plot between two large ones that share a texture, and can be drawn there: see `find_between!`.
+    is_between::Bool
     # Whether its pieces are many small spheres, which need no triangles: see `large.jl`.
     are_small_balls::Bool
     # Whether only the nearest marker in each place is drawn.
@@ -177,6 +181,8 @@ struct Plot <: Record
     given::Int
     uniform::UInt32
     lengths::Lengths
+    # The round in which it is drawn from its newest piece on, or 0: see `plan_rounds!` in `large.jl`.
+    round::Int
     # Whether it was disappearing when a new transition stopped the one before.
     leaves::Bool
 end
@@ -212,6 +218,10 @@ struct Scene <: Record
     made::Bool
     uniform::UInt32
     plots::Items{Int}
+    # The last round that has one of its plots, a number made from all such plots, and whether they have to be drawn again: see `plan_rounds!`.
+    round::Int
+    newest::UInt64
+    is_outdated::Bool
 end
 const SCENE_NUMBERS = fieldoffset(Scene, Base.fieldindex(Scene, :exists)) ÷ 4 % Int
 numbers_of(scene::At{Scene}) = address(scene)
@@ -411,6 +421,12 @@ struct Core <: Record
     corner::NTuple{2, Float32}
     # The size of the textures for see-through plots, which exist once a figure has one.
     sum_size::NTuple{2, Int}
+    # The size of the texture for large plots that are drawn from their newest piece on, or (0, 0), the number of rounds of this frame, and the round
+    # that the texture has. `newest_figure` is the figure of that round if the next frame can use it again.
+    newest_size::NTuple{2, Int}
+    rounds::Int
+    round::Int
+    newest_figure::At{Figure}
     # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
     # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
@@ -444,6 +460,8 @@ struct Core <: Record
     ranked::Items{Ranked}
     spare_ranked::Items{Ranked}
     group_plots::Items{Int}
+    # The buffers that the last commands read for the last time. The next list drops them, because the graphics card gets the commands only at their end.
+    unused::Items{UInt32}
     # What the user did since Makie's last answer, oldest first, and the number of the last step that Makie knows: see `move.jl`.
     steps::Items{Movement}
     answered::Int
@@ -462,9 +480,9 @@ function open_core(largest_buffer::Int, mixes_values::Bool)
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{Movement}(region), 0))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{UInt32}(region), Items{Movement}(region), 0))
     push!(core.states, figure)
     return core
 end
@@ -479,13 +497,17 @@ end
 
 # The list of commands, empty if the last one was complete.
 function open_list!(core::At{Core})
-    core.finished && empty!(core.commands)
+    if core.finished
+        empty!(core.commands)
+        foreach(id -> drop_buffer!(core.commands, id), core.unused)
+        empty!(core.unused)
+    end
     core.finished = false
     return core.commands
 end
 
-# The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, and the first id for all else.
-const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, LIMITS_FOUND, LIMITS_GROUP, FIRST_FREE = ntuple(UInt32, 10)
+# The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, of a group without buffers, and the first id for all else.
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, FIRST_FREE = ntuple(UInt32, 14)
 new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
@@ -640,8 +662,9 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     if array.buffer == 0 || array.bytes != bytes || array.is_kept || array.is_shared
         leave_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
+        array.has_copies = bytes <= LARGEST_COPIED
         ## A buffer cannot be empty.
-        buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX | READ_BACK)
+        buffer!(core.commands, array.buffer, max(bytes, 4), STORAGE | INDEX | READ_BACK | (array.has_copies ? TAKES_TURNS : 0x0000))
         array.bytes = bytes
         array.made += 1
     end
@@ -649,6 +672,10 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     array.is_copied = false
     return nothing
 end
+
+# Small arrays, such as the ticks of an axis, can change in each frame, and a second copy of them needs little memory. TODO: A large array that changes in each
+# frame still makes the graphics card finish the frame before.
+const LARGEST_COPIED = 2^16
 
 # Figures with equal arrays can use one buffer. Before the message with the array `number` of a new figure comes, let it use the buffer of the array `other` of
 # the figure `from`, so that the host needs no values for it. That fails if this one has other values by now, or none. When one of the two gets new values
@@ -659,6 +686,7 @@ function share_array!(core::At{Core}, state::Int, number::Int, from::Int, other:
     source.is_shared = true
     array.buffer, array.bytes, array.made = source.buffer, source.bytes, 1
     array.is_first = array.is_shared = array.is_waiting = true
+    array.has_copies = source.has_copies
     return true
 end
 
@@ -701,8 +729,8 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, false))
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+        true, 0, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -925,7 +953,7 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, (NO_MATRIX, NO_MATRIX), (0, 0, 0, 0), 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
+    false, (NO_MATRIX, NO_MATRIX), (0, 0, 0, 0), 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, true))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure

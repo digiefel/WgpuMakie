@@ -115,6 +115,9 @@ end
 # What a buffer or a texture is for. The numbers are those of WebGPU.
 # The host copies a buffer with `READ_BACK` for itself: see `limits.jl`. A test reads others back, too.
 const READ_BACK, INDEX, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0040, 0x0080, 0x0100
+# Not in WebGPU: the buffer gets new values in many frames, as each `UNIFORM` does, and no shader writes into it. The host then makes two, so that the
+# graphics card can still read one while the next values come: see "Two copies" in `host.jl`.
+const TAKES_TURNS = 0x00010000
 const COPIED, TEXTURE_BINDING, STORAGE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0008, 0x0010
 
 "Make a buffer of `size` bytes on the graphics card."
@@ -171,8 +174,8 @@ drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 
 # ## Textures
 
-# How a texture saves a pixel. A shader for `SCREEN_FORMAT` fits the screen, whose format the host knows.
-@enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 R8
+# How a texture saves a pixel. A shader for `SCREEN_FORMAT` fits the screen, whose format the host knows. `STENCIL8` is a counter from 0 to 255.
+@enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 R8 STENCIL8
 
 # The texture that the user sees: a window, a canvas of a web page, or a picture that is saved.
 const SCREEN = 0
@@ -198,17 +201,19 @@ struct Binding
     stages::UInt8
 end
 
-# How a new color joins the one that is there: replace it, cover it by its opacity, add to it, or let through
-# as much of it as the new color says.
-@enum Blend::UInt32 REPLACE COVER ADD LET_THROUGH
+# How a new color joins the one that is there: replace it, cover it by its opacity, add to it, let through
+# as much of it as the new color says, or go under it, where only as much of the new color shows as the old one lets through. `EMPTY` leaves
+# neither of them.
+@enum Blend::UInt32 REPLACE COVER ADD LET_THROUGH UNDERLIE EMPTY
 struct Target
     format::Format
     blend::Blend
 end
 @enum Topology::UInt32 TRIANGLES STRIP
-# Which depths draw: every depth, only a nearer one, or one that is as near.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR
-# A `format` of `SCREEN_FORMAT` means that there is no texture with depths.
+# Which depths draw: every depth, only a nearer one, or one that is as near. With the format `STENCIL8`, each pixel has a counter in place of a
+# depth: `COUNTS_DOWN` draws until it is at 0, one less each time, and `COUNTED` draws only where it is.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED
+# A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format
     test::DepthTest
@@ -296,7 +301,7 @@ attachment(texture, resolved, ::Nothing) = Attachment(texture, resolved, false, 
 attachment(texture, resolved, clear) = Attachment(texture, resolved, true, clear)
 
 """
-Start to draw on `attachments`, with the depths in the texture `depth` if there is one. The depths start at
+Start to draw on `attachments`, with the depths or counters in the texture `depth` if there is one. They start at
 `far`, or stay if it is `nothing`.
 """
 function render!(list, attachments...; depth = NOTHING, far = nothing)
@@ -313,8 +318,8 @@ of `scissor`, a rectangle of whole pixels: its left, top, width and height.
 """
 viewport!(list, x, y, width, height, scissor) = command!(list, VIEWPORT, Float32(x), Float32(y), Float32(width), Float32(height), scissor)
 
-"Draw `corners` corners, `pieces` times."
-draw!(list, pipeline, group, corners, pieces = 1) = command!(list, DRAW, pipeline, group, corners, pieces)
+"Draw `corners` corners, `pieces` times. The shader counts the pieces from `first` on."
+draw!(list, pipeline, group, corners, pieces = 1, first = 0) = command!(list, DRAW, pipeline, group, corners, pieces, first)
 
 "Draw the corners whose numbers are in the buffer `indices`, `pieces` times."
 draw_indexed!(list, pipeline, group, indices, corners, pieces = 1) = command!(list, DRAW_INDEXED, pipeline, group, indices, corners, pieces)

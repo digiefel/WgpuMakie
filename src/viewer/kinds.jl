@@ -10,7 +10,7 @@
 #     size = 9                   fn size_at(i: u32) -> vec2f { return plot.size.xy; }
 #     size = array 7             fn size_at(i: u32) -> vec2f { return vec2f(size[2 * i], size[2 * i + 1]); }
 
-const STEPS = ("space", "nearest", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape",
+const STEPS = ("space", "interpolate", "cap", "segments", "markerspace", "transform_marker", "shape",
     "shading", "counts", "algorithm", "cells")
 
 """
@@ -90,6 +90,7 @@ struct Roles <: Record
     layers::Small{UInt8}
     last_first::Small{UInt8}
     corners::Small{UInt8}
+    faintest::Small{UInt8}
     largest::Small{UInt8}
     cap::Small{UInt8}
     markerspace::Small{UInt8}
@@ -141,8 +142,6 @@ const EVERY_PLOT = [
     Attribute("lowclip", 4, 0),
     Attribute("highclip", 4, 0),
     Attribute("nan_color", 4, 0),
-    # 1 if a value takes the nearest color of the colormap, and 0 if it mixes the two next to it.
-    Attribute("nearest", 1, 0),
     # Whether a picture is smooth between its places: 1 or 0.
     Attribute("interpolate", 1, 0),
     # How much of its opacity the plot or a piece of it has while it appears or disappears between two figures.
@@ -173,6 +172,8 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("largest", 1, 1),
     # How many corners a segment has, which the core fills in.
     Attribute("corners", 1, 4),
+    # The least opacity that a point has, times the share of the line that its dashes cover. 0 if it isn't known.
+    Attribute("faintest", 1, 0),
 ], marked_text("lines.wgsl"))
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
@@ -205,6 +206,8 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("written", 1, 0),
     # The strings of a text, for `melting.wgsl`.
     Attribute("strings", 1, 0),
+    # The least opacity that a marker has, 0 if it isn't known.
+    Attribute("faintest", 1, 0),
 ], marked_text("curves.wgsl") * marked_text("shapes.wgsl"))
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
@@ -302,7 +305,7 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits")])
+const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest")])
 const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
@@ -310,7 +313,7 @@ const TABLE = UInt8[]
 const KINDS = pack!(TABLE, ALL_KINDS)
 const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
+const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 
@@ -452,10 +455,13 @@ function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::S
     if !is_many(source)
         text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return plot.", name, t"; }\n")
         key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = false;\n")
+        key(attribute) == name"color" && text!(bytes, t"fn given_color(own: vec4f) -> vec4f { return plot.color; }\n")
         key(attribute) == name"position" && text!(bytes, t"fn position_count() -> u32 { return 1; }\n")
         return nothing
     end
     key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = true;\n")
+    ## The color of a pixel. If the plot has one color, a pixel needs none from its corners, which would take time.
+    key(attribute) == name"color" && text!(bytes, t"fn given_color(own: vec4f) -> vec4f { return own; }\n")
     text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> ", name, t": array<")
     source.element == DECIMAL ? text!(bytes, t"f32") : text!(bytes, t"u32")
     text!(bytes, t">;\n")
