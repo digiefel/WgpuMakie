@@ -5,6 +5,6 @@ let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
 web.load(URLRequest(url: URL(string: CommandLine.arguments[1])!))
-// A page that never answers is a failure.
-DispatchQueue.main.asyncAfter(deadline: .now() + 300) { print("The page gave no results in 5 minutes"); exit(1) }
+// A webpage that never answers is a failure.
+DispatchQueue.main.asyncAfter(deadline: .now() + 300) { print("The webpage gave no results in 5 minutes"); exit(1) }
 app.run()

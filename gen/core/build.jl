@@ -2,7 +2,8 @@
 # collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-#     julia --project=gen/core gen/core/build.jl web               for web pages: web/core.wasm, the core, and web/makie.wasm, functions of Makie
+#     julia --project=gen/core gen/core/build.jl web               for browsers: web/core.wasm, the core, and web/makie.wasm, functions of Makie,
+#                                                                  and a compressed copy of each
 #     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
 #                                                                  the core and the host. It uses the library of wgpu
 #     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
@@ -12,6 +13,7 @@ using StaticTools: StaticTools, StaticString
 using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
 # StaticCompiler links with the compiler of Clang_jll and the linker of LLD_jll if they are loaded.
 import Clang_jll, LLD_jll, wgpu_native_jll
+import Binaryen_jll, p7zip_jll
 
 const ROOT = dirname(dirname(@__DIR__))
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
@@ -47,24 +49,33 @@ end
 install(path, folder) = (file = cp(path, joinpath(folder, basename(path)); force = true); println(file, ": ", round(filesize(file) / 1000; digits = 1), " kB"))
 
 if ARGS[1] == "web"
-    # Compile functions to a file in `web`. A page has no functions of the system or of Julia, so the build fails if they call one.
+    # Compile functions to a file in `web`. A browser has no functions of the system or of Julia, so the build fails if they call one.
     function compile_for_web(functions, name; link! = Returns(nothing))
         function finish!(program)
             link!(program)
             merge_copies!(program)
             missing_functions = filter(!startswith("llvm."), [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
-            isempty(missing_functions) || error("A page does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
+            isempty(missing_functions) || error("A browser does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
         end
         exports = ["--export=$(nameof(f))" for (f, _) in functions]
-        ## Without `--strip-all`, the file has the names of its functions, for a debugger.
-        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --strip-all`), retarget = true)
+        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
         ## StaticCompiler takes the first function for the start of a program, which has no arguments.
-        install(compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!), joinpath(ROOT, "web"))
+        path = compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!)
+        ## Binaryen shortens the code that LLVM made. The linker puts nothing into the first 1024 bytes of the memory, and with `low-memory-unused` Binaryen
+        ## can count on it. `memory-packing` would leave out the zeros between the tables, but gzip stores them in less space than the gaps. The options
+        ## with `strip` leave out the names of the functions, which only a debugger needs.
+        options = `-O3 --low-memory-unused --skip-pass=memory-packing --strip-debug --strip-producers --strip-target-features`
+        small = joinpath(mktempdir(), "$name.wasm")
+        run(`$(Binaryen_jll.wasmopt()) $options $path -o $small`)
+        ## `save` puts the compressed file into a webpage. Level 9 makes it smaller than the usual level, and takes longer, so it is done here.
+        compressed = "$small.gz"
+        run(pipeline(`$(p7zip_jll.p7zip()) a -tgzip -mx9 $compressed $small`; stdout = devnull))
+        install.((small, compressed), joinpath(ROOT, "web"))
     end
     start() = UInt32(0)
-    # A page has no errors of Julia, so its core ends.
+    # WebAssembly has no errors of Julia, so the core ends.
     @override @noinline ViewerCore.fault() = end_program()
-    # The memory of a page's core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to
+    # In a browser, the memory of the core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to
     # Julia, so the function `grow_memory` comes from a program in LLVM's language, which joins the core at the end.
     @override function ViewerCore.take(bytes::Int)
         page = ccall("extern grow_memory", llvmcall, UInt32, (UInt32,), ((bytes + 0xffff) >> 16) % UInt32)

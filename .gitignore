@@ -1,5 +1,5 @@
 Manifest.toml
-web/core.wasm
-web/makie.wasm
+web/*.wasm
+web/*.wasm.gz
 native/
 website/figures/

@@ -60,7 +60,7 @@ struct Selection <: Record
     count::Int
     # How many pixels the scene has, for a plot that is drawn as pixels, and otherwise 0.
     pixels::Int
-    # Whether what the graphics card knows of the last picture may be wrong.
+    # Whether what the graphics card knows of the last frame may be wrong.
     is_outdated::Bool
     bits::UInt32
     blocks::UInt32
@@ -127,7 +127,7 @@ struct Painter <: Record
     text::Items{UInt8}
     # The numbers that its writer gave it, as words of 32 bits.
     parameters::Items{UInt32}
-    # The time of its first picture, or -1.
+    # The time of its first frame, or -1.
     began::Float64
 end
 Painter(region::At{Region}) = Painter(0, Items{UInt8}(region), Items{UInt32}(region), -1)
@@ -214,6 +214,10 @@ struct Scene <: Record
     projection::NTuple{16, Float32}
     projectionview::NTuple{16, Float32}
     exists::Bool
+    # `projection` and `projectionview` as the last message gave them. The user can have moved the scene since: see `move.jl`.
+    told::NTuple{2, NTuple{16, Float32}}
+    # Whether the user can shift the scene in x and in y, and zoom it in x and in y: 0 if not. Scenes with the same number move together.
+    moves::NTuple{4, UInt32}
     name::UInt64
     parent::Int
     clear::Bool
@@ -271,7 +275,7 @@ struct Animation <: Record
     uniform::UInt32
     changed::Bool
     group::UInt32
-    # The time of the last picture, or -1, how much of the next round has passed since the last one, and the number of rounds so far.
+    # The time of the last frame, or -1, how much of the next round has passed since the last one, and the number of rounds so far.
     last::Float64
     due::Float64
     rounds::Int
@@ -374,14 +378,26 @@ struct Play <: Record
     # How much of the change has happened after equal parts of the time, from 0 to 1.
     ease::Items{Float32}
     seconds::Float64
-    # When the second picture was drawn, in seconds, and how many there were so far, where 2 stands for all more.
+    # When the second frame was drawn, in seconds, and how many there were so far, where 2 stands for all more.
     began::Float64
-    pictures::Int
-    # The moment of the last picture.
+    frames::Int
+    # The moment of the last frame.
     moment::Float32
 end
 
-# What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next picture will be.
+# A movement or a zoom of the user that Makie has not answered yet: see `move.jl`. A place x between -1 and 1 in the scene goes to `x_scale` * x + `x_shift`,
+# and y in the same way. `kind` is `SHIFTS` or `ZOOMS`.
+struct Movement
+    number::Int
+    scene::Int
+    kind::Int
+    x_scale::Float64
+    x_shift::Float64
+    y_scale::Float64
+    y_shift::Float64
+end
+
+# What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next frame will be.
 struct Answer <: Record
     commands::Address
     words::Int
@@ -390,7 +406,7 @@ end
 
 """
 The core of the viewer: everything that it keeps, at one place in memory. [`Viewer`](@ref) is a core for a Julia session, and
-`library.jl` has the functions for programs without Julia and for web pages. A core can hold several figures, its *states*, and
+`library.jl` has the functions for programs without Julia and for browsers. A core can hold several figures, its *states*, and
 draw any moment between two of them: see [`draw_between!`](@ref).
 """
 struct Core <: Record
@@ -403,7 +419,7 @@ struct Core <: Record
     # The transition that plays, or 0, and the number of transitions so far.
     play::At{Play}
     plays::Int
-    # The time of the last picture, in seconds from any start.
+    # The time of the last frame, in seconds from any start.
     now::Float64
     commands::Items{UInt32}
     # The pipelines that exist, each by the kind, the features and the arrays that its shader is for.
@@ -417,7 +433,7 @@ struct Core <: Record
     corner::NTuple{2, Float32}
     # The size of the textures for see-through plots, which exist once a figure has one.
     sum_size::NTuple{2, Int}
-    # The size of the last picture of numbers.
+    # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
     # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
     farthest::UInt32
@@ -454,6 +470,9 @@ struct Core <: Record
     group_plots::Items{Int}
     # The buffers that the last commands read for the last time. The next list drops them, because the graphics card gets the commands only at their end.
     unused::Items{UInt32}
+    # What the user did since Makie's last answer, oldest first, and the number of the last step that Makie knows: see `move.jl`.
+    steps::Items{Movement}
+    answered::Int
 end
 
 # Every graphics card allows 128 MB in a buffer.
@@ -472,7 +491,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{UInt32}(region)))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{UInt32}(region), Items{Movement}(region), 0))
     push!(core.states, figure)
     return core
 end
@@ -518,6 +537,7 @@ function read!(core::At{Core}, bytes::Address, count::Int, state::Int)
         pass!(r, 4)
         read_message!(core, r)
     end
+    state == 1 && repeat_steps!(core, core.answered)
     core.finished = true
     return core.commands
 end
@@ -564,6 +584,9 @@ function read_message!(core::At{Core}, r::At{Reader})
         read_figure!(core, r, count)
     elseif op == name"play"
         read_play!(core, r, count)
+    elseif op == name"answer"
+        skip!(r)
+        core.answered = whole!(r)
     elseif op == name"remove_array"
         skip!(r)
         remove_array!(core, whole!(r))
@@ -829,7 +852,7 @@ function read_change!(core::At{Core}, r::At{Reader}, count::Int)
                 read_attribute!(plot, KINDS[plot.kind], r, name)
             end
         elseif field == name"parameters"
-            ## The step and the painters of a plot all have the same parameters. The buffers get them with the next picture.
+            ## The step and the painters of a plot all have the same parameters. The buffers get them with the next frame.
             for i in 1:list!(r)
                 word = whole!(r) % UInt32
                 for own in (plot.step.parameters, plot.passing.parameters, plot.painter.parameters)
@@ -942,7 +965,7 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
+    false, (NO_MATRIX, NO_MATRIX), (0, 0, 0, 0), 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
@@ -976,6 +999,9 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
             scene.projection = floats!(r, Val(16))
         elseif field == name"projectionview"
             scene.projectionview = floats!(r, Val(16))
+        elseif field == name"moves"
+            list!(r)
+            scene.moves = ntuple(_ -> whole!(r) % UInt32, Val(4))
         elseif field == name"ambient"
             scene.ambient = floats!(r, Val(3))
         elseif field == name"lights"
@@ -987,6 +1013,7 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
             skip!(r)
         end
     end
+    scene.told = (scene.projection, scene.projectionview)
     scene.changed = true
     return nothing
 end

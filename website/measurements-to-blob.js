@@ -4,7 +4,8 @@
 //
 //     moment    0 ─── 1 ─── 2 ─── 3 ─── 4 ─── 5 ─── 6 ─── 7
 //     figure    measurements-<moment>         heatmap-to-blob, an animation
-import { between, calm, canDraw, directions, drag, drawMoment, fitCanvas, isEarly, look, openViewer, orbit, present, screenOf, showPictures, still, unitOf } from './helpers.js'
+import { between, canDraw, directions, drag, drawMoment, fitCanvas, isEarly, look, openViewer, orbit, present, screenOf, showPictures, still, unitOf } from './helpers.js'
+import { compile } from './loading.js'
 
 const MOMENTS = ['0.0', '1.0', '1.8', '2.0', '2.5', '3.0', '3.33', '3.66', '3.95', '4.0', '4.25', '4.5', '4.75', '5.0'], CHANGE = 5
 const PICTURES = [...['0.0', '1.0', '2.0', '3.0', '4.0', '5.0'].map(moment => `measurements-to-blob/measurements-${moment}`), 'pictures/stills/scatter-plot', 'pictures/stills/blob']
@@ -158,10 +159,8 @@ export async function show(section) {
   fitCanvas(canvas)
   await load()
   // The shaders of all plots now, so that the first scroll finds them.
-  await calm(section)
-  await viewer.compile(...figures)
-  await calm(section)
-  await viewer.compile(blob)
+  await compile(viewer, section, ...figures)
+  await compile(viewer, section, blob)
   size ??= Math.max(SIZE[BLOBS[screen]] * unitOf(canvas, blob), 1)
   sizes.value = Math.log2(size) / 4
   stage.classList.add('ready')

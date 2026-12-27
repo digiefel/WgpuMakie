@@ -22,7 +22,7 @@ fn add_counts() {
   var sum = 0u;
   for (var i = 0u; i < CELLS * CELLS; i++) {
     atomicStore(&list[first + CELLS * CELLS + i], sum);
-    // The next picture counts from 0 again.
+    // The next frame counts from 0 again.
     sum += atomicExchange(&list[first + i], 0);
   }
 }
