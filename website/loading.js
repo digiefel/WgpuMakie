@@ -1,9 +1,9 @@
 // How the start page loads: when each section compiles its shaders, and when scrolling begins. The pages of the demos don't use this.
 import { canDraw } from './helpers.js'
 
-// How the website opens, in seconds. It compiles the shaders of one section after another until scrolling begins. Those that are left then wait until the
-// reader comes near the second section, because the stars turn from then on. None compiles
-// during the wave, because it would stop.
+// How the website opens, in seconds. It compiles the shaders of one section after another until scrolling begins, but none during the wave, because it
+// would stop. Those that are left wait until the reader leaves the top, where the stars turn from then on, and compile whenever the scrolling pauses. So
+// they are ready before the reader is there.
 //
 //     0                                  5                 6
 //     ├──────────────────────────────────┼─────────────────┤
@@ -28,21 +28,23 @@ export function beginLoading() {
   setTimeout(endWave, 1000 * (STARS + WAVE))
 }
 // Only the top of the website waits: a reader can also come back to a section farther down, or follow a link to it.
-const leave = () => { if (scrollY > innerHeight / 2) { end(); removeEventListener('scroll', leave) } }
+let endTop
+const top = new Promise(resolve => { endTop = resolve })
+const leave = () => { if (scrollY > innerHeight / 2) { end(); endTop(); removeEventListener('scroll', leave) } }
 addEventListener('scroll', leave, { passive: true })
 if (canDraw) leave()
 else end()
 
-/** Resolves when `el` is less than `windows` windows away. */
-export function near(el, windows = 0.5) {
-  return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: `${100 * windows}%` }).observe(el))
+/** Resolves when `el` is less than half a window away. */
+export function near(el) {
+  return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: '50%' }).observe(el))
 }
-/** Resolves when heavy work for `el` disturbs nobody: while the website loads, or when the reader has not scrolled for a third of a second, or when `el` is about to come into view. */
+/** Resolves when heavy work for `el` disturbs nobody: while the website loads, or when the reader has left the top and not scrolled for a third of a second, or when `el` is about to come into view. */
 export async function calm(el) {
   // One more frame, so that stars appear between two shaders.
   if (isLoading && !isWaving) return new Promise(requestAnimationFrame)
   if (isWaving) await waved
-  await Promise.race([near(el, 1.5), near(document.getElementById('line'), 1.5)])
+  await top
   await new Promise(resolve => {
     const comes = new IntersectionObserver(([e]) => { if (e.isIntersecting) done() }, { rootMargin: '5%' })
     let timer
