@@ -9,6 +9,7 @@ using Grafico
 include("desktop.jl")
 include("viewer.jl")
 include("memory.jl")
+include("camera.jl")
 include("screen.jl")
 include("animations.jl")
 include("transitions.jl")

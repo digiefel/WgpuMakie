@@ -10,7 +10,7 @@
 #     figure           ───────────┴──────────┴── as it will be ─────────────────┴── as it will be ────────┴───
 #     the user sees    the first figure ────▶ moments between the two, for one second ───────────▶ the figure
 #
-# The program that draws asks for a picture at each refresh of the screen while `is_playing`, and says what time it is. If a `play` comes while
+# The program that draws asks for a frame at each refresh of the screen while `is_playing`, and says what time it is. If a `play` comes while
 # another one plays, the core keeps the moment that shows, and goes on from there.
 #
 # To keep the figure costs almost nothing: the kept one has the same buffers, and only an array that changes gets a new one.
@@ -19,7 +19,7 @@
 const KEPT = 0
 state_of(core::At{Core}, number::Int) = number == KEPT ? core.play.first : core.states[number]
 
-"Whether a transition plays, so that the next picture is another one although no message came."
+"Whether a transition plays, so that the next frame is another one although no message came."
 is_playing(core::At{Core}) = address(core.play) != 0
 "Whether the figure moves by itself: a transition plays, or the figure has an animation."
 is_moving(core::At{Core}) = is_playing(core) || is_animated(core)
@@ -43,11 +43,11 @@ function read_play!(core::At{Core}, r::At{Reader}, count::Int)
     return nothing
 end
 
-# Keep the figure as the last picture shows it.
+# Keep the figure as the last frame shows it.
 function keep_shown!(core::At{Core})
     old = core.play
-    ## No picture of the last one has been drawn, so it goes on from the same figure.
-    is_playing(core) && old.pictures == 0 && return old
+    ## No frame of the last one has been drawn, so it goes on from the same figure.
+    is_playing(core) && old.frames == 0 && return old
     play = At{Play}(take(sizeof(Play)))
     address(play) == 0 && fault()
     store!(address(play.region), Region())
@@ -58,7 +58,7 @@ function keep_shown!(core::At{Core})
     figure.version = core.plays
     live, used = core.states[1], new!(region, Index(region))
     if is_playing(core)
-        ## Messages may have changed the figure since the last picture.
+        ## Messages may have changed the figure since the last frame.
         find_moment!(core, KEPT, 1, old.moment)
         ## Let the graphics card mix the arrays now, before the buffers that it reads for this are dropped.
         finish!(core.commands)
@@ -165,7 +165,7 @@ function keep_buffer!(core::At{Core}, array::At{ArrayPart})
 end
 
 """
-Write the commands for the picture at the time `now`, in seconds from any start, and return them. The other arguments are those of
+Write the commands for the frame at the time `now`, in seconds from any start, and return them. The other arguments are those of
 [`draw!`](@ref). Without a transition and an animation, this is the same as `draw!`.
 """
 function draw_now!(core::At{Core}, now::Float64, width::Int, height::Int, px::Float32)
@@ -180,9 +180,9 @@ function draw_now!(core::At{Core}, now::Float64, width::Int, height::Int, px::Fl
         return draw!(core, width, height, px)
     end
     play = core.play
-    ## The first picture can take long, because it may need new shaders. So the time runs from the second one on.
-    play.pictures < 2 && (play.began = now)
-    play.pictures = min(play.pictures + 1, 2)
+    ## The first frame can take long, because it may need new shaders. So the time runs from the second one on.
+    play.frames < 2 && (play.began = now)
+    play.frames = min(play.frames + 1, 2)
     share = (now - play.began) / play.seconds
     if !(share < 1)
         end_play!(core)
@@ -193,8 +193,8 @@ function draw_now!(core::At{Core}, now::Float64, width::Int, height::Int, px::Fl
 end
 
 """
-Write the commands for the picture of a saved figure, `width` x `height` pixels, and return them. It shows a moment between two states: `first` at 0,
-and `second` at 1. For one figure alone, both are the same. The figure is as large as the picture allows, in its middle. The animations of the
+Write the commands for a frame of a saved figure, `width` x `height` pixels, and return them. It shows a moment between two states: `first` at 0,
+and `second` at 1. For one figure alone, both are the same. The figure is as large as the frame allows, in its middle. The animations of the
 two go on to the time `now`.
 """
 function draw_saved!(core::At{Core}, now::Float64, first::Int, second::Int, moment::Float32, width::Int, height::Int)

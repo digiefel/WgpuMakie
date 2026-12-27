@@ -46,7 +46,7 @@ end
 pack!(table::Vector{UInt8}, name::AttributeName{String}) = AttributeName(name.key, pack!(table, name.text))
 key(attribute::At{Attribute}) = NAMES[attribute.name].key
 
-pack!(table::Vector{UInt8}, part::ShaderPart{String}) = ShaderPart(part.with, part.without, pack!(table, shorten(part.text, SHORT_NAMES)))
+pack_shader!(table::Vector{UInt8}, text::String) = pack!(table, as_bytes(shorten(text, SHORT_NAMES)))
 
 # How many pieces a plot has: a rectangle for each point, a rectangle for each segment between two points, triangles between
 # the points whose numbers are in the array `faces`, a rectangle for each string of a text, those triangles once at each point,
@@ -124,7 +124,7 @@ function Kind(name::String, pieces, attributes, shader)
     return Kind(name_of(name), pieces, all, Small{UInt8}(row), shader, roles)
 end
 pack!(table::Vector{UInt8}, kind::Kind) =
-    Kind(kind.key, kind.pieces, pack!(table, kind.attributes), kind.rows, pack!(table, kind.shader), kind.roles)
+    Kind(kind.key, kind.pieces, pack!(table, kind.attributes), kind.rows, pack_shader!(table, kind.shader), kind.roles)
 
 # The attributes of all kinds. `space` says in which units the points are: 0 for those of the data, 1 for pixels, 2 for a
 # share of the scene from 0 to 1, 3 for the space of the picture itself, and 4 for the data as the camera has turned them.
@@ -173,7 +173,7 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("largest", 1, 1),
     # How many corners a segment has, which the core fills in.
     Attribute("corners", 1, 4),
-], shader_parts("lines.wgsl"))
+], marked_text("lines.wgsl"))
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
 # `markerspace`, and turns around the point by the quaternion `rotation`. `marker_offset` moves the point itself. `shape` is
@@ -205,7 +205,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("written", 1, 0),
     # The strings of a text, for `melting.wgsl`.
     Attribute("strings", 1, 0),
-], [shader_parts("curves.wgsl"); shader_parts("shapes.wgsl")])
+], marked_text("curves.wgsl") * marked_text("shapes.wgsl"))
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
 # points away from the surface at each corner of a triangle.
@@ -226,7 +226,7 @@ const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
     Attribute("uv_transform", 16, 0),
     Attribute("normal", 3, 0, VERTEX),
     IN_LIGHT...,
-], [shader_parts("lights.wgsl"); shader_parts("triangles.wgsl")])
+], marked_text("lights.wgsl") * marked_text("triangles.wgsl"))
 
 # One mesh at many places. `corner` are the points of the mesh, which `faces`, `uv` and `normal` belong to, and all else has
 # a value for each place. Only the shader for the pixels uses the clip planes, because a browser may allow no more than 8 arrays in each shader.
@@ -249,7 +249,7 @@ const MESHES = Kind("meshes", EACH_PLACE, [
     # If the mesh is the sphere inside this box, the middle of the places and the usual radius of a sphere there. The radius is 0 for other meshes.
     Attribute("ball", 4, 0),
     IN_LIGHT...,
-], [shader_parts("lights.wgsl"); shader_parts("meshes.wgsl")])
+], marked_text("lights.wgsl") * marked_text("meshes.wgsl"))
 
 # Values or colors in the box from `low` to `high`, `counts` of them along each side. `algorithm` is the number that Makie
 # gives the way to look at them: see `look` in `frame.jl`.
@@ -264,7 +264,7 @@ const VOLUMES = Kind("volume", ONE_BOX, [
     Attribute("isovalue", 1, 0),
     Attribute("isorange", 1, 0),
     IN_LIGHT...,
-], [shader_parts("lights.wgsl"); shader_parts("boxes.wgsl"); shader_parts("volume.wgsl")])
+], marked_text("lights.wgsl") * marked_text("boxes.wgsl") * marked_text("volume.wgsl"))
 
 # Voxels in the box from `low` to `high`. `gap` is the room between two of them, as a share of a voxel.
 const VOXELS = Kind("voxels", ONE_BOX, [
@@ -277,7 +277,7 @@ const VOXELS = Kind("voxels", ONE_BOX, [
     Attribute("color", 4, 0, FRAGMENT),
     Attribute("sides", 2, 0, FRAGMENT),
     IN_LIGHT...,
-], [shader_parts("lights.wgsl"); shader_parts("boxes.wgsl"); shader_parts("voxels.wgsl")])
+], marked_text("lights.wgsl") * marked_text("boxes.wgsl") * marked_text("voxels.wgsl"))
 
 # A text that turns into another one, between two figures: `next_` stands before what belongs to the second text. The strings
 # are in the arrays `strings`: see `melting.wgsl`.
@@ -298,19 +298,19 @@ const MELTING = Kind("melting", EACH_STRING, [
     # whose points are places in the picture already.
     Attribute("first_space", 1, 0),
     Attribute("first_model", 16, 0),
-], [shader_parts("curves.wgsl"); shader_parts("melting.wgsl")])
+], marked_text("curves.wgsl") * marked_text("melting.wgsl"))
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(shader_parts, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits")])
-const SHORT_NAMES = short_names([part.text for parts in [SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]] for part in parts],
+const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits")])
+const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
 const TABLE = UInt8[]
 const KINDS = pack!(TABLE, ALL_KINDS)
 const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS = [pack!(TABLE, parts) for parts in SHARED_SHADERS]
+const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 
@@ -345,7 +345,7 @@ Write the text of the shader for a plot of `kind` with these `sources` and `feat
 in the order of the attributes, but a computation has only those that say where the pieces are. After them come the buffers that the
 core makes: see `added_buffers`, and the numbers of the `painter`, whose text follows. `covers` says that the colors of the plot replace what is behind them.
 """
-function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{<:ShaderPart}, sources::List{Source}, features::Features, covers::Bool, painter::List{UInt8})
+function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt8}, sources::List{Source}, features::Features, covers::Bool, painter::List{UInt8})
     covers ? text!(bytes, t"const COVERS = true;\n") : text!(bytes, t"const COVERS = false;\n")
     text!(bytes, t"struct Plot {\n")
     for attribute in kind.attributes

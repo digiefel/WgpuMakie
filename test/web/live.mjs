@@ -1,4 +1,4 @@
-// Use a figure in a page as a user does: draw it, zoom with the wheel, drag, pinch, press a key, change the size and the data. Chromium
+// Use a figure in a browser as a user does: draw it, zoom with the wheel, drag, pinch, press a key, change the size and the data. Chromium
 // draws it with the processor, and no window opens.
 //
 //     node test/web/live.mjs <Julia project with WgpuMakie> [<folder for pictures>]
@@ -28,10 +28,13 @@ const julia = spawn('julia', [`--project=${project}`, `${root}/test/web/live.jl`
 const say = line => julia.stdin.write(line + '\n')
 const first = []
 let opened = false, answer
+// How long a message takes from Julia to the browser, and also back, in milliseconds.
+let delay = 0
+const later = f => delay ? setTimeout(f, delay) : f()
 createInterface({ input: julia.stdout }).on('line', line => {
   if (line[0] === 'S') return answer(line.slice(1).split(' '))
   if (line[0] !== 'M') return console.log(line)
-  if (opened) page.evaluate(text => window.receive(text), line.slice(1)).catch(() => {})
+  if (opened) later(() => page.evaluate(text => window.receive(text), line.slice(1)).catch(() => {}))
   else first.push(line.slice(1))
 })
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -46,7 +49,7 @@ const check = (name, ok, ...rest) => { failed += !ok; console.log(ok ? 'ok   ' :
 const near = (a, b, tolerance = 1) => Math.abs(a - b) <= tolerance
 
 await until('the first messages', () => first.length > 0)
-await page.exposeFunction('tellJulia', say)
+await page.exposeFunction('tellJulia', line => { later(() => say(line)) })
 await page.goto(`http://localhost:${server.address().port}/`)
 opened = true
 await page.evaluate(async first => {
@@ -60,7 +63,7 @@ await page.evaluate(async first => {
   window.receive = message => viewer.receive([bytes(message)])
 }, first)
 
-// Whether the page is red at a place of the figure in Julia, which counts from the lower left.
+// Whether the figure is red at a place of the figure in Julia, which counts from the lower left.
 const shot = async name => page.screenshot({ path: `${pictures ?? '/tmp'}/${name}.png` })
 const isRed = async (x, y) => {
   const { width, height } = await page.evaluate(() => { const { width, height } = document.getElementById('figure').getBoundingClientRect(); return { width, height } })
@@ -73,7 +76,7 @@ const isRed = async (x, y) => {
     return r > 200 && g < 60
   }, png.toString('base64'))
 }
-// Where the middle of the red places is in the column `x` of the page, from the top, or undefined if there is none.
+// Where the middle of the red places is in the column `x` of the browser window, from the top, or undefined if there is none.
 const redIn = async x => {
   const png = await page.screenshot({ clip: { x: Math.round(x), y: 0, width: 1, height: 500 } })
   return page.evaluate(async data => {
@@ -89,8 +92,8 @@ const showsPoint = () => until('the second marker is red', async () => { const {
 
 try {
   const start = await state()
-  check('the page gives the figure its size', start.width === 600 && start.height === 450, start)
-  await showsPoint(); check('the page draws the figure', true); await shot('first')
+  check('the browser gives the figure its size', start.width === 600 && start.height === 450, start)
+  await showsPoint(); check('the browser draws the figure', true); await shot('first')
   check('Julia finds the marker under the pointer', start.piece === 2, start)
 
   // The marker stays under the pointer while the user zooms.
@@ -141,11 +144,38 @@ try {
   for (const d of [10, 20, 30, 40]) await touch('touchMove', [280 - d, 200], [320 + d, 200])
   await touch('touchEnd')
   await until('a pinch', async () => (await state()).w < 0.7 * before.w)
-  check('two fingers zoom', true)
+  check('two fingers beside each other stretch only x', near((await state()).h, before.h, 1e-6), await state())
   const tap = async () => { await touch('touchStart', [300, 200]); await touch('touchEnd') }
   await tap(); await tap()
   await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
   check('two taps show the whole axis', true)
+
+  // The connection is slow now: the answer of Julia takes two seconds. The marker stays under the finger all the time.
+  await showsPoint()
+  delay = 1000
+  await touch('touchStart', [x, y]); await touch('touchMove', [x + 10, y])
+  const began = Date.now(), away = []
+  for (let i = 1; i <= 10; i++) {
+    await touch('touchMove', [x + 10 + 10 * i, y])
+    away.push(await isRed(x + 10 * i, 450 - y))
+  }
+  const took = Date.now() - began
+  while (Date.now() < began + took + 2500) away.push(await isRed(x + 100, 450 - y))
+  await touch('touchEnd')
+  check(`an axis stays under the finger, before and after the answer (${away.length} times)`, away.every(Boolean), away)
+  delay = 0; await wait(1200)
+  const settled = await state()
+  check('Makie has the same limits in the end', near(settled.placeX, x + 100) && near(settled.w, start.w, 1e-6), settled)
+  await tap(); await tap()
+  await until('a double tap', async () => near((await state()).x, start.x, 1e-3))
+
+  await touch('touchStart', [x - 60, y - 10]); await wait(700)
+  for (const i of [1, 2, 3]) await touch('touchMove', [x - 60 + 40 * i, y - 10 + 25 * i])
+  await touch('touchEnd')
+  await until('a rectangle', async () => (await state()).w < 0.9 * start.w)
+  check('a finger that holds first draws the rectangle to zoom', true)
+  await tap(); await tap()
+  await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
 
   // The bar has its three buttons at the upper right: zoom, select and tooltips. A drag that selects doesn't zoom.
   const press = async i => { await page.mouse.move(600 - 6 - 26 * (3 - i) + 13, 19); await page.mouse.down(); await page.mouse.up() }
@@ -160,18 +190,18 @@ try {
 
   await page.evaluate(() => { const { style } = document.getElementById('figure'); style.width = '700px'; style.height = '500px' })
   await until('a new size', async () => { const { width, height } = await state(); return width === 700 && height === 500 })
-  await showsPoint(); check('the figure follows the size of the page', true); await shot('resized')
+  await showsPoint(); check('the figure follows the size of its element', true); await shot('resized')
   say('Y3 2 1')
   await until('the marker moves away', async () => { const { placeX, placeY } = await state(); return !(await isRed(placeX, placeY)) })
-  check('the page follows the data', true)
+  check('the figure follows the data', true)
   say('Y3 3 1'); await showsPoint()
   const { placeX: column, y: low, h: high } = await state(), places = [await redIn(column)]
   say(`T${low + (low + high / 2 < 3 ? 0.2 : 0.8) * high} 4`)
   for (const end = Date.now() + 12000; Date.now() < end; await wait(100)) places.push(await redIn(column))
   const moved = places.filter((place, i) => i === 0 || Math.abs(place - places[i - 1]) > 1), way = moved.at(-1) - moved[0]
-  check('the page plays a transition, with the marker in each picture', places.every(place => place !== undefined) && moved.length > 3 &&
+  check('the browser plays a transition, with the marker in each frame', places.every(place => place !== undefined) && moved.length > 3 &&
     Math.abs(way) > 20 && moved.every((place, i) => i === 0 || (place - moved[i - 1]) * way > 0), places)
-  // Destroying the device is what a page can do itself to lose the graphics card.
+  // Destroying the device is what JavaScript can do itself to lose the graphics card.
   const recovered = await page.evaluate(async first => {
     const [{ openViewer }, { device }] = await Promise.all([import('/web/page.js'), import('/web/host.js')])
     const messages = first.map(text => Uint8Array.from(atob(text), c => c.charCodeAt(0))), card = await device()
@@ -186,7 +216,7 @@ try {
   await wait(2000)
   check('a viewer tells that the card is lost, and a new one draws again', recovered.before && !recovered.after && await redIn(start.placeX) !== undefined, recovered)
   await page.evaluate(() => { window.viewer.close(); window.viewer.receive([new Uint8Array(4)]) })
-  check('no errors in the page', errors.length === 0, errors)
+  check('no errors in the browser', errors.length === 0, errors)
 } catch (error) { failed++; console.log('FAIL ', error.message, errors); await shot('failed') }
 say('Q')
 await browser.close()

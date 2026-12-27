@@ -29,6 +29,7 @@ a { color: inherit; }
 main { position: relative; }
 .rest, .lock { position: absolute; left: 0; width: 1px; visibility: hidden; pointer-events: none; }
 .lock { scroll-snap-align: start; }
+.loads { overflow: hidden; }
 .snaps { scroll-snap-type: y mandatory; }
 .snaps.moves { scroll-snap-type: none; }
 .stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; cursor: grab; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -63,9 +64,6 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .title { position: absolute; left: var(--side); right: var(--side); top: clamp(24px, 6vh, 64px); display: flex; justify-content: space-between; align-items: baseline; gap: 24px; pointer-events: none; }
 .live { color: var(--dim); font-size: 19px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .live output { color: var(--ink); }
-/* Below the middle of the figure, which is as large as it fits: 1440 x 810 units, or 390 x 700 on a phone. */
-/* Only the fonts of the system have so thin a weight. */
-#stars .live { font-family: 'Helvetica Neue', 'Segoe UI', Roboto, 'TeX Gyre Heros', sans-serif; font-weight: 100; line-height: 1.2; position: absolute; left: calc(50% + min(17.8vw, 31.7svh)); top: calc(50% + min(24vw, 42.6svh) + 10px); transform: translateX(-50%); opacity: 0; pointer-events: none; }
 
 /* The second presentation: one line of text above the picture. */
 #show .card { top: clamp(24px, 6vh, 64px); width: auto; max-width: 15em; transform: none; pointer-events: none; font-size: clamp(24px, 2.4vw, 34px); }
@@ -85,11 +83,14 @@ main .hint { font-size: 14px; color: #74747f; }
 .demos { --card: min(68vw, 1.6 * (100svh - 330px)); flex: 1; min-height: 0; display: flex; align-items: center; gap: clamp(14px, 2.4vw, 36px); margin-top: 2vh; padding: 0 calc(50% - var(--card) / 2); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
 .demos::-webkit-scrollbar { display: none; }
 .demo { flex: none; width: var(--card); text-decoration: none; text-align: center; scroll-snap-align: center; }
-.demo :is(video, img, b) { opacity: .5; transition: opacity .4s; }
-.demo:is(.now, :hover, :focus-visible) :is(video, img, b) { opacity: 1; }
-/* The pictures have the dark ground of the page. `screen` adds their light to the lighter color of the frame, so that the frame shows as a whole. */
+.demo :is(video, img, canvas, b) { opacity: .5; transition: opacity .4s; }
+.demo:is(.now, :hover, :focus-visible) :is(video, img, canvas, b) { opacity: 1; }
+/* A figure takes the place of its picture when the graphics card can draw it. */
+.demos .frame:not(.ready) canvas, .demos .frame.ready img { opacity: 0; }
+/* The pictures have the dark ground of the page. `screen` adds their light to the lighter color of the frame, so that the frame shows as a whole.
+   Safari does not clip a video with a blend mode to the rounded frame around it, so what is in the frame has round corners of its own. */
 .frame { position: relative; display: block; aspect-ratio: 1.6; border-radius: 18px; overflow: hidden; isolation: isolate; background: #1a1a21; }
-.frame :is(video, img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; mix-blend-mode: screen; }
+.frame :is(video, img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; mix-blend-mode: screen; }
 .frame::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #3d3d4a; }
 .demo b { display: block; margin-top: 16px; font-size: 19px; font-weight: 500; }
 /* Marks for a row of things, such as demos: the one of the shown thing is bright. */
@@ -162,7 +163,12 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 .step { position: fixed; z-index: 3; left: 50%; translate: -50%; width: 40px; height: 40px; padding: 10px; border: 0; border-radius: 50%; background: rgb(32 32 39 / .82); color: var(--ink); cursor: pointer; transition: background .2s, opacity .2s; }
 .step:hover { background: #3a3a45; }
 .step:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
-.step:disabled { opacity: 0; pointer-events: none; }
+.step:disabled, .loads .step { opacity: 0; pointer-events: none; }
+/* When scrolling begins, the lower button comes, and its arrow falls into it a little later. */
+html:not(.loads) .down { animation: pop .55s .3s backwards cubic-bezier(.3, 1.9, .5, 1); }
+html:not(.loads) .down svg { animation: drop .5s .45s backwards cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes pop { from { opacity: 0; scale: .2; } }
+@keyframes drop { from { opacity: 0; translate: 0 -14px; } }
 .up { top: 10px; }
 .down { bottom: 10px; }
 .step svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -225,12 +231,11 @@ footer a:hover { color: var(--ink); }
   #show .card, .title { top: 60px; bottom: auto; }
   .title { display: block; }
   .live { font-size: 16px; }
-  /* From the top: title, count, figure, code. The figure is 390 x 700 units, with its axes from 182 above its middle to 190 below. */
+  /* From the top: title, figure, code. The figure is 390 x 700 units, with its axes from 182 above its middle to 190 below. */
   #stars { --travel: 12px; --above: calc(50% + min(46.7vw, 26svh)); --below: calc(50% + min(48.7vw, 27.1svh)); }
   #stars .card:not(.first) { inset: 0; pointer-events: none; }
-  #stars .card h2 { position: absolute; left: var(--side); right: var(--side); bottom: calc(var(--above) + 34px); }
+  #stars .card h2 { position: absolute; left: var(--side); right: var(--side); bottom: calc(var(--above) + 16px); }
   #stars .card pre { position: absolute; left: var(--side); right: var(--side); top: calc(var(--below) + 10px); margin: 0; pointer-events: auto; }
-  #stars .live { left: auto; right: var(--side); top: auto; bottom: calc(var(--above) + 9px); transform: none; }
   .title .live { margin-top: 8px; }
   .grid { flex: none; height: 150vw; }
   #flat .grid { height: 146vw; margin-top: 1vh; }
@@ -245,4 +250,4 @@ footer a:hover { color: var(--ink); }
   #install pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   
 }
-@media (prefers-reduced-motion: reduce) { .card.first > * { animation: none; } html { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: reduce) { .card.first > *, html:not(.loads) :is(.down, .down svg) { animation: none; } html { scroll-behavior: auto; } }

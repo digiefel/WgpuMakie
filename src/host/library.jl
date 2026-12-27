@@ -137,7 +137,7 @@ viewer_numbers(figure::Address, width::UInt32, height::UInt32, px::Float32, x::U
     copy_numbers!(At{Figure}(figure), width % Int, height % Int, px, (x % Int, y % Int, columns % Int, rows % Int), to) % UInt32
 
 """
-Find the box around the part of a plot between two values of x, in the units of its positions. `plot` is its number, and the last picture shows it.
+Find the box around the part of a plot between two values of x, in the units of its positions. `plot` is its number, and the last frame shows it.
 `LIMITS_WORDS` numbers of 32 bits go to the address `to`: see `find_limits!`. Returns 1 if it worked.
 """
 viewer_find_limits(figure::Address, plot::UInt32, left::Float32, right::Float32, to::Address) = copy_limits!(At{Figure}(figure), plot % Int, left, right, to) % UInt32
@@ -219,8 +219,8 @@ struct WindowState
     has_events::UInt32
     waits::UInt32
     is_bgra::UInt32
-    # How many pictures the window has shown so far.
-    pictures::Int
+    # How many frames the window has shown so far.
+    frames::Int
 end
 "Write a `WindowState` to the address `to`."
 function viewer_look(address::Address, to::Ptr{WindowState})
@@ -229,7 +229,7 @@ function viewer_look(address::Address, to::Ptr{WindowState})
     has_new_size && (window.has_new_size = false)
     shows = ViewerCore.address(figure) != 0
     unsafe_store!(to, WindowState(native_window(window.app, window.handle), ViewerCore.address(screen), screen.width, screen.height, window.scale, window.is_open, window.minimized, window.hovered,
-        shows && figure.drawn, shows && figure.failed, has_new_size, !isempty(window.events), window.next_frame != C_NULL, screen.format == BGRA, window.pictures))
+        shows && figure.drawn, shows && figure.failed, has_new_size, !isempty(window.events), window.next_frame != C_NULL, screen.format == BGRA, window.frames))
     return nothing
 end
 

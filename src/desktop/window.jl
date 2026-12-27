@@ -50,6 +50,18 @@ end
 struct Pinched <: Event
     growth::Float64
 end
+# Fingers on a touchscreen moved the contents of the scene with this number by so many pixels to the right and down.
+struct Shifted <: Event
+    scene::Int
+    x::Float64
+    y::Float64
+end
+# Two of them changed how much the scene shows: so many times its width and its height. The place of the last `Moved` stays where it is.
+struct Zoomed <: Event
+    scene::Int
+    x::Float64
+    y::Float64
+end
 
 # ## The app
 
@@ -105,7 +117,7 @@ struct WindowState
     has_events::UInt32
     waits::UInt32
     is_bgra::UInt32
-    pictures::Int
+    frames::Int
 end
 
 """
@@ -168,7 +180,7 @@ end
 
 function Base.getproperty(window::Window, name::Symbol)
     name in (:width, :height, :scale, :screen, :native) && return getproperty(getfield(window, :state)[], name)
-    name === :pictures && return getfield(window, :state)[].pictures
+    name === :frames && return getfield(window, :state)[].frames
     name in (:is_minimized, :is_hovered, :is_drawn, :has_failed, :waits, :is_bgra) && return getproperty(getfield(window, :state)[], name) != 0
     return getfield(window, name)
 end
@@ -231,7 +243,8 @@ const PHASES = (:wheel, :started, :moved, :ended)
 const MEANINGS = (
     event -> Resized(event.x, event.y), event -> Moved(event.x, event.y), event -> ButtonPressed(event.code, event.x == 1), event -> KeyPressed(event.code, event.x),
     event -> Typed(Char(event.code)), event -> Entered(event.code == 1), event -> Focused(event.code == 1), event -> Dropped(paths(event)),
-    event -> Scrolled(event.x, event.y, PHASES[event.code + 1]), event -> Pinched(event.x))
+    event -> Scrolled(event.x, event.y, PHASES[event.code + 1]), event -> Pinched(event.x),
+    event -> Shifted(event.code, event.x, event.y), event -> Zoomed(event.code, event.x, event.y))
 function paths(event)
     text = unsafe_string(event.text, event.code)
     @viewer viewer_let_go(event.text::Ptr{UInt8})::Cvoid
