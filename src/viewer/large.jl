@@ -113,8 +113,8 @@
 #     line, noise around a curve, dashed, opacity 0.3     414             8.4
 #     line, noise around a curve, opaque                   34             4.5
 #     line, random walk, opaque                             7.5           3.9
-#     circles of 9 pixels along a noisy curve, 0.3         33             5.5
-#     circles of 9 pixels at random places, 0.3            21            15
+#     circles of 9 pixels along a noisy curve, 0.3         33             7.6
+#     circles of 9 pixels at random places, 0.3            21            17
 #     stars of 20 pixels at random places, 0.3            190           100
 #
 # Two things make most of the difference between 10 and 26 ms for the noise: a short shader for the pixels, and few numbers that the corners pass to it.
@@ -197,7 +197,7 @@ const LARGE_LINE = 20_000
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
 # After how many markers without an outline a square follows that counts, as in `shapes.wgsl`: one of 1, 2, 4 and 8.
-const SQUARE_AFTER = 4
+const SQUARE_AFTER = 2
 # The most pieces of several plots that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
 # an M1 Pro, and 24 ms with a pass for each.
 const MOST_AT_ONCE = 1_000_000

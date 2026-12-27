@@ -253,10 +253,10 @@ end
 # Milliseconds for a frame of 2560 x 1440 pixels with an M1 Pro, for circles with the opacity 0.3 in a cloud, while the camera turns:
 #
 #                                        the farthest first    the nearest first
-#     40,000 circles of 12 pixels               8                    0.9
-#     100,000 of 9 pixels                       6.6                  1.5
-#     1,000,000 of 3 pixels                    26                    8.2
-#     1,000,000 of 9 pixels                    74                    9.7
+#     40,000 circles of 12 pixels               8                    1.1
+#     100,000 of 9 pixels                       6.6                  1.9
+#     1,000,000 of 3 pixels                    26                   10.4
+#     1,000,000 of 9 pixels                    74                   11.8
 #
 # The texture has one color for a pixel and the frame has four, so the edges of a mesh or a surface are less smooth on it. That is why small plots stay in the
 # other order. The texture takes 12 bytes for each pixel.

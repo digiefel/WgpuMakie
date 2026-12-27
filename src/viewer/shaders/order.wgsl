@@ -28,7 +28,7 @@ struct Places {
   slice_bits: u32,
   // The place of the first piece of each plot, and the number of pieces for all places after the last plot.
   firsts: array<vec4u, 64>,
-  // How often each piece of a plot is drawn, times 8: 10 is once, and a square for every fourth one (see `shapes.wgsl`). 0 is for a plot that is drawn as a
+  // How often each piece of a plot is drawn, times 8: 12 is once, and a square for every second one (see `shapes.wgsl`). 0 is for a plot that is drawn as a
   // single long piece of triangles.
   eighths: array<vec4u, 64>,
 }

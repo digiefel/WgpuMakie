@@ -53,17 +53,23 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 // ## Where a marker counts
 //
 // If each marker is drawn under those before it, a pixel has a counter and takes no more markers once that is at 0: see "Plots from the newest piece on" in
-// `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So after four markers, the graphics card
-// draws a square inside of the first one. It has no color, and only squares count:
+// `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So after every two markers, the graphics
+// card draws a square inside of the first one. It has no color, and only squares count:
 //
-//     instance     0          1          2          3          4                  5          …
-//     draws        marker 0   marker 1   marker 2   marker 3   square in 0        marker 4   …
-//     corners      clockwise  clockwise  clockwise  clockwise  counterclockwise   clockwise  …
+//     instance     0          1          2                  3          4          5
+//     draws        marker 0   marker 1   square in 0        marker 2   marker 3   square in 2
+//     corners      clockwise  clockwise  counterclockwise   clockwise  clockwise  counterclockwise
 //
-// The graphics card tells them apart by the direction of their corners. With a square for each marker, a pixel is full after fewer markers, but the
-// squares themselves take longer than that saves. And a shader that uses `discard` for the empty pixels takes 26 ms for them, because the graphics card
-// then runs it for each marker on a full pixel.
-const SQUARE_AFTER = 4u;
+// The graphics card tells them apart by the direction of their corners. With fewer squares, a pixel is full only after more markers, and with more of them, the
+// squares take longer than that saves. A shader that uses `discard` for the empty pixels needs no squares, but then the graphics card runs it for each marker on a
+// full pixel. Milliseconds for a frame of circles of 9 pixels with the opacity 0.3, 2560 x 1440 pixels and an M1 Pro:
+//
+//                                                       a square after every marker   2 markers   4 markers   8 markers
+//     1,000,000 in a cloud                                        12.7                   11.8        10.9        10.7
+//     100,000 in a cloud, with an axis and an opaque box           2.4                    2.8         3.7         4.6
+//     1,000,000 along a noisy curve in a plane                    10.3                    7.6         7.1         6.8
+//     1,000,000 at random places in a plane                       17.8                   17.5        17.1        16.3
+const SQUARE_AFTER = 2u;
 var<private> is_square: bool;
 //#end
 
