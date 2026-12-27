@@ -90,12 +90,12 @@ barplot!(fig[2, 2], counts2;
   <h2>How this works</h2>
   <p class="lead">All figures on this page are authored in <a href="https://makie.org">Makie</a>, a data visualization ecosystem for the <a href="https://julialang.org">Julia</a> programming language.</p>
   <ol>
-    <li><img src="figures/how-this-works/1-pieces.png" width="1280" height="920" alt="A scatter plot taken apart: its background is a mesh, its grid and its ticks are line segments, its labels are text." loading="lazy"><h3>From Makie to WebGPU</h3><p>Makie converts its high-level recipes to a few primitives drawn by a backend renderer. WgpuMakie is a new renderer, written in Julia using WebGPU, compiled to WASM and running in this webpage.</p></li>
-    <li><img src="figures/how-this-works/2-message.png" width="1280" height="920" alt="The message for the points, and the list with their positions." loading="lazy"><h3>From primitives to GPU buffers</h3><p>WgpuMakie receives each primitive with its attributes, and copies the arrays among them into buffers in GPU memory. When something in the figure changes, only the primitives that changed are sent again.</p></li>
-    <li><img src="figures/how-this-works/3-commands.png" width="1280" height="920" alt="Ten drawing commands beside the figure that they draw." loading="lazy"><h3>Drawing the primitives</h3><p>After every change, the figure is drawn again. WgpuMakie goes through the primitives and issues a draw call for each, which tells the GPU what to draw and from which buffers. A small JavaScript binding passes these draw calls on to WebGPU.</p></li>
-    <li><img src="figures/how-this-works/4-pixels.png" width="1280" height="920" alt="The pixels of one marker, enlarged. Those at the edge have a part of the color." loading="lazy"><h3>Shaders and animations</h3><p>The GPU draws each type of primitive with small programs called shaders, which read the buffers and compute the color of every pixel. Shaders can also write to the buffers, so the GPU can animate the elements of a primitive by itself, as transitions between figures, or interactively.</p></li>
+    <li><img src="figures/how-a-plot-gets-drawn/how-this-works/1-pieces.png" width="1280" height="920" alt="A scatter plot taken apart: its background is a mesh, its grid and its ticks are line segments, its labels are text." loading="lazy"><h3>From Makie to WebGPU</h3><p>Makie converts its high-level recipes to a few primitives drawn by a backend renderer. WgpuMakie is a new renderer, written in Julia using WebGPU, compiled to WASM and running in this webpage.</p></li>
+    <li><img src="figures/how-a-plot-gets-drawn/how-this-works/2-message.png" width="1280" height="920" alt="The message for the points, and the list with their positions." loading="lazy"><h3>From primitives to GPU buffers</h3><p>WgpuMakie receives each primitive with its attributes, and copies the arrays among them into buffers in GPU memory. When something in the figure changes, only the primitives that changed are sent again.</p></li>
+    <li><img src="figures/how-a-plot-gets-drawn/how-this-works/3-commands.png" width="1280" height="920" alt="Ten drawing commands beside the figure that they draw." loading="lazy"><h3>Drawing the primitives</h3><p>After every change, the figure is drawn again. WgpuMakie goes through the primitives and issues a draw call for each, which tells the GPU what to draw and from which buffers. A small JavaScript binding passes these draw calls on to WebGPU.</p></li>
+    <li><img src="figures/how-a-plot-gets-drawn/how-this-works/4-pixels.png" width="1280" height="920" alt="The pixels of one marker, enlarged. Those at the edge have a part of the color." loading="lazy"><h3>Shaders and animations</h3><p>The GPU draws each type of primitive with small programs called shaders, which read the buffers and compute the color of every pixel. Shaders can also write to the buffers, so the GPU can animate the elements of a primitive by itself, as transitions between figures, or interactively.</p></li>
   </ol>
-  <a href="how-a-plot-gets-drawn.html">More information</a>
+  <a href="demos/how-a-plot-gets-drawn/">More information</a>
 </section>
 
 <section class="columns free" id="size">
@@ -117,13 +117,7 @@ barplot!(fig[2, 2], counts2;
 <section class="wide" id="demos">
   <h2>Demos</h2>
   <div class="turns"><button aria-label="Demo before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><button aria-label="Next demo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>
-  <div class="demos">
-    <a class="demo" href="wind-tunnel.html"><span class="frame"><img src="pictures/demos/wind-tunnel.webp" alt="" loading="lazy"><canvas data-figure="wind-tunnel" aria-hidden="true"></canvas></span><b>Wind tunnel</b></a>
-    <a class="demo" href="living-blob.html"><span class="frame"><img src="pictures/demos/living-blob.webp" alt="" loading="lazy"><canvas data-figure="animated-particles" aria-hidden="true"></canvas></span><b>Animated particles</b></a>
-    <a class="demo" href="four-panels.html"><span class="frame"><img src="pictures/demos/four-panels.webp" alt="" loading="lazy"></span><b>Composite figures</b></a>
-    <a class="demo" href="how-a-plot-gets-drawn.html"><span class="frame"><video poster="pictures/demos/how-a-plot-gets-drawn.webp" muted loop playsinline preload="none" aria-hidden="true"><source src="pictures/demos/how-a-plot-gets-drawn.mp4" type="video/mp4"><source src="pictures/demos/how-a-plot-gets-drawn.webm" type="video/webm"></video></span><b>How WgpuMakie draws plots</b></a>
-    <a class="demo" href="surface-and-meshes.html"><span class="frame"><img src="pictures/demos/surface-and-meshes.webp" alt="" loading="lazy"><canvas data-figure="surface-and-meshes" aria-hidden="true"></canvas></span><b>Surface and meshes</b></a>
-  </div>
+  <div class="demos"></div>
   <div class="marks"></div>
 </section>
 

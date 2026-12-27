@@ -117,7 +117,7 @@ struct Slide
     beats::Vector{Beat}
 end
 # The folder of the presentation, how many steps it has so far, and its slides.
-const FOLDER, COUNT, SLIDES = joinpath(dirname(dirname(@__DIR__)), "figures", "presentation"), Ref(0), Slide[]
+const FOLDER, COUNT, SLIDES = joinpath(dirname(dirname(@__DIR__)), "figures", "how-a-plot-gets-drawn"), Ref(0), Slide[]
 slide!(title) = (push!(SLIDES, Slide(title, Beat[])); nothing)
 beat!(steps, seconds, hold, ease = "smooth") = push!(SLIDES[end].beats, Beat(steps, seconds, hold, ease))
 function figure_of(draw)

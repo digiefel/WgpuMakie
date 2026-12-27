@@ -1,9 +1,9 @@
 // The player of the presentation: play and pause, a timeline with a piece for each slide, and the arrow keys.
-import { between, canDraw, pictureOf, still } from './helpers.js'
+import { between, canDraw, pictureOf, still } from '../../helpers.js'
 import { openFilm } from './film.js'
 
 const $ = name => document.querySelector(name), stage = $('.film .stage'), canvas = $('.film canvas'), line = $('.timeline'), tip = $('.timeline output'), list = $('.slides')
-const FOLDER = 'figures/presentation', { slides, seconds: LENGTH } = await openFilm(FOLDER), lastStep = slide => `${FOLDER}/step-${slide.beats.at(-1).steps.at(-1)}.html`
+const FOLDER = '../../figures/how-a-plot-gets-drawn', { slides, seconds: LENGTH } = await openFilm(FOLDER), lastStep = slide => `${FOLDER}/step-${slide.beats.at(-1).steps.at(-1)}.html`
 // The address can name a slide, as in #3.
 const asked = Number(location.hash.slice(1))
 let time = slides[asked - 1]?.from ?? 0, plays = false, frame = 0, before = 0, shown, screen

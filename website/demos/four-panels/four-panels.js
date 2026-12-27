@@ -1,7 +1,7 @@
-// The figure of Makie's layout tutorial, step by step. `scripts/demos.jl` saves the figure after each part of its program. The reader chooses the step, and the renderer
+// The figure of Makie's layout tutorial, step by step. `figures.jl` saves the figure after each part of its program. The reader chooses the step, and the renderer
 // draws the change from the shown figure to the chosen one. Nothing moves otherwise.
-import { between, canDraw, open, smooth, still } from './helpers.js'
-import { showProgram } from './program.js'
+import { between, canDraw, open, smooth, still } from '../../helpers.js'
+import { showProgram } from '../program.js'
 
 const $ = name => document.querySelector(name), stage = $('.stage'), canvas = $('canvas'), code = $('.code'), box = $('.blob'), SIZE = [1000, 700]
 await showProgram(code, 'four-panels.jl')
@@ -10,7 +10,7 @@ const parts = []
 for (const row of code.children) { if (row.classList.contains('part')) parts.push([]); parts.at(-1)?.push(row) }
 
 if (canDraw) {
-  const viewer = await open(canvas), figures = await Promise.all(parts.map((_, k) => viewer.load(`figures/composite-figures/step-${k + 1}.html`))), last = parts.length - 1
+  const viewer = await open(canvas), figures = await Promise.all(parts.map((_, k) => viewer.load(`../../figures/four-panels/step-${k + 1}.html`))), last = parts.length - 1
   // The figure changes from step `from` to step `to`, for so many milliseconds from `start` on.
   const CHANGE = 700
   let from = 0, to = 0, start = -Infinity, frame = 0
@@ -58,5 +58,5 @@ if (canDraw) {
   stage.classList.add('ready')
 } else {
   $('.step-by-step').remove()
-  stage.innerHTML = '<img class="still" src="pictures/demos/four-panels.webp" alt="A figure with four panels." style="object-fit:contain">'
+  stage.innerHTML = '<img class="still" src="card.webp" alt="A figure with four panels." style="object-fit:contain">'
 }

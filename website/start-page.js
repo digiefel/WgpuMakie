@@ -3,16 +3,18 @@ import { line } from './line.js'
 import { show } from './measurements-to-blob.js'
 import { plots3d } from './plots-3d.js'
 import { plots2d } from './plots-2d.js'
-import { demos } from './demos.js'
+import { demos } from './gallery.js'
 import { logo } from './makie-logo.js'
 import { size } from './loaded-files.js'
 import { steps } from './arrow-keys-and-buttons.js'
 import { way } from './helpers.js'
 import { calm, endLoading, loaded, near } from './loading.js'
 
-// First the length of all sections, because the browser chooses from them where scrolling ends.
-for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(section)
 const start = (section, el) => section(el).catch(error => console.error(error))
+// The gallery gets its cards at once, because they give it its height.
+start(demos, document.getElementById('demos'))
+// Then the length of all other sections, because the browser chooses from them where scrolling ends.
+for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(section)
 // The list of the loaded files also has a height.
 start(size, document.getElementById('size'))
 // On a reload and on the way back from another webpage, the reader comes back to where they were. A browser can do this too early, while the sections
@@ -29,8 +31,6 @@ if (sections[at] && ['reload', 'back_forward'].includes(performance.getEntriesBy
 }
 // It also went to the section of the address too early.
 else if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
-
-start(demos, document.getElementById('demos'))
 
 loaded.then(() => steps(document.querySelector('.up'), document.querySelector('.down')))
 
