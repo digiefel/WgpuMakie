@@ -2,10 +2,10 @@
 #
 # The particles act on each other through a grid of cells around the blob. In each step
 #
-#   1. every particle adds itself to its cell, so that the cells know how many particles they have and how these move. Then each cell takes in
-#      a share of its neighbors, which makes the grid smooth.
-#   2. every particle looks at the cells around it. It takes on some of their velocity, which makes the fluid thick. Where there are more
-#      particles than the fluid wants, it is pushed away, and where there are fewer, such as at the surface, it is drawn in.
+#   1. every particle adds itself to its cell, so that the cells know how many particles they have and how these move. Then each cell mixes
+#      with its neighbors, which makes the grid smooth.
+#   2. every particle looks at the cells around it. It takes on some of their velocity, which makes the fluid thick. Where there are too many
+#      particles, it is pushed away, and where there are too few, such as at the surface, it is drawn in.
 #
 # All particles also attract each other from afar, which pulls the blob together. The blob moves by itself because a few muscles, places that attract
 # the particles around them, wander through it.
@@ -17,7 +17,8 @@ const SIDE, REACH = Int32(64), 1.5f0
 const CELL = 2REACH / SIDE
 # The radius of the blob at rest. Velocities are in units of the figure per step.
 const RADIUS = 0.7f0
-# The grid adds whole numbers. A velocity of 1 is this many.
+# The particles of a cell add up their velocities at the same time, which a graphics card can do only with whole numbers. So each velocity is multiplied
+# by this number, and its fraction is left out.
 const PARTS = 2.0f0^18
 const ONE = Int32(1)
 
@@ -45,10 +46,10 @@ function random(i, seed, k)
     return Float32(xor(bits, bits >> 16) >> 8) / 2.0f0^24
 end
 
-# Each cell takes in a share of its neighbors along x, then along y, and then along z. `grid` has the density, where 1 is that of the fluid at rest,
-# and the density times the velocity.
+# Each cell takes the mean of itself and its neighbors, first along x, then along y, and then along z. The near ones count more. `grid` has the
+# density, where 1 is that of the fluid at rest, and the density times the velocity.
 function smooth_x(now, x, y, z)
-    ## So many particles does a cell have in a ball of all of them.
+    ## How many particles a cell has on average when all of them form a ball.
     at_rest = length(now.positions) * CELL^3 / (4.0f0 / 3 * Float32(pi) * RADIUS^3)
     return (; grid = shares(k -> (cell = Vec4f(now.found[near(x + k), y, z]); Vec4f(cell[1], cell[2] / PARTS, cell[3] / PARTS, cell[4] / PARTS) / at_rest)))
 end
@@ -57,7 +58,7 @@ smooth_z(now, x, y, z) = (; grid = shares(k -> now.grid[x, y, near(z + k)]))
 shares(at) = (at(-2ONE) + at(2ONE)) / 16 + (at(-ONE) + at(ONE)) / 4 + 0.375f0 * at(Int32(0))
 near(x) = clamp(x, ONE, SIDE)
 
-# The grid at a place between the middles of eight cells, and how its density changes along x, y and z.
+# What the grid has at any place, mixed from the eight cells around it, and how the density changes there along x, y and z.
 function look(now, place)
     at = clamp.((place .+ REACH) ./ CELL .+ 0.5f0, 1.0f0, Float32(SIDE) - 0.001f0)
     low = unsafe_trunc.(Int32, at)
@@ -83,10 +84,10 @@ function move(now, i)
     cell, slope = look(now, place)
     density = cell[1]
 
-    ## The particles around it take it along.
+    ## The particles around it carry it along.
     around = Vec3f(cell[2], cell[3], cell[4]) / max(density, 0.001f0)
     velocity += now.thickness * min(5 * density, 1.0f0) * (around - velocity)
-    ## Out of where it is too full, and into where the others are.
+    ## If there are too many particles here, it is pushed to where there are fewer. If there are too few, it is drawn to where there are more.
     velocity -= now.pressure * clamp(density - 1, -0.6f0, 8.0f0) / max(density, 0.3f0) * slope
     ## All others attract it: for a ball, this is a force that grows with the distance from the middle.
     velocity -= now.gravity * place
@@ -104,13 +105,16 @@ function move(now, i)
     ## The pointer pushes what is near it.
     velocity += 0.3f0 * exp(-sum(abs2, place - now.pointer) / 0.05f0) * (now.push - velocity) * (sum(abs2, now.push) > 0)
     velocity *= 0.96f0
-    ## Not farther than a cell in one step.
+    ## In one step, it moves by less than a cell.
     velocity *= min(1.0f0, 0.8f0 * CELL / (length_of(velocity) + 1.0f-6))
     velocity *= now.alive * (1 - now.pull)
 
-    ## Each particle also trembles, which smooths out folds. The fuller it is around it, the more: so the flat scatter plot soon becomes thick.
-    shake = Vec3f(random(i, time, ONE), random(i, time, 2ONE), random(i, time, 3ONE)) .- 0.5f0
-    place += velocity + (0.004f0 + 0.012f0 * clamp(density - 1, 0.0f0, 3.0f0)) * now.alive * (1 - now.pull) * shake
+    ## Each particle also wanders at random, which smooths out folds. The fuller it is around it, the more: so the flat scatter plot soon becomes thick.
+    ## It takes another way only every 30 steps, and not all particles do so in the same step. With a new way in each step, the particle that is in front
+    ## of the others at a place would change all the time, and the colors would flicker.
+    turns = floor(now.clock[1] / 30 + random(i, 0.0f0, ONE))
+    wander = Vec3f(random(i, turns, ONE), random(i, turns, 2ONE), random(i, turns, 3ONE)) .- 0.5f0
+    place += velocity + (0.0008f0 + 0.0024f0 * clamp(density - 1, 0.0f0, 3.0f0)) * now.alive * (1 - now.pull) * wander
     place += now.pull * (now.places[i] - place)
     return (; positions = Point3f(place), velocity)
 end
@@ -118,7 +122,7 @@ end
 # The color is a step of its own, because a shader can use at most 8 arrays in a browser.
 function glow(now, i)
     slope = look(now, now.positions[i])[2]
-    ## The surface is where the density changes most, and it looks to where the density falls. Light from the upper left falls on it, and
+    ## The surface is where the density changes most, and it faces the side where the density falls. Light from the upper left falls on it, and
     ## what moves fast glows.
     steep = length_of(slope)
     surface = clamp(6 * steep - 0.2f0, 0.0f0, 1.0f0)
