@@ -406,6 +406,8 @@ function is_read(attribute::At{Attribute}, features::Features)
     ## A sphere needs no triangles.
     features & BALL != 0 && key(attribute) in (name"corner", name"normal") && return false
     features & FROM_TEXTURE != 0 && key(attribute) == name"color" && return false
+    ## Only light needs to know where a triangle faces.
+    features & LIT == 0 && key(attribute) == name"normal" && return false
     ## A plain shape needs its triangles in place of its outline.
     features & SOLID != 0 && key(attribute) in (name"outline", name"outlines") && return false
     features & SOLID == 0 && key(attribute) == name"triangles" && return false
@@ -457,6 +459,18 @@ function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::S
     text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> ", name, t": array<")
     source.element == DECIMAL ? text!(bytes, t"f32") : text!(bytes, t"u32")
     text!(bytes, t">;\n")
+    if key(attribute) == name"position"
+        ## The number of coordinates is in the place of the single value, so that plots in 2D and 3D have the same shader.
+        text!(bytes, t"fn position_count() -> u32 { return select(arrayLength(&position) / 2, arrayLength(&position) / 3, plot.position.x > 2); }\n")
+        text!(bytes, t"fn position_at(i: u32) -> vec3f { let first = select(2 * i, 3 * i, plot.position.x > 2); return vec3f(")
+        for k in 0:2
+            k == 2 && text!(bytes, t"select(0, ")
+            source.element == WHOLE && text!(bytes, t"f32")
+            text!(bytes, t"(position[first + ", k, t"]), ")
+        end
+        text!(bytes, t"plot.position.x > 2)); }\n")
+        return nothing
+    end
     width = source.element == BYTES ? 1 : source.width
     text!(bytes, t"fn ", name, t"_count() -> u32 { return arrayLength(&", name, t") / ", width, t"u; }\n")
     text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return ")
