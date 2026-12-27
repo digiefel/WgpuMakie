@@ -690,7 +690,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
         end
         pipeline, own_group = plot.pipeline, plot.group
         if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
+            features = features_of(core, plot) & ~(HARD | SEE_THROUGH | LISTED | THINNED | PAINTED) | NUMBERS
             pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
             if plot.way != ALL_PIECES
                 own_group = plot.selection.rest[2]

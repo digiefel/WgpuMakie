@@ -931,6 +931,8 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     end
     scene = figure.scenes[number]
     scene.exists = true
+    ## The message has no `moves` if the user can't move the scene, for example while a tool waits for a drag.
+    scene.moves = (0, 0, 0, 0)
     for _ in 2:count
         field = name!(r)
         if field == name"name"

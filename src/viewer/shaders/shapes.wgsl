@@ -255,11 +255,17 @@ fn fill_color(in: Corner) -> vec4f {
   //#end
   //#else
   //#if ROUND
+  //#if NUMBERS
+  let away = (in.at.xy - in.circle.xy) * in.circle.zw;
+  if (dot(away, away) > 1) { discard; }
+  out.part = numbered(in.piece);
+  //#else
   let x = (in.at.x - in.circle.x + SAMPLES_X) * in.circle.z;
   let y = (in.at.y - in.circle.y + SAMPLES_Y) * in.circle.w;
   out.samples = mask(x * x + y * y < vec4f(1));
   if (out.samples == 0) { discard; }
   out.color = vec4f(in.color.rgb, 1);
+  //#end
   //#else
   let fill = fill_color(in);
   // The stroke lies outside the shape, or inside it if its width is negative.

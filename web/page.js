@@ -200,7 +200,9 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   let inside = false
   const enter = now => { inside = now; tell(INSIDE, +now) }
   on(canvas, 'pointerenter', () => enter(true))
-  on(canvas, 'pointerleave', () => enter(false))
+  on(canvas, 'pointerleave', event => isTouch(event) || enter(false))
+  // A finger leaves the canvas whenever it lifts, but the user can still want a button of the bar. So the bar stays until a touch elsewhere.
+  on(window, 'pointerdown', event => { if (inside && isTouch(event) && event.target !== canvas) enter(false) }, { capture: true })
   on(canvas, 'contextmenu', event => event.preventDefault())
   // A scroll zooms in Julia, so the connection delays the frame. In Chromium, with a small figure:
   //

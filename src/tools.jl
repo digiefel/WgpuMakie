@@ -260,11 +260,14 @@ end
 
 # ## Tooltips
 
+# Makie turns this off for the parts of an axis, such as its ticks.
+is_inspectable(plot) = !(haskey(plot, :inspectable) && plot.inspectable[] === false)
+
 # The text about the point nearest to `pointer`, and where that point is in the figure.
 function tooltip_at(screen, pointer)
     ## The tools' own plots are no part of the figure, so `pieces_near` leaves them out.
     for (plot, index) in pieces_near(screen, pointer, TOOLTIP_REACH)
-        (haskey(plot, :inspectable) && plot.inspectable[] === false) && continue
+        is_inspectable(plot) || continue
         found = nearest_point(plot, index, pointer)
         isnothing(found) && continue
         index, value, place = found
@@ -351,7 +354,7 @@ end
 # Collect the points in `area` of the plots that draw markers or a line.
 add_points!(points, plots, plot::AbstractPlot, area) = foreach(child -> add_points!(points, plots, child, area), plot.plots)
 function add_points!(points, plots, plot::Union{Scatter, Lines}, area)
-    is_free = plot.visible[] && plot.space[] === :data && !(haskey(plot, :inspectable) && plot.inspectable[] === false)
+    is_free = plot.visible[] && plot.space[] === :data && is_inspectable(plot)
     is_free || return
     places = Makie.apply_transform_and_model(plot, plot.positions[])
     inside = findall(place -> all(minimum(area) .<= place[Vec(1, 2)] .<= maximum(area)), places)
@@ -472,8 +475,9 @@ end
 function click!(screen, place)
     editor = _editor(screen)
     isnothing(editor) && return
-    found = iterate(pieces_near(screen, place, TOOLTIP_REACH))
-    plot, index = isnothing(found) ? (nothing, nothing) : found[1]
+    pieces = pieces_near(screen, place, TOOLTIP_REACH)
+    found = findfirst(((plot, _),) -> is_inspectable(plot), pieces)
+    plot, index = isnothing(found) ? (nothing, nothing) : pieces[found]
     Base.invokelatest(editor, Dict{String, Any}("cmd" => "select", "plot_id" => isnothing(plot) ? nothing : objectid(plot), "index" => index))
     return
 end
@@ -540,7 +544,8 @@ function press!(tools::Tools, screen, place)
         isnothing(row) || (tools.adds = new_marks(tools)[row])
         return true
     end
-    button = button_at(tools, place)
+    ## The first tap on a touchscreen comes before the bar shows, so it can't be meant for a button.
+    button = tools.bar.visible[] ? button_at(tools, place) : nothing
     tools.on_bar = !isnothing(button)
     if tools.on_bar
         tools.buttons[button].press!(tools, screen)

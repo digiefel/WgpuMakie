@@ -551,8 +551,18 @@ function take_events!(screen::Screen)
             ## Their scenes are new, so nothing else tells the description about them.
             mark!(screen.description)
         end
-        (!isnothing(screen.tools) && use!(screen.tools, screen, event)) && continue
-        take_event!(screen, Makie.events(screen.scene), event)
+        ## An event that fails must not stop those after it. If Makie doesn't hear that the user released a button, a drag never ends.
+        is_used = try
+            !isnothing(screen.tools) && use!(screen.tools, screen, event)
+        catch error
+            @error "A tool over the figure failed" exception = (error, catch_backtrace())
+            false
+        end
+        try
+            is_used || take_event!(screen, Makie.events(screen.scene), event)
+        catch error
+            @error "A listener of the figure's events failed" exception = (error, catch_backtrace())
+        end
     end
     return
 end
