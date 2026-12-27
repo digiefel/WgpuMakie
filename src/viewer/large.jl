@@ -110,9 +110,9 @@
 # pixels and an M1 Pro:
 #
 #                                                         all pieces    from the newest on
-#     line, noise around a curve, dashed, opacity 0.3     414             8.3
-#     line, noise around a curve, opaque                   34             5.1
-#     line, random walk, opaque                             7.5           4.1
+#     line, noise around a curve, dashed, opacity 0.3     414             8.4
+#     line, noise around a curve, opaque                   34             4.5
+#     line, random walk, opaque                             7.5           3.9
 #     circles of 9 pixels along a noisy curve, 0.3         33             5.5
 #     circles of 9 pixels at random places, 0.3            21            15
 #     stars of 20 pixels at random places, 0.3            190           100
