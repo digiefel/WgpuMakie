@@ -160,6 +160,7 @@ export async function showPictures(stage, ...names) {
 export const scrolling = {
   pause: 35, // how far a locked section scrolls while a finished picture stands still
   change: 60, // how far it scrolls from one picture to the next
+  code: 120, // the same if code shows on the way
   pull: 0.15, // how close the next picture must be for the page to go on to it, as a part of a change: 0 is never
   each: true, // whether one swipe stops at the next picture, however fast it is
   follow: 0.4, // how many seconds the picture of a locked section is behind the page
@@ -167,6 +168,16 @@ export const scrolling = {
   move: 1.1, // how many seconds an arrow key takes for each window height
 }
 const EVEN = 60, FAST = 52, ways = new Map()
+/**
+ * The way between two steps with code. The picture stands still while the title gives way to the code, moves from 0.16 to 0.78 of the way, and stands still
+ * again until the next title is there. With `data-end="0.72"` the code leaves when that share of the movement is over.
+ *
+ *     way        0     0.1      0.16                    0.78     0.9    1
+ *     text       title ──▶ code ──────────────────────────── ──▶  title
+ *     picture    still          moves                    still
+ */
+export const MOVES = { from: 0.16, to: 0.78 }
+const endOf = code => MOVES.from + (MOVES.to - MOVES.from) * Number(code.dataset.end ?? 1)
 /** The first and the last step of each card. */
 function spans(stage) {
   let next = 0
@@ -180,13 +191,14 @@ function spans(stage) {
  *   of the page moves as soon as the page scrolls. The lock holds up to the last step, and the rest of the page scrolls freely.
  * - With `data-steps`, for a section without cards, the moment follows the page evenly.
  * - Otherwise it also follows the page evenly and faster, from the first card to the last.
- * A card stays for one step, or up to the step `data-until`.
+ * A card stays for one step, or up to the step `data-until`. With an element `.code` between two cards, that code shows on the way from one step to the next.
  */
 export function way(section) {
   if (ways.has(section)) return ways.get(section)
   const stage = section.querySelector('.stage'), even = 'steps' in section.dataset, count = spans(stage).at(-1)?.[1] + 1 || (canDraw ? Number(section.dataset.steps) : 1)
   const locked = 'lock' in section.dataset, main = section.parentElement
-  const lengths = () => locked ? [scrolling.pause, scrolling.change] : [0, even ? EVEN : FAST]
+  const codes = [...stage.querySelectorAll('.code')]
+  const lengths = () => locked ? [scrolling.pause, codes.length ? scrolling.code : scrolling.change] : [0, even ? EVEN : FAST]
   // The first pause of a locked section is left out.
   const skipped = () => locked ? scrolling.pause : 0
   let made = []
@@ -215,7 +227,10 @@ export function way(section) {
       put(last ? main : section, 'rest picture', top, last ? 0 : 100 + pauses)
       put(last ? main : section, 'lock', middle, last ? 0 : 1).style.scrollSnapStop = scrolling.each ? 'always' : 'normal'
       // The page may also end anywhere between two pictures, so there is a place at each hundredth of the window.
-      for (let at = 1; !last && at < pause / 2 + change + pause / 2; at++) put(section, 'lock', middle + at, 1)
+      // The arrow keys and a fast swipe also stop where the code is there and the picture begins to move.
+      const stop = codes[k] && Math.round(pause / 2 + MOVES.from * change)
+      if (stop) put(section, 'rest', middle + stop, 100)
+      for (let at = 1; !last && at < pause / 2 + change + pause / 2; at++) put(section, 'lock', middle + at, 1).style.scrollSnapStop = at === stop ? 'always' : 'normal'
     }
     if (locked) document.documentElement.classList.toggle('snaps', scrolling.pull > 0)
   }
@@ -225,6 +240,11 @@ export function way(section) {
     return between(k + between((place - k * (pause + change) - pause) / change, 0, 1), 0, count - 1)
   }
   momentOf.layOut = layOut
+  // Where the page is when the movement of `codes[k]` begins, and when it ends.
+  momentOf.movement = k => {
+    const [pause, change] = lengths(), top = section.getBoundingClientRect().top + scrollY
+    return [MOVES.from, endOf(codes[k])].map(share => Math.round(top + (k * (pause + change) + pause + share * change - skipped()) * stage.offsetHeight / 100))
+  }
   ways.set(section, momentOf)
   layOut()
   return momentOf
@@ -237,21 +257,27 @@ export function way(section) {
  * moves by itself. Returns a function that asks for one more picture.
  */
 export function present(section, draw) {
-  const stage = section.querySelector('.stage'), cards = [...stage.querySelectorAll('.card')], steps = spans(stage), momentOf = way(section)
+  const stage = section.querySelector('.stage'), cards = [...stage.querySelectorAll('.card')], steps = spans(stage), momentOf = way(section), codes = [...stage.querySelectorAll('.code')]
+  const show = (el, seen, away) => { el.style.opacity = between(seen, 0, 1); el.style.translate = `0 calc(${-away} * var(--travel, 40px))`; el.inert = seen < 0.5 }
   const follow = 'lock' in section.dataset ? scrolling.follow : scrolling.followFreely
   let shown
   const wake = loop(stage, (now, passed) => {
     const goal = still ? Math.round(momentOf()) : momentOf()
     shown ??= goal
-    shown += (goal - shown) * (still ? 1 : 1 - Math.exp(-passed / follow))
+    shown += (goal - shown) * (still ? 1 : 1 - Math.exp(-passed / (section.classList.contains('plays') ? 0.05 : follow)))
     if (Math.abs(goal - shown) < 0.001) shown = goal
     const pictures = stage.querySelectorAll('.still')
     cards.forEach((card, k) => {
-      const away = shown - between(shown, ...steps[k]), seen = between(1 - (Math.abs(away) - 0.12) / 0.25, 0, 1)
-      card.style.opacity = seen
-      card.style.translate = `0 calc(${-away} * var(--travel, 40px))`
-      card.inert = seen < 0.5
+      const away = shown - between(shown, ...steps[k])
+      show(card, codes.length ? 1 - (Math.abs(away) - 0.02) / 0.08 : 1 - (Math.abs(away) - 0.12) / 0.25, codes.length ? 4 * away : away)
     })
+    let showsCode = false
+    codes.forEach((code, k) => {
+      const comes = (shown - k - 0.08) / 0.07, leaves = (endOf(code) + 0.1 - (shown - k)) / 0.07, seen = Math.min(comes, leaves)
+      show(code, seen, comes < 1 ? comes - 1 : leaves < 1 ? 1 - leaves : 0)
+      showsCode ||= seen > 0.5
+    })
+    if (codes.length) document.documentElement.classList.toggle('shows-code', showsCode)
     pictures.forEach((picture, k) => { picture.style.opacity = between(1 - (Math.abs(shown - k) - 0.12) / 0.25, 0, 1) })
     return draw(shown, now) || shown !== goal
   })

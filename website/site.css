@@ -52,11 +52,19 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .card { position: absolute; left: var(--side); top: 50%; width: min(440px, 34vw); transform: translateY(-50%); opacity: 0; }
 .card > * + * { margin-top: 24px; }
 .card p { font-size: 19px; line-height: 1.45; }
-/* The code beside the stars. Its longest line has 43 letters, each 0.6 times as wide as the text is high, and always fits. */
-#stars .card { container-type: inline-size; }
-#stars pre { font-size: min(13px, 100cqw / 26.2); line-height: 1.7; color: #b4b4c0; overflow: visible; }
-/* What the number above the code is called there. */
-#stars pre i { font-style: normal; color: #8ea4ff; }
+/* Code that shows while a transition runs. Its longest line has 43 letters, each 0.6 times as wide as the text is high, and always fits. */
+.code { position: absolute; left: var(--side); top: 50%; transform: translateY(-50%); opacity: 0; font-size: min(14px, 1.29vw); line-height: 1.7; color: #b4b4c0; overflow: visible; }
+.code pre { font: inherit; font-family: JuliaMono, monospace; line-height: inherit; overflow: visible; }
+.player { display: flex; gap: 8px; margin-top: 22px; }
+.player button { width: 36px; height: 36px; padding: 9px; border: 0; border-radius: 50%; background: #202027; color: var(--ink); cursor: pointer; transition: background .2s; }
+.player button:hover { background: #3a3a45; }
+.player button:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
+.player :is(.play, .pause) { background: #8ea4ff; color: var(--ground); }
+.player :is(.play, .pause):hover { background: #c3cfff; }
+.player svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.player .play svg { fill: currentColor; }
+/* The name of a number that the reader can change. */
+.code i { font-style: normal; color: #8ea4ff; }
 .card.first { opacity: 1; width: min(560px, 42vw); }
 .card.first > * { animation: rise .9s .9s both cubic-bezier(.2, .7, .2, 1); }
 .card.first > :nth-child(2) { animation-delay: 1s; }
@@ -172,7 +180,7 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 .step { position: fixed; z-index: 3; left: 50%; translate: -50%; width: 40px; height: 40px; padding: 10px; border: 0; border-radius: 50%; background: rgb(32 32 39 / .82); color: var(--ink); cursor: pointer; transition: background .2s, opacity .2s; }
 .step:hover { background: #3a3a45; }
 .step:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
-.step:disabled, .loads .step { opacity: 0; pointer-events: none; }
+.step:disabled, .loads .step, .shows-code .down { opacity: 0; pointer-events: none; }
 /* When scrolling begins, the lower button comes, and its arrow falls into it a little later. */
 html:not(.loads) .down { animation: pop .55s .3s backwards cubic-bezier(.3, 1.9, .5, 1); }
 html:not(.loads) .down svg { animation: drop .5s .45s backwards cubic-bezier(.3, 1.6, .5, 1); }
@@ -241,10 +249,12 @@ footer a:hover { color: var(--ink); }
   .title { display: block; }
   .live { font-size: 16px; }
   /* From the top: title, figure, code. The figure is 390 x 700 units, with its axes from 182 above its middle to 100 below. */
-  #stars { --travel: 12px; --above: calc(50% + min(46.7vw, 26svh)); --below: calc(50% + min(25.6vw, 14.3svh)); }
-  #stars .card:not(.first) { inset: 0; pointer-events: none; }
-  #stars .card h2 { position: absolute; left: var(--side); right: var(--side); bottom: calc(var(--above) + 16px); }
-  #stars .card pre { font-size: min(11px, 100cqw / 26.2); line-height: 1.35; position: absolute; left: var(--side); right: var(--side); top: calc(var(--below) + 10px); margin: 0; pointer-events: auto; }
+  #stars { --travel: 12px; --above: calc(50% + min(46.7vw, 26svh)); }
+  #stars h2.card { bottom: calc(var(--above) + 16px); pointer-events: none; }
+  .code { top: auto; right: var(--side); bottom: 84px; transform: none; font-size: 11px; line-height: 1.35; }
+  /* In the place of the button that scrolls down. */
+  .player { position: absolute; top: 100%; left: 50%; translate: -50%; margin-top: 12px; }
+  .player button { width: 42px; height: 42px; padding: 11px; }
   .title .live { margin-top: 8px; }
   .grid { flex: none; height: 150vw; }
   #flat .grid { height: 146vw; margin-top: 1vh; }
