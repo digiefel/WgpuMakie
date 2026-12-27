@@ -19,7 +19,7 @@ step!(; seconds = 1.4, hold = 2.2) do f
     points!(example!(f, (350, 140), (580, 450)))
     say!(f, "This line of Julia draws a scatter plot.")
 end
-const STATIONS = (("Makie", "computes the plot"), ("WgpuMakie", "says what to draw"), ("Graphics card", "computes the pixels"))
+const STATIONS = (("Makie", "computes the plot"), ("WgpuMakie", "sends draw commands"), ("Graphics card", "computes the pixels"))
 function stations!(f, shown; lit = 0)
     for (k, (name, does)) in enumerate(STATIONS)
         k <= shown || continue
@@ -39,11 +39,11 @@ end
 step!(f -> row!(f, 0; code = false); seconds = 1.2, hold = 0)
 step!(; seconds = 1.2, hold = 0.4) do f
     row!(f, 0)
-    say!(f, "What happens between the line and the picture?")
+    say!(f, "What happens between this code and the finished plot?")
 end
 foreach(k -> step!(; seconds = 0.7, hold = k == 3 ? 2.2 : 0.6) do f
     row!(f, k)
-    say!(f, "What happens between the line and the picture?")
+    say!(f, "What happens between this code and the finished plot?")
 end, 1:3)
 
 # ## Points and attributes
@@ -274,5 +274,5 @@ step!(; seconds = 1.2, hold = 1.2) do f
 end
 step!(; seconds = 1, hold = 3) do f
     recipes!(f, 1)
-    say!(f, "Each one breaks down into a few primitives.")
+    say!(f, "Each of them draws its plot with a few primitives.")
 end
