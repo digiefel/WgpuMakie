@@ -171,27 +171,32 @@ fn inside_outline(in: Corner, uv: vec2f, share: f32) -> f32 {
 fn inside_formula(in: Corner, uv: vec2f) -> f32 {
   let half = 0.5 * plot.filled * in.pixels;
   let p = (uv - 0.5) * in.pixels;
+  // DirectX's compiler wants one `return` after the `switch`, none inside.
+  var inside: f32;
   switch u32(plot.shape) {
     case 1, 6 {
       let d = abs(p) - half;
-      return -(length(max(d, vec2f(0))) + min(max(d.x, d.y), 0));
+      inside = -(length(max(d, vec2f(0))) + min(max(d.x, d.y), 0));
     }
     // A rectangle with round corners, of 0.2 of its size.
     case 2 {
       let radius = 0.4 * min(half.x, half.y);
       let d = abs(p) - half + radius;
-      return radius - length(max(d, vec2f(0))) - min(max(d.x, d.y), 0);
+      inside = radius - length(max(d, vec2f(0))) - min(max(d.x, d.y), 0);
     }
     case 4 {
       let size = 2 * min(half.x, half.y);
       let q = p / size;
       let sides = 1.4142135 * vec2f(q.x - q.y, q.x + q.y);
-      return -max(max(abs(sides.x), abs(sides.y)) - 0.35355338, q.y) * size;
+      inside = -max(max(abs(sides.x), abs(sides.y)) - 0.35355338, q.y) * size;
     }
     // A circle, or an ellipse if the marker is wider than high. The nearest point of an ellipse is found by Newton's
     // method. See https://iquilezles.org/articles/ellipsedist.
     default {
-      if (abs(half.x - half.y) < 0.01) { return half.x - length(p); }
+      if (abs(half.x - half.y) < 0.01) {
+        inside = half.x - length(p);
+        break;
+      }
       let place = abs(p);
       let q = half * (place - half);
       var angle = normalize(select(vec2f(1, 0.01), vec2f(0.01, 1), q.x < q.y));
@@ -204,9 +209,10 @@ fn inside_formula(in: Corner, uv: vec2f) -> f32 {
         angle = vec2f(angle.x * b - angle.y * a, angle.y * b + angle.x * a) / c;
       }
       let far = length(place - half * angle);
-      return select(far, -far, dot(place / half, place / half) > 1);
+      inside = select(far, -far, dot(place / half, place / half) > 1);
     }
   }
+  return inside;
 }
 //#end
 // How much of a pixel at this place the shape covers, and how far the place lies inside of the shape, in pixels, negative outside.
