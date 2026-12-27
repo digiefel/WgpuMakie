@@ -21,6 +21,10 @@ h1 { font-size: clamp(46px, 6.4vw, 96px); }
 h2 { font-size: clamp(30px, 3.6vw, 52px); }
 pre { font: 15px/1.65 JuliaMono, monospace; font-variant-ligatures: none; overflow-x: auto; }
 pre b { font-weight: 400; color: var(--dim); }
+/* A number in the code that the reader can change. */
+.number { font: inherit; color: #8ea4ff; background: none; border: 0; padding: 8px 4px; margin: -8px -4px; box-sizing: content-box; text-decoration: underline dashed 1px; text-underline-offset: .2em; cursor: ew-resize; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
+.number:hover, .number:focus { text-decoration-style: solid; outline: none; }
+.number:focus { cursor: text; }
 a { color: inherit; }
 
 /* A section that stays in place while the reader scrolls through it. */
@@ -48,6 +52,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .card { position: absolute; left: var(--side); top: 50%; width: min(440px, 34vw); transform: translateY(-50%); opacity: 0; }
 .card > * + * { margin-top: 24px; }
 .card p { font-size: 19px; line-height: 1.45; }
+#stars pre { font-size: 14px; line-height: 1.55; }
 .card.first { opacity: 1; width: min(560px, 42vw); }
 .card.first > * { animation: rise .9s .9s both cubic-bezier(.2, .7, .2, 1); }
 .card.first > :nth-child(2) { animation-delay: 1s; }
@@ -231,11 +236,11 @@ footer a:hover { color: var(--ink); }
   #show .card, .title { top: 60px; bottom: auto; }
   .title { display: block; }
   .live { font-size: 16px; }
-  /* From the top: title, figure, code. The figure is 390 x 700 units, with its axes from 182 above its middle to 190 below. */
-  #stars { --travel: 12px; --above: calc(50% + min(46.7vw, 26svh)); --below: calc(50% + min(48.7vw, 27.1svh)); }
+  /* From the top: title, figure, code. The figure is 390 x 700 units, with its axes from 182 above its middle to 82 below. */
+  #stars { --travel: 12px; --above: calc(50% + min(46.7vw, 26svh)); --below: calc(50% + min(21vw, 11.7svh)); }
   #stars .card:not(.first) { inset: 0; pointer-events: none; }
   #stars .card h2 { position: absolute; left: var(--side); right: var(--side); bottom: calc(var(--above) + 16px); }
-  #stars .card pre { position: absolute; left: var(--side); right: var(--side); top: calc(var(--below) + 10px); margin: 0; pointer-events: auto; }
+  #stars .card pre { font-size: 10.5px; line-height: 1.35; position: absolute; left: var(--side); right: var(--side); top: calc(var(--below) + 10px); margin: 0; pointer-events: auto; }
   .title .live { margin-top: 8px; }
   .grid { flex: none; height: 150vw; }
   #flat .grid { height: 146vw; margin-top: 1vh; }

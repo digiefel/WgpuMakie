@@ -24,21 +24,41 @@
     </div>
     <div class="card">
       <h2>Explore large datasets, then present them</h2>
-      <pre>ax = Axis(fig[1, 1]; xreversed = true)
-scatter!(ax, longitude, latitude;
-    color, markersize)</pre>
+      <pre>radius = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">
+
+<b>function</b> unroll(star, sky, moment, radius)
+    bend = 1 - moment
+    lon, lat = bend .* deg2rad.(sky)
+    middle = radius / bend - radius
+    r = middle + norm(star)^bend * radius^moment
+
+    x = r * cos(lat) * sin(lon)
+    y = r * sin(lat)
+    z = middle - r * cos(lat) * cos(lon)
+    <b>return</b> Point3f(x, y, z)
+<b>end</b></pre>
     </div>
     <div class="card">
       <h2>With animated transitions</h2>
-      <pre>ax = Axis(fig[1, 1]; yreversed = true)
-scatter!(ax, colour, brightness;
-    color, markersize)</pre>
+      <pre>duration = <input class="number" name="duration" aria-label="duration" inputmode="decimal" autocomplete="off" value="2.0" data-least="0.5" data-most="8" data-step="0.1">
+
+play!(fig; duration) <b>do</b>
+    stars[1] = colour
+    stars[2] = brightness
+<b>end</b></pre>
     </div>
     <div class="card">
       <h2>Even between different types of plots</h2>
-      <pre>barplot!(fig[1, 1], counts)
-barplot!(fig[2, 2], counts2;
-    direction = :x)</pre>
+      <pre>flight = <input class="number" name="flight" aria-label="flight" inputmode="decimal" autocomplete="off" value="0.25" data-least="0.02" data-most="0.3" data-step="0.01">
+
+<b>function</b> fly(from, to, start, moment, flight)
+    way = clamp((moment - start) / flight, 0, 1)
+    <b>return</b> from + way^2 * (to - from)
+<b>end</b>
+
+<b>function</b> has_arrived(start, moment, flight)
+    <b>return</b> moment > start + flight
+<b>end</b></pre>
     </div>
   </div>
 </section>
@@ -100,7 +120,7 @@ barplot!(fig[2, 2], counts2;
 
 <section class="columns free" id="size">
   <div>
-    <h2>The renderer behind all of this is 94 kB<span class="note" tabindex="0" role="note" aria-label="About this size">*<small>Compressed with gzip. Unpacked, it is 270 kB. The data of the figures comes on top: about 30 kB for a small plot. The other three are also minified and compressed with gzip: three.js 0.188 with only what points, lines and lit surfaces need, ECharts 6.1 and Plotly.js 4.4 in full.</small></span></h2>
+    <h2>The renderer fits in 100 kB<span class="note" tabindex="0" role="note" aria-label="About this size">*<small>Compressed with gzip. Unpacked, it is 260 kB. The data of the figures comes on top: about 30 kB for a small plot. The other three are also minified and compressed with gzip: three.js 0.188 with only what points, lines and lit surfaces need, ECharts 6.1 and Plotly.js 4.4 in full.</small></span></h2>
     <p class="measured" data-measured></p>
   </div>
   <div>

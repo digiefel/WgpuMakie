@@ -24,7 +24,12 @@ const kilobytes = Math.round(sizeOf('figures/viewer.js') / 1000), core = read('.
 // The two WebAssembly files are the two long texts in `viewer.js`. What is left without them is JavaScript.
 const unpacked = Math.round((core + String(read('figures/viewer.js')).replace(/'[A-Za-z0-9+/=]{1000,}'/g, '').length) / 10000) * 10
 const put = (text, [before, after]) => { if (!before.test(text)) throw new Error(`index.html has no ${before}.`); return text.replace(before, after) }
+if (kilobytes > 100) throw new Error(`The renderer has ${kilobytes} kB, but its title on the website says that it fits in 100 kB.`)
+// The functions beside the stars are those that move them.
+const shown = [...home.matchAll(/<pre>[a-z]+ = <input[^>]*>\n\n(.*?)<\/pre>/gs)].map(([, code]) => code.replace(/<\/?b>/g, '')).filter(code => !code.startsWith('play!'))
+if (!shown.length) throw new Error('index.html has no functions beside the stars.')
+for (const code of shown) if (!String(read('scripts/stars.jl')).includes(`\n${code}\n`)) throw new Error(`scripts/stars.jl has another version of this code in index.html:\n${code}`)
 writeFileSync(new URL('index.html', site), [
-  [/all of this is \d+ kB/, `all of this is ${kilobytes} kB`], [/Unpacked, it is \d+ kB/, `Unpacked, it is ${unpacked} kB`],
+  [/Unpacked, it is \d+ kB/, `Unpacked, it is ${unpacked} kB`],
   [/--kb:\d+"><dt>WgpuMakie<\/dt><dd>\d+ kB/, `--kb:${kilobytes}"><dt>WgpuMakie</dt><dd>${kilobytes} kB`],
 ].reduce(put, home))
