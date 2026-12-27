@@ -5,7 +5,7 @@ struct Corner {
   //#if PICTURE
   @location(0) uv: vec2f,
   //#else
-  @location(0) color: vec4f,
+  @location(4) color: vec4f,
   //#end
   //#if WORLD
   @location(1) place: vec3f,
@@ -24,7 +24,7 @@ struct Corner {
   p.z = select(0, p.z, p.z == p.z);
   out.at = to_clip(p);
   // The triangles keep the order of drawing among themselves, so all have one layer.
-  out.at.z = piece_depth(0, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);
+  out.at.z = piece_depth(0, out.at.z, out.at.w, plot.depth_shift);
   //#if PICTURE
   out.uv = (plot.uv_transform * vec4f(uv_at(i), 1, 0)).xy;
   //#else
@@ -48,13 +48,12 @@ struct Corner {
   if (is_cut(in.place)) { discard; }
   //#end
   //#if PICTURE
-  out.color = final_color(picture_at(in.uv));
+  if (uses(PICTURE)) { out.color = picture_at(in.uv); }
   //#else
-  out.color = final_color(in.color);
+  if (lacks(PICTURE)) { out.color = in.color; }
   //#end
-  //#if PRESENCE
+  out.color = final_color(out.color);
   out.color.a *= plot.presence;
-  //#end
   if (out.color.a <= 0) { discard; }
   //#if NUMBERS
   if (out.color.a <= FAINT) { discard; }
@@ -67,7 +66,7 @@ struct Corner {
   //#end
   //#end
   //#if LIT
-  out.color = vec4f(lit(out.color.rgb, in.place, in.normal), out.color.a);
+  if (uses(LIT)) { out.color = vec4f(lit(out.color.rgb, in.place, in.normal), out.color.a); }
   //#end
   //#if PAINTED
   out.color = repaint(out.color, plot.presence, in.at, vec2f(0), 0);

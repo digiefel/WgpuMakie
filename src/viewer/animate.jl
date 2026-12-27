@@ -239,7 +239,12 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
             array, part = arrays[k], figure.arrays[arrays[k].number]
             old = part.is_kept || part.is_shared ? UInt32(0) : part.buffer
             leave_buffer!(core, part)
-            part.is_first = false
+            ## No shader may write into a buffer with two copies.
+            if old != 0 && part.has_copies
+                push!(core.unused, old)
+                old = UInt32(0)
+            end
+            part.is_first = part.has_copies = false
             arrays[k] = AnimatedArray(array.number, old, array.bytes)
             part.buffer = array.spare
             part.made += 1

@@ -6,31 +6,41 @@
 #     //#if DASHES
 #     edge = max(edge, distance_to_dash(…));
 #     //#end
+#
+# A webpage with many plots would compile many shaders then. So one shader can draw several small plots of a figure, or of a webpage, and has what all of them
+# need. If one has a colormap and the other doesn't, the shader has the lines for both cases and asks for each plot which of them it needs:
+#
+#     plots                                    shader
+#     letters                                  letters
+#     letters, circles                         letters + circles
+#     letters, circles, circles with a map     letters + circles + colormap
+#
+# `pipeline_for_several!` in `frame.jl` makes these shaders.
 
-# The features, one bit each: clip planes, colors from a colormap, colors from a picture, dashes, sharp edges for a plot
-# without transparency, shapes from curves, a stroke or a glow around shapes, the three computations of `lengths.wgsl`, a plot
+# The features, one bit each: clip planes, colors from a colormap, colors from a picture, dashes, a plot without transparency
+# whose shader finds what it covers of a pixel, shapes from curves, a stroke or a glow around shapes, the three computations of `lengths.wgsl`, a plot
 # that appears or disappears, what `mix.wgsl` mixes (places of points or colors), a text that is written, and the numbers of
 # the pieces in place of their colors: see `draw_numbers!`. The next row has light on surfaces, places in the scene for light
 # or clip planes, plots that are see-through in any order (`draw_transparent!`), depths that the shader finds itself, voxels, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
-# are places in the colormap, and surfaces inside each other. The last row is for large plots (`large.jl`): depths by the order of
-# drawing, a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
-# line, and the choice of its points; a marker with sharp edges that is a plain rectangle; and at last a plot of which only the nearest
+# are places in the colormap, and surfaces inside each other. The last row is mostly for large plots (`large.jl`): a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
+# line, and the choice of its points; `SOLID`, a line or a marker whose triangles are all drawn whole, because nothing shows through them; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
 # `sorted.wgsl`, the one that drops markers of the last frame that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
 # and the second of these two. `PAINTED` is a plot whose colors a function changes: see `paint.jl`. `FROM_TEXTURE` is a volume
 # with its values in a texture, for which the graphics card mixes them. `ROUND` is a circle with sharp edges and no
-# stroke, and `REVERSED` a plot whose last marker is drawn first. `BALL` is a mesh
-# that is a sphere: see `meshes.wgsl`. `LIMITS` is the computation of `limits.wgsl`.
+# stroke. `BALL` is a mesh
+# that is a sphere: see `meshes.wgsl`. `LIMITS` is the computation of `limits.wgsl`. `UNDER` is a line whose last segment is drawn first, and each
+# other one under those before it.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
-    "LIT", "WORLD", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "LAYERS", "LISTED", "THINNED", "TESTS", "BLOCKS", "CHOOSES", "SQUARE", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "REVERSED", "FROM_TEXTURE", "BALL", "LIMITS")
+    "LIT", "WORLD", "LISTED", "THINNED", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
+    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
-    LIT, WORLD, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    LAYERS, LISTED, THINNED, TESTS, BLOCKS, CHOOSES, SQUARE, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, REVERSED, FROM_TEXTURE, BALL, LIMITS = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    LIT, WORLD, LISTED, THINNED, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
+    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # The core has the text of each file once, and leaves out what a plot doesn't need when it writes a shader. In place of a line `//#if`, `//#else` or
 # `//#end`, the text has *marks*, characters that a shader never has. `with` begins lines for plots that have a feature, `without` lines for those that
@@ -49,6 +59,12 @@ const PRIVATE = 0xe000
 mark(byte) = Char(PRIVATE + byte)
 as_bytes(text::String) = UInt8[c >= mark(0) ? UInt8(UInt32(c) - PRIVATE) : UInt8(c) for c in text]
 
+# `uses(CURVES)` becomes `uses(32u)`, with the bit of the feature.
+function asks_for_feature(call)
+    name, feature = match(r"(\w+)\((\w+)\)", call)
+    return "$name($(1 << (findfirst(==(feature), FEATURES)::Int - 1))u)"
+end
+
 # The text of the file `name`, with marks and without comments and indentation. This runs while Julia compiles the package.
 function marked_text(name)
     path = joinpath(@__DIR__, "shaders", name)
@@ -65,7 +81,7 @@ function marked_text(name)
             pop!(open)
             print(text, mark(END_MARK))
         else
-            line = strip(first(split(line, "//")))
+            line = replace(strip(first(split(line, "//"))), r"\b(uses|lacks)\((\w+)\)" => asks_for_feature)
             isempty(line) || println(text, line)
         end
     end
@@ -87,7 +103,7 @@ end
 const NAME = r"\b[A-Za-z_]\w*"
 # The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. `painted` is the function of a painter. The last three are the functions that the
 # graphics card starts.
-const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "COVERS", "lengths", "list", "farthest", "bits", "blocks", "Block", "pixels", "limits", "painted", "values", "mixer", "vs", "fs", "main"]
+const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "given_color", "COVERS", "uses", "lacks", "lengths", "list", "farthest", "bits", "blocks", "Block", "pixels", "limits", "painted", "values", "mixer", "vs", "fs", "main"]
 
 # Give each name that `texts` declare a short one, the shortest to those that come most often. `kept` keep theirs.
 function short_names(texts::Vector{String}, kept)
@@ -148,8 +164,8 @@ end
     end
 end
 
-# Write the lines of a marked text for a plot with these features.
-function text!(bytes::List{UInt8}, text::Constants{UInt8}, features::Features)
+# Write the lines of a marked text for plots of which some have the features `with` and some lack the features `without`.
+function text!(bytes::List{UInt8}, text::Constants{UInt8}, with::Features, without::Features = ~with)
     ## How many marks are open, and which one of them hides the lines, or 0.
     open = hiding = 0
     for byte in text
@@ -158,8 +174,8 @@ function text!(bytes::List{UInt8}, text::Constants{UInt8}, features::Features)
             open -= 1
         elseif byte >= WITH_MARK
             open += 1
-            has_feature = (features >> (byte & 0x3f)) & 1 == 1
-            hiding == 0 && has_feature != (byte < WITHOUT_MARK) && (hiding = open)
+            features = byte < WITHOUT_MARK ? with : without
+            hiding == 0 && (features >> (byte & 0x3f)) & 1 == 0 && (hiding = open)
         elseif hiding == 0
             push!(bytes, byte)
         end

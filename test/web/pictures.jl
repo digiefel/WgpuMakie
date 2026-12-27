@@ -37,6 +37,8 @@ function depths()
     ax = Axis3(fig[1, 1])
     surface!(ax, r, r, heights)
     mesh!(ax, Sphere(Point3f(0, 0, 0.5), 0.3f0); color = (:red, 0.5), transparency = true)
+    ## A browser allows 8 arrays for the corners of a plot, so these markers differ in all that they can.
+    scatter!(ax, [Point3f(x, -x, 0.8) for x in r]; color = 1:16, markersize = range(6, 20; length = 16), rotation = range(0, 3; length = 16), marker = :hexagon)
     meshscatter!(LScene(fig[1, 2]; show_axis = false), [Point3f(i, j, 0) for i in 1:3 for j in 1:3]; color = 1:9, markersize = 0.4)
     values = [Float32(exp(-3(x^2 + y^2 + z^2))) for x in r, y in r, z in r]
     volume!(LScene(fig[2, 1]; show_axis = false), -1 .. 1, -1 .. 1, -1 .. 1, values; algorithm = :absorption, absorption = 4.0f0)
@@ -44,12 +46,13 @@ function depths()
     return fig, () -> (heights[] = -heights[])
 end
 
-# So many markers that the hidden ones are left out, and a line that is drawn with fewer points.
+# So many markers that the hidden ones are left out, a line that is drawn with fewer points, and one with transparency that is drawn from its end on.
 function large_plots()
     random = Xoshiro(1)
     fig = Figure(size = (400, 300))
     ax = Axis(fig[1, 1])
     lines!(ax, range(-3, 3; length = 100_000), randn(random, 100_000); linewidth = 2)
+    lines!(ax, range(-3, 3; length = 30_000), 1 .+ randn(random, 30_000) ./ 2; color = (:orange, 0.4), linestyle = :dash, linewidth = 3)
     ## Markers beside each other have nearly the same color, so their edges look the same with any graphics driver.
     points = randn(random, Point2f, 260_000) ./ 2
     scatter!(ax, points; color = first.(points), marker = Rect, markersize = 4)

@@ -13,24 +13,26 @@ struct Scene {
   px: f32,
   //#if LIT
   light_count: f32,
-  ambient: vec3f,
+  ambient: vec4f,
   lights: array<Light, 64>,
   //#end
 }
 //#if LIT
-// See `Scene` in `figure.jl`.
+// See `Scene` in `figure.jl`. The fourth numbers are those after `_and_`. With `vec3f` in this struct, every shader with light took 70 ms longer to compile
+// on a Mac.
 struct Light {
-  color: vec3f,
-  kind: f32,
-  place: vec3f,
-  first: f32,
-  direction: vec3f,
-  second: f32,
-  side: vec3f,
-  other_side: vec3f,
+  color_and_kind: vec4f,
+  place_and_first: vec4f,
+  direction_and_second: vec4f,
+  side: vec4f,
+  other_side: vec4f,
 }
 //#end
 @group(0) @binding(0) var<uniform> scene: Scene;
+
+// A shader can draw several plots of which only some have a feature, such as a colormap. `//#if VALUES` then has what those with one need, and the `//#else`
+// that belongs to it what the others need, and both parts are in the shader. So a part that does harm to the others asks with `uses(VALUES)` or
+// `lacks(VALUES)` which plot this is. In a shader for one plot alone, the answer is always yes, because the shader has only the part for that plot.
 
 fn to_clip(p: vec3f) -> vec4f { return scene.to_clip[u32(plot.space)] * (plot.model * vec4f(p, 1)); }
 fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
@@ -39,37 +41,37 @@ fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * sce
 fn is_point(p: vec3f) -> bool { return all(p == p) && all(abs(p) < vec3f(1e30)); }
 
 // The depth in the picture, from 0 to `w`. `z` is the depth of Makie's cameras, from -w to w. A point at the very edge of
-// what the camera shows stays in the picture, whichever way the numbers are rounded: Makie puts labels there.
+// what the camera shows stays in the picture, whichever way the numbers are rounded: Makie puts labels there. A plot with `overdraw` is in front of all others.
 fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {
   let depth = 0.5 * z + 0.5 * w + w * shift;
   let shown = clamp(depth, 0, max(w, 0));
-  return select(depth, shown, abs(depth - shown) <= 1e-6 * w);
+  if (abs(depth - shown) > 1e-6 * w) { return depth; }
+  return select(shown, 0, plot.overdraw > 0);
 }
 
-// The depth of a corner of a piece, from 0 to `w`: `z`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
-// all at one depth, and draws what comes later over the rest. If a figure has many markers there, each piece gets a *layer*,
+// The depth of a corner of a piece, from 0 to `w`: that of `picture_depth`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
+// all at one depth, and draws what comes later over the rest. If a figure has many pieces there, each one gets a *layer*,
 // its number in the order of drawing, and a higher layer is nearer: see `large.jl`.
-//#if LAYERS
-// Decimal numbers next to each other differ by 1 in their bits, so each of 200 million layers has a depth of its own, four
-// such steps nearer than the layer below.
-fn piece_depth(piece: u32, z: f32, w: f32) -> f32 {
+fn has_layers() -> bool { return plot.layers.x >= 0; }
+fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
+  if (!has_layers() || plot.overdraw > 0) { return picture_depth(z, w, shift); }
+  // Decimal numbers next to each other differ by 1 in their bits, so each of 200 million layers has a depth of its own, four
+  // such steps nearer than the layer below.
   return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
 }
-// The depth without layers.
-fn depth_without_layers(z: f32) -> f32 { return plot.layers.z; }
-//#else
-fn piece_depth(piece: u32, z: f32, w: f32) -> f32 { return z; }
-fn depth_without_layers(z: f32) -> f32 { return z; }
-//#end
+// The depth that decides how much a transparent color counts. That of a plot with `overdraw` counts as one in the middle, because 21 layers at depth 0 are too much
+// for the numbers of the picture.
+fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, has_layers()), 0.5, plot.overdraw > 0); }
 
-// Which piece to draw. If a large plot leaves out some of its pieces, `list` has the others: their count, and then their numbers. `DROPPED`
-// stands for one that is not drawn after all.
+// The piece that is drawn as number `i` of `count`. If a large plot leaves out some of its pieces, `list` has the others: their count, and then
+// their numbers. `DROPPED` stands for one that is not drawn after all.
 const DROPPED = 0xffffffffu;
-//#if LISTED
-fn listed(i: u32) -> u32 { return list[1 + i]; }
-//#else
-fn listed(i: u32) -> u32 { return i; }
-//#end
+fn drawn(i: u32, count: u32) -> u32 {
+  //#if LISTED
+  if (uses(LISTED)) { return list[1 + i]; }
+  //#end
+  return select(i, count - 1 - i, plot.last_first > 0);
+}
 
 // A corner outside of the picture, for a piece that is not drawn.
 const NOWHERE = vec4f(2, 2, 2, 1);
@@ -108,23 +110,30 @@ fn color_of(value: f32) -> vec4f {
   if (value < low) { return plot.lowclip; }
   if (value > high) { return plot.highclip; }
   if (!(value >= low && value <= high)) { return plot.nan_color; }
-  let last = arrayLength(&colormap) - 1u;
-  let at = clamp((value - low) / max(high - low, 1e-20), 0, 1) * f32(last);
-  if (plot.nearest > 0) { return colormap_at(min(u32(at + 0.5), last)); }
-  let below = min(u32(at), last);
-  return mix(colormap_at(below), colormap_at(min(below + 1u, last)), at - f32(below));
+  return colormap_at(u32((value - low) / max(high - low, 1e-20) * f32(arrayLength(&colormap) - 1u) + 0.5));
 }
-fn final_color(value: vec4f) -> vec4f { return color_of(value.x); }
 // Whether the color of a value outside of the range, or of a missing one, has no opacity. The colormap is not needed for this.
-fn shows_nothing(value: vec4f) -> bool {
-  if (value.x < plot.colorrange.x) { return plot.lowclip.a <= 0; }
-  if (value.x > plot.colorrange.y) { return plot.highclip.a <= 0; }
-  return !(value.x >= plot.colorrange.x && value.x <= plot.colorrange.y) && plot.nan_color.a <= 0;
+fn value_shows_nothing(value: f32) -> bool {
+  if (value < plot.colorrange.x) { return plot.lowclip.a <= 0; }
+  if (value > plot.colorrange.y) { return plot.highclip.a <= 0; }
+  return !(value >= plot.colorrange.x && value <= plot.colorrange.y) && plot.nan_color.a <= 0;
 }
-//#else
-fn final_color(color: vec4f) -> vec4f { return color; }
-fn shows_nothing(color: vec4f) -> bool { return color.a <= 0; }
 //#end
+// The color of a piece from what `color_at` gives: a color, or a value in the place of its red.
+fn final_color(given: vec4f) -> vec4f {
+  var color = given;
+  //#if VALUES
+  if (uses(VALUES)) { color = color_of(given.x); }
+  //#end
+  return color;
+}
+fn shows_nothing(given: vec4f) -> bool {
+  var nothing = given.a <= 0;
+  //#if VALUES
+  if (uses(VALUES)) { nothing = value_shows_nothing(given.x); }
+  //#end
+  return nothing;
+}
 
 //#if PICTURE
 // The color or the value of the picture at `uv`, from (0, 0) to (1, 1): of the nearest place, or mixed from four.
@@ -185,10 +194,7 @@ struct Painted {
   @builtin(frag_depth) depth: f32,
   //#end
   //#if HARD
-  //#if SQUARE
-  //#else
   @builtin(sample_mask) samples: u32,
-  //#end
   //#end
 }
 
@@ -199,8 +205,8 @@ const FAINT = 0.1;
 //#end
 
 //#if HARD
-// The four places in a pixel where the graphics card keeps a color and a depth, in pixels from its center. A marker or
-// a line without transparency covers some of them and leaves the others. So the background doesn't show between two
+// The four places in a pixel where the graphics card keeps a color and a depth, in pixels from its center. A marker
+// without transparency covers some of them and leaves the others. So the background doesn't show between two
 // that overlap, whatever the order they are drawn in.
 const SAMPLES_X = vec4f(-0.125, 0.375, -0.375, 0.125);
 const SAMPLES_Y = vec4f(-0.375, -0.125, 0.125, 0.375);

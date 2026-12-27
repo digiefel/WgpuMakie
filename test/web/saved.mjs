@@ -225,6 +225,8 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
       for (const plot of empty.content[0].scene.plots) plot.change({ positions: new Float32Array(points) })
       viewer.draw(empty)
     }
+    // The canvas keeps the picture before while two are unfinished.
+    while (viewer.draw(empty)) await new Promise(requestAnimationFrame)
     return [empty]
   }`), 'filled')
   check('JavaScript reads the points that it sent', await page.evaluate(async () => {

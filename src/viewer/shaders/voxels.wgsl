@@ -113,9 +113,7 @@ fn axis_of(ts: vec3f, t: f32) -> vec3f {
   }
   if (first < 0) { discard; }
   var color = vec4f(sum / max(1 - left, 1e-6), 1 - left);
-  //#if PRESENCE
   color.a *= plot.presence;
-  //#end
   //#if NUMBERS
   if (color.a <= FAINT) { discard; }
   out.part = numbered(piece);
