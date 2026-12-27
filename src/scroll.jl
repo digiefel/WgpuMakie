@@ -94,3 +94,22 @@ function find_movable!(description, figure)
     end
     return
 end
+
+# ## Contents that scroll
+#
+# A scene whose contents scroll has a camera with the fields `scroll_offset`, which says how far they are moved, and `scroll_limits`, such as the scene of a
+# `ScrollArea` of Grafico. `scroll_limits()` gives what the browser needs to scroll them at once under a finger, before Julia does, or `nothing` while they
+# must not scroll:
+#
+# - `up` and `down`: how far the contents can still move
+# - `coast_time`: after the finger lifts, the contents move on, and lose 63 % of their speed in this many seconds
+# - `drags`: the places in the figure where a control takes the drag of a finger, such as a handle
+function find_scrolls!(scrolls, scene::Scene)
+    camera = Makie.cameracontrols(scene)
+    if hasproperty(camera, :scroll_limits)
+        limits = camera.scroll_limits()
+        isnothing(limits) || (scrolls[objectid(scene)] = Float32[limits.up; limits.down; limits.coast_time; reduce(vcat, [[minimum(place)...; widths(place)...] for place in limits.drags]; init = Float32[])])
+    end
+    foreach(child -> find_scrolls!(scrolls, child), scene.children)
+    return scrolls
+end

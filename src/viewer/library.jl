@@ -123,6 +123,8 @@ The number of the scene that the user can move at a place of the last frame of `
 viewer_movable(core::Address, x::Float64, y::Float64) = movable_scene(At{Core}(core), x, y) % UInt32
 "Move what the scene `number` shows by `x` pixels to the right and `y` pixels down, before Makie does. `step` is the number of this step: see `move.jl`."
 viewer_shift(core::Address, step::UInt32, number::UInt32, x::Float64, y::Float64) = shift_scene!(At{Core}(core), step % Int, number % Int, x, y)
+"How long the contents of the scene `number` move on after a finger lifts, in seconds, or 0 if they are no contents that scroll."
+viewer_coast_time(core::Address, number::UInt32) = coast_time(At{Core}(core), number % Int)
 "Show `x_step` times the width and `y_step` times the height of the scene `number`, before Makie does. The point at (`x`, `y`) stays where it is."
 viewer_zoom(core::Address, step::UInt32, number::UInt32, x_step::Float64, y_step::Float64, x::Float64, y::Float64) =
     zoom_scene!(At{Core}(core), step % Int, number % Int, x_step, y_step, x, y)
@@ -134,5 +136,6 @@ const LIBRARY = [
     (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
     (viewer_movable, (Address, Float64, Float64)), (viewer_shift, (Address, UInt32, UInt32, Float64, Float64)),
+    (viewer_coast_time, (Address, UInt32)),
     (viewer_zoom, (Address, UInt32, UInt32, Float64, Float64, Float64, Float64)),
 ]
