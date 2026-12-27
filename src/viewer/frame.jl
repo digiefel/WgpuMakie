@@ -387,8 +387,6 @@ function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
         ## The strip has the two corners at the sides of the segment twice.
         return round_corners(core.px * value_of(plot, kind, roles.share_of_width) * value_of(plot, kind, roles.largest) / 2) + 2
     end
-    ## With a rectangle that counts: see `shapes.wgsl`.
-    features_of(core, plot) & COUNTS != 0 && return 10
     is_filled = kind.pieces == EACH_POINT && features_of(core, plot) & SOLID != 0 && value_of(plot, kind, roles.shape) == 3
     return is_filled ? length(array_of(core, plot, roles.triangles)) : 4
 end

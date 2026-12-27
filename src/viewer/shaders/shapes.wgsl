@@ -40,31 +40,34 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
   let own = own_corner(corner);
+  //#if COUNTS
+  is_square = i % 3 == 2;
+  return corner_of(drawn(2 * (i / 3) + (i % 3 & 1), position_count()), own);
+  //#else
   return corner_of(drawn(i, position_count()), own);
+  //#end
 }
 
 //#if COUNTS
 // ## Where a marker counts
 //
 // If each marker is drawn under those before it, a pixel has a counter and takes no more markers once that is at 0: see "Plots from the newest piece on" in
-// `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So a marker has a second, smaller
-// rectangle inside of its shape. That one has no color, and only that one counts:
+// `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So after two markers, the graphics card
+// draws a square inside of the first one. It has no color, and only squares count:
 //
-//     ┌───────────┐      corners 0 to 3: the marker. They go clockwise, so the counters stay as they are.
-//     │  ╭─────╮  │      corners 6 to 9: the rectangle inside. They go counterclockwise.
-//     │  │     │  │      corners 4 and 5 lie on 3 and 6, because all triangles of a marker are one strip.
-//     │  ╰─────╯  │
-//     └───────────┘
+//     instance     0          1          2            3          4          5
+//     draws        marker 0   marker 1   square in 0  marker 2   marker 3   square in 2
+//     corners      clockwise  clockwise  counter-     clockwise  clockwise  counter-
+//                                        clockwise                          clockwise
 //
-// Without this, a shader with `discard` would do. But then the graphics card runs it for each marker on a full pixel, and a million circles take 26 ms and not 10.
-fn is_inside(corner: u32) -> bool { return corner > 4; }
+// The graphics card tells them apart by the direction of their corners. With a square for each marker, a pixel is full after fewer markers, but a million circles
+// have more corners, which take longer than that saves. And a shader that uses `discard` for the empty pixels takes 26 ms for them, because the graphics card
+// then runs it for each marker on a full pixel.
+var<private> is_square: bool;
 //#end
 
-//#if COUNTS
 fn corner_of(i: u32, number: u32) -> Corner {
-//#else
-fn corner_of(i: u32, corner: u32) -> Corner {
-//#end
+  var corner = number;
   var out: Corner;
   out.at = NOWHERE;
   //#if LISTED
@@ -101,7 +104,7 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   //#if COUNTS
   // A marker that is mirrored has its corners in the opposite order.
   let is_mirrored = (right.x * up.y - right.y * up.x) * size.x * size.y < 0;
-  let corner = select(min(number, 3u), max(number, 6u) - 6, is_inside(number)) ^ select(0u, 1u, is_mirrored == is_inside(number));
+  corner ^= select(0u, 1u, is_mirrored == is_square);
   //#end
   // Where the corner is, from the center of the marker, as a share of its size.
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
@@ -157,7 +160,7 @@ fn corner_of(i: u32, corner: u32) -> Corner {
     //#if COUNTS
     // The largest square inside of a circle. With 0.8 of the diameter and not 0.71, its corners stick out, and a smooth dense curve gets holes again. The
     // marker with shape 4, a small triangle, is rare and doesn't count.
-    if (is_inside(number)) {
+    if (is_square) {
       let share = select(select(0.7071, 1.0, plot.shape == 1 || plot.shape == 6), 0.0, plot.shape == 4);
       local = (side - 0.5) * plot.filled * share;
       out.pixels = vec2f(0);
@@ -344,7 +347,7 @@ fn fill_color(in: Corner) -> vec4f {
   to_right = dpdx(in.uv);
   to_below = dpdy(in.uv);
   //#if COUNTS
-  // The rectangle that counts has no color.
+  // The square that counts has no color.
   if (in.pixels.x == 0) { return out; }
   //#end
   let fill = fill_color(in);

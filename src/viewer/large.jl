@@ -681,11 +681,11 @@ function most_layers(core::At{Core}, plot::At{Plot})
     width = kind.pieces == EACH_SEGMENT ? core.px * value_of(plot, kind, roles.largest) * value_of(plot, kind, roles.share_of_width) :
         kind.pieces == EACH_PLACE || has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
     if features_of(core, plot) & COUNTS != 0
-        ## Each piece that counts covers the whole pixel, so n of them with the opacity a leave (1 - a)ⁿ of what is behind them. `darkness` is a little less
-        ## than -log(1 - a), so not more than exp(-OPACITIES) is left, which is 1 of 400.
+        ## If n markers with the opacity a cover a pixel, they leave (1 - a)ⁿ of what is behind them. `darkness` is a little less than -log(1 - a), so with this
+        ## n, not more than exp(-OPACITIES) is left, which is 1 of 400. Every second marker counts.
         opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence)
         darkness = opacity + opacity^2 / 2 + opacity^3 / 3
-        return darkness * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / darkness) : typemax(Int)
+        return darkness * 506 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / 2darkness) : typemax(Int)
     end
     opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * (kind.pieces == EACH_PLACE ? 1 : width / (width + 1))
     return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
@@ -826,7 +826,8 @@ function draw_round!(core::At{Core}, round::Int)
                 viewport!(core, scene)
             end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
-            draw!(list, plot.pipeline, plot.group, corners_of(core, plot, KINDS[plot.kind]), count)
+            ## Every second marker has a square that counts: see `shapes.wgsl`.
+            draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ 2 : count)
             first, pieces = false, pieces + count
         end
         counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
