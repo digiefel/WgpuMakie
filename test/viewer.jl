@@ -442,6 +442,21 @@ end
         end
     end
 
+    @testset "A dense plot looks the same without the pieces that nothing shows of: $name" for (name, add!) in (
+            "circles" => (scene, points, color) -> scatter!(scene, points; color, markersize = 12),
+            "spheres" => (scene, points, color) -> meshscatter!(scene, points; color, markersize = 0.05),
+            "circles and spheres" => (scene, points, color) -> (scatter!(scene, points[1:2:end]; color = color[1:2:end], markersize = 12); meshscatter!(scene, points[2:2:end]; color = color[2:2:end], markersize = 0.05)),
+        )
+        random = Makie.Random.Xoshiro(1)
+        points = 0.5f0 .* randn(random, Point3f, 40_000)
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        add!(ax, points, [RGBAf(p[1] + 0.5, p[2] + 0.5, p[3] + 0.5, 0.4) for p in points])
+        mesh!(ax, Rect3f(Point3f(-0.3), Vec3f(1)); color = :gray)
+        whole, short = [copy(draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000)]
+        @test maximum(maximum(abs.(Int.(a) .- Int.(b))) for (a, b) in zip(whole, short)) <= 3
+    end
+
     @testset "Plots that something shows through can hide, become opaque and come back" begin
         fig = Figure(size = (100, 100))
         ax = LScene(fig[1, 1]; show_axis = false)

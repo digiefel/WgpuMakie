@@ -509,6 +509,7 @@ function update!(core::At{Core}, plot::At{Plot})
         plot.pipeline, plot.drawn_with = pipeline, made
         group!(core, plot, kind, plot.group, pipeline, features)
         measures = TESTS | MEASURES | features & CUT
+        can_count(core, plot) && group!(core, plot, kind, plot.selection.rest, pipeline_for!(core, plot, kind, kind.shader, counting_features(core, plot)), counting_features(core, plot))
         plot.way == FARTHEST_FIRST && group!(core.commands, plot.selection.test, pipeline_for!(core, plot, kind, kind.shader, measures), resources!(core, plot, kind, measures))
     end
     if has_selection(plot)
@@ -717,6 +718,8 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
     if features & NUMBERS != 0
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, coverage, needed)
+    elseif features & COUNTS != 0
+        pipeline!(core.commands, id, core.shader, bindings; targets = (), topology, depth = Depth(DEPTH24_STENCIL8, COUNTS_DEPTHS, true))
     elseif features & UNDER != 0
         depth = counts_layers(core, plot, features) ? Depth(STENCIL8, COUNTS_DOWN, false) : NO_DEPTH
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, samples = 1, depth)
@@ -800,6 +803,7 @@ function draw_groups!(core::At{Core})
     for group in figure.groups
         groups += has_plots(core, group)
     end
+    count_near_pieces!(core)
     groups == 0 && return render!(list, Attachment(PICTURE_COLORS, SCREEN, true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
     core.rounds > 0 && draw_round!(core, 1)
     drawn = 0

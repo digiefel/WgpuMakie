@@ -64,7 +64,11 @@ fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
 const DROPPED = 0xffffffffu;
 fn drawn(i: u32, count: u32) -> u32 {
   //#if ORDERED
+  //#if COUNTS
+  return list[RUNS + list[run + 1] - 1 - i];
+  //#else
   return list[RUNS + list[run] + i];
+  //#end
   //#else
   //#if LISTED
   if (uses(LISTED)) { return list[1 + i]; }
@@ -76,7 +80,7 @@ fn drawn(i: u32, count: u32) -> u32 {
 // The number of a corner of the piece. If pieces are drawn from the farthest to the nearest, `list` has several *runs* of pieces, and the number of the
 // run is in the upper bits: see `order.wgsl`.
 //#if ORDERED
-const RUNS = 256u;
+const RUNS = 257u;
 var<private> run: u32;
 fn own_corner(i: u32) -> u32 {
   run = i >> 22;

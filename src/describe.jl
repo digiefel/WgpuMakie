@@ -999,7 +999,8 @@ function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), a
     ]
     uvs = attr[:uv][]
     isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, version(attr, :uv)))
-    return "meshes", append!(attributes, normals(attr, :normal), in_light(attr), plot_colors(attr))
+    append!(attributes, normals(attr, :normal), in_light(attr), plot_colors(attr))
+    return "meshes", push!(attributes, "faintest" => faintest(Dict(attributes)))
 end
 
 # The box around a mesh, and whether the mesh is a whole sphere, such as Makie's `Sphere`: all its points and normals are those of a sphere, and its

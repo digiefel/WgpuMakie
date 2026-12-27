@@ -4,7 +4,7 @@
 // the farthest piece of all plots are: `distances` has the largest of all numbers, and the largest of all their complements, because 0 is what
 // `order.wgsl` leaves there for the next frame.
 
-const RUNS = 256u;
+const RUNS = 257u;
 // A piece that is not drawn, and one that lies in front of all others.
 const MISSING = 0xffffffffu;
 const IN_FRONT = 0u;

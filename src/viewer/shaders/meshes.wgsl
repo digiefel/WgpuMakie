@@ -125,6 +125,16 @@ fn in_scene(at: vec2f, depth: f32) -> vec3f {
     high = min(at + (half + far) / k + room, vec2f(1));
     if (any(low >= high)) { return out; }
   } else if (middle.w + length(sides[3]) <= 0) { return out; }
+  //#if COUNTS
+  // A rectangle inside the sphere.
+  let sizes = abs(size_at(piece));
+  let share = 0.5 * 0.7071 * min(min(sizes.x, sizes.y), sizes.z) / max(max(sizes.x, sizes.y), sizes.z);
+  let inside = mix(low, high, 0.5 + share * vec2f(f32(corner >> 1) * 2 - 1, f32(corner & 1) * 2 - 1));
+  let depth = to_picture(out.center);
+  if (depth.w <= 0) { return out; }
+  out.at = vec4f(inside, depth.z / depth.w, 1);
+  return out;
+  //#end
   let place = mix(low, high, vec2f(f32(corner >> 1), f32(corner & 1)));
   out.at = vec4f(place, 0.5, 1);
   out.start = (in_scene(place, clamp(middle.z / max(middle.w, 1e-20), -1, 1)) - out.center) * across / volume;

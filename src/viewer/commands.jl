@@ -174,8 +174,9 @@ drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 
 # ## Textures
 
-# How a texture saves a pixel. A shader for `SCREEN_FORMAT` fits the screen, whose format the host knows. `STENCIL8` is a counter from 0 to 255.
-@enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 STENCIL8
+# How a texture saves a pixel. A shader for `SCREEN_FORMAT` fits the screen, whose format the host knows. `STENCIL8` is a counter from 0 to 255,
+# and `DEPTH24_STENCIL8` a depth with such a counter.
+@enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 STENCIL8 DEPTH24_STENCIL8
 
 # The texture that the user sees: a window, a canvas of a web page, or a picture that is saved.
 const SCREEN = 0
@@ -211,7 +212,8 @@ end
 @enum Topology::UInt32 TRIANGLES STRIP
 # Which depths draw: every depth, only a nearer one, or one that is as near. With the format `STENCIL8`, each pixel has a counter in place of a
 # depth: `COUNTS_DOWN` draws until it is at 0, one less each time, and `COUNTED` draws only where it is.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED
+# With `DEPTH24_STENCIL8`, `COUNTS_DEPTHS` counts down in the same way, and the texture keeps the farthest of the depths that it counted.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_DEPTHS
 # A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format
@@ -316,7 +318,7 @@ attachment(texture, resolved, clear) = Attachment(texture, resolved, true, clear
 
 """
 Start to draw on `attachments`, with the depths or counters in the texture `depth` if there is one. They start at
-`far`, or stay if it is `nothing`.
+`far`, or stay if it is `nothing`. With depths and counters, the depths start at 0, and the counters at `far` and are lost at the end.
 """
 function render!(list, attachments...; depth = NOTHING, far = nothing)
     return command!(list, RENDER, (depth, far !== nothing, far === nothing ? 0.0f0 : Float32(far), length(attachments))) do

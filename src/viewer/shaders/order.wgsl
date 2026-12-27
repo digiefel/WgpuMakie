@@ -16,7 +16,8 @@
 //     PLACE     each piece goes to the next place of its digit and block
 //
 // The first round reads `list` and writes `packed`, whose words have the upper digit of a piece and its number. The second round reads those and writes the
-// numbers of the pieces into `list`. The first 256 words of `list` say where the pieces of each upper digit begin.
+// numbers of the pieces into `list`. The first `RUNS` words of `list` say where the pieces of each upper digit begin,
+// and the word after each of those where they end.
 
 struct Places {
   count: u32,
@@ -36,7 +37,7 @@ struct Places {
 // Five numbers for each upper digit, which draw the run of pieces that begins there: see `order.jl`.
 @group(0) @binding(4) var<storage, read_write> draws: array<u32>;
 
-const RUNS = 256u;
+const RUNS = 257u;
 const MISSING = 0xffffffffu;
 const IN_FRONT = 0u;
 const BLOCK = 4096u;
@@ -174,9 +175,10 @@ fn add_digits(is_second: bool) {
   distances[1] = 0;
   let width = 1u << (8 - places.plot_bits - places.slice_bits);
   for (var digit = 0u; digit < 256; digit += width) {
-    list[digit] = starts[digit];
     var stop = sum;
     if (digit + width < 256) { stop = starts[digit + width]; }
+    list[digit] = starts[digit];
+    list[digit + 1] = stop;
     let count = stop - starts[digit];
     let plot = plot_of(digit);
     let times = places.times[plot / 4][plot % 4];

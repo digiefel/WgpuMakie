@@ -84,6 +84,10 @@ fn corner_of(i: u32, corner: u32) -> Corner {
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   local = plot.filled * (side - 0.5);
+  //#if COUNTS
+  // The square inside a circle. It lies inside the other shapes with a formula, or covers a little more of a triangle.
+  if (plot.shape != 1) { local *= 0.7071; }
+  //#end
   if (plot.shape == 3) {
     local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner);
   }
