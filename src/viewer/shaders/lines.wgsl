@@ -196,16 +196,14 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
       if (other.w > 1e-5) {
         others[e] = to_pixels(other);
         let next = select(along, away * (others[e] - joint) / max(distance(others[e], joint), 1e-6), distance(others[e], joint) > 1e-4);
-        // Both segments at the joint have to end at the same cut, or a hole stays between them.
+        // Both segments at the joint have to end at the same cut, or a hole stays between them. The compiler of Windows gives wrong numbers if the two kinds
+        // of cut leave the loop in two places.
         let forward = direction_at(select(i, i + 1, e == 1), length + distance(others[e], joint));
-        if (dot(along, forward) > 0.5 && dot(next, forward) > 0.5) {
-          ends[e] = joint + vec2f(-forward.y, forward.x) * side * wide;
-          directions[e] = forward;
-          continue;
-        }
-        if (dot(along, next) > 0.5) {
-          let half_turn = normalize(along + next);
-          ends[e] = joint + vec2f(-half_turn.y, half_turn.x) * side * wide / dot(half_turn, along);
+        let is_tiny = dot(along, forward) > 0.5 && dot(next, forward) > 0.5;
+        if (is_tiny || dot(along, next) > 0.5) {
+          let cut = select(normalize(along + next), forward, is_tiny);
+          ends[e] = joint + vec2f(-cut.y, cut.x) * side * wide / select(dot(cut, along), 1, is_tiny);
+          directions[e] = select(vec2f(0), forward, is_tiny);
           continue;
         }
         is_sharp[e] = true;
