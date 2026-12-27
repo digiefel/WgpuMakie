@@ -213,15 +213,14 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
     }
     ends[e] += across * side * wide + along * away * select(wide, 0.5 + past[e], is_straight[e]);
   }
-  let is_tiny = any(directions[0] != vec2f(0)) && any(directions[1] != vec2f(0));
-  if (is_tiny) {
+  if (any(directions[0] != vec2f(0)) && any(directions[1] != vec2f(0))) {
     along = normalize(directions[0] + directions[1]);
     across = vec2f(-along.y, along.x);
   }
-  // In a tight turn the two cuts meet before the edge of the line, and the segment ends there. The cuts of a tiny segment can meet only because
-  // of a rounded number, and ending there would leave a hole.
+  // In a tight turn the two cuts meet before the edge of the line, and the segment ends there. If they cross by less than the 1/256 of a pixel to which
+  // a graphics card rounds, it can be only a rounded number, and ending there would leave a hole.
   let gap = dot(ends[1] - ends[0], along);
-  if (gap < 0 && !is_tiny) {
+  if (gap < -1.0 / 256) {
     let until = length / (length - gap);
     ends[0] = mix(from_px, ends[0], until);
     ends[1] = mix(to_px, ends[1], until);
