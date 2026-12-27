@@ -106,11 +106,7 @@ fn is_visible(piece: u32) -> bool {
   low = clamp(low, vec2f(0), scene.size - 1);
   high = clamp(high, vec2f(0), scene.size - 1);
   // The graphics card may round the depth of the piece in another way, which must not hide the piece behind itself.
-  //#if LAYERS
-  nearest = bitcast<f32>(bitcast<u32>(nearest) - 2);
-  //#else
-  nearest -= 1e-6;
-  //#end
+  nearest = select(nearest - 1e-6, bitcast<f32>(bitcast<u32>(nearest) - 2), has_layers());
   let first = vec2u(scene.corner + low);
   let last = vec2u(scene.corner + high);
   // The smallest squares of which at most 4 x 4 cover the piece.

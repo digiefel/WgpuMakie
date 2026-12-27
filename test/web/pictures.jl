@@ -37,6 +37,8 @@ function depths()
     ax = Axis3(fig[1, 1])
     surface!(ax, r, r, heights)
     mesh!(ax, Sphere(Point3f(0, 0, 0.5), 0.3f0); color = (:red, 0.5), transparency = true)
+    ## A browser allows 8 arrays for the corners of a plot, so these markers differ in all that they can.
+    scatter!(ax, [Point3f(x, -x, 0.8) for x in r]; color = 1:16, markersize = range(6, 20; length = 16), rotation = range(0, 3; length = 16), marker = :hexagon)
     meshscatter!(LScene(fig[1, 2]; show_axis = false), [Point3f(i, j, 0) for i in 1:3 for j in 1:3]; color = 1:9, markersize = 0.4)
     values = [Float32(exp(-3(x^2 + y^2 + z^2))) for x in r, y in r, z in r]
     volume!(LScene(fig[2, 1]; show_axis = false), -1 .. 1, -1 .. 1, -1 .. 1, values; algorithm = :absorption, absorption = 4.0f0)

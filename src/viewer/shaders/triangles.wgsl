@@ -24,7 +24,7 @@ struct Corner {
   p.z = select(0, p.z, p.z == p.z);
   out.at = to_clip(p);
   // The triangles keep the order of drawing among themselves, so all have one layer.
-  out.at.z = piece_depth(0, picture_depth(out.at.z, out.at.w, plot.depth_shift), out.at.w);
+  out.at.z = piece_depth(0, out.at.z, out.at.w, plot.depth_shift);
   //#if PICTURE
   out.uv = (plot.uv_transform * vec4f(uv_at(i), 1, 0)).xy;
   //#else

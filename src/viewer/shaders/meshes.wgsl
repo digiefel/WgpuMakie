@@ -83,7 +83,7 @@ fn in_scene(at: vec2f, depth: f32) -> vec3f {
 }
 
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32) -> Corner {
-  let piece = listed(instance);
+  let piece = drawn(instance, position_count());
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;
@@ -175,7 +175,7 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
 }
 //#else
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Corner {
-  let piece = listed(instance);
+  let piece = drawn(instance, position_count());
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;

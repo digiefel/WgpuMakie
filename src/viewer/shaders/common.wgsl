@@ -46,30 +46,28 @@ fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {
   return select(depth, shown, abs(depth - shown) <= 1e-6 * w);
 }
 
-// The depth of a corner of a piece, from 0 to `w`: `z`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
-// all at one depth, and draws what comes later over the rest. If a figure has many markers there, each piece gets a *layer*,
+// The depth of a corner of a piece, from 0 to `w`: that of `picture_depth`, or the layer of the piece. Makie has flat plots, such as those of a 2D axis,
+// all at one depth, and draws what comes later over the rest. If a figure has many pieces there, each one gets a *layer*,
 // its number in the order of drawing, and a higher layer is nearer: see `large.jl`.
-//#if LAYERS
-// Decimal numbers next to each other differ by 1 in their bits, so each of 200 million layers has a depth of its own, four
-// such steps nearer than the layer below.
-fn piece_depth(piece: u32, z: f32, w: f32) -> f32 {
+fn has_layers() -> bool { return plot.layers.x >= 0; }
+fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
+  if (!has_layers()) { return picture_depth(z, w, shift); }
+  // Decimal numbers next to each other differ by 1 in their bits, so each of 200 million layers has a depth of its own, four
+  // such steps nearer than the layer below.
   return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
 }
-// The depth without layers.
-fn depth_without_layers(z: f32) -> f32 { return plot.layers.z; }
-//#else
-fn piece_depth(piece: u32, z: f32, w: f32) -> f32 { return z; }
-fn depth_without_layers(z: f32) -> f32 { return z; }
-//#end
+fn depth_without_layers(z: f32) -> f32 { return select(z, plot.layers.z, has_layers()); }
 
-// Which piece to draw. If a large plot leaves out some of its pieces, `list` has the others: their count, and then their numbers. `DROPPED`
-// stands for one that is not drawn after all.
+// The piece that is drawn as number `i` of `count`. If a large plot leaves out some of its pieces, `list` has the others: their count, and then
+// their numbers. `DROPPED` stands for one that is not drawn after all.
 const DROPPED = 0xffffffffu;
-//#if LISTED
-fn listed(i: u32) -> u32 { return list[1 + i]; }
-//#else
-fn listed(i: u32) -> u32 { return i; }
-//#end
+fn drawn(i: u32, count: u32) -> u32 {
+  //#if LISTED
+  return list[1 + i];
+  //#else
+  return select(i, count - 1 - i, plot.last_first > 0);
+  //#end
+}
 
 // A corner outside of the picture, for a piece that is not drawn.
 const NOWHERE = vec4f(2, 2, 2, 1);
@@ -185,10 +183,7 @@ struct Painted {
   @builtin(frag_depth) depth: f32,
   //#end
   //#if HARD
-  //#if SQUARE
-  //#else
   @builtin(sample_mask) samples: u32,
-  //#end
   //#end
 }
 
@@ -199,8 +194,8 @@ const FAINT = 0.1;
 //#end
 
 //#if HARD
-// The four places in a pixel where the graphics card keeps a color and a depth, in pixels from its center. A marker or
-// a line without transparency covers some of them and leaves the others. So the background doesn't show between two
+// The four places in a pixel where the graphics card keeps a color and a depth, in pixels from its center. A marker
+// without transparency covers some of them and leaves the others. So the background doesn't show between two
 // that overlap, whatever the order they are drawn in.
 const SAMPLES_X = vec4f(-0.125, 0.375, -0.375, 0.125);
 const SAMPLES_Y = vec4f(-0.375, -0.125, 0.125, 0.375);
