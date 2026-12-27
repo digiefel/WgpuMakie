@@ -95,6 +95,25 @@ fn around_circle(i: u32, count: u32) -> vec2f {
   return vec2f(-cos(angle), (2 * f32(i & 1) - 1) * sin(angle));
 }
 
+//#if SOLID
+//#else
+// The direction of a line at a point whose two segments are much shorter than a pixel, `both` pixels together. A coordinate is only exact to about
+// 1/10,000 of a pixel, so such a segment alone gives a wrong direction, and the cuts at its joints would leave holes. Points about a quarter of a pixel
+// away give the right one. Near an end of the line, the points on one side are enough. The result is 0 if the segments are longer, or if the line turns
+// before those points.
+fn direction_at(point: u32, joint: vec2f, both: f32) -> vec2f {
+  if (both > 0.125) { return vec2f(0); }
+  let steps = i32(min(0.5 / max(both, 1e-4), 1000)) + 1;
+  let i = i32(point);
+  let before = to_clip(point_at(u32(select(i, i - steps, has_point(i - steps)))));
+  let after = to_clip(point_at(u32(select(i, i + steps, has_point(i + steps)))));
+  if (before.w <= 1e-5 || after.w <= 1e-5) { return vec2f(0); }
+  let away = to_pixels(after) - to_pixels(before);
+  let far = length(away);
+  return select(vec2f(0), away / far, far > 0.125 && far < 2);
+}
+//#end
+
 fn corner_of(piece: u32, corner: u32) -> Corner {
   var out: Corner;
   out.at = NOWHERE;
@@ -139,8 +158,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let from_px = to_pixels(a);
   let to_px = to_pixels(b);
   let length = distance(from_px, to_px);
-  let along = select(vec2f(1, 0), (to_px - from_px) / length, length > 1e-4);
-  let across = vec2f(-along.y, along.x);
+  var along = select(vec2f(1, 0), (to_px - from_px) / length, length > 1e-4);
+  var across = vec2f(-along.y, along.x);
   let widths = scene.px * plot.share_of_width * vec2f(width_at(i), width_at(i + 1));
   //#if SOLID
   var width = select(widths.x, widths.y, at_second);
@@ -163,6 +182,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   // The other end of the segment before, and of the one after.
   var others = array<vec2f, 2>();
   var is_sharp = array<bool, 2>();
+  // The direction of the line at both ends, for a segment much shorter than a pixel.
+  var directions = array<vec2f, 2>();
   // A straight end stops at its point, or half a line width past it.
   let is_straight = vec2<bool>(!has_before && plot.cap != 2, !has_after && plot.cap != 2);
   let past = select(vec2f(0), half * plot.cap, is_straight);
@@ -174,6 +195,12 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
       let other = to_clip(point_at(select(i - 1, i + 2, e == 1)));
       if (other.w > 1e-5) {
         others[e] = to_pixels(other);
+        let forward = direction_at(select(i, i + 1, e == 1), joint, length + distance(others[e], joint));
+        if (dot(along, forward) > 0.5) {
+          ends[e] = joint + vec2f(-forward.y, forward.x) * side * wide;
+          directions[e] = forward;
+          continue;
+        }
         let next = select(along, away * (others[e] - joint) / max(distance(others[e], joint), 1e-6), distance(others[e], joint) > 1e-4);
         if (dot(along, next) > 0.5) {
           let half_turn = normalize(along + next);
@@ -185,9 +212,15 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
     }
     ends[e] += across * side * wide + along * away * select(wide, 0.5 + past[e], is_straight[e]);
   }
-  // In a tight turn the two cuts meet before the edge of the line, and the segment ends there.
+  let is_tiny = any(directions[0] != vec2f(0)) && any(directions[1] != vec2f(0));
+  if (is_tiny) {
+    along = normalize(directions[0] + directions[1]);
+    across = vec2f(-along.y, along.x);
+  }
+  // In a tight turn the two cuts meet before the edge of the line, and the segment ends there. The cuts of a tiny segment can meet only because
+  // of a rounded number, and ending there would leave a hole.
   let gap = dot(ends[1] - ends[0], along);
-  if (gap < 0) {
+  if (gap < 0 && !is_tiny) {
     let until = length / (length - gap);
     ends[0] = mix(from_px, ends[0], until);
     ends[1] = mix(to_px, ends[1], until);
@@ -279,7 +312,6 @@ fn share_of(in: Corner) -> f32 {
   // Of the four places in the pixel, the line gets as many as its share. The others keep their depth, so that what is behind them still shows.
   out.samples = mask(vec4f(0.125, 0.375, 0.625, 0.875) < vec4f(share));
   //#else
-  // A pixel without color counts too: see "Plots from the newest piece on" in `large.jl`.
   shown = share;
   color.a *= share;
   //#end
