@@ -119,9 +119,11 @@
 #
 # Two things make most of the difference between 10 and 26 ms for the noise: a short shader for the pixels, and few numbers that the corners pass to it.
 #
-# A graphics card is fastest if the shader for the pixels never leaves a pixel out. The one for lines gives those between two dashes no color, and
-# they count as well. But the empty corners of circles may not count: along a dense curve they can be all that a pixel gets before its counter is
-# at 0. So the shader for markers leaves them out. Opaque markers gain nothing, because the depth already skips what lies behind them.
+# A piece also counts at the pixels in its rectangle that it doesn't color. In a dense plot, the newest pieces can use up the counter of a pixel in this
+# way, and it would stay empty. Leaving such pixels out in the shader prevents that, and the shader for markers does so. For lines it is too slow: the
+# noise takes 21 ms then and not 8, because the graphics card can skip a full pixel only after its shader has run. So a line leaves a trace of its color
+# there, too faint to see, and a pixel whose counter is at 0 takes that color. The gaps between dashes stay empty. Opaque markers gain nothing from
+# all this, because the depth already skips what lies behind them.
 #
 # In space, a nearer piece can be older, so there a plot is drawn whole.
 

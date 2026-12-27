@@ -796,6 +796,28 @@ end
     end
 end
 
+@testset "A line has no holes where many points lie in one pixel" begin
+    count = 200_000
+    t = range(0, 1; length = count)
+    walk = cumsum(randn(Makie.Random.Xoshiro(1), count))
+    for (name, points) in ("a smooth curve" => Point2f.(t, sin.(20t)), "a random walk" => Point2f.(t, walk)), linewidth in (1.5, 6)
+        ## A line in one color, drawn whole, shows which pixels it covers.
+        frames = map((:black, fill(RGBAf(0, 0, 0, 1), count))) do color
+            fig = Figure(size = (300, 200))
+            ax = Axis(fig[1, 1])
+            hidedecorations!(ax)
+            lines!(ax, points; color, linewidth)
+            ## The segments of the first line have round ends, so the ends of the two lines differ. They lie outside.
+            xlims!(ax, 0.05, 0.95)
+            viewer = color == :black ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
+            copy(draw!(viewer, fig))
+        end
+        @testset "$name, $linewidth wide" begin
+            @test !any(((covered, seen),) -> is_color(covered, :black) && seen[1] > 100, zip(frames...))
+        end
+    end
+end
+
 @testset "A large plot looks the same without the pieces that are hidden" begin
     count = 2000
     ## Always the same numbers, because two pieces with the same depth at one place may give a pixel another color.
