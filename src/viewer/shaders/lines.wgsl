@@ -287,13 +287,14 @@ fn share_of(in: Corner) -> f32 {
   let half = in.within.z;
   let beyond = max(max(-in.within.x, in.within.x - in.length), 0);
   let away = sqrt(beyond * beyond + in.within.y * in.within.y);
-  // How much of the pixel lies between the two edges.
-  var share = clamp(half + 0.5 - away, 0, min(1, 2 * half));
+  // How much of the pixel lies between the two edges. Below 0, it lies outside.
+  let covered = min(half + 0.5 - away, min(1, 2 * half));
   let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
-  share *= shown.x * shown.y;
   //#if UNDER
   // A pixel at the corner of the segment, or on the side of the next one, keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`.
-  share = max(share, 1.0 / 256);
+  var share = max(covered * shown.x * shown.y, 1.0 / 256);
+  //#else
+  var share = max(covered * shown.x * shown.y, 0);
   //#end
   //#if DASHES
   share *= clamp(0.5 - distance_to_dash(in.periods, 2 * half), 0, 1);
