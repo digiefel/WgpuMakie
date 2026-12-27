@@ -308,7 +308,7 @@ function count_near_pieces!(core::At{Core})
         ordering.is_counted || continue
         made_for = mixed(made_for, ordering.list % UInt64)
         for k in ordering.plots
-            is_counted(core, figure.plots[k]) && (layers = max(layers, min(most_layers(core, figure.plots[k]), 255)))
+            is_counted(core, figure.plots[k]) && (layers = max(layers, min(cld(4 * min(most_layers(core, figure.plots[k]), 255), 3), 255)))
         end
     end
     made_for = mixed(made_for, layers % UInt64)

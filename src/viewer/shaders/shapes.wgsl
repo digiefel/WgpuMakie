@@ -386,7 +386,12 @@ fn fill_color(in: Corner) -> vec4f {
     //#end
     color = repaint(color, shown, at, vec2f(2 * in.uv.x - 1, 1 - 2 * in.uv.y), in.piece);
     //#end
+    //#if COUNTS
+    // A trace of the color, because the graphics card can skip a full pixel before its shader runs only if that has no `discard`.
+    color.a = max(color.a, 1e-5);
+    //#else
     if (color.a <= 0.001) { discard; }
+    //#end
     //#if NUMBERS
     if (color.a <= FAINT) { discard; }
     out.part = numbered(in.piece);
