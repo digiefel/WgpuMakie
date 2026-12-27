@@ -70,8 +70,8 @@ function three!(f, sentence; triangles = 0, filled = 0)
     end
     say!(f, sentence)
 end
-const TRIANGLES = "The graphics card only draws triangles. A section of a line, a letter and a marker are two each."
-const COLORS = "For every pixel in them, a shader computes the color."
+const TRIANGLES = "WgpuMakie draws this section of a line, this letter and this marker through two triangles each."
+const COLORS = "A shader then computes the color of every pixel that the triangles cover."
 step!(f -> three!(f, TRIANGLES); seconds = 1.2, hold = 1)
 step!(f -> three!(f, TRIANGLES; triangles = 1); seconds = 1, hold = 3)
 step!(f -> three!(f, COLORS; triangles = 1, filled = 1); seconds = 1.2, hold = 3)
@@ -109,8 +109,8 @@ function places!(f, sentence; filled)
     filled > 0 && txt!(f, "color", (1130, 662); size = 17, color = DIM, align = (:right, :center))
     say!(f, sentence)
 end
-step!(f -> places!(f, "For a circle, it tests whether four places in each pixel lie inside."; filled = 0); seconds = 1.4, hold = 3)
-step!(f -> places!(f, "Each place inside adds a quarter of the color, which makes the edge smooth."; filled = 1); seconds = 1, hold = 3.4)
+step!(f -> places!(f, "For this marker, the shader tests whether four places in each pixel lie inside the circle."; filled = 0); seconds = 1.4, hold = 3)
+step!(f -> places!(f, "Each place inside the circle adds a quarter of the color. This makes the edge smooth."; filled = 1); seconds = 1, hold = 3.4)
 
 """
 The axis on the way to one marker, for `share` from 0 to 1: its place goes from `RIGHT` to `CLOSE`, its limits to the 15 x 15 pixels around the
@@ -130,7 +130,7 @@ function closer!(f, share; ticks = false)
     return ax
 end
 const BARE = (; xticksvisible = false, yticksvisible = false, xticklabelsvisible = false, yticklabelsvisible = false, bottomspinevisible = false, leftspinevisible = false)
-const FORTY = "One command draws the same 4 corners 40 times, with another position each time."
+const FORTY = "One command draws all 40 markers: the same two triangles at 40 positions."
 close_pixels!(f; z = 0) = pixels!(f, "marker", Point2f(CLOSE[1]), ZOOM; z)
 step!(f -> (close_pixels!(f); say!(f, FORTY)); seconds = 0.6, hold = 0.2)
 # The marker itself takes the place of its pixels. The gaps between them must hide it at first.
@@ -150,8 +150,8 @@ step!(; seconds = 0.7, hold = 3) do f
     say!(f, FORTY)
 end
 
-# ## A letter is a list of curves
-slide!("A letter is a list of curves")
+# ## How a letter is drawn
+slide!("How a letter is drawn")
 const LETTER_BOX = (Point2f(190, 170), 430f0)
 on_letter(p) = LETTER_BOX[1] + Point2f(p[1], 1 - p[2]) * LETTER_BOX[2]
 rises((a, _, b)) = b[2] < a[2]
@@ -191,7 +191,7 @@ const LETTER_PIXELS = 12
 const LETTER_GRID = [Vec2f(i, j) / LETTER_PIXELS for j in 0:(LETTER_PIXELS - 1) for i in 0:(LETTER_PIXELS - 1)]
 const LETTER_SHARES = [covered_share(low, 1 / LETTER_PIXELS) for low in LETTER_GRID]
 letter_pixels!(f, share) = dots!(f, [on_letter(low .+ 0.5f0 / LETTER_PIXELS) for low in LETTER_GRID], "letter pixels"; color = [mix_colors("#17171d", INK, share * s) for s in LETTER_SHARES], marker = Rect, size = LETTER_BOX[2] / LETTER_PIXELS - 2)
-step!(f -> (letter!(f); say!(f, "A font describes each letter by its outline.")); seconds = 1.4, hold = 1.8)
+step!(f -> (letter!(f); say!(f, "This font stores the outline of each letter.")); seconds = 1.4, hold = 1.8)
 step!(; seconds = 1, hold = 3.6) do f
     letter!(f; controls = true)
     for (n, (color, what)) in enumerate(((INK, "start and end of a curve"), (ORANGE, "the point that bends it")))
@@ -199,28 +199,28 @@ step!(; seconds = 1, hold = 3.6) do f
         txt!(f, what, (782, 540 - 40 * (n - 1)); size = 20)
     end
     txt!(f, "$(length(CURVES)) curves", (753, 430); size = 26)
-    say!(f, "The outline is a list of curves, and three points describe each one.")
+    say!(f, "The outline consists of curves, and three points define each curve.")
 end
 step!(; seconds = 1, hold = 3) do f
     letter_pixels!(f, 0)
     letter!(f; ways = true)
-    for (n, (color, what)) in enumerate(((BLUE, "goes up"), (PINK, "goes down")))
+    for (n, (color, what)) in enumerate(((BLUE, "the outline goes up"), (PINK, "the outline goes down")))
         line!(f, [(748, 540 - 40 * (n - 1)), (772, 540 - 40 * (n - 1))], "key line $n"; color, width = 4)
         txt!(f, what, (782, 540 - 40 * (n - 1)); size = 20)
     end
-    say!(f, "The area between the curves is the letter.")
+    say!(f, "The outline encloses the area that has to be filled.")
 end
 step!(; seconds = 1, hold = 3.2) do f
     letter_pixels!(f, 1)
     letter!(f; ways = true, alpha = 0.8, width = 2)
-    say!(f, "Each pixel computes how much of it the curves enclose.")
+    say!(f, "For each pixel, a shader computes how much of it lies inside the outline.")
 end
 step!(; seconds = 1.2, hold = 3.2) do f
     letter_pixels!(f, 1)
     for (n, size) in enumerate((14, 28, 56, 112, 224))
         txt!(f, string(LETTER), ((700, 740, 800, 890, 1040)[n], 250); size, align = (:left, :baseline), name = "letter $n")
     end
-    say!(f, "The curves stay sharp at every size.")
+    say!(f, "So the letter is sharp at every size.")
 end
 
 # ## A million points
@@ -278,7 +278,7 @@ step!(; seconds = 1.2, hold = 2.4) do f
     whole!(f)
     say!(f, "This line has a million points.")
 end
-const ENLARGED = "Here are three pixels of its width, enlarged. Each holds 1,024 points."
+const ENLARGED = "This part of the line is three pixels wide on the screen. Each pixel has 1,024 points."
 step!(; seconds = 0.6, hold = 0.8) do f
     (x, y), (w, h) = whole!(f)
     frame!(f, (x - 4, y - 8), (w + 8, h + 16))
@@ -308,7 +308,7 @@ function blocks!(f; dots)
 end
 step!(; seconds = 1, hold = 2.2) do f
     columns!(f); walk!(f; alpha = 0.35); blocks!(f; dots = false)
-    say!(f, "The graphics card cuts the line into sections that are narrower than a pixel.")
+    say!(f, "The graphics card divides the line into sections that are narrower than a pixel.")
 end
 step!(; seconds = 1, hold = 3) do f
     columns!(f); walk!(f; alpha = 0.35); blocks!(f; dots = true)
@@ -327,8 +327,8 @@ function side_by_side!(f, width)
         txt!(f, what, (x, 610); size = 20, align = (:center, :center), color)
     end
 end
-step!(f -> (side_by_side!(f, 480); say!(f, "On the left are all the points, on the right those that it keeps.")); seconds = 1.2, hold = 2)
-step!(f -> (side_by_side!(f, 3); say!(f, "Three pixels wide, as on the screen, both look the same.")); seconds = 2.4, hold = 3)
+step!(f -> (side_by_side!(f, 480); say!(f, "The left line goes through all points, the right one only through those that were kept.")); seconds = 1.2, hold = 2)
+step!(f -> (side_by_side!(f, 3); say!(f, "At their real width of three pixels, both look the same.")); seconds = 2.4, hold = 3)
 
 # ## Between two figures
 slide!("Between two figures")
@@ -350,7 +350,7 @@ function between!(f, t; ways = true, formula = true)
 end
 step!(f -> (dots!(f, [in_two(XS[k], YS[k], false) for k in 1:40], "points between"; color = YELLOW, size = 11); say!(f, "Here is a figure,")); seconds = 1.2, hold = 1.2)
 step!(f -> (dots!(f, [in_two(XS[k], YS[k], true) for k in 1:40], "points between"; color = YELLOW, size = 11); say!(f, "and here is another one.")); seconds = 1.4, hold = 1.2)
-const MIXES = "The graphics card holds the numbers of both, and mixes them for every picture."
+const MIXES = "The graphics card has the positions of both, and computes a position between them for every frame."
 step!(f -> (between!(f, 1); say!(f, MIXES)); seconds = 1, hold = 0.6)
 step!(f -> (between!(f, 0); say!(f, MIXES)); seconds = 2, hold = 0.6)
 step!(f -> (between!(f, 1); say!(f, MIXES)); seconds = 2, hold = 1.6)
@@ -358,7 +358,7 @@ step!(f -> (between!(f, 1); say!(f, MIXES)); seconds = 2, hold = 1.6)
 const ALL_FIGURES = COUNT[] + 4
 step!(; seconds = 1.4, hold = 3) do f
     txt!(f, "$ALL_FIGURES Makie figures", (W / 2, 390); size = 62, align = (:center, :center), change = :write, name = "count")
-    say!(f, "They make up this presentation. The graphics card draws the moments between them.")
+    say!(f, "This presentation consists of these figures. The graphics card computes the frames between them.")
 end
 step!(; seconds = 1.4, hold = 2.5) do f
     code!(f, "scatter(x, y)", (W / 2, 655); size = 34, align = (:center, :center), name = "code")
