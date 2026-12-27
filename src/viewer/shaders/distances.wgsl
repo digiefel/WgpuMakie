@@ -35,7 +35,7 @@ fn distance_of(piece: u32) -> u32 {
   var farthest = 0u;
   for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
     let own = distance_of(piece);
-    list[RUNS + u32(plot.first_in_order) + piece] = own;
+    list[RUNS + u32(plot.first_in_order.x) + piece] = own;
     if (own != MISSING && own != IN_FRONT) {
       nearest = max(nearest, ~own);
       farthest = max(farthest, own);

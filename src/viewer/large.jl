@@ -513,10 +513,8 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     end
     core.farthest_size == core.size && core.has_places == has_places && return nothing
     core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
-    list = core.commands
-    buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
-    pipeline = farthest_pipeline!(core)
-    group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
+    core.farthest_made += 1
+    buffer!(core.commands, core.farthest, farthest_bytes(core, has_places), STORAGE)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
     end
@@ -539,7 +537,15 @@ function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Feat
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
 list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST_BINDINGS)
-farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+# The one that finds the depths of the squares of the picture, or of the texture `COVERED_DEPTHS` with the feature `COUNTS`.
+farthest_pipeline!(core::At{Core}, features::Features = Features(0)) =
+    shared_pipeline!(core, FARTHEST, features, (Binding(features == COUNTS ? READS_DEPTH : READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+# Its group for the picture.
+function farthest_group!(core::At{Core})
+    core.farthest_grouped == core.farthest_made || group!(core.commands, core.farthest_group, farthest_pipeline!(core), Level(PICTURE_DEPTHS, 0), core.farthest)
+    core.farthest_grouped = core.farthest_made
+    return core.farthest_group
+end
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
@@ -891,7 +897,7 @@ end
 function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     core.nearest_of = plot.selection.bits
     list, (columns, rows) = core.commands, tiles(core)
-    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows, 2)
+    dispatch!(list, farthest_pipeline!(core), farthest_group!(core), columns, rows, 2)
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
     has_array(plot, kind.roles.color) &&
         dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
@@ -923,7 +929,7 @@ end
 function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
     compute!(list)
-    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows)
+    dispatch!(list, farthest_pipeline!(core), farthest_group!(core), columns, rows)
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue

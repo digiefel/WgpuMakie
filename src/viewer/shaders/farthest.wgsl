@@ -11,12 +11,20 @@
 // picture, and then 1365 depths for each tile: those of its 32 x 32 squares of 2 pixels, then those of its 16 x 16 squares of 4,
 // and so on. Outside of the picture nothing shows, so there the depth is 0.
 
+//#if COUNTS
+@group(0) @binding(0) var depths: texture_depth_2d;
+//#else
 @group(0) @binding(0) var depths: texture_depth_multisampled_2d;
+//#end
 @group(0) @binding(1) var<storage, read_write> farthest: array<f32>;
 
 fn farthest_sample(at: vec2u) -> f32 {
   if (any(at >= textureDimensions(depths))) { return 0; }
+  //#if COUNTS
+  return textureLoad(depths, at, 0);
+  //#else
   return max(max(textureLoad(depths, at, 0), textureLoad(depths, at, 1)), max(textureLoad(depths, at, 2), textureLoad(depths, at, 3)));
+  //#end
 }
 // The largest depth in a square of 2 pixels, whose left and top pixel is `at`.
 fn farthest_pixel(at: vec2u) -> f32 {

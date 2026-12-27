@@ -124,13 +124,19 @@ fn is_visible(piece: u32) -> bool {
 // Each invocation tests 32 pieces.
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let word = 32 * group.x + local;
-  let words = 32 * (arrayLength(&bits) / 66);
+  if (32 * word >= piece_count()) { return; }
   var now = 0u;
   for (var piece = 32 * word; piece < min(32 * word + 32, piece_count()); piece++) {
     now |= select(0u, 1u, is_visible(piece)) << (piece % 32);
   }
+  //#if COUNTS
+  // A plot whose pieces are sorted by their depth has these bits at the end of their list: see `order.jl`.
+  list[arrayLength(&list) - u32(plot.first_in_order.y) + word] = now;
+  //#else
+  let words = 32 * (arrayLength(&bits) / 66);
   bits[words + word] = now & ~bits[word];
   bits[word] = now;
+  //#end
 }
 //#end
 //#end

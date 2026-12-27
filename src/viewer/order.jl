@@ -133,7 +133,7 @@ function set_order!(core::At{Core}, figure::At{Figure}, group::Group, plots::Lis
     drop_order!(core, ordering)
     ordering.count = count
     ordering.list, ordering.packed, ordering.distances, ordering.draws, ordering.places, ordering.group = ntuple(_ -> new_id!(core), Val(6))
-    buffer!(list, ordering.list, 4 * (RUNS + 1 + count), STORAGE)
+    buffer!(list, ordering.list, 4 * (RUNS + 1 + count + bit_words(count)), STORAGE)
     buffer!(list, ordering.packed, 4 * count, STORAGE)
     buffer!(list, ordering.distances, 4 * (STARTS_AND_COUNTS + RUNS * cld(count, ORDERED_AT_ONCE)), STORAGE)
     buffer!(list, ordering.draws, 20 * RUNS, STORAGE | INDIRECT)
@@ -141,6 +141,8 @@ function set_order!(core::At{Core}, figure::At{Figure}, group::Group, plots::Lis
     group!(list, ordering.group, order_pipeline!(core), ordering.places, ordering.list, ordering.packed, ordering.distances, ordering.draws)
     return nothing
 end
+# Enough words for a bit of each piece, where each plot begins with a new word.
+bit_words(count::Int) = cld(count, 32) + MOST_ORDERED_PLOTS
 order_pipeline!(core::At{Core}) = shared_pipeline!(core, ORDER, ORDERED, ntuple(i -> Binding(i == 1 ? READS_UNIFORM : WRITES_BUFFER, COMPUTING), 5))
 function drop_order!(core::At{Core}, ordering::At{Ordering})
     ordering.count == 0 && return nothing
@@ -171,6 +173,7 @@ function sort_pieces!(core::At{Core})
         changed || moved || continue
         changed && describe_order!(core, ordering)
         ordering.is_outdated = false
+        core.was_sorted = true
         compute!(list)
         for k in ordering.plots
             plot = figure.plots[k]
@@ -242,6 +245,15 @@ end
 #
 # A piece counts only where it surely covers the pixel, so a circle counts as the square inside it. Meshes, triangles, lines and
 # markers with holes don't count, but what lies behind that depth is left out of them too.
+#
+# Even a piece that lies behind that depth everywhere takes time, because the graphics card first finds its corners and its pixels. So `farthest.wgsl` and
+# `hidden.wgsl` find these pieces, as they do for a large opaque plot, and the shader of the plot leaves them out. The answer is a bit for each
+# piece, after the numbers of the pieces in `list`:
+#
+#     list     where the runs begin     pieces, the farthest first     bits of plot A     bits of plot B
+#              257 words                a word each                    32 to a word       32 to a word
+#
+# All this happens only when the pieces are sorted again.
 
 # The pieces that a pixel takes let at most 1/400 of the light through.
 const MOST_LIGHT = 6.0f0
@@ -276,34 +288,45 @@ function choose_counted!(core::At{Core}, figure::At{Figure})
             count += count_pieces(core, plot)
         end
         ordering.is_counted = count >= (core.fewest_pieces > 0 ? core.fewest_pieces : FEWEST_COUNTED) && !is_over_another(core, ordering)
+        words = bit_words(ordering.count)
         for k in ordering.plots
-            figure.plots[k].changed |= ordering.is_counted != before
+            plot = figure.plots[k]
+            plot.changed |= ordering.is_counted != before
+            set_value!(plot, KINDS[plot.kind].roles.first_in_order, 2, is_counted(core, plot) ? Float32(words) : 0.0f0)
+            words -= cld(count_pieces(core, plot), 32)
         end
+        ordering.is_counted && make_farthest!(core, figure, empty!(core.group_plots))
     end
     return nothing
 end
 
-# Find the depth behind which each pixel needs no more pieces.
+# Find the depth behind which each pixel needs no more pieces, and the pieces that lie behind it everywhere.
 function count_near_pieces!(core::At{Core})
-    figure, list, layers = core.figure, core.commands, 0
+    figure, list, layers, made_for = core.figure, core.commands, 0, core.farthest_made % UInt64
     for ordering in core.orderings
         ordering.is_counted || continue
+        made_for = mixed(made_for, ordering.list % UInt64)
         for k in ordering.plots
             is_counted(core, figure.plots[k]) && (layers = max(layers, layers_needed(core, figure.plots[k])))
         end
     end
+    made_for = mixed(made_for, layers % UInt64)
+    made_for == core.covered_for && !core.was_sorted && return nothing
+    core.covered_for, core.was_sorted = made_for, false
     size = layers > 0 ? core.size : (0, 0)
     if size != core.covered_size
         core.covered_size = size
         if layers == 0
             drop_texture!(list, COVERED_DEPTHS)
             drop_group!(list, COVERED_GROUP)
+            drop_group!(list, COVERED_SQUARES)
         else
             texture!(list, COVERED_DEPTHS, size..., DEPTH24_STENCIL8; usage = ATTACHMENT | TEXTURE_BINDING)
             group!(list, COVERED_GROUP, covered_pipeline!(core, false), Level(COVERED_DEPTHS, 0))
         end
     end
     layers == 0 && return nothing
+    group!(list, COVERED_SQUARES, farthest_pipeline!(core, COUNTS), Level(COVERED_DEPTHS, 0), core.farthest)
     render!(list; depth = COVERED_DEPTHS, far = layers)
     for ordering in core.orderings
         ordering.is_counted || continue
@@ -320,6 +343,14 @@ function count_near_pieces!(core::At{Core})
     viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
     ## A pixel that needs more pieces than there are takes all.
     draw!(list, covered_pipeline!(core, true), NO_GROUP, 3)
+    compute!(list)
+    dispatch!(list, farthest_pipeline!(core, COUNTS), COVERED_SQUARES, tiles(core)...)
+    for ordering in core.orderings, k in ordering.plots
+        plot = figure.plots[k]
+        is_counted(core, plot) || continue
+        kind = KINDS[plot.kind]
+        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, TESTS | COUNTS | features_of(core, plot) & CUT), plot.selection.drop_group, cld(count_pieces(core, plot), TESTED))
+    end
     return nothing
 end
 # Whether the scene of the ordering lies over that of an earlier one that counts its pieces.

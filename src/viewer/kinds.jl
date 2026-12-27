@@ -160,8 +160,9 @@ const EVERY_PLOT = [
     Attribute("layers", 3, -1),
     # 1 if its last piece is drawn first.
     Attribute("last_first", 1, 0),
-    # The place of its first piece among those of all plots that are drawn from the farthest piece to the nearest: see `order.jl`.
-    Attribute("first_in_order", 1, 0),
+    # The place of its first piece among those of all plots that are drawn from the farthest piece to the nearest, and how many words before the end of their
+    # list the bits of its pieces begin, or 0 if it has none: see `order.jl`.
+    Attribute("first_in_order", 2, 0),
     # The features of the plot and its arrays, each as the sum of their bits, for a shader that draws several plots.
     Attribute("has", 2, 0),
 ]
@@ -499,7 +500,7 @@ function added_buffers(features::Features)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, FRAGMENT),
         reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED | ORDERED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
+        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & (DROPS | COUNTS) == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES | (features & TESTS != 0 ? COUNTS : Features(0))), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)

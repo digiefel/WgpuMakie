@@ -95,7 +95,7 @@ fn in_scene(at: vec2f, depth: f32) -> vec3f {
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;
-  if (!is_point(position_at(piece)) || shows_nothing(color_at(piece))) { return out; }
+  if (piece == DROPPED || !is_point(position_at(piece)) || shows_nothing(color_at(piece))) { return out; }
   out.color = final_color(color_at(piece));
   let radius = 0.5 * (plot.high - plot.low);
   out.center = moved_to(piece, 0.5 * (plot.low + plot.high));

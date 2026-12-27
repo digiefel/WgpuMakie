@@ -67,7 +67,11 @@ fn drawn(i: u32, count: u32) -> u32 {
   //#if COUNTS
   return list[RUNS + list[run + 1] - 1 - i];
   //#else
-  return list[RUNS + list[run] + i];
+  let piece = list[RUNS + list[run] + i];
+  // A dense plot has a bit for each piece at the end of `list`, which says whether anything of it shows.
+  let words = u32(plot.first_in_order.y);
+  if (words > 0 && ((list[arrayLength(&list) - words + piece / 32] >> (piece % 32)) & 1) == 0) { return DROPPED; }
+  return piece;
   //#end
   //#else
   //#if LISTED

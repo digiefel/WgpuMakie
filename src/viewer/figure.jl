@@ -458,12 +458,17 @@ struct Core <: Record
     newest_figure::At{Figure}
     # The size of the texture with the depths where nothing shows through the pieces before it, or (0, 0).
     covered_size::NTuple{2, Int}
+    # A number made from the plots that it is for, and whether their pieces were sorted again since then.
+    covered_for::UInt64
+    was_sorted::Bool
     # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
-    # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
+    # The buffer of `farthest.wgsl`, the size of the picture that it is for, how often it was made, and its group, which was made for the buffer `farthest_grouped`.
     farthest::UInt32
     farthest_group::UInt32
     farthest_size::NTuple{2, Int}
+    farthest_made::Int
+    farthest_grouped::Int
     # Whether that buffer has room for the nearest marker at each place, which `find_nearest!` needs.
     has_places::Bool
     # The plot whose nearest markers it has, by the buffer of its bits, or 0. They stay right until the plot or its camera changes.
@@ -516,7 +521,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), 0, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), 0, 0, false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0))
     push!(core.states, figure)
@@ -544,7 +549,7 @@ end
 
 # The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, of a group without buffers, and the first id for all else.
 # `web/core.js` has a copy of `LIMITS_FOUND`.
-const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, COVERED_DEPTHS, COVERED_GROUP, FIRST_FREE = ntuple(UInt32, 13)
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, COVERED_DEPTHS, COVERED_GROUP, COVERED_SQUARES, FIRST_FREE = ntuple(UInt32, 14)
 new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
@@ -979,7 +984,7 @@ function remove_plot!(core::At{Core}, number::Int)
         drop_buffer!(core.commands, plot.lengths.buffer)
     end
     plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
-    plot.ordering > 0 && drop_group!(core.commands, plot.selection.test)
+    plot.ordering > 0 && foreach(group -> drop_group!(core.commands, group), (plot.selection.test, plot.selection.rest, plot.selection.drop_group))
     core.figure.sorted = false
     return nothing
 end

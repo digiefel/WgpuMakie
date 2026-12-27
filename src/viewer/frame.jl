@@ -472,7 +472,8 @@ function update!(core::At{Core}, plot::At{Plot})
         made += core.figure.arrays[number].made
         given += core.figure.arrays[number].given
     end
-    plot.way == FARTHEST_FIRST && (made += Int(core.orderings[plot.ordering].list) << 32 + Int(is_counted(core, plot)) << 62)
+    plot.way == FARTHEST_FIRST && (made += Int(core.orderings[plot.ordering].list) << 32)
+    is_counted(core, plot) && (made = mixed(made % UInt64, core.farthest_made % UInt64) % Int)
     ## An animation can have moved the pieces.
     plot.changed |= made != plot.drawn_with || given != plot.given
     plot.given = given
@@ -513,6 +514,8 @@ function update!(core::At{Core}, plot::At{Plot})
         if is_counted(core, plot)
             counting = counting_features(core, plot)
             group!(core, plot, kind, plot.selection.rest, pipeline_for!(core, plot, kind, kind.shader, counting), counting)
+            tests = TESTS | COUNTS | features & CUT
+            group!(core.commands, plot.selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
         end
         plot.way == FARTHEST_FIRST && group!(core.commands, plot.selection.test, pipeline_for!(core, plot, kind, kind.shader, measures), resources!(core, plot, kind, measures))
     end
