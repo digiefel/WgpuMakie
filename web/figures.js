@@ -1,19 +1,20 @@
-// Figures that `save` wrote, in a web page of your own:
+// Figures that `save` wrote, in a webpage of your own:
 //
 //     import { open } from './figures/viewer.js'
 //     const viewer = await open(canvas)
 //     const before = await viewer.load('before.html'), after = await viewer.load('after.html')
 //     viewer.draw(before)
 //     viewer.draw(before, after, 0.3)                            a moment between the two
-//     await viewer.compile(before, after)                        so that all pictures of the two show at once
+//     await viewer.compile(before, after)                        so that all frames of the two show at once
 //     const [ax, space] = after.content                          an Axis and an LScene, for example, as in Makie
 //     ax.scene.plots[0].change({ markersize: 12 })
 //     const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)   the lowest and the highest y between two values of x
 //     space.scene.change({ eyeposition: [4, 0, 2] })
+//     space.scene.rotate(0, 0.1)                                 turn, move and zoom as Makie does
 //
-// The viewer draws only when the page calls `draw`. If the shaders for this picture are not ready, or the graphics card is still busy with the last two
-// pictures, the canvas keeps the picture before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
-// up to the page. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
+// The viewer draws only when your JavaScript calls `draw`. If the shaders for this frame are not ready, or the graphics card is still busy with the last two
+// frames, the canvas keeps the frame before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
+// up to your JavaScript. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
 import { load, openFigure, unpackFigure } from './core.js'
 
 /**
@@ -31,7 +32,7 @@ export async function open(canvas) {
   let count = 0
   return {
     /**
-     * Load a figure from the page that `save` wrote: its address, or `document` if it is this page.
+     * Load a figure from the HTML file that `save` wrote: its address, or `document` for the figure in this file.
      *
      * @param {string | URL | Document} source
      * @returns {Promise<Figure>}
@@ -48,15 +49,15 @@ export async function open(canvas) {
       return new Figure(figure, state, core, camera)
     },
     /**
-     * Draw a figure, or the moment between two: `first` at 0, `second` at 1. The page sets `width` and `height` of the canvas, the number of its pixels.
+     * Draw a figure, or the moment between two: `first` at 0, `second` at 1. Set `width` and `height` of the canvas yourself, the number of its pixels.
      * The figure is as large as they allow, in the middle of the canvas, and its background fills the rest.
      *
-     * The first picture of a figure needs new shaders. While they compile, the canvas keeps the picture before. Then the viewer draws the new one by itself.
+     * The first frame of a figure needs new shaders. While they compile, the canvas keeps the frame before. Then the viewer draws the new one by itself.
      *
-     * If the graphics card hasn't finished the last two pictures, the viewer also draws the new one later, so that the reader never sees what they did
-     * several pictures ago.
+     * If the graphics card hasn't finished the last two frames, the viewer also draws the new one later, so that the reader never sees what they did
+     * several frames ago.
      *
-     * Returns whether the next picture is another one, because an animation runs or this one was not drawn yet. The page then draws again in the next frame.
+     * Returns whether the next frame is another one, because an animation runs or this one was not drawn yet. Then call `draw` again in the next frame.
      *
      * `time` is the time for the animations, in seconds from any start, and by default that of the webpage. An animation pauses while it stays the same.
      *
@@ -69,7 +70,7 @@ export async function open(canvas) {
     draw: (first, second = first, moment = 0, time) => core.drawSaved(first.state, second.state, moment, time),
     /**
      * Compile all shaders for these figures, and for the moments between each and the next, so that `draw` shows them at once. The canvas keeps its
-     * picture. Wait for this before the reader sees the canvas, or before a transition begins.
+     * frame. Wait for this before the reader sees the canvas, or before a transition begins.
      *
      * @param {...Figure} figures
      */
@@ -115,25 +116,87 @@ class Scene {
     Object.assign(this, values, { plots: plots.map(plot => new Plot(plot, viewer)), children: children.map(child => new Scene(child, viewer, scenes)) })
   }
   /**
-   * Move the camera. The next picture shows it. A 3D scene has `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has
+   * Move the camera. The next frame shows it. A 3D scene has `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has
    * `limits`: left, right, low and high, as for `limits!` in Makie. The scene of an `Axis` can't move, because Makie computes its ticks in Julia.
    *
    * @param {Record<string, number[]>} values
    */
   change(values) {
-    if (!this.#camera) fail('A page can move only a 3D scene, or a flat one with `cam2d!`.')
+    if (!this.#camera) fail(NOT_MOVABLE)
     check('This scene', values, this.#known)
     Object.assign(this, values)
-    const { number, settings, lens } = this.#camera, { limits, eyeposition, lookat, upvector, area } = this
-    const matrices = this.#viewer.camera(settings, [...limits ?? [...eyeposition, ...lookat, ...upvector], ...lens, area[2], area[3]])
+    const { number, settings } = this.#camera, { numbers } = this.#makie(settings)
+    const matrices = { projection: [...numbers.subarray(18, 34)], projectionview: [...numbers.subarray(34)] }
     this.#viewer.core.take(messages([{ op: 'put_scene', number, ...matrices }]), new Map(), this.#viewer.state)
+  }
+
+  // The next three do what Makie's functions `rotate_cam!`, `translate_cam!` and `zoom!` do in Julia, with the same numbers. A drag, a scroll or
+  // inertia is a series of such small steps: see `saved.js`.
+  /**
+   * Turn a 3D scene, as `rotate_cam!(scene, Vec3d(x, y, z))` does. The angles are in radians: `x` is up and down, `y` is to the sides, and `z` is
+   * around the direction of view.
+   *
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [z]
+   */
+  rotate(x, y, z = 0) {
+    if (this.limits) fail('A flat scene does not turn.')
+    this.#move('rotate', x, y, z, this.#camera?.has_fixed_axis, this.#camera?.is_around_lookat)
+  }
+  /**
+   * Move the camera to the right, up, and in a 3D scene also backwards, as `translate_cam!(scene, camera, Vec3d(x, y, z))` does. The numbers are lengths in the
+   * data, and `unit` has the length that one unit of the figure shows. So this moves the scene with a pointer that went `right` and `up`:
+   *
+   *     scene.translate(-right * scene.unit[0], -up * scene.unit[1])
+   *
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [z]
+   */
+  translate(x, y, z = 0) {
+    this.limits ? this.#move('translate_flat', x, y) : this.#move('translate', x, y, z)
+  }
+  /**
+   * Show `step` times as much, as `zoom!(scene, step)` does: 0.9 zooms in, and 1.1 zooms out. In a flat scene, `step` can also be two numbers, for
+   * x and y, so that `[0.9, 1]` stretches x alone. The point `at` of the figure stays where it is, for
+   * example the place of the pointer. It counts from the lower left corner of the figure, as `area` does. Without it, that is the middle of the scene.
+   *
+   * @param {number | [number, number]} step
+   * @param {[number, number]} [at]
+   */
+  zoom(step, at) {
+    const [left, bottom, width, height] = this.area, [x, y] = at ?? [left + width / 2, bottom + height / 2]
+    if (this.limits) return this.#move('zoom_flat', ...Array.isArray(step) ? step : [step, step], x - left, y - bottom)
+    if (Array.isArray(step)) fail('A 3D scene zooms by one number.')
+    this.#move('zoom', step, x - left, y - bottom, this.#camera?.is_perspective)
+  }
+  /** The width and the height in the data that one unit of the figure shows. In a 3D scene, this is so at the point that the camera looks at. */
+  get unit() {
+    const [, , width, height] = this.area, { limits } = this
+    if (limits) return [(limits[1] - limits[0]) / width, (limits[3] - limits[2]) / height]
+    const { result } = this.#makie('unit', this.#camera?.is_perspective)
+    return [result, result]
+  }
+
+  #move(name, ...given) {
+    const { numbers } = this.#makie(name, ...given), moved = {}
+    let at = 0
+    for (const name of this.#known) moved[name] = [...numbers.subarray(at, at += this[name].length)]
+    this.change(moved)
+  }
+
+  // Call a function of `gen/core/makie.jl`, which finds the camera at the start of `numbers` and changes them.
+  #makie(name, ...given) {
+    if (!this.#camera) fail(NOT_MOVABLE)
+    return this.#viewer.camera(name, [...this.#known.flatMap(name => this[name]), ...this.#camera.lens, this.area[2], this.area[3]], given)
   }
 }
 
 /**
  * A plot: its `type`, such as `Scatter`, the present values of what can change, and `plots`, the simpler ones that it consists of.
  *
- * Values of all points, such as `positions`, are only on the graphics card. The page gets a copy of them with `await plot.positions`, a typed array.
+ * Values of all points, such as `positions`, are only on the graphics card. `await plot.positions` gives a copy of them, a typed array.
  */
 class Plot {
   #viewer
@@ -154,7 +217,7 @@ class Plot {
   }
 
   /**
-   * Change the plot. The next picture shows it.
+   * Change the plot. The next frame shows it.
    *
    * It has `positions`, `color`, `linewidth`, `markersize` and `visible`, as far as Makie has them for its type, and by their own names the parameters of its
    * animation, or of the transition to its figure. `markersize` is one number. Points, colors and widths are either one value for all, such as
@@ -199,7 +262,7 @@ class Plot {
 
   /**
    * The lowest and the highest y between two values of x, as `data_limits(plot, left..right)` finds them in Julia, or `undefined` if nothing is
-   * there. The values are those after the scale of the axis: see `change`. The graphics card finds them, so they come a picture or two later. A
+   * there. The values are those after the scale of the axis: see `change`. The graphics card finds them, so they come a frame or two later. A
    * hidden plot has no limits.
    *
    * @param {number} left
@@ -237,6 +300,7 @@ class Plot {
 }
 
 const TYPES = { f32: Float32Array, u8: Uint8Array }
+const NOT_MOVABLE = 'JavaScript can move only a 3D scene, or a flat one with `cam2d!`.'
 const fail = message => { throw new Error(message) }
 function check(what, values, known) {
   for (const name in values) if (!known.includes(name)) fail(`${what} has no "${name}" that can change, but ${known.map(name => `"${name}"`).join(', ')}.`)
@@ -248,14 +312,13 @@ const isClear = color => color instanceof Uint8Array ? color.some((value, i) => 
 const WORDS = { f: Float32Array, i: Int32Array, u: Uint32Array }
 const wordsOf = ({ place, types }, { buffer }) => [...types].map((type, i) => [new WORDS[type](buffer), place + i])
 
-// Makie's function for the matrices of a camera with these settings. It reads and writes the numbers in its memory: see `gen/core/makie.jl`.
+// Makie's functions for a camera. They read and write the numbers in their memory: see `gen/core/makie.jl`.
 function cameraOf(makie) {
   const place = makie.memory.grow(1) * 65536
-  return (settings, given) => {
+  return (name, camera, given) => {
     const numbers = new Float64Array(makie.memory.buffer, place, makie.camera_numbers())
-    numbers.set(given)
-    makie[settings](BigInt(place))
-    return { projection: [...numbers.subarray(18, 34)], projectionview: [...numbers.subarray(34)] }
+    numbers.set(camera)
+    return { result: makie[name](BigInt(place), ...given), numbers }
   }
 }
 
@@ -263,13 +326,13 @@ function cameraOf(makie) {
 
 const get = async (url, settings) => { const answer = await fetch(url, settings); return answer.ok ? answer : fail(`${url} could not be loaded: ${answer.status} ${answer.statusText}`) }
 
-// A page of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
+// An HTML file of `save` has two elements with the figure: `structure` is JSON, and `description` has the bytes of `describe!`. Its large arrays can be
 // in files of their own, and `files` has the number and the address of each, and how many bytes an entry has.
 async function readPage(source) {
   const isPage = source instanceof Document, url = isPage ? source.baseURI : new URL(source, document.baseURI)
   const page = isPage ? source : new DOMParser().parseFromString(await (await get(url)).text(), 'text/html')
   const structure = page.getElementById('structure'), description = page.getElementById('description')
-  if (!structure || !description) fail(`${url} is not a page that WgpuMakie saved.`)
+  if (!structure || !description) fail(`${url} is not a figure that WgpuMakie saved.`)
   const figure = JSON.parse(structure.textContent), { messages, arrays } = unpackFigure(await unpack(description.textContent))
   return { ...figure, messages, arrays, files: Object.entries(figure.files).map(([number, { file, width }]) => [Number(number), new URL(file, url).href, width]) }
 }

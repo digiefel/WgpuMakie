@@ -1,10 +1,12 @@
 // The second section: one line of ten million points, which `scripts/line.jl` makes. The graphics card computes them with a function in Julia. This file moves
 // the camera and draws the axis: it calculates the ticks anew for each view.
-import { between, calm, canDraw, drag, fitCanvas, loop, openViewer, screenOf, showPart, showPictures, still, unitOf, way } from './helpers.js'
+import { between, canDraw, drag, fitCanvas, loop, openViewer, screenOf, showPart, showPictures, still, unitOf, way } from './helpers.js'
+import { calm } from './loading.js'
 
 const LAST = 36 // how many points show at the end
+const ROOM = 3 // the points get markers when each has more pixels than this
 
-export async function line(section, before) {
+export async function line(section) {
   const stage = section.querySelector('.stage'), [canvas, scale] = stage.querySelectorAll('canvas'), title = stage.querySelector('.title'), count = title.querySelector('output')
   if (!canDraw) return section.classList.add('one'), showPictures(stage, 'random-walk/line')
   const momentOf = way(section), steps = Number(section.dataset.steps), viewer = await openViewer(canvas)
@@ -32,12 +34,13 @@ export async function line(section, before) {
     wake()
   }
 
-  let shown = 0, pan = 0, isEarly = true
+  let shown = 0, pan = 0, early = steps - 1
   const wake = loop(stage, (now, seconds) => {
+    if (!figure) return false // the reader is here before the figure
     if (screen !== screenOf(canvas)) load().then(wake)
     fitCanvas(canvas)
-    const goal = isEarly ? steps - 1 : momentOf()
-    shown += (goal - shown) * (still || isEarly ? 1 : 1 - Math.exp(-seconds * 10))
+    const goal = early ?? momentOf()
+    shown += (goal - shown) * (still || early !== undefined ? 1 : 1 - Math.exp(-seconds * 10))
     if (Math.abs(goal - shown) < 0.001) shown = goal
 
     // The zoom: scrolling by the same length always makes the view the same number of times smaller.
@@ -51,7 +54,7 @@ export async function line(section, before) {
     const above = Math.max(height < width ? 0.2 : 0.17, (top + 12) / height), below = 0.17, tall = (high - low) / (1 - above - below)
     showPart(canvas, figure, data, [x - half, x + half, low - below * tall, high + above * tall])
     // The points themselves show when there is room for them.
-    const size = between((width / across - 3) / 1.6, 0, 8), ratio = canvas.width / width
+    const size = between((width / across - ROOM) / 1.6, 0, 8), ratio = canvas.width / width
     markers.change({ visible: size > 0, markersize: size * ratio / unitOf(canvas, figure) })
     viewer.draw(figure)
 
@@ -83,15 +86,17 @@ export async function line(section, before) {
   }
   drag(stage, dx => { pan -= dx / canvas.clientWidth; wake() })
   addEventListener('scroll', wake, { passive: true })
-  await Promise.all([load(), before])
+  await load()
   await document.fonts.load(`13px ${style.fontFamily}`).catch(() => {}) // a canvas doesn't wait for its font
   await calm(section)
-  // The whole line once with its own vertical range, before anyone sees it. The end of the zoom comes first, because it also shows the markers.
-  const drawWhole = async () => { wake.once(); await viewer.compile(figure); await answer; wake.once() }
-  await drawWhole()
-  isEarly = false
-  shown = momentOf()
-  await drawWhole()
+  // The end of the zoom, the moment when the markers appear and the start of the zoom once, before anyone sees them, because each needs shaders of its own.
+  // The start comes last, with its own vertical range.
+  const momentWith = points => (steps - 1) * Math.log(points / many) / Math.log(LAST / many)
+  const drawOnce = async () => { wake.once(); await viewer.compile(figure); await answer; wake.once() }
+  for (early of [steps - 1, momentWith(canvas.clientWidth / (ROOM + 0.1)), undefined]) {
+    shown = early ?? momentOf()
+    await drawOnce()
+  }
   stage.classList.add('ready')
   wake()
 }

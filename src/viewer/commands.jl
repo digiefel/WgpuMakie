@@ -7,7 +7,7 @@
 #     group!(list, 1, 1, 1)              make group 1: the buffers that pipeline 1 reads
 #     render!(list, SCREEN; …)           start to draw on the screen
 #     draw!(list, 1, 1, 3)               draw 3 corners with pipeline 1 and group 1
-#     finish!(list)                      end the picture
+#     finish!(list)                      end the frame
 #
 # The core chooses the ids of buffers, textures, pipelines and groups. An id that is used again stands for the
 # new thing from then on.
@@ -328,7 +328,7 @@ draw_indirect!(list, pipeline, group, counts, offset) = command!(list, DRAW_INDI
 "The same with the numbers of the corners in the buffer `indices`."
 draw_indexed_indirect!(list, pipeline, group, indices, counts, offset) = command!(list, DRAW_INDEXED_INDIRECT, pipeline, group, indices, counts, offset)
 
-"End the picture, and show it."
+"End the frame, and show it."
 finish!(list) = command!(list, FINISH)
 
 # ## Reading the commands

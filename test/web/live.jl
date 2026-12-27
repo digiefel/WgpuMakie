@@ -1,8 +1,8 @@
-# The Julia side of `live.mjs`: a figure in a page. The two talk in lines, each with a letter and, for bytes, their base64 text.
+# The Julia side of `live.mjs`: a figure in a browser. The two talk in lines, each with a letter and, for bytes, their base64 text.
 using WgpuMakie, Base64
 
 fig = Figure(size = (600, 450))
-ax = Axis(fig[1, 1]; title = "In a page")
+ax = Axis(fig[1, 1]; title = "In a browser")
 y = Observable([1.0, 3, 2])
 scatter!(ax, 1:3, y; markersize = 40, color = :red)
 pressed = String[]

@@ -1,5 +1,5 @@
 // The page lists the files that it has loaded, and how long they took.
-// The compressed sizes of all files in bytes, because some browsers report 0 for them: `scripts/write-sizes.mjs` writes them.
+// The compressed sizes of all files in bytes, because some browsers report 0 for them: `scripts/write-lists.mjs` writes them.
 import { SIZES } from './figures/sizes.js'
 
 const RENDERER = 'figures/viewer.js'
@@ -87,6 +87,8 @@ function breakdown(box) {
     }
     draw()
   }
+  // The list gets its height at once, before the website scrolls to the section of the address, which can be below it.
+  add([...performance.getEntriesByType('navigation'), ...performance.getEntriesByType('resource')])
   // Figures load when the reader comes near them, so the list grows.
   for (const type of ['navigation', 'resource']) new PerformanceObserver(list => add(list.getEntries())).observe({ type, buffered: true })
 }
