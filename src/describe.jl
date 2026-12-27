@@ -395,12 +395,13 @@ function forget!(description::Description)
     return
 end
 
-# Put a plot, or remove it if it has nothing to draw, because it is invisible or a text without letters.
+# Put a plot, or remove it if it has nothing to draw, because it is invisible or a text without letters. A browser gets the
+# invisible ones too, because JavaScript can show them without Makie.
 function put_plot!(description::Description, scene::Scene, known::KnownPlot)
     plot = known.plot
     attr = plot.attributes
     kind = nothing
-    if attr[:visible][]
+    if attr[:visible][] || description.transitions
         add_computations!(scene, plot, attr)
         kind, attributes = plot_attributes(description, scene, plot, attr)
     end
@@ -440,6 +441,7 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
         transition = transition_of(plot)
         put_step!(batch, transition.step)
         put_painter!(batch, "passing", transition.painter)
+        field!(batch, "visible", Bool(attr[:visible][]))
     end
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     by_name = Dict(attributes)
