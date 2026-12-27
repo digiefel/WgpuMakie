@@ -13,7 +13,7 @@
 #
 # A piece is a marker, a letter, a segment of a line, a triangle, one of the meshes of a mesh scatter plot, or a volume. Its middle says how far away it is.
 # So two large triangles that cross each other are still drawn one after the other. Each mesh of a mesh scatter plot is drawn
-# twice, first the sides that face away from the user and then the others. These pieces don't write their depth, because they hide nothing.
+# twice, first the sides that face away from the user and then the others. A small sphere is drawn once, with both sides: see `meshes.wgsl`. These pieces don't write their depth, because they hide nothing.
 #
 # Each kind of plot has its own shader, and the graphics card can only draw the pieces of one plot at a time. So if a scene has several such plots, the space
 # between their nearest and their farthest piece is cut into slices:
@@ -197,8 +197,9 @@ function describe_order!(core::At{Core}, ordering::At{Ordering})
         push!(words, first % UInt32)
     end
     for k in ordering.plots
-        pieces = KINDS[figure.plots[k].kind].pieces
-        push!(words, pieces == EACH_FACE ? UInt32(0) : pieces == EACH_PLACE ? UInt32(2) : UInt32(1))
+        plot = figure.plots[k]
+        kind = KINDS[plot.kind]
+        push!(words, kind.pieces == EACH_FACE ? UInt32(0) : has_triangles(core, plot, kind) ? UInt32(2) : UInt32(1))
     end
     while length(words) < 4 + 2 * MOST_ORDERED_PLOTS
         push!(words, UInt32(0))

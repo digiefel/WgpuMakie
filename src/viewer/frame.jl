@@ -341,7 +341,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
         end
     end
     ## Through a sphere that is cut, its far side shows.
-    plot.are_small_balls && plot.opaque && !plot.overdraw && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
+    plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT

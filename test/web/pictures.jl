@@ -73,12 +73,15 @@ function large_plots()
     return fig, () -> limits!(ax, -1, 2, -2, 1)
 end
 
-# So many spheres that they are drawn without triangles.
+# So many spheres that they are drawn without triangles, once also with something that shows through them.
 function spheres()
     fig = Figure(size = (400, 300))
-    ax = LScene(fig[1, 1])
-    meshscatter!(ax, randn(Xoshiro(1), Point3f, 10_000) ./ 2; color = 1:10_000, markersize = 0.05)
-    return fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)
+    axes = map((1, 0.5)) do alpha
+        ax = LScene(fig[1, alpha == 1 ? 1 : 2])
+        meshscatter!(ax, randn(Xoshiro(1), Point3f, 10_000) ./ 2; color = 1:10_000, colormap = (:viridis, alpha), markersize = 0.05)
+        return ax
+    end
+    return fig, () -> foreach(ax -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0), axes)
 end
 
 # So many small markers that a computation writes them into the picture, with some that are too large for it.
