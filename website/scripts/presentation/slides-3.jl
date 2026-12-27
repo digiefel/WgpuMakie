@@ -10,7 +10,7 @@ end
 println(length(CURVES), " curves in the letter")
 curve_point((a, c, b), t) = (1 - t)^2 * a + 2t * (1 - t) * c + t^2 * b
 
-# A piece of a line, a letter and a marker, each in a square of 15 x 15 pixels. The marker is `PICKED` of the plot, with the pixels around it.
+# A section of a line, a letter and a marker, each in a square of 15 x 15 pixels. The marker is `PICKED` of the plot, with the pixels around it.
 const SIDE = 15
 const SPOT_OF_MARKER = Point2f(place_of_example(RIGHT..., PICKED)...)
 const FIRST_PIXEL = floor.(SPOT_OF_MARKER) .- 7
@@ -59,7 +59,7 @@ end
 
 # ## From triangles to pixels
 slide!("From triangles to pixels")
-const THREE = (("line", "a piece of a line", Point2f(80, 230)), ("letter", "a letter", Point2f(475, 230)), ("marker", "a marker", Point2f(870, 230)))
+const THREE = (("line", "a section of a line", Point2f(80, 230)), ("letter", "a letter", Point2f(475, 230)), ("marker", "a marker", Point2f(870, 230)))
 const SMALL = 22
 function three!(f, sentence; triangles = 0, filled = 0)
     for (name, what, low) in THREE
@@ -70,7 +70,7 @@ function three!(f, sentence; triangles = 0, filled = 0)
     end
     say!(f, sentence)
 end
-const TRIANGLES = "The graphics card only draws triangles. A piece of a line, a letter and a marker are two each."
+const TRIANGLES = "The graphics card only draws triangles. A section of a line, a letter and a marker are two each."
 const COLORS = "For every pixel in them, a shader computes the color."
 step!(f -> three!(f, TRIANGLES); seconds = 1.2, hold = 1)
 step!(f -> three!(f, TRIANGLES; triangles = 1); seconds = 1, hold = 3)
@@ -308,11 +308,11 @@ function blocks!(f; dots)
 end
 step!(; seconds = 1, hold = 2.2) do f
     columns!(f); walk!(f; alpha = 0.35); blocks!(f; dots = false)
-    say!(f, "The graphics card cuts the line into pieces that are narrower than a pixel.")
+    say!(f, "The graphics card cuts the line into sections that are narrower than a pixel.")
 end
 step!(; seconds = 1, hold = 3) do f
     columns!(f); walk!(f; alpha = 0.35); blocks!(f; dots = true)
-    say!(f, "Of each piece, it keeps the first, last, lowest and highest point.")
+    say!(f, "Of each section, it keeps the first, last, lowest and highest point.")
 end
 step!(; seconds = 1, hold = 3) do f
     columns!(f)
