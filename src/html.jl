@@ -97,14 +97,17 @@ compressed(bytes) = base64encode(transcode(GzipCompressor, bytes))
 
 # ## The viewer
 
-# One script with the viewer and the functions of Makie, both compressed. Its files share their names, so each loses its imports and exports.
+# One script with the viewer and the functions of Makie. Its files share their names, so each loses its imports and exports. It also has no comments, because
+# each reader of the webpage downloads it. `gen/core/build.jl` has compressed the two WebAssembly files.
 function viewer_script()
     folder = web_viewer_folder()
-    files = joinpath.(folder, ["host.js", "core.js", "figures.js", "core.wasm", "makie.wasm"])
+    files = joinpath.(folder, ["host.js", "core.js", "figures.js", "core.wasm.gz", "makie.wasm.gz"])
     all(isfile, files) || error("The web viewer in $folder is not complete. Build it with `julia --project=gen/core gen/core/build.jl web` in $(pkgdir(@__MODULE__)).")
-    code(path) = replace(read(path, String), r"^import .*$"m => "", r"^export "m => "")
-    return join([code.(files[1:3]); "const CORE = '$(compressed(read(files[4])))'"; "const MAKIE = '$(compressed(read(files[5])))'"; "export { open }\n"], "\n")
+    code(path) = replace(read(path, String), COMMENT => "", r"^import .*\n"m => "", r"^export "m => "")
+    return join([code.(files[1:3]); "const CORE = '$(base64encode(read(files[4])))'"; "const MAKIE = '$(base64encode(read(files[5])))'"; "export { open }\n"], "\n")
 end
+# A comment that has its lines for itself. One behind code stays, because `//` can also be a part of a text there, such as an address.
+const COMMENT = r"^ *(?://.*|/\*(?s:.*?)\*/ *)\n"m
 
 # The address from which `saved.js` imports the viewer: a file, or an address that has all the text of the script in it.
 save_viewer(page, folder::Nothing) = "data:text/javascript;charset=utf-8," * replace(viewer_script(), "%" => "%25", "#" => "%23", "\n" => "%0A", "\"" => "%22", "\\" => "%5C", "<" => "%3C")

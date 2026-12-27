@@ -178,5 +178,7 @@ const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (
 @override @noinline Base.error(parts::Vararg{Any, N}) where {N} = end_program()
 @override Base.string(parts::Vararg{Union{String, Float64}, N}) where {N} = ""
 @override @noinline Core.DomainError(value, message) = end_program()
-# The tangent of an angle beyond a million needs numbers of 128 bits, which WebAssembly lacks. A field of view is smaller.
+# The sine of an angle beyond a million needs numbers of 128 bits, which WebAssembly lacks. The angles of a camera are smaller.
 @override @noinline Base.Math.paynehanek(x::Float64) = end_program()
+# Each reader of a webpage downloads these functions. Julia's own code for the tangent is 1 kB of that, and the sine and the cosine are there anyway.
+@override Base.tan(x::Float64) = sin(x) / cos(x)
