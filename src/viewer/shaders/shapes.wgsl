@@ -209,15 +209,25 @@ fn inside_formula(in: Corner, uv: vec2f) -> f32 {
   }
 }
 //#end
-// How far a place lies inside of the shape, in pixels, negative outside.
-fn inside_shape(in: Corner, uv: vec2f) -> f32 {
-  var inside: f32;
+// How much of a pixel at this place the shape covers, and how far the place lies inside of the shape, in pixels, negative outside.
+struct Covered {
+  share: f32,
+  inside: f32,
+}
+fn covered_at(in: Corner, uv: vec2f) -> Covered {
+  var here: Covered;
   //#if CURVES
-  if (uses(CURVES)) { inside = inside_outline(in, uv, filled(in, uv, pixel_size())); }
+  if (uses(CURVES)) {
+    here.share = filled(in, uv, pixel_size());
+    here.inside = inside_outline(in, uv, here.share);
+  }
   //#else
-  if (lacks(CURVES)) { inside = inside_formula(in, uv); }
+  if (lacks(CURVES)) {
+    here.inside = inside_formula(in, uv);
+    here.share = soft_step(max(-plot.strokewidth * scene.px, 0), here.inside);
+  }
   //#end
-  return inside;
+  return here;
 }
 
 //#if WRITTEN
@@ -295,24 +305,42 @@ fn fill_color(in: Corner) -> vec4f {
   // The stroke lies outside the shape, or inside it if its width is negative.
   let stroke = plot.strokewidth * scene.px;
 
+  //#if WRITTEN
+  // `written` finds how much of the pixel is covered.
+  //#else
+  // A soft edge needs the center of the pixel, and a hard one the four places where the graphics card keeps a color. One loop does both, because the graphics
+  // card then has the long code of the outlines only once.
+  var places = 1u;
+  var aside_x = vec4f(0);
+  var aside_y = vec4f(0);
   //#if HARD
   if (uses(HARD)) {
-    let x = in.uv.x + to_right.x * SAMPLES_X + to_below.x * SAMPLES_Y;
-    let y = in.uv.y + to_right.y * SAMPLES_X + to_below.y * SAMPLES_Y;
-    let inside = vec4f(
-      inside_shape(in, vec2f(x.x, y.x)),
-      inside_shape(in, vec2f(x.y, y.y)),
-      inside_shape(in, vec2f(x.z, y.z)),
-      inside_shape(in, vec2f(x.w, y.w)),
-    );
-    // A marker without a color is a hole inside its stroke.
-    let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
-    let covers = (inside > vec4f(-max(stroke, 0))) & (inside < vec4f(hole));
-    out.samples = mask(covers);
-    if (out.samples == 0) { discard; }
-    let covered = select(vec4f(0), vec4f(1), covers);
-    let on_stroke = select(vec4f(0), covered, inside < vec4f(max(-stroke, 0)));
-    out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, dot(on_stroke, vec4f(1)) / dot(covered, vec4f(1))), 1);
+    places = 4;
+    aside_x = SAMPLES_X;
+    aside_y = SAMPLES_Y;
+  }
+  // A marker without a color is a hole inside its stroke.
+  let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
+  var samples = 0u;
+  var on_fill = 0.0;
+  var on_stroke = 0.0;
+  //#end
+  var here: Covered;
+  for (var k = 0u; k < places; k++) {
+    here = covered_at(in, in.uv + to_right * aside_x[k] + to_below * aside_y[k]);
+    //#if HARD
+    if (here.inside > -max(stroke, 0) && here.inside < hole) {
+      samples |= 1u << k;
+      if (here.inside < max(-stroke, 0)) { on_stroke += 1; } else { on_fill += 1; }
+    }
+    //#end
+  }
+  //#end
+  //#if HARD
+  if (uses(HARD)) {
+    if (samples == 0) { discard; }
+    out.samples = samples;
+    out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, on_stroke / (on_stroke + on_fill)), 1);
   }
   //#else
   if (lacks(HARD)) {
@@ -322,20 +350,8 @@ fn fill_color(in: Corner) -> vec4f {
     //#if WRITTEN
     var color = vec4f(fill.rgb, fill.a * written(in));
     //#else
-    var share: f32;
-    var inside: f32;
-    //#if CURVES
-    if (uses(CURVES)) {
-      share = filled(in, in.uv, pixel_size());
-      inside = inside_outline(in, in.uv, share);
-    }
-    //#else
-    if (lacks(CURVES)) {
-      inside = inside_formula(in, in.uv);
-      share = soft_step(max(-stroke, 0), inside);
-    }
-    //#end
-    var color = vec4f(fill.rgb, fill.a * share);
+    let inside = here.inside;
+    var color = vec4f(fill.rgb, fill.a * here.share);
     //#if RIM
     if (stroke != 0) {
       let on_stroke = soft_step(min(-stroke, 0), inside) - soft_step(max(-stroke, 0), inside);
