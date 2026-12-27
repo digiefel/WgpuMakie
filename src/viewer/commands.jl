@@ -35,6 +35,7 @@
     DISPATCH
     RENDER
     VIEWPORT
+    COUNTER
     DRAW
     DRAW_INDEXED
     DRAW_INDIRECT
@@ -202,16 +203,17 @@ struct Binding
 end
 
 # How a new color joins the one that is there: replace it, cover it by its opacity, add to it, let through
-# as much of it as the new color says, or go under it, where only as much of the new color shows as the old one lets through.
-@enum Blend::UInt32 REPLACE COVER ADD LET_THROUGH UNDERLIE
+# as much of it as the new color says, or go under it, where only as much of the new color shows as the old one lets through. `EMPTY` leaves
+# neither of them.
+@enum Blend::UInt32 REPLACE COVER ADD LET_THROUGH UNDERLIE EMPTY
 struct Target
     format::Format
     blend::Blend
 end
 @enum Topology::UInt32 TRIANGLES STRIP
 # Which depths draw: every depth, only a nearer one, or one that is as near. With the format `STENCIL8`, each pixel has a counter in place of a
-# depth: `COUNTS_DOWN` draws until it is at 0, one less each time, and `COUNTED` draws only where it is.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED
+# depth: `COUNTS_DOWN` draws until it is at 0, one less each time, `COUNTED` draws only where it is, and `STARTS` sets it to the number of `counter!`.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED STARTS
 # A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format
@@ -317,8 +319,11 @@ of `scissor`, a rectangle of whole pixels: its left, top, width and height.
 """
 viewport!(list, x, y, width, height, scissor) = command!(list, VIEWPORT, Float32(x), Float32(y), Float32(width), Float32(height), scissor)
 
-"Draw `corners` corners, `pieces` times."
-draw!(list, pipeline, group, corners, pieces = 1) = command!(list, DRAW, pipeline, group, corners, pieces)
+"Say with which number a pipeline with the test `STARTS` starts the counters of its pixels."
+counter!(list, number) = command!(list, COUNTER, number)
+
+"Draw `corners` corners, `pieces` times. The shader counts the pieces from `first` on."
+draw!(list, pipeline, group, corners, pieces = 1, first = 0) = command!(list, DRAW, pipeline, group, corners, pieces, first)
 
 "Draw the corners whose numbers are in the buffer `indices`, `pieces` times."
 draw_indexed!(list, pipeline, group, indices, corners, pieces = 1) = command!(list, DRAW_INDEXED, pipeline, group, indices, corners, pieces)

@@ -207,9 +207,11 @@ function run_next!(host::At{Runner})
     elseif operation == ViewerCore.VIEWPORT
         C.wgpuRenderPassEncoderSetViewport(host.drawing, decimal!(host), decimal!(host), decimal!(host), decimal!(host), 0.0f0, 1.0f0)
         C.wgpuRenderPassEncoderSetScissorRect(host.drawing, id!(host), id!(host), id!(host), id!(host))
+    elseif operation == ViewerCore.COUNTER
+        C.wgpuRenderPassEncoderSetStencilReference(host.drawing, id!(host))
     elseif operation == ViewerCore.DRAW
         set_drawing!(host, id!(host), id!(host))
-        C.wgpuRenderPassEncoderDraw(host.drawing, id!(host), id!(host), 0x00000000, 0x00000000)
+        C.wgpuRenderPassEncoderDraw(host.drawing, id!(host), id!(host), 0x00000000, id!(host))
     elseif operation == ViewerCore.DRAW_INDEXED
         set_drawing!(host, id!(host), id!(host))
         C.wgpuRenderPassEncoderSetIndexBuffer(host.drawing, buffer(host, id!(host)), C.WGPUIndexFormat_Uint32, UInt64(0), C.WGPU_WHOLE_SIZE)
@@ -387,7 +389,8 @@ function blend_state(blend::ViewerCore.Blend)
     part(source, target) = C.WGPUBlendComponent(C.WGPUBlendOperation_Add, source, target)
     both = blend == ViewerCore.COVER ? part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha) :
         blend == ViewerCore.ADD ? part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_One) :
-        blend == ViewerCore.UNDERLIE ? part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
+        blend == ViewerCore.UNDERLIE ? part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One) :
+        blend == ViewerCore.EMPTY ? part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
     return C.WGPUBlendState(both, both)
 end
 
@@ -404,10 +407,10 @@ function make_render_pipeline(host::At{Runner})
     layout, pipeline_layout = make_layouts(host)
     shader = make_shader(host)
     fragment = make(C.WGPUFragmentState; _module = shader, entryPoint = view_of(t"fs"), targetCount = length(colors), targets = pointer_to(colors))
-    ## Each pixel compares 0 with its counter.
+    ## Each pixel compares 0 with its counter, or takes the number of `COUNTER`.
     face = make(C.WGPUStencilFaceState; failOp = C.WGPUStencilOperation_Keep, depthFailOp = C.WGPUStencilOperation_Keep,
         compare = depth.test == ViewerCore.COUNTS_DOWN ? C.WGPUCompareFunction_Less : depth.test == ViewerCore.COUNTED ? C.WGPUCompareFunction_Equal : C.WGPUCompareFunction_Always,
-        passOp = depth.test == ViewerCore.COUNTS_DOWN ? C.WGPUStencilOperation_DecrementClamp : C.WGPUStencilOperation_Keep)
+        passOp = depth.test == ViewerCore.COUNTS_DOWN ? C.WGPUStencilOperation_DecrementClamp : depth.test == ViewerCore.STARTS ? C.WGPUStencilOperation_Replace : C.WGPUStencilOperation_Keep)
     compare = depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : depth.test == ViewerCore.AS_NEAR ? C.WGPUCompareFunction_LessEqual : C.WGPUCompareFunction_Always
     depths = make(C.WGPUDepthStencilState; format = format(host, depth.format), depthWriteEnabled = depth.writes ? C.WGPUOptionalBool_True : C.WGPUOptionalBool_False,
         depthCompare = compare, stencilFront = face, stencilBack = face, stencilReadMask = typemax(UInt32), stencilWriteMask = typemax(UInt32))

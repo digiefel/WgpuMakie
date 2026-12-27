@@ -122,6 +122,44 @@ end
         end
     end
 
+    @testset "Large plots look the same however many of them share a texture" begin
+        t = range(0, 12; length = 2000)
+        curve(k) = [Point2f(x, sin(x + k) + 0.3sin(1000x)) for x in t]
+        far_off(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 70, zip(a, b))
+        ## Small plots and one with other opacities lie between the large ones, and a second axis lies on the first.
+        fig = Figure(size = (400, 200))
+        ax, other = Axis(fig[1, 1]), Axis(fig[1, 2])
+        lower = lines!(ax, curve(0); color = (:blue, 0.5), linewidth = 3)
+        upper = lines!(ax, curve(1); color = :orange, linewidth = 3)
+        between = scatter!(ax, curve(1)[1:100:end]; markersize = 15, color = :green)
+        lines!(ax, curve(2); color = (:black, 0.01), linewidth = 8)
+        lines!(ax, curve(3); color = (:red, 0.4), linewidth = 3)
+        elsewhere = lines!(other, curve(0); color = :blue)
+        inset = Axis(fig[1, 1], width = 60, height = 50, halign = 0.9, valign = 0.9)
+        lines!(inset, curve(4); color = (:purple, 0.4))
+        translate!(inset.blockscene, 0, 0, 200)
+        small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
+        looks_right() = (seen = draw!(large, fig); @test far_off(draw!(small, fig), seen) <= 200; @test seen == draw!(OpenViewer(fig, 1000), fig); seen)
+        looks_right()
+        ## With one texture for all, a change of one axis leaves the others as they are.
+        for plot in (between, ax.scene.plots[4], ax.scene.plots[5], inset.scene.plots[1])
+            plot.visible = false
+        end
+        inset.blockscene.visible = false
+        seen = copy(looks_right())
+        limits!(other, 2, 4, -1, 1)
+        @test looks_right() != seen
+        lower.visible = false
+        looks_right()
+        upper.visible = false
+        looks_right()
+        lower.visible = upper.visible = true
+        elsewhere.visible = false
+        looks_right()
+        elsewhere.visible = true
+        looks_right()
+    end
+
     @testset "A dashed line has gaps, which move with the line" begin
         fig, scene = pixels_scene()
         points = Observable([Point2f(0, 50), Point2f(30, 50), Point2f(100, 50)])

@@ -3,12 +3,12 @@
 // the arguments.
 
 const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'r8unorm', 'stencil8']
-const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }
+const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }
 // `TAKES_TURNS` of `commands.jl`.
 const TAKES_TURNS = 0x10000
-const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: through, alpha: through }, { color: under, alpha: under }]
-// How a pixel compares 0 with its counter, for the last two tests of `DepthTest`.
-const COUNTERS = { 3: { compare: 'less', passOp: 'decrement-clamp' }, 4: { compare: 'equal' } }
+const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: through, alpha: through }, { color: under, alpha: under }, { color: empty, alpha: empty }]
+// How a pixel compares 0 with its counter, or takes the number of `COUNTER`, for the last three tests of `DepthTest`.
+const COUNTERS = { 3: { compare: 'less', passOp: 'decrement-clamp' }, 4: { compare: 'equal' }, 5: { passOp: 'replace' } }
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
   { texture: { multisampled: true, sampleType: 'unfilterable-float' } }, { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
@@ -215,7 +215,8 @@ const OPERATIONS = [
     this.pass.setViewport(floats[0], floats[1], floats[2], floats[3], 0, 1)
     this.pass.setScissorRect(words[4], words[5], words[6], words[7])
   },
-  function DRAW([pipeline, group, corners, pieces]) { if (this.use(pipeline, group)) this.pass.draw(corners, pieces) },
+  function COUNTER([number]) { this.pass.setStencilReference(number) },
+  function DRAW([pipeline, group, corners, pieces, first]) { if (this.use(pipeline, group)) this.pass.draw(corners, pieces, 0, first) },
   function DRAW_INDEXED([pipeline, group, indices, corners, pieces]) {
     if (!this.use(pipeline, group)) return
     this.pass.setIndexBuffer(this.buffer(indices), 'uint32'); this.pass.drawIndexed(corners, pieces)

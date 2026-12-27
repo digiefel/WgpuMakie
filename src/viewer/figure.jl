@@ -74,16 +74,6 @@ struct Selection <: Record
     rest::UInt32
 end
 
-# The texture on which a large plot is drawn from its newest piece on, the counters of its pixels, and what puts the plot onto the frame: see
-# `large.jl`. `size` is that of the scene in pixels, or (0, 0) if nothing of this exists.
-struct Newest <: Record
-    size::NTuple{2, Int}
-    colors::UInt32
-    counters::UInt32
-    placement::UInt32
-    group::UInt32
-end
-
 # How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, or as pixels, where the markers that are too
 # large for that are drawn as rectangles.
 @enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS NEWEST_FIRST AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
@@ -189,7 +179,8 @@ struct Plot <: Record
     given::Int
     uniform::UInt32
     lengths::Lengths
-    newest::Newest
+    # The round in which it is drawn from its newest piece on, or 0: see `plan_rounds!` in `large.jl`.
+    round::Int
     # Whether it was disappearing when a new transition stopped the one before.
     leaves::Bool
 end
@@ -225,6 +216,10 @@ struct Scene <: Record
     made::Bool
     uniform::UInt32
     plots::Items{Int}
+    # The last round that has one of its plots, a number made from all such plots, and whether they have to be drawn again: see `plan_rounds!`.
+    round::Int
+    newest::UInt64
+    is_outdated::Bool
 end
 const SCENE_NUMBERS = fieldoffset(Scene, Base.fieldindex(Scene, :exists)) ÷ 4 % Int
 numbers_of(scene::At{Scene}) = address(scene)
@@ -424,6 +419,12 @@ struct Core <: Record
     corner::NTuple{2, Float32}
     # The size of the textures for see-through plots, which exist once a figure has one.
     sum_size::NTuple{2, Int}
+    # The size of the texture for large plots that are drawn from their newest piece on, or (0, 0), the number of rounds of this frame, and the round
+    # that the texture has. `newest_figure` is the figure of that round if the next frame can use it again.
+    newest_size::NTuple{2, Int}
+    rounds::Int
+    round::Int
+    newest_figure::At{Figure}
     # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
     # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
@@ -477,7 +478,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool)
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{UInt32}(region), Items{Movement}(region), 0))
     push!(core.states, figure)
@@ -504,7 +505,7 @@ function open_list!(core::At{Core})
 end
 
 # The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, of a group without buffers, and the first id for all else.
-const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, FIRST_FREE = ntuple(UInt32, 11)
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, FIRST_FREE = ntuple(UInt32, 14)
 new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
@@ -726,9 +727,8 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    newest = Newest((0, 0), new_id!(core), new_id!(core), new_id!(core), new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, newest, false))
+        true, 0, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -941,7 +941,6 @@ function remove_plot!(core::At{Core}, number::Int)
         drop_buffer!(core.commands, plot.lengths.buffer)
     end
     plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
-    drop_newest!(core.commands, plot.newest)
     core.figure.sorted = false
     return nothing
 end
@@ -952,7 +951,7 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, (NO_MATRIX, NO_MATRIX), (0, 0, 0, 0), 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region)))
+    false, (NO_MATRIX, NO_MATRIX), (0, 0, 0, 0), 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, true))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
