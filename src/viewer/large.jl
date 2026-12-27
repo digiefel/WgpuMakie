@@ -60,7 +60,7 @@
 #
 # The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
 # the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
-# soft edges, and at last those with `transparency = true`:
+# soft edges, and at last, in space, those that something shows through (`order.jl`):
 #
 #     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots with transparency
 #
@@ -125,7 +125,7 @@
 # there, too faint to see, and a pixel whose counter is at 0 takes that color. The gaps between dashes stay empty. Opaque markers gain nothing from
 # all this, because the depth already skips what lies behind them.
 #
-# In space, a nearer piece can be older, so there a plot is drawn whole.
+# In space, a nearer piece can be older, so there the pieces are sorted: see `order.jl`.
 #
 # The texture is as large as the frame, with 8 bytes for the color of a pixel and 1 for its counter. All plots of the figure share it, so many large
 # plots need no more memory than one. The plots of an axis go under each other as their pieces do, the last plot first, and the counters skip what
@@ -303,7 +303,7 @@ end
 # Whether nothing shows through a piece of the plot, not even at its edges. On a texture of its own, a plot has soft edges.
 hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && can_hide(core, plot)
 function can_hide(core::At{Core}, plot::At{Plot})
-    plot.opaque && !plot.overdraw && !plot.see_through || return false
+    plot.opaque && !plot.overdraw || return false
     features = features_of(core, plot, ALL_PIECES)
     return features & SOLID != 0 || features & HARD != 0 && KINDS[plot.kind].pieces != EACH_SEGMENT || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
@@ -313,7 +313,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
     is_needed = false
     for plot in figure.plots
-        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
+        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
     end
     is_needed || return nothing
     for group in figure.groups
@@ -353,10 +353,10 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts || as_pixels || reverses || goes_under
     if layers
-        ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
+        ## From the back to the front.
         ranked = empty!(core.ranked)
         for i in plots
-            push!(ranked, Ranked(-figure.plots[i].depth, figure.plots[i].see_through, i))
+            push!(ranked, Ranked(-figure.plots[i].depth, 0, i))
         end
         take_sorted!(plots, core)
     end
@@ -369,7 +369,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
         else
-            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
+            way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
                 layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
         end
         plot.changed |= way != plot.way || layers != plot.has_layers
@@ -392,7 +392,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
     return nothing
 end
 
-is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || can_hide(core, plot))
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && can_hide(core, plot)
 
 # Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
 is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && can_hide(core, plot)
@@ -542,7 +542,7 @@ list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST
 farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
-has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST
+has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
 function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
@@ -584,7 +584,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     end
     return nothing
 end
-test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | SEE_THROUGH) | (plot.keeps_nearest ? NEAREST : Features(0))
+test_features(plot::At{Plot}, features::Features) = TESTS | features & CUT | (plot.keeps_nearest ? NEAREST : Features(0))
 find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
 
 # Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
@@ -644,7 +644,7 @@ end
 # can have no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
     (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
-has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.see_through && !plot.overdraw
+has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
 function find_between!(core::At{Core}, group::Group)

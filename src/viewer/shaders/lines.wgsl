@@ -78,6 +78,9 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   // Far outside of the picture, so that `piece_reach` doesn't bring it back.
   if (!is_point(point)) { return vec4f(1e9, 1e9, 2, 1); }
   let at = to_clip(point);
+  //#if MEASURES
+  return vec4f(at.xy, picture_depth(at.z, at.w, 0.5 * plot.depth_shift), at.w);
+  //#end
   if (!(at.w > 1e-5)) { return at; }
   let depth = piece_depth(piece, at.z / at.w, 1, 0.5 * plot.depth_shift);
   return vec4f(at.xy / at.w, depth, 1);
@@ -90,7 +93,8 @@ fn piece_reach(piece: u32) -> f32 {
 }
 //#else
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) piece: u32) -> Corner {
-  return corner_of(drawn(piece, piece_count()), corner);
+  let own = own_corner(corner);
+  return corner_of(drawn(piece, piece_count()), own);
 }
 
 // The corner `i` of a polygon with `count` corners, an even number, around a circle with the radius 1. They come in pairs from left to right, one
@@ -343,7 +347,7 @@ fn share_of(in: Corner) -> f32 {
   //#if NUMBERS
   out.part = numbered(in.point);
   //#end
-  paint(&out, color, in.at.z);
+  paint(&out, color);
   return out;
 }
 //#end

@@ -28,6 +28,10 @@ struct Corner {
   @location(9) @interpolate(flat) z: vec3f,
   @location(10) @interpolate(flat) color: vec4f,
   //#end
+  //#if ORDERED
+  // Whether this is the side of the mesh that faces the user.
+  @location(8) @interpolate(flat) is_near: u32,
+  //#end
 }
 
 // Where the point `p` of the mesh is at the place `piece`, in the units of the scene.
@@ -170,12 +174,17 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   let across = mat3x3f(cross(in.y, in.z), cross(in.z, in.x), cross(in.x, in.y));
   color = lit(color, place, across * seen * sign(dot(in.x, across[0])));
   //#end
-  paint(&out, vec4f(color, 1), out.depth);
+  paint(&out, vec4f(color, 1));
   return out;
 }
 //#else
-@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Corner {
+@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32) -> Corner {
+  let i = own_corner(corner);
+  //#if ORDERED
+  let piece = drawn(instance / 2, position_count());
+  //#else
   let piece = drawn(instance, position_count());
+  //#end
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;
@@ -183,6 +192,12 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   //#if PICTURE
   //#else
   if (lacks(PICTURE) && shows_nothing(color_at(piece))) { return out; }
+  //#end
+  //#if ORDERED
+  // The far side of a mesh comes first. A mesh that is mirrored has its corners in the opposite order.
+  let sides = size_at(piece) * plot.scale;
+  let is_mirrored = sides.x * sides.y * sides.z < 0;
+  out.is_near = select(instance % 2, 1 - instance % 2, is_mirrored);
   //#end
   let place = moved_to(piece, corner_at(i));
   out.at = to_picture(place);
@@ -201,7 +216,12 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   return out;
 }
 
+//#if ORDERED
+@fragment fn fs(in: Corner, @builtin(front_facing) is_front: bool) -> Painted {
+  if (is_front != (in.is_near == 1)) { discard; }
+//#else
 @fragment fn fs(in: Corner) -> Painted {
+//#end
   var out: Painted;
   //#if CUT
   if (is_cut(in.place)) { discard; }
@@ -231,7 +251,7 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   //#if PAINTED
   color = repaint(color, presence_at(in.piece), in.at, vec2f(0), in.piece);
   //#end
-  paint(&out, color, in.at.z);
+  paint(&out, color);
   return out;
 }
 //#end

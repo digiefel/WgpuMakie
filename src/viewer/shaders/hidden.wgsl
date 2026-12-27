@@ -129,12 +129,7 @@ fn is_visible(piece: u32) -> bool {
   for (var piece = 32 * word; piece < min(32 * word + 32, piece_count()); piece++) {
     now |= select(0u, 1u, is_visible(piece)) << (piece % 32);
   }
-  //#if SEE_THROUGH
-  // It hides nothing, so nothing of it is drawn before this test.
-  bits[words + word] = now;
-  //#else
   bits[words + word] = now & ~bits[word];
-  //#end
   bits[word] = now;
 }
 //#end

@@ -354,7 +354,6 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     ## At the same height, what disappears lies below what appears.
     plot.order = 2from.order - (k == 0)
     plot.overdraw = from.overdraw
-    plot.see_through = from.see_through
     plot.opaque = i != 0 && k != 0 && from.opaque && a.plots[i].opaque
     plot.plane = from.plane
     ## For a new transition that begins at a moment of this one.

@@ -1,0 +1,246 @@
+# # Plots that something shows through, in space
+#
+# A piece that something shows through mixes its color with what the frame has already, so what lies behind it has to come first. In a 2D axis, what is
+# drawn later lies in front, so the order of drawing is right already. In space it depends on the camera. So there the graphics card sorts the pieces for
+# each frame, and draws them from the farthest to the nearest:
+#
+#     ┌──────────────────┐   ┌───────────────────────────┐   ┌─────────────────────┐   ┌───────────────────────────┐
+#     │ draw all plots   │   │ how far away is each      │   │ sort the pieces of  │   │ draw them, the farthest   │
+#     │ that hide what   │   │ piece of the other plots? │──▶│ all these plots     │──▶│ first, where nothing      │
+#     │ is behind them   │   │ (`distances.wgsl`)        │   │ (`order.wgsl`)      │   │ nearer hides them         │
+#     └────────┬─────────┘   └───────────────────────────┘   └─────────────────────┘   └───────────────────────────┘
+#              └────────────────────────────────────────────────────────────────────────────────▲
+#
+# A piece is a marker, a letter, a segment of a line, a triangle, one of the meshes of a mesh scatter plot, or a volume. Its middle says how far away it is.
+# So two large triangles that cross each other are still drawn one after the other. Each mesh of a mesh scatter plot is drawn
+# twice, first the sides that face away from the user and then the others. These pieces don't write their depth, because they hide nothing.
+#
+# Each kind of plot has its own shader, and the graphics card can only draw the pieces of one plot at a time. So if a scene has several such plots, the space
+# between their nearest and their farthest piece is cut into slices:
+#
+#     far ──────────────────────────────────────────────────▶ near
+#     │ slice 1             │ slice 2             │ slice 3   …
+#     │ plot A, then plot B │ plot A, then plot B │ plot A, then plot B
+#
+# Up to 4 plots have 64 slices, and more plots have fewer. The core writes a draw command for each plot in each slice, and the graphics card fills in how many
+# pieces it has.
+#
+# If all plots have one and the same color, each order gives the same frame, so they are drawn as they come. An example are the grid lines of an `Axis3`.
+#
+# Sorting takes 8 bytes for each piece, and happens only after the camera or one of the plots has changed.
+
+# The most pieces and plots that `order.wgsl` can sort. The plots of a scene with more are drawn as they come.
+const MOST_ORDERED, MOST_ORDERED_PLOTS = 1 << 24, 256
+const MOST_SLICE_BITS, DIGIT_BITS = 6, 8
+const RUNS, ORDERED_AT_ONCE, STARTS_AND_COUNTS = 256, 4096, 260   # as in `order.wgsl`
+
+# Find the plots in space that something shows through, and those that need an order.
+function choose_order!(core::At{Core}, figure::At{Figure})
+    used = 0
+    for group in figure.groups
+        plots = empty!(core.group_plots)
+        ## Whether a plot has several depths, or comes after one that is nearer. In a 2D axis, Makie's order is right already.
+        is_deep, nearest = false, 1.0
+        for i in figure.order
+            scene = figure.scenes[i]
+            scene.group == group.scene || continue
+            for k in scene.plots
+                plot = figure.plots[k]
+                is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
+                if plot.opaque || KINDS[plot.kind].pieces == EACH_STRING
+                    plot.changed |= plot.see_through
+                    plot.see_through = false
+                    continue
+                end
+                push!(plots, k)
+                depth = flat_depth(scene, plot)
+                is_deep = is_deep || depth < 0 || depth > nearest + 1.0e-7
+                nearest = min(nearest, depth)
+            end
+        end
+        needs_order = is_deep && depends_on_order(core, figure, plots)
+        used += needs_order
+        needs_order && set_order!(core, figure, group, plots, used)
+        for k in plots
+            plot = figure.plots[k]
+            ordering = needs_order ? used : 0
+            plot.changed |= plot.see_through != is_deep || plot.ordering != ordering
+            plot.see_through, plot.ordering = is_deep, ordering
+        end
+    end
+    while length(core.orderings) > used
+        ordering = core.orderings[length(core.orderings)]
+        set_length!(core.orderings, length(core.orderings) - 1)
+        drop_order!(core, ordering)
+        give_back!(ordering.plots)
+        give_back!(core.region, ordering)
+    end
+    return nothing
+end
+
+# Whether the frame depends on the order in which the pieces of these plots are drawn, and they can be sorted.
+function depends_on_order(core::At{Core}, figure::At{Figure}, plots::List{Int})
+    count, same = 0, true
+    for k in plots
+        plot = figure.plots[k]
+        ## Even a single mesh has a near and a far side.
+        count += count_pieces(core, plot) * (KINDS[plot.kind].pieces == EACH_PLACE ? 2 : 1)
+        same = same && has_one_color(plot) && color_of(plot) == color_of(figure.plots[plots[1]])
+    end
+    return !same && 1 < count <= MOST_ORDERED && length(plots) <= MOST_ORDERED_PLOTS
+end
+function has_one_color(plot::At{Plot})
+    kind = KINDS[plot.kind]
+    roles = kind.roles
+    kind.pieces == ONE_BOX && return false
+    return !has_array(plot, roles.color) && !has_array(plot, roles.colormap) && !has_array(plot, roles.presence) && !has_painter(plot) &&
+        value_of(plot, kind, roles.shading) == 0 && value_of(plot, kind, roles.strokewidth) == 0 && value_of(plot, kind, roles.glowwidth) == 0
+end
+color_of(plot::At{Plot}) = (kind = KINDS[plot.kind]; (ntuple(i -> value_at(plot, kind.roles.color, i), Val(4)), value_of(plot, kind, kind.roles.presence)))
+
+# Give these plots of a group the ordering `number`, with buffers for all of their pieces.
+function set_order!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int}, number::Int)
+    list = core.commands
+    length(core.orderings) < number && push!(core.orderings, new!(core.region, Ordering(core.region)))
+    ordering = core.orderings[number]
+    ## A plot with `overdraw` lies in front of all others, so it comes last in its slice.
+    ranked = empty!(core.ranked)
+    for (n, k) in enumerate(plots)
+        push!(ranked, Ranked(figure.plots[k].overdraw, n, k))
+    end
+    take_sorted!(plots, core)
+    key, count = mixed(address(figure) % UInt64, group.scene % UInt64), 0
+    for k in plots
+        plot = figure.plots[k]
+        set_value!(plot, KINDS[plot.kind].roles.first_in_order, 1, Float32(count))
+        count += count_pieces(core, plot)
+        key = mixed(mixed(key, k % UInt64), count % UInt64)
+    end
+    key == ordering.key && return nothing
+    ordering.key, ordering.scene, ordering.is_outdated = key, group.scene, true
+    empty!(ordering.plots)
+    foreach(k -> push!(ordering.plots, k), plots)
+    count == ordering.count && return nothing
+    drop_order!(core, ordering)
+    ordering.count = count
+    ordering.list, ordering.packed, ordering.distances, ordering.draws, ordering.places, ordering.group = ntuple(_ -> new_id!(core), Val(6))
+    buffer!(list, ordering.list, 4 * (RUNS + count), STORAGE)
+    buffer!(list, ordering.packed, 4 * count, STORAGE)
+    buffer!(list, ordering.distances, 4 * (STARTS_AND_COUNTS + RUNS * cld(count, ORDERED_AT_ONCE)), STORAGE)
+    buffer!(list, ordering.draws, 20 * RUNS, STORAGE | INDIRECT)
+    buffer!(list, ordering.places, 4 * (4 + 2 * MOST_ORDERED_PLOTS), UNIFORM)
+    group!(list, ordering.group, order_pipeline!(core), ordering.places, ordering.list, ordering.packed, ordering.distances, ordering.draws)
+    return nothing
+end
+order_pipeline!(core::At{Core}) = shared_pipeline!(core, ORDER, ORDERED, ntuple(i -> Binding(i == 1 ? READS_UNIFORM : WRITES_BUFFER, COMPUTING), 5))
+function drop_order!(core::At{Core}, ordering::At{Ordering})
+    ordering.count == 0 && return nothing
+    foreach(id -> drop_buffer!(core.commands, id), (ordering.list, ordering.packed, ordering.distances, ordering.draws, ordering.places))
+    drop_group!(core.commands, ordering.group)
+    ordering.count = 0
+    return nothing
+end
+
+# How many bits of a piece's number say which plot it belongs to, and how many say in which slice it lies.
+function bits_of(ordering::At{Ordering})
+    plots, bits = length(ordering.plots), 0
+    while 1 << bits < plots
+        bits += 1
+    end
+    return bits, plots == 1 ? 0 : min(DIGIT_BITS - bits, MOST_SLICE_BITS)
+end
+
+# Sort the pieces of each group in which something changed or moved on the screen.
+function sort_pieces!(core::At{Core})
+    figure, list = core.figure, core.commands
+    for ordering in core.orderings
+        moved, changed = false, ordering.is_outdated
+        for k in ordering.plots
+            changed |= figure.plots[k].changed
+            moved |= figure.scenes[figure.plots[k].scene].changed
+        end
+        changed || moved || continue
+        changed && describe_order!(core, ordering)
+        ordering.is_outdated = false
+        compute!(list)
+        for k in ordering.plots
+            plot = figure.plots[k]
+            kind = KINDS[plot.kind]
+            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, TESTS | MEASURES | features_of(core, plot) & CUT), plot.selection.test, cld(count_pieces(core, plot), TESTED))
+        end
+        blocks = cld(ordering.count, ORDERED_AT_ONCE)
+        for (step, groups) in enumerate((blocks, 1, blocks, blocks, 1, blocks))
+            dispatch!(list, order_pipeline!(core), ordering.group, groups, step)
+        end
+    end
+    return nothing
+end
+
+# Write what `order.wgsl` has to know about the plots, and what is known of each draw command.
+function describe_order!(core::At{Core}, ordering::At{Ordering})
+    figure, words = core.figure, empty!(core.resources)
+    plot_bits, slice_bits = bits_of(ordering)
+    push!(words, ordering.count % UInt32, cld(ordering.count, ORDERED_AT_ONCE) % UInt32, plot_bits % UInt32, slice_bits % UInt32)
+    first = 0
+    for k in ordering.plots
+        push!(words, first % UInt32)
+        first += count_pieces(core, figure.plots[k])
+    end
+    while length(words) < 4 + MOST_ORDERED_PLOTS
+        push!(words, first % UInt32)
+    end
+    for k in ordering.plots
+        pieces = KINDS[figure.plots[k].kind].pieces
+        push!(words, pieces == EACH_FACE ? UInt32(0) : pieces == EACH_PLACE ? UInt32(2) : UInt32(1))
+    end
+    while length(words) < 4 + 2 * MOST_ORDERED_PLOTS
+        push!(words, UInt32(0))
+    end
+    write_words!(core.commands, ordering.places, words)
+    set_all!(empty!(words), 0, 5 * RUNS)
+    for run in 1:count_runs(ordering)
+        digit, k = run_of(ordering, run)
+        plot = figure.plots[k]
+        kind, at = KINDS[plot.kind], 5 * digit
+        ## The number of the run goes to the shader in the upper bits of the numbers of the corners: see `own_corner` in `common.wgsl`.
+        upper = kind.pieces == ONE_BOX ? UInt32(0) : (digit << 22) % UInt32
+        kind.pieces == EACH_FACE && continue
+        words[at + 1] = corners_of(core, plot, kind) % UInt32
+        words[at + (has_triangles(core, plot, kind) ? 4 : 3)] = upper
+    end
+    write_words!(core.commands, ordering.draws, words)
+    return nothing
+end
+
+# The runs of an ordering, a plot in a slice each. `run_of` returns the first upper digit of the pieces in a run, and the number of the plot.
+count_runs(ordering::At{Ordering}) = length(ordering.plots) << bits_of(ordering)[2]
+function run_of(ordering::At{Ordering}, run::Int)
+    plot_bits, slice_bits = bits_of(ordering)
+    count = length(ordering.plots)
+    slice, n = (run - 1) ÷ count, (run - 1) % count
+    return ((slice << plot_bits) + n) << (DIGIT_BITS - plot_bits - slice_bits), ordering.plots[n + 1]
+end
+
+# Draw the plots of a group that something shows through, after all others.
+function draw_see_through!(core::At{Core}, group::Group, area::Rectangle = (0, 0, core.size[1], core.size[2]))
+    figure, list = core.figure, core.commands
+    for ordering in core.orderings
+        ordering.scene == group.scene && is_in(group, figure.scenes[figure.plots[ordering.plots[1]].scene], figure.plots[ordering.plots[1]]) || continue
+        before = 0
+        for run in 1:count_runs(ordering)
+            digit, k = run_of(ordering, run)
+            plot = figure.plots[k]
+            plot.scene == before || viewport!(core, figure.scenes[plot.scene], area)
+            before = plot.scene
+            kind = KINDS[plot.kind]
+            if has_triangles(core, plot, kind)
+                draw_indexed_indirect!(list, plot.pipeline, plot.group, array_of(core, plot, kind.roles.faces).buffer, ordering.draws, 20 * digit)
+            else
+                draw_indirect!(list, plot.pipeline, plot.group, ordering.draws, 20 * digit)
+            end
+        end
+        return nothing
+    end
+    draw!(core, group, SEE_THROUGH_PASS, area)
+    return nothing
+end

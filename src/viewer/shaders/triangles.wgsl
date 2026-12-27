@@ -18,7 +18,22 @@ struct Corner {
   //#end
 }
 
-@vertex fn vs(@builtin(vertex_index) i: u32) -> Corner {
+// Where the pieces are, for `distances.wgsl`.
+//#if TESTS
+const PIECE_CORNERS = 3u;
+fn piece_count() -> u32 { return arrayLength(&faces) / 3; }
+fn piece_corner(piece: u32, corner: u32) -> vec4f {
+  var at = to_clip(position_at(faces[3 * piece + corner]));
+  at.z = picture_depth(at.z, at.w, plot.depth_shift);
+  return at;
+}
+//#else
+@vertex fn vs(@builtin(vertex_index) corner: u32) -> Corner {
+  //#if ORDERED
+  let i = faces[3 * list[RUNS + corner / 3] + corner % 3];
+  //#else
+  let i = corner;
+  //#end
   var out: Corner;
   var p = position_at(i);
   p.z = select(0, p.z, p.z == p.z);
@@ -71,6 +86,7 @@ struct Corner {
   //#if PAINTED
   out.color = repaint(out.color, plot.presence, in.at, vec2f(0), 0);
   //#end
-  paint(&out, out.color, in.at.z);
+  paint(&out, out.color);
   return out;
 }
+//#end

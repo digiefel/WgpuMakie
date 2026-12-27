@@ -16,6 +16,16 @@ struct Corner {
   //#end
 }
 
+//#if TESTS
+// Where the box is, for `distances.wgsl`.
+const PIECE_CORNERS = 2u;
+fn piece_count() -> u32 { return 1; }
+fn piece_corner(piece: u32, corner: u32) -> vec4f {
+  var at = to_clip(select(plot.low, plot.high, corner > 0));
+  at.z = picture_depth(at.z, at.w, plot.depth_shift);
+  return at;
+}
+//#else
 // A strip of triangles around the box. `place` is from 0 to 1 along each side.
 @vertex fn vs(@builtin(vertex_index) i: u32) -> Corner {
   var out: Corner;
@@ -24,6 +34,7 @@ struct Corner {
   out.at.z = picture_depth(out.at.z, out.at.w, plot.depth_shift);
   return out;
 }
+//#end
 
 struct Ray {
   start: vec3f,

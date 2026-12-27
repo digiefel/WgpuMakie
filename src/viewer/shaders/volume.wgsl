@@ -1,4 +1,6 @@
 // A volume: values or colors in a box. `boxes.wgsl` finds the ray, and `march` follows it in `samples` steps of equal length.
+//#if TESTS
+//#else
 
 //#if FROM_TEXTURE
 fn value_at(p: vec3f) -> vec4f { return textureSampleLevel(values, mixer, p, 0); }
@@ -144,6 +146,7 @@ fn march(ray: Ray) -> Seen {
   //#if PAINTED
   color = repaint(color, plot.presence, in.at, vec2f(0), 0);
   //#end
-  paint(&out, color, out.depth);
+  paint(&out, color);
   return out;
 }
+//#end

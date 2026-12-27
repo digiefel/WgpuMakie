@@ -39,7 +39,8 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 }
 
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
-  return corner_of(drawn(i, position_count()), corner);
+  let own = own_corner(corner);
+  return corner_of(drawn(i, position_count()), own);
 }
 
 fn corner_of(i: u32, corner: u32) -> Corner {
@@ -388,7 +389,7 @@ fn fill_color(in: Corner) -> vec4f {
     if (color.a <= FAINT) { discard; }
     out.part = numbered(in.piece);
     //#end
-    paint(&out, color, in.at.z);
+    paint(&out, color);
   }
   //#end
   //#end

@@ -59,19 +59,32 @@ fn piece_depth(piece: u32, z: f32, w: f32, shift: f32) -> f32 {
   // such steps nearer than the layer below.
   return bitcast<f32>(0x3f7ffff0u - 4u * (65536u * u32(plot.layers.x) + u32(plot.layers.y) + piece)) * w;
 }
-// The depth that decides how much a transparent color counts. That of a plot with `overdraw` counts as one in the middle, because 21 layers at depth 0 are too much
-// for the numbers of the picture.
-fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, has_layers()), 0.5, plot.overdraw > 0); }
-
 // The piece that is drawn as number `i` of `count`. If a large plot leaves out some of its pieces, `list` has the others: their count, and then
 // their numbers. `DROPPED` stands for one that is not drawn after all.
 const DROPPED = 0xffffffffu;
 fn drawn(i: u32, count: u32) -> u32 {
+  //#if ORDERED
+  return list[RUNS + list[run] + i];
+  //#else
   //#if LISTED
   if (uses(LISTED)) { return list[1 + i]; }
   //#end
   return select(i, count - 1 - i, plot.last_first > 0);
+  //#end
 }
+
+// The number of a corner of the piece. If pieces are drawn from the farthest to the nearest, `list` has several *runs* of pieces, and the number of the
+// run is in the upper bits: see `order.wgsl`.
+//#if ORDERED
+const RUNS = 256u;
+var<private> run: u32;
+fn own_corner(i: u32) -> u32 {
+  run = i >> 22;
+  return i & 0x3fffff;
+}
+//#else
+fn own_corner(i: u32) -> u32 { return i; }
+//#end
 
 // A corner outside of the picture, for a piece that is not drawn.
 const NOWHERE = vec4f(2, 2, 2, 1);
@@ -156,15 +169,10 @@ fn picture_at(uv: vec2f) -> vec4f {
 }
 //#end
 
-// Give the pixel a color at a depth from 0 to 1.
-fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
+// Give the pixel a color.
+fn paint(out: ptr<function, Painted>, color: vec4f) {
   // The color is multiplied by its opacity already.
   (*out).color = vec4f(color.rgb * color.a, color.a);
-  //#if SEE_THROUGH
-  // What is near counts more in the mean of the colors.
-  (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth_without_layers(depth), 0, 1), 3)), 1e-2, 3e3);
-  (*out).hides = vec4f(color.a);
-  //#end
 }
 
 //#if PAINTED
@@ -185,10 +193,6 @@ struct Painted {
   @location(1) color: vec4f,
   //#else
   @location(0) color: vec4f,
-  //#if SEE_THROUGH
-  // How much of what lies behind is hidden.
-  @location(1) hides: vec4f,
-  //#end
   //#end
   //#if DEPTH
   @builtin(frag_depth) depth: f32,

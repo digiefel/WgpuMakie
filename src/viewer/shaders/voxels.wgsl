@@ -12,6 +12,8 @@
 //     place in the picture = vector 0 * place.x + vector 1 * place.y + vector 2
 //
 // The vectors for number 1 come first: those of its sides -x, -y, -z, +x, +y and +z. Then come those for number 2, and so on.
+//#if TESTS
+//#else
 
 fn cell_number(cell: vec3i) -> u32 {
   if (any(cell < vec3i(0)) || any(cell >= vec3i(plot.counts))) { return 0; }
@@ -122,6 +124,7 @@ fn axis_of(ts: vec3f, t: f32) -> vec3f {
   //#if PAINTED
   color = repaint(color, plot.presence, in.at, vec2f(0), piece);
   //#end
-  paint(&out, color, out.depth);
+  paint(&out, color);
   return out;
 }
+//#end

@@ -412,6 +412,35 @@ end
         @test one[10, 90][2] < one[50, 50][2]
         @test is_color(one[90, 50], :white)
     end
+
+    @testset "In space, near pieces cover far ones: $name" for (name, draw!) in (
+            "markers" => (scene, points, colors) -> scatter!(scene, points; color = colors, markersize = 40),
+            "segments" => (scene, points, colors) -> linesegments!(scene, [point + Point3f(0, 0.4side, 0) for point in points for side in (-1, 1)]; color = repeat(colors; inner = 2), linewidth = 30),
+            "triangles" => (scene, points, colors) -> mesh!(scene, [point + 0.5f0 * corner for point in points for corner in (Point3f(-1, -1, 0), Point3f(1, -1, 0), Point3f(0, 1, 0))],
+                collect(reshape(1:(3 * length(points)), 3, :)'); color = repeat(colors; inner = 3), shading = NoShading),
+            "meshes" => (scene, points, colors) -> meshscatter!(scene, points; color = colors, markersize = 0.3, shading = NoShading),
+            "a plot for each" => (scene, points, colors) -> foreach((point, color) -> scatter!(scene, point; color, markersize = 40), points, colors),
+            "markers and meshes" => (scene, points, colors) -> foreach(points, colors) do point, color
+                point[3] > 0.5 || -0.5 < point[3] < 0.1 ? scatter!(scene, point; color, markersize = 40) : meshscatter!(scene, [point]; color = [color], markersize = 0.3, shading = NoShading)
+            end,
+        )
+        points = [Point3f(0.02i, 0.03i, 0.4i) for i in -3:3]
+        colors = [RGBAf(color.r, color.g, color.b, 0.6) for color in Makie.wong_colors()]
+        function seen(order, eye)
+            fig = Figure(size = (100, 100))
+            ax = LScene(fig[1, 1]; show_axis = false)
+            draw!(ax, points[order], colors[order])
+            update_cam!(ax.scene, Vec3f(0, 0, eye), Vec3f(0), Vec3f(0, 1, 0))
+            return picture(fig)
+        end
+        for (eye, nearest) in ((5, last(colors)), (-5, first(colors)))
+            frame = seen(1:7, eye)
+            @test all(order -> maximum(maximum(abs.(Int.(a) .- Int.(b))) for (a, b) in zip(frame, seen(order, eye))) <= 1, (7:-1:1, [4, 1, 6, 2, 7, 3, 5]))
+            ## At least 0.6 of the color in the middle is that of the nearest piece, and the rest has some of all others.
+            middle = frame[50, 50][1:3] ./ 255
+            @test all(middle .>= 0.6 .* (nearest.r, nearest.g, nearest.b) .- 0.01) && all(middle .<= 0.6 .* (nearest.r, nearest.g, nearest.b) .+ 0.41)
+        end
+    end
 end
 
 @testset "The viewer gets only what changed, and draws the same as a new one" begin
@@ -880,7 +909,7 @@ end
         "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = 1:count, colormap = :hsv, linewidth = 12)),
         "markers that others show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
-            scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
+            scatter!(ax, -spots[1:(count ÷ 2)]; color = (:red, 0.3), markersize = 10)
         end,
         "markers in 3D" => () -> space(ax -> scatter!(ax, ball; color = colors, markersize = 20)),
         "meshes" => () -> space(ax -> meshscatter!(ax, ball; color = colors, markersize = 0.1)),
