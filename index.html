@@ -22,7 +22,9 @@
       <p>Interactive plots with up to millions of points, in desktop applications or on the web. Made in Julia with Makie, and drawn on the GPU.</p>
       <div class="buttons"><a class="button" href="#install">Install</a><a class="button quiet" href="https://github.com/digiefel/WgpuMakie">Source code</a></div>
     </div>
-    <div class="code" data-end="0.72"><pre><i>radius</i> = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">  <b># of the sphere, in parsecs</b>
+    <div class="code">
+      <h2>Explore large datasets, then present them</h2>
+      <pre><i>radius</i> = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">  <b># of the sphere, in parsecs</b>
 
 <b>function</b> unroll(star, sky, t, <i>radius</i>)
     bend = 1 - t
@@ -34,22 +36,26 @@
     y = r * sin(lat)
     z = middle - r * cos(lat) * cos(lon)
     <b>return</b> Point3f(x, y, z)
-<b>end</b></pre></div>
-    <h2 class="card">Explore large datasets, then present them</h2>
-    <div class="code"><pre>play!(fig) <b>do</b>
+<b>end</b></pre>
+    </div>
+    <div class="code">
+      <h2>With animated transitions</h2>
+      <pre>play!(fig) <b>do</b>
     stars[1] = colour
     stars[2] = brightness
-<b>end</b></pre></div>
-    <h2 class="card">With animated transitions</h2>
-    <div class="code"><pre><i>curve</i> = <input class="number" name="curve" aria-label="curve" inputmode="decimal" autocomplete="off" value="0.20" data-least="-0.6" data-most="0.6" data-step="0.05">  <b># 0 is a straight line</b>
+<b>end</b></pre>
+    </div>
+    <div class="code">
+      <h2>Even between different types of plots</h2>
+      <pre><i>curve</i> = <input class="number" name="curve" aria-label="curve" inputmode="decimal" autocomplete="off" value="0.20" data-least="-0.6" data-most="0.6" data-step="0.05">  <b># 0 is a straight line</b>
 
 <b>function</b> fly(from, to, t, <i>curve</i>)
     along = to - from
     across = Vec2f(-along[2], along[1])
     bow = <i>curve</i> * sinpi(t) * across
     <b>return</b> from + t^2 * along + bow
-<b>end</b></pre></div>
-    <h2 class="card">Even between different types of plots</h2>
+<b>end</b></pre>
+    </div>
   </div>
 </section>
 

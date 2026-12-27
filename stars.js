@@ -19,7 +19,7 @@ const STEPS = {
 }
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
 
-// The stars move while the code shows, and stand still while a title comes or leaves.
+// The stars stand still while the text changes.
 function momentOf(scrolled) {
   const plot = Math.floor(scrolled)
   return plot + between((scrolled - plot - MOVES.from) / (MOVES.to - MOVES.from), 0, 1)
