@@ -22,9 +22,9 @@ h2 { font-size: clamp(30px, 3.6vw, 52px); }
 pre { font: 15px/1.65 JuliaMono, monospace; font-variant-ligatures: none; overflow-x: auto; }
 pre b { font-weight: 400; color: var(--dim); }
 /* A number in the code that the reader can change. */
-.number { font: inherit; line-height: 1.5; color: #c3cfff; background: #8ea4ff26; border: 0; border-radius: 5px; padding: 0 6px; margin: 0 -2px; box-sizing: content-box; text-align: center; cursor: ew-resize; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
-.number:hover, .number:focus { color: #fff; background: #8ea4ff52; outline: none; }
-.number:focus { cursor: text; }
+input.number { font: inherit; line-height: 1.5; color: #c3cfff; background: #8ea4ff26; border: 0; border-radius: 5px; padding: 0 6px; margin: 0 -2px; box-sizing: content-box; text-align: center; cursor: ew-resize; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
+input.number:hover, input.number:focus { color: #fff; background: #8ea4ff52; outline: none; }
+input.number:focus { cursor: text; }
 a { color: inherit; }
 
 /* A section that stays in place while the reader scrolls through it. */
@@ -52,10 +52,10 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .card { position: absolute; left: var(--side); top: 50%; width: min(440px, 34vw); transform: translateY(-50%); opacity: 0; }
 .card > * + * { margin-top: 24px; }
 .card p { font-size: 19px; line-height: 1.45; }
-/* The title and the code of a transition. Its longest line has 43 letters, each 0.6 times as wide as the text is high, and always fits. */
-.code { position: absolute; left: var(--side); top: 50%; transform: translateY(-50%); opacity: 0; }
-.code h2 { width: min(440px, 34vw); margin-bottom: 28px; font-size: min(38px, 2.9vw); }
-.code pre { font-size: min(14px, 1.29vw); line-height: 1.7; color: #b4b4c0; overflow: visible; }
+/* The title and the code of a transition. The demos also have a `.code`, beside their stage: see `demos.css`. Its longest line has 43 letters, each 0.6 times as wide as the text is high, and always fits. */
+.stage .code { position: absolute; left: var(--side); top: 50%; transform: translateY(-50%); opacity: 0; }
+.stage .code h2 { width: min(440px, 34vw); margin-bottom: 28px; font-size: min(38px, 2.9vw); }
+.stage .code pre { font-size: min(14px, 1.29vw); line-height: 1.7; color: #b4b4c0; overflow: visible; }
 /* The buttons stay in one place, while the texts and the plots change. */
 .player { position: absolute; left: calc(var(--side) - 11px); bottom: 24px; display: flex; visibility: hidden; opacity: 0; transition: opacity .3s, visibility .3s; }
 .has-code .player { visibility: visible; opacity: 1; }
@@ -66,7 +66,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .player svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .player .play svg { fill: currentColor; }
 /* The name of a number that the reader can change. */
-.code i { font-style: normal; color: #8ea4ff; }
+.stage .code i { font-style: normal; color: #8ea4ff; }
 .card.first { opacity: 1; width: min(560px, 42vw); }
 .card.first > * { animation: rise .9s .9s both cubic-bezier(.2, .7, .2, 1); }
 .card.first > :nth-child(2) { animation-delay: 1s; }
@@ -243,9 +243,9 @@ footer a:hover { color: var(--ink); }
   .live { font-size: 16px; }
   /* From the top: figure, title, code, and the buttons at the bottom of the window. The figure is 390 x 700 units, and its axes end 52 above its middle. */
   #stars { --travel: 12px; }
-  .code { top: calc(50% - min(13.3vw, 7.4svh) + 18px); right: var(--side); transform: none; }
-  .code h2 { width: auto; margin-bottom: min(16px, 2svh); font-size: min(28px, 4.2svh); }
-  .code pre { font-size: 11px; line-height: min(14.5px, 2.2svh); }
+  .stage .code { top: calc(50% - min(13.3vw, 7.4svh) + 18px); right: var(--side); transform: none; }
+  .stage .code h2 { width: auto; margin-bottom: min(16px, 2svh); font-size: min(28px, 4.2svh); }
+  .stage .code pre { font-size: 11px; line-height: min(14.5px, 2.2svh); }
   .player { left: 50%; bottom: 12px; translate: -50%; }
   .player button { width: 44px; height: 44px; padding: 13px; }
   .title .live { margin-top: 8px; }
