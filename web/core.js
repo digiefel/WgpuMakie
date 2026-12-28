@@ -50,7 +50,7 @@ export function unpackFigure(file) {
  */
 export async function openFigure(canvas, { fail = console.error, parts = 0xffffffff } = {}) {
   const [module, card] = await Promise.all([program ?? load(), device(fail)])
-  const core = (await WebAssembly.instantiate(module, {})).exports
+  const core = (await WebAssembly.instantiate(module, { env: Math })).exports
   // `ask` asks the core for the last frame again. `waits` says that this frame still has to reach the canvas.
   let id, host, ask, waits, frame = 0
   // The pipelines of this frame. Shaders for other frames can compile meanwhile, and don't stop it.

@@ -59,8 +59,7 @@ if ARGS[1] == "web"
     # with Julia's limit of 100, and a frame takes a few microseconds longer. With a limit of 20, the core grows again.
     # Some functions in the core for an entry of a matrix have `@inline`: only as a part of their caller do they need no check of the entry's number,
     # whose error WebAssembly lacks.
-    const COST_OF_COPIES = Ref(30)
-    GPUCompiler.optimization_params(::CompilerJob{<:Any, StaticCompilerParams}) = OptimizationParams(; compilesig_invokes = false, inline_cost_threshold = COST_OF_COPIES[])
+    GPUCompiler.optimization_params(::CompilerJob{<:Any, StaticCompilerParams}) = OptimizationParams(; compilesig_invokes = false, inline_cost_threshold = 30)
     # The steps of a range are never 0 here, so this needs no error, which WebAssembly lacks.
     @override function Base.steprange_last(start::Int, step::Int, stop::Int)
         stop == start && return stop
@@ -68,17 +67,17 @@ if ARGS[1] == "web"
         return stop - rem(stop - start, step)
     end
 
-    # Compile functions to a file in `web`. A browser has no functions of the system or of Julia, so the build fails if they call one.
+    # Compile functions to a file in `web`. A browser has no functions of the system or of Julia, so the build fails if they call one that is not in `MATH`.
     ## `parts` says what `save` can leave out of the file: see `write_parts`.
     function compile_for_web(functions, name; link! = Returns(nothing), parts = [])
         function finish!(program)
             link!(program)
             merge_copies!(program)
-            missing_functions = filter(!startswith("llvm."), [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
+            missing_functions = filter(name -> !startswith(name, "llvm.") && Symbol(name) ∉ MATH, [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
             isempty(missing_functions) || error("A browser does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
         end
         exports = ["--export=$(nameof(f))" for (f, _) in functions]
-        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
+        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --allow-undefined`), retarget = true)
         ## StaticCompiler takes the first function for the start of a program, which has no arguments.
         path = compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!)
         ## Binaryen shortens the code that LLVM made. It repeats its steps until the code no longer gets shorter (`converge`), and first finds out what
@@ -95,16 +94,14 @@ if ARGS[1] == "web"
         isempty(parts) || install(write_parts(joinpath(dirname(small), "$name.json"), read(`$(Binaryen_jll.wasmdis()) $named`, String), read(small), parts), joinpath(ROOT, "web"))
     end
     start() = UInt32(0)
-    # Julia's own code for this has a table of 2 kB, which each reader would download. This is right to six digits, enough for a scroll. Squared eight times, it is
-    # the approximation (1 + x/512) / (1 - x/512) to the power of 256.
-    @override function Base.exp(x::Float64)
-        x = clamp(x, -500.0, 500.0) / 512
-        y = (1 + x) / (1 - x)
-        for _ in 1:8
-            y *= y
-        end
-        return y
+    # Each browser has these functions in `Math` of JavaScript, so nobody has to download Julia's code for them.
+    const MATH = (:sin, :cos, :tan, :exp, :pow, :hypot)
+    for name in (:sin, :cos, :tan, :exp)
+        @eval @override Base.$name(x::Float64) = ccall($("extern $name"), llvmcall, Float64, (Float64,), x)
     end
+    @override Base.sincos(x::Float64) = (sin(x), cos(x))
+    @override Base.tand(x::Float64) = tan(deg2rad(x))
+    @override Base.:^(x::Float64, n::Int) = ccall("extern pow", llvmcall, Float64, (Float64, Float64), x, Float64(n))
     # WebAssembly has no errors of Julia, so the core ends.
     @override @noinline ViewerCore.fault() = end_program()
     # In a browser, the memory of the core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to
@@ -127,8 +124,6 @@ if ARGS[1] == "web"
     compile_for_web(ViewerCore.SAVED_LIBRARY, "saved"; link! = link_memory!, parts = ViewerCore.CODE_OF_PARTS)
     ## The core knows nothing about Makie, so these functions have a file of their own.
     include("makie.jl")
-    ## Most of Makie's small functions are called once or twice, so the copies are shorter than the calls.
-    COST_OF_COPIES[] = 100
     ## A webpage needs only the functions for the cameras that its figures have.
     compile_for_web(MAKIE_FUNCTIONS, "makie"; parts = [(name = nameof(f), functions = [f], shaders = []) for (f, _) in MAKIE_FUNCTIONS])
 else

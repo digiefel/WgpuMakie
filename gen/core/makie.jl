@@ -44,18 +44,16 @@ Base.getindex(fixed::Fixed) = fixed.value
 Makie.to_value(fixed::Fixed) = fixed.value
 Makie.to_value(::Setting{value}) where {value} = value
 
-# A function gets one address for the whole camera, and each value has a fixed place after it. With an address for each value, the compiled functions would hand them all to each other.
 struct PageCamera{Settings, Controls}
     settings::Settings
     controls::Controls
-    numbers::Address
-end
-@inline Base.getproperty(camera::PageCamera, name::Symbol) = value_of(camera, Val(name))
-# `@extractvalue` of Makie reads the fields with this function.
-@inline Makie.getindex_value(camera::PageCamera, name::Symbol) = Makie.to_value(value_of(camera, Val(name)))
-@inline value_of(camera, ::Val{name}) where {name} = getfield(camera, name)
-for (name, type, at) in ((:eyeposition, Vec3d, 0), (:lookat, Vec3d, 3), (:upvector, Vec3d, 6), (:fov, Float64, 9), (:near, Float64, 10), (:far, Float64, 11), (:bounding_sphere, Sphere{Float64}, 12))
-    @eval @inline value_of(camera, ::Val{$(QuoteNode(name))}) = Place{$type}(getfield(camera, :numbers), $at)
+    eyeposition::Place{Vec3d}
+    lookat::Place{Vec3d}
+    upvector::Place{Vec3d}
+    fov::Place{Float64}
+    near::Place{Float64}
+    far::Place{Float64}
+    bounding_sphere::Place{Sphere{Float64}}
 end
 # Where the function leaves what it has computed. The viewer needs only the matrices.
 struct Matrices
@@ -129,18 +127,12 @@ copy_method!(Makie.update_cam!, (Scene, Camera3D, Rect, Bool), (PageScene, PageC
 
 # A setting that is off, or no key that is down.
 const OFF = UInt32(0)
-# The keys of a `Camera3D`. The core of the viewer knows which of them are down, and gives them as the bits of a number, in this order.
+# The keys and buttons of a `Camera3D`. The core of the viewer knows which of them are down, and gives them as the bits of a number, in this order.
 const AXES = (:fix_x_key, :fix_y_key, :fix_z_key)
 const MOVEMENTS = (:right_key, :left_key, :up_key, :down_key, :backward_key, :forward_key, :tilt_up_key, :tilt_down_key, :pan_left_key, :pan_right_key,
     :roll_counterclockwise_key, :roll_clockwise_key, :zoom_out_key, :zoom_in_key, :increase_fov_key, :decrease_fov_key)
-struct Keys
-    bits::UInt32
-end
-for (i, name) in enumerate((AXES..., MOVEMENTS...))
-    @eval @inline is_down(keys, ::Val{$(QuoteNode(name))}) = (keys.bits >> $(i - 1)) & 1 == 1
-end
-@inline Makie.getindex_value(keys::Keys, name::Symbol) = is_down(keys, Val(name))
-keys_down(axes::UInt32, movements::UInt32 = OFF) = Keys(axes | movements << length(AXES))
+bits(number::UInt32, ::Val{count}) where {count} = ntuple(i -> Fixed((number >> (i - 1)) & 1 == 1), Val(count))
+keys_down(axes::UInt32, movements::UInt32 = OFF) = NamedTuple{(AXES..., MOVEMENTS...)}((bits(axes, Val(3))..., bits(movements, Val(16))...))
 Makie.ispressed(::PageScene, is_down::Bool) = is_down
 copy_method!(Makie._rotate_cam!, (Scene, Camera3D, Vec3d, Bool), (PageScene, PageCamera), :(rotation_center === :lookat) => :rotation_center)
 copy_method!(Makie._translate_cam!, (Scene, Camera3D, Vec3d), (PageScene, PageCamera))
@@ -148,7 +140,8 @@ copy_method!(Makie._zoom!, (Scene, Camera3D, Float64, Bool, Bool), (PageScene, P
 copy_method!(Makie.on_pulse, (Scene, Camera3D, Float64), (PageScene, PageCamera), NO_UPDATE)
 
 matrices(numbers::Address) = Matrices(Place{Mat4d}(numbers, 18), Place{Mat4d}(numbers, 34))
-camera(numbers::Address, settings, controls = (;)) = PageCamera(settings, controls, numbers)
+camera(numbers::Address, settings, controls = (;)) = PageCamera(settings, controls, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
+    Place{Float64}(numbers, 9), Place{Float64}(numbers, 10), Place{Float64}(numbers, 11), Place{Sphere{Float64}}(numbers, 12))
 space(numbers::Address, mouse = Vec2d(0)) = PageScene(Place{Vec2d}(numbers, 16), matrices(numbers), mouse)
 camera_flat(numbers::Address) = (Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 4), matrices(numbers)), flat(numbers)); nothing)
 flat(numbers::Address) = PageCamera2D(Limits(numbers), Unused())
@@ -188,7 +181,7 @@ function fly(numbers::Address, seconds::Float64, movements::UInt32, axes::UInt32
 end
 # All of them get the same type of settings, so that the compiler makes only one version of Makie's functions.
 settings(is_perspective, has_fixed_axis = OFF, is_around_lookat = OFF, circles = OFF, speeds = (0.0, 0.0, 0.0)) = (; projectiontype = projection(is_perspective),
-    fixed_axis = Fixed(has_fixed_axis == 1), rotation_center = Fixed(is_around_lookat == 1), circular_rotation = ntuple(i -> (circles >> (i - 1)) & 1 == 1, Val(3)),
+    fixed_axis = Fixed(has_fixed_axis == 1), rotation_center = Fixed(is_around_lookat == 1), circular_rotation = map(bit -> bit[], bits(circles, Val(3))),
     keyboard_translationspeed = Fixed(speeds[1]), keyboard_rotationspeed = Fixed(speeds[2]), keyboard_zoomspeed = Fixed(speeds[3]))
 projection(is_perspective) = Fixed(is_perspective == 1 ? Makie.Perspective : Makie.Orthographic)
 # Show the box from `x`, `y` and `z` on with these widths, as `center!(scene)` does. Two of Makie's settings for `clipping_mode` ask for other clip planes.
@@ -239,31 +232,6 @@ const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (
 # An error of Julia ends the function with an error in JavaScript. So its message is never made.
 @override @noinline Base.error(parts::Vararg{Any, N}) where {N} = end_program()
 @override Base.string(parts::Vararg{Union{String, Float64}, N}) where {N} = ""
-@override @noinline Core.DomainError(value, message) = end_program()
-# Each reader of a webpage downloads these functions. Julia's own ones for angles are exact to the last digit for any angle, and take half of the file. A camera needs one sine, right to 13 digits
-# for up to a hundred turns: it takes off the half turns, and adds up ten terms of the series x - x^3/6 + x^5/120 - …
-@override @noinline function Base.sin(x::Float64)
-    half_turns = round(x / pi)
-    x -= half_turns * pi
-    result = term = x
-    for i in 1:10
-        term *= -x * x / (2i * (2i + 1))
-        result += term
-    end
-    return iseven(unsafe_trunc(Int32, half_turns)) ? result : -result
-end
-@override Base.cos(x::Float64) = sin(x + pi / 2)
-@override Base.sincos(x::Float64) = (sin(x), cos(x))
-@override Base.tan(x::Float64) = sin(x) / cos(x)
-@override Base.tand(x::Float64) = tan(x * (pi / 180))
-# StaticArrays scales a vector first, so that its length is right also beyond 10^150.
-@override LinearAlgebra.norm(v::Vec3d) = sqrt(v[1]^2 + v[2]^2 + v[3]^2)
+# The browser has a function for the length of a vector too: see `MATH` in `build.jl`.
+@override LinearAlgebra.norm(v::Vec3d) = ccall("extern hypot", llvmcall, Float64, (Float64, Float64, Float64), v[1], v[2], v[3])
 @override LinearAlgebra.normalize(v::Vec3d) = v / LinearAlgebra.norm(v)
-# Julia's own code for a whole power is exact for large ones, and takes 2 kB. The keys only need the powers -1, 0 and 1.
-@override function Base.:^(x::Float64, n::Int)
-    power = 1.0
-    for _ in 1:abs(n)
-        power *= x
-    end
-    return n < 0 ? 1 / power : power
-end

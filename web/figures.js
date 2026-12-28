@@ -26,7 +26,7 @@ import { controlScenes } from './control.js'
 export async function open(canvas) {
   // `web_viewer.jl` writes the constants: the core of the viewer, its parts, and the functions of Makie if a figure needs them.
   load(await unpack(CORE))
-  const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
+  const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE), { env: Math })).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
   // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
   // place on the graphics card, if one of them still has these values.
   const places = new Map(), ended = new AbortController()
