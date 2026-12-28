@@ -84,13 +84,14 @@ export function addPlayer(section, peaks) {
   }
 
   // Play moves the picture itself, and the page follows when it ends. If it moved the page, a scroll that still comes to rest would pull both back.
-  let frame = 0
+  let frame = 0, plays = 0, stopped = 0
   const stop = () => {
     if (!frame) return
     cancelAnimationFrame(frame)
     frame = 0
-    const k = Math.min(Math.floor(path.shown), count - 1), begin = beginOf(k)
-    go(path.shown > count - 0.001 ? path.placeOf(count - 1, 1) : path.placeOf(k, (path.shown - k - begin) / (1 - begin)))
+    pass(plays)
+    const share = (path.shown - plays - beginOf(plays)) / (1 - beginOf(plays))
+    go(path.placeOf(plays, between(share, 0, 1)))
     path.played = undefined
     section.classList.remove('plays')
     draw(middle, 'play')
@@ -98,18 +99,19 @@ export function addPlayer(section, peaks) {
   }
   function play() {
     if (frame) return stop()
-    const k = coming(), start = between(path.shown, k + beginOf(k), k + 1), begin = performance.now()
+    plays = coming()
+    const start = between(path.shown, plays + beginOf(plays), plays + 1), begin = performance.now()
     path.played = start
-    pass(k)
+    path.last = Infinity
     section.classList.add('plays')
     draw(middle, 'pause')
     const run = now => {
       // It takes half a second to reach its speed.
       const seconds = Math.max(now - begin, 0) / 1000, passed = seconds < 0.5 ? seconds ** 2 : seconds - 0.25
-      path.played = Math.min(start + passed / SECONDS * (1 - beginOf(k)), k + 1)
+      path.played = Math.min(start + passed / SECONDS * (1 - beginOf(plays)), plays + 1)
       path.wake()
       frame = requestAnimationFrame(run)
-      if (path.shown >= k + 1) stop()
+      if (path.shown >= plays + 1) stop()
     }
     frame = requestAnimationFrame(run)
     update()
@@ -129,12 +131,28 @@ export function addPlayer(section, peaks) {
   function update() {
     next.disabled = scrollY > path.placeOf(count - 1, 1) - near()
     middle.disabled = next.disabled && !frame
-    // At a peak, the button says that the page goes on from here.
-    row.classList.toggle('waits', !frame && played < count && scrollY > end() - near())
+    // At a peak, the button says that the website goes on from here.
+    const waits = !frame && played < count && scrollY > end() - near()
+    if (waits && !row.classList.contains('waits')) stopped = performance.now()
+    row.classList.toggle('waits', waits)
   }
-  // The reader's own scrolling, or another button, takes over.
-  const leave = event => { if (!row.contains(event.target)) stop() }
-  for (const kind of ['wheel', 'touchstart', 'pointerdown', 'keydown']) addEventListener(kind, leave, { passive: true, capture: true })
+  // At a peak, one more scroll or swipe down also plays. It has to be a new one, a moment later, because the last of a fast scroll still comes after the page has stopped.
+  // The page can't scroll down before the end of the transition, so more of the same changes nothing. Any other act of the reader ends the play.
+  let last = 0, touched
+  const scrolls = (down, isNew) => {
+    if (!frame) { if (down && isNew && row.classList.contains('waits') && performance.now() - stopped > 400) play() }
+    else if (!down || plays < played) stop()
+  }
+  const listen = (kind, act) => addEventListener(kind, act, { passive: true, capture: true })
+  listen('wheel', event => { if (event.ctrlKey || !event.deltaY) return; scrolls(event.deltaY > 0, event.timeStamp - last > 200); last = event.timeStamp })
+  listen('touchstart', event => { touched = event.touches.length === 1 && !row.contains(event.target) ? { y: event.touches[0].clientY, waits: row.classList.contains('waits') } : undefined })
+  listen('touchmove', event => {
+    const moved = touched && !stage.classList.contains('held') ? touched.y - event.touches[0].clientY : 0
+    if (Math.abs(moved) < 24) return
+    scrolls(moved > 0, touched.waits)
+    touched = undefined
+  })
+  for (const kind of ['pointerdown', 'keydown']) listen(kind, event => { if (event.pointerType !== 'touch' && !row.contains(event.target)) stop() })
   addEventListener('scroll', update, { passive: true })
   stage.append(row)
 
