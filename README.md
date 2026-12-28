@@ -51,7 +51,7 @@ save("signal.html", fig; title = "Signal") # saves a self-contained webpage
 
 A few basics about windows, options, and output:
 
-- **Switching backends and options:** Call `WgpuMakie.activate!()` to make WgpuMakie the active backend again (for example, after using `CairoMakie` for SVG or PDF export) or to set default options. Screen options—`title`, `size`, `visible`, `px_per_unit`, `scroll` (`:zoom` or `:pan`), `toolbar` (`true` by default), `fps`, and `folder` (for web output)—can be passed to `WgpuMakie.activate!`, `WgpuMakie.Screen`, `display`, or `save`.
+- **Options and backends:** Pass screen options (`title`, `size`, `visible`, `px_per_unit`, `scroll`, `toolbar`, `fps`, `folder`) to `WgpuMakie.activate!`, `WgpuMakie.Screen`, `display`, or `save`. Call `WgpuMakie.activate!()` to switch back from another Makie backend.
 - **One window or many:** As in GLMakie, `display(fig)` reuses the existing window. Call `display(WgpuMakie.Screen(), fig)` to open a separate window for `fig`.
 - **Supported file formats:** `save` writes PNG, JPEG, and interactive HTML webpages (not SVG or PDF).
 - **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from 2D lines and 3D surfaces to 10 million points, 60 Hz streaming, and GPU particle simulations.
