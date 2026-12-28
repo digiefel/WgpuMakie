@@ -31,7 +31,6 @@ export async function logo(section, calm) {
   await viewer.compile(...figures)
   wake.once()
   section.classList.add('drawn')
-  wake.canRest()
   // The points come together when most of the section shows, and are apart again when the reader comes back.
   new IntersectionObserver(([{ intersectionRatio, isIntersecting }]) => {
     if (!isIntersecting && !still) time = 0

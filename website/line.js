@@ -97,5 +97,4 @@ export async function line(section, calm) {
   }
   stage.classList.add('ready')
   wake()
-  wake.canRest()
 }

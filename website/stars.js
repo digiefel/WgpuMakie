@@ -107,5 +107,4 @@ export async function stars(section, calm) {
   beginLoading()
   wake()
   await compileCalmly(viewer, calm, ...figures.slice(map))
-  wake.canRest()
 }

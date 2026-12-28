@@ -80,7 +80,7 @@ function viewer_draw_now(core::Address, now::Float64, width::UInt32, height::UIn
     return answer!(core, list, is_playing(core) ? 1 : is_animated(core) ? 2 : 0)
 end
 
-"Write the commands that give the memory for the frames back, until the next one: see `drop_frame!`. Returns an answer."
+"Write the commands that give back the memory that only frames need: see `drop_frame!`. Returns an answer."
 viewer_drop_frame(core::Address) = answer!(At{Core}(core), drop_frame!(At{Core}(core)))
 
 """

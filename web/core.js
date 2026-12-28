@@ -7,6 +7,9 @@ const LIMITS_FOUND = 5
 // The decimal number with this place in the `order` of `limits.wgsl`.
 const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
 
+// After how many milliseconds without a frame a figure gives back the memory that only frames need.
+const PAUSE = 3000
+
 let program
 // How many figures the webpage has opened.
 let opened = 0
@@ -44,6 +47,9 @@ export function unpackFigure(file) {
  * and show the reader what they did several frames ago. So while two frames are unfinished, the canvas also keeps the frame before, and `draw`
  * returns true. As soon as the graphics card has finished one, the figure draws itself.
  *
+ * The graphics card needs much more memory for drawing a frame than for keeping it. So when no frame has come for a while, the figure gives that memory back, and
+ * the next frame makes it again. If the canvas is also far out of sight, it gives up its frame, and shows it again before the reader comes back.
+ *
  * `parts` has a bit for each part of the code that the core has: see `parts.jl` of the core.
  */
 export async function openFigure(canvas, { fail = console.error, parts = 0xffffffff } = {}) {
@@ -59,6 +65,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   let shown, moves = false
   // The time in the figure stands still while the browser compiles shaders.
   let time, before
+  // The timer for the pause, whether the canvas is on the screen or near it, and whether it gave up its frame.
+  let pause, isNear = true, isEmpty = false
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'), !opened++, parts)
     ask = before = late = shown = undefined, waits = moves = false, used = [], time = 0
@@ -69,16 +77,31 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
       if (ask && !(waits && host.isCompiling(used))) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
     }, fail)
   }
-  const stop = () => { cancelAnimationFrame(frame); frame = 0; late = undefined; host.close(); core.viewer_close(id); id = undefined }
+  const stop = () => { cancelAnimationFrame(frame); frame = 0; late = undefined; host.close(); core.viewer_close(id); id = undefined; clearTimeout(pause) }
   // Run the commands of an answer of the core: see `library.jl`. `isHidden` gets the third number of the answer.
-  const run = (answer, isHidden = () => false) => {
+  const run = (answer, isHidden) => { startPause(); return execute(answer, isHidden) }
+  const execute = (answer, isHidden = () => false) => {
     const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
     // The host reads the commands in the memory of the core.
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
   }
+  const startPause = () => { clearTimeout(pause); pause = setTimeout(rest, PAUSE) }
+  const rest = () => {
+    if (card.isLost) return
+    execute(core.viewer_drop_frame(id))
+    if (isNear || waits || !canvas.isConnected) return
+    host.empty()
+    isEmpty = true
+    size = undefined
+  }
+  const observer = new IntersectionObserver(entries => {
+    isNear = entries.at(-1).isIntersecting
+    if (!isNear) startPause()
+    else if (isEmpty && ask) show(before)
+  }, { rootMargin: '50%' })
   const show = (now = performance.now() / 1000) => {
-    // Safari would show its last three frames in turn. A canvas without pixels rests: see `rest`.
-    if (card.isLost || !canvas.width || !canvas.height) return false
+    // Safari would show its last three frames in turn.
+    if (card.isLost) return false
     // A new size has cleared the canvas, so it needs a frame at once.
     late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
     // The frame that waits is drawn below. If it only shows the same moment again, nobody needs to ask for another one.
@@ -92,6 +115,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     waits = wasHidden
     if (!wasHidden) {
       size = `${canvas.width} ${canvas.height}`
+      isEmpty = false
       unfinished++
       shown = ask.moment, moves = next > 0
       card.queue.onSubmittedWorkDone().finally(() => { unfinished--; if (late !== undefined) show(late) })
@@ -107,6 +131,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   }
   const saved = (first, second, moment) => core.viewer_draw(id, time, first, second, moment, canvas.width, canvas.height)
   start()
+  observer.observe(canvas)
   return {
     /** Read a figure description, as `WgpuMakie.describe` gives it. With several saved figures, `state` is the number of this one, from 1 on. */
     read(file, state = 1) {
@@ -168,15 +193,6 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
       const place = core.viewer_array(id, state, number), bytes = Number(place >> 32n)
       return (await host.read(Number(place & 0xffffffffn), Math.ceil(bytes / 4))).buffer.slice(0, bytes)
     },
-    /**
-     * Give back the memory that only the frames need, on the graphics card and in the canvas, which gets no pixels. The next frame makes it again, once the
-     * canvas has a size.
-     */
-    rest() {
-      canvas.width = canvas.height = 0
-      size = undefined
-      run(core.viewer_drop_frame(id))
-    },
     /** Whether the browser lost the graphics card, for example after a reset of the card. The figure then draws nothing more. */
     isLost: () => !!card.isLost,
     /** Resolves when all shaders are compiled that the last frame needs. */
@@ -184,6 +200,6 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     /** Forget the figure, so that `read` can take another one. */
     restart() { stop(); start() },
     /** Give the memory of the figure back, also that on the graphics card. */
-    close: stop,
+    close() { observer.disconnect(); stop() },
   }
 }

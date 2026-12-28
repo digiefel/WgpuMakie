@@ -61,7 +61,14 @@ export class Host {
     Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
-    this.context.configure({ device, format: this.format })
+    this.isEmpty = true
+  }
+  /** Give back the frames of the canvas, which shows nothing until the next one. */
+  empty() { this.context.unconfigure(); this.isEmpty = true }
+  screen() {
+    if (this.isEmpty) this.context.configure({ device: this.device, format: this.format })
+    this.isEmpty = false
+    return this.context.getCurrentTexture()
   }
 
   /**
@@ -165,7 +172,7 @@ export class Host {
    * away from a page after 1000 lists that were never handed in.
    */
   get encoder() { return this.list ??= this.device.createCommandEncoder() }
-  view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.context.getCurrentTexture()).createView() }
+  view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.screen()).createView() }
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
 

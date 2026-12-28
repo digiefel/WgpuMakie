@@ -59,6 +59,9 @@ export async function open(canvas) {
      * If the graphics card hasn't finished the last two frames, the viewer also draws the new one later, so that the reader never sees what they did
      * several frames ago.
      *
+     * Between two frames, the memory that only frames need is given back after a few seconds. A canvas far out of sight then gives up its frame too, and shows it again
+     * before the reader comes back.
+     *
      * Returns whether the next frame is another one, because an animation runs or this one was not drawn yet. Then call `draw` again in the next frame.
      *
      * `time` is the time for the animations, in seconds from any start, and by default that of the webpage. An animation pauses while it stays the same.
@@ -83,11 +86,6 @@ export async function open(canvas) {
       if (figures.length > 1) needs(['moments'])
       return core.compile(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]]))
     },
-    /**
-     * Give back the memory for the frames, for example while the reader is in another part of the webpage. Canvases of the same size
-     * share most of it, about 32 bytes for each pixel, and the rest is their own. The canvas is empty then. To go on, set its `width` and `height`, and call `draw`.
-     */
-    rest: () => core.rest(),
     /**
      * Let the user turn, move and zoom the scenes of a figure that have a camera of Makie, with the mouse, fingers and keys. `control.js` has a table of what does what. `later` has to draw
      * the figure. The viewer calls it after each change, which can be often before the next frame.

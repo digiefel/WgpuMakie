@@ -25,7 +25,7 @@ end
 
 """
 Write the commands that give back what only the frames need: the textures, which have the size of the picture, and the buffers that decide which pieces are drawn.
-The next frame makes them again. So a figure that nobody sees keeps only its data on the graphics card.
+The next frame makes them again. Between two frames, a figure then keeps only its data on the graphics card.
 """
 function drop_frame!(core::At{Core})
     list = open_list!(core)

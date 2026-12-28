@@ -359,17 +359,24 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     await viewer.compile(before, after)
     await drawn(before)
     const compiled = textures.size
-    viewer.rest()
+    const pause = () => new Promise(done => setTimeout(done, 3500))
+    await pause()
     const resting = textures.size
     const other = await open(Object.assign(document.createElement('canvas'), { width: 400, height: 300 })), same = await other.load('before.html')
-    ;[canvas.width, canvas.height] = [400, 300]
     await drawn(before)
     const alone = textures.size
     while (other.draw(same)) await new Promise(requestAnimationFrame)
     const together = textures.size
     other.close()
+    // Far out of sight, the canvas gives up its frame.
+    canvas.style.cssText = 'position: absolute; top: 5000px'
+    document.body.append(canvas)
     await drawn(before)
+    await pause()
+    canvas.scrollIntoView()
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame)
     const picture = canvas.toDataURL().split(',')[1]
+    canvas.remove()
     await viewer.compile(once)
     for (const time of [0, 0.1, 0.2, 0.3]) { await queue.onSubmittedWorkDone(); viewer.draw(once, once, 0, time) }
     const copies = [...buffers.values()].filter(size => size === 800_000).length
@@ -378,9 +385,9 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     return { needed, compiled, resting, alone, together, copies, picture }
   })
   check('compiling leaves no textures behind', memory.compiled === memory.needed, memory.needed, memory.compiled)
-  check('a figure that rests has no textures', memory.resting === 0, memory.resting)
+  check('after a pause, a figure has no textures', memory.resting === 0, memory.resting)
   check('two canvases of one size draw on the same textures', memory.together === memory.alone, memory.alone, memory.together)
-  await matches('it shows again after that', Buffer.from(memory.picture, 'base64'), 'before')
+  await matches('a canvas that was far out of sight shows its figure again', Buffer.from(memory.picture, 'base64'), 'before')
   check('points that are computed once are on the graphics card once', memory.copies === 1, memory.copies)
   // The graphics card finishes a picture when the test says so.
   const busy = await page.evaluate(async () => {

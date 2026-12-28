@@ -507,6 +507,20 @@ end
         plots[2].color = [(:red, 0.5), (:blue, 0.5)]
         @test draw!(viewer, fig).picture == first
     end
+
+    @testset "A large plot can hide and come back: $name" for (name, plot!) in ("a line" => lines!, "markers" => scatter!)
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1])
+        plot = plot!(ax, [Point2f(sin(2t), cos(3t)) for t in range(0, 12; length = 2000)]; color = :blue)
+        viewer = OpenViewer(fig, 1000)
+        first = draw!(viewer, fig)
+        plot.visible = false
+        @test draw!(viewer, fig) != first
+        limits!(ax, -0.5, 0.5, -0.5, 0.5)
+        draw!(viewer, fig)
+        plot.visible = true
+        @test draw!(viewer, fig) == draw!(OpenViewer(fig, 1000), fig) != first
+    end
 end
 
 @testset "The viewer gets only what changed, and draws the same as a new one" begin

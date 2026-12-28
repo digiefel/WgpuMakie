@@ -3,14 +3,10 @@
 import { open } from './figures/viewer.js'
 export { open }
 
-// The viewer of each canvas.
-const viewers = new WeakMap()
-
 /** A viewer for `canvas`, with `figure(name)`, which loads a figure for this window: `figures/<name>-phone.html` or `figures/<name>-desktop.html`. `screen` asks for another one.
  * With `calm`, the viewer has its shaders before it draws, and compiles those of one figure or transition at a time, each after `calm()`. The files download before. */
 export async function openViewer(canvas, calm) {
   const viewer = await open(canvas), loaded = {}
-  viewers.set(canvas, viewer)
   let turn = Promise.resolve()
   async function load(address) {
     if (!calm) return viewer.load(address)
@@ -88,15 +84,11 @@ export function fitCanvas(canvas, most = 2) {
 /**
  * Calls `draw(now, seconds)` for each picture while `box` is on the screen. It returns true when the next picture is another one. `wake`
  * asks for one more. Nothing runs while nothing changes.
- *
- * Each canvas takes more than 200 MB for its frames on a screen like that of a MacBook. So from `wake.canRest()` on, a canvas gives them back while `box` is more than
- * half a window away. Call it when all shaders are compiled, because `compile` needs the size of the canvas.
  */
 export function loop(box, draw) {
-  let frame = 0, before = 0, seen = false, isNear = false, canRest = false
+  let frame = 0, before = 0, seen = false
   const run = now => {
     frame = 0
-    if (!seen) return
     // The time of a frame can lie a little before the moment that asked for it.
     const seconds = between((now - before) / 1000, 0, 0.1)
     before = now
@@ -105,13 +97,6 @@ export function loop(box, draw) {
   const wake = () => { if (seen && !frame) { before = performance.now(); frame = requestAnimationFrame(run) } }
   new IntersectionObserver(([entry]) => { seen = entry.isIntersecting; if (seen) wake() }, { rootMargin: '10%' }).observe(box)
   addEventListener('resize', wake)
-  const rest = () => {
-    if (!canRest || isNear) return
-    for (const canvas of box.querySelectorAll('canvas')) { viewers.get(canvas)?.rest(); canvas.width = canvas.height = 0 }
-  }
-  // The frame is there again before the reader sees the box.
-  new IntersectionObserver(([entry]) => { isNear = entry.isIntersecting; if (canRest && isNear) wake.once(); else rest() }, { rootMargin: '50%' }).observe(box)
-  wake.canRest = () => { canRest = true; rest() }
   // Draw once also while nobody sees it, which asks for the shaders.
   wake.once = () => draw(performance.now(), 0)
   return wake

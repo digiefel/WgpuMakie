@@ -34,5 +34,4 @@ export async function plots3d(section, calm) {
   await viewer.compile(figure)
   box.classList.add('ready')
   wake()
-  wake.canRest()
 }
