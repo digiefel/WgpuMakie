@@ -123,7 +123,7 @@ end
 # The room for the text is at the left of a wide figure. A tall one has the title above it, and the code below.
 const SCREENS = (
     desktop = (; size = (1440, 810), padding = (570, 56, 64, 64), fontsize = 15, far = 900, aside = (0.3, 0.0), radius = 260, aspect = 2.0, small = 1),
-    phone = (; size = (390, 700), padding = (12, 16, 270, 148), fontsize = 11, far = 1000, aside = (0.0, 0.22), radius = 175, aspect = 1.5, small = 0.65),
+    phone = (; size = (390, 700), padding = (12, 16, 315, 103), fontsize = 11, far = 1000, aside = (0.0, 0.22), radius = 175, aspect = 1.5, small = 0.65),
 )
 const BEYOND, TURN, TILT = 600, 0.6, 0.22
 

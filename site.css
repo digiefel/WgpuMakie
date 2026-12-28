@@ -74,6 +74,12 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .makie { display: flex; align-items: center; gap: 12px; width: fit-content; font-size: 20px; text-decoration: none; }
 .makie img { display: block; }
 .card > .makie { margin-top: 14px; }
+/* What the reader can do at the top: first wait, then scroll. */
+.opening { position: absolute; left: 0; right: 0; bottom: 22px; display: grid; text-align: center; font-size: 14px; color: #9a9aa6; pointer-events: none; transition: opacity .5s; animation: rise .9s 1.4s both cubic-bezier(.2, .7, .2, 1); }
+.opening span { grid-area: 1 / 1; transition: opacity .6s, translate .6s; }
+.loads .opening :last-child { opacity: 0; translate: 0 8px; }
+html:not(.loads) .opening :first-child { opacity: 0; translate: 0 -8px; }
+.scrolled .opening { opacity: 0; }
 @keyframes rise { from { opacity: 0; translate: 0 14px; } }
 .buttons { display: flex; gap: 10px; }
 .button { padding: 11px 20px; border-radius: 99px; background: var(--ink); color: var(--ground); text-decoration: none; font-weight: 500; font-size: 16px; }
@@ -146,7 +152,6 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 
 .measured { margin-top: 16px; color: var(--dim); }
 #flat .grid { cursor: auto; }
-/* On the same height as the button that scrolls down. */
 .themes { position: absolute; left: calc(var(--side) - 12px); bottom: 12px; }
 .themes button { padding: 6px 12px; border: 0; border-radius: 18px; background: none; color: var(--dim); font: inherit; font-size: 15px; cursor: pointer; }
 .themes button:hover, .themes [aria-pressed=true] { color: var(--ink); }
@@ -176,20 +181,6 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 .parts .folder[open] > summary span:first-child::before { rotate: 90deg; }
 .parts details p:last-child { padding-bottom: 14px; }
 .parts > .part { max-width: none; font-weight: 500; }
-
-/* The buttons for the next step and the one before. */
-.step { position: fixed; z-index: 3; left: 50%; translate: -50%; width: 40px; height: 40px; padding: 10px; border: 0; border-radius: 50%; background: rgb(32 32 39 / .82); color: var(--ink); cursor: pointer; transition: background .2s, opacity .2s; }
-.step:hover { background: #3a3a45; }
-.step:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
-.step:disabled, .loads .step { opacity: 0; pointer-events: none; }
-/* When scrolling begins, the lower button comes, and its arrow falls into it a little later. */
-html:not(.loads) .down { animation: pop .55s .3s backwards cubic-bezier(.3, 1.9, .5, 1); }
-html:not(.loads) .down svg { animation: drop .5s .45s backwards cubic-bezier(.3, 1.6, .5, 1); }
-@keyframes pop { from { opacity: 0; scale: .2; } }
-@keyframes drop { from { opacity: 0; translate: 0 -14px; } }
-.up { top: 10px; }
-.down { bottom: 10px; }
-.step svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* A footnote that opens over the page. */
 .note { display: inline-block; position: relative; padding: 0 .3em; color: var(--dim); cursor: help; }
@@ -238,8 +229,7 @@ footer a:hover { color: var(--ink); }
   .demo b { margin-top: 12px; font-size: 17px; }
   .bar h1 { width: 100%; }
   body { font-size: 16px; }
-  .down { bottom: 30px; }
-  .card, .card.first { top: auto; bottom: 88px; right: var(--side); width: auto; transform: none; }
+  .card, .card.first { top: auto; bottom: 64px; right: var(--side); width: auto; transform: none; }
   .card > * + * { margin-top: 14px; }
   .card > .makie { margin-top: 8px; font-size: 18px; gap: 9px; }
   .makie img { width: 104px; height: auto; }
@@ -249,15 +239,14 @@ footer a:hover { color: var(--ink); }
   #show .card, .title { top: 60px; bottom: auto; }
   .title { display: block; }
   .live { font-size: 16px; }
-  /* From the top: title, figure, code. The figure is 390 x 700 units, with its axes from 202 above its middle to 80 below. */
-  #stars { --travel: 12px; --above: calc(50% + min(51.8vw, 28.9svh)); }
+  /* From the top: title, figure, buttons, code. The figure is 390 x 700 units, with its axes from 247 above its middle to 35 below. */
+  #stars { --travel: 12px; }
   .code { inset: 0 var(--side); transform: none; pointer-events: none; }
   .code > * { position: absolute; }
-  .code h2 { bottom: calc(var(--above) + 14px); width: auto; margin: 0; font-size: 28px; }
-  .code pre { bottom: 82px; font-size: 11px; line-height: 1.28; }
-  /* On the same height as the button that scrolls down, and left of it. */
-  .player { bottom: 29px; margin: 0; }
+  .code h2 { bottom: calc(50% + min(63.4vw, 35.3svh) + 14px); width: auto; margin: 0; font-size: min(28px, 4.4svh); }
+  .player { top: calc(50% + min(9vw, 5svh) + 14px); margin: 0; }
   .player button { width: 42px; height: 42px; padding: 11px; }
+  .code pre { top: calc(50% + min(9vw, 5svh) + 70px); font-size: 11px; line-height: min(14.5px, 2.2svh); }
   .code :is(input, button) { pointer-events: auto; }
   .title .live { margin-top: 8px; }
   .grid { flex: none; height: 150vw; }
@@ -273,4 +262,4 @@ footer a:hover { color: var(--ink); }
   #install pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   
 }
-@media (prefers-reduced-motion: reduce) { .card.first > *, html:not(.loads) :is(.down, .down svg) { animation: none; } html { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: reduce) { .card.first > *, .opening { animation: none; } html { scroll-behavior: auto; } }
