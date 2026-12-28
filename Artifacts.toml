@@ -1,32 +1,32 @@
 [[wgpu_makie_desktop]]
 arch = "aarch64"
-git-tree-sha1 = "760ad1072d8b94730cee15cc0ec8e973cd8c9575"
+git-tree-sha1 = "eff4713aa9a670fdef74ac20be66b7edddff5dcc"
 os = "macos"
 
     [[wgpu_makie_desktop.download]]
-    sha256 = "b7efd02d3ae6e24e1b24ae43f9610149d210c04bc99e408afba4d32c2fcb6b67"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.9.0/wgpu-makie-desktop-aarch64-apple-darwin.tar.gz"
+    sha256 = "019767fd0c73b2859c53a798c914a7fbf65a78a5df49b6651e38ace68ed07945"
+    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.10.0/wgpu-makie-desktop-aarch64-apple-darwin.tar.gz"
 [[wgpu_makie_desktop]]
 arch = "x86_64"
-git-tree-sha1 = "2079c78d9b6fa203b1f39ec1ea700ee82d17f08f"
+git-tree-sha1 = "42ab2f9290911aa82c7192f46d62d0b782ffcbd2"
 libc = "glibc"
 os = "linux"
 
     [[wgpu_makie_desktop.download]]
-    sha256 = "e0fd7c7442e266722419349a758c919fc1976f7b262c092b79870fdb1598b578"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.9.0/wgpu-makie-desktop-x86_64-linux-gnu.tar.gz"
+    sha256 = "e4c6cdc96b07e855b03f5d267181274ca872271e9de5ca47c1a28823de81c1b7"
+    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.10.0/wgpu-makie-desktop-x86_64-linux-gnu.tar.gz"
 [[wgpu_makie_desktop]]
 arch = "x86_64"
-git-tree-sha1 = "4aded489bbeac4f6adf173a43b8b8dcca60d99cf"
+git-tree-sha1 = "56954a9dc4211fdc1db4cbef8d9f55d247b88410"
 os = "windows"
 
     [[wgpu_makie_desktop.download]]
-    sha256 = "c9cb477e8ea4d31ed46703f8f1007c40545363254079f06b03702eef41b30fb7"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.9.0/wgpu-makie-desktop-x86_64-w64-mingw32.tar.gz"
+    sha256 = "25ab4da5e243c9a517c83b1c9be4570ce872cf6e2f84460c7ee4abe910ef4f07"
+    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.10.0/wgpu-makie-desktop-x86_64-w64-mingw32.tar.gz"
 
 [wgpu_makie_web]
-git-tree-sha1 = "93129dfc330fde18a7d353574bff158c31734876"
+git-tree-sha1 = "84ef88adf621b2d5d4f1f5e208beaf7d9176e492"
 
     [[wgpu_makie_web.download]]
-    sha256 = "9f42a796d4ff5926b913d09732d396a04df2a8c76a4c8d8e8e8da370587740ce"
-    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.9.0/wgpu-makie-web.tar.gz"
+    sha256 = "68071fc15b0bc272d0cf5498f35f557c87e81d41ed74ac033df20858f81ff891"
+    url = "https://github.com/digiefel/WgpuMakie/releases/download/v0.10.0/wgpu-makie-web.tar.gz"
