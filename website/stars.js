@@ -1,6 +1,6 @@
 // The first section: 108,000 stars in four plots. The figures and the way of each star, from the first moment on, are in `scripts/stars.jl`. This file
 // says when each figure is there, and gives the stars in space the time and the angles to which the reader has dragged them.
-import { atOnce, beginOf, between, canDraw, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
+import { atOnce, beginOf, between, canDraw, compileCalmly, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
 import { beginLoading, STARS, WAVE } from './loading.js'
 import { changeNumber } from './numbers.js'
 import { addPlayer } from './player.js'
@@ -106,6 +106,5 @@ export async function stars(section, calm) {
   player.lock()
   beginLoading()
   wake()
-  await calm()
-  await viewer.compile(...figures.slice(map))
+  await compileCalmly(viewer, calm, ...figures.slice(map))
 }
