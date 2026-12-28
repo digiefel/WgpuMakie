@@ -152,6 +152,64 @@ let fig = Figure(size = (600, 300)), clipping = ((; clipping_mode = :adaptive), 
     picture("cameras-moved", fig)
 end
 
+# What the user does, for Makie.
+move!(fig, x, y) = events(fig).mouseposition[] = (x, size(fig.scene)[2] - y)
+function drag!(fig, button, (x, y))
+    seen = events(fig)
+    move!(fig, x, y)
+    seen.mousebutton[] = Makie.MouseButtonEvent(button, Mouse.press)
+    move!(fig, x + 40, y + 20)
+    seen.mousebutton[] = Makie.MouseButtonEvent(button, Mouse.release)
+end
+function hold!(f, seen, key)
+    seen.keyboardbutton[] = Makie.KeyEvent(key, Keyboard.press)
+    f()
+    seen.keyboardbutton[] = Makie.KeyEvent(key, Keyboard.release)
+end
+
+# Cameras with other buttons, keys and speeds. Makie gets the same presses, movements and scrolls here as the webpage gets in `saved.mjs`.
+let fig = Figure(size = (600, 300)), seen = events(fig)
+    balls = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; rotation_button = Mouse.right, translation_button = Keyboard.left_shift & Mouse.left,
+        mouse_rotationspeed = 0.5, mouse_zoomspeed = 2, zoom_shift_lookat = false)))
+    meshscatter!(balls, randn(Xoshiro(1), Point3f, 50); markersize = 0.2, color = 1:50)
+    wave = LScene(fig[1, 2]; show_axis = false, scenekw = (; camera = scene -> cam2d!(scene; panbutton = Mouse.left, zoomspeed = 0.2, zoombutton = Keyboard.left_alt)))
+    foreach(k -> lines!(wave, 0:0.1:10, x -> k + sin(x); linewidth = 3), 0:3:9)
+    page("controls", fig)
+    picture("controls", fig)
+    seen.window_dpi[] = 160
+    drag!(fig, Mouse.right, (100, 100))
+    drag!(fig, Mouse.left, (100, 100))
+    hold!(() -> drag!(fig, Mouse.left, (100, 100)), seen, Keyboard.left_shift)
+    seen.scroll[] = (0, 1)
+    drag!(fig, Mouse.left, (400, 100))
+    seen.scroll[] = (0, 1)
+    hold!(() -> seen.scroll[] = (0, 1), seen, Keyboard.left_alt)
+    picture("controls-used", fig)
+end
+
+# Each of these scenes gets other keys and presses, again as in `saved.mjs`: the first the keys that move the camera, the second a zoom off its center, and the third a turn around the
+# z axis alone. In the last one, the camera moves away, and then shows all data again.
+let fig = Figure(size = (800, 200)), seen = events(fig)
+    settings = ((;), (; cad = true, zoom_shift_lookat = false, fixed_axis = false), (;), (; reset = Exclusively(Keyboard.h)))
+    scenes = [LScene(fig[1, i]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; settings[i]...))) for i in 1:4]
+    foreach(ls -> meshscatter!(ls, [Point3f(x, y, z) for x in -1:1 for y in -1:1 for z in -1:1]; markersize = 0.3, color = 1:27), scenes[[1, 2, 4]])
+    mesh!(scenes[3], Rect3f(-1, -1, -1, 2, 2, 1); color = :orange)
+    page("keys", fig)
+    seen.window_dpi[] = 160
+    drag!(fig, Mouse.left, (100, 100))
+    for keys in ([Keyboard.w, Keyboard.d], [Keyboard.j, Keyboard.i], [Keyboard.q], [Keyboard.u], [Keyboard.x, Keyboard.a])
+        foreach(key -> seen.keyboardbutton[] = Makie.KeyEvent(key, Keyboard.press), keys)
+        seen.tick[] = Makie.Tick(Makie.RegularRenderTick, 1, 0.25, 0.25)
+        foreach(key -> seen.keyboardbutton[] = Makie.KeyEvent(key, Keyboard.release), keys)
+    end
+    move!(fig, 350, 60)
+    seen.scroll[] = (0, 3)
+    hold!(() -> drag!(fig, Mouse.left, (520, 60)), seen, Keyboard.z)
+    drag!(fig, Mouse.right, (700, 100))
+    hold!(() -> nothing, seen, Keyboard.h)
+    picture("keys-used", fig)
+end
+
 # Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the webpage.
 let fig = Figure(size = (400, 300)), plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), 0.1:0.1:0.9, fill(0.2, 9); markersize = 20), height = Observable(0.2)
     arc(before, after, moment, i) = (; positions = (1 - moment) * before.positions[i] + moment * after.positions[i] + Vec3f(0, after.height * sinpi(moment), 0))

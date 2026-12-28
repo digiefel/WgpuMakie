@@ -17,6 +17,7 @@
 #
 # Makie's functions that turn, move and zoom a camera are here in the same way. They change the numbers of the camera, and `web/figures.js` then asks
 # for new matrices. A flat scene moves with the functions of `src/camera.jl`.
+using LinearAlgebra: LinearAlgebra
 using Makie
 using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, VecTypes, Sphere
 include(joinpath(ROOT, "src", "camera.jl"))
@@ -112,15 +113,15 @@ end
 copy_method!(Makie.update_cam!, (Scene, Camera3D), (PageScene, PageCamera))
 copy_method!(Makie.update_cam!, (Scene, Camera2D), (PageScene, PageCamera2D))
 
-# What a `Camera3D` says about the keys that keep a turn to one axis. JavaScript handles the keys itself, so none of them is ever down.
-const NO_KEYS = (fix_x_key = Setting{false}(), fix_y_key = Setting{false}(), fix_z_key = Setting{false}())
+# What a `Camera3D` says about the keys that keep a movement to one axis. JavaScript knows which keys are down, and gives 1 for each of these that is.
+axis_keys(x::UInt32, y::UInt32, z::UInt32) = (fix_x_key = Fixed(x == 1), fix_y_key = Fixed(y == 1), fix_z_key = Fixed(z == 1))
 Makie.ispressed(::PageScene, is_down::Bool) = is_down
 copy_method!(Makie._rotate_cam!, (Scene, Camera3D, Vec3d, Bool), (PageScene, PageCamera))
 copy_method!(Makie._translate_cam!, (Scene, Camera3D, Vec3d), (PageScene, PageCamera))
 copy_method!(Makie._zoom!, (Scene, Camera3D, Float64, Bool, Bool), (PageScene, PageCamera))
 
 matrices(numbers::Address) = Matrices(Place{Mat4d}(numbers, 18), Place{Mat4d}(numbers, 34))
-camera(numbers::Address, settings) = PageCamera(settings, NO_KEYS, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
+camera(numbers::Address, settings, controls = (;)) = PageCamera(settings, controls, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
     Place{Float64}(numbers, 9), Place{Float64}(numbers, 10), Place{Float64}(numbers, 11), Place{Sphere{Float64}}(numbers, 12))
 space(numbers::Address, mouse = Vec2d(0)) = PageScene(Place{Vec2d}(numbers, 16), matrices(numbers), mouse)
 camera_flat(numbers::Address) = (Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 4), matrices(numbers)), flat(numbers)); nothing)
@@ -138,18 +139,18 @@ const CAMERAS = [
 # ## Turn, move and zoom
 #
 # `x` and `y` are a point in the scene, from its lower left corner, in the same units as its size. The settings come as 0 or 1.
-function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32)
+function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32, axes::Vararg{UInt32, 3})
     settings(center) = (; fixed_axis = Fixed(has_fixed_axis == 1), circular_rotation = Setting{(false, false, false)}(), rotation_center = center)
-    turn(center) = Makie._rotate_cam!(space(numbers), camera(numbers, settings(center)), Vec3d(x, y, z))
+    turn(center) = Makie._rotate_cam!(space(numbers), camera(numbers, settings(center), axis_keys(axes...)), Vec3d(x, y, z))
     is_around_lookat == 1 ? turn(Setting{:lookat}()) : turn(Setting{:eyeposition}())
     return nothing
 end
-function translate(numbers::Address, x::Float64, y::Float64, z::Float64)
-    Makie._translate_cam!(space(numbers), camera(numbers, (;)), Vec3d(x, y, z))
+function translate(numbers::Address, x::Float64, y::Float64, z::Float64, axes::Vararg{UInt32, 3})
+    Makie._translate_cam!(space(numbers), camera(numbers, (;), axis_keys(axes...)), Vec3d(x, y, z))
     return nothing
 end
-function zoom(numbers::Address, step::Float64, x::Float64, y::Float64, is_perspective::UInt32)
-    toward(projectiontype) = Makie._zoom!(space(numbers, Vec2d(x, y)), camera(numbers, (; projectiontype)), step, false, true)
+function zoom(numbers::Address, step::Float64, x::Float64, y::Float64, is_perspective::UInt32, is_cad::UInt32)
+    toward(projectiontype) = Makie._zoom!(space(numbers, Vec2d(x, y)), camera(numbers, (; projectiontype)), step, is_cad == 1, true)
     is_perspective == 1 ? toward(Setting{Makie.Perspective}()) : toward(Setting{Makie.Orthographic}())
     return nothing
 end
@@ -162,8 +163,8 @@ translate_flat(numbers::Address, x::Float64, y::Float64) = move_limits!(flat(num
 zoom_flat(numbers::Address, x_step::Float64, y_step::Float64, x::Float64, y::Float64) = zoom_limits!(flat(numbers), Vec2d(x_step, y_step), Vec2d(x, y) ./ Place{Vec2d}(numbers, 4)[])
 
 const MOVES = [
-    (rotate, (Address, Float64, Float64, Float64, UInt32, UInt32)), (translate, (Address, Float64, Float64, Float64)),
-    (zoom, (Address, Float64, Float64, Float64, UInt32)), (unit, (Address, UInt32)),
+    (rotate, (Address, Float64, Float64, Float64, UInt32, UInt32, UInt32, UInt32, UInt32)), (translate, (Address, Float64, Float64, Float64, UInt32, UInt32, UInt32)),
+    (zoom, (Address, Float64, Float64, Float64, UInt32, UInt32)), (unit, (Address, UInt32)),
     (translate_flat, (Address, Float64, Float64)), (zoom_flat, (Address, Float64, Float64, Float64, Float64)),
 ]
 
@@ -177,8 +178,6 @@ const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (
 # An error of Julia ends the function with an error in JavaScript. So its message is never made.
 @override @noinline Base.error(parts::Vararg{Any, N}) where {N} = end_program()
 @override Base.string(parts::Vararg{Union{String, Float64}, N}) where {N} = ""
-@override @noinline Core.DomainError(value, message) = end_program()
-# The sine of an angle beyond a million needs numbers of 128 bits, which WebAssembly lacks. The angles of a camera are smaller.
-@override @noinline Base.Math.paynehanek(x::Float64) = end_program()
-# Each reader of a webpage downloads these functions. Julia's own code for the tangent is 1 kB of that, and the sine and the cosine are there anyway.
-@override Base.tan(x::Float64) = sin(x) / cos(x)
+# The browser has a function for the length of a vector too: see `MATH` in `build.jl`.
+@override LinearAlgebra.norm(v::Vec3d) = ccall("extern hypot", llvmcall, Float64, (Float64, Float64, Float64), v[1], v[2], v[3])
+@override LinearAlgebra.normalize(v::Vec3d) = v / LinearAlgebra.norm(v)

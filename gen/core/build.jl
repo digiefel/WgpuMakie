@@ -67,17 +67,17 @@ if ARGS[1] == "web"
         return stop - rem(stop - start, step)
     end
 
-    # Compile functions to a file in `web`. A browser has no functions of the system or of Julia, so the build fails if they call one.
+    # Compile functions to a file in `web`. A browser has no functions of the system or of Julia, so the build fails if they call one that is not in `MATH`.
     ## `parts` says what `save` can leave out of the file: see `write_parts`.
     function compile_for_web(functions, name; link! = Returns(nothing), parts = [])
         function finish!(program)
             link!(program)
             merge_copies!(program)
-            missing_functions = filter(!startswith("llvm."), [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
+            missing_functions = filter(name -> !startswith(name, "llvm.") && Symbol(name) ∉ MATH, [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
             isempty(missing_functions) || error("A browser does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
         end
         exports = ["--export=$(nameof(f))" for (f, _) in functions]
-        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
+        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --allow-undefined`), retarget = true)
         ## StaticCompiler takes the first function for the start of a program, which has no arguments.
         path = compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!)
         ## Binaryen shortens the code that LLVM made. It repeats its steps until the code no longer gets shorter (`converge`), and first finds out what
@@ -94,6 +94,14 @@ if ARGS[1] == "web"
         isempty(parts) || install(write_parts(joinpath(dirname(small), "$name.json"), read(`$(Binaryen_jll.wasmdis()) $named`, String), read(small), parts), joinpath(ROOT, "web"))
     end
     start() = UInt32(0)
+    # Each browser has these functions in `Math` of JavaScript, so nobody has to download Julia's code for them.
+    const MATH = (:sin, :cos, :tan, :exp, :pow, :hypot)
+    for name in (:sin, :cos, :tan, :exp)
+        @eval @override Base.$name(x::Float64) = ccall($("extern $name"), llvmcall, Float64, (Float64,), x)
+    end
+    @override Base.sincos(x::Float64) = (sin(x), cos(x))
+    @override Base.tand(x::Float64) = tan(deg2rad(x))
+    @override Base.:^(x::Float64, n::Int) = ccall("extern pow", llvmcall, Float64, (Float64, Float64), x, Float64(n))
     # WebAssembly has no errors of Julia, so the core ends.
     @override @noinline ViewerCore.fault() = end_program()
     # In a browser, the memory of the core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to

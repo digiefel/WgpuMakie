@@ -25,7 +25,7 @@ import { load, openFigure, unpackFigure } from './core.js'
 export async function open(canvas) {
   // `web_viewer.jl` writes the constants: the core of the viewer, its parts, and the functions of Makie if a figure needs them.
   load(await unpack(CORE))
-  const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
+  const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE), { env: Math })).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
   // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
   // place on the graphics card, if one of them still has these values.
   const places = new Map()
@@ -109,7 +109,10 @@ class Block {
   }
 }
 
-/** A part of the figure with a camera of its own. It has `plots`, and `children`, the scenes inside it. `area` is its place in the figure: left, bottom, width and height. */
+/**
+ * A part of the figure with a camera of its own. It has `plots`, and `children`, the scenes inside it. `area` is its place in the figure: left, bottom, width and height.
+ * `controls` has the buttons, keys and speeds of the camera, with their names in Makie, such as `rotation_button`.
+ */
 class Scene {
   #viewer
   #camera
@@ -146,10 +149,11 @@ class Scene {
    * @param {number} x
    * @param {number} y
    * @param {number} [z]
+   * @param {boolean[]} [axes] Turn only around these of the axes x, y and z, as Makie does while the user holds one of those keys.
    */
-  rotate(x, y, z = 0) {
+  rotate(x, y, z = 0, axes = NO_AXES) {
     if (this.limits) fail('A flat scene does not turn.')
-    this.#move('rotate', x, y, z, this.#camera?.has_fixed_axis, this.#camera?.is_around_lookat)
+    this.#move('rotate', x, y, z, this.#camera?.has_fixed_axis, this.#camera?.is_around_lookat, ...axes)
   }
   /**
    * Move the camera to the right, up, and in a 3D scene also backwards, as `translate_cam!(scene, camera, Vec3d(x, y, z))` does. The numbers are lengths in the
@@ -160,9 +164,10 @@ class Scene {
    * @param {number} x
    * @param {number} y
    * @param {number} [z]
+   * @param {boolean[]} [axes] Move only along these of the axes x, y and z.
    */
-  translate(x, y, z = 0) {
-    this.limits ? this.#move('translate_flat', x, y) : this.#move('translate', x, y, z)
+  translate(x, y, z = 0, axes = NO_AXES) {
+    this.limits ? this.#move('translate_flat', x, y) : this.#move('translate', x, y, z, ...axes)
   }
   /**
    * Show `step` times as much, as `zoom!(scene, step)` does: 0.9 zooms in, and 1.1 zooms out. In a flat scene, `step` can also be two numbers, for
@@ -176,7 +181,7 @@ class Scene {
     const [left, bottom, width, height] = this.area, [x, y] = at ?? [left + width / 2, bottom + height / 2]
     if (this.limits) return this.#move('zoom_flat', ...Array.isArray(step) ? step : [step, step], x - left, y - bottom)
     if (Array.isArray(step)) fail('A 3D scene zooms by one number.')
-    this.#move('zoom', step, x - left, y - bottom, this.#camera?.is_perspective)
+    this.#move('zoom', step, x - left, y - bottom, this.#camera?.is_perspective, !!at && this.controls?.cad)
   }
   /** The width and the height in the data that one unit of the figure shows. In a 3D scene, this is so at the point that the camera looks at. */
   get unit() {
@@ -307,6 +312,7 @@ class Plot {
 }
 
 const TYPES = { f32: Float32Array, u8: Uint8Array }
+const NO_AXES = [false, false, false]
 const NOT_MOVABLE = 'JavaScript can move only a 3D scene, or a flat one with `cam2d!`.'
 const fail = message => { throw new Error(message) }
 function check(what, values, known) {

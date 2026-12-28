@@ -190,15 +190,37 @@ end
 camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
-    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()))
+    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()),
+        controls = object(; panbutton = presses(camera.panbutton[]), zoombutton = presses(camera.zoombutton[]), zoomspeed = camera.zoomspeed[]))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
-    (; eyeposition, lookat, upvector, settings) = camera
+    (; eyeposition, lookat, upvector, settings, controls) = camera
     sphere = camera.bounding_sphere[]
     return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
         camera = object(; number, settings = camera_name(camera), lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
-            is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat))
+            is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat),
+        controls = object(; (name => presses(setting[]) for (name, setting) in controls)..., (name => settings[name][] for name in CONTROL_SETTINGS)...))
 end
+const CONTROL_SETTINGS = (:mouse_rotationspeed, :mouse_translationspeed, :mouse_zoomspeed, :keyboard_rotationspeed, :keyboard_translationspeed, :keyboard_zoomspeed, :cad, :zoom_shift_lookat)
+# What has to be down for a control of the camera, for example `["and", "ShiftLeft", "left"]` for `Keyboard.left_shift & Mouse.left`: see `saved.js`.
+presses(is_on::Bool) = is_on
+presses(button::Mouse.Button) = string(button)
+presses(both::Makie.And) = ("and", presses(both.left), presses(both.right))
+presses(either::Makie.Or) = ("or", presses(either.left), presses(either.right))
+presses(other::Makie.Not) = ("not", presses(other.x))
+presses(all::Union{Set, Vector, Tuple}) = ("and", map(presses, collect(all))...)
+presses(only::Makie.Exclusively) = ("only", map(presses, collect(only.x))...)
+# JavaScript calls most keys as Makie does, but writes `KeyW`, `Digit1`, `Numpad1`, `ShiftLeft`, `ArrowUp` and `PageUp` for `w`, `_1`, `kp_1`, `left_shift`, `up` and `page_up`.
+function presses(key::Keyboard.Button)
+    name = string(key)
+    haskey(OTHER_KEYS, name) && return OTHER_KEYS[name]
+    length(name) == 1 && return "Key" * uppercase(name)
+    name in ("up", "down", "left", "right") && return "Arrow" * titlecase(name)
+    words = titlecase.(split(name, '_'))
+    first(words) in ("Left", "Right") && return join(reverse(words))
+    return replace(join(words), r"^(?=\d)" => "Digit", r"^Kp" => "Numpad")
+end
+const OTHER_KEYS = Dict("apostrophe" => "Quote", "grave_accent" => "Backquote", "left_super" => "MetaLeft", "right_super" => "MetaRight")
 # The function of `gen/core/makie.jl` for a camera with these settings.
 camera_name(camera::Makie.Camera3D) = "camera_$(camera.settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic")_$(camera.settings.clipping_mode[])"
 
