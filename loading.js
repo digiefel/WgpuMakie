@@ -33,7 +33,7 @@ export function beginLoading() {
 // Only the top of the website waits: a reader can also come back to a section farther down, or follow a link to it.
 let endTop
 const top = new Promise(resolve => { endTop = resolve })
-const leave = () => { if (scrollY > innerHeight / 2) { end(); endTop(); removeEventListener('scroll', leave) } }
+const leave = () => { if (scrollY > innerHeight / 10) { end(); endTop(); removeEventListener('scroll', leave) } }
 addEventListener('scroll', leave, { passive: true })
 if (canDraw) leave()
 else end()
