@@ -38,16 +38,6 @@ function letGo(texture) {
   if (textures.get(texture.key) === texture) textures.delete(texture.key)
   texture.destroy()
 }
-// Safari frees a buffer or a texture that was destroyed only when its garbage collector has removed all groups that read it. The collector doesn't know how much memory
-// they hold, and waits for minutes. An empty block of the same size, which nobody keeps, tells it.
-const MUCH = 2 ** 27
-let waiting = 0
-export function hint(bytes, least = MUCH) {
-  waiting += bytes
-  if (waiting < least) return
-  new ArrayBuffer(Math.min(waiting, 2 ** 30))
-  waiting = 0
-}
 export function device(fail = console.error) {
   return card ??= (async () => {
     const adapter = await navigator.gpu?.requestAdapter()
@@ -68,7 +58,7 @@ export function device(fail = console.error) {
  */
 export class Host {
   constructor(device, canvas, ready, fail) {
-    Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), readers: new Map(), turn: 0, newest: new Map() })
+    Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), known: new Map(), readers: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format: this.format })
@@ -157,16 +147,14 @@ export class Host {
   // The copy for new values.
   written(id) { if (this.buffers.get(id).length > 1) this.newest.set(id, this.turn); return this.buffer(id) }
   group(id) { const { copies } = this.groups.get(id); return copies[this.turn % copies.length] }
-  // Safari frees a buffer or a texture that was destroyed only when no group has it any more. So forget the groups of what goes. The core makes new ones before it uses them.
-  forgetReaders(id, bytes = 0) {
-    hint(bytes)
-    this.readers.get(id)?.forEach(group => { group.copies = undefined })
+  // Forget the groups that read a buffer or a texture, because it goes away. The core makes new ones before it uses them.
+  forgetReaders(id) {
+    for (const group of this.readers.get(id) ?? []) {
+      this.known.delete(group.key)
+      group.copies = undefined
+      for (const read of group.reads) if (read !== id) this.readers.get(read).delete(group)
+    }
     this.readers.delete(id)
-  }
-  forgetGroup(id) {
-    const group = this.groups.get(id)
-    for (const read of group?.reads ?? []) this.readers.get(read)?.delete(group)
-    this.groups.delete(id)
   }
   takeTurn() {
     for (const [id, turn] of this.newest) {
@@ -190,14 +178,8 @@ export class Host {
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
 
-function DROP_BUFFER([id]) { this.forgetReaders(id, this.buffers.get(id)?.reduce((bytes, { size }) => bytes + size, 0)); this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
-function DROP_TEXTURE([id]) {
-  const { texture } = this.textures.get(id) ?? {}
-  // Most have 4 bytes for each of their samples.
-  this.forgetReaders(id, texture && 4 * texture.width * texture.height * texture.depthOrArrayLayers * texture.sampleCount)
-  letGo(texture)
-  this.textures.delete(id)
-}
+function DROP_BUFFER([id]) { this.forgetReaders(id); this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
+function DROP_TEXTURE([id]) { this.forgetReaders(id); letGo(this.textures.get(id)?.texture); this.textures.delete(id) }
 
 // The operations, in the order of `Operation` in `commands.jl`. Each gets its arguments as whole and as decimal numbers.
 const OPERATIONS = [
@@ -239,23 +221,29 @@ const OPERATIONS = [
   function COMPUTE_PIPELINE(words) {
     this.compile(words[0], words, 1, 2 + 2 * words[1], (layout, module) => this.device.createComputePipelineAsync({ layout, compute: { module, entryPoint: 'main' } }))
   },
+  // The core asks for a new group whenever a plot changes, often for the same buffers as before. Safari keeps the memory of a deleted buffer until its garbage collector
+  // has removed all groups that read it, which can take minutes. So there is only one group for the same buffers.
   function GROUP(words) {
-    this.forgetGroup(words[0])
-    let hasCopies = false
-    const reads = new Set()
-    const entries = turn => Array.from({ length: words[2] }, (_, binding) => {
-      const [kind, id, level] = words.subarray(3 + 3 * binding)
-      if (kind !== 2) reads.add(id)
-      const copies = kind ? [] : this.buffers.get(id)
-      hasCopies ||= copies.length > 1
-      return { binding, resource: kind === 2 ? this.mixer ??= this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) : kind ? this.textures.get(id).levels[level] : { buffer: copies[turn % copies.length] } }
-    })
-    const make = turn => this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries: entries(turn) }), first = make(0)
-    const group = { copies: hasCopies ? [first, make(1)] : [first], reads }
+    const key = words.subarray(1).join()
+    let group = this.known.get(key)
+    if (!group) {
+      const reads = new Set()
+      let hasCopies = false
+      const entries = turn => Array.from({ length: words[2] }, (_, binding) => {
+        const [kind, id, level] = words.subarray(3 + 3 * binding)
+        if (kind !== 2) reads.add(id)
+        const copies = kind ? [] : this.buffers.get(id)
+        hasCopies ||= copies.length > 1
+        return { binding, resource: kind === 2 ? this.mixer ??= this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) : kind ? this.textures.get(id).levels[level] : { buffer: copies[turn % copies.length] } }
+      })
+      const make = turn => this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries: entries(turn) }), first = make(0)
+      group = { key, reads, copies: hasCopies ? [first, make(1)] : [first] }
+      this.known.set(key, group)
+      for (const id of reads) this.readers.has(id) ? this.readers.get(id).add(group) : this.readers.set(id, new Set([group]))
+    }
     this.groups.set(words[0], group)
-    for (const id of reads) this.readers.has(id) ? this.readers.get(id).add(group) : this.readers.set(id, new Set([group]))
   },
-  function DROP_GROUP([id]) { this.forgetGroup(id) },
+  function DROP_GROUP([id]) { this.groups.delete(id) },
   function COMPUTE() { this.end(); this.computing = this.encoder.beginComputePass() },
   function DISPATCH([pipeline, group, x, y, z]) {
     const { made } = this.pipelines.get(pipeline)
