@@ -221,19 +221,14 @@ end
 
 # A scene: `area` is its left and bottom edge, its width and its height, in units of the figure. `shown` is the part of it
 # that shows, which is smaller for a scene in a `ScrollArea`. `z` is how high it lies.
-# What the mouse does to a scene of a saved figure, as Makie's camera has it in Julia. The first three say which presses turn it, shift it, and let a scroll zoom it.
-# Each has a bit for each button with each choice of keys: see `is_on` in `gestures.jl`.
-struct Controls
-    turns::UInt32
-    shifts::UInt32
-    zooms::UInt32
-    turn_speed::Float64
-    shift_speed::Float64
-    zoom_speed::Float64
+# How fast the mouse turns, shifts and zooms a scene of a saved figure, as Makie's camera has it in Julia.
+struct Speeds
+    turns::Float64
+    shifts::Float64
+    zooms::Float64
     # Whether the place under the mouse stays where it is in a zoom. Otherwise the middle of the scene does.
     zooms_at_mouse::Bool
 end
-const NO_CONTROLS = Controls(0, 0, 0, 1, 1, 1, true)
 
 struct Scene <: Record
     # The numbers that are mixed between two figures: see `mix_scenes!`.
@@ -251,7 +246,9 @@ struct Scene <: Record
     told_places::NTuple{2, NTuple{4, Float32}}
     # Whether the user can shift the scene in x and in y, and zoom it in x and in y: 0 if not. Scenes with the same number move together.
     moves::NTuple{4, UInt32}
-    controls::Controls
+    speeds::Speeds
+    # For a saved figure, which keys and buttons do what to its camera: see `is_on` in `gestures.jl`. All other scenes have none.
+    presses::Items{Int}
     # How the user can scroll the contents of the scene, or nothing: see `scroll_scene!`.
     scrolls::Items{Float32}
     # How far up the user has moved the contents since the last message, in units of the figure.
@@ -450,6 +447,7 @@ end
 # What the user does with the mouse and with fingers.
 const Point = NTuple{2, Float64}
 const NO_BUTTON = -1
+const NO_KEYS = ntuple(Returns(0), Val(8))
 struct User <: Record
     # The answers to the last event, how many pixels of the frame a pixel of the webpage has, and the time of the event.
     answers::Items{Event}
@@ -480,10 +478,11 @@ struct User <: Record
     has_stopped::Bool
     # The number of the last step: see `move.jl`.
     step::Int
-    # For a saved figure: where the mouse is, the keys that are down, the button that is down and what it does, where that was, the scene there, whether the mouse
+    # For a saved figure: where the mouse is, or the finger in its place, the keys and buttons that are down, each plus 1, the button that is down and what it does, where that was, the scene there, whether the mouse
     # has stayed there, and when the last click was.
     mouse::Point
-    keys::Int
+    is_finger::Bool
+    down::NTuple{8, Int}
     button::Int
     action::Int
     corner::Point
@@ -493,7 +492,7 @@ struct User <: Record
 end
 const LONG_AGO = -1.0e9
 User(region::At{Region}) = User(Items{Event}(region), 1, 0, 1, 0, (0, 0), ((0, 0), (0, 0)), false, (0, 0), 0, 0, (true, true), NO_BUTTON, LONG_AGO, 0, 0, 0, false, false, 0,
-    (0, 0), 0, NO_BUTTON, 0, (0, 0), 0, false, LONG_AGO)
+    (0, 0), false, NO_KEYS, NO_BUTTON, 0, (0, 0), 0, false, LONG_AGO)
 
 # What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next frame will be.
 struct Answer <: Record
@@ -1079,7 +1078,7 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, (NO_MATRIX, NO_MATRIX), ((0, 0, 0, 0), (0, 0, 0, 0)), (0, 0, 0, 0), NO_CONTROLS, Items{Float32}(region), 0, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, true))
+    false, (NO_MATRIX, NO_MATRIX), ((0, 0, 0, 0), (0, 0, 0, 0)), (0, 0, 0, 0), Speeds(1, 1, 1, true), Items{Int}(region), Items{Float32}(region), 0, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, true))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
@@ -1120,9 +1119,13 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
         elseif field == name"moves"
             list!(r)
             scene.moves = ntuple(_ -> whole!(r) % UInt32, Val(4))
-        elseif field == name"controls"
+        elseif field == name"speeds"
             list!(r)
-            scene.controls = Controls(bits!(r), bits!(r), bits!(r), number!(r), number!(r), number!(r), is_true!(r))
+            scene.speeds = Speeds(number!(r), number!(r), number!(r), is_true!(r))
+        elseif field == name"presses"
+            for _ in 1:list!(r)
+                push!(scene.presses, whole!(r))
+            end
         elseif field == name"scrolls"
             for _ in 1:list!(r)
                 push!(scene.scrolls, Float32(number!(r)))

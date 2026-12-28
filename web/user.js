@@ -2,7 +2,7 @@
 // Everything that depends on the browser is here: how it reports the pointers, the scrolls and the time.
 
 // The kinds of events, with the numbers of `gestures.jl`.
-export const MOVE = 2, BUTTON = 3, SCROLL = 9, PINCH = 10, TOUCH = 14, DRAG = 15, LIFT = 16, CANCEL = 17, REST = 18
+export const MOVE = 2, BUTTON = 3, KEY = 4, SCROLL = 9, PINCH = 10, TOUCH = 14, DRAG = 15, LIFT = 16, CANCEL = 17, REST = 18
 /** How many pixels of a touchpad count as one step of a mouse wheel. */
 const STEP = 40
 
@@ -42,4 +42,40 @@ export function listen(element, canvas, signal, tell, isPinch = event => event.c
     const follows = isPinch(event) ? tell(PINCH, 0, Math.exp(-event.deltaY / 100) - 1) : tell(SCROLL, 0, (-event.deltaX * pixels) / STEP, (-event.deltaY * pixels) / STEP)
     if (follows) event.preventDefault()
   })
+}
+
+// The number that GLFW, and with it Makie, gives a key, by the browser's name for its place on the keyboard.
+export const KEYS = {
+  Space: 32, Quote: 39, Comma: 44, Minus: 45, Period: 46, Slash: 47, Semicolon: 59, Equal: 61, BracketLeft: 91, Backslash: 92, BracketRight: 93, Backquote: 96,
+  Escape: 256, Enter: 257, Tab: 258, Backspace: 259, Insert: 260, Delete: 261, ArrowRight: 262, ArrowLeft: 263, ArrowDown: 264, ArrowUp: 265, PageUp: 266, PageDown: 267,
+  Home: 268, End: 269, CapsLock: 280, ScrollLock: 281, NumLock: 282, PrintScreen: 283, Pause: 284, NumpadDecimal: 330, NumpadDivide: 331, NumpadMultiply: 332,
+  NumpadSubtract: 333, NumpadAdd: 334, NumpadEnter: 335, NumpadEqual: 336, ShiftLeft: 340, ControlLeft: 341, AltLeft: 342, MetaLeft: 343, ShiftRight: 344,
+  ControlRight: 345, AltRight: 346, MetaRight: 347, ContextMenu: 348,
+}
+for (let i = 0; i < 26; i++) KEYS['Key' + String.fromCharCode(65 + i)] = 65 + i
+for (let i = 0; i < 10; i++) { KEYS['Digit' + i] = 48 + i; KEYS['Numpad' + i] = 320 + i }
+for (let i = 1; i < 25; i++) KEYS['F' + i] = 289 + i
+
+/**
+ * Keep track of the keys that are down, until `signal` ends it. `press` takes the event of a key that goes down, and `release` lets go of all keys. `tell(KEY, key, x)`
+ * gets each key: `x` is 1 if it went down, 2 if it stays down, and 0 if it went up.
+ */
+export function listenToKeys(signal, tell) {
+  const held = new Set()
+  const release = () => { for (const key of held) tell(KEY, key, 0); held.clear() }
+  const press = event => {
+    const key = KEYS[event.code]
+    if (key) { held.add(key); return tell(KEY, key, event.repeat ? 2 : 1) }
+  }
+  // With `capture`, the rest of the webpage can't stop the event before it comes here, which would leave the key down.
+  addEventListener('keyup', event => {
+    const key = KEYS[event.code]
+    if (!key || !held.delete(key)) return
+    tell(KEY, key, 0)
+    // macOS doesn't tell when a key goes up while Cmd is down.
+    if (key === KEYS.MetaLeft || key === KEYS.MetaRight) release()
+  }, { signal, capture: true })
+  // The browser doesn't tell us of a key that goes up in another window.
+  addEventListener('blur', release, { signal })
+  return { held, press, release }
 }

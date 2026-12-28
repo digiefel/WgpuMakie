@@ -1044,20 +1044,21 @@ end
 """
 Write the commands that draw the numbers of the pieces into the texture `PIECE_NUMBERS`, and return them. The other
 arguments are those of [`draw!`](@ref). Only the pixels in `area` count: its left and top edge, its width and its height.
+With `scene`, only the plots that share their depths with it are drawn, so that the texture `PIECE_DEPTHS` has these depths afterwards.
 """
-function draw_numbers!(core::At{Core}, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1, corner::NTuple{2, Float32} = upper_left(core.states[state], height, px))
+function draw_numbers!(core::At{Core}, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1, corner::NTuple{2, Float32} = upper_left(core.states[state], height, px); scene::Int = 0)
     figure = core.states[state]
     prepare!(core, figure, width, height, px, corner)
     list = core.commands
     if core.numbers_size != (width, height)
         core.numbers_size = (width, height)
         texture!(list, PIECE_NUMBERS, width, height, RG32U; usage = ATTACHMENT | COPIED)
-        texture!(list, PIECE_DEPTHS, width, height, DEPTH32)
+        texture!(list, PIECE_DEPTHS, width, height, DEPTH32; usage = ATTACHMENT | COPIED)
     end
     nothing_there = (0.0f0, 0.0f0, 0.0f0, 0.0f0)
     render!(list, Attachment(PIECE_NUMBERS, NOTHING, true, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
     for group in figure.groups
-        has_plots(core, group) || continue
+        has_plots(core, group) && (scene == 0 || figure.scenes[scene].group == group.scene) || continue
         render!(list, Attachment(PIECE_NUMBERS, NOTHING, false, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
         draw!(core, group, NUMBERS_PASS, area)
     end

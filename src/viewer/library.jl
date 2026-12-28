@@ -123,7 +123,7 @@ follow, how many there are, each with 4 numbers of 64 bits, and what comes next:
 
     0    nothing
     1    the figure has moved, so it needs a new frame
-    2    contents coast, so each frame needs an event `REST` before it
+    2    contents coast, or keys move a camera, so each frame needs an event `REST` before it
 """
 function viewer_user(core::Address, state::UInt32, kind::UInt32, code::Int32, x::Float64, y::Float64, px::Float64, now::Float64)
     core = At{Core}(core)
@@ -131,8 +131,18 @@ function viewer_user(core::Address, state::UInt32, kind::UInt32, code::Int32, x:
     user.state = state % Int
     step = user.step
     answers = take_event!(core, kind % Int, code % Int, x, y, px, now)
-    store!(address(core.answer), Answer(place_of(answers, 1), length(answers), user.coasts ? 2 : user.step != step ? 1 : 0))
+    store!(address(core.answer), Answer(place_of(answers, 1), length(answers), (is_live() ? user.coasts : movements(core) != 0) ? 2 : user.step != step ? 1 : 0))
     return address(core.answer)
+end
+
+"""
+Write the commands that find how far away the figure `state` is at the pixel `x`, `y` of the last frame of `viewer_draw`, counted from its upper left corner. Only
+the plots that share their depths with `scene` count. The host then reads the pixel from the texture `PIECE_DEPTHS`. Returns an answer.
+"""
+function viewer_depth(core::Address, state::UInt32, scene::UInt32, width::UInt32, height::UInt32, x::UInt32, y::UInt32)
+    core, state = At{Core}(core), state % Int
+    px, corner = middle(core.states[state].size, width % Int, height % Int)
+    return answer!(core, draw_numbers!(core, width % Int, height % Int, px, (x % Int, y % Int, 1, 1), state, corner; scene = scene % Int))
 end
 
 "The parts of the code that the figure `state` needs, each as a bit: see `find_parts!`."
@@ -143,7 +153,7 @@ const SAVED_LIBRARY = [
     (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
-    (viewer_user, (Address, UInt32, UInt32, Int32, Float64, Float64, Float64, Float64)),
+    (viewer_user, (Address, UInt32, UInt32, Int32, Float64, Float64, Float64, Float64)), (viewer_depth, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)),
 ]
 # These are only for a figure that a running Julia keeps up to date:
 const LIVE_LIBRARY = [

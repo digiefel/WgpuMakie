@@ -62,7 +62,6 @@ function number!(r::At{Reader})
     return 0.0
 end
 whole!(r::At{Reader}) = unsafe_trunc(Int, round(number!(r)))
-bits!(r::At{Reader}) = unsafe_trunc(UInt32, number!(r))
 is_true!(r::At{Reader}) = number!(r) != 0
 
 # Pass over a value.

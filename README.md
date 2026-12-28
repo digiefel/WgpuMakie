@@ -69,8 +69,9 @@ cam3d!(scene; rotation_button = Mouse.right, translation_button = Keyboard.left_
 cam2d!(scene; panbutton = Mouse.left, zoomspeed = 0.2)
 ```
 
-`false` instead of a button switches the movement off, also for fingers. Of the keys, a saved figure knows Ctrl, Shift and Alt, by Makie's names for the
-left ones. It has none of the movements that Makie's 3D camera makes with keys alone.
+`false` instead of a button switches the movement off, also for fingers. A 3D scene also follows the keys of Makie's camera once the reader has clicked on it: for
+example, W moves forward, a click with Ctrl shows all data, and a click with Alt looks at the point under the mouse. The docstring of Makie's
+`Camera3D` lists all keys and settings.
 
 An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
 

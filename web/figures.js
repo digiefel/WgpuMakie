@@ -133,7 +133,7 @@ class Scene {
     this.#viewer = viewer
     this.#camera = camera
     this.#known = ['limits', 'eyeposition', 'lookat', 'upvector'].filter(name => name in values)
-    if (camera) viewer.cameras.set(camera.number, this)
+    if (camera) viewer.cameras.set(camera.number, { scene: this, camera, move: (...given) => this.#move(...given), project: () => this.#makie(camera.settings) })
     // A block finds its scene by its place in this list.
     scenes.push(this)
     Object.assign(this, values, { plots: plots.map(plot => new Plot(plot, viewer)), children: children.map(child => new Scene(child, viewer, scenes)) })
@@ -206,6 +206,7 @@ class Scene {
     const { numbers } = this.#makie(name, ...given), moved = {}
     let at = 0
     for (const name of this.#known) moved[name] = [...numbers.subarray(at, at += this[name].length)]
+    this.#camera.lens = [...numbers.subarray(at, at + this.#camera.lens.length)]
     this.change(moved)
   }
 

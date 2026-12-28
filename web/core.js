@@ -4,6 +4,8 @@ import { Host, device } from './host.js'
 
 // The buffer with the numbers that `limits.wgsl` finds: see `limits.jl`.
 const LIMITS_FOUND = 5
+// The texture with the depths that `viewer_depth` draws.
+const PIECE_DEPTHS = 4
 // The decimal number with this place in the `order` of `limits.wgsl`.
 const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
 
@@ -159,6 +161,16 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
       if (host.isCompiling()) { await Promise.all([words, host.compiled()]); words = find() }
       const [, , , low, , high] = await words
       if (high) return [-numberOf(low), numberOf(high)]
+    },
+    /** How far away the saved figure `state` is at the pixel `x`, `y`, from 0 to 1, where 1 means that nothing is there. Only plots that can hide those of `scene` count. */
+    async depth(state, scene, x, y) {
+      const find = () => {
+        run(core.viewer_depth(id, state, scene, canvas.width, canvas.height, x, y))
+        return host.readPixel(PIECE_DEPTHS, x, y)
+      }
+      let depth = find()
+      if (host.isCompiling()) { await Promise.all([depth, host.compiled()]); depth = find() }
+      return depth
     },
     /**
      * Before `take` reads the saved figure `state`, let its array `number` use the place on the graphics card of the array `other` of the figure `from`, which has

@@ -78,6 +78,18 @@ export class Host {
     return words
   }
 
+  /** A pixel of a texture that has a decimal number for each. The graphics card copies depths only all at once. */
+  async readPixel(id, x, y) {
+    const { texture } = this.textures.get(id), { width, height } = texture, bytesPerRow = Math.ceil(width / 64) * 256
+    const copy = this.device.createBuffer({ size: bytesPerRow * height, usage: U.MAP_READ | U.COPY_DST }), encoder = this.device.createCommandEncoder()
+    encoder.copyTextureToBuffer({ texture }, { buffer: copy, bytesPerRow }, [width, height])
+    this.device.queue.submit([encoder.finish()])
+    await copy.mapAsync(GPUMapMode.READ)
+    const [number] = new Float32Array(copy.getMappedRange().slice(y * bytesPerRow + 4 * x, y * bytesPerRow + 4 * x + 4))
+    copy.destroy()
+    return number
+  }
+
   layout(words, at) {
     const entries = Array.from({ length: words[at] }, (_, binding) => ({ binding, visibility: words[at + 2 + 2 * binding], ...READS[words[at + 1 + 2 * binding]] }))
     return this.device.createBindGroupLayout({ entries })

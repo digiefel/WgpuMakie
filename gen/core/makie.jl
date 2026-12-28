@@ -17,8 +17,9 @@
 #
 # Makie's functions that turn, move and zoom a camera are here in the same way. They change the numbers of the camera, and `web/figures.js` then asks
 # for new matrices. A flat scene moves with the functions of `src/camera.jl`.
+using LinearAlgebra: cross, normalize
 using Makie
-using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, VecTypes, Sphere
+using Makie: Camera2D, Camera3D, Mat4d, Rect, Rect2d, Rect3d, Vec2d, Vec3d, VecTypes, Sphere
 include(joinpath(ROOT, "src", "camera.jl"))
 
 # One value in the shared memory. It is read and written like an `Observable`. `Address` is a number of 64 bits, because the compiler would
@@ -96,8 +97,9 @@ Makie.mouseposition_px(scene::PageScene) = scene.mouse
 Makie.widths(scene::PageScene) = scene.size[]
 Makie.camera(scene::PageScene) = scene.camera
 
-# Give `f` a method for these types with the code of the method that it has for `types`. The arguments after `new_types` stay as they are.
-function copy_method!(f, types, new_types)
+# Give `f` a method for these types with the code of the method that it has for `types`. The arguments after `new_types` stay as they are. `changes` replaces parts of the
+# code, each `before => after`.
+function copy_method!(f, types, new_types, changes...)
     path, line = functionloc(f, types)
     lines = readlines(path; keep = true)
     source = Meta.parse(join(lines[line:end]), 1)[1]
@@ -107,20 +109,38 @@ function copy_method!(f, types, new_types)
         signature.args[i + 1] = :($(argument isa Symbol ? argument : argument.args[1])::$type)
     end
     signature.args[1] = GlobalRef(parentmodule(f), nameof(f))
-    return Core.eval(parentmodule(f), source)
+    for (before, after) in changes
+        changed = replace_in(source, before => after)
+        changed == source && error("`$(nameof(f))` of Makie has no `$before` any more")
+        source = changed
+    end
+    ## Several functions of this file call the same one, so it stays a function of its own.
+    return Core.eval(parentmodule(f), :(@noinline $source))
 end
+replace_in(code, (before, after)) = code == before ? after : code isa Expr ? Expr(code.head, (replace_in(part, before => after) for part in code.args)...) : code
 copy_method!(Makie.update_cam!, (Scene, Camera3D), (PageScene, PageCamera))
 copy_method!(Makie.update_cam!, (Scene, Camera2D), (PageScene, PageCamera2D))
+# This one places the camera so that a box is in view. A setting can't be a `Symbol` that only the user knows, so these are true or false. JavaScript asks for the matrices afterwards.
+const NO_UPDATE = :(update_cam!(scene, cam)) => nothing
+copy_method!(Makie.update_cam!, (Scene, Camera3D, Rect, Bool), (PageScene, PageCamera), NO_UPDATE,
+    :(cam.settings.clipping_mode[] === :static) => :(cam.settings.is_static[]), :(cam.settings.clipping_mode[] === :adaptive) => :(cam.settings.is_adaptive[]))
 
-# What a `Camera3D` says about the keys that keep a turn to one axis. JavaScript handles the keys itself, so none of them is ever down.
-const NO_KEYS = (fix_x_key = Setting{false}(), fix_y_key = Setting{false}(), fix_z_key = Setting{false}())
+# A setting that is off, or no key that is down.
+const OFF = UInt32(0)
+# The keys and buttons of a `Camera3D`. The core of the viewer knows which of them are down, and gives them as the bits of a number, in this order.
+const AXES = (:fix_x_key, :fix_y_key, :fix_z_key)
+const MOVEMENTS = (:right_key, :left_key, :up_key, :down_key, :backward_key, :forward_key, :tilt_up_key, :tilt_down_key, :pan_left_key, :pan_right_key,
+    :roll_counterclockwise_key, :roll_clockwise_key, :zoom_out_key, :zoom_in_key, :increase_fov_key, :decrease_fov_key)
+bits(number::UInt32, ::Val{count}) where {count} = ntuple(i -> Fixed((number >> (i - 1)) & 1 == 1), Val(count))
+keys_down(axes::UInt32, movements::UInt32 = OFF) = NamedTuple{(AXES..., MOVEMENTS...)}((bits(axes, Val(3))..., bits(movements, Val(16))...))
 Makie.ispressed(::PageScene, is_down::Bool) = is_down
-copy_method!(Makie._rotate_cam!, (Scene, Camera3D, Vec3d, Bool), (PageScene, PageCamera))
+copy_method!(Makie._rotate_cam!, (Scene, Camera3D, Vec3d, Bool), (PageScene, PageCamera), :(rotation_center === :lookat) => :rotation_center)
 copy_method!(Makie._translate_cam!, (Scene, Camera3D, Vec3d), (PageScene, PageCamera))
 copy_method!(Makie._zoom!, (Scene, Camera3D, Float64, Bool, Bool), (PageScene, PageCamera))
+copy_method!(Makie.on_pulse, (Scene, Camera3D, Float64), (PageScene, PageCamera), NO_UPDATE)
 
 matrices(numbers::Address) = Matrices(Place{Mat4d}(numbers, 18), Place{Mat4d}(numbers, 34))
-camera(numbers::Address, settings) = PageCamera(settings, NO_KEYS, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
+camera(numbers::Address, settings, controls = (;)) = PageCamera(settings, controls, Place{Vec3d}(numbers, 0), Place{Vec3d}(numbers, 3), Place{Vec3d}(numbers, 6),
     Place{Float64}(numbers, 9), Place{Float64}(numbers, 10), Place{Float64}(numbers, 11), Place{Sphere{Float64}}(numbers, 12))
 space(numbers::Address, mouse = Vec2d(0)) = PageScene(Place{Vec2d}(numbers, 16), matrices(numbers), mouse)
 camera_flat(numbers::Address) = (Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 4), matrices(numbers)), flat(numbers)); nothing)
@@ -137,20 +157,54 @@ const CAMERAS = [
 
 # ## Turn, move and zoom
 #
-# `x` and `y` are a point in the scene, from its lower left corner, in the same units as its size. The settings come as 0 or 1.
-function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32)
-    settings(center) = (; fixed_axis = Fixed(has_fixed_axis == 1), circular_rotation = Setting{(false, false, false)}(), rotation_center = center)
-    turn(center) = Makie._rotate_cam!(space(numbers), camera(numbers, settings(center)), Vec3d(x, y, z))
-    is_around_lookat == 1 ? turn(Setting{:lookat}()) : turn(Setting{:eyeposition}())
+# `mouse_x` and `mouse_y` are the place of the mouse in the scene, from its lower left corner, in the same units as its size. Settings that are on or off come as 0 or 1. The
+# keys come as bits: `axes` in the order of `AXES`, and `movements` in that of `MOVEMENTS`. `circles` has the bits for the axes of `circular_rotation`.
+function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32, axes::UInt32, circles::UInt32, mouse_x::Float64, mouse_y::Float64)
+    seen = camera(numbers, settings(OFF, has_fixed_axis, is_around_lookat, circles), keys_down(axes))
+    Makie._rotate_cam!(space(numbers, Vec2d(mouse_x, mouse_y)), seen, Vec3d(x, y, z), circles != 0)
     return nothing
 end
-function translate(numbers::Address, x::Float64, y::Float64, z::Float64)
-    Makie._translate_cam!(space(numbers), camera(numbers, (;)), Vec3d(x, y, z))
+function translate(numbers::Address, x::Float64, y::Float64, z::Float64, axes::UInt32)
+    Makie._translate_cam!(space(numbers), camera(numbers, settings(OFF), keys_down(axes)), Vec3d(x, y, z))
     return nothing
 end
-function zoom(numbers::Address, step::Float64, x::Float64, y::Float64, is_perspective::UInt32)
-    toward(projectiontype) = Makie._zoom!(space(numbers, Vec2d(x, y)), camera(numbers, (; projectiontype)), step, false, true)
-    is_perspective == 1 ? toward(Setting{Makie.Perspective}()) : toward(Setting{Makie.Orthographic}())
+function zoom(numbers::Address, step::Float64, mouse_x::Float64, mouse_y::Float64, is_perspective::UInt32, is_cad::UInt32)
+    Makie._zoom!(space(numbers, Vec2d(mouse_x, mouse_y)), camera(numbers, settings(is_perspective), keys_down(OFF)), step, is_cad == 1, true)
+    return nothing
+end
+# Move as Makie does in `seconds` while these keys are down.
+function fly(numbers::Address, seconds::Float64, movements::UInt32, axes::UInt32, is_perspective::UInt32, has_fixed_axis::UInt32, is_around_lookat::UInt32,
+        translationspeed::Float64, rotationspeed::Float64, zoomspeed::Float64)
+    seen = camera(numbers, settings(is_perspective, has_fixed_axis, is_around_lookat, OFF, (translationspeed, rotationspeed, zoomspeed)), keys_down(axes, movements))
+    Makie.on_pulse(space(numbers), seen, seconds)
+    return nothing
+end
+# All of them get the same type of settings, so that the compiler makes only one version of Makie's functions.
+settings(is_perspective, has_fixed_axis = OFF, is_around_lookat = OFF, circles = OFF, speeds = (0.0, 0.0, 0.0)) = (; projectiontype = projection(is_perspective),
+    fixed_axis = Fixed(has_fixed_axis == 1), rotation_center = Fixed(is_around_lookat == 1), circular_rotation = map(bit -> bit[], bits(circles, Val(3))),
+    keyboard_translationspeed = Fixed(speeds[1]), keyboard_rotationspeed = Fixed(speeds[2]), keyboard_zoomspeed = Fixed(speeds[3]))
+projection(is_perspective) = Fixed(is_perspective == 1 ? Makie.Perspective : Makie.Orthographic)
+# Show the box from `x`, `y` and `z` on with these widths, as `center!(scene)` does. Two of Makie's settings for `clipping_mode` ask for other clip planes.
+function show_all(numbers::Address, is_perspective::UInt32, is_static::UInt32, is_adaptive::UInt32, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64)
+    settings = (; projectiontype = projection(is_perspective), is_static = Fixed(is_static == 1), is_adaptive = Fixed(is_adaptive == 1))
+    Makie.update_cam!(space(numbers), camera(numbers, settings), Rect3d(x, y, z, width, depth, height), true)
+    return nothing
+end
+# Look at the point that the graphics card has drawn at this place, whose depth is from 0 to 1. Makie finds this point from the data of the plot, which a browser has only
+# on the graphics card. The projection is that of the last call of `camera_…`.
+function look_at(numbers::Address, mouse_x::Float64, mouse_y::Float64, depth::Float64)
+    seen, P = camera(numbers, (;)), matrices(numbers)
+    P = getfield(P, :projection)[]
+    x, y = 2 .* Vec2d(mouse_x, mouse_y) ./ space(numbers).size[] .- 1
+    ## The place as the camera sees it, where z points at the user.
+    near = 2depth - 1
+    z = (P[3, 4] - near * P[4, 4]) / (near * P[4, 3] - P[3, 3])
+    w = P[4, 3] * z + P[4, 4]
+    u_z = normalize(seen.eyeposition[] - seen.lookat[])
+    u_x = normalize(cross(seen.upvector[], u_z))
+    point = seen.eyeposition[] + x * w / P[1, 1] * u_x + y * w / P[2, 2] * cross(u_z, u_x) + z * u_z
+    seen.eyeposition[] += point - seen.lookat[]
+    seen.lookat[] = point
     return nothing
 end
 # The length in the data of one unit of the figure, at the point that the camera looks at.
@@ -162,8 +216,9 @@ translate_flat(numbers::Address, x::Float64, y::Float64) = move_limits!(flat(num
 zoom_flat(numbers::Address, x_step::Float64, y_step::Float64, x::Float64, y::Float64) = zoom_limits!(flat(numbers), Vec2d(x_step, y_step), Vec2d(x, y) ./ Place{Vec2d}(numbers, 4)[])
 
 const MOVES = [
-    (rotate, (Address, Float64, Float64, Float64, UInt32, UInt32)), (translate, (Address, Float64, Float64, Float64)),
-    (zoom, (Address, Float64, Float64, Float64, UInt32)), (unit, (Address, UInt32)),
+    (rotate, (Address, Float64, Float64, Float64, UInt32, UInt32, UInt32, UInt32, Float64, Float64)), (translate, (Address, Float64, Float64, Float64, UInt32)),
+    (zoom, (Address, Float64, Float64, Float64, UInt32, UInt32)), (fly, (Address, Float64, UInt32, UInt32, UInt32, UInt32, UInt32, Float64, Float64, Float64)),
+    (show_all, (Address, UInt32, UInt32, UInt32, Float64, Float64, Float64, Float64, Float64, Float64)), (look_at, (Address, Float64, Float64, Float64)), (unit, (Address, UInt32)),
     (translate_flat, (Address, Float64, Float64)), (zoom_flat, (Address, Float64, Float64, Float64, Float64)),
 ]
 
@@ -182,3 +237,11 @@ const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (
 @override @noinline Base.Math.paynehanek(x::Float64) = end_program()
 # Each reader of a webpage downloads these functions. Julia's own code for the tangent is 1 kB of that, and the sine and the cosine are there anyway.
 @override Base.tan(x::Float64) = sin(x) / cos(x)
+# Julia's own code for a whole power is exact for large ones, and takes 2 kB. The keys only need the powers -1, 0 and 1.
+@override function Base.:^(x::Float64, n::Int)
+    power = 1.0
+    for _ in 1:abs(n)
+        power *= x
+    end
+    return n < 0 ? 1 / power : power
+end

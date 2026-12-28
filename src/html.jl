@@ -190,34 +190,47 @@ end
 camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
-    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()),
-        controls = (0, presses(camera.panbutton[]), presses(camera.zoombutton[]), 1, 1, -log(1 - camera.zoomspeed[]) / STEPS_PER_SCROLL, true))
+    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = (),
+        controls = object(; presses = steps_of((; turns = false, shifts = camera.panbutton[], zooms = camera.zoombutton[])), speeds = (1, 1, -log(1 - camera.zoomspeed[]) / STEPS_PER_SCROLL, true))))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings, controls) = camera
     sphere = camera.bounding_sphere[]
     return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
-        controls = (presses(controls.rotation_button[]), presses(controls.translation_button[]), presses(controls.scroll_mod[]),
-            settings.mouse_rotationspeed[], settings.mouse_translationspeed[], log(1 + 0.1 * settings.mouse_zoomspeed[]) / STEPS_PER_SCROLL, settings.zoom_shift_lookat[]),
         camera = object(; number, settings = camera_name(camera), lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
-            is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat))
+            is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat,
+            is_cad = settings.cad[], is_static = settings.clipping_mode[] === :static, is_adaptive = settings.clipping_mode[] === :adaptive, limits = limits_of_scene(scene),
+            circles = sum(settings.circular_rotation[] .* (1, 2, 4)), key_speeds = (settings.keyboard_translationspeed[], settings.keyboard_rotationspeed[], settings.keyboard_zoomspeed[]),
+            controls = object(; presses = steps_of(map(name -> controls[name][], CONTROLS)),
+                speeds = (settings.mouse_rotationspeed[], settings.mouse_translationspeed[], log(1 + 0.1 * settings.mouse_zoomspeed[]) / STEPS_PER_SCROLL, settings.zoom_shift_lookat[] || settings.cad[]))))
+end
+# The box that Makie's `center!(scene)` shows, from its lowest corner on, with its widths. Without data, it has no size, and then `update_cam!` does nothing.
+function limits_of_scene(scene)
+    box = Makie.boundingbox(scene, Makie.not_in_data_space)
+    all(isfinite, (minimum(box)..., Makie.widths(box)...)) || return zeros(6)
+    margin = 0.01 .* Makie.widths(box)
+    return [minimum(box) .- margin; Makie.widths(box) .+ 2margin]
 end
 # A wheel scrolls a webpage by about 100 pixels at a time, for which `web/user.js` counts 2.5 steps. Makie counts one, and zooms by `(1 - zoomspeed)` for it, or in
 # 3D by `1 / (1 + 0.1 * mouse_zoomspeed)`.
 const STEPS_PER_SCROLL = 2.5
-# When a setting such as `rotation_button = Keyboard.left_shift & Mouse.left` is on, as a number with a bit for each of the buttons left, right, middle and none with
-# each choice of the keys Ctrl, Shift and Alt. A saved figure knows no other keys.
-function presses(setting)
-    events, bits = Makie.Events(), UInt32(0)
-    for (i, button) in enumerate((Mouse.left, Mouse.right, Mouse.middle, nothing)), keys in 0:7
-        empty!(events.mousebuttonstate)
-        empty!(events.keyboardstate)
-        isnothing(button) || push!(events.mousebuttonstate, button)
-        foreach(((k, key),) -> (keys >> (k - 1)) & 1 == 1 && push!(events.keyboardstate, key), enumerate((Keyboard.left_control, Keyboard.left_shift, Keyboard.left_alt)))
-        Makie.ispressed(events, setting) && (bits |= UInt32(1) << (8 * (i - 1) + keys))
-    end
-    return bits
+# The settings of a `Camera3D` that say which keys and buttons do what, in the order of `gestures.jl` and of `MOVEMENTS` in `gen/core/makie.jl`.
+const CONTROLS = (:rotation_button, :translation_button, :scroll_mod, :reset, :reposition_button, :fix_x_key, :fix_y_key, :fix_z_key, :right_key, :left_key, :up_key, :down_key, :backward_key,
+    :forward_key, :tilt_up_key, :tilt_down_key, :pan_left_key, :pan_right_key, :roll_counterclockwise_key, :roll_clockwise_key, :zoom_out_key, :zoom_in_key, :increase_fov_key, :decrease_fov_key)
+# These settings as the core reads them: see `is_on` in `gestures.jl`. A flat scene has only the first three.
+function steps_of(settings)
+    settings = (settings..., ntuple(Returns(false), length(CONTROLS) - length(settings))...)
+    return reduce(vcat, ([length(steps); steps] for steps in map(steps_of_setting, settings)))
 end
+# These are not keys: `is_on` has a copy of the numbers.
+const SIGNS = (off = 1000, on = 1001, and = 1002, or = 1003, not = 1004, exactly = 1005)
+steps_of_setting(is_on::Bool) = [is_on ? SIGNS.on : SIGNS.off]
+steps_of_setting(button::Union{Keyboard.Button, Mouse.Button}) = [Int(button)]
+steps_of_setting(both::Makie.And) = [steps_of_setting(both.left); steps_of_setting(both.right); SIGNS.and]
+steps_of_setting(either::Makie.Or) = [steps_of_setting(either.left); steps_of_setting(either.right); SIGNS.or]
+steps_of_setting(other::Makie.Not) = [steps_of_setting(other.x); SIGNS.not]
+steps_of_setting(all::Union{Set, Vector, Tuple}) = foldl((steps, one) -> [steps; steps_of_setting(one); SIGNS.and], all; init = steps_of_setting(true))
+steps_of_setting(only::Makie.Exclusively) = [steps_of_setting(only.x); SIGNS.exactly + length(only.x); SIGNS.and]
 # The function of `gen/core/makie.jl` for a camera with these settings.
 camera_name(camera::Makie.Camera3D) = "camera_$(camera.settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic")_$(camera.settings.clipping_mode[])"
 
