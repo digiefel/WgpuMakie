@@ -18,7 +18,7 @@ export const STARS = 5, WAVE = 3
 const REST = 1, root = document.documentElement
 let end
 /** Resolves when scrolling begins. */
-export const loaded = new Promise(resolve => { end = resolve }).then(() => root.classList.remove('loads'))
+export const loaded = new Promise(resolve => { end = resolve }).then(() => root.classList.replace('loads', 'loaded'))
 export { end as endLoading }
 
 root.classList.add('loads')
@@ -37,11 +37,15 @@ else end()
 export function near(el) {
   return new Promise(resolve => new IntersectionObserver(([e], own) => { if (e.isIntersecting) { own.disconnect(); resolve() } }, { rootMargin: '50%' }).observe(el))
 }
-let scrolled = -Infinity
-addEventListener('scroll', () => { scrolled = performance.now() }, { passive: true })
+let moved = -Infinity
+for (const name of ['scroll', 'pointerdown', 'pointermove', 'touchmove']) addEventListener(name, () => { moved = performance.now() }, { passive: true })
+const drags = () => document.querySelector('.held')
 // The stars turn until they are a map, which is at the moment 1.
-const rests = () => still || (way(document.getElementById('stars'))() > 0.99 && performance.now() - scrolled > 330 && !document.querySelector('.plays'))
-/** Resolves when `before` is done and nothing moves, or when `el` is about to come into view and can't wait. */
+function rests() {
+  if (drags() || document.querySelector('.plays')) moved = performance.now()
+  return still || (way(document.getElementById('stars'))() > 0.99 && performance.now() - moved > 330)
+}
+/** Resolves when `before` is done and nothing moves, or when `el` is about to come into view and can't wait. It always waits while the reader drags a plot. */
 export async function calm(before, el) {
   let comes = false, observer
   const coming = el && new Promise(resolve => {
@@ -49,6 +53,6 @@ export async function calm(before, el) {
     observer.observe(el)
   })
   await Promise.race([before, coming ?? before])
-  while (!comes && !rests()) await new Promise(resolve => setTimeout(resolve, 100))
+  while (comes ? drags() : !rests()) await new Promise(resolve => setTimeout(resolve, 100))
   observer?.disconnect()
 }
