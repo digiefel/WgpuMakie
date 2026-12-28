@@ -61,7 +61,7 @@ export class Host {
     Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
-    this.isEmpty = true
+    this.context.configure({ device, format: this.format })
   }
   /** Give back the frames of the canvas, which shows nothing until the next one. */
   empty() { this.context.unconfigure(); this.isEmpty = true }
