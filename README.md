@@ -51,7 +51,7 @@ save("signal.html", fig; title = "Signal") # saves a self-contained webpage
 
 A few basics about windows, options, and output:
 
-- **Switching and configuring:** If another Makie backend is loaded, call `WgpuMakie.activate!()` to switch back. Screen options can be passed to `activate!`, `WgpuMakie.Screen`, `display`, or `save`: `title`, `size`, `visible`, `px_per_unit`, `scroll` (`:zoom` or `:pan`), `toolbar` (`true` by default), `fps`, and `folder` (for web output).
+- **Switching backends and options:** Call `WgpuMakie.activate!()` to make WgpuMakie the active backend again (for example, after using `CairoMakie` for SVG or PDF export) or to set default options. Screen options—`title`, `size`, `visible`, `px_per_unit`, `scroll` (`:zoom` or `:pan`), `toolbar` (`true` by default), `fps`, and `folder` (for web output)—can be passed to `WgpuMakie.activate!`, `WgpuMakie.Screen`, `display`, or `save`.
 - **One window or many:** As in GLMakie, `display(fig)` reuses the existing window. Call `display(WgpuMakie.Screen(), fig)` to open a separate window for `fig`.
 - **Supported file formats:** `save` writes PNG, JPEG, and interactive HTML webpages (not SVG or PDF).
 - **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from 2D lines and 3D surfaces to 10 million points, 60 Hz streaming, and GPU particle simulations.
@@ -299,7 +299,7 @@ Moving the pointer over a WgpuMakie window reveals a compact corner toolbar (wor
 - **Select points:** Drag a rectangle to highlight points in an axis and see a summary of the count and x/y ranges.
 - **Tooltips:** Inspect the coordinates and values of the point under the pointer (respecting Makie's `inspector_label` attribute).
 
-Pass `fps = true` to `activate!` or `display` to show the live frame rate overlay while zooming or scrolling.
+Pass `fps = true` to `WgpuMakie.activate!` or `display` to show the live frame rate overlay while zooming or scrolling.
 
 ## How it works
 
