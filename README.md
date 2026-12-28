@@ -32,7 +32,7 @@ Web figures need a modern browser with WebGPU and hardware acceleration enabled.
 
 ## Documentation
 
-WgpuMakie is a Makie backend, so you plot with normal Makie code. New to Makie? Start with the [Makie docs](https://docs.makie.org/stable/). The features that only WgpuMakie has are described below.
+WgpuMakie is a Makie backend. New to Makie? Start with [its docs](https://docs.makie.org/stable/).
 
 ## Quick start
 
