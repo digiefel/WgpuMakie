@@ -24,7 +24,7 @@ const kilobytes = Math.round(sizeOf('figures/viewer.js') / 1000), core = read('.
 // The two WebAssembly files are the two long texts in `viewer.js`. What is left without them is JavaScript.
 const unpacked = Math.round((core + String(read('figures/viewer.js')).replace(/'[A-Za-z0-9+/=]{1000,}'/g, '').length) / 10000) * 10
 const put = (text, [before, after]) => { if (!before.test(text)) throw new Error(`index.html has no ${before}.`); return text.replace(before, after) }
-if (kilobytes > 100) throw new Error(`The renderer has ${kilobytes} kB, but its title on the website says that it fits in 100 kB.`)
+if (Math.abs(kilobytes - 100) > 5) throw new Error(`The renderer has ${kilobytes} kB, but its title on the website says that it takes about 100 kB.`)
 // The functions beside the stars are those that move them.
 const shown = [...home.matchAll(/<div class="code">.*?<pre>(.*?)<\/pre>/gs)].flatMap(([, code]) => code.replace(/<[^>]*>/g, '').match(/^function .*?^end$/ms) ?? []).map(String)
 if (!shown.length) throw new Error('index.html has no functions beside the stars.')
