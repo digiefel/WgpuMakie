@@ -226,7 +226,7 @@ end
 function write_slides()
     foreach(s -> s.picture == 0 && (s.picture = s.beats[end].steps[end]), SLIDES)
     JSON.json(joinpath(FOLDER, "slides.json"), SLIDES)
-    cp(joinpath(FOLDER, "arrays", "viewer.js"), joinpath(dirname(FOLDER), "viewer.js"); force = true)
+    WgpuMakie.join_viewer(joinpath(FOLDER, "arrays", "viewer.js"), joinpath(dirname(FOLDER), "viewer.js"))
     println(COUNT[], " steps, ", sum(sum(b.seconds + b.hold for b in s.beats) for s in SLIDES), " s")
     return
 end
