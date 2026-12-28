@@ -5,7 +5,7 @@
 Every interactive figure on the [website](https://digiefel.github.io/WgpuMakie/) is written in Julia with Makie and drawn in the browser by the same WgpuMakie renderer compiled to WebAssembly.
 
 - **2D and 3D plots at scale:** GPU-side culling and thinning keep plots with millions of points responsive on desktop and in the browser without dropping single-sample spikes.
-- **Interactive desktop windows:** Built-in corner toolbar for zooming, selecting points, and reading hover tooltips, plus optional live editing and annotations with [Grafico](https://github.com/digiefel/Grafico).
+- **Interactive desktop windows:** Built-in corner toolbar for zooming, selecting points, and reading hover tooltips.
 - **Web output in three modes:** A self-contained HTML file (no server or Julia needed), scriptable figures embedded in your own webpage (~94 kB gzipped renderer), or live figures connected to a running Julia process.
 - **GPU transitions and animations:** Smoothly morph between figure states with built-in transitions, or write custom element and pixel shaders in Julia with `WebGPU.jl`.
 
@@ -50,27 +50,17 @@ A few basics about windows, options, and output:
 - **Switching and configuring:** If another Makie backend is loaded, call `WgpuMakie.activate!()` to switch back. Screen options can be passed to `activate!`, `WgpuMakie.Screen`, `display`, or `save`: `title`, `size`, `visible`, `px_per_unit`, `scroll` (`:zoom` or `:pan`), `toolbar` (`true` by default), `fps`, and `folder` (for web output).
 - **One window or many:** As in GLMakie, `display(fig)` reuses the existing window. Call `display(WgpuMakie.Screen(), fig)` to open a separate window for `fig`.
 - **Supported file formats:** `save` writes PNG, JPEG, and interactive HTML webpages (not SVG or PDF).
-- **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from 2D lines and 3D surfaces to 10 million points, 60 Hz streaming, annotations, and GPU particle simulations.
+- **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from 2D lines and 3D surfaces to 10 million points, 60 Hz streaming, and GPU particle simulations.
 
-## Interactive windows and live editing
+## Interactive windows
 
-Move the pointer over any WgpuMakie window to show a small toolbar in the corner. It works with a mouse or touch and needs no extra packages:
+Move the pointer over any WgpuMakie window to show a small toolbar in the corner. It works with a mouse or touch:
 
 - **Zoom / pan** (default): Drag to zoom to a rectangle, right-drag to move, scroll to zoom (or pan when `scroll = :pan`), hold `x` or `y` to restrict zoom or pan to one axis, and Ctrl+click (`Cmd+click` on macOS) to reset the view.
 - **Select points:** Drag a rectangle to highlight points in an axis and see a summary note with the count and x/y ranges.
 - **Tooltips:** Inspect the coordinates and values of the point under the pointer (respecting Makie's `inspector_label` attribute).
 
 Set `toolbar = false` in `activate!` or `display` to hide the bar.
-
-With [Grafico](https://github.com/digiefel/Grafico) loaded, desktop windows gain live editing features:
-
-- A **+** button in the toolbar adds text, arrows, spans, and other annotations to the figure.
-- A **plot editor** button opens `Grafico.plot_editor(fig)` in its own window, where you can edit layers, scales, themes, and legends, undo with Ctrl+Z, and copy the generated Julia code.
-- Legends, colorbars, insets, and plots can be dragged directly in the figure.
-
-Figures created with Grafico have an editor attached automatically; for a plain Makie figure, call `Grafico.editor(fig)` first (or click **+** in the toolbar). Edits are recorded on a timeline, so `Grafico.seek!(Grafico.timeline(fig), 0)` rewinds the figure to its initial state.
-
-<img src="docs/pictures/style.png" alt="A Grafico plot beside the editor window showing theme buttons and an open color picker" width="700">
 
 ## Large datasets
 
