@@ -74,9 +74,10 @@ struct Selection <: Record
     rest::UInt32
 end
 
-# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, or as pixels, where the markers that are too
+# How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, from the farthest
+# piece on, or as pixels, where the markers that are too
 # large for that are drawn as rectangles.
-@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS NEWEST_FIRST AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
+@enum Way::UInt32 ALL_PIECES IN_PARTS WITH_FEWER_POINTS NEWEST_FIRST FARTHEST_FIRST AS_PIXELS GATHERED_AS_PIXELS SPREAD_AS_PIXELS SMALL_AS_PIXELS
 
 # The ticks of an axis, as `Ticks` in WgpuMakie's `names.jl` explains them.
 struct Ticks <: Record
@@ -128,6 +129,26 @@ struct SharedPipeline
     pipeline::UInt32
 end
 
+# The order in which the pieces of the `plots` in a group are drawn, by their distance: see `order.jl`. `key` is a number made from the plots and
+# how many pieces they have, and `count` is the number of all pieces.
+struct Ordering <: Record
+    key::UInt64
+    scene::Int
+    plots::Items{Int}
+    count::Int
+    is_outdated::Bool
+    # The buffers of `order.wgsl`, and their group.
+    list::UInt32
+    packed::UInt32
+    distances::UInt32
+    draws::UInt32
+    places::UInt32
+    group::UInt32
+    # After how many pieces a pixel takes no more, if the nearest comes first, or else 0.
+    layers::Int
+end
+Ordering(region::At{Region}) = Ordering(0, 0, Items{Int}(region), 0, true, 0, 0, 0, 0, 0, 0, 0)
+
 # A plot. `values` are its attributes with one value, as the shader gets them, and `arrays` the numbers of the arrays of the
 # others, or 0. The rest is what the core made for it on the graphics card: `drawn_with` and `given` are the sums of `made` and `given` of its
 # arrays when `group` was made.
@@ -141,8 +162,11 @@ struct Plot <: Record
     visible::Bool
     overdraw::Bool
     opaque::Bool
-    # Whether it is see-through in whichever order the plots come: see `draw_transparent!`.
+    # Whether its colors are mixed without an order, as Makie's `transparency = true` asks: see `draw_transparent!`.
+    transparency::Bool
+    # Whether something shows through it in a scene with depth, and the number of the ordering of its pieces in the core, or 0: see `order.jl`.
     see_through::Bool
+    ordering::Int
     # How high the plot lies in its scene.
     height::Float32
     # Whether all of its points have one height, and that height with the one that its markers add.
@@ -434,7 +458,7 @@ struct Core <: Record
     px::Float32
     # Where the lower left corner of the figure is in the picture, in pixels.
     corner::NTuple{2, Float32}
-    # The size of the textures for see-through plots, which exist once a figure has one.
+    # The size of the textures for plots with `transparency = true`, which exist once a figure has one.
     sum_size::NTuple{2, Int}
     # The size of the texture for large plots that are drawn from their newest piece on, or (0, 0), the number of rounds of this frame, and the round
     # that the texture has. `newest_figure` is the figure of that round if the next frame can use it again.
@@ -442,6 +466,10 @@ struct Core <: Record
     rounds::Int
     round::Int
     newest_figure::At{Figure}
+    # The size of the texture for plots in space that are drawn from the nearest piece on, or (0, 0), and which of its groups there are.
+    deep_size::NTuple{2, Int}
+    has_deep_group::Bool
+    has_deep_over_group::Bool
     # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
     # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
@@ -477,6 +505,8 @@ struct Core <: Record
     ranked::Items{Ranked}
     spare_ranked::Items{Ranked}
     group_plots::Items{Int}
+    # How the see-through plots of each scene with depth are sorted: see `order.jl`.
+    orderings::Items{At{Ordering}}
     # The buffers that the last commands read for the last time. The next list drops them, because the graphics card gets the commands only at their end.
     unused::Items{UInt32}
     # What the user did since Makie's last answer, oldest first, and the number of the last step that Makie knows: see `move.jl`.
@@ -498,9 +528,9 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{UInt32}(region), Items{Movement}(region), 0))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0))
     push!(core.states, figure)
     return core
 end
@@ -525,7 +555,8 @@ function open_list!(core::At{Core})
 end
 
 # The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, of a group without buffers, and the first id for all else.
-const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, FIRST_FREE = ntuple(UInt32, 14)
+# `web/core.js` has a copy of `LIMITS_FOUND`.
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, DEEP_COLORS, DEEP_COUNTERS, DEEP_GROUP, DEEP_OVER_GROUP, DEPTHS_GROUP, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, FIRST_FREE = ntuple(UInt32, 19)
 new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
@@ -747,7 +778,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
@@ -823,8 +854,8 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             plot.overdraw = is_true!(r)
         elseif field == name"opaque"
             plot.opaque = is_true!(r)
-        elseif field == name"see_through"
-            plot.see_through = is_true!(r)
+        elseif field == name"transparency"
+            plot.transparency = is_true!(r)
         elseif field == name"attributes"
             read_attributes!(plot, KINDS[kind], r)
         else
@@ -962,6 +993,7 @@ function remove_plot!(core::At{Core}, number::Int)
         drop_buffer!(core.commands, plot.lengths.buffer)
     end
     plot.selection.count > 0 && drop_selection!(core.commands, plot.selection)
+    plot.ordering > 0 && drop_group!(core.commands, plot.selection.test)
     core.figure.sorted = false
     return nothing
 end

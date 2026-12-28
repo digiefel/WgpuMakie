@@ -412,6 +412,101 @@ end
         @test one[10, 90][2] < one[50, 50][2]
         @test is_color(one[90, 50], :white)
     end
+
+    @testset "In space, near pieces cover far ones: $name" for (name, draw!) in (
+            "markers" => (scene, points, colors) -> scatter!(scene, points; color = colors, markersize = 40),
+            "segments" => (scene, points, colors) -> linesegments!(scene, [point + Point3f(0, 0.4side, 0) for point in points for side in (-1, 1)]; color = repeat(colors; inner = 2), linewidth = 30),
+            "triangles" => (scene, points, colors) -> mesh!(scene, [point + 0.5f0 * corner for point in points for corner in (Point3f(-1, -1, 0), Point3f(1, -1, 0), Point3f(0, 1, 0))],
+                collect(reshape(1:(3 * length(points)), 3, :)'); color = repeat(colors; inner = 3), shading = NoShading),
+            "meshes" => (scene, points, colors) -> meshscatter!(scene, points; color = colors, markersize = 0.3, shading = NoShading),
+            "a plot for each" => (scene, points, colors) -> foreach((point, color) -> scatter!(scene, point; color, markersize = 40), points, colors),
+            "markers and meshes" => (scene, points, colors) -> foreach(points, colors) do point, color
+                point[3] > 0.5 || -0.5 < point[3] < 0.1 ? scatter!(scene, point; color, markersize = 40) : meshscatter!(scene, [point]; color = [color], markersize = 0.3, shading = NoShading)
+            end,
+        )
+        points = [Point3f(0.02i, 0.03i, 0.4i) for i in -3:3]
+        colors = [RGBAf(color.r, color.g, color.b, 0.6) for color in Makie.wong_colors()]
+        function seen(order, eye)
+            fig = Figure(size = (100, 100))
+            ax = LScene(fig[1, 1]; show_axis = false)
+            draw!(ax, points[order], colors[order])
+            update_cam!(ax.scene, Vec3f(0, 0, eye), Vec3f(0), Vec3f(0, 1, 0))
+            return picture(fig)
+        end
+        for (eye, nearest) in ((5, last(colors)), (-5, first(colors)))
+            frame = seen(1:7, eye)
+            @test all(order -> maximum(maximum(abs.(Int.(a) .- Int.(b))) for (a, b) in zip(frame, seen(order, eye))) <= 1, (7:-1:1, [4, 1, 6, 2, 7, 3, 5]))
+            ## At least 0.6 of the color in the middle is that of the nearest piece, and the rest has some of all others.
+            middle = frame[50, 50][1:3] ./ 255
+            @test all(middle .>= 0.6 .* (nearest.r, nearest.g, nearest.b) .- 0.01) && all(middle .<= 0.6 .* (nearest.r, nearest.g, nearest.b) .+ 0.41)
+        end
+    end
+
+    @testset "A dense plot looks the same from the nearest piece on: $name" for (name, add!) in (
+            "circles" => (scene, points, color) -> scatter!(scene, points; color, markersize = 12),
+            "spheres" => (scene, points, color) -> meshscatter!(scene, points; color, markersize = 0.05),
+            "circles and spheres" => (scene, points, color) -> (scatter!(scene, points[1:2:end]; color = color[1:2:end], markersize = 12); meshscatter!(scene, points[2:2:end]; color = color[2:2:end], markersize = 0.05)),
+        )
+        random = Makie.Random.Xoshiro(1)
+        points = 0.5f0 .* randn(random, Point3f, 40_000)
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        add!(ax, points, [RGBAf(p[1] + 0.5, p[2] + 0.5, p[3] + 0.5, 0.4) for p in points])
+        mesh!(ax, Rect3f(Point3f(-0.3), Vec3f(1)); color = :gray)
+        farthest_first, nearest_first = [copy(draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000)]
+        ## The edges of spheres and of the box are a little different, because the texture has one color for a pixel.
+        differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 20, zip(farthest_first, nearest_first))
+        @test differ <= (name == "circles" ? 0 : 0.02) * length(nearest_first)
+    end
+
+    @testset "A dense curve of circles has no holes, $name" for (name, add_axis, point) in (
+            ("in a plane", Axis, (t, noise) -> Point2f(t, sin(6t) + noise)),
+            ("in space", place -> LScene(place; show_axis = false), (t, noise) -> Point3f(t, sin(6t) + noise, t)),
+        )
+        random = Makie.Random.Xoshiro(1)
+        fig = Figure(size = (200, 200))
+        scatter!(add_axis(fig[1, 1]), [point(t, 0.2f0 * randn(random, Float32)) for t in range(0.0f0, 2.0f0, 60_000)]; color = (:blue, 0.3), markersize = 9)
+        all_pieces, few_pieces = [copy(draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000)]
+        @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(all_pieces, few_pieces)) <= 40
+    end
+
+    @testset "With `transparency = true`, crossing planes mix, in whichever order they come: $name" for (name, count) in ("beside sorted plots" => 100, "beside plots drawn from the nearest piece on" => 2000)
+        random = Makie.Random.Xoshiro(1)
+        spots, colors = [Point3f(0, isodd(i) ? 2.5 : -2.5, 0) .+ 0.2f0 .* randn(random, Point3f) for i in 1:count], RGBAf.(rand(random, Makie.RGBf, count), 0.5)
+        function planes(order, opacity = 0.5)
+            fig = Figure(size = (200, 200))
+            ax = LScene(fig[1, 1]; show_axis = false)
+            scatter!(ax, spots; color = colors, markersize = 8)
+            for (x, color) in [(-1, (:red, opacity)), (1, (:blue, opacity))][order]
+                mesh!(ax, Point3f[(-1, -1, -x), (1, -1, x), (1, 1, x), (-1, 1, -x)], [1 2 3; 1 3 4]; color, transparency = true, shading = NoShading)
+            end
+            update_cam!(ax.scene, Vec3f(0, 0, 5), Vec3f(0), Vec3f(0, 1, 0))
+            return copy(draw!(OpenViewer(fig, 1000), fig))
+        end
+        frame = planes(1:2)
+        @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(frame, planes(2:-1:1))) <= 1
+        ## The plane that is nearer on its side counts more there.
+        left, right = frame[85, 100], frame[115, 100]
+        @test left[3] > right[3] && left[1] < right[1] || left[3] < right[3] && left[1] > right[1]
+        ## Whatever is beside the planes looks the same as without them.
+        @test frame[:, 1:40] == planes(1:2, 0)[:, 1:40]
+    end
+
+    @testset "Plots that something shows through can hide, become opaque and come back" begin
+        fig = Figure(size = (100, 100))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        plots = [scatter!(ax, [Point3f(0, 0, i), Point3f(0.1, 0, -i)]; color = [(:red, 0.5), (:blue, 0.5)], markersize = 40) for i in 1:2]
+        viewer = TestViewer(fig)
+        first = draw!(viewer, fig).picture
+        plots[1].visible = plots[2].visible = false
+        @test draw!(viewer, fig).picture != first
+        plots[2].visible = true
+        plots[2].color = [:red, :blue]
+        @test draw!(viewer, fig).picture == picture(fig)
+        plots[1].visible = true
+        plots[2].color = [(:red, 0.5), (:blue, 0.5)]
+        @test draw!(viewer, fig).picture == first
+    end
 end
 
 @testset "The viewer gets only what changed, and draws the same as a new one" begin
@@ -816,17 +911,18 @@ end
     random = Makie.Random.Xoshiro(1)
     places, colors = randn(random, Point3f, count) ./ 3, rand(random, Makie.RGBf, count)
     turns = [Makie.qrotation(Vec3f(1, 2, 3), i) for i in 1:count]
-    for projectiontype in (Makie.Perspective, Makie.Orthographic), (name, eye, markersize) in (
+    for alpha in (1, 0.5), projectiontype in (Makie.Perspective, Makie.Orthographic), (name, eye, markersize) in (
             ("spheres", Vec3f(2), fill(Vec3f(0.06), count)),
             ("turned ellipsoids", Vec3f(2), fill(Vec3f(0.03, 0.06, 0.12), count)),
             ("spheres around the user", Vec3f(0.8, 0, 0), fill(Vec3f(0.03), count)),
         )
-        @testset "$name, $projectiontype" begin
+        @testset "$name, $projectiontype, opacity $alpha" begin
             pictures = map((9000, 0)) do missing
                 fig = Figure(size = (200, 200))
                 scene = LScene(fig[1, 1]; show_axis = false).scene
                 add(values, value) = [values; fill(value, missing)]
-                meshscatter!(scene, add(places, Point3f(NaN)); color = add(colors, colors[1]), markersize = add(markersize, markersize[1]), rotation = add(turns, turns[1]))
+                meshscatter!(scene, add(places, Point3f(NaN)); color = RGBAf.(add(colors, colors[1]), alpha), markersize = add(markersize, markersize[1]), rotation = add(turns, turns[1]))
+                lines!(scene, places[1:2]; color = (:black, 0.5))
                 cam3d!(scene; projectiontype)
                 Makie.update_cam!(scene, eye, Vec3f(0))
                 copy(picture(fig; px = 2))
@@ -878,9 +974,13 @@ end
         "segments in 3D" => () -> space(ax -> linesegments!(ax, repeat(spiral; inner = 2)[2:(end - 1)]; color = repeat(colors; inner = 2)[2:(end - 1)], linewidth = 12)),
         ## Two neighbors have the same depth at their joint, so either can be on top there. With a slow change of color, that makes no difference.
         "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = 1:count, colormap = :hsv, linewidth = 12)),
-        "markers that others show through" => () -> axis() do ax
+        "markers that others with `transparency = true` show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
             scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
+        end,
+        "markers that others show through" => () -> axis() do ax
+            scatter!(ax, spots; color = colors, markersize = 20)
+            scatter!(ax, -spots[1:(count ÷ 2)]; color = (:red, 0.3), markersize = 10)
         end,
         "markers in 3D" => () -> space(ax -> scatter!(ax, ball; color = colors, markersize = 20)),
         "meshes" => () -> space(ax -> meshscatter!(ax, ball; color = colors, markersize = 0.1)),

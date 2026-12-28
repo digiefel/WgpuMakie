@@ -35,6 +35,7 @@
     DISPATCH
     RENDER
     VIEWPORT
+    START_RUN
     DRAW
     DRAW_INDEXED
     DRAW_INDIRECT
@@ -114,7 +115,7 @@ end
 
 # What a buffer or a texture is for. The numbers are those of WebGPU.
 # The host copies a buffer with `READ_BACK` for itself: see `limits.jl`. A test reads others back, too.
-const READ_BACK, INDEX, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0040, 0x0080, 0x0100
+const READ_BACK, INDEX, CORNERS, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x0020, 0x0040, 0x0080, 0x0100
 # Not in WebGPU: the buffer gets new values in many frames, as each `UNIFORM` does, and no shader writes into it. The host then makes two, so that the
 # graphics card can still read one while the next values come: see "Two copies" in `host.jl`.
 const TAKES_TURNS = 0x00010000
@@ -174,8 +175,9 @@ drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 
 # ## Textures
 
-# How a texture saves a pixel. A shader for `SCREEN_FORMAT` fits the screen, whose format the host knows. `STENCIL8` is a counter from 0 to 255.
-@enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 R8 STENCIL8
+# How a texture saves a pixel. A shader for `SCREEN_FORMAT` fits the screen, whose format the host knows. `STENCIL8` is a counter from 0 to 255,
+# and `DEPTH24_STENCIL8` a depth with such a counter.
+@enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 STENCIL8 DEPTH24_STENCIL8 R8
 
 # The texture that the user sees: a window, a canvas of a web page, or a picture that is saved.
 const SCREEN = 0
@@ -194,17 +196,17 @@ drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 # A *pipeline* is a shader compiled for the graphics card, with the settings to draw with it.
 
 # What a shader reads or writes, in the order of the numbers after `@binding`, and the stage that uses it.
-@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_SAMPLES READS_DEPTH READS_DEPTH_SAMPLES READS_VOLUME WRITES_VOLUME MIXES_VALUES NO_ACCESS
+@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_DEPTH READS_DEPTH_SAMPLES READS_VOLUME WRITES_VOLUME MIXES_VALUES READS_SAMPLES NO_ACCESS
 const VERTEX, FRAGMENT, COMPUTING = 0x1, 0x2, 0x4
 struct Binding
     access::Access
     stages::UInt8
 end
 
-# How a new color joins the one that is there: replace it, cover it by its opacity, add to it, let through
-# as much of it as the new color says, or go under it, where only as much of the new color shows as the old one lets through. `EMPTY` leaves
-# neither of them.
-@enum Blend::UInt32 REPLACE COVER ADD LET_THROUGH UNDERLIE EMPTY
+# How a new color joins the one that is there: replace it, cover it by its opacity, add to it, or go under it,
+# where only as much of the new color shows as the old one lets through. `EMPTY` leaves neither of them, and
+# `LET_THROUGH` as much of the old one as the new color says.
+@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH
 struct Target
     format::Format
     blend::Blend
@@ -212,7 +214,9 @@ end
 @enum Topology::UInt32 TRIANGLES STRIP
 # Which depths draw: every depth, only a nearer one, or one that is as near. With the format `STENCIL8`, each pixel has a counter in place of a
 # depth: `COUNTS_DOWN` draws until it is at 0, one less each time, and `COUNTED` draws only where it is.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED
+# `COUNTS_NEAR` counts down too, but only where it is as near as the depth. `FRONTS_DOWN` and `FRONTS_NEAR` are the same, but only triangles whose corners go
+# counterclockwise count. The others are drawn until the counter is at 0 and leave it as it is.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_NEAR FRONTS_DOWN FRONTS_NEAR
 # A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format
@@ -247,9 +251,10 @@ halves(word::UInt64) = (word % UInt32, (word >> 32) % UInt32)
 Make a pipeline that draws with the shader `code`, written in WGSL with the functions `vs` for the corners and
 `fs` for the pixels. A host may take some time to compile it, and leaves out what is drawn with it until then. If the
 host has another pipeline that covers what is `needed`, it takes that one and compiles nothing. The shader itself has a `coverage` that can be larger.
+If the pipeline `has_runs`, each corner gets the number of `start_run!` at `@location(0)`.
 """
-function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
-    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), halves(needed.with), halves(needed.without), topology, samples, depth.format, depth.test, depth.writes)) do
+function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH, has_runs = false, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
+    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), halves(needed.with), halves(needed.without), topology, samples, depth.format, depth.test, depth.writes, has_runs)) do
         word!(list, length(targets))
         for target in targets
             word!(list, (target.format, target.blend))
@@ -317,7 +322,7 @@ attachment(texture, resolved, clear) = Attachment(texture, resolved, true, clear
 
 """
 Start to draw on `attachments`, with the depths or counters in the texture `depth` if there is one. They start at
-`far`, or stay if it is `nothing`.
+`far`, or stay if it is `nothing`. With depths and counters, the depths start at 1 and the counters at `far`, and both are lost at the end.
 """
 function render!(list, attachments...; depth = NOTHING, far = nothing)
     return command!(list, RENDER, (depth, far !== nothing, far === nothing ? 0.0f0 : Float32(far), length(attachments))) do
@@ -332,6 +337,12 @@ Draw into the rectangle of the texture from (`x`, `y`), its left upper corner, i
 of `scissor`, a rectangle of whole pixels: its left, top, width and height.
 """
 viewport!(list, x, y, width, height, scissor) = command!(list, VIEWPORT, Float32(x), Float32(y), Float32(width), Float32(height), scissor)
+
+"""
+Give all corners that are drawn next the whole number at the place `i` of `buffer`, counted from 0. WebGPU also has a number that a draw command adds to those of
+the corners or the pieces, but DirectX doesn't show it to a shader if the graphics card wrote the command.
+"""
+start_run!(list, buffer, i) = command!(list, START_RUN, buffer, 4i)
 
 "Draw `corners` corners, `pieces` times. The shader counts the pieces from `first` on."
 draw!(list, pipeline, group, corners, pieces = 1, first = 0) = command!(list, DRAW, pipeline, group, corners, pieces, first)

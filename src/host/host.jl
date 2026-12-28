@@ -207,6 +207,8 @@ function run_next!(host::At{Runner})
     elseif operation == ViewerCore.VIEWPORT
         C.wgpuRenderPassEncoderSetViewport(host.drawing, decimal!(host), decimal!(host), decimal!(host), decimal!(host), 0.0f0, 1.0f0)
         C.wgpuRenderPassEncoderSetScissorRect(host.drawing, id!(host), id!(host), id!(host), id!(host))
+    elseif operation == ViewerCore.START_RUN
+        C.wgpuRenderPassEncoderSetVertexBuffer(host.drawing, 0x00000000, buffer(host, id!(host)), number!(host) % UInt64, C.WGPU_WHOLE_SIZE)
     elseif operation == ViewerCore.DRAW
         set_drawing!(host, id!(host), id!(host))
         C.wgpuRenderPassEncoderDraw(host.drawing, id!(host), id!(host), 0x00000000, id!(host))
@@ -316,8 +318,9 @@ function format(host::At{Runner}, format::ViewerCore.Format)
     format == ViewerCore.R32U && return C.WGPUTextureFormat_R32Uint
     format == ViewerCore.RG32U && return C.WGPUTextureFormat_RG32Uint
     format == ViewerCore.STENCIL8 && return C.WGPUTextureFormat_Stencil8
-    format == ViewerCore.RGBA16 && return C.WGPUTextureFormat_RGBA16Float
-    return C.WGPUTextureFormat_R8Unorm
+    format == ViewerCore.R8 && return C.WGPUTextureFormat_R8Unorm
+    format == ViewerCore.DEPTH24_STENCIL8 && return C.WGPUTextureFormat_Depth24PlusStencil8
+    return C.WGPUTextureFormat_RGBA16Float
 end
 
 # ## Pipelines and groups
@@ -407,6 +410,7 @@ function make_render_pipeline(host::At{Runner})
     words = host.words
     topology, samples = next!(words, ViewerCore.Topology), number!(host)
     depth = ViewerCore.Depth(next!(words, ViewerCore.Format), next!(words, ViewerCore.DepthTest), next!(words, Bool))
+    has_runs = next!(words, Bool)
     colors = entries_of(C.WGPUColorTargetState, host)
     for _ in 1:number!(host)
         kind, blend = next!(words, ViewerCore.Format), next!(words, ViewerCore.Blend)
@@ -417,14 +421,19 @@ function make_render_pipeline(host::At{Runner})
     shader = make_shader(host)
     fragment = make(C.WGPUFragmentState; _module = shader, entryPoint = view_of(t"fs"), targetCount = length(colors), targets = pointer_to(colors))
     ## Each pixel compares 0 with its counter.
-    face = make(C.WGPUStencilFaceState; failOp = C.WGPUStencilOperation_Keep, depthFailOp = C.WGPUStencilOperation_Keep,
-        compare = depth.test == ViewerCore.COUNTS_DOWN ? C.WGPUCompareFunction_Less : depth.test == ViewerCore.COUNTED ? C.WGPUCompareFunction_Equal : C.WGPUCompareFunction_Always,
-        passOp = depth.test == ViewerCore.COUNTS_DOWN ? C.WGPUStencilOperation_DecrementClamp : C.WGPUStencilOperation_Keep)
-    compare = depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : depth.test == ViewerCore.AS_NEAR ? C.WGPUCompareFunction_LessEqual : C.WGPUCompareFunction_Always
+    is_near = depth.test in (ViewerCore.COUNTS_NEAR, ViewerCore.FRONTS_NEAR)
+    counts = is_near || depth.test in (ViewerCore.COUNTS_DOWN, ViewerCore.FRONTS_DOWN)
+    face(is_counted) = make(C.WGPUStencilFaceState; failOp = C.WGPUStencilOperation_Keep, depthFailOp = C.WGPUStencilOperation_Keep,
+        compare = counts ? C.WGPUCompareFunction_Less : depth.test == ViewerCore.COUNTED ? C.WGPUCompareFunction_Equal : C.WGPUCompareFunction_Always,
+        passOp = is_counted ? C.WGPUStencilOperation_DecrementClamp : C.WGPUStencilOperation_Keep)
+    compare = depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : is_near || depth.test == ViewerCore.AS_NEAR ? C.WGPUCompareFunction_LessEqual : C.WGPUCompareFunction_Always
     depths = make(C.WGPUDepthStencilState; format = format(host, depth.format), depthWriteEnabled = depth.writes ? C.WGPUOptionalBool_True : C.WGPUOptionalBool_False,
-        depthCompare = compare, stencilFront = face, stencilBack = face, stencilReadMask = typemax(UInt32), stencilWriteMask = typemax(UInt32))
+        depthCompare = compare, stencilFront = face(counts), stencilBack = face(counts && !(depth.test in (ViewerCore.FRONTS_DOWN, ViewerCore.FRONTS_NEAR))), stencilReadMask = typemax(UInt32), stencilWriteMask = typemax(UInt32))
+    ## All corners get the same number, because the next one is 0 bytes further.
+    run = given!(host, make(C.WGPUVertexAttribute; format = C.WGPUVertexFormat_Uint32))
+    runs = make(C.WGPUVertexBufferLayout; stepMode = C.WGPUVertexStepMode_Instance, attributeCount = 1, attributes = run)
     description = make(C.WGPURenderPipelineDescriptor; layout = pipeline_layout,
-        vertex = make(C.WGPUVertexState; _module = shader, entryPoint = view_of(t"vs")),
+        vertex = make(C.WGPUVertexState; _module = shader, entryPoint = view_of(t"vs"), bufferCount = has_runs, buffers = given!(host, runs)),
         primitive = make(C.WGPUPrimitiveState; topology = topology == ViewerCore.STRIP ? C.WGPUPrimitiveTopology_TriangleStrip : C.WGPUPrimitiveTopology_TriangleList,
             frontFace = C.WGPUFrontFace_CCW, cullMode = C.WGPUCullMode_None),
         depthStencil = depth.format == ViewerCore.SCREEN_FORMAT ? Ptr{C.WGPUDepthStencilState}(0) : given!(host, depths),
@@ -512,7 +521,11 @@ function start_drawing!(host::At{Runner})
             loadOp = is_cleared ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load, storeOp = kept, clearValue))
     end
     started = clears ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load
-    depths = depth != ViewerCore.NOTHING && texture(host, depth).format == C.WGPUTextureFormat_Stencil8 ?
+    format = depth == ViewerCore.NOTHING ? C.WGPUTextureFormat_Undefined : texture(host, depth).format
+    depths = format == C.WGPUTextureFormat_Depth24PlusStencil8 ?
+        make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), depthLoadOp = C.WGPULoadOp_Clear, depthStoreOp = C.WGPUStoreOp_Discard, depthClearValue = 1.0f0,
+            stencilLoadOp = C.WGPULoadOp_Clear, stencilStoreOp = C.WGPUStoreOp_Discard, stencilClearValue = unsafe_trunc(UInt32, far)) :
+        format == C.WGPUTextureFormat_Stencil8 ?
         make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), stencilLoadOp = started, stencilStoreOp = kept, stencilClearValue = unsafe_trunc(UInt32, far)) :
         make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), depthLoadOp = started, depthStoreOp = kept, depthClearValue = far)
     description = make(C.WGPURenderPassDescriptor; colorAttachmentCount = length(colors), colorAttachments = pointer_to(colors),

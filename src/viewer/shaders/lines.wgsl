@@ -78,6 +78,9 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   // Far outside of the picture, so that `piece_reach` doesn't bring it back.
   if (!is_point(point)) { return vec4f(1e9, 1e9, 2, 1); }
   let at = to_clip(point);
+  //#if MEASURES
+  return vec4f(at.xy, picture_depth(at.z, at.w, 0.5 * plot.depth_shift), at.w);
+  //#end
   if (!(at.w > 1e-5)) { return at; }
   let depth = piece_depth(piece, at.z / at.w, 1, 0.5 * plot.depth_shift);
   return vec4f(at.xy / at.w, depth, 1);
@@ -89,9 +92,7 @@ fn piece_reach(piece: u32) -> f32 {
   return 1.4143 * (0.5 * max(width, 0.8) + 1);
 }
 //#else
-@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) piece: u32) -> Corner {
-  return corner_of(drawn(piece, piece_count()), corner);
-}
+@vertex fn vs(given: Given) -> Corner { return corner_of(drawn(given, given.instance, piece_count()), given.corner); }
 
 // The corner `i` of a polygon with `count` corners, an even number, around a circle with the radius 1. They come in pairs from left to right, one
 // below and one above, so that they make a strip of triangles.
@@ -330,13 +331,7 @@ fn share_of(in: Corner) -> f32 {
   color.a *= share;
   //#end
   //#if PAINTED
-  //#if UNDER
-  // The texture begins at the corner of the scene.
-  let at = vec4f(in.at.xy + scene.corner, in.at.zw);
-  //#else
-  let at = in.at;
-  //#end
-  color = repaint(color, shown, at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
+  color = repaint(color, shown, in.at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
   //#end
   //#end
   color.a *= presence_at(in.point);

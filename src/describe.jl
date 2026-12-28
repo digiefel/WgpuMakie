@@ -449,7 +449,7 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     by_name = Dict(attributes)
     field!(batch, "opaque", hides_background(plot, by_name))
-    field!(batch, "see_through", Bool(attr[:transparency][]))
+    field!(batch, "transparency", Bool(attr[:transparency][]))
     plane = plane_of(kind, by_name)
     isnothing(plane) || !isnothing(playing) && leaves_plane(playing) || field!(batch, "plane", plane)
     list = open!(batch, "attributes")
@@ -1003,7 +1003,8 @@ function plot_attributes(description, scene, @nospecialize(plot::MeshScatter), a
     ]
     uvs = attr[:uv][]
     isnothing(uvs) || push!(attributes, "uv" => Many{Float32}(uvs, 2, version(attr, :uv)))
-    return "meshes", append!(attributes, normals(attr, :normal), in_light(attr), plot_colors(attr))
+    append!(attributes, normals(attr, :normal), in_light(attr), plot_colors(attr))
+    return "meshes", push!(attributes, "faintest" => faintest(Dict(attributes)))
 end
 
 # The box around a mesh, and whether the mesh is a whole sphere, such as Makie's `Sphere`: all its points and normals are those of a sphere, and its

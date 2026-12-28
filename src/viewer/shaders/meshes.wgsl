@@ -28,6 +28,13 @@ struct Corner {
   @location(9) @interpolate(flat) z: vec3f,
   @location(10) @interpolate(flat) color: vec4f,
   //#end
+  //#if ORDERED
+  //#if BALL
+  //#else
+  // Whether this is the side of the mesh that faces the user.
+  @location(8) @interpolate(flat) is_near: u32,
+  //#end
+  //#end
 }
 
 // Where the point `p` of the mesh is at the place `piece`, in the units of the scene.
@@ -66,7 +73,8 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
 //     │    ▀█████▀    │                                  │  places where the ray meets the sphere
 //     └───────────────┘
 //
-// The sphere can be stretched and turned, so the ray is moved to where the sphere has its center at 0 and the radius 1.
+// The sphere can be stretched and turned, so the ray is moved to where the sphere has its center at 0 and the radius 1. If something shows through the
+// sphere, the pixel gets the colors of both places.
 
 // How a direction in the mesh lies in the scene.
 fn turned_to(piece: u32, v: vec3f) -> vec3f {
@@ -82,8 +90,9 @@ fn in_scene(at: vec2f, depth: f32) -> vec3f {
   return place.xyz / place.w;
 }
 
-@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32) -> Corner {
-  let piece = drawn(instance, position_count());
+@vertex fn vs(given: Given) -> Corner {
+  let corner = given.corner;
+  let piece = drawn(given, given.instance, position_count());
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;
@@ -131,6 +140,16 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   return dot(nearest, nearest) < 1;
 }
 
+// The color of the sphere at the point `seen` of its surface, which is at `place` in the scene.
+fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
+  //#if LIT
+  let across = mat3x3f(cross(in.y, in.z), cross(in.z, in.x), cross(in.x, in.y));
+  return lit(in.color.rgb, place, across * seen * sign(dot(in.x, across[0])));
+  //#else
+  return in.color.rgb;
+  //#end
+}
+
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   //#if HARD
@@ -144,6 +163,11 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   }
   out.samples = mask(hits);
   if (out.samples == 0) { discard; }
+  //#if UNDER
+  // The texture has one color for a pixel, so the edge of the sphere is fainter there.
+  let share = dot(select(vec4f(0), vec4f(0.25), hits), vec4f(1));
+  out.samples = 15;
+  //#end
   //#else
   if (!is_hit(in.start, in.way)) { discard; }
   //#end
@@ -154,7 +178,8 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   var seen = normalize(nearest - inside);
   var place = in.center + turn_back * seen;
   var at = to_picture(place);
-  if (at.z < 0 || at.w <= 0) {
+  let is_inside = at.z < 0 || at.w <= 0;
+  if (is_inside) {
     // The nearer side lies behind the user, who sees the sphere from inside.
     seen = normalize(nearest + inside);
     place = in.center + turn_back * seen;
@@ -165,17 +190,34 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   //#if NUMBERS
   out.part = numbered(in.piece);
   //#end
-  var color = in.color.rgb;
-  //#if LIT
-  let across = mat3x3f(cross(in.y, in.z), cross(in.z, in.x), cross(in.x, in.y));
-  color = lit(color, place, across * seen * sign(dot(in.x, across[0])));
+  var color = vec4f(color_at_place(in, seen, place), 1);
+  //#if ORDERED
+  color.a = in.color.a;
+  if (!is_inside) {
+    // The nearer side covers the farther one.
+    let behind = normalize(nearest + inside);
+    let a = color.a;
+    color.a = a * (2 - a);
+    color = vec4f((color.rgb + (1 - a) * color_at_place(in, behind, in.center + turn_back * behind)) / (2 - a), color.a);
+  }
+  //#if NUMBERS
+  if (color.a <= FAINT) { discard; }
   //#end
-  paint(&out, vec4f(color, 1), out.depth);
+  //#end
+  //#if UNDER
+  color.a *= share;
+  //#end
+  paint(&out, color, out.depth);
   return out;
 }
 //#else
-@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Corner {
-  let piece = drawn(instance, position_count());
+@vertex fn vs(given: Given) -> Corner {
+  let i = given.corner;
+  //#if ORDERED
+  let piece = drawn(given, given.instance / 2, position_count());
+  //#else
+  let piece = drawn(given, given.instance, position_count());
+  //#end
   var out: Corner;
   out.at = NOWHERE;
   out.piece = piece;
@@ -183,6 +225,16 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   //#if PICTURE
   //#else
   if (lacks(PICTURE) && shows_nothing(color_at(piece))) { return out; }
+  //#end
+  //#if ORDERED
+  // The far side of a mesh comes first. A mesh that is mirrored has its corners in the opposite order.
+  let sides = size_at(piece) * plot.scale;
+  let is_mirrored = sides.x * sides.y * sides.z < 0;
+  out.is_near = select(given.instance % 2, 1 - given.instance % 2, is_mirrored);
+  //#if UNDER
+  // The near side comes first.
+  out.is_near = 1 - out.is_near;
+  //#end
   //#end
   let place = moved_to(piece, corner_at(i));
   out.at = to_picture(place);
@@ -201,7 +253,12 @@ fn is_hit(start: vec3f, way: vec3f) -> bool {
   return out;
 }
 
+//#if ORDERED
+@fragment fn fs(in: Corner, @builtin(front_facing) is_front: bool) -> Painted {
+  if (is_front != (in.is_near == 1)) { discard; }
+//#else
 @fragment fn fs(in: Corner) -> Painted {
+//#end
   var out: Painted;
   //#if CUT
   if (is_cut(in.place)) { discard; }

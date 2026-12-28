@@ -8,6 +8,7 @@ red_and_blue_change_places(now, i) = Vec4f(now.color[3], now.color[2], now.color
 grows_dark(now, moment, i) = Vec4f(now.color[1] * (1 - moment * now.darkness), now.color[2], now.color[3], now.color[4])
 after_a_second(now, i) = Vec4f(now.color[1], min(now.time, 1), now.color[3], now.color[4])
 left_half(now, i) = Vec4f(now.color[1], now.color[2], now.color[3], now.within[1] < 0 ? now.color[4] : 0)
+left_is_green(now, i) = now.place[1] < 0 ? Vec4f(0, 1, 0, now.color[4]) : now.color
 nearly(a, b) = all(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) <= 2, zip(a, b))
 
 @testset "Which plot gets which shader" begin
@@ -52,6 +53,20 @@ nearly(a, b) = all(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) <= 2, zip(a, b
 
     ## The change can remove the plot of an entry.
     @test WgpuMakie.play!(() -> (delete!(ax, line); :removed), fig, Shader(line => Fade)) === :removed
+end
+
+@testset "A function knows the place of a pixel in its scene" begin
+    ## Large plots are drawn on a texture first.
+    for count in (100, 25_000)
+        fig = Figure(size = (300, 200))
+        scene = Scene(fig.scene; viewport = Rect2i(150, 50, 100, 100), camera = campixel!)
+        scatter!(scene, [Point2f(100mod(0.754877f0 * i, 1), 100mod(0.56984f0 * i, 1)) for i in 1:count]; color = (:red, 0.5), markersize = count == 100 ? 30 : 6)
+        WgpuMakie.play!(fig, Animation(pixels = left_is_green))
+        pixels = picture(fig)
+        is_green(x) = all(y -> pixels[x, y][2] > pixels[x, y][1], 60:140)
+        @test all(is_green, 160:195)
+        @test !any(is_green, 205:240)
+    end
 end
 
 @testset "A function gives the pixels their colors" begin

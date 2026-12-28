@@ -60,7 +60,8 @@
 #
 # The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
 # the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
-# soft edges, and at last those with `transparency = true`:
+# soft edges, and at last, in space, those that something shows through (`order.jl`),
+# and those with `transparency = true`:
 #
 #     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots with transparency
 #
@@ -113,19 +114,20 @@
 #     line, noise around a curve, dashed, opacity 0.3     414             8.4
 #     line, noise around a curve, opaque                   34             4.5
 #     line, random walk, opaque                             7.5           3.9
-#     circles of 9 pixels along a noisy curve, 0.3         33             5.5
-#     circles of 9 pixels at random places, 0.3            21            15
+#     circles of 9 pixels along a noisy curve, 0.3         33             7.6
+#     circles of 9 pixels at random places, 0.3            21            17
 #     stars of 20 pixels at random places, 0.3            190           100
 #
 # Two things make most of the difference between 10 and 26 ms for the noise: a short shader for the pixels, and few numbers that the corners pass to it.
 #
 # A piece also counts at the pixels in its rectangle that it doesn't color. In a dense plot, the newest pieces can use up the counter of a pixel in this
-# way, and it would stay empty. Leaving such pixels out in the shader prevents that, and the shader for markers does so. For lines it is too slow: the
-# noise takes 21 ms then and not 8, because the graphics card can skip a full pixel only after its shader has run. So a line leaves a trace of its color
-# there, too faint to see, and a pixel whose counter is at 0 takes that color. The gaps between dashes stay empty. Opaque markers gain nothing from
+# way, and it would stay empty. Leaving such pixels out in the shader prevents that, and the shader for markers with an outline does so. For lines and
+# circles it is too slow: the noise takes 21 ms then and not 8, because the graphics card can skip a full pixel only after its shader has run. So a line
+# leaves a trace of its color there, too faint to see, and a pixel whose counter is at 0 takes that color. The gaps between dashes stay empty. A circle
+# or another marker without an outline counts only inside of its shape: see "Where a marker counts" in `shapes.wgsl`. Opaque markers gain nothing from
 # all this, because the depth already skips what lies behind them.
 #
-# In space, a nearer piece can be older, so there a plot is drawn whole.
+# In space, a nearer piece can be older, so there the pieces are sorted first: see "From the nearest piece on" in `order.jl`.
 #
 # The texture is as large as the frame, with 8 bytes for the color of a pixel and 1 for its counter. All plots of the figure share it, so many large
 # plots need no more memory than one. The plots of an axis go under each other as their pieces do, the last plot first, and the counters skip what
@@ -195,6 +197,8 @@ const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
+# After how many markers without an outline a square follows that counts, as in `shapes.wgsl`: one of 1, 2, 4 and 8.
+const SQUARE_AFTER = 2
 # The most pieces of several plots that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
 # an M1 Pro, and 24 ms with a pass for each.
 const MOST_AT_ONCE = 1_000_000
@@ -303,7 +307,7 @@ end
 # Whether nothing shows through a piece of the plot, not even at its edges. On a texture of its own, a plot has soft edges.
 hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && can_hide(core, plot)
 function can_hide(core::At{Core}, plot::At{Plot})
-    plot.opaque && !plot.overdraw && !plot.see_through || return false
+    plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
     return features & SOLID != 0 || features & HARD != 0 && KINDS[plot.kind].pieces != EACH_SEGMENT || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
@@ -313,7 +317,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
     is_needed = false
     for plot in figure.plots
-        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
+        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
     end
     is_needed || return nothing
     for group in figure.groups
@@ -353,10 +357,10 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts || as_pixels || reverses || goes_under
     if layers
-        ## From the back to the front. A plot with transparency comes last, so it lies above the others at its depth.
+        ## From the back to the front. A plot with `transparency = true` comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
         for i in plots
-            push!(ranked, Ranked(-figure.plots[i].depth, figure.plots[i].see_through, i))
+            push!(ranked, Ranked(-figure.plots[i].depth, figure.plots[i].transparency, i))
         end
         take_sorted!(plots, core)
     end
@@ -369,7 +373,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
         else
-            way = is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
+            way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
                 layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
         end
         plot.changed |= way != plot.way || layers != plot.has_layers
@@ -392,7 +396,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::L
     return nothing
 end
 
-is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.see_through || can_hide(core, plot))
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.transparency || can_hide(core, plot))
 
 # Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
 is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && can_hide(core, plot)
@@ -430,7 +434,7 @@ function keeps_order(core::At{Core}, figure::At{Figure}, plots::List{Int}, layer
         in_line && is_large(core, plot) && return false
         for i in 1:(n - 1)
             before = figure.plots[plots[i]]
-            (can_hide(core, before) || before.see_through) && continue
+            (can_hide(core, before) || before.see_through || before.transparency) && continue
             in_line && looks_along_axis(figure.scenes[before.scene], before) && return false
         end
     end
@@ -542,7 +546,7 @@ list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST
 farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
-has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST
+has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
 function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
@@ -584,7 +588,7 @@ function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, fea
     end
     return nothing
 end
-test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | SEE_THROUGH) | (plot.keeps_nearest ? NEAREST : Features(0))
+test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | TRANSPARENCY) | (plot.keeps_nearest ? NEAREST : Features(0))
 find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
 
 # Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
@@ -644,7 +648,7 @@ end
 # can have no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
     (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
-has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.see_through && !plot.overdraw
+has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw && !plot.transparency
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
 function find_between!(core::At{Core}, group::Group)
@@ -678,8 +682,15 @@ function most_layers(core::At{Core}, plot::At{Plot})
     roles = kind.roles
     has_array(plot, roles.presence) || has_painter(plot) ? (return typemax(Int)) : nothing
     width = kind.pieces == EACH_SEGMENT ? core.px * value_of(plot, kind, roles.largest) * value_of(plot, kind, roles.share_of_width) :
-        has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
-    opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * width / (width + 1)
+        kind.pieces == EACH_PLACE || has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
+    if features_of(core, plot) & COUNTS != 0
+        ## If n markers with the opacity a cover a pixel, they leave (1 - a)ⁿ of what is behind them. `darkness` is a little less than -log(1 - a), so with this
+        ## n, not more than exp(-OPACITIES) is left, which is 1 of 400.
+        opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence)
+        darkness = opacity + opacity^2 / 2 + opacity^3 / 3
+        return SQUARE_AFTER * darkness * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / (SQUARE_AFTER * darkness)) : typemax(Int)
+    end
+    opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * (kind.pieces == EACH_PLACE ? 1 : width / (width + 1))
     return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
 end
 
@@ -818,7 +829,8 @@ function draw_round!(core::At{Core}, round::Int)
                 viewport!(core, scene)
             end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
-            draw!(list, plot.pipeline, plot.group, 4, count)
+            ## Some markers have a square that counts: see `shapes.wgsl`.
+            draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
             first, pieces = false, pieces + count
         end
         counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
@@ -840,15 +852,15 @@ function newest_pipeline!(core::At{Core})
         targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4, depth = Depth(DEPTH32, AS_NEAR, false))
     return id
 end
-# Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0.
-function marking_pipeline!(core::At{Core}, empties::Bool)
-    key = UInt64(UNDER | (empties ? SECOND : FIRST))
+# Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0. `format` is that of the counters.
+function marking_pipeline!(core::At{Core}, empties::Bool, format::Format = STENCIL8)
+    key = UInt64(UNDER | (empties ? SECOND : FIRST) | (format == STENCIL8 ? Features(0) : DEPTH))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
     text!(empty!(core.shader), NEWEST, FIRST)
-    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, empties ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(STENCIL8, empties ? ALWAYS : COUNTED, false))
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, empties ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(format, empties ? ALWAYS : COUNTED, false))
     group!(core.commands, NO_GROUP, id)
     return id
 end
