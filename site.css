@@ -65,7 +65,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .player button:focus-visible { outline: 2px solid #8ea4ff; }
 .player svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .player .play svg { fill: currentColor; }
-.player .before, .player .next { display: none; }
+.player .before, .player .forward { display: none; }
 .line { position: relative; flex: 1; height: 2px; background: linear-gradient(var(--ink) 0 0) 0 / calc(100% * var(--share, 0)) no-repeat #3a3a44; }
 .line .dot { position: absolute; top: 50%; width: 32px; height: 32px; padding: 11px; translate: -50% -50%; }
 .dot::before { content: ''; display: block; height: 10px; border-radius: 50%; background: #5c5c68; transition: background .2s, scale .2s; }
@@ -78,6 +78,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .player .play { position: relative; }
 .waits .play, .waits .play:hover { color: var(--ground); background: var(--ink); }
 .waits .play::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--ink); animation: ring 2s infinite ease-out; }
+@keyframes nudge { 0%, 50%, 100% { translate: 0; } 25% { translate: 5px; } }
 @keyframes ring { 60%, 100% { scale: 1.5; opacity: 0; } }
 /* The name of a number that the reader can change. */
 .stage .code i { font-style: normal; color: #8ea4ff; }
@@ -260,8 +261,14 @@ footer a:hover { color: var(--ink); }
   .stage .code { top: calc(50% - min(13.3vw, 7.4svh) + 58px); right: var(--side); transform: none; }
   .stage .code h2 { width: auto; margin-bottom: min(16px, 2svh); font-size: min(28px, 4.2svh); }
   .stage .code pre { font-size: 11px; line-height: min(14.5px, 2.2svh); }
-  .player { left: 50%; width: auto; top: calc(50% - min(13.3vw, 7.4svh) + 8px); translate: -50%; gap: 4px; }
-  .player .before, .player .next { display: block; }
+  .player { left: 50%; width: auto; top: calc(50% - min(13.3vw, 7.4svh) + 8px); translate: -50%; gap: 28px; }
+  .player .before, .player .play .forward { display: block; }
+  .player .play path:first-child { display: none; }
+  .player .play svg { fill: none; }
+  /* At a stop, the arrow forward is white and moves a little. */
+  .waits .play, .waits .play:hover { color: var(--ink); background: none; }
+  .waits .play::after { content: none; }
+  .waits .play svg { animation: nudge 1.6s infinite ease-in-out; }
   .line { display: none; }
   .player button { width: 44px; height: 44px; padding: 13px; }
   .title .live { margin-top: 8px; }
