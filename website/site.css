@@ -224,8 +224,6 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 #documentation { padding-top: 0; }
 #documentation .lead { margin: 40px 0 28px; max-width: 26em; text-wrap: balance; font-size: clamp(20px, 1.9vw, 26px); line-height: 1.4; }
 #documentation .buttons { flex-wrap: wrap; margin-top: 0; }
-/* Both buttons of a row fit beside each other on a phone. */
-@media (max-width: 480px) { #documentation .button { padding-inline: 14px; font-size: 15px; } }
 .columns p + pre, .columns pre + p { margin-top: 24px; }
 .columns pre + p { color: var(--dim); }
 pre.large { font-size: 16px; background: var(--code); border-radius: 18px; padding: 26px 30px; }
