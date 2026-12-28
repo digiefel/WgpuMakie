@@ -56,12 +56,13 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .code { position: absolute; left: var(--side); top: 50%; transform: translateY(-50%); opacity: 0; }
 .code h2 { width: min(440px, 34vw); margin-bottom: 28px; font-size: min(38px, 2.9vw); }
 .code pre { font-size: min(14px, 1.29vw); line-height: 1.7; color: #b4b4c0; overflow: visible; }
-.player { display: flex; gap: 8px; margin-top: 22px; }
-.player button { width: 36px; height: 36px; padding: 9px; border: 0; border-radius: 50%; background: #202027; color: var(--ink); cursor: pointer; transition: background .2s; }
-.player button:hover { background: #3a3a45; }
-.player button:focus-visible { outline: 2px solid #8ea4ff; outline-offset: 2px; }
-.player :is(.play, .pause) { background: #8ea4ff; color: var(--ground); }
-.player :is(.play, .pause):hover { background: #c3cfff; }
+/* The buttons stay in one place, while the texts and the plots change. */
+.player { position: absolute; left: calc(var(--side) - 11px); bottom: 24px; display: flex; visibility: hidden; opacity: 0; transition: opacity .3s, visibility .3s; }
+.has-code .player { visibility: visible; opacity: 1; }
+.player button { width: 40px; height: 40px; padding: 11px; border: 0; border-radius: 50%; background: none; color: #9a9aa6; cursor: pointer; transition: color .2s, opacity .2s; }
+@media (hover: hover) { .player button:hover { color: var(--ink); } }
+.player button:disabled { opacity: .3; pointer-events: none; }
+.player button:focus-visible { outline: 2px solid #8ea4ff; }
 .player svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .player .play svg { fill: currentColor; }
 /* The name of a number that the reader can change. */
@@ -241,11 +242,11 @@ footer a:hover { color: var(--ink); }
   .live { font-size: 16px; }
   /* From the top: figure, title, code, and the buttons at the bottom of the window. The figure is 390 x 700 units, and its axes end 52 above its middle. */
   #stars { --travel: 12px; }
-  .code { top: calc(50% - min(13.3vw, 7.4svh) + 18px); right: var(--side); bottom: min(28px, 3svh); transform: none; display: flex; flex-direction: column; align-items: start; }
+  .code { top: calc(50% - min(13.3vw, 7.4svh) + 18px); right: var(--side); transform: none; }
   .code h2 { width: auto; margin-bottom: min(16px, 2svh); font-size: min(28px, 4.2svh); }
   .code pre { font-size: 11px; line-height: min(14.5px, 2.2svh); }
-  .player { gap: 14px; margin: auto auto 0; }
-  .player button { width: 42px; height: 42px; padding: 11px; }
+  .player { left: 50%; bottom: 12px; translate: -50%; }
+  .player button { width: 44px; height: 44px; padding: 13px; }
   .title .live { margin-top: 8px; }
   .grid { flex: none; height: 150vw; }
   #flat .grid { height: 146vw; margin-top: 1vh; }
