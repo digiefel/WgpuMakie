@@ -35,6 +35,8 @@ export function followArrowKeys() {
     // During a movement, one more press goes one step farther.
     const from = goal ?? scrollY, places = stops(), next = way > 0 ? places.find(place => place > from + 0.12 * innerHeight) : places.findLast(place => place < from - 0.12 * innerHeight)
     if (next !== undefined) move(next)
+    // The website ends here until the reader plays the transition: see `player.js`.
+    else if (way > 0) document.querySelector('.stops .play')?.click()
   }
   // When the reader's own scrolling ends close to the next picture in its direction, the page goes on to it. The picture that they leave never
   // pulls them back. Their next scroll or touch stops the movement.

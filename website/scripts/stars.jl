@@ -65,16 +65,21 @@ light_of_wave(since) = 0 < since < 0.6f0 ? min(since / 0.08f0, 1.0f0) * (1 - sin
 # The website shows the functions `unroll` and `fly` beside the stars, exactly as they are here. So they are written for a reader who sees
 # nothing else, and `write-lists.mjs` stops the build if the website has another version. Of the numbers above them, the reader can change each.
 #
-# The stars come to the same distance from the Sun, while the sphere that they form unrolls into the map:
+# First the stars come to the same distance from the Sun, so that they form a sphere. Then the sphere unrolls into the map:
 #
-#     bend = 1   ( ∙ )     bend = 0.5   \___/     bend = 0   _____
+#     t         0                  1/3                 2/3                 1
+#     apart     1                  0                   0                   0
+#     bend      1                  1                   1/2                 0
+#               stars in space     sphere  ( ∙ )       open  \___/         map  _____
 #
 # `t` is the moment, from 0 to 1, and `middle` how far the middle of the sphere has moved away behind the map.
 function unroll(star, sky, t, radius)
-    bend = 1 - t
+    apart = max(1 - 3t, 0)
+    bend = min(3(1 - t) / 2, 1)
     lon, lat = bend .* deg2rad.(sky)
     middle = radius / bend - radius
-    r = middle + norm(star)^bend * radius^t
+    far = norm(star) / radius
+    r = middle + radius * far^apart
 
     x = r * cos(lat) * sin(lon)
     y = r * sin(lat)
@@ -87,8 +92,10 @@ end
 between(a, b, t) = a + (b - a) * t
 function unroll_in_view(before, after, moment, i)
     star, sky, map = before.data_positions[i], after.data_positions[i], after.camera
-    open, bend = moment, max(1 - moment, 1.0f-4)
-    x, y, z = unroll(star, Vec2f(sky[1], sky[2]), 1 - bend, after.radius)
+    t = min(moment, 0.9999f0)
+    open = clamp((3t - 1) / 2, 0.0f0, 1.0f0)
+    bend = 1 - open
+    x, y, z = unroll(star, Vec2f(sky[1], sky[2]), t, after.radius)
     ## From behind the Sun, longitude grows to the left, as in the sky.
     x = -x
 
@@ -123,7 +130,7 @@ end
 # The room for the text is at the left of a wide figure. A tall one has the title above it, and the code below.
 const SCREENS = (
     desktop = (; size = (1440, 810), padding = (570, 56, 64, 64), fontsize = 15, far = 900, aside = (0.3, 0.0), radius = 260, aspect = 2.0, small = 1),
-    phone = (; size = (390, 700), padding = (12, 16, 402, 16), fontsize = 11, far = 1000, aside = (0.0, 0.45), radius = 175, aspect = 1.5, small = 0.65),
+    phone = (; size = (390, 700), padding = (12, 16, 402, 16), fontsize = 11, far = 1000, aside = (0.0, 0.45), radius = 125, aspect = 1.5, small = 0.65),
 )
 const BEYOND, TURN, TILT = 600, 0.6, 0.22
 
