@@ -108,34 +108,44 @@ With `WebGPU.jl` loaded, you can also write custom `Transition` functions in Jul
 using WgpuMakie, WebGPU
 using WgpuMakie: Shader, Shaders, Transition, play!
 
-# Each marker follows an arc and flashes red along the way.
-function bend(before, after, moment, i)
-    straight = (1 - moment) * before.positions[i] + moment * after.positions[i]
-    return (; positions = straight + Vec3f(0, 0.4f0 * sinpi(moment), 0))
-end
-function flash(now, moment, i)
-    red = sinpi(moment)
-    return Vec4f(now.color[1] + red, (1 - red) * now.color[2], (1 - red) * now.color[3], now.color[4])
+# A wavefront sweeps left to right: each marker glides into place
+# while a warm highlight passes across it.
+wave(moment, i, n) = clamp((moment - 0.45f0 * Float32(i - 1) / Float32(n - 1)) / 0.55f0, 0.0f0, 1.0f0)
+
+function sweep(before, after, moment, i)
+    t = wave(moment, i, length(before.positions))
+    s = t * t * (3 - 2t)
+    from, to = before.positions[i], after.positions[i]
+    return (; positions = (1 - s) * from + s * to + Vec3f(0, 0.08f0 * sinpi(s), 0))
 end
 
-x = range(0, 10; length = 40)
+function highlight(now, moment, i)
+    t = wave(moment, i, now.count)
+    r2 = now.within[1]^2 + now.within[2]^2
+    glow = sinpi(t) * max(1 - r2, 0.0f0)
+    gold = Vec4f(1.0f0, 0.72f0, 0.18f0, now.color[4])
+    return (1 - glow) * now.color + glow * gold
+end
+
+x = range(0, 10; length = 60)
 fig = Figure()
-ax = Axis(fig[1, 1]; title = "Measured", limits = (-0.5, 10.5, -1.6, 2.3))
-points = scatter!(ax, x, sin.(x) .+ 0.3 .* randn(40); markersize = 14, color = :royalblue)
+ax = Axis(fig[1, 1]; title = "Measured", limits = (-0.5, 10.5, -1.8, 1.8))
+points = scatter!(ax, x, sin.(x) .+ 0.35 .* randn(60); markersize = 12, color = :slategray)
 display(fig)
 
 shader = Shader(
-    Makie.Text => Shaders.Write,
-    points => Transition(elements = bend, pixels = flash),
+    Makie.Text => Shaders.Melt,
+    points => Transition(elements = sweep, pixels = highlight, parameters = (; count = length(x))),
 )
-play!(fig, shader; duration = 1) do
+play!(fig, shader; duration = 1.2) do
     points[2] = sin.(x)
+    points.color = :royalblue
     ax.title = "Fitted"
 end
 ```
 
 <p align="center">
-  <img src="docs/pictures/transition.gif" alt="Noisy scatter points arcing upward and flashing red before settling onto a sine curve while the title writes itself from Measured to Fitted." width="640">
+  <img src="docs/pictures/transition.gif" alt="A golden wavefront sweeps left to right across noisy slategray points, gliding them into a royalblue sine curve while the title melts from Measured into Fitted." width="600">
 </p>
 
 ### Continuous GPU simulations
