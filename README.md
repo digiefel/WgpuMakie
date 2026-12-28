@@ -1,209 +1,69 @@
 # WgpuMakie.jl
 
-`WgpuMakie` is a Makie backend that draws figures with `wgpu`, in a window on screen, into image
-files, or in a webpage with WebGPU. It draws 2D and 3D plots, and it has an editor for the plot
-and its layout, which stays open beside the figure. The [website](https://digiefel.github.io/WgpuMakie/)
-shows what it can do, with figures that WgpuMakie draws in the browser.
+
+`WgpuMakie` is a GPU rendering backend for [Makie](https://makie.org/), Julia's plotting library. It can open interactive figures in desktop windows, save them as PNG or JPEG images, and even render them in web browsers—using `wgpu` on desktop and WebGPU in the browser.
+
+<p align="center">
+  <img src="docs/pictures/hero-morph.gif" alt="80,000 points morphing smoothly on the GPU between a 3D torus knot and a 2D phase projection while the title writes itself in" width="760">
+</p>
+<p align="center"><sub>80,000 points morphing on the GPU from a 3D torus knot into a 2D phase projection via a custom Julia <code>Transition</code> shader and <code>Shaders.Write</code>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
+
+- **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
+- **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
+- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~50–90 kB gzipped renderer), or connect a browser to a running Julia process.
+- **Drop-in Makie workflow:** Build plots with standard `Figure`, `Axis`, and `LScene` APIs—loading `WgpuMakie` activates it automatically.
+
+## Install
+
+WgpuMakie requires Julia 1.12 or later. Install it from GitHub with Julia's package manager:
+
+```julia
+using Pkg
+Pkg.add(url = "https://github.com/digiefel/WgpuMakie")
+```
+
+The *viewer* (the compiled library that draws figures) comes prebuilt and is installed automatically for:
+
+- macOS on Apple silicon
+- Linux on x86-64
+- Windows on x86-64
+
+Web figures need a modern browser with WebGPU and hardware acceleration enabled.
+
+## Quick start
+
+In Makie, you create a `Figure`, place a layout block inside it (such as a 2D `Axis` or a 3D `LScene`), and add plots to that block with functions like `lines!` and `scatter!`. Loading `WgpuMakie` automatically activates it as Makie's backend:
 
 ```julia
 using WgpuMakie
-WgpuMakie.activate!()
 
-fig = scatter(1:10, rand(10))
-display(fig)              # opens a window
-save("points.png", fig)
+x = range(0, 2π; length = 200)
+fig = Figure()
+ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "y", title = "Signal")
+lines!(ax, x, sin.(x); linewidth = 2, label = "sin(x)")
+scatter!(ax, x[1:10:end], sin.(x[1:10:end]); markersize = 10, label = "samples")
+axislegend(ax)
+
+display(fig)                               # opens an interactive window
+save("signal.png", fig)                    # saves an image (PNG or JPEG)
+save("signal.html", fig; title = "Signal") # saves a self-contained webpage
 ```
 
-As in GLMakie, `display` shows each new figure in the window that is already open, which draws it
-at once. `display(WgpuMakie.Screen(), fig)` opens a window of its own for `fig`.
+A few basics about windows, options, and output:
 
-The *viewer*, the library that draws the figure, comes prebuilt: Pkg installs it with
-WgpuMakie, for macOS on Apple silicon, Linux on x86-64 and Windows on x86-64. It is written in Julia. To work on its
-code, develop WgpuMakie from a clone of this repository and build the viewer there. WgpuMakie then loads this build in place of the
-prebuilt one:
+- **Options and backends:** Pass screen options (`title`, `size`, `visible`, `px_per_unit`, `scroll`, `toolbar`, `fps`, `folder`, `transition`) to `WgpuMakie.activate!`, `WgpuMakie.Screen`, `display`, or `save`. Call `WgpuMakie.activate!()` to switch back from another Makie backend.
+- **One window or many:** As in GLMakie, `display(fig)` reuses the existing window. Call `display(WgpuMakie.Screen(), fig)` to open a separate window for `fig`.
+- **Supported file formats:** `save` writes PNG, JPEG, and interactive HTML webpages (not SVG or PDF).
+- **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from 2D lines and 3D surfaces to 10 million points, 60 Hz streaming, and GPU particle simulations.
 
-```bash
-julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-julia --project=gen/core gen/core/build.jl library          # the viewer in windows and image files
-julia --project=gen/core gen/core/build.jl web              # the web viewer, with what saved webpages need
-```
+## Millions of points, full fidelity
 
-Rebuild after each change in `src/viewer` or `src/host`: WgpuMakie loads an old build without a warning, and
-with no build it loads the prebuilt viewer.
+WgpuMakie performs culling and thinning directly on the GPU so large plots stay responsive as you zoom and pan, both on desktop and in the browser:
 
-To publish a new viewer, raise the version in `Project.toml` and push it to `main`. The workflow
-`.github/workflows/build.yml` then builds it for each system, commits the `Artifacts.toml` that names the files,
-tags that commit with the version and publishes the release.
+- Dense 2D lines are simplified on the GPU while keeping single-sample spikes visible (see [`examples/06_10m_points_lod.jl`](examples/06_10m_points_lod.jl)).
+- Dense scatter plots skip hidden markers and redundant overlapping markers in the same sub-pixel slot.
 
-[`examples/`](examples/README.md) shows one feature in each script, from 2D lines to 10 million
-points, live streaming at 60 Hz, annotations and the editor.
-
-The editor needs [Grafico](https://github.com/digiefel/Grafico), which runs its edits. Each figure of a
-Grafico plot has an editor: open it with the button in the toolbar of the window. For any other Makie
-figure, call `Grafico.editor(fig)` first. The editor changes the layers, the scales, the theme and the
-legend of a Grafico plot, and shows the code of the plot after each edit. The edits
-are the steps of a timeline, as in an animation: `Grafico.seek!(Grafico.timeline(fig), 0)` shows the
-figure from before the first one.
-
-Grafico also has the editor as a figure made of Makie blocks. Its panel opens in a window of
-its own: `display(Grafico.plot_editor(fig))`. Ctrl+Z takes back the last edit there.
-
-<img src="docs/pictures/style.png" alt="A Grafico plot, and the panel with its themes and an open color picker" width="700">
-
-## A figure in a webpage
-
-`save` also writes a figure as a webpage:
-
-```julia
-save("points.html", fig; title = "Ten points")
-```
-
-The webpage is one file, which needs neither Julia nor a web server. It holds the figure, the viewer that draws it, and a picture of the figure.
-The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn, move and zoom the 3D scenes of
-`LScene`, and move and zoom flat scenes with `cam2d!`, with a mouse or with fingers. In a flat scene, the left button of the mouse zooms to a rectangle and
-the right button moves, as in an `Axis` of Makie. A finger moves it, or zooms to a rectangle if it rests for a moment first. A double click shows a scene
-as it was saved.
-An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
-
-To show the figure inside another webpage, put both files on the same website, and give the frame the width and height of the figure:
-
-```html
-<iframe src="points.html" title="Ten points" style="width: 100%; aspect-ratio: 600 / 450; border: 0" loading="lazy"></iframe>
-```
-
-The viewer draws with WebGPU, which browsers allow in files on the computer and on websites with `https`. Where it is missing, the webpage shows
-the picture. The setting `px_per_unit` of `save` chooses how many pixels the picture has.
-
-### Figures in your own webpage
-
-A webpage can also draw saved figures itself, for example to go from one to the next as the reader scrolls. Save them with a `folder`:
-
-```julia
-save("sky.html", sky; folder = "figures")
-save("diagram.html", diagram; folder = "figures")
-```
-
-`save` puts the viewer into this folder, and the large arrays of the figures. The viewer holds only the code that its figures need: about 50 kB for
-lines and text, and 90 kB for figures that together use everything. When you save another figure into the folder, `save` adds what that figure needs, so
-all of them keep sharing one viewer. Figures with equal arrays share their files, and on one canvas also
-the memory of the graphics card. Each of the two webpages still shows its figure, but needs a web server, because browsers load no files from the disk.
-Your webpage draws both on one canvas:
-
-```html
-<canvas id="canvas" width="1200" height="900"></canvas>
-<script type="module">
-import { open } from './figures/viewer.js'
-
-const viewer = await open(document.getElementById('canvas'))
-const sky = await viewer.load('sky.html'), diagram = await viewer.load('diagram.html')
-
-viewer.draw(sky)                   // the figure, in the middle of the canvas
-viewer.draw(sky, diagram, 0.3)     // a moment on the way from one to the other: 0 is the first, and 1 the second
-</script>
-```
-
-The webpage sets the size of the canvas. The figure is then as large as it fits, and its background fills the rest.
-
-The viewer draws only when the webpage calls `draw`, so the webpage decides what a scroll, a slider or the time does. `draw` returns true while an animation
-runs, and the webpage then draws again in the next frame. `draw(sky, sky, 0, seconds)` sets the time of the animations, which pause while it
-stays the same.
-
-The first frame of a figure needs new shaders, and until they are ready, the canvas keeps the frame before. `await viewer.compile(sky, diagram)` compiles them all beforehand, also those for the moments between the two.
-
-A loaded figure has the same structure as in Makie. `content` has its blocks, such as an `Axis` or an `LScene`, and each of these has a `scene` with its `plots`.
-`change` gives a scene or a plot other values, which the next frame shows:
-
-```js
-const [ax, space, flat] = sky.content                               // an Axis, an LScene, and an LScene with `cam2d!`
-ax.scene.plots[0].change({ color: [1, 0, 0, 1], markersize: 12 })
-ax.scene.plots[0].change({ positions: new Float32Array([0, 0, 1, 2]) })
-space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // the camera
-flat.scene.change({ limits: [0, 10, -1, 1] })                       // left, right, low and high
-```
-
-A plot with an animation, or with a [transition of your own](#figures-that-move), also takes the parameters of its functions, by the names that they
-have in Julia:
-
-```js
-ax.scene.plots[0].change({ height: 0.5 })
-```
-
-A plot also shows its present values, such as `ax.scene.plots[0].markersize`. Values of all points, such as `positions`, are only on the graphics
-card, and `await` gives the webpage a copy, also of points that an animation has moved:
-
-```js
-const points = await ax.scene.plots[0].positions                    // a Float32Array: x, y, x, y, …
-```
-
-A plot such as a `BarPlot` consists of simpler ones, which are in its `plots`,
-and the webpage changes those.
-
-`dataLimits` gives the lowest and the highest y of a plot between two values of x, so that a view can follow the data as the reader zooms. The
-answer comes from the graphics card, one or two frames later:
-
-```js
-const [low, high] = await ax.scene.plots[0].dataLimits(0, 10)
-```
-
-New data can also come from the webpage. Save the figure with an empty plot and fixed limits:
-
-```julia
-ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))
-lines!(ax, Point2f[])
-save("live.html", fig; folder = "figures")
-```
-
-Whenever new points arrive, for example through a `WebSocket`, give the plot all of its points:
-
-```js
-const live = await viewer.load('live.html'), line = live.content[0].scene.plots[0], points = []
-socket.onmessage = ({ data }) => {
-  points.push(...JSON.parse(data))                                  // x, y, x, y, …
-  line.change({ positions: new Float32Array(points) })
-  viewer.draw(live)
-}
-```
-
-### Turn, move and zoom
-
-A scene has three functions that move its camera. They run Makie's own code, so the same numbers do the same in Julia, where `camera` is
-`cameracontrols(scene)`:
-
-| JavaScript | Julia |
-|---|---|
-| `scene.rotate(0.1, 0.2)` | `rotate_cam!(scene, camera, Vec3d(0.1, 0.2, 0))`, for a 3D scene |
-| `scene.translate(1, 2)` | `translate_cam!(scene, camera, Vec3d(1, 2, 0))` |
-| `scene.zoom(0.9)` | `zoom!(scene, 0.9)` |
-| `scene.zoom([0.9, 1])` | `zoom!(scene, Vec2d(0.9, 1))`, for a flat scene: only x |
-
-Makie has the last two only for 3D scenes, and WgpuMakie adds them for flat scenes with `cam2d!`. JavaScript can also give `zoom` the point of the
-figure that stays where it is, and Julia takes the place of the mouse with `zoom!(scene, camera, 0.9, false, true)`.
-
-Each function is one step, and your code decides which steps a movement of the user makes. For example, a drag with inertia in JavaScript, where `right` and
-`up` are the last movement of the pointer in units of the figure:
-
-```js
-const drag = (right, up) => { scene.rotate(0.008 * up, -0.008 * right); viewer.draw(figure) }
-function glide(right, up) {                                         // when the user lets go
-  if (Math.hypot(right, up) < 0.1) return
-  drag(right, up)
-  requestAnimationFrame(() => glide(0.95 * right, 0.95 * up))
-}
-```
-
-If your webpage is shown inside another website, in an `iframe`, Safari calls `requestAnimationFrame` only 30 times per second until the user's first tap or
-click. The function `later` in `web/saved.js` asks for each frame in another way, which gives 60 FPS there from the start.
-
-`scene.unit` has the width and the height in the data that one unit of the figure shows, so `scene.translate(-right * scene.unit[0], -up * scene.unit[1])`
-moves a scene with the pointer. The script of the webpage that `save` writes, `web/saved.js`, does all this for the mouse and for fingers, and is a
-good start for your own.
-
-The limits and the size of an `Axis` can't change in a saved figure, since Makie computes its ticks and its layout in Julia.
-
-## The limits of the data in view
-
-`data_limits(plot, left..right)` gives the box around the part of a plot between two values of x. With it, the y axis can follow the data as you
-zoom along x, also with millions of points, because the graphics card finds the box:
+`Makie.data_limits(plot, left..right)` computes the bounding box of `plot` within an `x` range (`left..right`). For large or GPU-animated desktop plots, the GPU computes this directly from its buffers. Combined with `ax.finallimits`—a reactive `Observable` that updates whenever the visible axis range changes—the y axis can auto-scale to the visible data as you zoom along x:
 
 ```julia
 xlimits = map(box -> (minimum(box)[1], maximum(box)[1]), ax.finallimits; ignore_equal_values = true)
@@ -213,46 +73,82 @@ on(xlimits) do (left, right)
 end
 ```
 
-<img src="docs/pictures/data-limits.png" alt="A line of a million points, a part of 40,000 and a part of 1,000. In each, the y axis has the limits of the points in view" width="800">
+<img src="docs/pictures/large-scale.png" alt="A 10-million-point waveform showing all four single-sample spikes alongside 125x and 2,500x zooms whose y axes auto-scale via Makie.data_limits." width="820">
 
-## Figures that move
+### GPU depth-sorted 3D transparency
 
-`play!` turns a figure into its next version. A *shader*, a function that the graphics card runs, says how each plot gets there.
-WgpuMakie brings some, such as `Shaders.Write`, and with WebGPU.jl you can write others in Julia:
+Transparent 3D plots are depth-sorted on the GPU so inner structures shine cleanly through outer translucent clouds and surfaces without sorting artifacts—even with hundreds of thousands of overlapping markers:
+
+```julia
+using WgpuMakie
+
+# Inner glowing core enclosed by a translucent outer shell (300,000 points)
+fig = Figure(size = (920, 480), backgroundcolor = RGBf(0.043, 0.043, 0.055))
+sc = LScene(fig[1, 1]; show_axis = false, scenekw = (; backgroundcolor = RGBf(0.043, 0.043, 0.055)))
+scatter!(sc, points; color = rgba_colors, markersize = sizes, marker = Circle, transparency = true)
+display(fig)
+```
+
+<img src="docs/pictures/transparency-3d.png" alt="300,000 translucent 3D points: a warm amber trefoil knot glowing cleanly through a cool cyan-and-cobalt toroidal shell rendered with GPU depth-sorted transparency." width="820">
+
+## GPU transitions and simulations in Julia
+
+### Transitions
+
+`play!` smoothly animates a figure from its current state to a new state on the GPU, so transitions stay fluid even while Julia is busy. WgpuMakie includes four built-in transitions under `Shaders` (no extra packages needed):
+
+- `Shaders.Fade`: cross-fades plots that appear, disappear, or cannot be interpolated directly.
+- `Shaders.Shrink`: shrinks lines, markers, and text.
+- `Shaders.Melt`: morphs one text label into another (or writes it in when no previous text exists).
+- `Shaders.Write`: draws the outline of text like a pen, then fills it.
+
+With `WebGPU.jl` loaded, you can also write custom `Transition` functions in Julia that run on the GPU for every element (`elements`) or every pixel (`pixels`):
 
 ```julia
 using WgpuMakie, WebGPU
 using WgpuMakie: Shader, Shaders, Transition, play!
 
-# Each marker flies on an arc, and is red on the way.
-function bend(before, after, moment, i)
-    straight = (1 - moment) * before.positions[i] + moment * after.positions[i]
-    return (; positions = straight + Vec3f(0, 0.4f0 * sinpi(moment), 0))
-end
-function flash(now, moment, i)
-    red = sinpi(moment)
-    return Vec4f(now.color[1] + red, (1 - red) * now.color[2], (1 - red) * now.color[3], now.color[4])
+# A wavefront sweeps left to right: each marker glides into place
+# while a warm highlight passes across it.
+wave(moment, i, n) = clamp((moment - 0.45f0 * Float32(i - 1) / Float32(n - 1)) / 0.55f0, 0.0f0, 1.0f0)
+
+function sweep(before, after, moment, i)
+    t = wave(moment, i, length(before.positions))
+    s = t * t * (3 - 2t)
+    from, to = before.positions[i], after.positions[i]
+    return (; positions = (1 - s) * from + s * to + Vec3f(0, 0.08f0 * sinpi(s), 0))
 end
 
-x = range(0, 10; length = 40)
-fig = Figure()
-ax = Axis(fig[1, 1]; title = "Measured", limits = (-0.5, 10.5, -1.6, 2.3))
-points = scatter!(ax, x, sin.(x) .+ 0.3 .* randn(40); markersize = 14, color = :royalblue)
+function highlight(now, moment, i)
+    t = wave(moment, i, now.count)
+    r2 = now.within[1]^2 + now.within[2]^2
+    glow = sinpi(t) * max(1 - r2, 0.0f0)
+    gold = Vec4f(1.0f0, 0.72f0, 0.18f0, now.color[4])
+    return (1 - glow) * now.color + glow * gold
+end
+
+x = range(0, 10; length = 45)
+fig = Figure(size = (300, 225))
+ax = Axis(fig[1, 1]; title = "Measured", limits = (-0.5, 10.5, -1.8, 1.8))
+points = scatter!(ax, x, sin.(x) .+ 0.35 .* randn(45); markersize = 8, color = :slategray)
 display(fig)
 
 shader = Shader(
-    Makie.Text => Shaders.Write,
-    points => Transition(elements = bend, pixels = flash),
+    Makie.Text => Shaders.Melt,
+    points => Transition(elements = sweep, pixels = highlight, parameters = (; count = length(x))),
 )
-play!(fig, shader; duration = 1) do
+play!(fig, shader; duration = 1.2) do
     points[2] = sin.(x)
+    points.color = :royalblue
     ax.title = "Fitted"
 end
 ```
 
-<img src="docs/pictures/shader.png" alt="The moments 0.2, 0.5 and 0.8: markers with noise, then higher and bright red, then near a sine curve, while a pen writes the title Fitted over Measured" width="800">
+<p align="center">
+  <img src="docs/pictures/transition.gif" alt="A golden wavefront sweeps left to right across noisy slategray points, gliding them into a royalblue sine curve while the title melts from Measured into Fitted." width="520">
+</p>
 
-The next figure that you display can come in the same way. Without this setting, it shows at once:
+You can also transition automatically whenever a window or webpage displays a new figure (without this setting, the new figure appears immediately):
 
 ```julia
 WgpuMakie.activate!(transition = 0.3)
@@ -260,26 +156,203 @@ display(fig)
 display(next_fig)
 ```
 
-An `Animation` in place of the `Transition` moves a plot without end: see `examples/11_fluid.jl`. The docstrings of `WgpuMakie.Shader`,
-`WgpuMakie.Transition` and `WgpuMakie.Animation` say what the functions get and return.
+### Continuous GPU simulations
 
-## How it runs
+For continuous GPU simulations, use `Animation` instead of `Transition` and start it without a `do` block: `animation = play!(fig, Shader(plot => Animation(...)))`. The simulation runs entirely on the GPU until you call `close(animation)`.
 
-Julia keeps the figure, and the viewer draws it. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the
-viewer to one file for the desktop, which draws with the library of [wgpu-native](https://github.com/gfx-rs/wgpu-native), and
-to one for webpages. Neither contains Julia or its garbage collector, so other programs can use the viewer too.
+Animations support persistent GPU `state` arrays, initialization passes (`start`), live `Observable` `parameters`, and atomic scatter-add passes with `Each` and `Add`. Below is [`examples/11_fluid.jl`](examples/11_fluid.jl)—a million-particle lattice Boltzmann wind tunnel written purely in Julia and executed on the GPU:
 
-On Linux and Windows the windows have a thread of the library, so they follow their size, show their figure and close while the
-REPL computes or collects garbage. Makie answers the user on Julia's main thread, so zooming waits for the REPL. On macOS, the
-windows wait for the main thread, and the thread of the library only draws.
+<p align="center">
+  <img src="docs/pictures/wind-tunnel.gif" alt="One million particles swirling in a Kármán vortex street behind a cylinder, simulated entirely on the GPU with Julia compute shaders." width="720">
+</p>
 
-Pkg installs the web viewer too. `WgpuMakie.web_viewer_folder()` gives its folder, and a webpage imports `openViewer` from its
-`page.js`.
+Also see [`examples/12_blob.jl`](examples/12_blob.jl) for a million-particle 3D fluid blob. The docstrings of `WgpuMakie.Shader`, `WgpuMakie.Shaders`, `WgpuMakie.Transition`, and `WgpuMakie.Animation` document every argument and GPU constraint (such as using 32-bit floats like `0.5f0`).
 
-## Tests
+## Figures on the web
 
-`julia --project=. -e 'using Pkg; Pkg.test()'` runs the tests from this folder. The workflow
-`.github/workflows/test.yml` also draws figures in Chromium and compares them with those of the library.
+There are three ways to put a WgpuMakie figure in a browser, depending on whether you want a standalone file, custom webpage control, or full Julia interactivity.
 
-`julia --project=. test/ten_million.jl` checks the viewer with plots of 10 million points. `Pkg.test` leaves it out, because
-it takes minutes without a graphics card.
+### Self-contained HTML file
+
+`save` writes a single `.html` file that needs neither Julia nor a web server:
+
+```julia
+save("points.html", fig; title = "Ten points")
+```
+
+The file bundles the figure data, the viewer, and a PNG fallback. The viewer scales to fill the window and stays sharp at any size.
+
+Without Julia running, the reader can:
+
+- Rotate, pan, and zoom 3D `LScene` views with a mouse or touch.
+- Pan and zoom 2D camera scenes (`LScene` or `Scene` with `cam2d!`): left-drag zooms to a rectangle (like a Makie `Axis`), right-drag pans, touch pans with one finger (hold briefly to rectangle-zoom) and pinches with two, and double-clicking resets the view.
+- Watch `Animation`s running continuously on the GPU.
+
+An `Axis` or `Axis3` stays at its saved view, because only Makie in Julia can recompute its ticks and layout after a zoom or rotation.
+
+To embed the file in another webpage, serve both from the same website and match the frame's aspect ratio to the figure:
+
+```html
+<iframe src="points.html" title="Ten points" style="width: 100%; aspect-ratio: 600 / 450; border: 0" loading="lazy"></iframe>
+```
+
+WebGPU works on local files and `https` websites. Where WebGPU is unavailable, the webpage displays the embedded PNG (its resolution is controlled by `px_per_unit`).
+
+### Scriptable figures in your own webpage
+
+Save figures with a `folder` when your webpage loads and controls them directly—for example, to morph from one figure to another as the reader scrolls:
+
+```julia
+save("sky.html", sky; folder = "figures")
+save("diagram.html", diagram; folder = "figures")
+```
+
+`save` writes `viewer.js` and the large arrays into `figures/`. The viewer includes only the code those figures need—about 50 kB for lines and text, up to 90 kB for figures that use every feature—and saving another figure into the same folder adds whatever else it needs so all figures keep sharing one viewer. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
+
+Your webpage can draw both figures onto a single canvas:
+
+```html
+<canvas id="canvas" width="1200" height="900"></canvas>
+<script type="module">
+import { open } from './figures/viewer.js'
+
+const viewer = await open(document.getElementById('canvas'))
+const sky = await viewer.load('sky.html')
+const diagram = await viewer.load('diagram.html')
+
+await viewer.compile(sky, diagram) // precompile shaders so frames appear without delay
+viewer.draw(sky)                   // draw the figure centered on the canvas
+viewer.draw(sky, diagram, 0.3)     // blend between figures: 0 is the first, 1 is the second
+</script>
+```
+
+#### Drawing and lifecycle
+
+The viewer only renders when you call `draw`, so scrolling, sliders, or timers decide every frame. `draw` returns `true` while an animation runs or a frame is still pending. Call `viewer.draw(sky, sky, 0, seconds)` to control animation time manually, and `viewer.close()` to release GPU memory.
+
+#### Inspecting and changing plots
+
+A loaded figure mirrors Makie's hierarchy (`content` holds blocks such as `Axis` and `LScene`, each with a `scene` and `plots`). Call `change` to update attributes on the next frame, and `await` GPU-only attributes such as `positions` to read back a copy:
+
+```js
+const [ax, space, flat] = sky.content                               // an Axis, an LScene, and an LScene with `cam2d!`
+const plot = ax.scene.plots[0]
+plot.change({ color: [1, 0, 0, 1], markersize: 12, visible: true })
+plot.change({ positions: new Float32Array([0, 0, 1, 2]) })          // [x1, y1, x2, y2, ...]
+plot.change({ linewidth: 3 })                                       // on line plots
+plot.change({ height: 0.5 })                                        // parameters of a GPU shader by their Julia name
+space.scene.change({ eyeposition: [4, 0, 2], lookat: [0, 0, 0] })   // 3D camera
+flat.scene.change({ limits: [0, 10, -1, 1] })                       // 2D camera: [left, right, bottom, top]
+
+const points = await plot.positions                                 // Float32Array: [x1, y1, x2, y2, ...]
+const [low, high] = await plot.dataLimits(0, 10)                    // y range between x = 0 and x = 10 from the GPU
+```
+
+Compound plots (such as `BarPlot`) expose their simpler component plots in `.plots`; change those directly. The limits and size of an `Axis` remain fixed in saved figures.
+
+#### Streaming live data from JavaScript
+
+Save a figure with an empty plot and fixed limits, then push new points as they arrive (for instance over a `WebSocket`):
+
+```julia
+ax = Axis(fig[1, 1]; limits = (0, 10, -1, 1))
+lines!(ax, Point2f[])
+save("live.html", fig; folder = "figures")
+```
+
+```js
+const live = await viewer.load('live.html')
+const line = live.content[0].scene.plots[0]
+const points = []
+socket.onmessage = ({ data }) => {
+  points.push(...JSON.parse(data))                                  // [x1, y1, x2, y2, ...]
+  line.change({ positions: new Float32Array(points) })
+  viewer.draw(live)
+}
+```
+
+#### Camera controls
+
+`rotate`, `translate`, and `zoom` run Makie's own camera math compiled to WebAssembly, so the same numbers behave identically in JavaScript and Julia (where `camera = cameracontrols(scene)`):
+
+| JavaScript | Julia |
+|---|---|
+| `scene.rotate(0.1, 0.2)` | `rotate_cam!(scene, camera, Vec3d(0.1, 0.2, 0))` (3D scenes) |
+| `scene.translate(1, 2)` | `translate_cam!(scene, camera, Vec3d(1, 2, 0))` |
+| `scene.zoom(0.9)` | `zoom!(scene, 0.9)` |
+| `scene.zoom([0.9, 1])` | `zoom!(scene, Vec2d(0.9, 1))` (2D scenes: zoom x only) |
+
+Makie provides `translate_cam!` and `zoom!` only for 3D scenes; WgpuMakie adds them for flat scenes with `cam2d!`. In JavaScript, `zoom` also accepts a fixed anchor point in figure coordinates, and Julia can zoom at the cursor with `zoom!(scene, camera, 0.9, false, true)`.
+
+`scene.unit` gives the data width and height per figure unit, so `scene.translate(-right * scene.unit[0], -up * scene.unit[1])` pans with a pointer drag. For inertia after letting go:
+
+```js
+const drag = (right, up) => {
+  scene.rotate(0.008 * up, -0.008 * right)
+  viewer.draw(figure)
+}
+function glide(right, up) {                                         // when the user lets go
+  if (Math.hypot(right, up) < 0.1) return
+  drag(right, up)
+  requestAnimationFrame(() => glide(0.95 * right, 0.95 * up))
+}
+```
+
+In a cross-origin `iframe`, Safari throttles `requestAnimationFrame` to 30 FPS until the first tap or click. [`web/saved.js`](web/saved.js) includes a `later` helper that drives frames at 60 FPS from the start, along with complete mouse and touch handling you can use as a starting point.
+
+### Live figures connected to Julia
+
+If your web application keeps a Julia process running, a browser can act as a full interactive WgpuMakie screen where Makie updates axis ticks, layouts, and reactive `Observable`s in real time:
+
+- On the Julia side, create a screen with `screen = WgpuMakie.Screen(send; screen_config...)` and call `display(screen, fig)` (and `display(screen, next_fig)` to update or transition to another figure). Pass incoming client bytes to `WgpuMakie.receive!(screen, bytes)`, acknowledge applied messages with `WgpuMakie.confirm!(screen, count)`, and call `close(screen)` to stop updates.
+- On the browser side, import `openViewer` from `page.js` inside `WgpuMakie.web_viewer_folder()`.
+
+See the docstrings of `WgpuMakie.Screen`, `WgpuMakie.receive!`, `WgpuMakie.confirm!`, and [`web/page.js`](web/page.js) for the full contract.
+
+## Desktop window controls
+
+Moving the pointer over a WgpuMakie window reveals a compact corner toolbar (works with mouse or touch; set `toolbar = false` to hide it):
+
+- **Zoom / pan** (default): Drag to zoom to a rectangle, right-drag to move, scroll to zoom (or pan with `scroll = :pan`), hold `x` or `y` to restrict zoom or pan to one axis, and Ctrl+click (`Cmd+click` on macOS) to reset the view.
+- **Select points:** Drag a rectangle to highlight points in an axis and see a summary of the count and x/y ranges.
+- **Tooltips:** Inspect the coordinates and values of the point under the pointer (respecting Makie's `inspector_label` attribute).
+
+Pass `fps = true` to `WgpuMakie.activate!` or `display` to show the live frame rate overlay while zooming or scrolling.
+
+## How it works
+
+Julia owns the figure description, layout, and Makie events; the viewer only draws what Julia describes. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the viewer (written in Julia) to a single native library backed by [wgpu-native](https://github.com/gfx-rs/wgpu-native) on desktop, and to WebAssembly backed by WebGPU in browsers. Neither binary contains the Julia runtime or garbage collector.
+
+On Linux and Windows, windows run on a dedicated thread inside the native library, so they keep resizing, redrawing, and closing even while the REPL is busy or collecting garbage (Makie event handling like zooming still runs on Julia's main thread). On macOS, window events belong to the main thread, and the library thread only draws.
+
+## Developing, building, and testing
+
+To modify the viewer itself (`src/viewer` or `src/host`), clone this repository, use `Pkg.develop` on the clone, and build the viewer locally. WgpuMakie automatically loads your local build instead of the prebuilt artifact:
+
+```bash
+julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+julia --project=gen/core gen/core/build.jl library          # desktop viewer (windows and images)
+julia --project=gen/core gen/core/build.jl web              # web viewer (saved webpages and browser apps)
+```
+
+Rebuild after each change in `src/viewer` or `src/host`: WgpuMakie loads an existing local build without warning, and falls back to the prebuilt artifact if no local build is present.
+
+### Tests
+
+Run the test suite from the repository root:
+
+```bash
+julia --project=. -e 'using Pkg; Pkg.test()'
+```
+
+The workflow [`.github/workflows/test.yml`](.github/workflows/test.yml) also renders figures in Chromium and compares them against the desktop library.
+
+To check the viewer with 10 million points (excluded from `Pkg.test()` because it takes minutes without a hardware GPU):
+
+```bash
+julia --project=. test/ten_million.jl
+```
+
+### Publishing a viewer release
+
+To publish a new viewer, bump `version` in `Project.toml` and push to `main`. The workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) builds the viewer for every supported platform, commits the updated `Artifacts.toml`, tags that commit with the version, and creates the GitHub release.
