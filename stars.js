@@ -1,7 +1,7 @@
 // The first section: 108,000 stars in four plots. The figures and the way of each star, from the first moment on, are in `scripts/stars.jl`. This file
 // says when each figure is there, and gives the stars in space the time and the angles to which the reader has dragged them.
 import { atOnce, beginOf, between, canDraw, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
-import { beginLoading, compile, STARS, WAVE } from './loading.js'
+import { beginLoading, STARS, WAVE } from './loading.js'
 import { changeNumber } from './numbers.js'
 import { addPlayer } from './player.js'
 
@@ -38,7 +38,7 @@ function plotsWith(figure, name) {
   return figure.content.flatMap(({ scene }) => scene?.plots ?? []).flatMap(inside).filter(plot => name in plot)
 }
 
-export async function stars(section) {
+export async function stars(section, calm) {
   const stage = section.querySelector('.stage'), canvas = stage.querySelector('canvas')
   if (!canDraw) { showPictures(stage, ...PLOTS.map(name => `stars/${name}`)); return present(section, () => false) }
   const viewer = await openViewer(canvas)
@@ -98,11 +98,14 @@ export async function stars(section) {
 
   fitCanvas(canvas)
   await load()
-  await viewer.compile(figures[0], figures[1])
+  // All shaders until the map while the window is still black, so that no star stops later. The others while the reader looks at the map.
+  const map = NAMES.indexOf('map')
+  await viewer.compile(...figures.slice(0, map + 1))
   isReady = true
   stage.classList.add('ready')
   player.lock()
   beginLoading()
   wake()
-  await compile(viewer, section, ...figures.slice(1))
+  await calm()
+  await viewer.compile(...figures.slice(map))
 }

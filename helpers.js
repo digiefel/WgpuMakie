@@ -3,10 +3,20 @@
 import { open } from './figures/viewer.js'
 export { open }
 
-/** A viewer for `canvas`, with `figure(name)`, which loads a figure for this window: `figures/<name>-phone.html` or `figures/<name>-desktop.html`. `screen` asks for another one. */
-export async function openViewer(canvas) {
+/** A viewer for `canvas`, with `figure(name)`, which loads a figure for this window: `figures/<name>-phone.html` or `figures/<name>-desktop.html`. `screen` asks for another one.
+ * `load` and `compile` wait for `calm()`, because both compile shaders. The files download before. */
+export async function openViewer(canvas, calm = () => {}) {
   const viewer = await open(canvas), loaded = {}
-  return { ...viewer, figure: (name, screen = screenOf(canvas)) => loaded[`${name}-${screen}`] ??= viewer.load(`figures/${name}-${screen}.html`) }
+  const load = async address => { await download(address); await calm(); return viewer.load(address) }
+  return {
+    ...viewer, load, figure: (name, screen = screenOf(canvas)) => loaded[`${name}-${screen}`] ??= load(`figures/${name}-${screen}.html`),
+    compile: async (...figures) => { await calm(); await viewer.compile(...figures) },
+  }
+}
+/** Download a figure and its files, so that the viewer finds them in the browser's cache. */
+async function download(address) {
+  const page = await (await fetch(address)).text()
+  await Promise.all([...page.matchAll(/"file":"([^"]+)"/g)].map(async ([, file]) => (await fetch(new URL(file, new URL(address, document.baseURI)), { cache: 'force-cache' })).arrayBuffer()))
 }
 export const screenOf = el => el.clientWidth < 800 ? 'phone' : 'desktop'
 
