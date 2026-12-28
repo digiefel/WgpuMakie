@@ -164,4 +164,5 @@ export async function show(section, calm) {
   sizes.value = Math.log2(size) / 4
   stage.classList.add('ready')
   wake()
+  wake.canRest()
 }

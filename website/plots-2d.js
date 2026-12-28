@@ -39,4 +39,5 @@ export async function plots2d(section, calm) {
   await viewer.compile(...figures)
   box.classList.add('ready')
   wake()
+  wake.canRest()
 }
