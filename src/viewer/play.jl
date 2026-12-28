@@ -230,8 +230,7 @@ function eased(ease::List{Float32}, share::Float64)
 end
 
 function end_play!(core::At{Core})
-    empty_between!(core, core.between)
-    core.between.first = core.between.second = 0
+    forget_between!(core)
     foreach(id -> drop_buffer!(core.commands, id), core.play.buffers)
     foreach(array -> (array.is_kept = false), core.states[1].arrays)
     return forget_play!(core)

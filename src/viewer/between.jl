@@ -97,6 +97,13 @@ function empty_between!(core::At{Core}, between::At{Between})
     return figure
 end
 
+# The next moment between two figures begins with a new one.
+function forget_between!(core::At{Core})
+    empty_between!(core, core.between)
+    core.between.first = core.between.second = 0
+    return nothing
+end
+
 # Pair the scenes, in the order in which they are drawn. A scene that only the first figure has still covers all that it covered there, and comes
 # before the rest of the second figure, so that what appears covers what disappears:
 #

@@ -24,7 +24,8 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
 end
 
 """
-Write the commands that give back what only the frames need: the textures, which have the size of the picture, and the buffers that decide which pieces are drawn.
+Write the commands that give back what only the frames need: the textures, which have the size of the picture, and the buffers that decide which pieces are drawn, and
+the figure between two others.
 The next frame makes them again. Between two frames, a figure then keeps only its data on the graphics card.
 """
 function drop_frame!(core::At{Core})
@@ -32,6 +33,7 @@ function drop_frame!(core::At{Core})
     foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS, SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
     core.size = core.sum_size = core.newest_size = core.deep_size = (0, 0)
     drop_farthest!(core)
+    is_playing(core) || forget_between!(core)
     for figure in core.states, plot in figure.plots
         forget_selection!(core, plot)
     end
