@@ -274,6 +274,7 @@ export function present(section, draw) {
       const comes = (shown - k - 0.1) / 0.08, leaves = k === codes.length - 1 ? 1 : (k + 1.09 - shown) / 0.08
       show(code, Math.min(comes, leaves), comes < 1 ? comes - 1 : leaves < 1 ? 1 - leaves : 0)
     })
+    if (codes.length) stage.classList.toggle('has-code', shown > 0.12)
     pictures.forEach((picture, k) => { picture.style.opacity = between(1 - (Math.abs(shown - k) - 0.12) / 0.25, 0, 1) })
     return draw(shown, now) || shown !== goal
   })

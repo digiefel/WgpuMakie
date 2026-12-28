@@ -3,7 +3,7 @@
 import { atOnce, between, canDraw, drag, drawMoment, fitCanvas, isEarly, MOVES, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
 import { beginLoading, compile, STARS, WAVE } from './loading.js'
 import { changeNumber } from './numbers.js'
-import { addPlayers } from './player.js'
+import { addPlayer } from './player.js'
 
 // The moment of each figure, and how the picture gets to it. The four plots of the page are at 0, 1, 2 and 3.
 const STEPS = {
@@ -74,7 +74,7 @@ export async function stars(section) {
     last = undefined
     wake()
   }, () => wake())
-  addPlayers(section)
+  addPlayer(section)
   for (const field of section.querySelectorAll('.number')) changeNumber(field, value => {
     numbers[field.name] = value
     give(field.name)
