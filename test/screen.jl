@@ -617,6 +617,33 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "A program reads and sets the selection of a figure, in the units of the axis" begin
+        fig = Figure(size = (400, 300))
+        ax = Axis(fig[1, 1]; yscale = log10)
+        lines!(ax, 1:4, [1, 10, 100, 1000])
+        place(x, y) = WgpuMakie.place_in_figure(ax.scene, Point2f(x, y))
+        selected = WgpuMakie.selection(fig)
+        ## What is selected before the figure opens shows too.
+        selected[] = (; axis = ax, limits = Rect2d(1.5, 5, 1, 95))
+        with_tools(fig) do screen, press
+            @test eventually(() -> !isnothing(screen.tools) && note(screen) == "1 point\nx: 2\ny: 10")
+            press(2)
+            do!(screen, moved(fig, place(2.5, 1.5)), button(1), moved(fig, place(3.5, 2.5)), button(0))
+            @test eventually(() -> isapprox(selected[].limits, Rect2d(2.5, 10^1.5, 1, 10^2.5 - 10^1.5); atol = 0.001) && note(screen) == "1 point\nx: 3\ny: 100")
+            ## A second window shows it too, although the pointer never was there.
+            other = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene))
+            ## A browser gets the next message once it has drawn the one before.
+            confirm() = foreach(shown -> WgpuMakie.confirm!(shown, 1_000_000), (screen, other))
+            @test eventually(() -> (confirm(); !isnothing(other.tools)) && note(other) == note(screen))
+            ## Between two points, the note says where the rectangle is.
+            selected[] = (; axis = ax, limits = Rect2d(1.2, 1, 0.6, 9))
+            @test eventually(() -> note(screen) == "x: 1.2 to 1.8\ny: 1 to 10")
+            selected[] = nothing
+            @test eventually(() -> (confirm(); !any(shown -> shown.tools.parts[:area].visible[], (screen, other))))
+            close(other)
+        end
+    end
+
     @testset "A drag moves a legend, a plot and the border between two plots" begin
         fig = Figure(size = (800, 480))
         left, right = Axis(fig[1, 1]), Axis(fig[1, 2])

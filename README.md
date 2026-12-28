@@ -215,6 +215,19 @@ end
 
 <img src="docs/pictures/data-limits.png" alt="A line of a million points, a part of 40,000 and a part of 1,000. In each, the y axis has the limits of the points in view" width="800">
 
+## The part that the user selects
+
+With the second button of the bar over a figure, the user drags a rectangle, and the points in it get a ring. `WgpuMakie.selection(figure)` is an
+observable that holds this rectangle, for example to show the selected part in another figure:
+
+```julia
+on(WgpuMakie.selection(figure)) do selected
+    isnothing(selected) || println(selected.limits)
+end
+```
+
+It is `nothing` while nothing is selected. If you set it, the figure shows the new rectangle.
+
 ## Figures that move
 
 `play!` turns a figure into its next version. A *shader*, a function that the graphics card runs, says how each plot gets there.

@@ -129,8 +129,10 @@ mutable struct Screen <: Makie.MakieScreen
     updated::Observable{Nothing}
     # What Grafico's panel of the plot editor asks of a window.
     services::NamedTuple
-    # The tools over the figure, once the user has moved the pointer there.
+    # The tools over the figure, once the user has moved the pointer there or the figure has a selection.
     tools::Union{Nothing, Tools}
+    # The observer of the selection of the figure: see `follow_selection!`.
+    follows_selection::Any
     # How many frames the window draws in a second, if the user wants to see it.
     rate::Union{Nothing, FrameRate}
     # The elevation and the azimuth of each 3D axis before the user turned it.
@@ -142,7 +144,7 @@ end
 # Makie calls this to show a figure.
 function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, args...; shares_window::Bool = true)
     updated = Observable(nothing)
-    screen = Screen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    screen = Screen(config, scene, nothing, Description(), nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, true, Base.Event(), shares_window, updated, window_services(updated), nothing, nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
     screen.description = new_description(screen)
     return screen
 end
@@ -194,6 +196,7 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         isnothing(screen.figure) || Makie.update_state_before_display!(screen.figure)
         screen.config.visible || return screen
         isnothing(screen.window) && open_window!(screen)
+        follow_selection!(screen)
         Makie.events(scene).window_open[] = true
         take_events!(screen)
         tell_library!(screen)
@@ -291,6 +294,7 @@ function Base.empty!(screen::Screen)
         screen.drawing = screen.unseen = nothing
         forget!(screen.description)
         unfollow!(screen.tools)
+        unfollow_selection!(screen)
         screen.scene = screen.figure = screen.tools = screen.rate = nothing
         empty!(screen.views)
     end
