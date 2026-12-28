@@ -59,8 +59,7 @@ export async function open(canvas) {
      * If the graphics card hasn't finished the last two frames, the viewer also draws the new one later, so that the reader never sees what they did
      * several frames ago.
      *
-     * Between two frames, the memory that only frames need is given back after a few seconds. A canvas far out of sight then gives up its frame too, and shows it again
-     * before the reader comes back.
+     * A few seconds after the last frame, the viewer gives back the memory that only frames need. The next one makes it again.
      *
      * Returns whether the next frame is another one, because an animation runs or this one was not drawn yet. Then call `draw` again in the next frame.
      *

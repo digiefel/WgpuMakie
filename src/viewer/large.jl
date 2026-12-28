@@ -532,6 +532,8 @@ function drop_farthest!(core::At{Core})
     return nothing
 end
 
+group_farthest!(core::At{Core}) = group!(core.commands, core.farthest_group, farthest_pipeline!(core), Level(PICTURE_DEPTHS, 0), core.farthest)
+
 # Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
 function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     has_places = core.farthest_size == core.size && core.has_places
@@ -542,8 +544,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
     list = core.commands
     buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
-    pipeline = farthest_pipeline!(core)
-    group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
+    group_farthest!(core)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
     end

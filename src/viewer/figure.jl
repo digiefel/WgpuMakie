@@ -516,6 +516,8 @@ struct Core <: Record
     # What the user did since Makie's last answer, oldest first, and the number of the last step that Makie knows: see `move.jl`.
     steps::Items{Movement}
     answered::Int
+    # The size of the textures on which each frame is drawn, or (0, 0) while the core has given them back: see `drop_frame!`.
+    frame_size::NTuple{2, Int}
 end
 
 # Every graphics card allows 128 MB in a buffer.
@@ -534,7 +536,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0)))
     push!(core.states, figure)
     return core
 end

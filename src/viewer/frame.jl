@@ -24,14 +24,19 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
 end
 
 """
-Write the commands that give back what only the frames need: the textures, which have the size of the picture, and the buffers that decide which pieces are drawn, and
-the figure between two others.
-The next frame makes them again. Between two frames, a figure then keeps only its data on the graphics card.
+Write the commands that give back the textures that each frame clears. They have the size of the picture, and the next frame makes them again in no time. If the figure
+is `out_of_sight`, also give back what the graphics card finds in the data for the frames, such as which pieces of a large plot are visible. Then only the
+data stays.
 """
-function drop_frame!(core::At{Core})
+function drop_frame!(core::At{Core}, out_of_sight::Bool)
     list = open_list!(core)
-    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS, SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
-    core.size = core.sum_size = core.newest_size = core.deep_size = (0, 0)
+    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS, SUM_COLORS, SUM_HIDES, DEEP_COLORS, DEEP_COUNTERS))
+    core.frame_size = core.sum_size = core.deep_size = (0, 0)
+    core.finished = true
+    out_of_sight || return list
+    drop_texture!(list, NEWEST_COLORS)
+    drop_texture!(list, NEWEST_COUNTERS)
+    core.newest_size = (0, 0)
     drop_farthest!(core)
     is_playing(core) || forget_between!(core)
     for figure in core.states, plot in figure.plots
@@ -41,7 +46,6 @@ function drop_frame!(core::At{Core})
         drop_order!(core, ordering)
         ordering.key = 0
     end
-    core.finished = true
     return list
 end
 
@@ -49,9 +53,11 @@ end
 function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32})
     list = open_list!(core)
     core.figure = figure
-    if core.size != (width, height)
+    if core.frame_size != (width, height)
+        core.frame_size = (width, height)
         texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4, usage = ATTACHMENT | ONE_FRAME)
         texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        core.farthest_size == (width, height) && group_farthest!(core)
     end
     if (core.size, core.px, core.corner) != ((width, height), px, corner)
         core.size, core.px, core.corner = (width, height), px, corner

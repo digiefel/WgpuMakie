@@ -47,8 +47,8 @@ export function unpackFigure(file) {
  * and show the reader what they did several frames ago. So while two frames are unfinished, the canvas also keeps the frame before, and `draw`
  * returns true. As soon as the graphics card has finished one, the figure draws itself.
  *
- * The graphics card needs much more memory for drawing a frame than for keeping it. So when no frame has come for a while, the figure gives that memory back, and
- * the next frame makes it again. If the canvas is also far out of sight, it gives up its frame, and shows it again before the reader comes back.
+ * The graphics card needs more memory for drawing a frame than for showing it. So when no frame has come for a while, the figure gives that memory back, and the next
+ * frame makes it again. If the canvas is also out of sight, only the data of the figure stays on the graphics card.
  *
  * `parts` has a bit for each part of the code that the core has: see `parts.jl` of the core.
  */
@@ -65,8 +65,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   let shown, moves = false
   // The time in the figure stands still while the browser compiles shaders.
   let time, before
-  // The timer for the pause, whether the canvas is on the screen or near it, and whether it gave up its frame.
-  let pause, isNear = true, isEmpty = false
+  // The timer for the pause, and whether the canvas is on the screen or near it.
+  let pause, isNear = true
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'), !opened++, parts)
     ask = before = late = shown = undefined, waits = moves = false, used = [], time = 0
@@ -86,18 +86,10 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
   }
   const startPause = () => { clearTimeout(pause); pause = setTimeout(rest, PAUSE) }
-  const rest = () => {
-    if (card.isLost) return
-    execute(core.viewer_drop_frame(id))
-    if (isNear || waits || !canvas.isConnected) return
-    host.empty()
-    isEmpty = true
-    size = undefined
-  }
+  const rest = () => { if (!card.isLost) execute(core.viewer_drop_frame(id, !isNear)) }
   const observer = new IntersectionObserver(entries => {
     isNear = entries.at(-1).isIntersecting
     if (!isNear) startPause()
-    else if (isEmpty && ask) show(before)
   }, { rootMargin: '50%' })
   const show = (now = performance.now() / 1000) => {
     // Safari would show its last three frames in turn.
@@ -115,7 +107,6 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     waits = wasHidden
     if (!wasHidden) {
       size = `${canvas.width} ${canvas.height}`
-      isEmpty = false
       unfinished++
       shown = ask.moment, moves = next > 0
       card.queue.onSubmittedWorkDone().finally(() => { unfinished--; if (late !== undefined) show(late) })

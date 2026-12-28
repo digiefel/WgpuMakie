@@ -80,8 +80,8 @@ function viewer_draw_now(core::Address, now::Float64, width::UInt32, height::UIn
     return answer!(core, list, is_playing(core) ? 1 : is_animated(core) ? 2 : 0)
 end
 
-"Write the commands that give back the memory that only frames need: see `drop_frame!`. Returns an answer."
-viewer_drop_frame(core::Address) = answer!(At{Core}(core), drop_frame!(At{Core}(core)))
+"Write the commands that give back memory between two frames, and more of it if nobody can see the figure: see `drop_frame!`. Returns an answer."
+viewer_drop_frame(core::Address, out_of_sight::UInt32) = answer!(At{Core}(core), drop_frame!(At{Core}(core), out_of_sight != 0))
 
 """
 Write the commands for a picture whose pixels are the numbers of the plots and of their pieces, within a rectangle of the picture that `viewer_draw` makes
@@ -137,7 +137,7 @@ viewer_parts(core::Address, state::UInt32) = find_parts!(At{Core}(core), state %
 
 # The functions with the types of their arguments, for the compiler. These are for every figure:
 const SAVED_LIBRARY = [
-    (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_drop_frame, (Address,)),
+    (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_drop_frame, (Address, UInt32)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
 ]

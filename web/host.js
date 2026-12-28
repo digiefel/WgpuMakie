@@ -58,17 +58,10 @@ export function device(fail = console.error) {
  */
 export class Host {
   constructor(device, canvas, ready, fail) {
-    Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), turn: 0, newest: new Map() })
+    Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), readers: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
     this.context.configure({ device, format: this.format })
-  }
-  /** Give back the frames of the canvas, which shows nothing until the next one. */
-  empty() { this.context.unconfigure(); this.isEmpty = true }
-  screen() {
-    if (this.isEmpty) this.context.configure({ device: this.device, format: this.format })
-    this.isEmpty = false
-    return this.context.getCurrentTexture()
   }
 
   /**
@@ -153,7 +146,14 @@ export class Host {
   buffer(id) { const copies = this.buffers.get(id); return copies[this.turn % copies.length] }
   // The copy for new values.
   written(id) { if (this.buffers.get(id).length > 1) this.newest.set(id, this.turn); return this.buffer(id) }
-  group(id) { const copies = this.groups.get(id); return copies[this.turn % copies.length] }
+  group(id) { const { copies } = this.groups.get(id); return copies[this.turn % copies.length] }
+  // Safari frees a buffer or a texture that was destroyed only when no group has it any more. So forget the groups of what goes. The core makes new ones before it uses them.
+  forgetReaders(id) { this.readers.get(id)?.forEach(group => { group.copies = undefined }); this.readers.delete(id) }
+  forgetGroup(id) {
+    const group = this.groups.get(id)
+    for (const read of group?.reads ?? []) this.readers.get(read)?.delete(group)
+    this.groups.delete(id)
+  }
   takeTurn() {
     for (const [id, turn] of this.newest) {
       if (turn === this.turn) continue
@@ -172,11 +172,12 @@ export class Host {
    * away from a page after 1000 lists that were never handed in.
    */
   get encoder() { return this.list ??= this.device.createCommandEncoder() }
-  view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.screen()).createView() }
+  view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.context.getCurrentTexture()).createView() }
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
 
-function DROP_BUFFER([id]) { this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
+function DROP_BUFFER([id]) { this.forgetReaders(id); this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
+function DROP_TEXTURE([id]) { this.forgetReaders(id); letGo(this.textures.get(id)?.texture); this.textures.delete(id) }
 
 // The operations, in the order of `Operation` in `commands.jl`. Each gets its arguments as whole and as decimal numbers.
 const OPERATIONS = [
@@ -198,12 +199,12 @@ const OPERATIONS = [
   function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffer(id)) },
   DROP_BUFFER,
   function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
-    letGo(this.textures.get(id)?.texture)
+    DROP_TEXTURE.call(this, [id])
     const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff, mipLevelCount }
     const texture = usage & ONE_FRAME ? borrow(this.device, settings) : this.device.createTexture(settings)
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
-  function DROP_TEXTURE([id]) { letGo(this.textures.get(id)?.texture); this.textures.delete(id) },
+  DROP_TEXTURE,
   function RENDER_PIPELINE(words) {
     const [topology, count, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
     const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[18 + 2 * i]] ?? this.format, blend: BLENDS[words[19 + 2 * i]] }))
@@ -219,17 +220,22 @@ const OPERATIONS = [
     this.compile(words[0], words, 1, 2 + 2 * words[1], (layout, module) => this.device.createComputePipelineAsync({ layout, compute: { module, entryPoint: 'main' } }))
   },
   function GROUP(words) {
+    this.forgetGroup(words[0])
     let hasCopies = false
+    const reads = new Set()
     const entries = turn => Array.from({ length: words[2] }, (_, binding) => {
       const [kind, id, level] = words.subarray(3 + 3 * binding)
+      if (kind !== 2) reads.add(id)
       const copies = kind ? [] : this.buffers.get(id)
       hasCopies ||= copies.length > 1
       return { binding, resource: kind === 2 ? this.mixer ??= this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) : kind ? this.textures.get(id).levels[level] : { buffer: copies[turn % copies.length] } }
     })
     const make = turn => this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries: entries(turn) }), first = make(0)
-    this.groups.set(words[0], hasCopies ? [first, make(1)] : [first])
+    const group = { copies: hasCopies ? [first, make(1)] : [first], reads }
+    this.groups.set(words[0], group)
+    for (const id of reads) this.readers.has(id) ? this.readers.get(id).add(group) : this.readers.set(id, new Set([group]))
   },
-  function DROP_GROUP([id]) { this.groups.delete(id) },
+  function DROP_GROUP([id]) { this.forgetGroup(id) },
   function COMPUTE() { this.end(); this.computing = this.encoder.beginComputePass() },
   function DISPATCH([pipeline, group, x, y, z]) {
     const { made } = this.pipelines.get(pipeline)
