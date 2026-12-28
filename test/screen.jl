@@ -392,7 +392,14 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @testset "the next figure takes the window" begin
             window = screen.window
             next = display(Figure(size = (200, 200)))
-            @test !isopen(screen) && next.window === window
+            @test next === screen && next.window === window
+            @test eventually(() -> next.window.is_drawn)
+            sleep(1.5)
+            start = next.window.frames
+            display(Figure(size = (200, 200)); transition = 1.5)
+            @test next.window === window
+            ## The library draws the transition by itself. Its first frames may need new shaders, which take a part of the time.
+            @test eventually(() -> (Desktop.look_up!(window); window.is_drawn && window.frames > start + 3))
             @test !events(fig).window_open[]
             own = display(WgpuMakie.Screen(), fig)
             @test isopen(next) && own.window !== window
@@ -413,7 +420,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             push!(states, tick.state)
             moves[] && (points[] = [Point2f(1, 1), Point2f(2, 1 + length(states) % 2)])
         end
-        screen = WgpuMakie.display_in_client(identity, fig; size = (300, 200))
+        screen = display(WgpuMakie.Screen(identity), fig)
         ## The browser draws each message at once.
         last_are(state) = (WgpuMakie.confirm!(screen, 1_000_000); length(states) > 10 && all(==(state), states[(end - 5):end]))
         @test eventually(() -> last_are(Makie.RegularRenderTick))
@@ -427,7 +434,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         color = Observable(:red)
         scatter!(Axis(fig[1, 1]), 1:3; color)
         messages = Vector{UInt8}[]
-        screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200))
+        screen = display(WgpuMakie.Screen(bytes -> push!(messages, bytes)), fig)
         @test length(messages) == 1
         ## The browser has 2 pixels for each point.
         WgpuMakie.receive!(screen, reinterpret(UInt8, [0.0, 0, 2, 0, 1, 0, 800, 600]))
@@ -446,7 +453,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         sent = Threads.Atomic{Int}(0)
         fig = scatter(1:3; color).figure
         ## A server shows figures from its own tasks, on other threads than the REPL.
-        screen = fetch(Threads.@spawn WgpuMakie.display_in_client(_ -> Threads.atomic_add!(sent, 1), fig; size = (300, 200)))
+        screen = fetch(Threads.@spawn display(WgpuMakie.Screen(_ -> Threads.atomic_add!(sent, 1)), fig))
         WgpuMakie.confirm!(screen, 1)
         color[] = :blue
         ## A computation that never lets another task run.
@@ -461,7 +468,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     @testset "A browser far away gets the next changes early" begin
         color = Observable(:red)
         arrived = Channel{Float64}(Inf)
-        screen = WgpuMakie.display_in_client(bytes -> Base.put!(arrived, time()), scatter(1:3; color).figure; size = (300, 200))
+        screen = display(WgpuMakie.Screen(bytes -> Base.put!(arrived, time())), scatter(1:3; color))
         ## The connection delays each message and its confirmation by 0.3 s together.
         page = Threads.@spawn for (i, sent) in enumerate(arrived)
             sleep(max(sent + 0.3 - time(), 0.001))
@@ -510,7 +517,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         connected = Ref(true)
         messages = Vector{UInt8}[]
         lost, other = map((_ -> connected[] || error("The connection is gone"), bytes -> push!(messages, bytes))) do send
-            WgpuMakie.display_in_client(send, scatter(1:3; color).figure; size = (300, 200))
+            display(WgpuMakie.Screen(send), scatter(1:3; color))
         end
         connected[] = false
         color[] = :blue
@@ -521,6 +528,98 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         close(other)
     end
 
+    # A viewer outside of the windows, as in a browser: a function that takes the messages, and one that gives the picture at any time of the
+    # viewer's own clock.
+    function viewer_of(width, height)
+        picture = Desktop.Picture(Desktop.device(), width, height)
+        figure = Desktop.Figure(Desktop.device(), picture)
+        function read!(bytes)
+            ## The messages, and then the arrays, each after its number and its length. Without messages, the viewer starts anew.
+            length(bytes) == 4 && return figure = Desktop.Figure(Desktop.device(), picture)
+            last = at = 4 + reinterpret(UInt32, bytes[1:4])[1]
+            arrays = Dict{UInt32, Vector{UInt8}}()
+            while at < length(bytes)
+                number, count = reinterpret(UInt32, bytes[(at + 1):(at + 8)])
+                arrays[number] = bytes[(at + 9):(at + 8 + count)]
+                at += 8 + count
+            end
+            Desktop.tell!(figure, bytes[1:last], arrays)
+        end
+        look(time) = (Desktop.draw_now!(figure, picture, Float64(time), 1); copy(Desktop.pixels(picture)))
+        return read!, look
+    end
+    line_at(y; axes = 1) = (fig = Figure(size = (300, 200)); foreach(i -> hlines!(Axis(fig[1, i]; limits = (0, 1, 0, 10)), y; linewidth = 5), 1:axes); fig)
+    function alone(fig)
+        read!, look = viewer_of(size(fig.scene)...)
+        screen = display(WgpuMakie.Screen(read!; transition = 0), fig)
+        seen = look(0)
+        close(screen)
+        return seen
+    end
+
+    @testset "A screen turns a figure into the next one if the user asked for transitions" begin
+        read!, look = viewer_of(300, 200)
+        screen = display(WgpuMakie.Screen(read!; transition = 0.1), line_at(2))
+        old, new = look(0), alone(line_at(8))
+        sleep(0.15)
+        next = line_at(8)
+        display(screen, next)
+        look(1)
+        look(1)
+        halfway = look(1.05)
+        @test halfway != old && halfway != new
+        @test look(1.2) == new
+        @test screen.figure === next && Makie.colorbuffer(screen; px_per_unit = 1) == Makie.colorbuffer(line_at(8); px_per_unit = 1)
+        close(screen)
+    end
+
+    @testset "The next figure shows at once $when" for (when, transition, wait, axes, less_motion) in [
+            ("by default", nothing, 0.15, 1, 0), ("while the user goes through many", 60, 0.15, 1, 0),
+            ("if it has other axes", 0.1, 0.15, 2, 0), ("in a browser whose user wants less motion", 0.1, 0.15, 1, 1),
+        ]
+        read!, look = viewer_of(300, 200)
+        settings = isnothing(transition) ? (;) : (; transition)
+        screen = display(WgpuMakie.Screen(read!; settings...), line_at(2))
+        WgpuMakie.receive!(screen, reinterpret(UInt8, [0.0, 0, 1, less_motion]))
+        look(0)
+        sleep(wait)
+        display(screen, line_at(8; axes))
+        @test look(1) == alone(line_at(8; axes))
+        close(screen)
+    end
+
+    @testset "A screen goes on with the next figure, and leaves the one before" begin
+        messages = Vector{UInt8}[]
+        first, second = Figure(size = (300, 200)), Figure(size = (300, 200))
+        screen, other = WgpuMakie.Screen(bytes -> push!(messages, bytes)), WgpuMakie.Screen(identity)
+        foreach(screen -> display(screen, first), (screen, other))
+        ## The browser gives the figure 400 x 300 points, and the next one fills them too.
+        WgpuMakie.receive!(screen, reinterpret(UInt8, [0.0, 0, 2, 0, 1, 0, 800, 600]))
+        WgpuMakie.confirm!(screen, 1)
+        @test eventually(() -> size(first.scene) == (400, 300))
+        @test display(screen, second) === screen && size(second.scene) == (400, 300)
+        @test Makie.getscreen(first.scene) === other && events(first).window_open[]
+        close(other)
+        @test isnothing(Makie.getscreen(first.scene)) && !events(first).window_open[]
+        ## After its end, the screen opens again in the same browser.
+        close(screen)
+        count = length(messages)
+        display(screen, first)
+        @test isopen(screen) && length(messages) > count
+        close(screen)
+        @test eventually(() -> isempty(WgpuMakie.SCREENS))
+    end
+
+    @testset "`display` leaves the limits of the user with `update = false`" begin
+        fig = scatter(1:3)
+        fig.axis.targetlimits[] = Rect2d(0, 0, 10, 10)
+        screen = display(WgpuMakie.Screen(identity), fig; update = false)
+        @test fig.axis.finallimits[] == Rect2d(0, 0, 10, 10)
+        display(screen, fig)
+        @test fig.axis.finallimits[] != Rect2d(0, 0, 10, 10)
+        close(screen)
+    end
+
     # The events of a browser: the pointer at `place` in the figure, and the left button going down or up.
     moved(fig, place) = [2.0, 0, place[1], size(fig.scene)[2] - place[2]]
     button(pressed) = [3.0, 0, pressed, 0]
@@ -528,7 +627,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     middle(area) = minimum(area) .+ widths(area) ./ 2
     # Show the figure in a browser, and give the screen and a function that presses a button of the bar.
     function with_tools(use, fig; options...)
-        screen = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene), options...)
+        screen = display(WgpuMakie.Screen(identity; options...), fig)
         try
             do!(screen, moved(fig, (100, 100)))
             @test eventually(() -> isnothing(screen.tools) || screen.tools.bar.visible[])
@@ -543,7 +642,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     @testset "The bar shows as soon as the pointer comes, before anything else changes" begin
         messages = Vector{UInt8}[]
         fig = scatter(1:3; figure = (; size = (300, 200))).figure
-        screen = WgpuMakie.display_in_client(bytes -> push!(messages, bytes), fig; size = (300, 200))
+        screen = display(WgpuMakie.Screen(bytes -> push!(messages, bytes)), fig)
         @test eventually(() -> !isempty(messages))
         do!(screen)
         sleep(0.2)
@@ -631,7 +730,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             do!(screen, moved(fig, place(2.5, 1.5)), button(1), moved(fig, place(3.5, 2.5)), button(0))
             @test eventually(() -> isapprox(selected[].limits, Rect2d(2.5, 10^1.5, 1, 10^2.5 - 10^1.5); atol = 0.001) && note(screen) == "1 point\nx: 3\ny: 100")
             ## A second window shows it too, although the pointer never was there.
-            other = WgpuMakie.display_in_client(identity, fig; size = size(fig.scene))
+            other = display(WgpuMakie.Screen(identity), fig)
             ## A browser gets the next message once it has drawn the one before.
             confirm() = foreach(shown -> WgpuMakie.confirm!(shown, 1_000_000), (screen, other))
             @test eventually(() -> (confirm(); !isnothing(other.tools)) && note(other) == note(screen))

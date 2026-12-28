@@ -209,12 +209,23 @@ try {
   await until('the marker moves away', async () => { const { placeX, placeY } = await state(); return !(await isRed(placeX, placeY)) })
   check('the figure follows the data', true)
   say('Y3 3 1'); await showsPoint()
-  const { placeX: column, y: low, h: high } = await state(), places = [await redIn(column)]
-  say(`T${low + (low + high / 2 < 3 ? 0.2 : 0.8) * high} 4`)
-  for (const end = Date.now() + 12000; Date.now() < end; await wait(100)) places.push(await redIn(column))
-  const moved = places.filter((place, i) => i === 0 || Math.abs(place - places[i - 1]) > 1), way = moved.at(-1) - moved[0]
-  check('the browser plays a transition, with the marker in each frame', places.every(place => place !== undefined) && moved.length > 3 &&
-    Math.abs(way) > 20 && moved.every((place, i) => i === 0 || (place - moved[i - 1]) * way > 0), places)
+  const { placeX: column, y: low, h: high } = await state()
+  const other = low + (low + high / 2 < 3 ? 0.2 : 0.8) * high
+  // Whether the marker moves to another place within 4 seconds after `line`, and shows in each frame.
+  const moves = async (name, line) => {
+    const places = [await redIn(column)]
+    say(line)
+    for (const end = Date.now() + 12000; Date.now() < end; await wait(100)) places.push(await redIn(column))
+    const moved = places.filter((place, i) => i === 0 || Math.abs(place - places[i - 1]) > 1), way = moved.at(-1) - moved[0]
+    check(name, places.every(place => place !== undefined) && moved.length > 3 &&
+      Math.abs(way) > 20 && moved.every((place, i) => i === 0 || (place - moved[i - 1]) * way > 0), places)
+  }
+  await moves('the browser plays a transition, with the marker in each frame', `T${other} 4`)
+  // Without a graphics card, the shaders of the first transition between two figures take most of its time.
+  say('N3'); await showsPoint(); await wait(5000)
+  await moves('the browser turns the figure into the next one', `N${other}`); await shot('next')
+  const next = await state()
+  check('the next figure takes the size of its element', next.width === 700 && next.height === 500, next)
   // Destroying the device is what JavaScript can do itself to lose the graphics card.
   const recovered = await page.evaluate(async first => {
     const [{ openViewer }, { device }] = await Promise.all([import('/web/page.js'), import('/web/host.js')])

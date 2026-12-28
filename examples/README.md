@@ -29,7 +29,7 @@ julia -i --project=examples examples/01_lines_scatter_2d.jl
 ## The viewer in webpages
 
 Build the viewer for browsers. JavaScript draws a figure with `openViewer` of
-`web/page.js`, from the messages of `WgpuMakie.display_in_client`:
+`web/page.js`, from the messages that a `WgpuMakie.Screen(send)` gives to its function `send`:
 
 ```bash
 julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
