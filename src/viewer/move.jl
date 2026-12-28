@@ -79,6 +79,7 @@ function do_step!(figure::At{Figure}, scene::At{Scene}, step::Movement)
 end
 groups(scene::At{Scene}, kind::Int) = kind == SHIFTS ? (scene.moves[1], scene.moves[2]) : (scene.moves[3], scene.moves[4])
 @noinline stretch(m::NTuple{16, Float32}, a::Float64, b::Float64, c::Float64, d::Float64) = ntuple(Val(16)) do i
+    @inline
     row, last = (i - 1) & 3 + 1, m[(i - 1) | 3 + 1]
     row == 1 ? Float32(a * m[i] + b * last) : row == 2 ? Float32(c * m[i] + d * last) : m[i]
 end

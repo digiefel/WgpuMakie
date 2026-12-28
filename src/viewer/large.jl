@@ -822,7 +822,11 @@ function draw_round!(core::At{Core}, round::Int)
             count = count_pieces(core, plot)
             if before == 0 || starts !== nothing || pieces + count > MOST_AT_ONCE
                 colors = Attachment(NEWEST_COLORS, NOTHING, empties, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
-                counts ? render!(list, colors; depth = NEWEST_COUNTERS, far = starts) : render!(list, colors)
+                if starts !== nothing
+                    render!(list, colors; depth = NEWEST_COUNTERS, far = starts)
+                else
+                    counts ? render!(list, colors; depth = NEWEST_COUNTERS) : render!(list, colors)
+                end
                 viewport!(core, scene)
                 starts, empties, before, pieces = nothing, false, most, 0
             elseif first
