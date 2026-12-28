@@ -222,7 +222,7 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 /* Centered below the images, which are at most 1240px wide. */
 #how > a { display: block; width: fit-content; margin: 48px 0 0 min(50%, 620px); transform: translateX(-50%); }
 #documentation { padding-top: 0; }
-#documentation .lead { max-width: 26em; font-size: clamp(20px, 1.9vw, 26px); line-height: 1.4; }
+#documentation .lead { max-width: 26em; text-wrap: balance; font-size: clamp(20px, 1.9vw, 26px); line-height: 1.4; }
 #documentation .buttons { flex-wrap: wrap; margin-top: 28px; }
 .columns p + pre, .columns pre + p { margin-top: 24px; }
 .columns pre + p { color: var(--dim); }
