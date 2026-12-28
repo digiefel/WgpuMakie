@@ -228,7 +228,7 @@ viewer.draw(sky, diagram, 0.3)     // blend between figures: 0 is the first, 1 i
 
 #### Drawing and lifecycle
 
-The viewer only renders when you call `draw`, so scrolling, sliders, or timers decide every frame. `draw` returns `true` while an animation runs or a frame is still pending. Call `viewer.draw(sky, sky, 0, seconds)` to control animation time manually, and `viewer.close()` to release GPU memory.
+The viewer only renders when you call `draw`, so scrolling, sliders, or timers decide every frame. `draw` returns `true` while an animation runs or a frame is still pending. Call `viewer.draw(sky, sky, 0, seconds)` to control animation time manually, `viewer.rest()` to release the memory that only frames need while a canvas is out of sight, and `viewer.close()` to release all GPU memory.
 
 #### Inspecting and changing plots
 

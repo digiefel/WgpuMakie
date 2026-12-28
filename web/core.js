@@ -77,8 +77,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
   }
   const show = (now = performance.now() / 1000) => {
-    // Safari would show its last three frames in turn.
-    if (card.isLost) return false
+    // Safari would show its last three frames in turn. A canvas without pixels rests: see `rest`.
+    if (card.isLost || !canvas.width || !canvas.height) return false
     // A new size has cleared the canvas, so it needs a frame at once.
     late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
     // The frame that waits is drawn below. If it only shows the same moment again, nobody needs to ask for another one.
@@ -167,6 +167,15 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     async array(state, number) {
       const place = core.viewer_array(id, state, number), bytes = Number(place >> 32n)
       return (await host.read(Number(place & 0xffffffffn), Math.ceil(bytes / 4))).buffer.slice(0, bytes)
+    },
+    /**
+     * Give back the memory that only the frames need, on the graphics card and in the canvas, which gets no pixels. The next frame makes it again, once the
+     * canvas has a size.
+     */
+    rest() {
+      canvas.width = canvas.height = 0
+      size = undefined
+      run(core.viewer_drop_frame(id))
     },
     /** Whether the browser lost the graphics card, for example after a reset of the card. The figure then draws nothing more. */
     isLost: () => !!card.isLost,

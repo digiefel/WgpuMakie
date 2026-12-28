@@ -184,7 +184,10 @@ end
         rounds > 0 || continue
         animation.due = rounds == MOST_ROUNDS ? 0.0 : animation.due - rounds
         compute!(core.commands)
-        animation.rounds == 0 && run!(core, figure, animation, animation.start)
+        if animation.rounds == 0
+            run!(core, figure, animation, animation.start)
+            drop_spares!(core, animation)
+        end
         for _ in 1:rounds
             run!(core, figure, animation, animation.steps)
         end
@@ -250,6 +253,19 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
             part.made += 1
             part.is_copied = false
         end
+    end
+    return nothing
+end
+# The programs of `start` don't run again. Drop the spares that only they wrote, which can be as large as the data of the plot.
+function drop_spares!(core::At{Core}, animation::At{Animation})
+    written = UInt32(0)
+    for number in animation.steps
+        written |= animation.programs[number].writes
+    end
+    for (k, array) in enumerate(animation.arrays)
+        (array.spare == 0 || is_in(written, k)) && continue
+        push!(core.unused, array.spare)
+        animation.arrays[k] = AnimatedArray(array.number, 0, 0)
     end
     return nothing
 end

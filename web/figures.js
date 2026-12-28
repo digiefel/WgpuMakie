@@ -82,6 +82,11 @@ export async function open(canvas) {
       if (figures.length > 1) needs(['moments'])
       return core.compile(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]]))
     },
+    /**
+     * Give back the memory for the frames, for example while the reader is in another part of the webpage. That is about 45 bytes for each pixel of the canvas. The
+     * canvas is empty then. To go on, set its `width` and `height`, and call `draw`.
+     */
+    rest: () => core.rest(),
     /** Give all memory back. */
     close: () => core.close(),
   }

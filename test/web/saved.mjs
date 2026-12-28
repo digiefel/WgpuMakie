@@ -328,6 +328,37 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   })
   // Safari takes the graphics card away from a page after 1000 lists that it never got.
   check('the graphics card gets each list of commands that a figure begins', begun > 0 && begun === handedIn, begun, handedIn)
+  // What a viewer of its own has on the graphics card. A texture or a buffer without `destroy` stays there until the browser collects its garbage.
+  const memory = await page.evaluate(async () => {
+    const { open } = await import('./figures/viewer.js'), { prototype } = GPUDevice, { createTexture, createBuffer } = prototype, textures = new Set(), buffers = new Map()
+    const keep = (list, add, thing) => { const { destroy } = thing; add(thing); thing.destroy = () => { list.delete(thing); destroy.call(thing) }; return thing }
+    prototype.createTexture = function (settings) { return keep(textures, texture => textures.add(texture), createTexture.call(this, settings)) }
+    prototype.createBuffer = function (settings) { return keep(buffers, buffer => buffers.set(buffer, settings.size), createBuffer.call(this, settings)) }
+    const canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 300 }), viewer = await open(canvas)
+    const [before, after, once] = await Promise.all(['before', 'after', 'computed-once'].map(name => viewer.load(`${name}.html`)))
+    const drawn = async (...moment) => { while (viewer.draw(...moment) && moment.length === 1) await new Promise(requestAnimationFrame) }
+    await viewer.compile(before)
+    await drawn(before)
+    const needed = textures.size
+    await viewer.compile(before, after)
+    await drawn(before)
+    const compiled = textures.size
+    viewer.rest()
+    const resting = textures.size
+    ;[canvas.width, canvas.height] = [400, 300]
+    await drawn(before)
+    const picture = canvas.toDataURL().split(',')[1]
+    await viewer.compile(once)
+    for (const time of [0, 0.1, 0.2, 0.3]) { await queue.onSubmittedWorkDone(); viewer.draw(once, once, 0, time) }
+    const copies = [...buffers.values()].filter(size => size === 800_000).length
+    viewer.close()
+    Object.assign(prototype, { createTexture, createBuffer })
+    return { needed, compiled, resting, copies, picture }
+  })
+  check('compiling leaves no textures behind', memory.compiled === memory.needed, memory.needed, memory.compiled)
+  check('a figure that rests has no textures', memory.resting === 0, memory.resting)
+  await matches('it shows again after that', Buffer.from(memory.picture, 'base64'), 'before')
+  check('points that are computed once are on the graphics card once', memory.copies === 1, memory.copies)
   // The graphics card finishes a picture when the test says so.
   const busy = await page.evaluate(async () => {
     const canvas = document.querySelector('canvas'), { before, after } = figures, real = GPUQueue.prototype.onSubmittedWorkDone, finish = []

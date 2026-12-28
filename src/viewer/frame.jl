@@ -23,6 +23,20 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     return core.commands
 end
 
+"""
+Write the commands that give back what only the frames need: the textures, which have the size of the picture, and the buffer of `farthest.wgsl`. The next frame
+makes them again. So a figure that nobody sees keeps only its data on the graphics card.
+"""
+function drop_frame!(core::At{Core})
+    list = open_list!(core)
+    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS, SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
+    drop_buffer!(list, core.farthest)
+    core.size = core.sum_size = core.newest_size = core.deep_size = core.farthest_size = (0, 0)
+    core.nearest_of = NOTHING
+    core.finished = true
+    return list
+end
+
 # Send what changed since the last frame to the graphics card.
 function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32})
     list = open_list!(core)

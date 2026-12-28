@@ -60,10 +60,19 @@ export class Host {
     const used = new Set()
     each((operation, from) => USES.has(operation) && used.add(this.pipelines.get(words[from])))
     const hides = isHidden([...used])
-    this.hidden = hides ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
+    this.hide(hides)
     this.list = this.pass = this.computing = null
     each((operation, from, to) => PIPELINES.has(operation) || operation.call(this, words.subarray(from, to), floats.subarray(from, to)))
     return hides
+  }
+
+  // Let the next frames go to a texture that nobody sees, or to the canvas again. A browser gives back a texture that is only forgotten much later, and `compile`
+  // draws dozens of such frames, each as large as the canvas. So they share one texture.
+  hide(hides) {
+    const { width, height } = this.canvas
+    if (hides && this.hidden?.width === width && this.hidden.height === height) return
+    this.hidden?.destroy()
+    this.hidden = hides ? this.device.createTexture({ size: [width, height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
   }
 
   /** The first `count` words of a buffer, as the commands so far leave them. The graphics card gives them some time later. */
@@ -111,6 +120,7 @@ export class Host {
 
   /** Give the memory on the graphics card back. */
   close() {
+    this.hide(false)
     for (const copies of this.buffers.values()) copies.forEach(buffer => buffer.destroy())
     for (const { texture } of this.textures.values()) texture.destroy()
   }
