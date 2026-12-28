@@ -5,10 +5,14 @@ import { beginLoading, compile, STARS, WAVE } from './loading.js'
 import { changeNumber } from './numbers.js'
 import { addPlayer } from './player.js'
 
+// On the way to the map, the stars first gather on a sphere, and rest there. Then the sphere opens. See `unroll` in `scripts/stars.jl`.
+const SPHERE = 0.35
+const gatherAndOpen = share => share < SPHERE ? atOnce(share / SPHERE) / 3 : (1 + 2 * smooth((share - SPHERE) / (1 - SPHERE))) / 3
+
 // The moment of each figure, and how the picture gets to it. The four plots of the page are at 0, 1, 2 and 3.
 const STEPS = {
   'in-space': [0],
-  'of-the-map': [0.72, atOnce],
+  'of-the-map': [0.72, gatherAndOpen],
   'map': [1, smooth],
   'leave-the-map': [1.2, smooth],
   'all-of-the-diagram': [1.65, smooth],
@@ -19,9 +23,9 @@ const STEPS = {
 }
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
 
-// The page scrolls into a transition up to this share of it, and goes on when the reader has played it: when the stars are a sphere, which then opens; when
+// The page scrolls into a transition up to this share of it, and goes on when the reader has played it: when the stars form a sphere, before it opens; when
 // the map has lost its names and axes, and its stars begin to move; and when there is room for the histograms, before the stars fly into them.
-const PEAKS = [0.18, 0.2, 0.35]
+const PEAKS = [0.72 * SPHERE, 0.2, 0.35]
 
 // The stars stand still while a text gives way to the next one.
 function momentOf(scrolled) {
@@ -55,6 +59,11 @@ export async function stars(section) {
     way.change({ streams: STARS, wave: WAVE })
     figures = loaded
     for (const name of Object.keys(numbers)) give(name)
+    // A phone has a smaller sphere, for example.
+    for (const field of section.querySelectorAll('.number')) {
+      const [plot] = field.name in numbers ? [] : figures.flatMap(figure => plotsWith(figure, field.name)), value = Number(plot?.[field.name])
+      if (Math.abs(value - field.value) > 1e-6) field.value = value
+    }
     last = undefined
   }
   const wake = present(section, (scrolled, now) => {
