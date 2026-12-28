@@ -2,7 +2,10 @@
 const PARTS = /(#.*$)|("(?:[^"\\]|\\.)*")|(?<![\w.])(\d[\d_]*(?:\.\d+)?(?:[ef][-+]?\d+)?)|\bnow\.(\w+)|\b(function|end|for|in|if|else|return|const|using|do|isa)\b|(@?[A-Za-z_]\w*[!]?)(?=\.?\()/gm
 const KINDS = ['comment', 'string', 'number', 'parameter', 'keyword', 'call']
 
-/** Show the file `name` in `el`. `light(name)` lights up a parameter and scrolls to where the program uses it. */
+/**
+ * Show the file `name` in `el`. `light(name)` lights up a parameter and scrolls to where the program uses it, unless the program is below
+ * the figure: then the slider that the reader moves would leave the window.
+ */
 export async function showProgram(el, name) {
   const text = await (await fetch(name)).text()
   let words
@@ -47,7 +50,7 @@ export async function showProgram(el, name) {
       }
       for (const row of el.children) if (name && !row.classList.contains('on')) row.classList.toggle('on', new RegExp(`\\b${name} =`).test(row.textContent)); else if (!name) row.classList.remove('on')
       first ??= el.querySelector('.on')
-      if (!first || !scrolls || !name) return
+      if (!first || !scrolls || !name || innerWidth < 900) return
       const { top, bottom } = first.getBoundingClientRect()
       if (top < 90 || bottom > innerHeight - 60) first.scrollIntoView({ block: 'center', behavior: 'smooth' })
     },
