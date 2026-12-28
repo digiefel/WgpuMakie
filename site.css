@@ -75,12 +75,13 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .makie { display: flex; align-items: center; gap: 12px; width: fit-content; font-size: 20px; text-decoration: none; }
 .makie img { display: block; }
 .card > .makie { margin-top: 14px; }
-/* What the reader can do at the top: first wait, then scroll. */
-.opening { position: absolute; left: 0; right: 0; bottom: 22px; display: grid; text-align: center; font-size: 14px; color: #9a9aa6; pointer-events: none; transition: opacity .5s; animation: rise .9s 1.4s both cubic-bezier(.2, .7, .2, 1); }
-.opening span { grid-area: 1 / 1; transition: opacity .6s, translate .6s; }
-.loads .opening :last-child { opacity: 0; translate: 0 8px; }
-html:not(.loads) .opening :first-child { opacity: 0; translate: 0 -8px; }
-.scrolled .opening { opacity: 0; }
+/* "Scroll down" comes when scrolling begins, and a light runs through it. */
+.opening { position: absolute; left: 0; right: 0; bottom: 22px; text-align: center; font-size: 14px; pointer-events: none; transition: opacity 1.4s; }
+.opening span { color: transparent; background: linear-gradient(100deg, #858591 42%, #fff 50%, #858591 58%) 100% 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; animation: shimmer 3.2s infinite linear; }
+.loads .opening, .scrolled .opening { opacity: 0; }
+.scrolled .opening { transition-duration: .4s; }
+.scrolled .opening span { animation: none; }
+@keyframes shimmer { 70%, 100% { background-position: 0 0; } }
 @keyframes rise { from { opacity: 0; translate: 0 14px; } }
 .buttons { display: flex; gap: 10px; }
 .button { padding: 11px 20px; border-radius: 99px; background: var(--ink); color: var(--ground); text-decoration: none; font-weight: 500; font-size: 16px; }
@@ -261,4 +262,4 @@ footer a:hover { color: var(--ink); }
   #install pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   
 }
-@media (prefers-reduced-motion: reduce) { .card.first > *, .opening { animation: none; } html { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: reduce) { .card.first > *, .opening span { animation: none; } html { scroll-behavior: auto; } }

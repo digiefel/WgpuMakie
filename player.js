@@ -54,7 +54,7 @@ export function addPlayer(section) {
   add('before', () => {
     stop()
     const k = current(), [from] = path.movement(k)
-    go(scrollY > from + near() ? from : k > 0 ? path.movement(k - 1)[0] : 0)
+    go(scrollY > from + near() ? from : path.movement(Math.max(k - 1, 0))[0])
   })
   const middle = add('play', play)
   const next = add('next', () => {

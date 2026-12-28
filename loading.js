@@ -21,7 +21,7 @@ export const loaded = new Promise(resolve => { end = resolve }).then(() => { isL
 export { end as endLoading }
 
 root.classList.add('loads')
-// "Loading…", then "Scroll down", at the bottom of the window, until the reader scrolls for the first time.
+// "Scroll down" stays at the bottom of the window until the reader scrolls for the first time.
 const hide = () => { if (scrollY > 8) { root.classList.add('scrolled'); removeEventListener('scroll', hide) } }
 addEventListener('scroll', hide, { passive: true })
 /** Begin with the first stars. */
