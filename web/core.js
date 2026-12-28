@@ -1,6 +1,6 @@
 // Draw figures in a browser with the core of the viewer, `core.wasm`, which `gen/core/build.jl` makes from Julia code.
 // `library.jl` explains the functions of the core.
-import { Host, device } from './host.js'
+import { Host, device, hint } from './host.js'
 
 // The buffer with the numbers that `limits.wgsl` finds: see `limits.jl`.
 const LIMITS_FOUND = 5
@@ -86,7 +86,11 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
   }
   const startPause = () => { clearTimeout(pause); pause = setTimeout(rest, PAUSE) }
-  const rest = () => { if (!card.isLost) execute(core.viewer_drop_frame(id, !isNear)) }
+  const rest = () => {
+    if (card.isLost) return
+    execute(core.viewer_drop_frame(id, !isNear))
+    hint(0, 2 ** 24)
+  }
   const observer = new IntersectionObserver(entries => {
     isNear = entries.at(-1).isIntersecting
     if (!isNear) startPause()
