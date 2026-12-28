@@ -249,12 +249,12 @@ footer a:hover { color: var(--ink); }
   #show .card, .title { top: 60px; bottom: auto; }
   .title { display: block; }
   .live { font-size: 16px; }
-  /* From the top: figure, title, code, and the buttons at the bottom of the window. The figure is 390 x 700 units, and its axes end 52 above its middle. */
+  /* From the top: figure, buttons, title, code. The figure is 390 x 700 units, and its axes end 52 above its middle. */
   #stars { --travel: 12px; }
-  .stage .code { top: calc(50% - min(13.3vw, 7.4svh) + 18px); bottom: auto; right: var(--side); }
+  .stage .code { top: calc(50% - min(13.3vw, 7.4svh) + 58px); bottom: auto; right: var(--side); }
   .stage .code h2 { width: auto; margin-bottom: min(16px, 2svh); font-size: min(28px, 4.2svh); }
   .stage .code pre { font-size: 11px; line-height: min(14.5px, 2.2svh); }
-  .player { left: 50%; top: auto; bottom: 12px; translate: -50%; }
+  .player { left: 50%; top: calc(50% - min(13.3vw, 7.4svh) + 8px); translate: -50%; }
   .player button { width: 44px; height: 44px; padding: 13px; }
   .title .live { margin-top: 8px; }
   .grid { flex: none; height: 150vw; }
