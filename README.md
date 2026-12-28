@@ -1,6 +1,7 @@
 # WgpuMakie.jl
 
-`WgpuMakie` is a GPU rendering backend for [Makie](https://makie.org/), Julia's plotting library. It opens interactive figures in desktop windows, saves them as PNG or JPEG images, and renders them in web browsers—using `wgpu` on desktop and WebGPU in the browser.
+
+`WgpuMakie` is a GPU rendering backend for [Makie](https://makie.org/), Julia's plotting library. It can open interactive figures in desktop windows, save them as PNG or JPEG images, and even render them in web browsers—using `wgpu` on desktop and WebGPU in the browser.
 
 Every interactive figure on the [website](https://digiefel.github.io/WgpuMakie/) is written in Julia with Makie and drawn in the browser by the same WgpuMakie renderer compiled to WebAssembly.
 
