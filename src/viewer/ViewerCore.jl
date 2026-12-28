@@ -39,5 +39,6 @@ include("limits.jl")
 include("move.jl")
 include("session.jl")
 include("library.jl")
+include("parts.jl")
 
 end

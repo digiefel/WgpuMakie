@@ -37,7 +37,8 @@ tint(now, i) = Vec4f(now.color[1], now.green, now.color[3], now.color[4])
 let fig = Figure(size = (400, 300))
     plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), rand(Xoshiro(1), Point2f, 1000))
     play!(fig, Shader(plot => Animation(elements = drift, pixels = tint, parameters = (; speed = 0.01, green = 0.5))))
-    page("animation", fig)
+    page("animation", fig; folder = "figures")
+    page("animation-alone", fig)
 end
 
 # ## Figures for another webpage, which `saved.mjs` makes. They share a folder.
@@ -62,11 +63,13 @@ let positions = rand(Xoshiro(1), Point2f, 5000), color = first.(positions)
     picture("after", after)
 end
 
-# The limits of a part of these are easy to tell. The second line has far more points than the viewer draws.
+# The limits of a part of these are easy to tell. The second line has far more points than the viewer draws. This figure is in another folder, and shares the viewer
+# of the others.
 let fig = Figure(size = (400, 300)), ax = Axis(fig[1, 1])
     lines!(ax, [0, 2, 4, 6, 8], [0, 20, 40, NaN, 1000])
     lines!(ax, 1:300_000, 1:300_000)
-    page("limits", fig)
+    page("limits", fig; folder = "more")
+    WgpuMakie.join_viewer(joinpath(FOLDER, "more", "viewer.js"), joinpath(FOLDER, "figures", "viewer.js"))
 end
 
 # A figure without data, which JavaScript sends, and the same figure with the data.
@@ -77,6 +80,13 @@ for (name, positions) in ("empty" => Point2f[], "filled" => [Point2f(x, sin(x)) 
     scatter!(ax, positions; markersize = 12)
     page(name, fig; folder = "figures")
     picture(name, fig)
+end
+
+# A viewer for this figure alone, which can't draw the others.
+let fig = Figure(size = (400, 300))
+    lines!(Axis(fig[1, 1]), 0:10)
+    page("one-line", fig; folder = "one-line")
+    picture("one-line", fig)
 end
 
 # Two figures that the graphics card has to prepare with computations: the lengths along a dashed line, and the texture of a volume.

@@ -35,7 +35,7 @@ const TOGETHER_PIECES, MOST_GROUPS = 64, 1024
 
 # ## Reading
 
-function read_animation!(core::At{Core}, r::At{Reader}, count::Int)
+@noinline function read_animation!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
     skip!(r)
     number = whole!(r)
@@ -78,7 +78,7 @@ function read_order!(order::List{Int}, r::At{Reader})
     end
     return nothing
 end
-function read_parameters!(core::At{Core}, animation::At{Animation}, r::At{Reader})
+@noinline function read_parameters!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     before = length(animation.parameters)
     read_words!(animation.parameters, r)
     ## A uniform buffer has rows of 4 words, and can't be empty.
@@ -146,7 +146,7 @@ function read_shader!(core::At{Core}, r::At{Reader}, key::UInt64, reads::Int, wr
     return known % UInt32
 end
 
-function remove_animation!(core::At{Core}, number::Int)
+@noinline function remove_animation!(core::At{Core}, number::Int)
     animation = core.figure.animations[number]
     animation.exists || return nothing
     animation.exists = false
@@ -171,7 +171,7 @@ function is_animated(figure::At{Figure})
 end
 
 # Bring the animations of a figure to the time `now`.
-function advance!(core::At{Core}, figure::At{Figure}, now::Float64)
+@noinline function advance!(core::At{Core}, figure::At{Figure}, now::Float64)
     for animation in figure.animations
         animation.exists || continue
         animation.last >= 0 && (animation.due += max(now - animation.last, 0.0) * animation.rate)
@@ -193,7 +193,7 @@ function advance!(core::At{Core}, figure::At{Figure}, now::Float64)
     return nothing
 end
 # Until the first round, each frame computes the first values anew: the host may not have had the shaders for the frame before.
-function start_animations!(core::At{Core}, figure::At{Figure})
+@noinline function start_animations!(core::At{Core}, figure::At{Figure})
     for animation in figure.animations
         animation.exists && animation.rounds == 0 && start_animation!(core, figure, animation)
     end

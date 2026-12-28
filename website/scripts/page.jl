@@ -26,7 +26,7 @@ function save_page(name, figure, ways::Pair...)
     file = joinpath(FIGURES, "$name.html")
     mkpath(dirname(file))
     save(file, figure; folder = "arrays")
-    cp(joinpath(dirname(file), "arrays", "viewer.js"), joinpath(FIGURES, "viewer.js"); force = true)
+    WgpuMakie.join_viewer(joinpath(dirname(file), "arrays", "viewer.js"), joinpath(FIGURES, "viewer.js"))
     println(name)
     return
 end

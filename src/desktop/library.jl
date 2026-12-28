@@ -224,5 +224,21 @@ function find_limits(figure::Figure, plot, left, right)
     words[3] == 0 && return (Inf32, Inf32, -Inf32, -Inf32)
     return (-number_of(words[3]), -number_of(words[4]), number_of(words[5]), number_of(words[6]))
 end
+"""
+    parts(messages...) -> UInt32
+
+The parts of the viewer that a figure needs, each as a bit, after a core has read these messages of `describe!`: see `find_parts!` in `src/viewer/parts.jl`.
+"""
+function parts(messages::Vector{UInt8}...)
+    core = @viewer viewer_open(0x08000000::UInt32, false::UInt32, true::UInt32, typemax(UInt32)::UInt32)::Address
+    for message in messages
+        place = @viewer viewer_reserve_memory(core::Address, length(message)::UInt32)::Ptr{UInt8}
+        copyto!(unsafe_wrap(Array, place, length(message)), message)
+        @viewer viewer_read(core::Address, length(message)::UInt32, 1::UInt32)::Address
+    end
+    found = @viewer viewer_parts(core::Address, 1::UInt32)::UInt32
+    @viewer viewer_close(core::Address)::Cvoid
+    return found
+end
 # The decimal number with this place in the `order` of `limits.wgsl`.
 number_of(order::UInt32) = reinterpret(Float32, order >> 31 == 1 ? order & 0x7fffffff : ~order)

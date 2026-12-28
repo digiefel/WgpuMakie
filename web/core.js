@@ -43,8 +43,10 @@ export function unpackFigure(file) {
  * JavaScript can ask for a frame at each refresh of the screen, even if the graphics card needs longer than that for a frame. The frames would then wait in line,
  * and show the reader what they did several frames ago. So while two frames are unfinished, the canvas also keeps the frame before, and `draw`
  * returns true. As soon as the graphics card has finished one, the figure draws itself.
+ *
+ * `parts` has a bit for each part of the code that the core has: see `parts.jl` of the core.
  */
-export async function openFigure(canvas, { fail = console.error } = {}) {
+export async function openFigure(canvas, { fail = console.error, parts = 0xffffffff } = {}) {
   const [module, card] = await Promise.all([program ?? load(), device(fail)])
   const core = (await WebAssembly.instantiate(module, {})).exports
   // `ask` asks the core for the last frame again. `waits` says that this frame still has to reach the canvas.
@@ -58,7 +60,7 @@ export async function openFigure(canvas, { fail = console.error } = {}) {
   // The time in the figure stands still while the browser compiles shaders.
   let time, before
   const start = () => {
-    const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'), !opened++)
+    const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'), !opened++, parts)
     ask = before = late = shown = undefined, waits = moves = false, used = [], time = 0
     host = new Host(card, canvas, () => {
       // A shader can be ready after the figure is closed.

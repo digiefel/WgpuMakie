@@ -42,25 +42,8 @@ function choose_order!(core::At{Core}, figure::At{Figure})
     used = 0
     for group in figure.groups
         plots = empty!(core.group_plots)
-        ## Whether a plot has several depths, or comes after one that is nearer. In a 2D axis, Makie's order is right already.
-        is_deep, nearest = false, 1.0
-        for i in figure.order
-            scene = figure.scenes[i]
-            scene.group == group.scene || continue
-            for k in scene.plots
-                plot = figure.plots[k]
-                is_in(group, scene, plot) || continue
-                if !is_drawn(core, scene, plot) || plot.opaque || plot.transparency || KINDS[plot.kind].pieces == EACH_STRING
-                    leave_order!(plot)
-                    continue
-                end
-                push!(plots, k)
-                depth = flat_depth(scene, plot)
-                is_deep = is_deep || depth < 0 || depth > nearest + 1.0e-7
-                nearest = min(nearest, depth)
-            end
-        end
-        needs_order = is_deep && depends_on_order(core, figure, plots)
+        is_deep = find_see_through!(core, figure, group, plots)
+        needs_order = is_deep && has_part(core, ORDER_PART) && depends_on_order(core, figure, plots)
         used += needs_order
         needs_order && set_order!(core, figure, group, plots, used)
         for k in plots
@@ -78,6 +61,29 @@ function choose_order!(core::At{Core}, figure::At{Figure})
         give_back!(core.region, ordering)
     end
     return nothing
+end
+
+# Add the plots of a group that something shows through to `plots`. Returns whether one of them has several depths, or comes after one that is nearer. In a
+# 2D axis, Makie's order is right already.
+function find_see_through!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int})
+    is_deep, nearest = false, 1.0
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            is_in(group, scene, plot) || continue
+            if !is_drawn(core, scene, plot) || plot.opaque || plot.transparency || KINDS[plot.kind].pieces == EACH_STRING
+                leave_order!(plot)
+                continue
+            end
+            push!(plots, k)
+            depth = flat_depth(scene, plot)
+            is_deep = is_deep || depth < 0 || depth > nearest + 1.0e-7
+            nearest = min(nearest, depth)
+        end
+    end
+    return is_deep
 end
 
 # Draw a plot without an ordering. Its ordering may soon belong to other plots, so this holds for a plot that is not on the screen too.
@@ -109,7 +115,7 @@ end
 color_of(plot::At{Plot}) = (kind = KINDS[plot.kind]; (ntuple(i -> value_at(plot, kind.roles.color, i), Val(4)), value_of(plot, kind, kind.roles.presence)))
 
 # Give these plots of a group the ordering `number`, with buffers for all of their pieces.
-function set_order!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int}, number::Int)
+@noinline function set_order!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int}, number::Int)
     list = core.commands
     length(core.orderings) < number && push!(core.orderings, new!(core.region, Ordering(core.region)))
     ordering = core.orderings[number]
@@ -161,7 +167,7 @@ function bits_of(ordering::At{Ordering})
 end
 
 # Sort the pieces of each group in which something changed or moved on the screen.
-function sort_pieces!(core::At{Core})
+@noinline function sort_pieces!(core::At{Core})
     figure, list = core.figure, core.commands
     for ordering in core.orderings
         moved, changed = false, ordering.is_outdated
@@ -265,7 +271,7 @@ const MOST_SIDES = 64
 
 goes_nearest_first(core::At{Core}, plot::At{Plot}) = plot.ordering > 0 && core.orderings[plot.ordering].layers > 0
 # Choose the order of the pieces for each ordering.
-function choose_nearest_first!(core::At{Core}, figure::At{Figure})
+@noinline function choose_nearest_first!(core::At{Core}, figure::At{Figure})
     is_used = false
     for ordering in core.orderings
         layers = layers_from_nearest(core, figure, ordering)
@@ -307,7 +313,7 @@ function layers_from_nearest(core::At{Core}, figure::At{Figure}, ordering::At{Or
 end
 
 # Draw the pieces on their texture. With `takes_depths`, they stay behind what the frame has already.
-function draw_nearest_first!(core::At{Core}, ordering::At{Ordering}, takes_depths::Bool)
+@noinline function draw_nearest_first!(core::At{Core}, ordering::At{Ordering}, takes_depths::Bool)
     list = core.commands
     render!(list, Attachment(DEEP_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = DEEP_COUNTERS, far = ordering.layers)
     if takes_depths
@@ -384,7 +390,7 @@ function draw_see_through!(core::At{Core}, group::Group, number::Int, is_split::
     draw!(list, newest_pipeline!(core), DEEP_GROUP, 3)
     return nothing
 end
-function draw_runs!(core::At{Core}, ordering::At{Ordering})
+@noinline function draw_runs!(core::At{Core}, ordering::At{Ordering})
     figure, list, before = core.figure, core.commands, 0
     for run in 1:count_runs(ordering)
         digit, k = run_of(ordering, run)

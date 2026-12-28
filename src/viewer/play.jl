@@ -208,6 +208,7 @@ function draw_saved!(core::At{Core}, now::Float64, first::Int, second::Int, mome
     core.now = now
     a, b = core.states[first], core.states[second]
     for figure in (moment < 1 ? a : b, moment > 0 ? b : a)
+        has_part(core, ANIMATION_PART) || continue
         start_painters!(figure, now)
         advance!(core, figure, now)
         start_animations!(core, figure)
