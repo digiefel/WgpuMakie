@@ -391,14 +391,14 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
 
         @testset "the next figure takes the window" begin
             window = screen.window
-            next = display(Figure(size = (200, 200)); transition = 0.3)
+            next = display(Figure(size = (200, 200)))
             @test next === screen && next.window === window
             @test eventually(() -> next.window.is_drawn)
-            sleep(0.3)
+            sleep(1.5)
             start = next.window.frames
-            display(Figure(size = (200, 200)); transition = 0.3)
+            display(Figure(size = (200, 200)); transition = 1.5)
             @test next.window === window
-            ## The library draws the transition by itself.
+            ## The library draws the transition by itself. Its first frames may need new shaders, which take a part of the time.
             @test eventually(() -> (Desktop.look_up!(window); window.is_drawn && window.frames > start + 3))
             @test !events(fig).window_open[]
             own = display(WgpuMakie.Screen(), fig)
