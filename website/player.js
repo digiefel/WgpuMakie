@@ -1,4 +1,4 @@
-// Three buttons for a section with code: to the plot before, play, and to the next plot.
+// The controls of a section with code: play, and a line with a dot for each plot. On a phone, buttons to the plot before and to the next one take the place of the line.
 // The page also ends at the peak of each transition until the reader has played it.
 import { beginOf, between, still, way } from './helpers.js'
 
@@ -11,7 +11,7 @@ const KINDS = {
 }
 
 /**
- * Add the buttons to a section. Each press of `before` and `next` leads to another plot:
+ * Add the controls to a section. Each press of `before` and `next` leads to another plot:
  *
  *     plot       1 ───────────▶ 2           2 ───────────▶ 3
  *     text       code of 1 to 2             code of 2 to 3
@@ -156,7 +156,26 @@ export function addPlayer(section, peaks) {
   addEventListener('scroll', update, { passive: true })
   stage.append(row)
 
-  // The buttons stand below the code in one place, so all codes end at the same height. The longest is in the middle of the window.
-  new ResizeObserver(() => stage.style.setProperty('--code', `${Math.max(...codes.map(code => code.offsetHeight))}px`)).observe(codes[0])
-  return { lock }
+  // A line with a dot for each plot, which fills with the moment that the picture shows. A click on a dot leads to its plot. A phone has the two buttons instead.
+  const line = document.createElement('div'), dots = [...Array(count + 1).keys()].map(k => {
+    const dot = document.createElement('button')
+    dot.className = 'dot'
+    dot.style.left = `${100 * k / count}%`
+    dot.ariaLabel = dot.title = k ? codes[k - 1].querySelector('h2').textContent.replace(/\s+/g, ' ').trim() : 'The beginning'
+    dot.addEventListener('click', () => {
+      stop()
+      if (k) pass(k - 1)
+      go(k ? path.placeOf(k - 1, 1) : path.placeOf(0, 0))
+    })
+    return dot
+  })
+  line.className = 'line'
+  line.append(...dots)
+  row.append(line)
+  /** Fill the line up to the moment `shown`, for example 1.5 in the middle between the second and the third plot. */
+  function show(shown) {
+    line.style.setProperty('--share', shown / count)
+    dots.forEach((dot, k) => dot.classList.toggle('reached', shown > k - 0.01))
+  }
+  return { lock, show }
 }
