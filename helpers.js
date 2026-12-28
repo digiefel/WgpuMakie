@@ -224,7 +224,10 @@ export function way(section) {
       // A fast swipe stops in the middle of the pause at each picture. After the last picture the page scrolls freely, as it does inside of a
       // place that is taller than the window.
       const last = k === count - 1, middle = top + pauses / 2
-      put(last ? main : section, 'rest picture', top, last ? 0 : 100 + pauses)
+      const rest = put(last ? main : section, 'rest picture', top, last ? 0 : 100 + pauses)
+      // A link to a code, such as `index.html#animated-transitions`, leads to the picture at the end of its transition.
+      const code = stage.querySelectorAll('.code')[k - 1]
+      if (code?.dataset.id) rest.id = code.dataset.id
       put(last ? main : section, 'lock', middle, last ? 0 : 1).style.scrollSnapStop = scrolling.each ? 'always' : 'normal'
       // The page may also end anywhere between two pictures, so there is a place at each hundredth of the window.
       // The arrow keys and a fast swipe also stop where the code is there and the picture begins to move.

@@ -23,7 +23,7 @@
       <div class="buttons"><a class="button" href="#install">Install</a><a class="button quiet" href="https://github.com/digiefel/WgpuMakie">Source code</a></div>
     </div>
     <p class="opening" aria-hidden="true"><span>Scroll down</span></p>
-    <div class="code">
+    <div class="code" data-id="explore-large-datasets">
       <h2>Explore large datasets, then present them</h2>
       <pre><i>radius</i> = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">  <b># of the sphere, in parsecs</b>
 
@@ -39,7 +39,7 @@
     <b>return</b> Point3f(x, y, z)
 <b>end</b></pre>
     </div>
-    <div class="code">
+    <div class="code" data-id="animated-transitions">
       <h2>With animated transitions</h2>
       <pre>play!(fig) <b>do</b>
     update!(plot, colour, brightness; markersize)
@@ -48,7 +48,7 @@
     autolimits!(ax)
 <b>end</b></pre>
     </div>
-    <div class="code">
+    <div class="code" data-id="different-types-of-plots">
       <h2>Even between different types of plots</h2>
       <pre><i>curve</i> = <input class="number" name="curve" aria-label="curve" inputmode="decimal" autocomplete="off" value="0.20" data-least="-0.6" data-most="0.6" data-step="0.05">  <b># 0 is a straight line</b>
 
