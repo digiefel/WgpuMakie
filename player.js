@@ -1,6 +1,6 @@
-// Three buttons for a section with code: to the plot before, play, and to the next plot. They only scroll the page, which moves the picture.
+// Three buttons for a section with code: to the plot before, play, and to the next plot.
 // The page also ends at the peak of each transition until the reader has played it.
-import { still, way } from './helpers.js'
+import { beginOf, between, still, way } from './helpers.js'
 
 const SECONDS = 3
 const KINDS = {
@@ -52,8 +52,9 @@ export function addPlayer(section, peaks) {
   let played = count
   const end = () => path.placeOf(played, peaks[played])
   function layOut() {
-    main.classList.toggle('stops', played < count)
+    root.classList.toggle('stops', played < count)
     main.style.height = played < count ? `${end() + innerHeight}px` : ''
+    path.last = played < count ? played + beginOf(played) + peaks[played] * (1 - beginOf(played)) : Infinity
     update()
   }
   function unlock(k) {
@@ -82,24 +83,35 @@ export function addPlayer(section, peaks) {
     addEventListener('focusin', event => { if (!section.contains(event.target)) unlock(count) })
   }
 
+  // Play moves the picture itself, and the page follows when it ends. If it moved the page, a scroll that still comes to rest would pull both back.
   let frame = 0
-  const stop = () => { if (!frame) return; cancelAnimationFrame(frame); frame = 0; root.classList.remove('moves'); section.classList.remove('plays'); draw(middle, 'play'); update() }
+  const stop = () => {
+    if (!frame) return
+    cancelAnimationFrame(frame)
+    frame = 0
+    const k = Math.min(Math.floor(path.shown), count - 1), begin = beginOf(k)
+    go(path.shown > count - 0.001 ? path.placeOf(count - 1, 1) : path.placeOf(k, (path.shown - k - begin) / (1 - begin)))
+    path.played = undefined
+    section.classList.remove('plays')
+    draw(middle, 'play')
+    update()
+  }
   function play() {
     if (frame) return stop()
-    const k = coming(), from = path.placeOf(k, 0), to = path.placeOf(k, 1), start = Math.max(scrollY, from), begin = performance.now()
+    const k = coming(), start = between(path.shown, k + beginOf(k), k + 1), begin = performance.now()
+    path.played = start
     pass(k)
-    root.classList.add('moves')
     section.classList.add('plays')
     draw(middle, 'pause')
-    const scroll = now => {
+    const run = now => {
       // It takes half a second to reach its speed.
       const seconds = Math.max(now - begin, 0) / 1000, passed = seconds < 0.5 ? seconds ** 2 : seconds - 0.25
-      const top = Math.min(start + passed / SECONDS * (to - from), to)
-      go(top)
-      frame = requestAnimationFrame(scroll)
-      if (top >= to) stop()
+      path.played = Math.min(start + passed / SECONDS * (1 - beginOf(k)), k + 1)
+      path.wake()
+      frame = requestAnimationFrame(run)
+      if (path.shown >= k + 1) stop()
     }
-    frame = requestAnimationFrame(scroll)
+    frame = requestAnimationFrame(run)
     update()
   }
   add('before', () => {

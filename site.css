@@ -66,7 +66,9 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .player svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .player .play svg { fill: currentColor; }
 /* The page ends at the peak of a transition until the reader plays it: see `player.js`. */
-.stops { overflow-y: clip; }
+.stops main { overflow-y: clip; }
+/* Without this, an iPhone lets the whole website swing at a stop. */
+.stops { overscroll-behavior-y: none; }
 .player .play { position: relative; }
 .waits .play, .waits .play:hover { color: var(--ground); background: var(--ink); }
 .waits .play::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--ink); animation: ring 2s infinite ease-out; }
