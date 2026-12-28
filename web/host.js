@@ -18,12 +18,11 @@ const READS = [
 
 /** The graphics card, which all figures share. */
 let card
-// The pipelines of all figures, by all that makes them, and the end of the line of shaders that wait to be compiled.
+// The pipelines of all figures, by all that makes them.
 const pipelines = new Map()
 // Those of them that can draw several plots, with their `Coverage` in `commands.jl`: six words for the class, what the plots may have, and what they may lack.
 const shared = []
 const covers = (one, other) => one.every((word, i) => i < 2 ? word === other[i] : !(other[i] & ~word))
-let compiling = Promise.resolve()
 export function device(fail = console.error) {
   return card ??= (async () => {
     const adapter = await navigator.gpu?.requestAdapter()
@@ -83,12 +82,10 @@ export class Host {
     return this.device.createBindGroupLayout({ entries })
   }
 
-  // Compile one shader after another. Safari reports shaders that it got together only when all of them are done, and the
-  // core asks for the most visible one first.
+  // Start to compile a shader. The browser gets all shaders of a frame together, and can compile them side by side.
   // The figures share their pipelines: one that another figure has asked for, or that covers what this one needs, is not compiled again.
   compile(id, words, bindings, code, make, coverage = [0, 0], needed = coverage) {
     const text = (from, to) => new TextDecoder().decode(new Uint8Array(words.buffer, words.byteOffset + from, to - from).slice())
-    // The core writes over the commands before the shader's turn comes.
     const shader = text(4 * code + 4, 4 * code + 4 + words[code]), key = words.subarray(1, code).join() + shader
     const drawsSeveral = coverage[0] || coverage[1]
     let pipeline = pipelines.get(key) ?? (drawsSeveral && shared.find(other => covers(other.coverage, needed))?.pipeline)
@@ -97,12 +94,12 @@ export class Host {
       pipeline = { layout, made: null }
       pipelines.set(key, pipeline)
       if (drawsSeveral) shared.push({ coverage, pipeline })
-      pipeline.compiled = compiling = compiling.then(async () => {
+      pipeline.compiled = (async () => {
         const module = this.device.createShaderModule({ code: shader })
         const { messages } = await module.getCompilationInfo(), faults = messages.filter(({ type }) => type === 'error')
         if (faults.length) throw new Error(faults.map(({ lineNum, message }) => `Line ${lineNum} of a shader: ${message}`).join('\n'))
         pipeline.made = await make(this.device.createPipelineLayout({ bindGroupLayouts: [layout] }), module)
-      }).catch(error => { pipeline.failed = true; this.fail(error.message) })
+      })().catch(error => { pipeline.failed = true; this.fail(error.message) })
     }
     this.pipelines.set(id, pipeline)
     if (!pipeline.made) pipeline.compiled.then(this.ready)

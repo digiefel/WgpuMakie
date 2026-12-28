@@ -10,7 +10,7 @@ import { followArrowKeys } from './arrow-keys.js'
 import { way } from './helpers.js'
 import { calm, endLoading, loaded, near } from './loading.js'
 
-const start = (section, el) => section(el).catch(error => console.error(error))
+const start = (section, el, calm) => section(el, calm).catch(error => console.error(error))
 // The gallery gets its cards at once, because they give it its height.
 start(demos, document.getElementById('demos'))
 // Then the length of all other sections, because the browser chooses from them where scrolling ends.
@@ -34,9 +34,10 @@ else if (location.hash) document.getElementById(location.hash.slice(1))?.scrollI
 
 loaded.then(() => followArrowKeys())
 
-// The stars at the top come first. The website loads while they appear: one section begins after another, or when the reader comes near it.
-let turn = stars(document.getElementById('stars')).catch(error => { console.error(error); endLoading() })
+// The stars at the top come first. The other sections download their files when scrolling begins, or when the reader comes near, and compile their shaders one
+// section after another: see `loading.js`.
+let turn = stars(document.getElementById('stars'), () => calm(loaded)).catch(error => { console.error(error); endLoading() })
 for (const [section, id] of [[line, 'line'], [show, 'show'], [plots2d, 'flat'], [plots3d, 'kinds'], [logo, 'makie']]) {
-  const el = document.getElementById(id)
-  turn = Promise.race([turn, near(el)]).then(() => calm(el)).then(() => start(section, el))
+  const el = document.getElementById(id), before = turn
+  turn = Promise.race([loaded, near(el)]).then(() => start(section, el, () => calm(before, el)))
 }

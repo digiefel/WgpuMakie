@@ -4,7 +4,7 @@
 // The file `card.js` of a demo says how its card moves. `begin(figure)` gives a function that gets the time in seconds and changes the figure. `rate` is how many
 // frames it draws in a second. `from` is the time at which it begins, which is that of the picture `card.webp`, so that nobody sees when the figure takes its place.
 import { between, canDraw, fitCanvas, isEarly, open, still } from './helpers.js'
-import { calm, compile, loaded, near } from './loading.js'
+import { calm, loaded, near } from './loading.js'
 
 // The longest time from one frame to the next: WgpuMakie runs at most 4 steps of an animation for a frame, and leaves out the others.
 const LONGEST = 4 / 60
@@ -15,7 +15,8 @@ async function drawCard(section, card, canvas) {
   let time = 0, before = 0, frame = 0, moves = false
   const draw = seconds => { fitCanvas(canvas); time += seconds; move(time); viewer.draw(figure, figure, 0, time) }
   fitCanvas(canvas)
-  await compile(viewer, section, figure)
+  await calm(loaded, section)
+  await viewer.compile(figure)
   // The animation computes each moment from the one before. WgpuMakie leaves out a frame while the graphics card is behind, so wait for each.
   const { queue } = canvas.getContext('webgpu').getConfiguration().device
   draw(0)
@@ -42,7 +43,7 @@ export async function drawCards(section, cards) {
   section.querySelector('.demos').addEventListener('scroll', update, { passive: true })
   const left = new Map(cards.map(card => [card, card.querySelector('canvas')]).filter(([, canvas]) => canvas))
   while (left.size) {
-    await calm(section)
+    await calm(loaded, section)
     const card = left.has(middle()) ? middle() : left.keys().next().value, canvas = left.get(card)
     left.delete(card)
     drawn.set(card, await drawCard(section, card, canvas))
