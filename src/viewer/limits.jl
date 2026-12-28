@@ -19,7 +19,7 @@ figure `state`, and the size, `px` and `corner` are those of the last frame. The
 function find_limits!(core::At{Core}, state::Int, number::Int, left::Float32, right::Float32, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32})
     figure, list = core.states[state], open_list!(core)
     ## A change since the last frame counts, too.
-    start_animations!(core, figure)
+    has_part(core, ANIMATION_PART) && start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
     plot = figure.plots[number]
     kind = KINDS[plot.kind]

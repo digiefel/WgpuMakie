@@ -12,7 +12,7 @@
 # to 1, and then come the parameters that its writer gave it.
 
 # The fields come in this order: `parameters` and `text`.
-function read_painter!(painter::At{Painter}, r::At{Reader})
+@noinline function read_painter!(painter::At{Painter}, r::At{Reader})
     map!(r)
     skip!(r)
     read_words!(painter.parameters, r)
@@ -54,7 +54,7 @@ function start_painters!(figure::At{Figure}, now::Float64)
 end
 
 # Send the numbers of the painter for this frame. The buffer is made anew if it has another size.
-function send_painter!(core::At{Core}, plot::At{Plot})
+@noinline function send_painter!(core::At{Core}, plot::At{Plot})
     painter, numbers = plot.painter, empty!(core.numbers)
     push!(numbers, plot.moment >= 0 ? plot.moment : painter.began < 0 ? 0.0f0 : Float32(core.now - painter.began))
     foreach(word -> push!(numbers, reinterpret(Float32, word)), painter.parameters)

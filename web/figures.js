@@ -14,7 +14,7 @@
 //
 // The viewer draws only when your JavaScript calls `draw`. If the shaders for this frame are not ready, or the graphics card is still busy with the last two
 // frames, the canvas keeps the frame before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
-// up to your JavaScript. `html.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
+// up to your JavaScript. `web_viewer.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
 import { load, openFigure, unpackFigure } from './core.js'
 
 /**
@@ -23,9 +23,9 @@ import { load, openFigure, unpackFigure } from './core.js'
  * @param {HTMLCanvasElement} canvas
  */
 export async function open(canvas) {
-  // `html.jl` writes the two constants: the core of the viewer and the functions of Makie.
+  // `web_viewer.jl` writes the constants: the core of the viewer, its parts, and the functions of Makie if a figure needs them.
   load(await unpack(CORE))
-  const camera = cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas)
+  const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
   // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
   // place on the graphics card, if one of them still has these values.
   const places = new Map()
@@ -38,7 +38,8 @@ export async function open(canvas) {
      * @returns {Promise<Figure>}
      */
     async load(source) {
-      const state = ++count, { files, messages, arrays, ...figure } = await readPage(source)
+      const { files, messages, arrays, parts, ...figure } = await readPage(source), state = ++count
+      needs(parts)
       const isThere = ([number, address]) => places.get(address)?.some(place => core.share(state, number, place))
       const missing = files.filter(file => !isThere(file))
       const loaded = await Promise.all(missing.map(([, address, width]) => read(address, width)))
@@ -67,14 +68,20 @@ export async function open(canvas) {
      * @param {number} [time]
      * @returns {boolean}
      */
-    draw: (first, second = first, moment = 0, time) => core.drawSaved(first.state, second.state, moment, time),
+    draw(first, second = first, moment = 0, time) {
+      if (first !== second) needs(['moments'])
+      return core.drawSaved(first.state, second.state, moment, time)
+    },
     /**
      * Compile all shaders for these figures, and for the moments between each and the next, so that `draw` shows them at once. The canvas keeps its
      * frame. Wait for this before the reader sees the canvas, or before a transition begins.
      *
      * @param {...Figure} figures
      */
-    compile: (...figures) => core.compile(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]])),
+    compile(...figures) {
+      if (figures.length > 1) needs(['moments'])
+      return core.compile(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]]))
+    },
     /** Give all memory back. */
     close: () => core.close(),
   }
@@ -304,6 +311,11 @@ const NOT_MOVABLE = 'JavaScript can move only a 3D scene, or a flat one with `ca
 const fail = message => { throw new Error(message) }
 function check(what, values, known) {
   for (const name in values) if (!known.includes(name)) fail(`${what} has no "${name}" that can change, but ${known.map(name => `"${name}"`).join(', ')}.`)
+}
+// `save` leaves out of the viewer what none of its figures needs.
+function needs(parts) {
+  const missing = parts.filter(part => !PARTS.includes(part))
+  if (missing.length) fail(`This viewer was saved for other figures and lacks: ${missing.join(', ')}. Save all figures that it draws into its folder.`)
 }
 const isClear = color => color instanceof Uint8Array ? color.some((value, i) => i % 4 === 3 && value < 255) : Array.isArray(color) && color[3] < 1
 

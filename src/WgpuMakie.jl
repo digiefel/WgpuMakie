@@ -15,6 +15,7 @@ using Observables
 using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
 using SHA: sha256
+using p7zip_jll: p7zip
 using ShaderAbstractions
 using Libdl
 using Artifacts: Artifacts, @artifact_str
@@ -65,6 +66,7 @@ include("tools.jl")
 include("frame_rate.jl")
 include("screen.jl")
 include("limits.jl")
+include("web_viewer.jl")
 include("html.jl")
 include("editor.jl")
 

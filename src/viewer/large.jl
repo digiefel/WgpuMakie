@@ -314,6 +314,14 @@ end
 
 # Decide for each plot how it is drawn.
 function choose_ways!(core::At{Core}, figure::At{Figure})
+    if !has_part(core, LARGE_PART)
+        for plot in figure.plots
+            way = plot.ordering > 0 ? FARTHEST_FIRST : ALL_PIECES
+            plot.changed |= way != plot.way
+            plot.way = way
+        end
+        return nothing
+    end
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
     is_needed = false
     for plot in figure.plots
@@ -329,13 +337,13 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
                 is_in(group, scene, figure.plots[k]) && is_drawn(core, scene, figure.plots[k]) && push!(plots, k)
             end
         end
-        choose_ways!(core, figure, group, plots)
+        choose_group_ways!(core, figure, group, plots)
     end
     return nothing
 end
 
 # Decide it for the plots of a group, which are in the order of drawing.
-function choose_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int})
+@noinline function choose_group_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int})
     in_parts = as_pixels = reverses = goes_under = false
     for k in plots
         plot = figure.plots[k]
@@ -547,7 +555,7 @@ farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
-function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
+@noinline function make_lists!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
     pixels = is_as_pixels(plot) ? prod(pixels_of(core, core.figure.scenes[plot.scene])) : 0
@@ -564,7 +572,7 @@ function make_room!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
 end
 
 # Bring the groups up to date that decide which of its pieces are drawn.
-function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
+@noinline function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
     corners = corners_of(core, plot, kind)
     write_whole!(list, selection.draws, 0, (corners,))
@@ -608,7 +616,7 @@ function can_keep_nearest(core::At{Core}, plot::At{Plot})
 end
 const PIXELS = 1   # as in `Scene` in `common.wgsl`
 
-function drop_selection!(list, selection::At{Selection})
+@noinline function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
     foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.rest))
     selection.count = 0
@@ -627,7 +635,7 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
 end
 
 # Choose the points of each large line that changed or moved on the screen.
-function choose_points!(core::At{Core})
+@noinline function choose_points!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
@@ -695,7 +703,7 @@ function most_layers(core::At{Core}, plot::At{Plot})
 end
 
 # Find the round in which each such plot is drawn: see "Plots from the newest piece on".
-function plan_rounds!(core::At{Core})
+@noinline function plan_rounds!(core::At{Core})
     figure, list = core.figure, core.commands
     core.rounds = core.round = 0
     foreach(plot -> (plot.round = 0), figure.plots)
@@ -785,7 +793,7 @@ end
 
 # Draw the plots of a round on their texture, the last plot first. If the frame has only one round, the texture keeps the plots of all scenes that
 # look the same as in the last frame.
-function draw_round!(core::At{Core}, round::Int)
+@noinline function draw_round!(core::At{Core}, round::Int)
     figure, list = core.figure, core.commands
     core.round = round
     keeps, counts, outdated, scenes = core.rounds == 1 && core.newest_figure == figure, false, false, 0
@@ -878,7 +886,7 @@ function pixel_features(core::At{Core}, plot::At{Plot})
 end
 
 # Write the markers of each plot into its pixels if they changed or moved on the screen.
-function write_pixels!(core::At{Core})
+@noinline function write_pixels!(core::At{Core})
     figure, list = core.figure, core.commands
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
@@ -916,7 +924,7 @@ end
 
 # After a change, find the nearest markers before the first pass. It then draws only those of the last frame that are still the nearest, so
 # that a frame doesn't depend on the one before.
-function drop_covered!(core::At{Core}, group::Group)
+@noinline function drop_covered!(core::At{Core}, group::Group)
     figure, list, started = core.figure, core.commands, false
     for i in figure.order
         scene = figure.scenes[i]
@@ -936,7 +944,7 @@ function drop_covered!(core::At{Core}, group::Group)
 end
 
 # Find the hidden pieces of the plots of a group in the picture so far.
-function test_pieces!(core::At{Core}, group::Group)
+@noinline function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
     compute!(list)
     dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows)
