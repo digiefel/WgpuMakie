@@ -94,7 +94,7 @@ save("diagram.html", diagram; folder = "figures")
 ```
 
 `save` puts the viewer into this folder, and the large arrays of the figures. The viewer holds only the code that its figures need: about 50 kB for
-lines and text, and 90 kB for figures that together use everything. When you save another figure into the folder, `save` adds what that figure needs, so
+lines and text, and 96 kB for figures that together use everything. When you save another figure into the folder, `save` adds what that figure needs, so
 all of them keep sharing one viewer. Figures with equal arrays share their files, and on one canvas also
 the memory of the graphics card. Each of the two webpages still shows its figure, but needs a web server, because browsers load no files from the disk.
 Your webpage draws both on one canvas:

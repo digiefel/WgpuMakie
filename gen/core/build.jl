@@ -59,7 +59,8 @@ if ARGS[1] == "web"
     # with Julia's limit of 100, and a frame takes a few microseconds longer. With a limit of 20, the core grows again.
     # Some functions in the core for an entry of a matrix have `@inline`: only as a part of their caller do they need no check of the entry's number,
     # whose error WebAssembly lacks.
-    GPUCompiler.optimization_params(::CompilerJob{<:Any, StaticCompilerParams}) = OptimizationParams(; compilesig_invokes = false, inline_cost_threshold = 30)
+    const COST_OF_COPIES = Ref(30)
+    GPUCompiler.optimization_params(::CompilerJob{<:Any, StaticCompilerParams}) = OptimizationParams(; compilesig_invokes = false, inline_cost_threshold = COST_OF_COPIES[])
     # The steps of a range are never 0 here, so this needs no error, which WebAssembly lacks.
     @override function Base.steprange_last(start::Int, step::Int, stop::Int)
         stop == start && return stop
@@ -126,6 +127,8 @@ if ARGS[1] == "web"
     compile_for_web(ViewerCore.SAVED_LIBRARY, "saved"; link! = link_memory!, parts = ViewerCore.CODE_OF_PARTS)
     ## The core knows nothing about Makie, so these functions have a file of their own.
     include("makie.jl")
+    ## Most of Makie's small functions are called once or twice, so the copies are shorter than the calls.
+    COST_OF_COPIES[] = 100
     ## A webpage needs only the functions for the cameras that its figures have.
     compile_for_web(MAKIE_FUNCTIONS, "makie"; parts = [(name = nameof(f), functions = [f], shaders = []) for (f, _) in MAKIE_FUNCTIONS])
 else
