@@ -8,7 +8,7 @@ import { canDraw } from './helpers.js'
 //     0                                  5                 6
 //     ├──────────────────────────────────┼─────────────────┤
 //      the stars stream into the plot     a wave of light   scrolling begins,
-//                                         runs through them,  and a button shows it.
+//                                         runs through them,  and a text says so.
 //                                         and they start     The wave ends at 8 s
 //                                         to turn
 //
@@ -21,6 +21,9 @@ export const loaded = new Promise(resolve => { end = resolve }).then(() => { isL
 export { end as endLoading }
 
 root.classList.add('loads')
+// "Scroll down" stays at the bottom of the window until the reader scrolls for the first time.
+const hide = () => { if (scrollY > 8) { root.classList.add('scrolled'); removeEventListener('scroll', hide) } }
+addEventListener('scroll', hide, { passive: true })
 /** Begin with the first stars. */
 export function beginLoading() {
   setTimeout(() => { isWaving = true }, 1000 * STARS)

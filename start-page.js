@@ -6,7 +6,7 @@ import { plots2d } from './plots-2d.js'
 import { demos } from './gallery.js'
 import { logo } from './makie-logo.js'
 import { size } from './loaded-files.js'
-import { steps } from './arrow-keys-and-buttons.js'
+import { followArrowKeys } from './arrow-keys.js'
 import { way } from './helpers.js'
 import { calm, endLoading, loaded, near } from './loading.js'
 
@@ -32,7 +32,7 @@ if (sections[at] && ['reload', 'back_forward'].includes(performance.getEntriesBy
 // It also went to the section of the address too early.
 else if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
 
-loaded.then(() => steps(document.querySelector('.up'), document.querySelector('.down')))
+loaded.then(() => followArrowKeys())
 
 // The stars at the top come first. The website loads while they appear: one section begins after another, or when the reader comes near it.
 let turn = stars(document.getElementById('stars')).catch(error => { console.error(error); endLoading() })

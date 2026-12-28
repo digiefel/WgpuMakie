@@ -1,7 +1,9 @@
 // The first section: 108,000 stars in four plots. The figures and the way of each star, from the first moment on, are in `scripts/stars.jl`. This file
 // says when each figure is there, and gives the stars in space the time and the angles to which the reader has dragged them.
-import { atOnce, between, canDraw, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
+import { atOnce, beginOf, between, canDraw, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
 import { beginLoading, compile, STARS, WAVE } from './loading.js'
+import { changeNumber } from './numbers.js'
+import { addPlayer } from './player.js'
 
 // The moment of each figure, and how the picture gets to it. The four plots of the page are at 0, 1, 2 and 3.
 const STEPS = {
@@ -17,6 +19,17 @@ const STEPS = {
 }
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
 
+// The stars stand still while a text gives way to the next one.
+function momentOf(scrolled) {
+  const plot = Math.floor(scrolled)
+  return plot + between((scrolled - plot - beginOf(plot)) / (1 - beginOf(plot)), 0, 1)
+}
+/** All plots of a figure that take the parameter `name`. */
+function plotsWith(figure, name) {
+  const inside = plot => [plot, ...plot.plots.flatMap(inside)]
+  return figure.content.flatMap(({ scene }) => scene?.plots ?? []).flatMap(inside).filter(plot => name in plot)
+}
+
 export async function stars(section) {
   const stage = section.querySelector('.stage'), canvas = stage.querySelector('canvas')
   if (!canDraw) { showPictures(stage, ...PLOTS.map(name => `stars/${name}`)); return present(section, () => false) }
@@ -24,6 +37,10 @@ export async function stars(section) {
   // The time of the stars in space.
   let seconds = still ? 60 : 0
   let screen, figures, start, way, turn = 0, tilt = 0, before, last, isReady = false
+
+  // The numbers in the code that the reader has changed. The figures take them as parameters.
+  const numbers = {}
+  const give = name => { for (const figure of figures ?? []) for (const plot of plotsWith(figure, name)) plot.change({ [name]: numbers[name] }) }
 
   async function load() {
     screen = screenOf(canvas)
@@ -33,10 +50,12 @@ export async function stars(section) {
     way = scenes[1].plots[0]
     way.change({ streams: STARS, wave: WAVE })
     figures = loaded
+    for (const name of Object.keys(numbers)) give(name)
     last = undefined
   }
-  const wake = present(section, (t, now) => {
+  const wake = present(section, (scrolled, now) => {
     if (!figures) return false
+    const t = momentOf(scrolled)
     if (screen !== screenOf(canvas)) load().then(wake)
     // The time runs until the stars are a map, and after the opening it stands still while the reader drags them.
     const isNew = fitCanvas(canvas) || t !== last, opens = seconds < STARS + WAVE + 1
@@ -55,6 +74,13 @@ export async function stars(section) {
     last = undefined
     wake()
   }, () => wake())
+  addPlayer(section)
+  for (const field of section.querySelectorAll('.number')) changeNumber(field, value => {
+    numbers[field.name] = value
+    give(field.name)
+    last = undefined
+    wake()
+  })
 
   fitCanvas(canvas)
   await load()
