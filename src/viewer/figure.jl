@@ -306,6 +306,8 @@ struct Animation <: Record
     last::Float64
     due::Float64
     rounds::Int
+    # Whether the first values are computed in this list of commands: see `share_start!`.
+    starts::Bool
 end
 
 "A figure as the core keeps it: its parts, each at the place of its number."

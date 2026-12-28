@@ -120,6 +120,9 @@ const READ_BACK, INDEX, CORNERS, UNIFORM, STORAGE, INDIRECT = 0x0004, 0x0010, 0x
 # graphics card can still read one while the next values come: see "Two copies" in `host.jl`.
 const TAKES_TURNS = 0x00010000
 const COPIED, TEXTURE_BINDING, STORAGE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0008, 0x0010
+# Not in WebGPU either: each frame clears the texture before it draws on it. So figures of the same size can use one texture, because the graphics card draws their
+# frames one after the other. The host of a webpage does that.
+const ONE_FRAME = 0x00010000
 
 "Make a buffer of `size` bytes on the graphics card."
 buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)

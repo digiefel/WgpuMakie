@@ -4,8 +4,8 @@
 
 const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'stencil8', 'depth24plus-stencil8', 'r8unorm']
 const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
-// `TAKES_TURNS` of `commands.jl`.
-const TAKES_TURNS = 0x10000
+// `TAKES_TURNS` and `ONE_FRAME` of `commands.jl`.
+const TAKES_TURNS = 0x10000, ONE_FRAME = 0x10000
 const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }]
 // How a pixel compares 0 with its counter, for the last five tests of `DepthTest`. With the last two, only the front of a triangle counts.
 const COUNTS_DOWN = { compare: 'less', passOp: 'decrement-clamp' }
@@ -23,6 +23,21 @@ const pipelines = new Map()
 // Those of them that can draw several plots, with their `Coverage` in `commands.jl`: six words for the class, what the plots may have, and what they may lack.
 const shared = []
 const covers = (one, other) => one.every((word, i) => i < 2 ? word === other[i] : !(other[i] & ~word))
+// The textures that count only within one frame, by their settings. All canvases of one size use the same, and `users` says how many do.
+const textures = new Map()
+function borrow(device, settings) {
+  const key = JSON.stringify(settings), known = textures.get(key)
+  if (known) return known.users++, known
+  const texture = Object.assign(device.createTexture(settings), { key, users: 1 })
+  textures.set(key, texture)
+  return texture
+}
+// Give back the memory of a texture, once no other canvas uses it.
+function letGo(texture) {
+  if (!texture || --texture.users > 0) return
+  if (textures.get(texture.key) === texture) textures.delete(texture.key)
+  texture.destroy()
+}
 export function device(fail = console.error) {
   return card ??= (async () => {
     const adapter = await navigator.gpu?.requestAdapter()
@@ -32,7 +47,7 @@ export function device(fail = console.error) {
     const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
     device.onuncapturederror = e => fail(e.error.message)
     // After a reset of the graphics card, the next figure asks for the card again, and compiles its shaders for it.
-    device.lost.then(() => { device.isLost = true; card = undefined; pipelines.clear(); shared.length = 0 })
+    device.lost.then(() => { device.isLost = true; card = undefined; pipelines.clear(); textures.clear(); shared.length = 0 })
     return device
   })()
 }
@@ -71,8 +86,8 @@ export class Host {
   hide(hides) {
     const { width, height } = this.canvas
     if (hides && this.hidden?.width === width && this.hidden.height === height) return
-    this.hidden?.destroy()
-    this.hidden = hides ? this.device.createTexture({ size: [width, height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
+    letGo(this.hidden)
+    this.hidden = hides ? borrow(this.device, { size: [width, height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
   }
 
   /** The first `count` words of a buffer, as the commands so far leave them. The graphics card gives them some time later. */
@@ -122,7 +137,7 @@ export class Host {
   close() {
     this.hide(false)
     for (const copies of this.buffers.values()) copies.forEach(buffer => buffer.destroy())
-    for (const { texture } of this.textures.values()) texture.destroy()
+    for (const { texture } of this.textures.values()) letGo(texture)
   }
 
   // The graphics card works on a frame while the page sends the next one, which must not write where the card still reads. So each buffer that changes
@@ -176,11 +191,12 @@ const OPERATIONS = [
   function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffer(id)) },
   DROP_BUFFER,
   function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
-    this.textures.get(id)?.texture.destroy()
-    const texture = this.device.createTexture({ size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage, mipLevelCount })
+    letGo(this.textures.get(id)?.texture)
+    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff, mipLevelCount }
+    const texture = usage & ONE_FRAME ? borrow(this.device, settings) : this.device.createTexture(settings)
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
-  function DROP_TEXTURE([id]) { this.textures.get(id)?.texture.destroy(); this.textures.delete(id) },
+  function DROP_TEXTURE([id]) { letGo(this.textures.get(id)?.texture); this.textures.delete(id) },
   function RENDER_PIPELINE(words) {
     const [topology, count, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
     const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[18 + 2 * i]] ?? this.format, blend: BLENDS[words[19 + 2 * i]] }))

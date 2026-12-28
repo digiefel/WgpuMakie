@@ -345,7 +345,13 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const compiled = textures.size
     viewer.rest()
     const resting = textures.size
+    const other = await open(Object.assign(document.createElement('canvas'), { width: 400, height: 300 })), same = await other.load('before.html')
     ;[canvas.width, canvas.height] = [400, 300]
+    await drawn(before)
+    const alone = textures.size
+    while (other.draw(same)) await new Promise(requestAnimationFrame)
+    const together = textures.size
+    other.close()
     await drawn(before)
     const picture = canvas.toDataURL().split(',')[1]
     await viewer.compile(once)
@@ -353,10 +359,11 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const copies = [...buffers.values()].filter(size => size === 800_000).length
     viewer.close()
     Object.assign(prototype, { createTexture, createBuffer })
-    return { needed, compiled, resting, copies, picture }
+    return { needed, compiled, resting, alone, together, copies, picture }
   })
   check('compiling leaves no textures behind', memory.compiled === memory.needed, memory.needed, memory.compiled)
   check('a figure that rests has no textures', memory.resting === 0, memory.resting)
+  check('two canvases of one size draw on the same textures', memory.together === memory.alone, memory.alone, memory.together)
   await matches('it shows again after that', Buffer.from(memory.picture, 'base64'), 'before')
   check('points that are computed once are on the graphics card once', memory.copies === 1, memory.copies)
   // The graphics card finishes a picture when the test says so.

@@ -24,15 +24,21 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
 end
 
 """
-Write the commands that give back what only the frames need: the textures, which have the size of the picture, and the buffer of `farthest.wgsl`. The next frame
-makes them again. So a figure that nobody sees keeps only its data on the graphics card.
+Write the commands that give back what only the frames need: the textures, which have the size of the picture, and the buffers that decide which pieces are drawn.
+The next frame makes them again. So a figure that nobody sees keeps only its data on the graphics card.
 """
 function drop_frame!(core::At{Core})
     list = open_list!(core)
     foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS, SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
-    drop_buffer!(list, core.farthest)
-    core.size = core.sum_size = core.newest_size = core.deep_size = core.farthest_size = (0, 0)
-    core.nearest_of = NOTHING
+    core.size = core.sum_size = core.newest_size = core.deep_size = (0, 0)
+    drop_farthest!(core)
+    for figure in core.states, plot in figure.plots
+        forget_selection!(core, plot)
+    end
+    for ordering in core.orderings
+        drop_order!(core, ordering)
+        ordering.key = 0
+    end
     core.finished = true
     return list
 end
@@ -42,8 +48,8 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     list = open_list!(core)
     core.figure = figure
     if core.size != (width, height)
-        texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4)
-        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+        texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4, usage = ATTACHMENT | ONE_FRAME)
+        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
     end
     if (core.size, core.px, core.corner) != ((width, height), px, corner)
         core.size, core.px, core.corner = (width, height), px, corner
@@ -64,9 +70,11 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         scene = figure.scenes[i]
         is_shown(core, scene) || continue
         for k in scene.plots
-            update!(core, figure.plots[k])
+            plot = figure.plots[k]
+            is_hidden_and_large(plot) ? forget_selection!(core, plot) : update!(core, plot)
         end
     end
+    has_part(core, LARGE_PART) && core.farthest_size != (0, 0) && !needs_farthest(core, figure) && drop_farthest!(core)
     has_part(core, DASHES_PART) && measure_dashes!(core)
     has_part(core, LARGE_PART) && choose_points!(core)
     has_part(core, ORDER_PART) && sort_pieces!(core)
@@ -82,7 +90,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         for k in figure.scenes[i].plots
             plot = figure.plots[k]
             (has_moved || plot.changed) && core.nearest_of == plot.selection.bits && (core.nearest_of = NOTHING)
-            plot.changed = false
+            plot.changed = is_hidden_and_large(plot)
         end
     end
     return nothing
@@ -1022,8 +1030,8 @@ end
     pipeline = together_pipeline!(core)
     if core.sum_size != core.size
         core.sum_size = core.size
-        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
-        texture!(list, SUM_HIDES, core.size..., R8; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, SUM_HIDES, core.size..., R8; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
         group!(list, TOGETHER_GROUP, pipeline, Level(SUM_COLORS, 0), Level(SUM_HIDES, 0))
     end
     render!(list, Attachment(SUM_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)), Attachment(SUM_HIDES, NOTHING, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)); depth = PICTURE_DEPTHS)

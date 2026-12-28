@@ -43,7 +43,7 @@ const TOGETHER_PIECES, MOST_GROUPS = 64, 1024
     while length(figure.animations) < number
         region = figure.region
         push!(figure.animations, new!(region, Animation(false, 0, Items{AnimatedArray}(region), Items{Program}(region), Items{Int}(region), Items{Int}(region),
-            Items{UInt32}(region), new_id!(core), true, new_id!(core), -1, 0, 0)))
+            Items{UInt32}(region), new_id!(core), true, new_id!(core), -1, 0, 0, false)))
     end
     animation = figure.animations[number]
     animation.exists && remove_animation!(core, number)
@@ -172,6 +172,7 @@ end
 
 # Bring the animations of a figure to the time `now`.
 @noinline function advance!(core::At{Core}, figure::At{Figure}, now::Float64)
+    foreach(animation -> (animation.starts = false), figure.animations)
     for animation in figure.animations
         animation.exists || continue
         animation.last >= 0 && (animation.due += max(now - animation.last, 0.0) * animation.rate)
@@ -185,7 +186,7 @@ end
         animation.due = rounds == MOST_ROUNDS ? 0.0 : animation.due - rounds
         compute!(core.commands)
         if animation.rounds == 0
-            run!(core, figure, animation, animation.start)
+            start_animation!(core, figure, animation)
             drop_spares!(core, animation)
         end
         for _ in 1:rounds
@@ -197,6 +198,7 @@ end
 end
 # Until the first round, each frame computes the first values anew: the host may not have had the shaders for the frame before.
 @noinline function start_animations!(core::At{Core}, figure::At{Figure})
+    foreach(animation -> (animation.starts = false), figure.animations)
     for animation in figure.animations
         animation.exists && animation.rounds == 0 && start_animation!(core, figure, animation)
     end
@@ -205,7 +207,50 @@ end
 function start_animation!(core::At{Core}, figure::At{Figure}, animation::At{Animation})
     isempty(animation.start) && return nothing
     compute!(core.commands)
-    return run!(core, figure, animation, animation.start)
+    for other in figure.animations
+        other.exists && other.starts && share_start!(core, figure, animation, other) && return nothing
+    end
+    run!(core, figure, animation, animation.start)
+    animation.starts = true
+    return nothing
+end
+
+# The line and the markers of a `scatterlines!` have an animation each, and both compute the same points. If the programs of `start` read only parameters, and
+# those are the same too, let the arrays of one use the buffers of the other. Returns whether they do.
+function share_start!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, other::At{Animation})
+    length(animation.start) == length(other.start) && length(animation.parameters) == length(other.parameters) || return false
+    for i in 1:length(animation.parameters)
+        animation.parameters[i] == other.parameters[i] || return false
+    end
+    written = UInt32(0)
+    for i in 1:length(animation.start)
+        program, same = animation.programs[animation.start[i]], other.programs[other.start[i]]
+        program.pipeline == same.pipeline && program.writes == same.writes && program.reads | program.adds | same.reads | same.adds == 0 && program.over == same.over || return false
+        written |= program.writes
+    end
+    written & (written_by_steps(animation) | written_by_steps(other)) == 0 || return false
+    for (k, array) in enumerate(animation.arrays)
+        is_in(written, k) && figure.arrays[array.number].bytes != figure.arrays[other.arrays[k].number].bytes && return false
+    end
+    for (k, array) in enumerate(animation.arrays)
+        is_in(written, k) || continue
+        part, source = figure.arrays[array.number], figure.arrays[other.arrays[k].number]
+        part.buffer == source.buffer && continue
+        leave_buffer!(core, part)
+        part.buffer == 0 || push!(core.unused, part.buffer)
+        part.buffer = source.buffer
+        part.is_shared = source.is_shared = true
+        part.is_first = part.has_copies = part.is_copied = false
+        part.made += 1
+    end
+    return true
+end
+function written_by_steps(animation::At{Animation})
+    written = UInt32(0)
+    for number in animation.steps
+        written |= animation.programs[number].writes
+    end
+    return written
 end
 
 # Run programs one after the other. Each reads what the ones before have written.
@@ -258,10 +303,7 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
 end
 # The programs of `start` don't run again. Drop the spares that only they wrote, which can be as large as the data of the plot.
 function drop_spares!(core::At{Core}, animation::At{Animation})
-    written = UInt32(0)
-    for number in animation.steps
-        written |= animation.programs[number].writes
-    end
+    written = written_by_steps(animation)
     for (k, array) in enumerate(animation.arrays)
         (array.spare == 0 || is_in(written, k)) && continue
         push!(core.unused, array.spare)
