@@ -15,6 +15,8 @@
 <main>
 <section class="scroll" id="stars" data-lock>
   <div class="stage">
+    <!-- The first stars show while the renderer loads. It draws them at the same places, and covers the picture. -->
+    <picture><source media="(max-width: 799px)" srcset="figures/stars/first-stars-phone.svg"><img class="still" src="figures/stars/first-stars-desktop.svg" alt=""></picture>
     <canvas aria-hidden="true"></canvas>
     <div class="card first">
       <h1>WgpuMakie</h1>
@@ -22,23 +24,44 @@
       <p>Interactive plots with up to millions of points, in desktop applications or on the web. Made in Julia with Makie, and drawn on the GPU.</p>
       <div class="buttons"><a class="button" href="#install">Install</a><a class="button quiet" href="https://github.com/digiefel/WgpuMakie">Source code</a></div>
     </div>
-    <div class="card">
-      <h2>Explore large datasets</h2>
-      <pre>ax = Axis(fig[1, 1]; xreversed = true)
-scatter!(ax, longitude, latitude;
-    color, markersize)</pre>
+    <p class="opening" aria-hidden="true"><span>Scroll down</span></p>
+    <div class="code" data-id="explore-large-datasets">
+      <h2>Explore large datasets, then present them</h2>
+      <pre><i>radius</i> = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">  <b># of the sphere, in parsecs</b>
+
+<b>function</b> unroll(star, sky, t, <i>radius</i>)
+    apart = max(1 - 3t, 0)
+    bend = min(3(1 - t) / 2, 1)
+    lon, lat = bend .* deg2rad.(sky)
+    middle = <i>radius</i> / bend - <i>radius</i>
+    far = norm(star) / <i>radius</i>
+    r = middle + <i>radius</i> * far^apart
+
+    x = r * cos(lat) * sin(lon)
+    y = r * sin(lat)
+    z = middle - r * cos(lat) * cos(lon)
+    <b>return</b> Point3f(x, y, z)
+<b>end</b></pre>
     </div>
-    <div class="card">
+    <div class="code" data-id="animated-transitions">
       <h2>With animated transitions</h2>
-      <pre>ax = Axis(fig[1, 1]; yreversed = true)
-scatter!(ax, colour, brightness;
-    color, markersize)</pre>
+      <pre>play!(fig) <b>do</b>
+    update!(plot, colour, brightness; markersize)
+    ax.xlabel = "Colour, from blue to red"
+    ax.ylabel = "Brightness"
+    autolimits!(ax)
+<b>end</b></pre>
     </div>
-    <div class="card">
+    <div class="code" data-id="different-types-of-plots">
       <h2>Even between different types of plots</h2>
-      <pre>barplot!(fig[1, 1], counts)
-barplot!(fig[2, 2], counts2;
-    direction = :x)</pre>
+      <pre><i>curve</i> = <input class="number" name="curve" aria-label="curve" inputmode="decimal" autocomplete="off" value="0.20" data-least="-0.6" data-most="0.6" data-step="0.05">  <b># 0 is a straight line</b>
+
+<b>function</b> fly(from, to, t, <i>curve</i>)
+    along = to - from
+    across = Vec2f(-along[2], along[1])
+    bow = <i>curve</i> * sinpi(t) * across
+    <b>return</b> from + t^2 * along + bow
+<b>end</b></pre>
     </div>
   </div>
 </section>
@@ -100,12 +123,12 @@ barplot!(fig[2, 2], counts2;
 
 <section class="columns free" id="size">
   <div>
-    <h2>The renderer behind all of this is 94 kB<span class="note" tabindex="0" role="note" aria-label="About this size">*<small>Compressed with gzip. Unpacked, it is 270 kB. The data of the figures comes on top: about 30 kB for a small plot. The other three are also minified and compressed with gzip: three.js 0.188 with only what points, lines and lit surfaces need, ECharts 6.1 and Plotly.js 4.4 in full.</small></span></h2>
+    <h2>The renderer fits in 100 kB<span class="note" tabindex="0" role="note" aria-label="About this size">*<small>Compressed with gzip. Unpacked, it is 250 kB. The data of the figures comes on top: about 30 kB for a small plot. The other three are also minified and compressed with gzip: three.js 0.188 with only what points, lines and lit surfaces need, ECharts 6.1 and Plotly.js 4.4 in full.</small></span></h2>
     <p class="measured" data-measured></p>
   </div>
   <div>
     <dl>
-      <div style="--kb:94"><dt>WgpuMakie</dt><dd>94 kB</dd></div>
+      <div style="--kb:89"><dt>WgpuMakie</dt><dd>89 kB</dd></div>
       <div style="--kb:137"><dt>three.js</dt><dd>137 kB</dd></div>
       <div style="--kb:368"><dt>ECharts</dt><dd>368 kB</dd></div>
       <div style="--kb:1442"><dt>Plotly.js</dt><dd>1,442 kB</dd></div>
@@ -145,8 +168,6 @@ WgpuMakie.activate!()</pre>
 </footer>
 </div>
 </main>
-<button class="step up" disabled aria-label="Up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
-<button class="step down" aria-label="Down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
 
 <script type="module" src="start-page.js"></script>
 </body>

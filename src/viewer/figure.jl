@@ -488,6 +488,8 @@ struct Core <: Record
     mixes_values::Bool
     # Whether its host has no other figure yet, whose shaders this one could need.
     is_first::Bool
+    # The parts of the code that this core has: see `parts.jl`.
+    parts::UInt32
     # Whether `commands` are complete, so that the next ones start a new list.
     finished::Bool
     # Where the core is in the message that it reads.
@@ -519,16 +521,16 @@ const EVERY_CARD_ALLOWS = 2^27
 """
 Make a core in new memory from the host. Its graphics card allows `largest_buffer` bytes in a buffer, and `mixes_values` tells whether it can mix the
 values of a texture of decimal numbers. The first figure of a webpage gets the shortest shaders. Those of the others can draw every plot of their class, so that
-the webpage soon needs no new ones.
+the webpage soon needs no new ones. `parts` has a bit for each part of the code that this core has.
 """
-function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = true)
+function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = true, parts::UInt32 = ALL_PARTS)
     core = At{Core}(take(sizeof(Core)))
     address(core) == 0 && fault()
     store!(address(core.region), Region())
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0))
     push!(core.states, figure)
@@ -577,7 +579,7 @@ function read!(core::At{Core}, bytes::Address, count::Int, state::Int)
         pass!(r, 4)
         read_message!(core, r)
     end
-    state == 1 && repeat_steps!(core, core.answered)
+    is_live() && state == 1 && repeat_steps!(core, core.answered)
     core.finished = true
     return core.commands
 end
@@ -622,9 +624,9 @@ function read_message!(core::At{Core}, r::At{Reader})
         read_scene!(core, r, count)
     elseif op == name"put_figure"
         read_figure!(core, r, count)
-    elseif op == name"play"
+    elseif is_live() && op == name"play"
         read_play!(core, r, count)
-    elseif op == name"answer"
+    elseif is_live() && op == name"answer"
         skip!(r)
         core.answered = whole!(r)
     elseif op == name"remove_array"
@@ -836,9 +838,9 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
         elseif field == name"strings"
             plot.strings = whole!(r)
         elseif field == name"ticks"
-            read_ticks!(plot.ticks, r)
+            has_part(core, MOMENTS_PART) ? read_ticks!(plot.ticks, r) : skip!(r)
         elseif field == name"step"
-            read_step!(core, plot, KINDS[kind], r)
+            has_part(core, MOMENTS_PART) ? read_step!(core, plot, KINDS[kind], r) : skip!(r)
         elseif field == name"painter"
             read_painter!(plot.painter, r)
         elseif field == name"passing"
@@ -914,7 +916,7 @@ function change!(r::At{Reader})
 end
 
 # The fields of the ticks come in the order of `Ticks`.
-function read_ticks!(ticks::At{Ticks}, r::At{Reader})
+@noinline function read_ticks!(ticks::At{Ticks}, r::At{Reader})
     map!(r)
     ticks.limits, ticks.place, ticks.across = pair!(r), pair!(r), pair!(r)
     skip!(r)

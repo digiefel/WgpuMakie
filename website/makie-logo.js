@@ -4,11 +4,11 @@ import { canDraw, fitCanvas, loop, openViewer, showPart, still, unitOf } from '.
 
 const SECONDS = 2.8
 
-export async function logo(section) {
+export async function logo(section, calm) {
   const canvas = section.querySelector('canvas'), picture = section.querySelector('img')
   if (!canDraw) return
   fitCanvas(canvas)
-  const viewer = await openViewer(canvas), figures = await Promise.all(['stars', 'logo'].map(name => viewer.load(`figures/makie/${name}.html`)))
+  const viewer = await openViewer(canvas, calm), figures = await Promise.all(['stars', 'logo'].map(name => viewer.load(`figures/makie/${name}.html`)))
   // The canvas fills the section. The logo goes where the page has its picture, which has the same size.
   function place() {
     const all = canvas.getBoundingClientRect(), { left, top, width, height } = picture.getBoundingClientRect(), ratio = canvas.width / all.width

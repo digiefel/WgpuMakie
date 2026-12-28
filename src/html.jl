@@ -6,7 +6,7 @@
 #     │ picture        the figure as a PNG, which shows at once                       │
 #     │ structure      its scenes and plots, and what can change in each, as JSON     │
 #     │ description    the bytes of `describe!`, compressed                           │
-#     │ viewer         one JavaScript file: see `viewer_script`                       │
+#     │ viewer         one JavaScript file: see `web_viewer.jl`                       │
 #     │ script         `saved.js`, a short script that uses the viewer                │
 #     └───────────────────────────────────────────────────────────────────────────────┘
 #
@@ -33,13 +33,15 @@ function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Sc
         PNGFiles.save(picture, Makie.colorbuffer(screen; figure))
         rectangles = [add_rectangle!(part) for part in all_scenes(scene) if Makie.cameracontrols(part) isa Makie.Camera2D]
         messages = copy(describe!(description, scene; figure))
-        page, folder = folder_of(io), screen.config.folder
+        file, folder = file_of(io), screen.config.folder
+        page = dirname(file)
         isnothing(folder) || (folder = mkpath(joinpath(page, folder)))
         arrays, files = save_arrays(description, page, folder)
-        contents = object(; size = size(scene), files, free_array = new_number!(description, :array), structure(description, scene, figure)...)
+        viewer, parts = save_viewer(file, folder, parts_of(description, messages, scene, figure; can_change = !isnothing(folder)))
+        contents = object(; size = size(scene), files, parts, free_array = new_number!(description, :array), structure(description, scene, figure)...)
         foreach(Makie.free, rectangles)
         write_page(io; size = size(scene), title = screen.config.title, color = scene.backgroundcolor[], picture = save_picture(take!(picture), page, folder), structure = json(contents),
-            description = with_arrays(messages, arrays), viewer = save_viewer(page, folder))
+            description = with_arrays(messages, arrays), viewer)
     end
     forget!(description)
     return
@@ -57,12 +59,12 @@ function add_rectangle!(scene::Scene)
     return part
 end
 
-# The folder of the file that `save` writes. Makie gives the backend only the open file, which has its path in its name.
-folder_of(io::IO) = pwd()
-folder_of(io::IOContext) = folder_of(io.io)
-function folder_of(io::IOStream)
+# The file that `save` writes. Makie gives the backend only the open file, which has its path in its name.
+file_of(io::IO) = joinpath(pwd(), "figure.html")
+file_of(io::IOContext) = file_of(io.io)
+function file_of(io::IOStream)
     path = match(r"^<file (.*)>$"s, io.name)
-    return isnothing(path) ? pwd() : dirname(abspath(path[1]))
+    return isnothing(path) ? joinpath(pwd(), "figure.html") : abspath(path[1])
 end
 address(file, page) = replace(relpath(file, page), '\\' => '/')
 
@@ -94,28 +96,6 @@ end
 
 escape_html(text) = replace(text, "&" => "&amp;", "<" => "&lt;", ">" => "&gt;", "\"" => "&quot;")
 compressed(bytes) = base64encode(transcode(GzipCompressor, bytes))
-
-# ## The viewer
-
-# One script with the viewer and the functions of Makie. Its files share their names, so each loses its imports and exports. It also has no comments, because
-# each reader of the webpage downloads it. `gen/core/build.jl` has compressed the two WebAssembly files.
-function viewer_script()
-    folder = web_viewer_folder()
-    files = joinpath.(folder, ["host.js", "core.js", "figures.js", "core.wasm.gz", "makie.wasm.gz"])
-    all(isfile, files) || error("The web viewer in $folder is not complete. Build it with `julia --project=gen/core gen/core/build.jl web` in $(pkgdir(@__MODULE__)).")
-    code(path) = replace(read(path, String), COMMENT => "", r"^import .*\n"m => "", r"^export "m => "")
-    return join([code.(files[1:3]); "const CORE = '$(base64encode(read(files[4])))'"; "const MAKIE = '$(base64encode(read(files[5])))'"; "export { open }\n"], "\n")
-end
-# A comment that has its lines for itself. One behind code stays, because `//` can also be a part of a text there, such as an address.
-const COMMENT = r"^ *(?://.*|/\*(?s:.*?)\*/ *)\n"m
-
-# The address from which `saved.js` imports the viewer: a file, or an address that has all the text of the script in it.
-save_viewer(page, folder::Nothing) = "data:text/javascript;charset=utf-8," * replace(viewer_script(), "%" => "%25", "#" => "%23", "\n" => "%0A", "\"" => "%22", "\\" => "%5C", "<" => "%3C")
-function save_viewer(page, folder)
-    file = joinpath(folder, "viewer.js")
-    write(file, viewer_script())
-    return "./" * address(file, page)
-end
 
 # ## The arrays
 
@@ -215,11 +195,12 @@ end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings) = camera
     sphere = camera.bounding_sphere[]
-    kind = settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic"
     return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
-        camera = object(; number, settings = "camera_$(kind)_$(settings.clipping_mode[])", lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
-            is_perspective = kind == "perspective", has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat))
+        camera = object(; number, settings = camera_name(camera), lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
+            is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat))
 end
+# The function of `gen/core/makie.jl` for a camera with these settings.
+camera_name(camera::Makie.Camera3D) = "camera_$(camera.settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic")_$(camera.settings.clipping_mode[])"
 
 function plot_part(description::Description, @nospecialize(plot::Plot))
     known = get(description.plots, UInt64(objectid(plot)), nothing)

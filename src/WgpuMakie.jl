@@ -15,6 +15,7 @@ using Observables
 using PNGFiles
 using PrecompileTools: @compile_workload, @setup_workload
 using SHA: sha256
+using p7zip_jll: p7zip
 using ShaderAbstractions
 using Libdl
 using Artifacts: Artifacts, @artifact_str
@@ -28,6 +29,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     toolbar = true,
     fps = false,
     folder = nothing,
+    transition = 0.0,
 )
 
 """
@@ -65,6 +67,7 @@ include("tools.jl")
 include("frame_rate.jl")
 include("screen.jl")
 include("limits.jl")
+include("web_viewer.jl")
 include("html.jl")
 include("editor.jl")
 
@@ -151,7 +154,7 @@ public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimatio
             volume.arg4 = rand(Float32, 3, 3, 3)
         end
         for (figure, change!) in ((fig, change_flat!), (deep, change_deep!))
-            viewer = Screen(figure.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom); shares_window = false)
+            viewer = Screen(figure.scene, ScreenConfig("WgpuMakie", false, 1.0f0, (400, 300), :zoom), nothing)
             for i in 1:2
                 change!(i)
                 describe!(viewer.description, figure)

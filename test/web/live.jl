@@ -11,7 +11,7 @@ on(character -> push!(pressed, "typed-$character"), events(fig).unicode_input)
 
 say(letter, text = "") = (println(stdout, letter, text); flush(stdout))
 send(bytes) = say('M', base64encode(bytes))
-screen = WgpuMakie.display_in_client(send, fig; size = (600, 450))
+screen = display(WgpuMakie.Screen(send; transition = 4), fig)
 for line in eachline(stdin)
     letter, text = line[1], line[2:end]
     letter == 'E' && WgpuMakie.receive!(screen, base64decode(text))
@@ -20,6 +20,15 @@ for line in eachline(stdin)
     if letter == 'T'
         value, duration = parse.(Float64, split(text))
         WgpuMakie.play!(() -> y[] = [3, value, 1], fig; duration)
+    end
+    if letter == 'N'
+        ## The next figure, with the marker in the middle at another place.
+        limits = ax.finallimits[]
+        global fig = Figure(size = (600, 450))
+        global ax = Axis(fig[1, 1]; title = "The next figure")
+        scatter!(ax, 1:3, [3, parse(Float64, text), 1]; markersize = 40, color = :red)
+        limits!(ax, limits)
+        display(screen, fig)
     end
     if letter == 'S'
         limits, place = ax.finallimits[], Makie.shift_project(ax.scene, Point2f(2, 3))

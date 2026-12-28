@@ -15,7 +15,7 @@ figure, and return them. `state` says which figure, if the core holds several. T
 draw!(core::At{Core}, width::Int, height::Int, px::Float32, state::Int = 1) = draw_figure!(core, core.states[state], width, height, px)
 function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32} = upper_left(figure, height, px))
     open_list!(core)
-    start_animations!(core, figure)
+    has_part(core, ANIMATION_PART) && start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
     draw_groups!(core)
     finish!(core.commands)
@@ -45,7 +45,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     end
     choose_order!(core, figure)
     choose_ways!(core, figure)
-    choose_nearest_first!(core, figure)
+    has_part(core, ORDER_PART) && choose_nearest_first!(core, figure)
     for i in figure.order
         scene = figure.scenes[i]
         is_shown(core, scene) || continue
@@ -53,11 +53,13 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
             update!(core, figure.plots[k])
         end
     end
-    measure_dashes!(core)
-    choose_points!(core)
-    sort_pieces!(core)
-    write_pixels!(core)
-    plan_rounds!(core)
+    has_part(core, DASHES_PART) && measure_dashes!(core)
+    has_part(core, LARGE_PART) && choose_points!(core)
+    has_part(core, ORDER_PART) && sort_pieces!(core)
+    if has_part(core, LARGE_PART)
+        write_pixels!(core)
+        plan_rounds!(core)
+    end
     ## A scene outside of the picture keeps its changes until it comes into view, such as an item of a list that scrolls.
     for i in figure.order
         is_shown(core, figure.scenes[i]) || continue
@@ -212,9 +214,9 @@ function append_lights!(numbers::List{Float32}, scene::At{Scene})
         ## A light that turns with the camera has a direction as the camera sees it.
         numbers[first + 4] == TURNS || continue
         view = times(inverse(map(Float64, scene.projection)), map(Float64, scene.projectionview))
-        back = inverse(ntuple(k -> k in (4, 8, 12, 13, 14, 15) ? 0.0 : k == 16 ? 1.0 : view[k], Val(16)))
+        back = inverse(ntuple(@inline(k -> k in (4, 8, 12, 13, 14, 15) ? 0.0 : k == 16 ? 1.0 : view[k]), Val(16)))
         x, y, z = Float64(numbers[first + 9]), Float64(numbers[first + 10]), Float64(numbers[first + 11])
-        turned = ntuple(k -> back[k] * x + back[k + 4] * y + back[k + 8] * z, Val(3))
+        turned = ntuple(@inline(k -> back[k] * x + back[k + 4] * y + back[k + 8] * z), Val(3))
         size = root(turned[1]^2 + turned[2]^2 + turned[3]^2)
         for k in 1:3
             numbers[first + 8 + k] = Float32(turned[k] / size)
@@ -256,6 +258,7 @@ function cut(matrix::Matrix4, whole::Rectangle, seen::Rectangle)
     scale = (w / cw, h / ch)
     shift = ((2x + w - 2cx) / cw - 1, 1 - (2y + h - 2cy) / ch)
     return ntuple(Val(16)) do i
+        @inline
         row, column = (i - 1) & 3 + 1, (i - 1) >> 2
         row > 2 ? matrix[i] : scale[row] * matrix[i] + shift[row] * matrix[4column + 4]
     end
@@ -263,6 +266,7 @@ end
 
 # The product of two matrices.
 @noinline times(a::Matrix4, b::Matrix4) = ntuple(Val(16)) do i
+    @inline
     row, column = (i - 1) & 3 + 1, 4 * ((i - 1) >> 2)
     a[row] * b[column + 1] + a[row + 4] * b[column + 2] + a[row + 8] * b[column + 3] + a[row + 12] * b[column + 4]
 end
@@ -416,7 +420,7 @@ const LONGEST_VOLUME = 2048   # Every graphics card allows a texture with sides 
 counts_of(plot::At{Plot}, kind::At{<:Kind}) = (first = 4 * place(kind, kind.roles.counts); ntuple(i -> whole(plot.values[first + i]), Val(3)))
 
 # Copy the values of a volume to its texture, if they are new.
-function fill_texture!(core::At{Core}, plot::At{Plot})
+@noinline function fill_texture!(core::At{Core}, plot::At{Plot})
     reads_texture(core, plot) || return nothing
     kind, list = KINDS[plot.kind], core.commands
     array, counts = array_of(core, plot, kind.roles.color), counts_of(plot, kind)
@@ -468,7 +472,7 @@ end
 # Bring the plot on the graphics card up to date: its shared values, its pipeline, and the group of its buffers.
 function update!(core::At{Core}, plot::At{Plot})
     has_painter(plot) && send_painter!(core, plot)
-    fill_texture!(core, plot)
+    has_part(core, VOLUME_PART) && fill_texture!(core, plot)
     made = given = 0
     for number in plot.arrays
         number == 0 && continue
@@ -508,7 +512,7 @@ function update!(core::At{Core}, plot::At{Plot})
     is_as_pixels(plot) && (features = pixel_features(core, plot) | DEPTH)
     pipeline == 0 && (pipeline = pipeline_for!(core, plot, kind, is_as_pixels(plot) ? PIXELS_SHADER : kind.shader, features))
     is_new = features & DASHES != 0 && make_room!(core, plot)
-    has_selection(plot) && (is_new |= make_room!(core, plot, plot.selection))
+    has_selection(plot) && (is_new |= make_lists!(core, plot, plot.selection))
     if pipeline != plot.pipeline || made != plot.drawn_with || is_new
         plot.pipeline, plot.drawn_with = pipeline, made
         group!(core, plot, kind, plot.group, pipeline, features)
@@ -772,7 +776,7 @@ function compute_again!(figure::At{Figure})
 end
 
 # A dashed line that moved on the screen gets new lengths.
-function measure_dashes!(core::At{Core})
+@noinline function measure_dashes!(core::At{Core})
     figure, started = core.figure, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
@@ -968,7 +972,7 @@ function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, 
     return nothing
 end
 # Draw the markers that `pixels.wgsl` wrote into the pixels, and those that are too large for it. `NUMBERS` as `what` draws their numbers.
-function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
+@noinline function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
     list, selection = core.commands, plot.selection
     draw!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, pixel_features(core, plot) | DEPTH | what), plot.group, 4)
     plot.way == SMALL_AS_PIXELS && draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | what), selection.rest, selection.draws, 0)
@@ -976,7 +980,7 @@ function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Fe
 end
 
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last frame, or those that are missing.
-function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
+@noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
     group, offset = is_first ? plot.group : selection.rest, is_first ? 0 : 20
@@ -999,7 +1003,7 @@ end
 #
 # `together.wgsl` then divides the sum by its weights, and lays this mean color over the picture. This is the method of McGuire
 # and Bavoil, "Weighted Blended Order-Independent Transparency" (2013).
-function draw_transparent!(core::At{Core}, group::Group, shown_in::UInt32)
+@noinline function draw_transparent!(core::At{Core}, group::Group, shown_in::UInt32)
     list = core.commands
     pipeline = together_pipeline!(core)
     if core.sum_size != core.size

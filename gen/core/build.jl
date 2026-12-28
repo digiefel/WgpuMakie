@@ -2,18 +2,22 @@
 # collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-#     julia --project=gen/core gen/core/build.jl web               for browsers: web/core.wasm, the core, and web/makie.wasm, functions of Makie,
-#                                                                  and a compressed copy of each
+#     julia --project=gen/core gen/core/build.jl web               for browsers: web/core.wasm, the core for figures that a running Julia keeps up to
+#                                                                  date, web/saved.wasm, the core for the webpages of `save`, and web/makie.wasm,
+#                                                                  functions of Makie for those webpages. The last two have a list of their parts: see
+#                                                                  `parts.jl`
 #     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
 #                                                                  the core and the host. It uses the library of wgpu
 #     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
 using StaticCompiler
-using StaticCompiler: @override, StaticTarget, LLDToolchain
+using StaticCompiler: @override, StaticTarget, LLDToolchain, StaticCompilerParams
 using StaticTools: StaticTools, StaticString
+using StaticCompiler.GPUCompiler: GPUCompiler, CompilerJob
+using StaticCompiler.GPUCompiler.CC: OptimizationParams
 using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
 # StaticCompiler links with the compiler of Clang_jll and the linker of LLD_jll if they are loaded.
 import Clang_jll, LLD_jll, wgpu_native_jll
-import Binaryen_jll, p7zip_jll
+import Binaryen_jll
 
 const ROOT = dirname(dirname(@__DIR__))
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
@@ -49,8 +53,23 @@ end
 install(path, folder) = (file = cp(path, joinpath(folder, basename(path)); force = true); println(file, ": ", round(filesize(file) / 1000; digits = 1), " kB"))
 
 if ARGS[1] == "web"
+    include("parts.jl")
+    # Julia copies small functions into each place that calls them, which saves the time of a call. Each reader of a webpage downloads these copies, so
+    # here only functions with a cost of up to 30 are copied, by Julia's estimate of the time that they take. That makes the compressed core 9 % smaller than
+    # with Julia's limit of 100, and a frame takes a few microseconds longer. With a limit of 20, the core grows again.
+    # Some functions in the core for an entry of a matrix have `@inline`: only as a part of their caller do they need no check of the entry's number,
+    # whose error WebAssembly lacks.
+    GPUCompiler.optimization_params(::CompilerJob{<:Any, StaticCompilerParams}) = OptimizationParams(; compilesig_invokes = false, inline_cost_threshold = 30)
+    # The steps of a range are never 0 here, so this needs no error, which WebAssembly lacks.
+    @override function Base.steprange_last(start::Int, step::Int, stop::Int)
+        stop == start && return stop
+        (step > 0) == (stop > start) || return start - step
+        return stop - rem(stop - start, step)
+    end
+
     # Compile functions to a file in `web`. A browser has no functions of the system or of Julia, so the build fails if they call one.
-    function compile_for_web(functions, name; link! = Returns(nothing))
+    ## `parts` says what `save` can leave out of the file: see `write_parts`.
+    function compile_for_web(functions, name; link! = Returns(nothing), parts = [])
         function finish!(program)
             link!(program)
             merge_copies!(program)
@@ -61,16 +80,18 @@ if ARGS[1] == "web"
         target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
         ## StaticCompiler takes the first function for the start of a program, which has no arguments.
         path = compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!)
-        ## Binaryen shortens the code that LLVM made. The linker puts nothing into the first 1024 bytes of the memory, and with `low-memory-unused` Binaryen
-        ## can count on it. `memory-packing` would leave out the zeros between the tables, but gzip stores them in less space than the gaps. The options
-        ## with `strip` leave out the names of the functions, which only a debugger needs.
-        options = `-O3 --low-memory-unused --skip-pass=memory-packing --strip-debug --strip-producers --strip-target-features`
-        small = joinpath(mktempdir(), "$name.wasm")
-        run(`$(Binaryen_jll.wasmopt()) $options $path -o $small`)
-        ## `save` puts the compressed file into a webpage. Level 9 makes it smaller than the usual level, and takes longer, so it is done here.
-        compressed = "$small.gz"
-        run(pipeline(`$(p7zip_jll.p7zip()) a -tgzip -mx9 $compressed $small`; stdout = devnull))
-        install.((small, compressed), joinpath(ROOT, "web"))
+        ## Binaryen shortens the code that LLVM made. It repeats its steps until the code no longer gets shorter (`converge`), and first finds out what
+        ## each function can change (`generate-global-effects`), so that it can move and join more calls. The linker puts nothing into the first
+        ## 1024 bytes of the memory, and with `low-memory-unused` Binaryen can count on it. `memory-packing` would leave out the zeros between the tables, but gzip stores them in less space than the gaps.
+        ## The functions of parts stay functions of their own.
+        separate = ["--no-inline=$(compiled_name(f))_*" for part in parts for f in part.functions]
+        options = `$separate --generate-global-effects -O3 --converge --low-memory-unused --skip-pass=memory-packing --strip-producers`
+        named, small = joinpath(mktempdir(), "named.wasm"), joinpath(mktempdir(), "$name.wasm")
+        run(`$(Binaryen_jll.wasmopt()) $options $path -g -o $named`)
+        ## Only a debugger needs the names of the functions.
+        run(`$(Binaryen_jll.wasmopt()) --strip-debug --strip-target-features $named -o $small`)
+        install(small, joinpath(ROOT, "web"))
+        isempty(parts) || install(write_parts(joinpath(dirname(small), "$name.json"), read(`$(Binaryen_jll.wasmdis()) $named`, String), read(small), parts), joinpath(ROOT, "web"))
     end
     start() = UInt32(0)
     # WebAssembly has no errors of Julia, so the core ends.
@@ -82,16 +103,21 @@ if ARGS[1] == "web"
         return page == typemax(UInt32) ? Address(0) : (page % Address) << 16
     end
     @override ViewerCore.let_go(block::Address) = nothing
-    compile_for_web(ViewerCore.LIBRARY, "core"; link! = program -> LLVM.link!(program, parse(LLVM.Module, """
+    link_memory!(program) = LLVM.link!(program, parse(LLVM.Module, """
         target triple = "wasm32-unknown-unknown"
         declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
         define i32 @grow_memory(i32 %pages) {
           %page = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %pages)
           ret i32 %page
-        }""")))
+        }"""))
+    compile_for_web([ViewerCore.SAVED_LIBRARY; ViewerCore.LIVE_LIBRARY], "core"; link! = link_memory!)
+    ## A new method in place of an `@override`, which would not reach the functions that are already compiled.
+    @eval ViewerCore is_live() = false
+    compile_for_web(ViewerCore.SAVED_LIBRARY, "saved"; link! = link_memory!, parts = ViewerCore.CODE_OF_PARTS)
     ## The core knows nothing about Makie, so these functions have a file of their own.
     include("makie.jl")
-    compile_for_web(MAKIE_FUNCTIONS, "makie")
+    ## A webpage needs only the functions for the cameras that its figures have.
+    compile_for_web(MAKIE_FUNCTIONS, "makie"; parts = [(name = nameof(f), functions = [f], shaders = []) for (f, _) in MAKIE_FUNCTIONS])
 else
     @override ViewerCore.take(bytes::Int) = Address(StaticTools.malloc(bytes))
     @override ViewerCore.let_go(block::Address) = (StaticTools.free(Ptr{Cvoid}(block)); nothing)

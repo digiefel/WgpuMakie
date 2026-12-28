@@ -1,4 +1,4 @@
-// The arrow keys and the two round buttons go to the next rest of the page or the one before: a step of a presentation, a section, or a row of its pictures.
+// The arrow keys go to the next rest of the page or the one before: a step of a presentation, a section, or a row of its pictures.
 import { between, scrolling, still } from './helpers.js'
 
 /** The places of the page that a step goes to, from the top to the bottom. */
@@ -10,7 +10,7 @@ function stops() {
   return [...places, end].map(place => Math.round(between(place, 0, end))).sort((a, b) => a - b).filter((place, k, all) => k === 0 || place - all[k - 1] > 0.3 * innerHeight)
 }
 
-export function steps(up, down) {
+export function followArrowKeys() {
   const root = document.documentElement
   let frame = 0, goal, rest = 0
   // During a movement, the browser must not make each of its pictures end at a rest.
@@ -35,6 +35,8 @@ export function steps(up, down) {
     // During a movement, one more press goes one step farther.
     const from = goal ?? scrollY, places = stops(), next = way > 0 ? places.find(place => place > from + 0.12 * innerHeight) : places.findLast(place => place < from - 0.12 * innerHeight)
     if (next !== undefined) move(next)
+    // The website ends here until the reader plays the transition: see `player.js`.
+    else if (way > 0) document.querySelector('.stops .play')?.click()
   }
   // When the reader's own scrolling ends close to the next picture in its direction, the page goes on to it. The picture that they leave never
   // pulls them back. Their next scroll or touch stops the movement.
@@ -65,10 +67,4 @@ export function steps(up, down) {
     event.preventDefault()
     if (!event.repeat || !frame) go(way)
   })
-  up.addEventListener('click', () => go(-1))
-  down.addEventListener('click', () => go(1))
-  const show = () => { up.disabled = scrollY < 8; down.disabled = scrollY > root.scrollHeight - innerHeight - 8 }
-  addEventListener('scroll', show, { passive: true })
-  addEventListener('resize', show)
-  show()
 }

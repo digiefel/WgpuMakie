@@ -10,7 +10,7 @@
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
-- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~94 kB gzipped renderer), or connect a browser to a running Julia process.
+- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~50–90 kB gzipped renderer), or connect a browser to a running Julia process.
 - **Drop-in Makie workflow:** Build plots with standard `Figure`, `Axis`, and `LScene` APIs—loading `WgpuMakie` activates it automatically.
 
 ## Install
@@ -51,7 +51,7 @@ save("signal.html", fig; title = "Signal") # saves a self-contained webpage
 
 A few basics about windows, options, and output:
 
-- **Options and backends:** Pass screen options (`title`, `size`, `visible`, `px_per_unit`, `scroll`, `toolbar`, `fps`, `folder`) to `WgpuMakie.activate!`, `WgpuMakie.Screen`, `display`, or `save`. Call `WgpuMakie.activate!()` to switch back from another Makie backend.
+- **Options and backends:** Pass screen options (`title`, `size`, `visible`, `px_per_unit`, `scroll`, `toolbar`, `fps`, `folder`, `transition`) to `WgpuMakie.activate!`, `WgpuMakie.Screen`, `display`, or `save`. Call `WgpuMakie.activate!()` to switch back from another Makie backend.
 - **One window or many:** As in GLMakie, `display(fig)` reuses the existing window. Call `display(WgpuMakie.Screen(), fig)` to open a separate window for `fig`.
 - **Supported file formats:** `save` writes PNG, JPEG, and interactive HTML webpages (not SVG or PDF).
 - **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from 2D lines and 3D surfaces to 10 million points, 60 Hz streaming, and GPU particle simulations.
@@ -148,6 +148,14 @@ end
   <img src="docs/pictures/transition.gif" alt="A golden wavefront sweeps left to right across noisy slategray points, gliding them into a royalblue sine curve while the title melts from Measured into Fitted." width="520">
 </p>
 
+You can also transition automatically whenever a window or webpage displays a new figure (without this setting, the new figure appears immediately):
+
+```julia
+WgpuMakie.activate!(transition = 0.3)
+display(fig)
+display(next_fig)
+```
+
 ### Continuous GPU simulations
 
 For continuous GPU simulations, use `Animation` instead of `Transition` and start it without a `do` block: `animation = play!(fig, Shader(plot => Animation(...)))`. The simulation runs entirely on the GPU until you call `close(animation)`.
@@ -199,7 +207,7 @@ save("sky.html", sky; folder = "figures")
 save("diagram.html", diagram; folder = "figures")
 ```
 
-`save` writes `viewer.js` and the large arrays into `figures/`. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
+`save` writes `viewer.js` and the large arrays into `figures/`. The viewer includes only the code those figures need—about 50 kB for lines and text, up to 90 kB for figures that use every feature—and saving another figure into the same folder adds whatever else it needs so all figures keep sharing one viewer. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
 
 Your webpage can draw both figures onto a single canvas:
 
@@ -296,10 +304,10 @@ In a cross-origin `iframe`, Safari throttles `requestAnimationFrame` to 30 FPS u
 
 If your web application keeps a Julia process running, a browser can act as a full interactive WgpuMakie screen where Makie updates axis ticks, layouts, and reactive `Observable`s in real time:
 
-- On the Julia side, call `WgpuMakie.display_in_client(send, fig; size = (800, 600), screen_config...)`. Pass incoming client bytes to `WgpuMakie.receive!(screen, bytes)` and acknowledge applied messages with `WgpuMakie.confirm!(screen, count)` so Julia keeps updates flowing without outpacing the connection.
+- On the Julia side, create a screen with `screen = WgpuMakie.Screen(send; screen_config...)` and call `display(screen, fig)` (and `display(screen, next_fig)` to update or transition to another figure). Pass incoming client bytes to `WgpuMakie.receive!(screen, bytes)`, acknowledge applied messages with `WgpuMakie.confirm!(screen, count)`, and call `close(screen)` to stop updates.
 - On the browser side, import `openViewer` from `page.js` inside `WgpuMakie.web_viewer_folder()`.
 
-See the docstrings of `WgpuMakie.display_in_client`, `WgpuMakie.receive!`, `WgpuMakie.confirm!`, and [`web/page.js`](web/page.js) for the full contract.
+See the docstrings of `WgpuMakie.Screen`, `WgpuMakie.receive!`, `WgpuMakie.confirm!`, and [`web/page.js`](web/page.js) for the full contract.
 
 ## Desktop window controls
 

@@ -133,7 +133,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   check('no errors', !errors.length, ...errors)
 }
 {
-  const { page, errors } = await open('animation', 400, 300), first = await page.screenshot()
+  const { page, errors } = await open('animation-alone', 400, 300), first = await page.screenshot()
   await page.waitForTimeout(500)
   check('an animation runs', await difference(first, await page.screenshot()) > 0.01)
   check('no errors', !errors.length, ...errors)
@@ -269,6 +269,16 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const found = await page.evaluate(([index, left, right]) => figures.limits.content[0].scene.plots[index].dataLimits(left, right), [plot, left, right])
     check(`the limits of a part of ${what}`, found?.join() === expected?.join(), found)
   }
+  const { drawn, error } = await page.evaluate(async () => {
+    const { open } = await import('./one-line/viewer.js'), canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 300 })
+    const viewer = await open(canvas), line = await viewer.load('one-line.html')
+    await viewer.compile(line)
+    viewer.draw(line)
+    return { drawn: canvas.toDataURL().split(',')[1], error: await viewer.load('cameras.html').catch(error => error.message) }
+  })
+  await matches('a viewer for one line shows it', Buffer.from(drawn, 'base64'), 'one-line')
+  const [small, large] = ['one-line', 'figures'].map(name => readFileSync(`${folder}/${name}/viewer.js`).length)
+  check('that viewer is smaller, and a figure that needs more is an error', small < 0.8 * large && typeof error === 'string', small, large, error)
   const prepared = await page.evaluate(async names => {
     const { open } = await import('./figures/viewer.js'), canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 200 })
     const viewer = await open(canvas), both = await Promise.all(names.map(name => viewer.load(`${name}.html`)))

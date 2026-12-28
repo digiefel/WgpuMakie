@@ -36,7 +36,8 @@ env:
   # What a run makes, for the next one.
   BUILT: |
     website/figures
-    web/*.wasm*
+    web/*.wasm
+    web/*.json
     native
 
 jobs:
