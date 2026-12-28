@@ -352,22 +352,14 @@ WgpuMakie.selection(figure)[] = (; axis = content(figure[1, 1]), limits = Rect2d
 """
 selection(figure::Makie.Figure) = get!(() -> Observable{Any}(nothing), figure.attributes, :selection)
 
-# Show the selection of the figure in the window from now on, also while the pointer is in another window.
-function follow_selection!(screen)
-    unfollow_selection!(screen)
-    (isnothing(screen.figure) || !screen.config.toolbar) && return
-    function show(selected)
-        isnothing(screen.tools) && isnothing(selected) && return
-        isnothing(screen.tools) && (screen.tools = Tools(screen))
-        screen.tools.selection, screen.tools.moved = find_points(selected), true
-        mark!(screen.description)
-        return
-    end
-    screen.follows_selection = Makie.on(show, selection(screen.figure))
-    show(selection(screen.figure)[])
+# Draw the rectangle `selected`, or none, over the figure in the window. The rectangle can come from the user, from code or from another window.
+function show_selection!(screen, selected)
+    isnothing(screen.tools) && (isnothing(selected) || !screen.config.toolbar) && return
+    isnothing(screen.tools) && (screen.tools = Tools(screen))
+    screen.tools.selection, screen.tools.moved = find_points(selected), true
+    mark!(screen.description)
     return
 end
-unfollow_selection!(screen) = (isnothing(screen.follows_selection) || Makie.off(screen.follows_selection); screen.follows_selection = nothing)
 find_points(::Nothing) = nothing
 function find_points((; axis, limits))
     forth = Makie.transform_func(axis.scene)

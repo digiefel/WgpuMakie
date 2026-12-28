@@ -164,8 +164,8 @@ mutable struct Screen <: Makie.MakieScreen
     services::NamedTuple
     # The tools over the figure, once the user has moved the pointer there or the figure has a selection.
     tools::Union{Nothing, Tools}
-    # The observer of the selection of the figure: see `follow_selection!`.
-    follows_selection::Any
+    # What Makie's `on` gives for the selection of the figure, to stop it with `off`.
+    selection_listener::Any
     # How many frames the window draws in a second, if the user wants to see it.
     rate::Union{Nothing, FrameRate}
     # The elevation and the azimuth of each 3D axis before the user turned it.
@@ -242,7 +242,9 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         ## A webpage decides itself whether it is visible.
         screen.config.visible || !isnothing(screen.page) || return screen
         isnothing(screen.window) && open_window!(screen)
-        follow_selection!(screen)
+        if !isnothing(screen.figure) && isnothing(screen.selection_listener)
+            screen.selection_listener = Makie.on(selected -> show_selection!(screen, selected), selection(screen.figure); update = true)
+        end
         Makie.events(scene).window_open[] = true
         take_events!(screen)
         tell_library!(screen)
@@ -321,9 +323,9 @@ wants_less_motion(::Desktop.Window) = false
 function leave!(screen::Screen)
     scene = screen.scene
     unfollow!(screen.tools)
-    unfollow_selection!(screen)
+    isnothing(screen.selection_listener) || Makie.off(screen.selection_listener)
     isnothing(screen.unseen) || empty!(screen.unseen)
-    screen.scene = screen.figure = screen.tools = screen.rate = screen.unseen = nothing
+    screen.scene = screen.figure = screen.tools = screen.rate = screen.unseen = screen.selection_listener = nothing
     empty!(screen.views)
     isnothing(scene) && return
     filter!(other -> other !== screen, scene.current_screens)
