@@ -118,22 +118,16 @@ function viewer_array(core::Address, state::UInt32, number::UInt32)
 end
 
 """
-The user did something over the figure `state`: see `take_event!` for the rest. Returns three numbers of 64 bits as an answer does: the address of the events that
-follow, how many there are, each with 4 numbers of 64 bits, and what comes next:
-
-    0    nothing
-    1    the figure has moved, so it needs a new frame
-    2    contents coast, or keys move a camera, so each frame needs an event `REST` before it
+The number of the scene that the user can move at a place of the last frame of `viewer_draw_now`, or 0. The place is in pixels from the upper left corner.
 """
-function viewer_user(core::Address, state::UInt32, kind::UInt32, code::Int32, x::Float64, y::Float64, px::Float64, now::Float64)
-    core = At{Core}(core)
-    user = core.user
-    user.state = state % Int
-    step = user.step
-    answers = take_event!(core, kind % Int, code % Int, x, y, px, now)
-    store!(address(core.answer), Answer(place_of(answers, 1), length(answers), (is_live() ? user.coasts : movements(core) != 0) ? 2 : user.step != step ? 1 : 0))
-    return address(core.answer)
-end
+viewer_movable(core::Address, x::Float64, y::Float64) = movable_scene(At{Core}(core), x, y) % UInt32
+"Move what the scene `number` shows by `x` pixels to the right and `y` pixels down, before Makie does. `step` is the number of this step: see `move.jl`."
+viewer_shift(core::Address, step::UInt32, number::UInt32, x::Float64, y::Float64) = shift_scene!(At{Core}(core), step % Int, number % Int, x, y)
+"How long the contents of the scene `number` move on after a finger lifts, in seconds, or 0 if they are no contents that scroll."
+viewer_coast_time(core::Address, number::UInt32) = coast_time(At{Core}(core), number % Int)
+"Show `x_step` times the width and `y_step` times the height of the scene `number`, before Makie does. The point at (`x`, `y`) stays where it is."
+viewer_zoom(core::Address, step::UInt32, number::UInt32, x_step::Float64, y_step::Float64, x::Float64, y::Float64) =
+    zoom_scene!(At{Core}(core), step % Int, number % Int, x_step, y_step, x, y)
 
 """
 Write the commands that find how far away the figure `state` is at the pixel `x`, `y` of the last frame of `viewer_draw`, counted from its upper left corner. Only
@@ -153,11 +147,14 @@ const SAVED_LIBRARY = [
     (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
-    (viewer_user, (Address, UInt32, UInt32, Int32, Float64, Float64, Float64, Float64)), (viewer_depth, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)),
+    (viewer_depth, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)),
 ]
 # These are only for a figure that a running Julia keeps up to date:
 const LIVE_LIBRARY = [
     (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
+    (viewer_movable, (Address, Float64, Float64)), (viewer_shift, (Address, UInt32, UInt32, Float64, Float64)),
+    (viewer_coast_time, (Address, UInt32)),
+    (viewer_zoom, (Address, UInt32, UInt32, Float64, Float64, Float64, Float64)),
 ]
 # A browser never asks for the numbers of the pieces or for the parts of a figure, so its cores lack these functions.
 const LIBRARY = [SAVED_LIBRARY; LIVE_LIBRARY; (viewer_parts, (Address, UInt32)); (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32))]

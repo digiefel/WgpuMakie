@@ -85,17 +85,23 @@ export async function open(canvas) {
     },
     /**
      * Let the user turn, move and zoom the scenes of a figure that have a camera of Makie, with the mouse and with fingers over `element`, which the
-     * canvas fills. `gestures.jl` has a table of what does what. `later` has to draw the figure. The viewer calls it after each change, which can be often
+     * canvas fills. `control.js` has a table of what does what. `later` has to draw the figure. The viewer calls it after each change, which can be often
      * before the next frame.
      *
      * One finger that moves up or down still scrolls the webpage. After a start to the side, it moves the scene in all directions.
+     *
+     * The movements call `rotate`, `translate`, `zoom` and `change` of the scene. To make one of them do something else, give the scene a function of your own in its place. With this one, the
+     * scene shows at most 100 units of the data from left to right:
+     *
+     *     const zoom = scene.zoom.bind(scene)
+     *     scene.zoom = (step, at) => { if (step * scene.unit[0] * scene.area[2] < 100) zoom(step, at) }
      *
      * @param {Figure} figure
      * @param {HTMLElement} element
      * @param {() => void} later
      */
     control(figure, element, later) {
-      if (figure.cameras.size) controlScenes(figure, element, later, canvas, core, ended.signal)
+      if (figure.cameras.size) controlScenes(figure, element, canvas, ended.signal, later, core)
     },
     /** Give all memory back. */
     close() { ended.abort(); core.close() },
@@ -124,7 +130,12 @@ class Block {
   }
 }
 
-/** A part of the figure with a camera of its own. It has `plots`, and `children`, the scenes inside it. `area` is its place in the figure: left, bottom, width and height. */
+/**
+ * A part of the figure with a camera of its own. It has `plots`, and `children`, the scenes inside it. `area` is its place in the figure: left, bottom, width and height.
+ *
+ * `controls` says which buttons and keys do what, and how fast, with the names that these settings have in Makie's `Camera3D` and `Camera2D`. The numbers of the buttons and keys are those of
+ * Makie too, for example `scene.controls.rotation_button = 2` for the middle button. `false` switches a movement off.
+ */
 class Scene {
   #viewer
   #camera
@@ -133,7 +144,8 @@ class Scene {
     this.#viewer = viewer
     this.#camera = camera
     this.#known = ['limits', 'eyeposition', 'lookat', 'upvector'].filter(name => name in values)
-    if (camera) viewer.cameras.set(camera.number, { scene: this, camera, move: (...given) => this.#move(...given), project: () => this.#makie(camera.settings) })
+    // `control.js` moves the camera also in ways that a scene has no function for. While keys or a drag do, `camera` has the `axes` that are held, a bit for each, and the place of the `mouse`.
+    if (camera) viewer.cameras.set(this, { camera, move: (...given) => this.#move(...given), project: () => this.#makie(camera.settings) })
     // A block finds its scene by its place in this list.
     scenes.push(this)
     Object.assign(this, values, { plots: plots.map(plot => new Plot(plot, viewer)), children: children.map(child => new Scene(child, viewer, scenes)) })
@@ -154,7 +166,7 @@ class Scene {
   }
 
   // The next three do what Makie's functions `rotate_cam!`, `translate_cam!` and `zoom!` do in Julia, with the same numbers. A drag, a scroll or
-  // inertia is a series of such small steps: see `control`.
+  // inertia is a series of such small steps: see `control.js`.
   /**
    * Turn a 3D scene, as `rotate_cam!(scene, Vec3d(x, y, z))` does. The angles are in radians: `x` is up and down, `y` is to the sides, and `z` is
    * around the direction of view.
@@ -165,7 +177,8 @@ class Scene {
    */
   rotate(x, y, z = 0) {
     if (this.limits) fail('A flat scene does not turn.')
-    this.#move('rotate', x, y, z, this.#camera?.has_fixed_axis, this.#camera?.is_around_lookat)
+    const { has_fixed_axis, is_around_lookat, axes = 0, circles, mouse = [0, 0] } = this.#camera ?? {}
+    this.#move('rotate', x, y, z, has_fixed_axis, is_around_lookat, axes, circles, ...mouse)
   }
   /**
    * Move the camera to the right, up, and in a 3D scene also backwards, as `translate_cam!(scene, camera, Vec3d(x, y, z))` does. The numbers are lengths in the
@@ -178,7 +191,7 @@ class Scene {
    * @param {number} [z]
    */
   translate(x, y, z = 0) {
-    this.limits ? this.#move('translate_flat', x, y) : this.#move('translate', x, y, z)
+    this.limits ? this.#move('translate_flat', x, y) : this.#move('translate', x, y, z, this.#camera?.axes)
   }
   /**
    * Show `step` times as much, as `zoom!(scene, step)` does: 0.9 zooms in, and 1.1 zooms out. In a flat scene, `step` can also be two numbers, for
@@ -192,7 +205,7 @@ class Scene {
     const [left, bottom, width, height] = this.area, [x, y] = at ?? [left + width / 2, bottom + height / 2]
     if (this.limits) return this.#move('zoom_flat', ...Array.isArray(step) ? step : [step, step], x - left, y - bottom)
     if (Array.isArray(step)) fail('A 3D scene zooms by one number.')
-    this.#move('zoom', step, x - left, y - bottom, this.#camera?.is_perspective)
+    this.#move('zoom', step, x - left, y - bottom, this.#camera?.is_perspective, !!at && this.controls?.cad)
   }
   /** The width and the height in the data that one unit of the figure shows. In a 3D scene, this is so at the point that the camera looks at. */
   get unit() {

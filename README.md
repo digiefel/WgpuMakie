@@ -94,7 +94,7 @@ save("diagram.html", diagram; folder = "figures")
 ```
 
 `save` puts the viewer into this folder, and the large arrays of the figures. The viewer holds only the code that its figures need: about 50 kB for
-lines and text, and 97 kB for figures that together use everything. When you save another figure into the folder, `save` adds what that figure needs, so
+lines and text, and 95 kB for figures that together use everything. When you save another figure into the folder, `save` adds what that figure needs, so
 all of them keep sharing one viewer. Figures with equal arrays share their files, and on one canvas also
 the memory of the graphics card. Each of the two webpages still shows its figure, but needs a web server, because browsers load no files from the disk.
 Your webpage draws both on one canvas:
@@ -189,25 +189,38 @@ A scene has three functions that move its camera. They run Makie's own code, so 
 Makie has the last two only for 3D scenes, and WgpuMakie adds them for flat scenes with `cam2d!`. JavaScript can also give `zoom` the point of the
 figure that stays where it is, and Julia takes the place of the mouse with `zoom!(scene, camera, 0.9, false, true)`.
 
-Each function is one step, and your code decides which steps a movement of the user makes. For example, a drag with inertia in JavaScript, where `right` and
-`up` are the last movement of the pointer in units of the figure:
+With `viewer.control(figure, canvas, later)`, the mouse, fingers and keys move the scenes as in the webpage that `save` writes. `later` is your function that draws the figure
+again. The buttons, keys and speeds are in `controls` of a scene, with Makie's names and numbers:
 
 ```js
-const drag = (right, up) => { scene.rotate(0.008 * up, -0.008 * right); viewer.draw(figure) }
-function glide(right, up) {                                         // when the user lets go
-  if (Math.hypot(right, up) < 0.1) return
-  drag(right, up)
-  requestAnimationFrame(() => glide(0.95 * right, 0.95 * up))
-}
+viewer.control(figure, canvas, () => viewer.draw(figure))
+scene.controls.rotation_button = 2                                  // turn with the middle button, `Mouse.middle` in Makie
+scene.controls.mouse_zoomspeed = 0.5
+```
+
+These movements call the functions of the table. So if you give a scene a function of your own in place of one of them, you change what the movement does, and all others stay as
+they are. For example, this scene shows at most 100 units of the data from left to right, and goes on to turn after the user lets go:
+
+```js
+const zoom = scene.zoom.bind(scene), rotate = scene.rotate.bind(scene)
+scene.zoom = (step, at) => { if (step * scene.unit[0] * scene.area[2] < 100) zoom(step, at) }
+
+let last = [0, 0]
+scene.rotate = (x, y) => { last = [x, y]; rotate(x, y) }
+canvas.addEventListener('pointerup', function glide() {
+  last = last.map(angle => 0.95 * angle)
+  if (Math.hypot(...last) < 0.001) return
+  rotate(...last)
+  viewer.draw(figure)
+  requestAnimationFrame(glide)
+})
 ```
 
 If your webpage is shown inside another website, in an `iframe`, Safari calls `requestAnimationFrame` only 30 times per second until the user's first tap or
 click. The function `later` in `web/saved.js` asks for each frame in another way, which gives 60 FPS there from the start.
 
 `scene.unit` has the width and the height in the data that one unit of the figure shows, so `scene.translate(-right * scene.unit[0], -up * scene.unit[1])`
-moves a scene with the pointer. `viewer.control(figure, element, later)` does all this for the mouse and for fingers over
-`element`, and calls your function `later` when the figure has to be drawn again. The script of the webpage that `save` writes, `web/saved.js`, uses it, and is a
-good start for your own.
+moves a scene with the pointer. The script of the webpage that `save` writes, `web/saved.js`, is a good start for your own.
 
 The limits and the size of an `Axis` can't change in a saved figure, since Makie computes its ticks and its layout in Julia.
 

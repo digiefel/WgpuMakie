@@ -338,6 +338,38 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   }, ['prepared-first', 'prepared-second'])
   await matches('two figures whose shaders are compiled together: the first', Buffer.from(prepared[0], 'base64'), 'prepared-first')
   await matches('two figures whose shaders are compiled together: the second', Buffer.from(prepared[1], 'base64'), 'prepared-second')
+  // A webpage changes what the user's movements do: another button turns the scene, it goes on to turn after that, and it zooms out only so far.
+  {
+    const [at, wide] = await page.evaluate(async () => {
+      const { open } = await import('./figures/viewer.js'), canvas = Object.assign(document.createElement('canvas'), { width: 600, height: 300 })
+      canvas.style.cssText = 'position: fixed; left: 0; top: 0'
+      document.body.append(canvas)
+      const viewer = await open(canvas), figure = await viewer.load('cameras.html'), scene = window.scene = figure.content[0].scene
+      const rotate = scene.rotate.bind(scene), zoom = scene.zoom.bind(scene)
+      viewer.control(figure, canvas, () => viewer.draw(figure))
+      scene.controls.rotation_button = 2
+      window.last = [0, 0]
+      scene.rotate = (x, y) => { last = [x, y]; rotate(x, y) }
+      scene.zoom = (step, at) => { if (step < 1) zoom(step, at) }
+      window.glide = () => rotate(...last)
+      const [left, low, width, height] = scene.area
+      return [[left + width / 2, 300 - low - height / 2], scene.unit[0]]
+    })
+    const eye = () => page.evaluate(() => scene.eyeposition), first = await eye()
+    await page.mouse.move(...at)
+    await page.mouse.wheel(0, 300)
+    await page.mouse.down()
+    await page.mouse.move(at[0] + 10, at[1])
+    await page.mouse.up()
+    check('a webpage keeps the left button from turning a scene, and a scroll from zooming out', (await eye()).join() === first.join() && await page.evaluate(() => scene.unit[0]) === wide)
+    await page.mouse.down({ button: 'middle' })
+    await page.mouse.move(at[0] + 20, at[1])
+    await page.mouse.up({ button: 'middle' })
+    const after = await eye()
+    await page.evaluate(() => glide())
+    check('the middle button turns it, and the webpage goes on', after.join() !== first.join() && (await eye()).join() !== after.join())
+    await page.evaluate(() => document.querySelectorAll('canvas')[1].remove())
+  }
   const wait = () => page.waitForTimeout(300)
   const point = 'figures.animation.content[0].scene.plots[0].positions.then(points => [points[0], points[1]])', [x, y] = await page.evaluate(point)
   await show('() => [animation]')

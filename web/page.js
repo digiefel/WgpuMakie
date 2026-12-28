@@ -4,16 +4,14 @@
 //     receive!          ◀─ bytes ─── page.js ◀── send ───── mouse, keyboard, fingers, size
 //
 // Julia does everything else, such as the new limits of an axis after a zoom. `page.jl` has the other side. Only when fingers move an axis, the core shows
-// it at once, before the answer of Julia: see `gestures.jl`, which decides what the fingers mean.
+// it at once, before the answer of Julia: see `move.jl`. `gestures.js` decides what the fingers mean.
 import { openFigure } from './core.js'
-import { KEYS, listen, listenToKeys } from './user.js'
+import { KEY, KEYS, listen, listenToKeys } from './gestures.js'
 import { onPixels } from './pixels.js'
 
 // What happened, as numbers: see `MEANINGS` in `window.jl`. Each event has 4 numbers of 64 bits: its kind, a code, x and y.
-// `gestures.jl` adds those of the mouse and the fingers.
-const SCALE = 0, SIZE = 1, TEXT = 5, INSIDE = 6, FOCUS = 7
-// Events for `gestures.jl`: the browser takes the fingers away, and time passes.
-const CANCEL = 17, REST = 18
+// `gestures.js` has those of the mouse and the keyboard.
+const SCALE = 0, SIZE = 1, TEXT = 5, INSIDE = 6, FOCUS = 7, SHIFT = 11, ZOOM = 12, STEPS = 13
 
 /**
  * Show a figure in `element`, in place of what it holds, at the size of `element`.
@@ -37,18 +35,9 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const listening = new AbortController(), { signal } = listening
 
   // All events until the next frame go to Julia as one message.
-  let events = [], count = 0, confirmed = 0, frame = 0, changed = false, plays = false, coasts = false
-  const tell = (kind, code = 0, x = 0, y = 0) => { events.push(kind, code, x, y); later() }
+  let events = [], step = 0, told = 0, count = 0, confirmed = 0, frame = 0, changed = false, plays = false
+  const tell = (kind, code = 0, x = 0, y = 0) => { events.push(kind, code, x, y); later(); return true }
   const later = () => { frame ||= requestAnimationFrame(show) }
-  // The mouse and the fingers. The core shows at once what it can, and says what Julia has to know.
-  const user = (...event) => {
-    const { events: more, next } = figure.user(1, ...event)
-    events.push(...more)
-    changed ||= next > 0
-    coasts = next === 2
-    later()
-    return true
-  }
   // A new size clears the canvas, so the browser draws at once with the last layout, and again when that of Julia comes.
   let fitted = ''
   const fit = () => {
@@ -64,16 +53,17 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   const show = () => {
     frame = 0
     fit()
-    if (coasts) user(REST)
+    const coasts = coast(performance.now())
     if ((changed || plays) && count) plays = figure.draw(devicePixelRatio)
     changed = false
     if (plays || coasts) later()
     if (count > confirmed) applied(confirmed = count)
+    if (step > told) events.push(STEPS, told = step, 0, 0)
     if (events.length) send(new Uint8Array(Float64Array.from(events).buffer))
     events = []
   }
   // Another figure has nothing of what the fingers hold.
-  const restart = () => { user(CANCEL); figure.restart() }
+  const restart = () => { cancel(); figure.restart() }
   const receive = messages => {
     // A message can still be under way when the figure closes.
     if (signal.aborted) return
@@ -106,7 +96,23 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   //     500 ms             503 ms                                  17
   //
   // Julia sends the next changes before the browser has confirmed the ones before, so a delay doesn't lower the rate.
-  listen(canvas, canvas, signal, user, event => event.ctrlKey && !held.has(KEYS.ControlLeft) && !held.has(KEYS.ControlRight))
+  const { coast, cancel } = listen(canvas, canvas, signal, {
+    tell,
+    movable: figure.movable,
+    coastTime: figure.coastTime,
+    // The core shows each step at once, and Julia takes the same one later.
+    shift(scene, by) { figure.shift(++step, scene, by); tell(SHIFT, scene, ...by); changed = true },
+    zoom(scene, steps, at) { figure.zoom(++step, scene, steps, at); tell(ZOOM, scene, ...steps); changed = true },
+    // A click with Ctrl shows everything.
+    tap(click, isSecond) {
+      if (isSecond) tell(KEY, KEYS.ControlLeft, 1)
+      click()
+      if (isSecond) tell(KEY, KEYS.ControlLeft, 0)
+    },
+    isPinch: event => event.ctrlKey && !held.has(KEYS.ControlLeft) && !held.has(KEYS.ControlRight),
+  })
+  // After a flick, contents coast.
+  on(canvas, 'pointerup', later)
   const { held, press, release } = listenToKeys(signal, tell)
   on(canvas, 'keydown', event => {
     press(event)

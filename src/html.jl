@@ -18,7 +18,7 @@
 #                  └──▶ figures/a51c07….png        the picture of a figure
 #
 # The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
-# reader can turn, move and zoom scenes without an axis (see `gestures.jl` of the core), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
+# reader can turn, move and zoom scenes without an axis (see `control.js`), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
 # load the same file with the viewer, and draw it in its own way: see `figures.js`.
 #
 # TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a browser, because Makie computes their ticks and lines anew each time, in
@@ -190,8 +190,8 @@ end
 camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
-    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = (),
-        controls = object(; presses = steps_of((; turns = false, shifts = camera.panbutton[], zooms = camera.zoombutton[])), speeds = (1, 1, -log(1 - camera.zoomspeed[]) / STEPS_PER_SCROLL, true))))
+    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()),
+        controls = object(; panbutton = presses(camera.panbutton[]), zoombutton = presses(camera.zoombutton[]), zoomspeed = camera.zoomspeed[]))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings, controls) = camera
@@ -199,11 +199,12 @@ function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
         camera = object(; number, settings = camera_name(camera), lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
             is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat,
-            is_cad = settings.cad[], is_static = settings.clipping_mode[] === :static, is_adaptive = settings.clipping_mode[] === :adaptive, limits = limits_of_scene(scene),
-            circles = sum(settings.circular_rotation[] .* (1, 2, 4)), key_speeds = (settings.keyboard_translationspeed[], settings.keyboard_rotationspeed[], settings.keyboard_zoomspeed[]),
-            controls = object(; presses = steps_of(map(name -> controls[name][], CONTROLS)),
-                speeds = (settings.mouse_rotationspeed[], settings.mouse_translationspeed[], log(1 + 0.1 * settings.mouse_zoomspeed[]) / STEPS_PER_SCROLL, settings.zoom_shift_lookat[] || settings.cad[]))))
+            is_static = settings.clipping_mode[] === :static, is_adaptive = settings.clipping_mode[] === :adaptive, limits = limits_of_scene(scene),
+            circles = sum(settings.circular_rotation[] .* (1, 2, 4))),
+        controls = object(; (name => presses(setting[]) for (name, setting) in controls)..., (name => settings[name][] for name in SPEEDS)...))
 end
+# Makie's settings of a `Camera3D` that `control.js` reads by their names, besides the keys and buttons.
+const SPEEDS = (:mouse_rotationspeed, :mouse_translationspeed, :mouse_zoomspeed, :keyboard_rotationspeed, :keyboard_translationspeed, :keyboard_zoomspeed, :cad, :zoom_shift_lookat)
 # The box that Makie's `center!(scene)` shows, from its lowest corner on, with its widths. Without data, it has no size, and then `update_cam!` does nothing.
 function limits_of_scene(scene)
     box = Makie.boundingbox(scene, Makie.not_in_data_space)
@@ -211,26 +212,14 @@ function limits_of_scene(scene)
     margin = 0.01 .* Makie.widths(box)
     return [minimum(box) .- margin; Makie.widths(box) .+ 2margin]
 end
-# A wheel scrolls a webpage by about 100 pixels at a time, for which `web/user.js` counts 2.5 steps. Makie counts one, and zooms by `(1 - zoomspeed)` for it, or in
-# 3D by `1 / (1 + 0.1 * mouse_zoomspeed)`.
-const STEPS_PER_SCROLL = 2.5
-# The settings of a `Camera3D` that say which keys and buttons do what, in the order of `gestures.jl` and of `MOVEMENTS` in `gen/core/makie.jl`.
-const CONTROLS = (:rotation_button, :translation_button, :scroll_mod, :reset, :reposition_button, :fix_x_key, :fix_y_key, :fix_z_key, :right_key, :left_key, :up_key, :down_key, :backward_key,
-    :forward_key, :tilt_up_key, :tilt_down_key, :pan_left_key, :pan_right_key, :roll_counterclockwise_key, :roll_clockwise_key, :zoom_out_key, :zoom_in_key, :increase_fov_key, :decrease_fov_key)
-# These settings as the core reads them: see `is_on` in `gestures.jl`. A flat scene has only the first three.
-function steps_of(settings)
-    settings = (settings..., ntuple(Returns(false), length(CONTROLS) - length(settings))...)
-    return reduce(vcat, ([length(steps); steps] for steps in map(steps_of_setting, settings)))
-end
-# These are not keys: `is_on` has a copy of the numbers.
-const SIGNS = (off = 1000, on = 1001, and = 1002, or = 1003, not = 1004, exactly = 1005)
-steps_of_setting(is_on::Bool) = [is_on ? SIGNS.on : SIGNS.off]
-steps_of_setting(button::Union{Keyboard.Button, Mouse.Button}) = [Int(button)]
-steps_of_setting(both::Makie.And) = [steps_of_setting(both.left); steps_of_setting(both.right); SIGNS.and]
-steps_of_setting(either::Makie.Or) = [steps_of_setting(either.left); steps_of_setting(either.right); SIGNS.or]
-steps_of_setting(other::Makie.Not) = [steps_of_setting(other.x); SIGNS.not]
-steps_of_setting(all::Union{Set, Vector, Tuple}) = foldl((steps, one) -> [steps; steps_of_setting(one); SIGNS.and], all; init = steps_of_setting(true))
-steps_of_setting(only::Makie.Exclusively) = [steps_of_setting(only.x); SIGNS.exactly + length(only.x); SIGNS.and]
+# A setting that says what has to be down, for example `["and", 340, ["or", 0, 1]]` for `Keyboard.left_shift & (Mouse.left | Mouse.right)`. The numbers are those of Makie.
+presses(is_on::Bool) = is_on
+presses(button::Union{Keyboard.Button, Mouse.Button}) = Int(button)
+presses(both::Makie.And) = ("and", presses(both.left), presses(both.right))
+presses(either::Makie.Or) = ("or", presses(either.left), presses(either.right))
+presses(other::Makie.Not) = ("not", presses(other.x))
+presses(all::Union{Set, Vector, Tuple}) = ("and", map(presses, collect(all))...)
+presses(only::Makie.Exclusively) = ("only", map(presses, collect(only.x))...)
 # The function of `gen/core/makie.jl` for a camera with these settings.
 camera_name(camera::Makie.Camera3D) = "camera_$(camera.settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic")_$(camera.settings.clipping_mode[])"
 

@@ -33,15 +33,14 @@ function shift_scene!(core::At{Core}, step::Int, number::Int, x::Float64, y::Flo
 end
 const SHIFTS, ZOOMS, SCROLLS = 1, 2, 3
 
-"The number of the scene at a place of the frame that a finger can move, or 0. The place is in pixels from the upper left corner."
-movable_scene(core::At{Core}, x::Float64, y::Float64) = scene_at(scene -> (can_shift(scene) || can_scroll(scene)) && !takes_drags(core, scene, x, y), core, x, y)
-can_shift(scene::At{Scene}) = scene.moves != (0, 0, 0, 0)
-function scene_at(has::Has, core::At{Core}, x::Float64, y::Float64) where {Has}
-    figure, found = core.states[core.user.state], 0
+"The number of the scene at a place of the frame that the user can move, or 0. The place is in pixels from the upper left corner."
+function movable_scene(core::At{Core}, x::Float64, y::Float64)
+    figure, found = core.states[1], 0
     for i in figure.order
         scene = figure.scenes[i]
+        scene.exists && scene.visible && (scene.moves != (0, 0, 0, 0) || can_scroll(scene)) || continue
         ## The last one lies above the others.
-        scene.exists && scene.visible && is_at(core, scene.shown, x, y) && has(scene) && (found = i)
+        is_at(core, scene.shown, x, y) && !takes_drags(core, scene, x, y) && (found = i)
     end
     return found
 end
