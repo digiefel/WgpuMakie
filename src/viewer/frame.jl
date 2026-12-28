@@ -212,9 +212,9 @@ function append_lights!(numbers::List{Float32}, scene::At{Scene})
         ## A light that turns with the camera has a direction as the camera sees it.
         numbers[first + 4] == TURNS || continue
         view = times(inverse(map(Float64, scene.projection)), map(Float64, scene.projectionview))
-        back = inverse(ntuple(k -> k in (4, 8, 12, 13, 14, 15) ? 0.0 : k == 16 ? 1.0 : view[k], Val(16)))
+        back = inverse(ntuple(@inline(k -> k in (4, 8, 12, 13, 14, 15) ? 0.0 : k == 16 ? 1.0 : view[k]), Val(16)))
         x, y, z = Float64(numbers[first + 9]), Float64(numbers[first + 10]), Float64(numbers[first + 11])
-        turned = ntuple(k -> back[k] * x + back[k + 4] * y + back[k + 8] * z, Val(3))
+        turned = ntuple(@inline(k -> back[k] * x + back[k + 4] * y + back[k + 8] * z), Val(3))
         size = root(turned[1]^2 + turned[2]^2 + turned[3]^2)
         for k in 1:3
             numbers[first + 8 + k] = Float32(turned[k] / size)
@@ -256,6 +256,7 @@ function cut(matrix::Matrix4, whole::Rectangle, seen::Rectangle)
     scale = (w / cw, h / ch)
     shift = ((2x + w - 2cx) / cw - 1, 1 - (2y + h - 2cy) / ch)
     return ntuple(Val(16)) do i
+        @inline
         row, column = (i - 1) & 3 + 1, (i - 1) >> 2
         row > 2 ? matrix[i] : scale[row] * matrix[i] + shift[row] * matrix[4column + 4]
     end
@@ -263,6 +264,7 @@ end
 
 # The product of two matrices.
 @noinline times(a::Matrix4, b::Matrix4) = ntuple(Val(16)) do i
+    @inline
     row, column = (i - 1) & 3 + 1, 4 * ((i - 1) >> 2)
     a[row] * b[column + 1] + a[row + 4] * b[column + 2] + a[row + 8] * b[column + 3] + a[row + 12] * b[column + 4]
 end
