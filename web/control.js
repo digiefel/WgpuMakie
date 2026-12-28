@@ -5,8 +5,8 @@
 //     left button of a mouse         turns              zooms to a rectangle, as in an `Axis`
 //     right button                   moves              moves
 //     scroll                         zooms              zooms
+//     double click                   shows all data      shows it as at the start
 //     click with Ctrl held           shows all data
-//     double click                   shows it as at the start
 //
 // These are the defaults. `scene.controls` has the settings of Makie's camera by their names. Buttons and keys have the numbers of Makie, for example 0, 1 and 2 for the left, right and middle
 // button. `save` writes `Keyboard.left_shift & Mouse.left` as `['and', 340, 0]`.
@@ -15,12 +15,11 @@ import { BUTTON, KEY, LEFT, MOVE, PINCH, SCROLL, listen } from './gestures.js'
 /** Let the user move the scenes of `figure`, which `canvas` shows. `later` has to draw it. */
 export function controlScenes({ size, scene: whole }, canvas, signal, later) {
   const all = scene => [scene, ...scene.children.flatMap(all)]
-  const starts = new Map(all(whole).filter(({ limits, eyeposition }) => limits || eyeposition)
-    .map(scene => [scene, scene.limits ? { limits: scene.limits } : (({ eyeposition, lookat, upvector, fov, near, far }) => ({ eyeposition, lookat, upvector, fov, near, far }))(scene)]))
+  const scenes = all(whole).filter(({ limits, eyeposition }) => limits || eyeposition), starts = new Map(scenes.map(scene => [scene, scene.limits]))
   // Places in a figure count from its lower left corner. A scene inside another one comes after it.
   const sharpness = () => Math.min(canvas.width / size[0], canvas.height / size[1])
   const inFigure = ([x, y]) => [(x - canvas.width / 2) / sharpness() + size[0] / 2, (canvas.height / 2 - y) / sharpness() + size[1] / 2]
-  const sceneAt = ([x, y]) => [...starts.keys()].findLast(({ area }) => x >= area[0] && x <= area[0] + area[2] && y >= area[1] && y <= area[1] + area[3])
+  const sceneAt = ([x, y]) => scenes.findLast(({ area }) => x >= area[0] && x <= area[0] + area[2] && y >= area[1] && y <= area[1] + area[3])
 
   // The keys and buttons that are down, by their numbers.
   const down = new Set()
@@ -34,7 +33,7 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
 
   // Where the mouse is, the scene that the user has clicked last, what a drag does there, and where it began.
   let mouse = [0, 0], scene, action, corner, clicked = 0
-  const showAll = () => { scene.center(); later() }
+  const showAll = () => { scene.limits ? scene.change({ limits: starts.get(scene) }) : scene.center(); later() }
   const shift = (scene, right, up) => {
     const { unit, controls: { mouse_translationspeed: speed = 1 } } = scene
     scene.translate(-right * speed * unit[0], -up * speed * unit[1], 0, axes(scene))
@@ -107,7 +106,7 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
         action = undefined
         if (!scene || String(corner) !== String(mouse)) return
         const now = performance.now()
-        if (now - clicked < 350) { scene.change(starts.get(scene)); later() }
+        if (now - clicked < 350) showAll()
         clicked = now
         return
       }
@@ -116,8 +115,7 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
       corner = mouse
       if (!scene) return
       const { rotation_button, translation_button, panbutton, reset: shows } = scene.controls
-      // This press isn't the first or second of a double click.
-      if (isOn(shows)) { showAll(); corner = undefined }
+      if (isOn(shows)) showAll()
       else action = isOn(translation_button ?? panbutton) ? 'move' : isOn(rotation_button) ? 'turn' : scene.limits && button === LEFT && 'select'
     },
     [KEY](key, isDown) {

@@ -77,7 +77,7 @@ if ARGS[1] == "web"
             isempty(missing_functions) || error("A browser does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
         end
         exports = ["--export=$(nameof(f))" for (f, _) in functions]
-        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports --allow-undefined`), retarget = true)
+        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
         ## StaticCompiler takes the first function for the start of a program, which has no arguments.
         path = compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!)
         ## Binaryen shortens the code that LLVM made. It repeats its steps until the code no longer gets shorter (`converge`), and first finds out what
