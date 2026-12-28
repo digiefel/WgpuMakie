@@ -243,7 +243,7 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         screen.config.visible || !isnothing(screen.page) || return screen
         isnothing(screen.window) && open_window!(screen)
         if !isnothing(screen.figure) && isnothing(screen.selection_listener)
-            screen.selection_listener = Makie.on(selected -> show_selection!(screen, selected), selection(screen.figure); update = true)
+            screen.selection_listener = Makie.on(selected -> highlight_selection!(screen, selected), selection(screen.figure); update = true)
         end
         Makie.events(scene).window_open[] = true
         take_events!(screen)

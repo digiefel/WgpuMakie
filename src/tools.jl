@@ -352,8 +352,8 @@ WgpuMakie.selection(figure)[] = (; axis = content(figure[1, 1]), limits = Rect2d
 """
 selection(figure::Makie.Figure) = get!(() -> Observable{Any}(nothing), figure.attributes, :selection)
 
-# Draw the rectangle `selected`, or none, over the figure in the window. The rectangle can come from the user, from code or from another window.
-function show_selection!(screen, selected)
+# Highlight the selection in the window: the next frame has the rectangle, and a ring around each point in it. Without a selection, the highlight goes away.
+function highlight_selection!(screen, selected)
     isnothing(screen.tools) && (isnothing(selected) || !screen.config.toolbar) && return
     isnothing(screen.tools) && (screen.tools = Tools(screen))
     screen.tools.selection, screen.tools.moved = find_points(selected), true
