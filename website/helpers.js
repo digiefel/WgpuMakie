@@ -240,8 +240,12 @@ export function way(section) {
   const momentOf = () => {
     const [pause, change] = lengths(), place = (-100 * section.getBoundingClientRect().top) / stage.offsetHeight - (even ? 35 : 0) + skipped()
     const k = between(Math.floor(place / (pause + change)), 0, count - 1)
-    return between(k + between((place - k * (pause + change) - pause) / change, 0, 1), 0, count - 1)
+    return between(k + between((place - k * (pause + change) - pause) / change, 0, 1), 0, Math.min(count - 1, momentOf.last))
   }
+  // While `played` is a moment, the picture shows it wherever the page is. No moment comes after `last`. `shown` is the moment that the picture has now.
+  momentOf.played = undefined
+  momentOf.last = Infinity
+  momentOf.shown = 0
   momentOf.layOut = layOut
   // Where the page is when the picture has done a share of its movement from step k: it begins at 0, and ends at 1.
   momentOf.placeOf = (k, share) => {
@@ -265,10 +269,11 @@ export function present(section, draw) {
   const follow = 'lock' in section.dataset ? scrolling.follow : scrolling.followFreely
   let shown
   const wake = loop(stage, (now, passed) => {
-    const goal = still ? Math.round(momentOf()) : momentOf()
+    const goal = momentOf.played ?? (still ? Math.round(momentOf()) : momentOf())
     shown ??= goal
-    shown += (goal - shown) * (still ? 1 : 1 - Math.exp(-passed / (section.classList.contains('plays') ? 0.05 : follow)))
+    shown += (goal - shown) * (still ? 1 : 1 - Math.exp(-passed / (momentOf.played === undefined ? follow : 0.05)))
     if (Math.abs(goal - shown) < 0.001) shown = goal
+    momentOf.shown = shown
     // The first text also stays when the stars go back to their beginning to play its transition.
     const plays = section.classList.contains('plays')
     const pictures = stage.querySelectorAll('.still')
@@ -285,5 +290,6 @@ export function present(section, draw) {
     return draw(shown, now) || shown !== goal
   })
   addEventListener('scroll', wake, { passive: true })
+  momentOf.wake = wake
   return wake
 }
