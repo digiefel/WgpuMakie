@@ -3,12 +3,15 @@
 
 `WgpuMakie` is a GPU rendering backend for [Makie](https://makie.org/), Julia's plotting library. It can open interactive figures in desktop windows, save them as PNG or JPEG images, and even render them in web browsers—using `wgpu` on desktop and WebGPU in the browser.
 
-Every interactive figure on the [website](https://digiefel.github.io/WgpuMakie/) is written in Julia with Makie and drawn in the browser by the same WgpuMakie renderer compiled to WebAssembly.
+<p align="center">
+  <img src="docs/pictures/hero-morph.gif" alt="80,000 points morphing smoothly on the GPU between a 3D torus knot and a 2D phase projection while the title writes itself in" width="760">
+</p>
+<p align="center"><sub>80,000 points morphing on the GPU from a 3D torus knot into a 2D phase projection via a custom Julia <code>Transition</code> shader and <code>Shaders.Write</code>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
 
-- **2D and 3D plots at scale:** GPU-side culling and thinning keep plots with millions of points responsive on desktop and in the browser without dropping single-sample spikes.
-- **Interactive desktop windows:** Built-in corner toolbar for zooming, selecting points, and reading hover tooltips.
-- **Web output in three modes:** A self-contained HTML file (no server or Julia needed), scriptable figures embedded in your own webpage (~94 kB gzipped renderer), or live figures connected to a running Julia process.
-- **GPU transitions and animations:** Smoothly morph between figure states with built-in transitions, or write custom element and pixel shaders in Julia with `WebGPU.jl`.
+- **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
+- **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
+- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~94 kB gzipped renderer), or connect a browser to a running Julia process.
+- **Drop-in Makie workflow:** Build plots with standard `Figure`, `Axis`, and `LScene` APIs—loading `WgpuMakie` activates it automatically.
 
 ## Install
 
@@ -53,23 +56,12 @@ A few basics about windows, options, and output:
 - **Supported file formats:** `save` writes PNG, JPEG, and interactive HTML webpages (not SVG or PDF).
 - **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from 2D lines and 3D surfaces to 10 million points, 60 Hz streaming, and GPU particle simulations.
 
-## Interactive windows
-
-Move the pointer over any WgpuMakie window to show a small toolbar in the corner. It works with a mouse or touch:
-
-- **Zoom / pan** (default): Drag to zoom to a rectangle, right-drag to move, scroll to zoom (or pan when `scroll = :pan`), hold `x` or `y` to restrict zoom or pan to one axis, and Ctrl+click (`Cmd+click` on macOS) to reset the view.
-- **Select points:** Drag a rectangle to highlight points in an axis and see a summary note with the count and x/y ranges.
-- **Tooltips:** Inspect the coordinates and values of the point under the pointer (respecting Makie's `inspector_label` attribute).
-
-Set `toolbar = false` in `activate!` or `display` to hide the bar.
-
-## Large datasets
+## Millions of points, full fidelity
 
 WgpuMakie performs culling and thinning directly on the GPU so large plots stay responsive as you zoom and pan, both on desktop and in the browser:
 
 - Dense 2D lines are simplified on the GPU while keeping single-sample spikes visible (see [`examples/06_10m_points_lod.jl`](examples/06_10m_points_lod.jl)).
 - Dense scatter plots skip hidden markers and redundant overlapping markers in the same sub-pixel slot.
-- Transparent 3D plots are depth-sorted on the GPU so overlapping surfaces and markers blend in the right order.
 
 `Makie.data_limits(plot, left..right)` computes the bounding box of `plot` within an `x` range (`left..right`). For large or GPU-animated desktop plots, the GPU computes this directly from its buffers. Combined with `ax.finallimits`—a reactive `Observable` that updates whenever the visible axis range changes—the y axis can auto-scale to the visible data as you zoom along x:
 
@@ -81,9 +73,27 @@ on(xlimits) do (left, right)
 end
 ```
 
-<img src="docs/pictures/data-limits.png" alt="A one-million-point line alongside zoomed views of 40,000 and 1,000 points, with the y axis auto-scaled to the visible data in each." width="800">
+<img src="docs/pictures/large-scale.png" alt="A 10-million-point waveform showing all four single-sample spikes alongside 125x and 2,500x zooms whose y axes auto-scale via Makie.data_limits." width="820">
 
-## Transitions and GPU animations
+### GPU depth-sorted 3D transparency
+
+Transparent 3D plots are depth-sorted on the GPU so inner structures shine cleanly through outer translucent clouds and surfaces without sorting artifacts—even with hundreds of thousands of overlapping markers:
+
+```julia
+using WgpuMakie
+
+# Inner glowing core enclosed by a translucent outer shell (300,000 points)
+fig = Figure(size = (920, 480), backgroundcolor = RGBf(0.043, 0.043, 0.055))
+sc = LScene(fig[1, 1]; show_axis = false, scenekw = (; backgroundcolor = RGBf(0.043, 0.043, 0.055)))
+scatter!(sc, points; color = rgba_colors, markersize = sizes, marker = Circle, transparency = true)
+display(fig)
+```
+
+<img src="docs/pictures/transparency-3d.png" alt="300,000 translucent 3D points: a warm amber trefoil knot glowing cleanly through a cool cyan-and-cobalt toroidal shell rendered with GPU depth-sorted transparency." width="820">
+
+## GPU transitions and simulations in Julia
+
+### Transitions
 
 `play!` smoothly animates a figure from its current state to a new state on the GPU, so transitions stay fluid even while Julia is busy. WgpuMakie includes four built-in transitions under `Shaders` (no extra packages needed):
 
@@ -124,11 +134,21 @@ play!(fig, shader; duration = 1) do
 end
 ```
 
-<img src="docs/pictures/shader.png" alt="Snapshots at 20%, 50%, and 80% of the transition: noisy markers arc upward and flash red before settling onto the sine curve while the title transitions from Measured to Fitted." width="800">
+<p align="center">
+  <img src="docs/pictures/transition.gif" alt="Noisy scatter points arcing upward and flashing red before settling onto a sine curve while the title writes itself from Measured to Fitted." width="640">
+</p>
 
-For continuous GPU simulations, use `Animation` instead of `Transition` and start it without a `do` block: `animation = play!(fig, Shader(plot => Animation(...)))`. The simulation runs entirely on the GPU until you call `close(animation)`. Animations support persistent GPU `state` arrays, initialization passes (`start`), live `Observable` `parameters`, and atomic scatter-add passes with `Each` and `Add`. See [`examples/11_fluid.jl`](examples/11_fluid.jl) (a million-particle wind tunnel) and [`examples/12_blob.jl`](examples/12_blob.jl) (a million-particle 3D fluid blob).
+### Continuous GPU simulations
 
-The docstrings of `WgpuMakie.Shader`, `WgpuMakie.Shaders`, `WgpuMakie.Transition`, and `WgpuMakie.Animation` document every argument and GPU constraint (such as using 32-bit floats like `0.5f0`).
+For continuous GPU simulations, use `Animation` instead of `Transition` and start it without a `do` block: `animation = play!(fig, Shader(plot => Animation(...)))`. The simulation runs entirely on the GPU until you call `close(animation)`.
+
+Animations support persistent GPU `state` arrays, initialization passes (`start`), live `Observable` `parameters`, and atomic scatter-add passes with `Each` and `Add`. Below is [`examples/11_fluid.jl`](examples/11_fluid.jl)—a million-particle lattice Boltzmann wind tunnel written purely in Julia and executed on the GPU:
+
+<p align="center">
+  <img src="docs/pictures/wind-tunnel.gif" alt="One million particles swirling in a Kármán vortex street behind a cylinder, simulated entirely on the GPU with Julia compute shaders." width="720">
+</p>
+
+Also see [`examples/12_blob.jl`](examples/12_blob.jl) for a million-particle 3D fluid blob. The docstrings of `WgpuMakie.Shader`, `WgpuMakie.Shaders`, `WgpuMakie.Transition`, and `WgpuMakie.Animation` document every argument and GPU constraint (such as using 32-bit floats like `0.5f0`).
 
 ## Figures on the web
 
@@ -270,6 +290,16 @@ If your web application keeps a Julia process running, a browser can act as a fu
 - On the browser side, import `openViewer` from `page.js` inside `WgpuMakie.web_viewer_folder()`.
 
 See the docstrings of `WgpuMakie.display_in_client`, `WgpuMakie.receive!`, `WgpuMakie.confirm!`, and [`web/page.js`](web/page.js) for the full contract.
+
+## Desktop window controls
+
+Moving the pointer over a WgpuMakie window reveals a compact corner toolbar (works with mouse or touch; set `toolbar = false` to hide it):
+
+- **Zoom / pan** (default): Drag to zoom to a rectangle, right-drag to move, scroll to zoom (or pan with `scroll = :pan`), hold `x` or `y` to restrict zoom or pan to one axis, and Ctrl+click (`Cmd+click` on macOS) to reset the view.
+- **Select points:** Drag a rectangle to highlight points in an axis and see a summary of the count and x/y ranges.
+- **Tooltips:** Inspect the coordinates and values of the point under the pointer (respecting Makie's `inspector_label` attribute).
+
+Pass `fps = true` to `activate!` or `display` to show the live frame rate overlay while zooming or scrolling.
 
 ## How it works
 
