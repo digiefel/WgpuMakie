@@ -18,9 +18,11 @@ export function listen(element, canvas, signal, tell, isPinch = event => event.c
     const box = canvas.getBoundingClientRect(), px = canvas.width / box.width
     return tell(kind, code, (event.clientX - box.left) * px, (event.clientY - box.top) * px, event.timeStamp / 1000)
   }
+  // The keys that are down, as `gestures.jl` counts them.
+  const keys = event => event.ctrlKey + 2 * event.shiftKey + 4 * event.altKey
   const isTouch = event => event.pointerType === 'touch'
   // GLFW numbers the buttons left, right, middle.
-  const press = (event, isDown) => { at(MOVE, 0, event); tell(BUTTON, [0, 2, 1][event.button] ?? event.button, +isDown, 0, event.timeStamp / 1000) }
+  const press = (event, isDown) => { at(MOVE, keys(event), event); tell(BUTTON, [0, 2, 1][event.button] ?? event.button, +isDown, 0, event.timeStamp / 1000) }
   on('pointerdown', event => {
     // A drag goes on outside of the element.
     element.setPointerCapture(event.pointerId)
@@ -29,12 +31,12 @@ export function listen(element, canvas, signal, tell, isPinch = event => event.c
     // A finger that has rested for half a second means something else: see `HOLD`.
     setTimeout(() => signal.aborted || tell(REST), 510)
   })
-  on('pointermove', event => at(...isTouch(event) ? [DRAG, event.pointerId] : [MOVE, 0], event))
+  on('pointermove', event => at(...isTouch(event) ? [DRAG, event.pointerId] : [MOVE, keys(event)], event))
   on('pointerup', event => isTouch(event) ? at(LIFT, event.pointerId, event) : press(event, false))
   on('pointercancel', event => isTouch(event) ? tell(CANCEL) : press(event, false))
   on('contextmenu', event => event.preventDefault())
   on('wheel', event => {
-    at(MOVE, 0, event)
+    at(MOVE, keys(event), event)
     const pixels = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? canvas.clientHeight : 1
     // Browsers send two fingers that move apart on a touchpad as a scroll with Ctrl held, although no key is down.
     const follows = isPinch(event) ? tell(PINCH, 0, Math.exp(-event.deltaY / 100) - 1) : tell(SCROLL, 0, (-event.deltaX * pixels) / STEP, (-event.deltaY * pixels) / STEP)

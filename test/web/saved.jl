@@ -152,6 +152,38 @@ let fig = Figure(size = (600, 300)), clipping = ((; clipping_mode = :adaptive), 
     picture("cameras-moved", fig)
 end
 
+# Cameras with other buttons, keys and speeds. Makie gets the same presses, movements and scrolls here as the webpage gets in `saved.mjs`.
+let fig = Figure(size = (600, 300)), seen = events(fig)
+    balls = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; rotation_button = Mouse.right, translation_button = Keyboard.left_shift & Mouse.left,
+        mouse_rotationspeed = 0.5, mouse_zoomspeed = 2, zoom_shift_lookat = false)))
+    meshscatter!(balls, randn(Xoshiro(1), Point3f, 50); markersize = 0.2, color = 1:50)
+    wave = LScene(fig[1, 2]; show_axis = false, scenekw = (; camera = scene -> cam2d!(scene; panbutton = Mouse.left, zoomspeed = 0.2, zoombutton = Keyboard.left_alt)))
+    foreach(k -> lines!(wave, 0:0.1:10, x -> k + sin(x); linewidth = 3), 0:3:9)
+    page("controls", fig)
+    picture("controls", fig)
+    seen.window_dpi[] = 160
+    move!(x, y) = seen.mouseposition[] = (x, 300 - y)
+    function drag!(button, (x, y))
+        move!(x, y)
+        seen.mousebutton[] = Makie.MouseButtonEvent(button, Mouse.press)
+        move!(x + 40, y + 20)
+        seen.mousebutton[] = Makie.MouseButtonEvent(button, Mouse.release)
+    end
+    function hold!(f, key)
+        seen.keyboardbutton[] = Makie.KeyEvent(key, Keyboard.press)
+        f()
+        seen.keyboardbutton[] = Makie.KeyEvent(key, Keyboard.release)
+    end
+    drag!(Mouse.right, (100, 100))
+    drag!(Mouse.left, (100, 100))
+    hold!(() -> drag!(Mouse.left, (100, 100)), Keyboard.left_shift)
+    seen.scroll[] = (0, 1)
+    drag!(Mouse.left, (400, 100))
+    seen.scroll[] = (0, 1)
+    hold!(() -> seen.scroll[] = (0, 1), Keyboard.left_alt)
+    picture("controls-used", fig)
+end
+
 # Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the webpage.
 let fig = Figure(size = (400, 300)), plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), 0.1:0.1:0.9, fill(0.2, 9); markersize = 20), height = Observable(0.2)
     arc(before, after, moment, i) = (; positions = (1 - moment) * before.positions[i] + moment * after.positions[i] + Vec3f(0, after.height * sinpi(moment), 0))

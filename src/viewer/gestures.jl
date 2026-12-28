@@ -23,9 +23,12 @@
 #
 #                      3D scene            flat scene with `cam2d!`
 #     left button      turns               zooms to a rectangle, as in an `Axis`
-#     other buttons    move                move
+#     right button     moves               moves
 #     scroll, pinch    zooms               zooms
 #     two clicks       show it as at the start
+#
+# These are the defaults of Makie's cameras. The settings of a camera in Julia choose other buttons, keys and speeds: see `Controls`. Fingers do what the table
+# above says with any settings, unless these switch it off.
 
 # These kinds are events and answers, with the numbers of `MEANINGS` in `window.jl`. `STEP` has the number of the last step in `move.jl`.
 const MOVE, BUTTON, KEY, SCROLL, PINCH, SHIFT, ZOOM, STEP = 2, 3, 4, 9, 10, 11, 12, 13
@@ -39,6 +42,8 @@ const NO_CURSOR, CROSS, HAND, FIST = 0, 1, 2, 3
 
 # The buttons have the numbers that GLFW gives them. 341 is the left Ctrl key there.
 const LEFT, RIGHT, CTRL = 0, 1, 341
+# For a saved figure, the code of a `MOVE` says which keys are down: 1 for Ctrl, 2 for Shift and 4 for Alt, added up. `FINGER` stands for a finger instead.
+const SHIFT_KEY, FINGER = 2, 8
 
 # All times are in seconds, and all lengths in pixels of the webpage. A finger is never quite still, so it moves only once it has gone `SLACK`.
 const HOLD, SECOND_CLICK, SLACK = 0.5, 0.35, 6.0
@@ -114,7 +119,7 @@ function drag!(core::At{Core}, id::Int, at::Point)
     set_finger!(user, i, id, at)
     after = middle(user)
     user.scene != 0 && user.held == NO_BUTTON && return move_scene!(core, before, after)
-    pass!(core, MOVE, 0, after.at...)
+    pass!(core, MOVE, FINGER, after.at...)
     user.fingers == 2 && pass!(core, PINCH, 0, after.far / before.far - 1)
     return nothing
 end
@@ -170,7 +175,7 @@ function hold!(core::At{Core}, button::Int)
     user.held == button && return nothing
     user.held == NO_BUTTON || pass!(core, BUTTON, user.held, 0.0)
     if button != NO_BUTTON
-        pass!(core, MOVE, 0, middle(user).at...)
+        pass!(core, MOVE, FINGER, middle(user).at...)
         pass!(core, BUTTON, button, 1.0)
     end
     user.held = button
@@ -179,7 +184,7 @@ end
 
 function move_scene!(core::At{Core}, before, after)
     user = core.user
-    pass!(core, MOVE, 0, after.at...)
+    pass!(core, MOVE, FINGER, after.at...)
     by = after.at .- before.at
     shift!(core, user.scene, by)
     if is_live()
@@ -219,7 +224,11 @@ end
 # places are then in units of the figure, which count from its lower left corner.
 
 function shift!(core::At{Core}, scene::Int, (right, down)::Point)
-    is_live() || return answer!(core, SHIFT, scene, right / core.px, -down / core.px)
+    if !is_live()
+        (; shifts, shift_speed) = controls(core, scene)
+        speed = shift_speed / core.px
+        return shifts == 0 ? nothing : answer!(core, SHIFT, scene, speed * right, -speed * down)
+    end
     user = core.user
     user.step += 1
     shift_scene!(core, user.step, scene, right, down)
@@ -228,7 +237,11 @@ function shift!(core::At{Core}, scene::Int, (right, down)::Point)
 end
 "Show `steps` times the width and the height of what the scene shows. The place `at` stays where it is."
 function zoom!(core::At{Core}, scene::Int, steps::Point, at::Point)
-    is_live() || return zoom_camera!(core, scene, steps, in_figure(core, at))
+    if !is_live()
+        left, low, width, height = map(Float64, core.states[core.user.state].scenes[scene].area)
+        (; zooms, zooms_at_mouse) = controls(core, scene)
+        return zooms == 0 ? nothing : zoom_camera!(core, scene, steps, zooms_at_mouse ? in_figure(core, at) : (left + width / 2, low + height / 2))
+    end
     user = core.user
     user.step += 1
     zoom_scene!(core, user.step, scene, steps..., at...)
@@ -247,15 +260,16 @@ function control!(core::At{Core}, kind::Int, code::Int, x::Float64, y::Float64)
     user = core.user
     if kind == MOVE
         by = (x, y) .- user.mouse
-        user.mouse = (x, y)
+        user.mouse, user.keys = (x, y), code
         user.is_click &= by == (0.0, 0.0)
         show_cursor!(core)
-        if user.selects
+        if user.action == SELECT
             show_rectangle!(core, user.corner, user.mouse)
-        elseif user.button == LEFT && turns(core, user.grabbed)
+        elseif user.action == TURN
             ## Makie turns a scene by this angle for each unit of the figure.
-            answer!(core, TURN, user.grabbed, -0.008 * by[2] / core.px, -0.008 * by[1] / core.px)
-        elseif user.button != NO_BUTTON
+            angle = 0.008 * controls(core, user.grabbed).turn_speed / core.px
+            answer!(core, TURN, user.grabbed, -angle * by[2], -angle * by[1])
+        elseif user.action == SHIFT
             shift!(core, user.grabbed, by)
         end
     elseif kind == BUTTON && x == 1
@@ -263,32 +277,52 @@ function control!(core::At{Core}, kind::Int, code::Int, x::Float64, y::Float64)
         user.grabbed = camera_at(core, user.mouse)
         user.grabbed == 0 && return nothing
         user.button, user.corner, user.is_click = code, user.mouse, true
-        user.selects = code == LEFT && !turns(core, user.grabbed)
+        user.action = action(core, user.grabbed, code)
     elseif kind == BUTTON
         user.button == code || return nothing
         user.button = NO_BUTTON
-        user.selects && choose_rectangle!(core)
-        user.selects = false
+        user.action == SELECT && choose_rectangle!(core)
+        user.action = STAY
         user.is_click || return nothing
         is_second = user.now - user.clicked < SECOND_CLICK
         is_second && answer!(core, RESET, user.grabbed)
         user.clicked = is_second ? LONG_AGO : user.now
     elseif kind == SCROLL || kind == PINCH
         scene = user.button == NO_BUTTON ? camera_at(core, user.mouse) : user.grabbed
-        step = kind == SCROLL ? exp(-0.04 * y) : 1 / (1 + x)
-        scene == 0 || zoom!(core, scene, (step, step), user.mouse)
+        (scene == 0 || !is_on(controls(core, scene).zooms, SCROLLING, user.keys)) && return nothing
+        ## Browsers turn a scroll with Shift to the side.
+        up = user.keys & SHIFT_KEY != 0 && y == 0 ? x : y
+        step = kind == SCROLL ? exp(-controls(core, scene).zoom_speed * up) : 1 / (1 + x)
+        zoom!(core, scene, (step, step), user.mouse)
     end
     return nothing
 end
 
-turns(core::At{Core}, scene::Int) = core.states[core.user.state].scenes[scene].turns
+controls(core::At{Core}, scene::Int) = core.states[core.user.state].scenes[scene].controls
 # The scene at a place whose camera JavaScript can move, or 0.
-camera_at(core::At{Core}, at::Point) = scene_at(scene -> scene.turns || can_shift(scene), core, at...)
+camera_at(core::At{Core}, at::Point) = scene_at(scene -> can_shift(scene) || scene.controls.turns | scene.controls.shifts | scene.controls.zooms != 0, core, at...)
+
+# Whether a setting is on while a button and some keys are down. `presses` in `html.jl` made its bits: 8 for each of the buttons left, right and middle, and
+# 8 for a scroll without a button, one for each choice of keys.
+const SCROLLING = 3
+is_on(setting::UInt32, button::Int, keys::Int) = keys == FINGER ? setting != 0 : (setting >> (8 * button + keys)) & 1 != 0
+
+# What a button does to a scene: `TURN`, `SHIFT`, `SELECT` or nothing. A finger holds the left button down, and two fingers the right one.
+const STAY = 0
+function action(core::At{Core}, scene::Int, button::Int)
+    (; shifts, turns) = controls(core, scene)
+    keys = core.user.keys
+    button < SCROLLING || return STAY
+    is_on(shifts, button, keys) && !(keys == FINGER && button == LEFT) && return SHIFT
+    is_on(turns, button, keys) && !(keys == FINGER && button == RIGHT) && return TURN
+    return button == LEFT && can_shift(core.states[core.user.state].scenes[scene]) ? SELECT : STAY
+end
 
 function show_cursor!(core::At{Core})
     user = core.user
     scene = user.button == NO_BUTTON ? camera_at(core, user.mouse) : user.grabbed
-    cursor = scene == 0 ? NO_CURSOR : user.selects || (user.button == NO_BUTTON && !turns(core, scene)) ? CROSS : user.button == NO_BUTTON ? HAND : FIST
+    does = scene == 0 || user.button != NO_BUTTON ? user.action : action(core, scene, LEFT)
+    cursor = scene == 0 ? NO_CURSOR : does == SELECT ? CROSS : user.button == NO_BUTTON || does == STAY ? HAND : FIST
     return answer!(core, CURSOR, cursor)
 end
 

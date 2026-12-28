@@ -62,7 +62,16 @@ The webpage is one file, which needs neither Julia nor a web server. It holds th
 The viewer draws the figure as large as the window allows, and sharp at any size. The reader can turn, move and zoom the 3D scenes of
 `LScene`, and move and zoom flat scenes with `cam2d!`, with a mouse or with fingers. In a flat scene, the left button of the mouse zooms to a rectangle and
 the right button moves, as in an `Axis` of Makie. A finger moves it, or zooms to a rectangle if it rests for a moment first. A double click shows a scene
-as it was saved.
+as it was saved. The settings of the camera in Julia choose other buttons, keys and speeds:
+
+```julia
+cam3d!(scene; rotation_button = Mouse.right, translation_button = Keyboard.left_shift & Mouse.left, mouse_zoomspeed = 0.5)
+cam2d!(scene; panbutton = Mouse.left, zoomspeed = 0.2)
+```
+
+`false` instead of a button switches the movement off, also for fingers. Of the keys, a saved figure knows Ctrl, Shift and Alt, by Makie's names for the
+left ones. It has none of the movements that Makie's 3D camera makes with keys alone.
+
 An `Axis` or `Axis3` stays as it was saved, because only Makie can compute its new ticks after a zoom or a turn.
 
 To show the figure inside another webpage, put both files on the same website, and give the frame the width and height of the figure:

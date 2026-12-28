@@ -190,14 +190,33 @@ end
 camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
-    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()))
+    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()),
+        controls = (0, presses(camera.panbutton[]), presses(camera.zoombutton[]), 1, 1, -log(1 - camera.zoomspeed[]) / STEPS_PER_SCROLL, true))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
-    (; eyeposition, lookat, upvector, settings) = camera
+    (; eyeposition, lookat, upvector, settings, controls) = camera
     sphere = camera.bounding_sphere[]
     return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
+        controls = (presses(controls.rotation_button[]), presses(controls.translation_button[]), presses(controls.scroll_mod[]),
+            settings.mouse_rotationspeed[], settings.mouse_translationspeed[], log(1 + 0.1 * settings.mouse_zoomspeed[]) / STEPS_PER_SCROLL, settings.zoom_shift_lookat[]),
         camera = object(; number, settings = camera_name(camera), lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
             is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat))
+end
+# A wheel scrolls a webpage by about 100 pixels at a time, for which `web/user.js` counts 2.5 steps. Makie counts one, and zooms by `(1 - zoomspeed)` for it, or in
+# 3D by `1 / (1 + 0.1 * mouse_zoomspeed)`.
+const STEPS_PER_SCROLL = 2.5
+# When a setting such as `rotation_button = Keyboard.left_shift & Mouse.left` is on, as a number with a bit for each of the buttons left, right, middle and none with
+# each choice of the keys Ctrl, Shift and Alt. A saved figure knows no other keys.
+function presses(setting)
+    events, bits = Makie.Events(), UInt32(0)
+    for (i, button) in enumerate((Mouse.left, Mouse.right, Mouse.middle, nothing)), keys in 0:7
+        empty!(events.mousebuttonstate)
+        empty!(events.keyboardstate)
+        isnothing(button) || push!(events.mousebuttonstate, button)
+        foreach(((k, key),) -> (keys >> (k - 1)) & 1 == 1 && push!(events.keyboardstate, key), enumerate((Keyboard.left_control, Keyboard.left_shift, Keyboard.left_alt)))
+        Makie.ispressed(events, setting) && (bits |= UInt32(1) << (8 * (i - 1) + keys))
+    end
+    return bits
 end
 # The function of `gen/core/makie.jl` for a camera with these settings.
 camera_name(camera::Makie.Camera3D) = "camera_$(camera.settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic")_$(camera.settings.clipping_mode[])"

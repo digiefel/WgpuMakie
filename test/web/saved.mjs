@@ -116,6 +116,24 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   check('no errors', !errors.length, ...errors)
 }
 {
+  const { page, errors, settle } = await open('controls', 600, 300), { mouse, keyboard } = page
+  const drag = async (button, x, y) => { await mouse.move(x, y); await mouse.down({ button }); await mouse.move(x + 40, y + 20, { steps: 4 }); await mouse.up({ button }) }
+  const hold = async (key, f) => { await keyboard.down(key); await f(); await keyboard.up(key) }
+  // Makie counts 100 pixels as one step of the wheel.
+  const scroll = () => mouse.wheel(0, -100)
+  await matches('the webpage shows cameras with other controls', await page.screenshot(), 'controls')
+  await drag('right', 100, 100)
+  await drag('left', 100, 100)
+  await hold('Shift', () => drag('left', 100, 100))
+  await scroll()
+  await drag('left', 400, 100)
+  await scroll()
+  await hold('Alt', scroll)
+  await settle()
+  await matches('other buttons, keys and speeds of a camera do the same as in Makie', await page.screenshot(), 'controls-used')
+  check('no errors', !errors.length, ...errors)
+}
+{
   const { page, errors } = await open('flat-scene-alone', 400, 300)
   const drawings = await page.evaluate(async () => {
     const real = GPUQueue.prototype.onSubmittedWorkDone, frames = async count => { while (count--) await new Promise(requestAnimationFrame) }

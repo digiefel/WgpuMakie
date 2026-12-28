@@ -9,7 +9,7 @@ const SHIFT = 11, ZOOM = 12, TURN = 19, SELECT = 20, HIDE = 21, RESET = 22, CURS
 export function controlScenes({ state, cameras }, element, later, canvas, core, signal) {
   const { style } = element
   const starts = new Map([...cameras.values()].map(scene => [scene, scene.limits ? { limits: scene.limits } : { eyeposition: scene.eyeposition, lookat: scene.lookat, upvector: scene.upvector }]))
-  core.take(messages([...cameras].map(([number, { limits }]) => ({ op: 'put_scene', number, ...limits ? { moves: [1, 1, 1, 1] } : { turns: true } }))), new Map(), state)
+  core.take(messages([...cameras].map(([number, { limits, controls }]) => ({ op: 'put_scene', number, controls, ...limits && { moves: [1, 1, 1, 1] } }))), new Map(), state)
   // The last place from the core, for the answer after it, and whether the user draws a rectangle.
   let at, selects = false
   const follow = {
