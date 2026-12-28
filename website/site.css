@@ -71,7 +71,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .dot::before { content: ''; display: block; height: 10px; border-radius: 50%; background: #5c5c68; transition: background .2s, scale .2s; }
 .dot.reached::before { background: var(--ink); }
 @media (hover: hover) { .dot:hover::before { scale: 1.4; background: var(--ink); } }
-/* The page ends at the peak of a transition until the reader plays it: see `player.js`. */
+/* The page ends at the stop of a transition until the reader plays it: see `player.js`. */
 .stops main { overflow-y: clip; }
 /* Without this, an iPhone lets the whole website swing at a stop. */
 .stops { overscroll-behavior-y: none; }
