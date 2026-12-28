@@ -83,21 +83,22 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 /* The name of a number that the reader can change. */
 .stage .code i { font-style: normal; color: #8ea4ff; }
 .card.first { opacity: 1; width: min(560px, 42vw); }
-.card.first > * { animation: rise .9s .9s both cubic-bezier(.2, .7, .2, 1); }
-.card.first > :nth-child(2) { animation-delay: 1s; }
-.card.first > :nth-child(3) { animation-delay: 1.1s; max-width: 400px; }
-.card.first > :nth-child(4) { animation-delay: 1.2s; }
+.card.first > * { animation: rise .75s both cubic-bezier(.2, .7, .2, 1); }
+.card.first > :nth-child(2) { animation-delay: .1s; }
+.card.first > :nth-child(3) { animation-delay: .2s; max-width: 400px; }
+.card.first > :nth-child(4) { animation-delay: .3s; }
 .makie { display: flex; align-items: center; gap: 12px; width: fit-content; font-size: 20px; text-decoration: none; }
 .makie img { display: block; }
 .card > .makie { margin-top: 14px; }
 /* "Scroll down" comes when scrolling begins, and a light runs through it. */
-.opening { position: absolute; left: 0; right: 0; bottom: 22px; text-align: center; font-size: 14px; pointer-events: none; transition: opacity 1.4s; }
+.opening { position: absolute; left: 0; right: 0; bottom: 22px; text-align: center; font-size: 14px; pointer-events: none; opacity: 0; transition: opacity 1.4s; }
+.loaded .opening { opacity: 1; }
 .opening span { color: transparent; background: linear-gradient(100deg, #858591 42%, #fff 50%, #858591 58%) 100% 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; animation: shimmer 3.2s infinite linear; }
-.loads .opening, .scrolled .opening { opacity: 0; }
+.scrolled .opening { opacity: 0; }
 .scrolled .opening { transition-duration: .4s; }
 .scrolled .opening span { animation: none; }
 @keyframes shimmer { 70%, 100% { background-position: 0 0; } }
-@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+@keyframes rise { from { opacity: 0; translate: 0 28px; } }
 .buttons { display: flex; gap: 10px; }
 .button { padding: 11px 20px; border-radius: 99px; background: var(--ink); color: var(--ground); text-decoration: none; font-weight: 500; font-size: 16px; }
 .button.quiet { background: rgb(11 11 14 / .6); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); }
