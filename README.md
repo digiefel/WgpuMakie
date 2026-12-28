@@ -127,10 +127,10 @@ function highlight(now, moment, i)
     return (1 - glow) * now.color + glow * gold
 end
 
-x = range(0, 10; length = 60)
-fig = Figure()
+x = range(0, 10; length = 45)
+fig = Figure(size = (300, 225))
 ax = Axis(fig[1, 1]; title = "Measured", limits = (-0.5, 10.5, -1.8, 1.8))
-points = scatter!(ax, x, sin.(x) .+ 0.35 .* randn(60); markersize = 12, color = :slategray)
+points = scatter!(ax, x, sin.(x) .+ 0.35 .* randn(45); markersize = 8, color = :slategray)
 display(fig)
 
 shader = Shader(
@@ -145,7 +145,7 @@ end
 ```
 
 <p align="center">
-  <img src="docs/pictures/transition.gif" alt="A golden wavefront sweeps left to right across noisy slategray points, gliding them into a royalblue sine curve while the title melts from Measured into Fitted." width="600">
+  <img src="docs/pictures/transition.gif" alt="A golden wavefront sweeps left to right across noisy slategray points, gliding them into a royalblue sine curve while the title melts from Measured into Fitted." width="520">
 </p>
 
 ### Continuous GPU simulations
