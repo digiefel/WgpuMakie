@@ -58,6 +58,8 @@ function presence_in_stream(far, i, after)
     front = 0.05f0 + 1.05f0 * clamp(after.seconds / after.streams, 0.0f0, 1.0f0)^1.3f0
     return clamp((front - begins) / 0.1f0, 0.0f0, 1.0f0)
 end
+# The large stars are there from the beginning: the website shows a picture of them while it loads. Those near the Sun would lie on top of each other.
+is_first(far, size, large) = far > 150 && size >= large
 light_of_wave(since) = 0 < since < 0.6f0 ? min(since / 0.08f0, 1.0f0) * (1 - since / 0.6f0)^2 : 0.0f0
 
 # ## From space to the map
@@ -113,7 +115,7 @@ function unroll_in_view(before, after, moment, i)
 
     first, second = before.color[i], after.color[i]
     color = first + (second - first) * open
-    color = Vec4f(color[1], color[2], color[3], color[4] * presence_in_stream(far, i, after))
+    color = Vec4f(color[1], color[2], color[3], color[4] * (is_first(far, before.markersize[i][1], after.large) ? 1.0f0 : presence_in_stream(far, i, after)))
     color += (Vec4f(1, 1, 1, 1) - color) * light_of_wave(since)
 
     w = 1 - bend * z / after.far
@@ -133,6 +135,7 @@ const SCREENS = (
     phone = (; size = (390, 700), padding = (12, 16, 402, 16), fontsize = 11, far = 1000, aside = (0.0, 0.45), radius = 125, aspect = 1.5, small = 0.65),
 )
 const BEYOND, TURN, TILT = 600, 0.6, 0.22
+const LARGE = 2.6 # the size of a star that the website shows from the beginning
 
 # All figures have the stars in one scene, which reaches beyond the figure, so that nothing cuts them off on their way. Its middle is where the Sun is in
 # the picture of space.
@@ -170,6 +173,20 @@ function space_figure(screen)
     return figure
 end
 
+# The picture of the large stars, which come one after another while the website loads. They keep their places when the figure takes over.
+function save_first_stars(file, screen)
+    scene = only(space_figure(screen).content).scene
+    open(file, "w") do io
+        println(io, """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $(screen.size[1]) $(screen.size[2])"><style>circle { animation: appear 1s both } @keyframes appear { from { opacity: 0 } }</style>""")
+        for (i, (place, color, size)) in enumerate(zip(places, star_colors(0.6), sizes(b -> screen.small * (1.5 + 6b^3))))
+            is_first(norm(place), size[1], screen.small * LARGE) || continue
+            x, y = Makie.project(scene, :data, :pixel, place)[1:2] .+ minimum(scene.viewport[])
+            println(io, """<circle cx="$(round(x; digits = 1))" cy="$(round(screen.size[2] - y; digits = 1))" r="$(size[1] / 2)" fill="#$(hex(color, :rrggbbaa))" style="animation-delay: $(round(1.6 * mod(i * 0.618034, 1); digits = 2))s"/>""")
+        end
+        println(io, "</svg>")
+    end
+end
+
 # With `comes_from_space`, the figure has the way of the stars from space to the map.
 function sky_figure(screen, has_axis; comes_from_space = false)
     figure = Figure(; size = screen.size, figure_padding = screen.padding, screen.fontsize)
@@ -182,7 +199,7 @@ function sky_figure(screen, has_axis; comes_from_space = false)
         comes_from_space || return figure, ()
         ## How large a parsec is in the picture of space, where 2 is the whole scene.
         scale = 1 / tand(22.5) / screen.far * screen.size[2] ./ star_rectangle(screen).widths
-        parameters = (; seconds = 60.0, streams = 5.0, wave = 3.0, turn = 0.0, tilt = 0.0, first_turn = TURN, first_tilt = TILT, far = Float64(screen.far), radius = Float64(screen.radius), scale)
+        parameters = (; seconds = 60.0, streams = 5.0, wave = 3.0, turn = 0.0, tilt = 0.0, first_turn = TURN, first_tilt = TILT, far = Float64(screen.far), radius = Float64(screen.radius), large = screen.small * LARGE, scale)
         return figure, (plot => Transition(; elements = unroll_in_view, parameters),)
     end
     names = ["Sirius" => (227.23, -8.89), "Canopus" => (261.21, -25.29), "Arcturus" => (15.05, 69.11), "Vega" => (67.45, 19.24), "Antares" => (351.95, 15.06), "Deneb" => (84.28, 2.0), "Alpha Centauri" => (315.73, -0.68)]
@@ -329,6 +346,7 @@ for (screen_name, screen) in pairs(SCREENS)
     println(screen_name, ": ", length(kept), " of ", N, " stars show in the last two figures")
     save_step(name, (figure, ways)) = save_page("stars/$name-$screen_name", figure, ways...)
     save_step("in-space", (space_figure(screen), ()))
+    save_first_stars(joinpath(@__DIR__, "..", "figures", "stars", "first-stars-$screen_name.svg"), screen)
     save_step("of-the-map", sky_figure(screen, false; comes_from_space = true))
     save_step("map", sky_figure(screen, true))
     save_step("leave-the-map", sky_figure(screen, false))
