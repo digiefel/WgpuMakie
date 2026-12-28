@@ -65,8 +65,8 @@ plots_of_user(scene, figure) = reduce(vcat, (block.scene.plots for block in figu
 simple_plots(plots) = reduce(vcat, (isempty(plot.plots) ? [plot] : simple_plots(plot.plots) for plot in plots); init = Plot[])
 
 parts_of_camera(scene, camera) = String[]
-# The user zooms a flat scene with a rectangle, which is hidden until then: see `add_rectangle!`.
-const RECTANGLE_PARTS = ["triangles", "transparency"]
+# The user zooms a flat scene with a rectangle, which is hidden until then: see `add_rectangle!`. Makie's `cam2d!` has a hidden one too, of lines.
+const RECTANGLE_PARTS = ["triangles", "transparency", "lines"]
 parts_of_camera(scene, camera::Makie.Camera2D) = ["camera_numbers", "camera_flat", "translate_flat", "zoom_flat", RECTANGLE_PARTS...]
 parts_of_camera(scene, camera::Makie.Camera3D) = ["camera_numbers", camera_name(camera), "rotate", "translate", "zoom", "unit"]
 
@@ -79,11 +79,11 @@ web_parts(name) = JSON.parsefile(joinpath(web_viewer_folder(), "$name.json"))
 # each reader of the webpage downloads it.
 function viewer_script(contents::ViewerContents)
     folder = web_viewer_folder()
-    all(isfile, joinpath.(folder, ["host.js", "core.js", "figures.js", "saved.wasm", "saved.json", "makie.wasm", "makie.json"])) ||
+    all(isfile, joinpath.(folder, ["host.js", "core.js", "gestures.js", "control.js", "figures.js", "saved.wasm", "saved.json", "makie.wasm", "makie.json"])) ||
         error("The web viewer in $folder is not complete. Build it with `julia --project=gen/core gen/core/build.jl web` in $(pkgdir(@__MODULE__)).")
     code(file) = replace(read(joinpath(folder, file), String), COMMENT => "", r"^import .*\n"m => "", r"^export "m => "")
     bits = sum(UInt32(1) << (i - 1) for (i, part) in enumerate(web_parts("saved").parts) if part.name in contents.parts; init = UInt32(0))
-    return join(["// $(JSON.json(contents))"; code.(["host.js", "core.js", "figures.js"]); "const PARTS = $(JSON.json(contents.parts)), PART_BITS = $bits";
+    return join(["// $(JSON.json(contents))"; code.(["host.js", "core.js", ("camera_numbers" in contents.parts ? ["gestures.js", "control.js"] : [])..., "figures.js"]); "const PARTS = $(JSON.json(contents.parts)), PART_BITS = $bits";
         "const CORE = '$(web_program("saved", contents.parts))'"; "const MAKIE = '$("camera_numbers" in contents.parts ? web_program("makie", contents.parts) : "")'"; "export { open }\n"], "\n")
 end
 # A comment that has its lines for itself. One behind code stays, because `//` can also be a part of a text there, such as an address.

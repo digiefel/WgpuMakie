@@ -116,46 +116,19 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   check('no errors', !errors.length, ...errors)
 }
 {
-  const { page, errors, settle } = await open('controls', 600, 300), { mouse, keyboard } = page
-  const drag = async (button, x, y) => { await mouse.move(x, y); await mouse.down({ button }); await mouse.move(x + 40, y + 20, { steps: 4 }); await mouse.up({ button }) }
-  const hold = async (key, f) => { await keyboard.down(key); await f(); await keyboard.up(key) }
-  // Makie counts 100 pixels as one step of the wheel.
-  const scroll = () => mouse.wheel(0, -100)
-  await matches('the webpage shows cameras with other controls', await page.screenshot(), 'controls')
-  await drag('right', 100, 100)
-  await drag('left', 100, 100)
-  await hold('Shift', () => drag('left', 100, 100))
-  await scroll()
-  await drag('left', 400, 100)
-  await scroll()
-  await hold('Alt', scroll)
-  await settle()
-  await matches('other buttons, keys and speeds of a camera do the same as in Makie', await page.screenshot(), 'controls-used')
-  check('no errors', !errors.length, ...errors)
-}
-{
-  const { page, errors, settle } = await open('keys', 800, 200), { mouse, keyboard } = page
-  const drag = async (button, x, y) => { await mouse.move(x, y); await mouse.down({ button }); await mouse.move(x + 40, y + 20, { steps: 1 }); await mouse.up({ button }) }
-  await drag('left', 100, 100)
-  // The time stands still, but for a quarter of a second while the keys are down.
+  const { page, errors, settle } = await open('controls', 900, 300), { mouse, keyboard } = page
+  // The time stands still, but for a quarter of a second in each `wait`.
   await page.evaluate(() => { window.now = performance.now(); performance.now = () => window.now })
-  for (const keys of ['wd', 'ji', 'q', 'u', 'xa']) {
+  for (const [keys, action, x] of JSON.parse(readFileSync(`${folder}/controls.json`))) {
+    await mouse.move(x, 100)
     for (const key of keys) await keyboard.down(key)
-    await page.evaluate(() => { window.now += 250 })
+    if (action === 'wait') await page.evaluate(() => { window.now += 250 })
+    else if (action === 'scroll') await mouse.wheel(0, -100)
+    else { await mouse.down({ button: action }); await mouse.move(x + 40, 120); await mouse.up({ button: action }) }
     await settle()
     for (const key of keys) await keyboard.up(key)
   }
-  await mouse.move(350, 60)
-  await mouse.wheel(0, -300)
-  await settle()
-  await keyboard.down('z')
-  await drag('left', 520, 60)
-  await keyboard.up('z')
-  await settle()
-  await drag('right', 700, 100)
-  await keyboard.press('h')
-  await settle()
-  await matches('keys move, turn, zoom and reset a camera, and hold an axis, as in Makie', await page.screenshot(), 'keys-used')
+  await matches('buttons, keys and speeds of a camera do the same as in Makie', await page.screenshot(), 'controls')
   check('no errors', !errors.length, ...errors)
 }
 {
@@ -168,7 +141,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     GPUQueue.prototype.onSubmittedWorkDone = function () { count++; return real.call(this) }
     await frames(10)
     const atRest = count
-    for (let i = 0; i < 5; i++) document.getElementById('figure').dispatchEvent(new WheelEvent('wheel', { deltaY: -20, clientX: 150, clientY: 100, cancelable: true }))
+    for (let i = 0; i < 5; i++) document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: -20, clientX: 150, clientY: 100, cancelable: true }))
     await frames(10)
     return { atRest, afterFiveMovements: count - atRest }
   })

@@ -18,7 +18,7 @@
 #                  └──▶ figures/a51c07….png        the picture of a figure
 #
 # The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
-# reader can turn, move and zoom scenes without an axis (see `saved.js`), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
+# reader can turn, move and zoom scenes without an axis (see `control.js`), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
 # load the same file with the viewer, and draw it in its own way: see `figures.js`.
 #
 # TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a browser, because Makie computes their ticks and lines anew each time, in
@@ -47,7 +47,7 @@ function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Sc
     return
 end
 
-# The rectangle with which the user zooms a flat scene, hidden until `saved.js` shows it. It is the one that `RectangleZoom` of Makie draws in an `Axis`, which
+# The rectangle with which the user zooms a flat scene, hidden until `control.js` shows it. It is the one that `RectangleZoom` of Makie draws in an `Axis`, which
 # darkens the scene around it. Its points are the corners of the scene, and then those of the rectangle, in pixels. The figure in Julia has it only
 # while it is saved, and the windows that show the figure don't get it.
 function add_rectangle!(scene::Scene)
@@ -202,25 +202,14 @@ function camera_part(scene::Scene, camera::Makie.Camera3D, number)
         controls = object(; (name => presses(setting[]) for (name, setting) in controls)..., (name => settings[name][] for name in CONTROL_SETTINGS)...))
 end
 const CONTROL_SETTINGS = (:mouse_rotationspeed, :mouse_translationspeed, :mouse_zoomspeed, :keyboard_rotationspeed, :keyboard_translationspeed, :keyboard_zoomspeed, :cad, :zoom_shift_lookat)
-# What has to be down for a control of the camera, for example `["and", "ShiftLeft", "left"]` for `Keyboard.left_shift & Mouse.left`: see `saved.js`.
+# What has to be down for a control of the camera, for example `["and", 340, 0]` for `Keyboard.left_shift & Mouse.left`: see `control.js`.
 presses(is_on::Bool) = is_on
-presses(button::Mouse.Button) = string(button)
+presses(button::Union{Keyboard.Button, Mouse.Button}) = Int(button)
 presses(both::Makie.And) = ("and", presses(both.left), presses(both.right))
 presses(either::Makie.Or) = ("or", presses(either.left), presses(either.right))
 presses(other::Makie.Not) = ("not", presses(other.x))
 presses(all::Union{Set, Vector, Tuple}) = ("and", map(presses, collect(all))...)
 presses(only::Makie.Exclusively) = ("only", map(presses, collect(only.x))...)
-# JavaScript calls most keys as Makie does, but writes `KeyW`, `Digit1`, `Numpad1`, `ShiftLeft`, `ArrowUp` and `PageUp` for `w`, `_1`, `kp_1`, `left_shift`, `up` and `page_up`.
-function presses(key::Keyboard.Button)
-    name = string(key)
-    haskey(OTHER_KEYS, name) && return OTHER_KEYS[name]
-    length(name) == 1 && return "Key" * uppercase(name)
-    name in ("up", "down", "left", "right") && return "Arrow" * titlecase(name)
-    words = titlecase.(split(name, '_'))
-    first(words) in ("Left", "Right") && return join(reverse(words))
-    return replace(join(words), r"^(?=\d)" => "Digit", r"^Kp" => "Numpad")
-end
-const OTHER_KEYS = Dict("apostrophe" => "Quote", "grave_accent" => "Backquote", "left_super" => "MetaLeft", "right_super" => "MetaRight")
 # The function of `gen/core/makie.jl` for a camera with these settings.
 camera_name(camera::Makie.Camera3D) = "camera_$(camera.settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic")_$(camera.settings.clipping_mode[])"
 

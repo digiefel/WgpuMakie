@@ -16,6 +16,7 @@
 // frames, the canvas keeps the frame before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
 // up to your JavaScript. `web_viewer.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
 import { load, openFigure, unpackFigure } from './core.js'
+import { controlScenes } from './control.js'
 
 /**
  * Open a viewer on `canvas`. It can load many figures, and draws one of them or a moment between two.
@@ -28,7 +29,7 @@ export async function open(canvas) {
   const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE), { env: Math })).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
   // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
   // place on the graphics card, if one of them still has these values.
-  const places = new Map()
+  const places = new Map(), ended = new AbortController()
   let count = 0
   return {
     /**
@@ -82,8 +83,25 @@ export async function open(canvas) {
       if (figures.length > 1) needs(['moments'])
       return core.compile(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]]))
     },
+    /**
+     * Let the user turn, move and zoom the scenes of a figure that have a camera of Makie, with the mouse, fingers and keys. `control.js` has a table of what does what. `later` has to draw
+     * the figure. The viewer calls it after each change, which can be often before the next frame.
+     *
+     * One finger that moves up or down still scrolls the webpage. After a start to the side, it moves the scene in all directions.
+     *
+     * The movements call `rotate`, `translate` and `zoom` of the scene, so a function of your own in their place changes what they do. With this one, the scene never zooms out:
+     *
+     *     const zoom = scene.zoom.bind(scene)
+     *     scene.zoom = (step, at) => { if (step < 1) zoom(step, at) }
+     *
+     * @param {Figure} figure
+     * @param {() => void} later
+     */
+    control(figure, later) {
+      if (MAKIE) controlScenes(figure, canvas, ended.signal, later)
+    },
     /** Give all memory back. */
-    close: () => core.close(),
+    close() { ended.abort(); core.close() },
   }
 }
 
@@ -141,7 +159,7 @@ class Scene {
   }
 
   // The next three do what Makie's functions `rotate_cam!`, `translate_cam!` and `zoom!` do in Julia, with the same numbers. A drag, a scroll or
-  // inertia is a series of such small steps: see `saved.js`.
+  // inertia is a series of such small steps: see `control.js`.
   /**
    * Turn a 3D scene, as `rotate_cam!(scene, Vec3d(x, y, z))` does. The angles are in radians: `x` is up and down, `y` is to the sides, and `z` is
    * around the direction of view.
