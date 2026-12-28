@@ -62,33 +62,42 @@ light_of_wave(since) = 0 < since < 0.6f0 ? min(since / 0.08f0, 1.0f0) * (1 - sin
 
 # ## From space to the map
 
-# The same function also draws the stars in space, at the moment 0. The stars come to the same distance from the Sun, while the sphere that they form unrolls into the map:
+# The website shows the functions `unroll` and `fly` beside the stars, exactly as they are here. So they are written for a reader who sees
+# nothing else, and `write-lists.mjs` stops the build if the website has another version. Of the numbers above them, the reader can change each.
+#
+# The stars come to the same distance from the Sun, while the sphere that they form unrolls into the map:
 #
 #     bend = 1   ( ∙ )     bend = 0.5   \___/     bend = 0   _____
 #
-one_minus_cos(x) = 2 * sin(x / 2)^2
-between(a, b, t) = a + (b - a) * t
-function unroll(before, after, moment, i)
-    star, sky, map = before.data_positions[i], after.data_positions[i], after.camera
-    radius = after.radius
-    open, bend = moment, max(1 - moment, 1.0f-4)
-    ## The stars reach the sphere, and the camera its place behind the Sun, a little before the map is flat.
-    apart = bend * (1 - 0.45f0 * open)
-    far = sqrt(star[1]^2 + star[2]^2 + star[3]^2)
-    distance = exp(between(log(radius), log(max(far, 1.0f-3)), apart))
-
-    ## The place on a sphere whose middle moves away behind the picture as it opens. From behind the Sun, longitude grows to the left, as in the sky.
-    lon, lat = deg2rad(sky[1]) * bend, deg2rad(sky[2]) * bend
+# `t` is the moment, from 0 to 1, and `middle` how far the middle of the sphere has moved away behind the map.
+function unroll(star, sky, t, radius)
+    bend = 1 - t
+    lon, lat = bend .* deg2rad.(sky)
     middle = radius / bend - radius
-    r = middle + distance
-    x, y = -r * sin(lon) * cos(lat), r * sin(lat)
-    flat = one_minus_cos(lat) + cos(lat) * one_minus_cos(lon)
-    z = middle * flat - distance * (1 - flat)
+    r = middle + norm(star)^bend * radius^t
 
-    ## The camera turns from where the reader left it, by the shorter way.
+    x = r * cos(lat) * sin(lon)
+    y = r * sin(lat)
+    z = middle - r * cos(lat) * cos(lon)
+    return Point3f(x, y, z)
+end
+
+# What the website draws is this movement as a camera behind the Sun sees it, which the reader can turn. It also draws the stars in space, at the moment 0,
+# with the stream and the wave.
+between(a, b, t) = a + (b - a) * t
+function unroll_in_view(before, after, moment, i)
+    star, sky, map = before.data_positions[i], after.data_positions[i], after.camera
+    open, bend = moment, max(1 - moment, 1.0f-4)
+    x, y, z = unroll(star, Vec2f(sky[1], sky[2]), 1 - bend, after.radius)
+    ## From behind the Sun, longitude grows to the left, as in the sky.
+    x = -x
+
+    ## The camera turns from where the reader left it, by the shorter way. It reaches its place behind the Sun a little before the map is flat.
+    apart = bend * (1 - 0.45f0 * open)
     away = after.first_turn + after.turn + turned(after.seconds - after.streams) - Float32(pi)
     away -= 2 * Float32(pi) * floor(away / (2 * Float32(pi)) + 0.5f0)
     ## A star that began later is behind, and catches up in four seconds.
+    far = norm(star)
     since = since_the_wave(far, after)
     away -= (turned(after.seconds - after.streams) - turned(since)) * (1 - smoothly(since / 4))
     turn, tilt = away * apart, (after.first_tilt + after.tilt) * apart
@@ -104,7 +113,7 @@ function unroll(before, after, moment, i)
     w > 0.01f0 || return (; positions = Point3f(3, 3, 0), color)
 
     ## At the end, the scale and the middle are those of the map.
-    degrees = rad2deg(1.0f0) / radius
+    degrees = rad2deg(1.0f0) / after.radius
     across, up = between(after.scale[1], -map[1, 1] * degrees, open), between(after.scale[2], map[2, 2] * degrees, open)
     return (; positions = Point3f(open * map[1, 4] + across * x / w, open * map[2, 4] + up * y / w, 0), color)
 end
@@ -114,7 +123,7 @@ end
 # The room for the text is at the left of a wide figure. A tall one has the title above it, and the code below.
 const SCREENS = (
     desktop = (; size = (1440, 810), padding = (570, 56, 64, 64), fontsize = 15, far = 900, aside = (0.3, 0.0), radius = 260, aspect = 2.0, small = 1),
-    phone = (; size = (390, 700), padding = (12, 16, 160, 168), fontsize = 11, far = 1000, aside = (0.0, 0.22), radius = 175, aspect = 1.5, small = 0.65),
+    phone = (; size = (390, 700), padding = (12, 16, 402, 16), fontsize = 11, far = 1000, aside = (0.0, 0.45), radius = 175, aspect = 1.5, small = 0.65),
 )
 const BEYOND, TURN, TILT = 600, 0.6, 0.22
 
@@ -167,7 +176,7 @@ function sky_figure(screen, has_axis; comes_from_space = false)
         ## How large a parsec is in the picture of space, where 2 is the whole scene.
         scale = 1 / tand(22.5) / screen.far * screen.size[2] ./ star_rectangle(screen).widths
         parameters = (; seconds = 60.0, streams = 5.0, wave = 3.0, turn = 0.0, tilt = 0.0, first_turn = TURN, first_tilt = TILT, far = Float64(screen.far), radius = Float64(screen.radius), scale)
-        return figure, (plot => Transition(; elements = unroll, parameters),)
+        return figure, (plot => Transition(; elements = unroll_in_view, parameters),)
     end
     names = ["Sirius" => (227.23, -8.89), "Canopus" => (261.21, -25.29), "Arcturus" => (15.05, 69.11), "Vega" => (67.45, 19.24), "Antares" => (351.95, 15.06), "Deneb" => (84.28, 2.0), "Alpha Centauri" => (315.73, -0.68)]
     at = [Point2f(lon > 180 ? lon - 360 : lon, lat) for (_, (lon, lat)) in names]
@@ -198,12 +207,21 @@ function fill_bars(now, moment, i)
     height, along = (dot(now.up, now.place) + 1) / 2, (dot(now.along, now.place) + 1) / 2
     return Vec4f(now.color[1], now.color[2], now.color[3], fills_at(floor(BAR_COUNT * along), height) < moment)
 end
+# The way of one star, where `t` is its own time from 0 to 1. The website shows this function too.
+function fly(from, to, t, curve)
+    along = to - from
+    across = Vec2f(-along[2], along[1])
+    bow = curve * sinpi(t) * across
+    return from + t^2 * along + bow
+end
 # `before` has the place of the star in the diagram, and `after` that in its bar. The third number of the latter is the moment at which the star arrives.
 function fly_into_bar(before, after, moment, i)
-    from, to, color = before.positions[i], after.positions[i], after.color[i]
+    color = after.color[i]
+    from, to = Vec2f(before.positions[i][1], before.positions[i][2]), Vec2f(after.positions[i][1], after.positions[i][2])
     share = clamp((moment - after.data_positions[i][3]) / FLIGHT + 1, 0.0f0, 1.0f0)
-    way, blue = share^2, share^4
-    return (; positions = Point3f(between(from[1], to[1], way), between(from[2], to[2], way), 0),
+    x, y = fly(from, to, share, after.curve)
+    blue = share^4
+    return (; positions = Point3f(x, y, 0),
         color = Vec4f(between(color[1], after.bars[1], blue), between(color[2], after.bars[2], blue), between(color[3], after.bars[3], blue), min(6 * share, 1.0f0) * (share < 1)))
 end
 
@@ -261,7 +279,7 @@ function diagram_figure(screen, kind, kept = 1:N)
         end
         places = kind == :room ? repeat(DIAGRAM[flying], 2) : short.([in_top.(flying); in_right.(flying)], 512)
         flights = stars!(block, places, repeat([RGBAf(RGBf(c), 0) for c in colors[flying]], 2), round(16 * 2.4 * screen.small) / 16)
-        kind == :histograms && (ways = (ways..., flights => Transition(; elements = fly_into_bar, parameters = (; bars = Vec3f(BARS.r, BARS.g, BARS.b)))))
+        kind == :histograms && (ways = (ways..., flights => Transition(; elements = fly_into_bar, parameters = (; bars = Vec3f(BARS.r, BARS.g, BARS.b), curve = 0.2))))
     else
         shadow = labels!(block, Point2f[(1.4, -5.2), (0.88, 7.8), (0.42, 11.2)]; text = ["giants", "stars like the Sun", "white dwarfs"], fontsize = screen.fontsize + 1,
             align = [(:left, :center), (:right, :center), (:left, :center)])
