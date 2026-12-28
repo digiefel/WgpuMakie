@@ -30,6 +30,10 @@ The *viewer* (the compiled library that draws figures) comes prebuilt and is ins
 
 Web figures need a modern browser with WebGPU and hardware acceleration enabled.
 
+## Documentation
+
+WgpuMakie is a Makie backend. New to Makie? Start with [its docs](https://docs.makie.org/stable/tutorials/getting-started).
+
 ## Quick start
 
 In Makie, you create a `Figure`, place a layout block inside it (such as a 2D `Axis` or a 3D `LScene`), and add plots to that block with functions like `lines!` and `scatter!`. Loading `WgpuMakie` automatically activates it as Makie's backend:
