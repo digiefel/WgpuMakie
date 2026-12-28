@@ -38,12 +38,13 @@ sizes(f) = [Vec2f(round(16f(b)) / 16) for b in bright]
 
 # ## How the website opens
 
-# First the stars stream into the plot, from the farthest to those near the Sun. Then a wave of light runs from the Sun outward, and each star begins to turn
+# While the website loads, a picture shows the large stars: see `save_first_stars`. When the figure is there, the others stream into the plot, from the
+# farthest to those near the Sun. Then a wave of light runs from the Sun outward, and each star begins to turn
 # when the wave reaches it. The website gives the plot only the time:
 #
 #     seconds     0                       streams                 streams + wave
 #                 ├──────────────────────────┼──────────────────────────┤
-#     stars        appear                     get bright for a moment     all turn, and those that began last
+#     small stars  appear                    get bright for a moment     all turn, and those that began last
 #                                             and begin to turn           have soon caught up
 #
 smoothly(t) = (s = clamp(t, 0.0f0, 1.0f0); s * s * (3 - 2 * s))
@@ -58,8 +59,6 @@ function presence_in_stream(far, i, after)
     front = 0.05f0 + 1.05f0 * clamp(after.seconds / after.streams, 0.0f0, 1.0f0)^1.3f0
     return clamp((front - begins) / 0.1f0, 0.0f0, 1.0f0)
 end
-# The large stars are there from the beginning: the website shows a picture of them while it loads. Those near the Sun would lie on top of each other.
-is_first(far, size, large) = far > 150 && size >= large
 light_of_wave(since) = 0 < since < 0.6f0 ? min(since / 0.08f0, 1.0f0) * (1 - since / 0.6f0)^2 : 0.0f0
 
 # ## From space to the map
@@ -115,7 +114,7 @@ function unroll_in_view(before, after, moment, i)
 
     first, second = before.color[i], after.color[i]
     color = first + (second - first) * open
-    color = Vec4f(color[1], color[2], color[3], color[4] * (is_first(far, before.markersize[i][1], after.large) ? 1.0f0 : presence_in_stream(far, i, after)))
+    color = Vec4f(color[1], color[2], color[3], color[4] * (before.markersize[i][1] >= after.large ? 1.0f0 : presence_in_stream(far, i, after)))
     color += (Vec4f(1, 1, 1, 1) - color) * light_of_wave(since)
 
     w = 1 - bend * z / after.far
@@ -135,7 +134,7 @@ const SCREENS = (
     phone = (; size = (390, 700), padding = (12, 16, 402, 16), fontsize = 11, far = 1000, aside = (0.0, 0.45), radius = 125, aspect = 1.5, small = 0.65),
 )
 const BEYOND, TURN, TILT = 600, 0.6, 0.22
-const LARGE = 2.6 # the size of a star that the website shows from the beginning
+const LARGE = 3 # the size of the smallest star that the website shows while it loads
 
 # All figures have the stars in one scene, which reaches beyond the figure, so that nothing cuts them off on their way. Its middle is where the Sun is in
 # the picture of space.
@@ -173,15 +172,23 @@ function space_figure(screen)
     return figure
 end
 
-# The picture of the large stars, which come one after another while the website loads. They keep their places when the figure takes over.
+# The picture that moves while the website loads: the large stars, from the largest to the smallest, and a faint wave of light that runs from the Sun outward again
+# and again. The figure has the same stars at the same places from its first moment on, and covers the picture.
 function save_first_stars(file, screen)
     scene = only(space_figure(screen).content).scene
+    on_screen(place) = (p = Makie.project(scene, :data, :pixel, place) .+ [minimum(scene.viewport[]); 0]; Vec2d(p[1], screen.size[2] - p[2]))
+    sun, all_sizes, colors = on_screen(Point3d(0)), sizes(b -> screen.small * (1.5 + 6b^3)), star_colors(0.6)
+    large = sort(filter(i -> all_sizes[i][1] >= screen.small * LARGE, 1:N); by = i -> all_sizes[i][1], rev = true)
     open(file, "w") do io
-        println(io, """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $(screen.size[1]) $(screen.size[2])"><style>circle { animation: appear 1s both } @keyframes appear { from { opacity: 0 } }</style>""")
-        for (i, (place, color, size)) in enumerate(zip(places, star_colors(0.6), sizes(b -> screen.small * (1.5 + 6b^3))))
-            is_first(norm(place), size[1], screen.small * LARGE) || continue
-            x, y = Makie.project(scene, :data, :pixel, place)[1:2] .+ minimum(scene.viewport[])
-            println(io, """<circle cx="$(round(x; digits = 1))" cy="$(round(screen.size[2] - y; digits = 1))" r="$(size[1] / 2)" fill="#$(hex(color, :rrggbbaa))" style="animation-delay: $(round(1.6 * mod(i * 0.618034, 1); digits = 2))s"/>""")
+        println(io, """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $(screen.size[1]) $(screen.size[2])"><style>
+circle { animation: appear .6s both, wave 1.6s infinite both }
+@keyframes appear { from { opacity: 0 } }
+@keyframes wave { 0%, 70%, 100% { fill-opacity: .4 } 25% { fill-opacity: 1 } }
+</style>""")
+        for (k, i) in enumerate(large)
+            x, y = place = on_screen(places[i])
+            comes, passes = 1.5 * k / length(large), 3 * norm(place - sun) / screen.size[2]
+            println(io, """<circle cx="$(round(x; digits = 1))" cy="$(round(y; digits = 1))" r="$(all_sizes[i][1] / 2)" fill="#$(hex(RGB(colors[i])))" style="animation-delay:$(round(comes; digits = 2))s,$(round(passes; digits = 2))s"/>""")
         end
         println(io, "</svg>")
     end
