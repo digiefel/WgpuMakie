@@ -22,7 +22,7 @@
       <p>Interactive plots with up to millions of points, in desktop applications or on the web. Made in Julia with Makie, and drawn on the GPU.</p>
       <div class="buttons"><a class="button" href="#install">Install</a><a class="button quiet" href="https://github.com/digiefel/WgpuMakie">Source code</a></div>
     </div>
-    <p class="opening" aria-hidden="true"><span>Loading…</span><span>Scroll down</span></p>
+    <p class="opening" aria-hidden="true"><span>Scroll down</span></p>
     <div class="code">
       <h2>Explore large datasets, then present them</h2>
       <pre><i>radius</i> = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">  <b># of the sphere, in parsecs</b>
@@ -37,13 +37,13 @@
     y = r * sin(lat)
     z = middle - r * cos(lat) * cos(lon)
     <b>return</b> Point3f(x, y, z)
-<b>end</b></pre>
+<b>end</b>
+
+plt = scatter!(ax, longitude, latitude)</pre>
     </div>
     <div class="code">
       <h2>With animated transitions</h2>
-      <pre>plt = scatter!(ax, longitude, latitude)
-
-play!(fig) <b>do</b>
+      <pre>play!(fig) <b>do</b>
     update!(plt, colour, brightness)
 <b>end</b></pre>
     </div>

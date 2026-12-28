@@ -1,6 +1,6 @@
 // The first section: 108,000 stars in four plots. The figures and the way of each star, from the first moment on, are in `scripts/stars.jl`. This file
 // says when each figure is there, and gives the stars in space the time and the angles to which the reader has dragged them.
-import { atOnce, between, canDraw, drag, drawMoment, fitCanvas, isEarly, MOVES, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
+import { atOnce, beginOf, between, canDraw, drag, drawMoment, fitCanvas, isEarly, openViewer, orbit, present, screenOf, showPictures, smooth, still } from './helpers.js'
 import { beginLoading, compile, STARS, WAVE } from './loading.js'
 import { changeNumber } from './numbers.js'
 import { addPlayer } from './player.js'
@@ -19,10 +19,10 @@ const STEPS = {
 }
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
 
-// The stars stand still while the text changes.
+// The stars stand still while a text gives way to the next one.
 function momentOf(scrolled) {
   const plot = Math.floor(scrolled)
-  return plot + between((scrolled - plot - MOVES.from) / (MOVES.to - MOVES.from), 0, 1)
+  return plot + between((scrolled - plot - beginOf(plot)) / (1 - beginOf(plot)), 0, 1)
 }
 /** All plots of a figure that take the parameter `name`. */
 function plotsWith(figure, name) {
