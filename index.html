@@ -41,9 +41,10 @@
     </div>
     <div class="code">
       <h2>With animated transitions</h2>
-      <pre>play!(fig) <b>do</b>
-    stars[1] = colour
-    stars[2] = brightness
+      <pre>stars = scatter!(ax, longitude, latitude)
+
+play!(fig) <b>do</b>
+    update!(stars, colour, brightness)
 <b>end</b></pre>
     </div>
     <div class="code">
