@@ -5,10 +5,14 @@ import { beginLoading, compile, STARS, WAVE } from './loading.js'
 import { changeNumber } from './numbers.js'
 import { addPlayer } from './player.js'
 
+// On the way to the map, the stars first gather on a sphere, and rest there. Then the sphere opens. See `unroll` in `scripts/stars.jl`.
+const SPHERE = 0.35
+const gatherAndOpen = share => share < SPHERE ? atOnce(share / SPHERE) / 3 : (1 + 2 * smooth((share - SPHERE) / (1 - SPHERE))) / 3
+
 // The moment of each figure, and how the picture gets to it. The four plots of the page are at 0, 1, 2 and 3.
 const STEPS = {
   'in-space': [0],
-  'of-the-map': [0.72, atOnce],
+  'of-the-map': [0.72, gatherAndOpen],
   'map': [1, smooth],
   'leave-the-map': [1.2, smooth],
   'all-of-the-diagram': [1.65, smooth],
@@ -18,6 +22,10 @@ const STEPS = {
   'histograms': [3],
 }
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
+
+// The page scrolls into a transition up to this share of it, and goes on when the reader has played it: when the stars form a sphere, before it opens, and
+// in the other two when the text beside the finished plot has changed to that of the transition.
+const PEAKS = [0.72 * SPHERE, 0, 0]
 
 // The stars stand still while a text gives way to the next one.
 function momentOf(scrolled) {
@@ -51,6 +59,11 @@ export async function stars(section) {
     way.change({ streams: STARS, wave: WAVE })
     figures = loaded
     for (const name of Object.keys(numbers)) give(name)
+    // A phone has a smaller sphere, for example.
+    for (const field of section.querySelectorAll('.number')) {
+      const [plot] = field.name in numbers ? [] : figures.flatMap(figure => plotsWith(figure, field.name)), value = Number(plot?.[field.name])
+      if (Math.abs(value - field.value) > 1e-6) field.value = value
+    }
     last = undefined
   }
   const wake = present(section, (scrolled, now) => {
@@ -64,6 +77,7 @@ export async function stars(section) {
     if (runs) seconds += (now - (before ?? now)) / 1000
     before = now
     last = t
+    player.show(scrolled)
     if (t < 1) way.change({ seconds, turn, tilt })
     // At the moment 0 the viewer would show the first figure without the function that has the stream and the wave.
     return drawMoment(viewer, figures, Object.values(STEPS), Math.max(t, 0.0001)) || runs
@@ -74,7 +88,7 @@ export async function stars(section) {
     last = undefined
     wake()
   }, () => wake())
-  addPlayer(section)
+  const player = addPlayer(section, PEAKS)
   for (const field of section.querySelectorAll('.number')) changeNumber(field, value => {
     numbers[field.name] = value
     give(field.name)
@@ -87,6 +101,7 @@ export async function stars(section) {
   await viewer.compile(figures[0], figures[1])
   isReady = true
   stage.classList.add('ready')
+  player.lock()
   beginLoading()
   wake()
   await compile(viewer, section, ...figures.slice(1))
