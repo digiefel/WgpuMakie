@@ -32,7 +32,7 @@ Web figures need a modern browser with WebGPU and hardware acceleration enabled.
 
 ## Documentation
 
-WgpuMakie is a Makie backend. New to Makie? Start with [its docs](https://docs.makie.org/stable/).
+WgpuMakie is a Makie backend. New to Makie? Start with [its docs](https://docs.makie.org/stable/tutorials/getting-started).
 
 ## Quick start
 
