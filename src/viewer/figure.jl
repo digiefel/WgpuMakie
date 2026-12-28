@@ -237,6 +237,8 @@ struct Scene <: Record
     told_places::NTuple{2, NTuple{4, Float32}}
     # Whether the user can shift the scene in x and in y, and zoom it in x and in y: 0 if not. Scenes with the same number move together.
     moves::NTuple{4, UInt32}
+    # Whether the user turns the scene of a saved figure, because it has a 3D camera.
+    turns::Bool
     # How the user can scroll the contents of the scene, or nothing: see `scroll_scene!`.
     scrolls::Items{Float32}
     # How far up the user has moved the contents since the last message, in units of the figure.
@@ -424,6 +426,61 @@ struct Movement
     y_shift::Float64
 end
 
+# An event is a kind, a code and a place, in pixels of the frame from the upper left corner. What follows from it has the same four numbers: see `gestures.jl`.
+struct Event
+    kind::Float64
+    code::Float64
+    x::Float64
+    y::Float64
+end
+
+# What the user does with the mouse and with fingers.
+const Point = NTuple{2, Float64}
+const NO_BUTTON = -1
+struct User <: Record
+    # The answers to the last event, how many pixels of the frame a pixel of the webpage has, and the time of the event.
+    answers::Items{Event}
+    px::Float64
+    now::Float64
+    # The number of the figure that the user sees.
+    state::Int
+    # The fingers that are down, up to two: their numbers and places.
+    fingers::Int
+    ids::NTuple{2, Int}
+    places::NTuple{2, Point}
+    # Whether the first finger hasn't moved yet, where and when it went down, and the scene under it that moves, or 0.
+    is_new::Bool
+    start::Point
+    began::Float64
+    scene::Int
+    # What two fingers zoom: x, y or both.
+    zooms::NTuple{2, Bool}
+    # The button that the fingers hold down, and when they last tapped.
+    held::Int
+    tapped::Float64
+    # How fast the contents under the finger scroll, in pixels per second, when they last moved, and for how long they coast. While they do, `coasts` is true. A
+    # finger that has stopped them presses nothing.
+    speed::Float64
+    moved::Float64
+    coast_time::Float64
+    coasts::Bool
+    has_stopped::Bool
+    # The number of the last step: see `move.jl`.
+    step::Int
+    # For a saved figure: where the mouse is, the button that is down, where that was, the scene there, whether the mouse has stayed there, whether it draws the
+    # rectangle, and when the last click was.
+    mouse::Point
+    button::Int
+    corner::Point
+    grabbed::Int
+    is_click::Bool
+    selects::Bool
+    clicked::Float64
+end
+const LONG_AGO = -1.0e9
+User(region::At{Region}) = User(Items{Event}(region), 1, 0, 1, 0, (0, 0), ((0, 0), (0, 0)), false, (0, 0), 0, 0, (true, true), NO_BUTTON, LONG_AGO, 0, 0, 0, false, false, 0,
+    (0, 0), NO_BUTTON, (0, 0), 0, false, false, LONG_AGO)
+
 # What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next frame will be.
 struct Answer <: Record
     commands::Address
@@ -514,6 +571,8 @@ struct Core <: Record
     # What the user did since Makie's last answer, oldest first, and the number of the last step that Makie knows: see `move.jl`.
     steps::Items{Movement}
     answered::Int
+    # What the mouse and the fingers do: see `gestures.jl`.
+    user::User
 end
 
 # Every graphics card allows 128 MB in a buffer.
@@ -532,7 +591,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, User(region)))
     push!(core.states, figure)
     return core
 end
@@ -1006,7 +1065,7 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
 end
 const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
 new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, (NO_MATRIX, NO_MATRIX), ((0, 0, 0, 0), (0, 0, 0, 0)), (0, 0, 0, 0), Items{Float32}(region), 0, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, true))
+    false, (NO_MATRIX, NO_MATRIX), ((0, 0, 0, 0), (0, 0, 0, 0)), (0, 0, 0, 0), false, Items{Float32}(region), 0, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, true))
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
@@ -1018,8 +1077,8 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     end
     scene = figure.scenes[number]
     scene.exists = true
-    ## The message has no `moves` if the user can't move the scene, for example while a tool waits for a drag.
-    scene.moves = (0, 0, 0, 0)
+    ## The message has no `moves` if the user can't move the scene, for example while a tool waits for a drag. In a saved figure, JavaScript sends only what changes.
+    is_live() && (scene.moves = (0, 0, 0, 0))
     empty!(scene.scrolls)
     scene.scrolled = 0
     for _ in 2:count
@@ -1047,6 +1106,8 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
         elseif field == name"moves"
             list!(r)
             scene.moves = ntuple(_ -> whole!(r) % UInt32, Val(4))
+        elseif field == name"turns"
+            scene.turns = is_true!(r)
         elseif field == name"scrolls"
             for _ in 1:list!(r)
                 push!(scene.scrolls, Float32(number!(r)))

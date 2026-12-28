@@ -94,6 +94,16 @@ if ARGS[1] == "web"
         isempty(parts) || install(write_parts(joinpath(dirname(small), "$name.json"), read(`$(Binaryen_jll.wasmdis()) $named`, String), read(small), parts), joinpath(ROOT, "web"))
     end
     start() = UInt32(0)
+    # Julia's own code for this has a table of 2 kB, which each reader would download. This is right to six digits, enough for a scroll. Squared eight times, it is
+    # the approximation (1 + x/512) / (1 - x/512) to the power of 256.
+    @override function Base.exp(x::Float64)
+        x = clamp(x, -500.0, 500.0) / 512
+        y = (1 + x) / (1 - x)
+        for _ in 1:8
+            y *= y
+        end
+        return y
+    end
     # WebAssembly has no errors of Julia, so the core ends.
     @override @noinline ViewerCore.fault() = end_program()
     # In a browser, the memory of the core grows by pages of 2^16 bytes, and never shrinks. The instruction that does it is unknown to

@@ -127,14 +127,16 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     draw(px, now) {
       return drawNow({ answer: () => core.viewer_draw_now(id, time, canvas.width, canvas.height, px), moment: 'live' }, now)
     },
-    /** The number of the scene that the user can move at a place of the canvas, or 0. The place is in pixels from the upper left corner, here and below. */
-    movable: ([x, y]) => core.viewer_movable(id, x, y),
-    /** Move what a scene shows by `x` pixels to the right and `y` down, before Makie does. `step` is the number of this step: see `move.jl`. */
-    shift: (step, scene, [x, y]) => core.viewer_shift(id, step, scene, x, y),
-    /** How long the contents of a scene move on after a finger lifts, in seconds, or 0 if they don't scroll. */
-    coastTime: scene => core.viewer_coast_time(id, scene),
-    /** Show `width` times the width and `height` times the height of what a scene shows, before Makie does. The place `at` stays where it is. */
-    zoom: (step, scene, [width, height], at) => core.viewer_zoom(id, step, scene, width, height, ...at),
+    /**
+     * The user did something over the figure `state`: see `gestures.jl` for the kinds of events and what follows from each. The place is in pixels of the
+     * canvas from its upper left corner, and the time in seconds, as `performance.now()` counts it. Returns what follows, 4 numbers for each event, and `next`:
+     * 0 if the figure stays, 1 if it has moved, and 2 if it goes on to move, so that it needs the event `REST` in each frame.
+     */
+    user(state, kind, code = 0, x = 0, y = 0, time = performance.now() / 1000) {
+      const answer = core.viewer_user(id, state, kind, code, x, y, canvas.width / canvas.clientWidth, time)
+      const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3)
+      return { events: [...new Float64Array(core.memory.buffer, Number(start), 4 * Number(count))], next: Number(next) }
+    },
     drawSaved(first, second, moment, now) {
       return drawNow({ answer: () => saved(first, second, moment), moment: `${first} ${second} ${moment}`, isSaved: true }, now)
     },

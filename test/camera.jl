@@ -52,7 +52,7 @@ struct Scrolls <: Makie.AbstractCamera
     scroll_offset::Observable{Vec2f}
     scroll_limits::Any
 end
-@testset "a finger scrolls contents at once, up to their end, unless it starts on a handle" begin
+@testset "a finger scrolls contents at once, up to their end, unless it starts on a handle, and they coast" begin
     fig = Figure(size = (300, 200))
     offset = Observable(Vec2f(0, -200))
     moved = Scene(fig.scene; viewport = Observable(Rect2i(0, 0, 300, 500)), camera = Makie.campixel!)
@@ -90,6 +90,20 @@ end
     WgpuMakie.receive!(screen, collect(reinterpret(UInt8, Float64[2, 0, 200, 100, 11, number, 5, -50, 11, number, 0, 100, 11, number, 0, -500, 13, 3, 0, 0])))
     wait_for(() -> isempty(viewer.core.steps))
     @test first.(places()) == at_once
+
+    ## A finger flicks the contents, which have come to their end, down again. Times are in seconds.
+    user(kind, y, now) = [(Int(event.kind), event.y) for event in collect(ViewerCore.take_event!(viewer.core, kind, 7, 200.0, y, 1.0, now))]
+    ViewerCore.shift_scene!(viewer.core, 4, number, 0.0, 200.0)
+    user(ViewerCore.TOUCH, 150.0, 0.0)
+    foreach(i -> user(ViewerCore.DRAG, 150.0 - 10i, 0.01i), 1:5)
+    @test isempty(user(ViewerCore.LIFT, 100.0, 0.05))
+    lifted = places()[1].area[2]
+    user(ViewerCore.REST, 0.0, 0.1)
+    @test places()[1].area[2] > lifted + 10
+    ## A finger that stops the contents presses nothing.
+    user(ViewerCore.TOUCH, 100.0, 0.15)
+    @test isempty(user(ViewerCore.REST, 0.0, 0.2))
+    @test isempty(user(ViewerCore.LIFT, 100.0, 0.25))
     close(screen)
     close(viewer)
 end

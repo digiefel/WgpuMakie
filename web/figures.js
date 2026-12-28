@@ -16,6 +16,7 @@
 // frames, the canvas keeps the frame before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
 // up to your JavaScript. `web_viewer.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
 import { load, openFigure, unpackFigure } from './core.js'
+import { controlScenes } from './control.js'
 
 /**
  * Open a viewer on `canvas`. It can load many figures, and draws one of them or a moment between two.
@@ -28,7 +29,7 @@ export async function open(canvas) {
   const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE))).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
   // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
   // place on the graphics card, if one of them still has these values.
-  const places = new Map()
+  const places = new Map(), ended = new AbortController()
   let count = 0
   return {
     /**
@@ -82,8 +83,22 @@ export async function open(canvas) {
       if (figures.length > 1) needs(['moments'])
       return core.compile(figures.flatMap(({ state }, i) => i ? [[figures[i - 1].state, state, 0.5], [state, state, 0]] : [[state, state, 0]]))
     },
+    /**
+     * Let the user turn, move and zoom the scenes of a figure that have a camera of Makie, with the mouse and with fingers over `element`, which the
+     * canvas fills. `gestures.jl` has a table of what does what. `later` has to draw the figure. The viewer calls it after each change, which can be often
+     * before the next frame.
+     *
+     * One finger that moves up or down still scrolls the webpage. After a start to the side, it moves the scene in all directions.
+     *
+     * @param {Figure} figure
+     * @param {HTMLElement} element
+     * @param {() => void} later
+     */
+    control(figure, element, later) {
+      if (figure.cameras.size) controlScenes(figure, element, later, canvas, core, ended.signal)
+    },
     /** Give all memory back. */
-    close: () => core.close(),
+    close() { ended.abort(); core.close() },
   }
 }
 
@@ -94,8 +109,8 @@ export async function open(canvas) {
 class Figure {
   constructor({ size, scene, content, free_array }, state, core, camera) {
     // `freeArray` is the number for the next new array.
-    const viewer = { core, state, camera, freeArray: free_array }, scenes = []
-    Object.assign(this, { state, size, scene: new Scene(scene, viewer, scenes) })
+    const viewer = { core, state, camera, freeArray: free_array, cameras: new Map() }, scenes = []
+    Object.assign(this, { state, cameras: viewer.cameras, size, scene: new Scene(scene, viewer, scenes) })
     this.content = content.map(block => new Block(block, scenes))
   }
 }
@@ -118,6 +133,7 @@ class Scene {
     this.#viewer = viewer
     this.#camera = camera
     this.#known = ['limits', 'eyeposition', 'lookat', 'upvector'].filter(name => name in values)
+    if (camera) viewer.cameras.set(camera.number, this)
     // A block finds its scene by its place in this list.
     scenes.push(this)
     Object.assign(this, values, { plots: plots.map(plot => new Plot(plot, viewer)), children: children.map(child => new Scene(child, viewer, scenes)) })
@@ -138,7 +154,7 @@ class Scene {
   }
 
   // The next three do what Makie's functions `rotate_cam!`, `translate_cam!` and `zoom!` do in Julia, with the same numbers. A drag, a scroll or
-  // inertia is a series of such small steps: see `saved.js`.
+  // inertia is a series of such small steps: see `control`.
   /**
    * Turn a 3D scene, as `rotate_cam!(scene, Vec3d(x, y, z))` does. The angles are in radians: `x` is up and down, `y` is to the sides, and `z` is
    * around the direction of view.

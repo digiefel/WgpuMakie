@@ -18,7 +18,7 @@
 #                  └──▶ figures/a51c07….png        the picture of a figure
 #
 # The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
-# reader can turn, move and zoom scenes without an axis (see `saved.js`), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
+# reader can turn, move and zoom scenes without an axis (see `gestures.jl` of the core), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
 # load the same file with the viewer, and draw it in its own way: see `figures.js`.
 #
 # TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a browser, because Makie computes their ticks and lines anew each time, in
@@ -47,7 +47,7 @@ function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Sc
     return
 end
 
-# The rectangle with which the user zooms a flat scene, hidden until `saved.js` shows it. It is the one that `RectangleZoom` of Makie draws in an `Axis`, which
+# The rectangle with which the user zooms a flat scene, hidden until `web/control.js` shows it. It is the one that `RectangleZoom` of Makie draws in an `Axis`, which
 # darkens the scene around it. Its points are the corners of the scene, and then those of the rectangle, in pixels. The figure in Julia has it only
 # while it is saved, and the windows that show the figure don't get it.
 function add_rectangle!(scene::Scene)

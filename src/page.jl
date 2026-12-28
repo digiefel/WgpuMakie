@@ -17,7 +17,7 @@
 #     Julia   ──1──2──3──4──5──6──7──▶      6 messages are under way when the first confirmation arrives
 #     browser ◀─────────────1──2──3──
 #
-# The fingers of the user move an axis at once in the browser, and Makie's answer follows: see `move.jl` of the core.
+# The fingers of the user move an axis at once in the browser, and Makie's answer follows: see `gestures.jl` and `move.jl` of the core.
 #
 # If the browser or the connection can't keep up, messages queue, and each confirmation takes longer than for a message that travels alone.
 # Then Julia lets fewer messages be under way, so that what shows stays close to what the user does (see `confirm!`).

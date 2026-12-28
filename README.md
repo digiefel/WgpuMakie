@@ -195,7 +195,8 @@ If your webpage is shown inside another website, in an `iframe`, Safari calls `r
 click. The function `later` in `web/saved.js` asks for each frame in another way, which gives 60 FPS there from the start.
 
 `scene.unit` has the width and the height in the data that one unit of the figure shows, so `scene.translate(-right * scene.unit[0], -up * scene.unit[1])`
-moves a scene with the pointer. The script of the webpage that `save` writes, `web/saved.js`, does all this for the mouse and for fingers, and is a
+moves a scene with the pointer. `viewer.control(figure, element, later)` does all this for the mouse and for fingers over
+`element`, and calls your function `later` when the figure has to be drawn again. The script of the webpage that `save` writes, `web/saved.js`, uses it, and is a
 good start for your own.
 
 The limits and the size of an `Axis` can't change in a saved figure, since Makie computes its ticks and its layout in Julia.

@@ -13,7 +13,7 @@
 #   - A core knows its parts, and `has_part` stops it before it calls a function that it lacks.
 
 # Each part has a bit. The first ones are the kinds of plots, in the order of `KINDS`. A text melts only in a transition, so that kind is a part of `moments`.
-const PART_NAMES = [:lines, :shapes, :triangles, :meshes, :volume, :voxels, :dashes, :large, :order, :transparency, :animation, :moments, :requests]
+const PART_NAMES = [:lines, :shapes, :triangles, :meshes, :volume, :voxels, :dashes, :large, :order, :transparency, :animation, :moments, :requests, :user]
 bit_of(part::Symbol) = UInt32(1) << (findfirst(==(part), PART_NAMES)::Int - 1)
 const VOLUME_PART, DASHES_PART, LARGE_PART, ORDER_PART, TRANSPARENCY_PART, ANIMATION_PART, MOMENTS_PART =
     bit_of.((:volume, :dashes, :large, :order, :transparency, :animation, :moments))
@@ -65,4 +65,5 @@ const CODE_OF_PARTS = [
     (name = :animation, functions = [read_animation!, read_parameters!, remove_animation!, advance!, start_animations!, read_painter!, send_painter!], shaders = []),
     (name = :moments, functions = [read_ticks!, read_step!, find_moment!], shaders = [MIX, KINDS[MELTING_KIND].shader]),
     (name = :requests, functions = [viewer_limits, viewer_array, viewer_share, viewer_close], shaders = [FINDS_LIMITS]),
+    (name = :user, functions = [viewer_user], shaders = []),
 ]
