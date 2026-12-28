@@ -19,6 +19,10 @@ const STEPS = {
 }
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
 
+// The page scrolls into a transition up to this share of it, and goes on when the reader has played it: when the stars are a sphere, which then opens; when
+// the map has lost its names and axes, and its stars begin to move; and when there is room for the histograms, before the stars fly into them.
+const PEAKS = [0.18, 0.2, 0.35]
+
 // The stars stand still while a text gives way to the next one.
 function momentOf(scrolled) {
   const plot = Math.floor(scrolled)
@@ -74,7 +78,7 @@ export async function stars(section) {
     last = undefined
     wake()
   }, () => wake())
-  addPlayer(section)
+  const player = addPlayer(section, PEAKS)
   for (const field of section.querySelectorAll('.number')) changeNumber(field, value => {
     numbers[field.name] = value
     give(field.name)
@@ -87,6 +91,7 @@ export async function stars(section) {
   await viewer.compile(figures[0], figures[1])
   isReady = true
   stage.classList.add('ready')
+  player.lock()
   beginLoading()
   wake()
   await compile(viewer, section, ...figures.slice(1))
