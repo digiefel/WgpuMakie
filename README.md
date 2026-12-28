@@ -30,9 +30,9 @@ The *viewer* (the compiled library that draws figures) comes prebuilt and is ins
 
 Web figures need a modern browser with WebGPU and hardware acceleration enabled.
 
-## Plot with Makie
+## Documentation
 
-You write figures with Makie, and WgpuMakie draws them. The [Makie documentation](https://docs.makie.org/stable/) teaches you how to plot. This README describes what WgpuMakie adds.
+WgpuMakie is a Makie backend, so you plot with normal Makie code. New to Makie? Start with the [Makie docs](https://docs.makie.org/stable/). The features that only WgpuMakie has are described below.
 
 ## Quick start
 
