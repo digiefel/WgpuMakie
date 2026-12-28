@@ -1,6 +1,6 @@
 // Three buttons for a section with code: to the plot before, play, and to the next plot. They only scroll the page, which moves the picture.
 // The page also ends at the peak of each transition until the reader has played it.
-import { between, still, way } from './helpers.js'
+import { still, way } from './helpers.js'
 
 const SECONDS = 3
 const KINDS = {
@@ -21,15 +21,15 @@ const KINDS = {
  *
  * After `lock()`, the page ends at the *peak* of the first transition that the reader has not played. `peaks` has the peak of each, as a share of its movement:
  *
- *     address                  the page ends
- *     index.html               at the peak of 1 to 2
- *     index.html?played=1      at the peak of 2 to 3
- *     index.html?played=2      where it always does
+ *     address                                  the page ends
+ *     index.html                               at the peak of 1 to 2
+ *     index.html#<data-id of code 1 to 2>      at the peak of 2 to 3
+ *     index.html#<data-id of code 2 to 3>      where it always does, as with a link to a section farther down
  *
- * So a reload, a bookmark and the way back from another page don't lock again what the reader has seen.
+ * Play puts the transition into the address. So a reload, a bookmark and the way back from another page don't lock again what the reader has seen.
  */
 export function addPlayer(section, peaks) {
-  const stage = section.querySelector('.stage'), path = way(section), count = peaks.length, root = document.documentElement, main = section.parentElement
+  const stage = section.querySelector('.stage'), path = way(section), codes = [...stage.querySelectorAll('.code')], count = peaks.length, root = document.documentElement, main = section.parentElement
   const row = document.createElement('div')
   row.className = 'player'
   const draw = (button, kind) => { button.className = kind; button.ariaLabel = KINDS[kind][0]; button.querySelector('path').setAttribute('d', KINDS[kind][1]); return button }
@@ -57,23 +57,28 @@ export function addPlayer(section, peaks) {
     update()
   }
   function unlock(k) {
-    if (k <= played) return
+    if (k <= played) return false
     played = k
     layOut()
-    const address = new URL(location)
-    address.searchParams.set('played', played)
-    history.replaceState(history.state, '', address)
+    return true
   }
+  /** How many transitions the reader has played if they come to the place `#name`. */
+  function playedAt(name) {
+    const k = codes.findIndex(code => `#${code.dataset.id}` === name)
+    return k >= 0 ? k + 1 : document.getElementById(name.slice(1)) ? count : 0
+  }
+  /** Let the page scroll on from the transition `k`, and put it into the address. */
+  const pass = k => { if (unlock(k + 1)) history.replaceState(history.state, '', `#${codes[k].dataset.id}`) }
   function lock() {
-    if (still || location.hash) return
-    played = between(Math.floor(Number(new URLSearchParams(location.search).get('played'))) || 0, 0, count)
+    if (still) return
+    played = playedAt(location.hash)
     // The reader can already be farther down.
     while (played < count && scrollY > end() + near()) played++
     layOut()
     addEventListener('resize', layOut)
     // A link to a section, or the tab key, leads to what is below.
-    addEventListener('click', event => { if (event.target.closest?.('a[href^="#"]')) unlock(count) }, { capture: true })
-    addEventListener('hashchange', () => unlock(count))
+    addEventListener('click', event => { const link = event.target.closest?.('a[href^="#"]'); if (link) unlock(playedAt(link.hash)) }, { capture: true })
+    addEventListener('hashchange', () => unlock(playedAt(location.hash)))
     addEventListener('focusin', event => { if (!section.contains(event.target)) unlock(count) })
   }
 
@@ -82,7 +87,7 @@ export function addPlayer(section, peaks) {
   function play() {
     if (frame) return stop()
     const k = coming(), from = path.placeOf(k, 0), to = path.placeOf(k, 1), start = Math.max(scrollY, from), begin = performance.now()
-    unlock(k + 1)
+    pass(k)
     root.classList.add('moves')
     section.classList.add('plays')
     draw(middle, 'pause')
@@ -106,7 +111,7 @@ export function addPlayer(section, peaks) {
   const next = add('next', () => {
     stop()
     const k = coming()
-    unlock(k + 1)
+    pass(k)
     go(path.placeOf(k, 1))
   })
   function update() {
@@ -122,7 +127,6 @@ export function addPlayer(section, peaks) {
   stage.append(row)
 
   // The buttons stand below the code in one place, so all codes end at the same height. The longest is in the middle of the window.
-  const codes = [...stage.querySelectorAll('.code')]
   new ResizeObserver(() => stage.style.setProperty('--code', `${Math.max(...codes.map(code => code.offsetHeight))}px`)).observe(codes[0])
   return { lock }
 }
