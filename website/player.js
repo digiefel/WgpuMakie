@@ -1,23 +1,21 @@
-// The controls of a section with code: play, and a line with a dot for each plot. On a phone, buttons to the plot before and to the next one take the place of the line.
+// The controls of a section with code: play, and a line with a dot for each plot. A phone has a button back in place of the line, and an arrow forward on the one that plays.
 // The page also ends at the peak of each transition until the reader has played it.
 import { beginOf, between, still, way } from './helpers.js'
 
 const SECONDS = 3
 const KINDS = {
-  before: ['The plot before', 'M17 6l-7 6 7 6M7 6v12'],
+  before: ['The plot before', 'M15 5l-7 7 7 7'],
   play: ['Play the transition', 'M8 5v14l11-7z'],
   pause: ['Pause', 'M8 6v12M16 6v12'],
-  next: ['The next plot', 'M7 6l7 6-7 6M17 6v12'],
 }
 
 /**
- * Add the controls to a section. Each press of `before` and `next` leads to another plot:
+ * Add the controls to a section. Each press leads to another plot:
  *
  *     plot       1 ───────────▶ 2           2 ───────────▶ 3
  *     text       code of 1 to 2             code of 2 to 3
  *     before     ◀──────┤                   ◀──────┤            from anywhere in a transition, and from its beginning to that of the one before
  *     play              ├──────▶                   ├──────▶     from anywhere in a transition, and from its end to that of the next
- *     next              ├──────▶                   ├──────▶     the same at once
  *
  * After `lock()`, the page ends at the *peak* of the first transition that the reader has not played. `peaks` has the peak of each, as a share of its movement:
  *
@@ -35,7 +33,7 @@ export function addPlayer(section, peaks) {
   const draw = (button, kind) => { button.className = kind; button.ariaLabel = KINDS[kind][0]; button.querySelector('path').setAttribute('d', KINDS[kind][1]); return button }
   const add = (kind, act) => {
     const button = document.createElement('button')
-    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg>'
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path/><path class="forward" d="M9 5l7 7-7 7"/></svg>'
     button.addEventListener('click', act)
     row.append(button)
     return draw(button, kind)
@@ -122,15 +120,8 @@ export function addPlayer(section, peaks) {
     go(scrollY > from + near() ? from : path.placeOf(Math.max(k - 1, 0), 0))
   })
   const middle = add('play', play)
-  const next = add('next', () => {
-    stop()
-    const k = coming()
-    pass(k)
-    go(path.placeOf(k, 1))
-  })
   function update() {
-    next.disabled = scrollY > path.placeOf(count - 1, 1) - near()
-    middle.disabled = next.disabled && !frame
+    middle.disabled = !frame && scrollY > path.placeOf(count - 1, 1) - near()
     // At a peak, the button says that the website goes on from here.
     const waits = !frame && played < count && scrollY > end() - near()
     if (waits && !row.classList.contains('waits')) stopped = performance.now()
@@ -156,7 +147,7 @@ export function addPlayer(section, peaks) {
   addEventListener('scroll', update, { passive: true })
   stage.append(row)
 
-  // A line with a dot for each plot, which fills with the moment that the picture shows. A click on a dot leads to its plot. A phone has the two buttons instead.
+  // A line with a dot for each plot, which fills with the moment that the picture shows. A click on a dot leads to its plot. A phone has the button back instead.
   const line = document.createElement('div'), dots = [...Array(count + 1).keys()].map(k => {
     const dot = document.createElement('button')
     dot.className = 'dot'
