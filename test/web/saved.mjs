@@ -372,14 +372,25 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     await viewer.compile(once)
     for (const time of [0, 0.1, 0.2, 0.3]) { await queue.onSubmittedWorkDone(); viewer.draw(once, once, 0, time) }
     const copies = [...buffers.values()].filter(size => size === 800_000).length
+    // The website changes a parameter for each frame between two figures.
+    const way = await Promise.all(['arc-1', 'arc-2'].map(name => viewer.load(`${name}.html`))), [plot] = way[1].content[0].scene.plots
+    await viewer.compile(...way)
+    await queue.onSubmittedWorkDone()
+    viewer.draw(...way, 0.5)
+    const had = new Set(buffers.keys())
+    plot.change({ height: 0.5 })
+    await queue.onSubmittedWorkDone()
+    viewer.draw(...way, 0.5)
+    const kept = [...buffers.keys()].every(buffer => had.has(buffer))
     viewer.close()
     Object.assign(prototype, { createTexture, createBuffer })
-    return { needed, compiled, resting, alone, together, copies, picture }
+    return { needed, compiled, resting, alone, together, copies, kept, picture }
   })
   check('compiling leaves no textures behind', memory.compiled === memory.needed, memory.needed, memory.compiled)
   check('after a pause, a figure has no textures', memory.resting === 0, memory.resting)
   check('two canvases of one size draw on the same textures', memory.together === memory.alone, memory.alone, memory.together)
   await matches('it shows again after that', Buffer.from(memory.picture, 'base64'), 'before')
+  check('a new parameter needs no new buffers between two figures', memory.kept)
   check('points that are computed once are on the graphics card once', memory.copies === 1, memory.copies)
   // The graphics card finishes a picture when the test says so.
   const busy = await page.evaluate(async () => {

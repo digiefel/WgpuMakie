@@ -268,6 +268,8 @@ root(x::Float64) = Base.Math.sqrt_llvm(x)
     return map(Float64, scene.projection)
 end
 const NO_CHANGE = ntuple(i -> i % 5 == 1 ? 1.0 : 0.0, 16)
+# Whether the camera shows what is farther away smaller.
+has_perspective(matrix) = (matrix[4], matrix[8], matrix[12]) != (0, 0, 0)
 
 # Send the shared values of a scene or a plot to its buffer, which is made before the first time.
 function send!(core::At{Core}, uniform::UInt32, numbers::List{Float32}, is_new::Bool, bytes::Int = 4 * length(numbers))

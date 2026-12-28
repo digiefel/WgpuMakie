@@ -346,7 +346,7 @@ function has_one_place(figure::At{Figure}, plot::At{Plot})
     kind = KINDS[plot.kind]
     (kind.pieces in (EACH_PLACE, ONE_BOX) || value_of(plot, kind, kind.roles.shading) > 0) && return false
     m = camera(figure.scenes[plot.scene], unsafe_trunc(Int, value_of(plot, kind, kind.roles.space)))
-    return (m[4], m[8], m[12]) == (0, 0, 0) && !has_array(plot, kind.roles.clip_planes) && value_of(plot, kind, kind.roles.transform_marker) == 0
+    return !has_perspective(m) && !has_array(plot, kind.roles.clip_planes) && value_of(plot, kind, kind.roles.transform_marker) == 0
 end
 
 # Add the plot between plot `i` of the first figure and plot `k` of the second one. One of them is 0 if the plot appears or
@@ -708,6 +708,7 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
         roles = kind.roles
         plot.changed = true
         plot.moment < 0 || (plot.moment = moment)
+        has_painter(plot) && copy_list!(plot.painter.parameters, painter_between(k == 0 ? a.plots[i] : b.plots[k]).parameters)
         presence = 4 * place(kind, roles.presence) + 1
         if i == 0 || k == 0
             own = k == 0 ? a.plots[i] : b.plots[k]
