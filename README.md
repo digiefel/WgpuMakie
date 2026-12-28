@@ -199,7 +199,7 @@ moves a scene with the pointer.
 
 `viewer.control(figure, later)` does all this for the mouse, for fingers and for keys, as in the webpages that `save` writes. `later` is your function that draws the
 figure. It follows the buttons, keys and speeds that you gave the camera in Julia, for example with `cam3d!(scene; rotation_button = Mouse.right, mouse_zoomspeed = 0.5)`.
-They are in `scene.controls`, with the same names. It leaves out `reposition_button`, `circular_rotation` and the keys for the field of view.
+They are in `scene.controls`, with the same names. It leaves out `reposition_button`.
 
 The limits and the size of an `Axis` can't change in a saved figure, since Makie computes its ticks and its layout in Julia.
 

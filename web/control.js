@@ -5,8 +5,8 @@
 //     left button of a mouse         turns              zooms to a rectangle, as in an `Axis`
 //     right button                   moves              moves
 //     scroll                         zooms              zooms
-//     click with Ctrl held,
-//     or double click                shows it as at the start
+//     click with Ctrl held           shows all data
+//     double click                   shows it as at the start
 //
 // These are the defaults. `scene.controls` has the settings of Makie's camera by their names. Buttons and keys have the numbers of Makie, for example 0, 1 and 2 for the left, right and middle
 // button. `save` writes `Keyboard.left_shift & Mouse.left` as `['and', 340, 0]`.
@@ -16,7 +16,7 @@ import { BUTTON, KEY, LEFT, MOVE, PINCH, SCROLL, listen } from './gestures.js'
 export function controlScenes({ size, scene: whole }, canvas, signal, later) {
   const all = scene => [scene, ...scene.children.flatMap(all)]
   const starts = new Map(all(whole).filter(({ limits, eyeposition }) => limits || eyeposition)
-    .map(scene => [scene, scene.limits ? { limits: scene.limits } : { eyeposition: scene.eyeposition, lookat: scene.lookat, upvector: scene.upvector }]))
+    .map(scene => [scene, scene.limits ? { limits: scene.limits } : (({ eyeposition, lookat, upvector, fov, near, far }) => ({ eyeposition, lookat, upvector, fov, near, far }))(scene)]))
   // Places in a figure count from its lower left corner. A scene inside another one comes after it.
   const sharpness = () => Math.min(canvas.width / size[0], canvas.height / size[1])
   const inFigure = ([x, y]) => [(x - canvas.width / 2) / sharpness() + size[0] / 2, (canvas.height / 2 - y) / sharpness() + size[1] / 2]
@@ -34,7 +34,7 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
 
   // Where the mouse is, the scene that the user has clicked last, what a drag does there, and where it began.
   let mouse = [0, 0], scene, action, corner, clicked = 0
-  const reset = () => { scene.change(starts.get(scene)); later() }
+  const showAll = () => { scene.center(); later() }
   const shift = (scene, right, up) => {
     const { unit, controls: { mouse_translationspeed: speed = 1 } } = scene
     scene.translate(-right * speed * unit[0], -up * speed * unit[1], 0, axes(scene))
@@ -75,12 +75,13 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
     const between = (more, less) => (isOn(controls[more + '_key']) - isOn(controls[less + '_key'])) * seconds
     const move = [between('right', 'left'), between('up', 'down'), between('backward', 'forward')]
     const turn = [between('tilt_up', 'tilt_down'), between('pan_left', 'pan_right'), between('roll_counterclockwise', 'roll_clockwise')]
-    const wider = between('zoom_out', 'zoom_in'), isMoving = list => list.some(by => by)
+    const wider = between('zoom_out', 'zoom_in'), opens = between('increase_fov', 'decrease_fov'), step = 1 + controls.keyboard_zoomspeed * seconds, isMoving = list => list.some(by => by)
     const shown = controls.keyboard_translationspeed * unit[1] * area[3], far = controls.keyboard_translationspeed * Math.hypot(...eyeposition.map((x, i) => x - lookat[i]))
     if (isMoving(move)) scene.translate(shown * move[0], shown * move[1], far * move[2], axes(scene))
     if (isMoving(turn)) scene.rotate(...turn.map(by => by * controls.keyboard_rotationspeed), axes(scene))
-    if (wider) scene.zoom((1 + controls.keyboard_zoomspeed * seconds) ** Math.sign(wider))
-    if (isMoving([...move, ...turn, wider])) later()
+    if (wider) scene.zoom(step ** Math.sign(wider))
+    if (opens) scene.change({ fov: Math.min(Math.max(scene.fov * step ** Math.sign(opens), 0.1), 179) })
+    if (isMoving([...move, ...turn, wider, opens])) later()
     flies = down.size && now
     if (flies) requestAnimationFrame(fly)
   }
@@ -95,7 +96,7 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
       if (action === 'move') shift(scene, right, up)
       if (action === 'turn') {
         const angle = 0.008 * scene.controls.mouse_rotationspeed
-        scene.rotate(angle * up, -angle * right, 0, axes(scene))
+        scene.rotate(angle * up, -angle * right, 0, axes(scene), mouse)
         later()
       }
     },
@@ -106,7 +107,7 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
         action = undefined
         if (!scene || String(corner) !== String(mouse)) return
         const now = performance.now()
-        if (now - clicked < 350) reset()
+        if (now - clicked < 350) { scene.change(starts.get(scene)); later() }
         clicked = now
         return
       }
@@ -115,13 +116,14 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
       corner = mouse
       if (!scene) return
       const { rotation_button, translation_button, panbutton, reset: shows } = scene.controls
-      if (isOn(shows)) reset()
+      // This press isn't the first or second of a double click.
+      if (isOn(shows)) { showAll(); corner = undefined }
       else action = isOn(translation_button ?? panbutton) ? 'move' : isOn(rotation_button) ? 'turn' : scene.limits && button === LEFT && 'select'
     },
     [KEY](key, isDown) {
       isDown ? down.add(key) : down.delete(key)
       if (!isDown || !scene) return false
-      if (isOn(scene.controls.reset)) reset()
+      if (isOn(scene.controls.reset)) showAll()
       if (scene.eyeposition && !flies) { flies = performance.now(); requestAnimationFrame(fly) }
       return Object.values(scene.controls).flat(9).includes(key)
     },

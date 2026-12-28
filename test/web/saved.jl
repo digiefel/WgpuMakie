@@ -155,14 +155,15 @@ end
 # The user moves cameras that have other buttons, keys and speeds. Each step says which keys are held, what happens meanwhile, and where. Makie does the steps here, and `saved.mjs` does them in the
 # webpage.
 let fig = Figure(size = (900, 300)), seen = events(fig)
-    cameras = [scene -> cam3d!(scene; rotation_button = Mouse.right, translation_button = Keyboard.left_shift & Mouse.left, mouse_rotationspeed = 0.5, mouse_zoomspeed = 2),
+    cameras = [scene -> cam3d!(scene; rotation_button = Mouse.right, translation_button = Keyboard.left_shift & Mouse.left, mouse_rotationspeed = 0.5, mouse_zoomspeed = 2,
+            circular_rotation = (false, false, true)),
         scene -> cam3d!(scene; cad = true, zoom_shift_lookat = false, fixed_axis = false), scene -> cam3d!(scene; reset = Exclusively(Keyboard.h)),
         scene -> cam2d!(scene; panbutton = Mouse.left, zoomspeed = 0.2, zoombutton = Keyboard.left_alt)]
     for (i, camera) in enumerate(cameras)
         meshscatter!(LScene(fig[1, i]; show_axis = false, scenekw = (; camera)), [Point3f(x, y, z) for x in -1:1 for y in -1:1 for z in -1:1]; markersize = 0.3, color = 1:27)
     end
     steps = [([], "right", 100), ([], "left", 100), ([Keyboard.left_shift], "left", 100), ([], "scroll", 100), ([Keyboard.z], "right", 100), ([Keyboard.w, Keyboard.d], "wait", 100),
-        ([Keyboard.j, Keyboard.i, Keyboard.q], "wait", 100), ([Keyboard.u], "wait", 100), ([Keyboard.x, Keyboard.a], "wait", 100), ([], "scroll", 300), ([], "right", 550), ([Keyboard.h], "wait", 550),
+        ([Keyboard.j, Keyboard.i, Keyboard.q], "wait", 100), ([Keyboard.u], "wait", 100), ([Keyboard.b], "wait", 100), ([Keyboard.x, Keyboard.a], "wait", 100), ([], "scroll", 300), ([], "left", 550), ([], "right", 550), ([Keyboard.b], "wait", 550), ([Keyboard.h], "wait", 550),
         ([], "left", 800), ([], "scroll", 800), ([Keyboard.left_alt], "scroll", 800)]
     ## What Playwright calls these keys.
     names = Dict(Keyboard.left_shift => "Shift", Keyboard.left_alt => "Alt")

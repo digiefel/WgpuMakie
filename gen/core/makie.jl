@@ -19,7 +19,7 @@
 # for new matrices. A flat scene moves with the functions of `src/camera.jl`.
 using LinearAlgebra: LinearAlgebra
 using Makie
-using Makie: Camera2D, Camera3D, Mat4d, Rect2d, Vec2d, Vec3d, VecTypes, Sphere
+using Makie: Camera2D, Camera3D, Mat4d, Rect, Rect2d, Rect3d, Vec2d, Vec3d, VecTypes, Sphere
 include(joinpath(ROOT, "src", "camera.jl"))
 
 # One value in the shared memory. It is read and written like an `Observable`. `Address` is a number of 64 bits, because the compiler would
@@ -111,6 +111,7 @@ function copy_method!(f, types, new_types)
     return Core.eval(parentmodule(f), source)
 end
 copy_method!(Makie.update_cam!, (Scene, Camera3D), (PageScene, PageCamera))
+copy_method!(Makie.update_cam!, (Scene, Camera3D, Rect, Bool), (PageScene, PageCamera))
 copy_method!(Makie.update_cam!, (Scene, Camera2D), (PageScene, PageCamera2D))
 
 # What a `Camera3D` says about the keys that keep a movement to one axis. JavaScript knows which keys are down, and gives 1 for each of these that is.
@@ -135,13 +136,22 @@ const CAMERAS = [
         @eval $(Symbol(:camera_, name, :_, clipping))(numbers::Address) = (Makie.update_cam!(space(numbers), camera(numbers, $settings)); nothing)
     end for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
 ]
+# The same for `center!(scene)`, which shows the box from `x`, `y` and `z` on with these widths, for example `center_perspective_adaptive`.
+const CENTERS = [
+    let settings = (; projectiontype = Setting{kind}(), clipping_mode = Setting{clipping}())
+        @eval $(Symbol(:center_, name, :_, clipping))(numbers::Address, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64) =
+            (Makie.update_cam!(space(numbers), camera(numbers, $settings), Rect3d(x, y, z, width, depth, height), true); nothing)
+    end for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
+]
 
 # ## Turn, move and zoom
 #
 # `x` and `y` are a point in the scene, from its lower left corner, in the same units as its size. The settings come as 0 or 1.
-function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32, axes::Vararg{UInt32, 3})
-    settings(center) = (; fixed_axis = Fixed(has_fixed_axis == 1), circular_rotation = Setting{(false, false, false)}(), rotation_center = center)
-    turn(center) = Makie._rotate_cam!(space(numbers), camera(numbers, settings(center), axis_keys(axes...)), Vec3d(x, y, z))
+# A turn has the place of the mouse too, for `circular_rotation`, whose three settings are `circle_x`, `circle_y` and `circle_z`.
+function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, mouse_x::Float64, mouse_y::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32,
+        circle_x::UInt32, circle_y::UInt32, circle_z::UInt32, axes::Vararg{UInt32, 3})
+    settings(center) = (; fixed_axis = Fixed(has_fixed_axis == 1), circular_rotation = Fixed((circle_x == 1, circle_y == 1, circle_z == 1)), rotation_center = center)
+    turn(center) = Makie._rotate_cam!(space(numbers, Vec2d(mouse_x, mouse_y)), camera(numbers, settings(center), axis_keys(axes...)), Vec3d(x, y, z), true)
     is_around_lookat == 1 ? turn(Setting{:lookat}()) : turn(Setting{:eyeposition}())
     return nothing
 end
@@ -163,7 +173,7 @@ translate_flat(numbers::Address, x::Float64, y::Float64) = move_limits!(flat(num
 zoom_flat(numbers::Address, x_step::Float64, y_step::Float64, x::Float64, y::Float64) = zoom_limits!(flat(numbers), Vec2d(x_step, y_step), Vec2d(x, y) ./ Place{Vec2d}(numbers, 4)[])
 
 const MOVES = [
-    (rotate, (Address, Float64, Float64, Float64, UInt32, UInt32, UInt32, UInt32, UInt32)), (translate, (Address, Float64, Float64, Float64, UInt32, UInt32, UInt32)),
+    (rotate, (Address, ntuple(Returns(Float64), 5)..., ntuple(Returns(UInt32), 8)...)), (translate, (Address, Float64, Float64, Float64, UInt32, UInt32, UInt32)),
     (zoom, (Address, Float64, Float64, Float64, UInt32, UInt32)), (unit, (Address, UInt32)),
     (translate_flat, (Address, Float64, Float64)), (zoom_flat, (Address, Float64, Float64, Float64, Float64)),
 ]
@@ -171,7 +181,7 @@ const MOVES = [
 # How many numbers JavaScript makes room for.
 camera_numbers() = UInt32(50)
 
-const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (Address,)) for f in CAMERAS]; MOVES]
+const MAKIE_FUNCTIONS = [(camera_numbers, ()); (camera_flat, (Address,)); [(f, (Address,)) for f in CAMERAS]; [(f, (Address, ntuple(Returns(Float64), 6)...)) for f in CENTERS]; MOVES]
 
 # ## What the compiler can't take from Makie and Julia
 

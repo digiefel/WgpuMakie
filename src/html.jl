@@ -196,10 +196,16 @@ end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings, controls) = camera
     sphere = camera.bounding_sphere[]
-    return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
-        camera = object(; number, settings = camera_name(camera), lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
+    return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[], fov = camera.fov[], near = camera.near[], far = camera.far[],
+        camera = object(; number, settings = camera_name(camera), lens = (sphere.center..., sphere.r), box = box_of(scene), circles = settings.circular_rotation[],
             is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat),
         controls = object(; (name => presses(setting[]) for (name, setting) in controls)..., (name => settings[name][] for name in CONTROL_SETTINGS)...))
+end
+# The box that Makie's `center!(scene)` shows, from its lowest corner on, with its widths. Without data, it has no size, and Makie leaves the camera as it is.
+function box_of(scene)
+    box = Makie.boundingbox(scene, Makie.not_in_data_space)
+    low, widths = minimum(box), Makie.widths(box)
+    return all(isfinite, (low..., widths...)) ? [low .- 0.01widths; 1.02widths] : zeros(6)
 end
 const CONTROL_SETTINGS = (:mouse_rotationspeed, :mouse_translationspeed, :mouse_zoomspeed, :keyboard_rotationspeed, :keyboard_translationspeed, :keyboard_zoomspeed, :cad, :zoom_shift_lookat)
 # What has to be down for a control of the camera, for example `["and", 340, 0]` for `Keyboard.left_shift & Mouse.left`: see `control.js`.

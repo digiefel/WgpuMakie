@@ -68,7 +68,7 @@ parts_of_camera(scene, camera) = String[]
 # The user zooms a flat scene with a rectangle, which is hidden until then: see `add_rectangle!`. Makie's `cam2d!` has a hidden one too, of lines.
 const RECTANGLE_PARTS = ["triangles", "transparency", "lines"]
 parts_of_camera(scene, camera::Makie.Camera2D) = ["camera_numbers", "camera_flat", "translate_flat", "zoom_flat", RECTANGLE_PARTS...]
-parts_of_camera(scene, camera::Makie.Camera3D) = ["camera_numbers", camera_name(camera), "rotate", "translate", "zoom", "unit"]
+parts_of_camera(scene, camera::Makie.Camera3D) = ["camera_numbers", camera_name(camera), replace(camera_name(camera), "camera" => "center"), "rotate", "translate", "zoom", "unit"]
 
 # The list of `gen/core/parts.jl` for one of the two WebAssembly files.
 web_parts(name) = JSON.parsefile(joinpath(web_viewer_folder(), "$name.json"))

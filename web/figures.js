@@ -138,16 +138,16 @@ class Scene {
   constructor({ camera, plots, children, ...values }, viewer, scenes) {
     this.#viewer = viewer
     this.#camera = camera
-    this.#known = ['limits', 'eyeposition', 'lookat', 'upvector'].filter(name => name in values)
+    this.#known = ['limits', 'eyeposition', 'lookat', 'upvector', 'fov', 'near', 'far'].filter(name => name in values)
     // A block finds its scene by its place in this list.
     scenes.push(this)
     Object.assign(this, values, { plots: plots.map(plot => new Plot(plot, viewer)), children: children.map(child => new Scene(child, viewer, scenes)) })
   }
   /**
-   * Move the camera. The next frame shows it. A 3D scene has `eyeposition`, `lookat` and `upvector`. A flat scene with Makie's `cam2d!` has
+   * Move the camera. The next frame shows it. A 3D scene has `eyeposition`, `lookat`, `upvector`, `fov`, `near` and `far`. A flat scene with Makie's `cam2d!` has
    * `limits`: left, right, low and high, as for `limits!` in Makie. The scene of an `Axis` can't move, because Makie computes its ticks in Julia.
    *
-   * @param {Record<string, number[]>} values
+   * @param {Record<string, number | number[]>} values
    */
   change(values) {
     if (!this.#camera) fail(NOT_MOVABLE)
@@ -168,10 +168,12 @@ class Scene {
    * @param {number} y
    * @param {number} [z]
    * @param {boolean[]} [axes] Turn only around these of the axes x, y and z, as Makie does while the user holds one of those keys.
+   * @param {[number, number]} [at] The place of the pointer, for a camera with `circular_rotation`. It counts from the lower left corner of the figure.
    */
-  rotate(x, y, z = 0, axes = NO_AXES) {
+  rotate(x, y, z = 0, axes = NO_AXES, at) {
     if (this.limits) fail('A flat scene does not turn.')
-    this.#move('rotate', x, y, z, this.#camera?.has_fixed_axis, this.#camera?.is_around_lookat, ...axes)
+    const { has_fixed_axis, is_around_lookat, circles } = this.#camera ?? {}, [left, bottom] = this.area, [mouseX, mouseY] = at ?? [left, bottom]
+    this.#move('rotate', x, y, z, mouseX - left, mouseY - bottom, has_fixed_axis, is_around_lookat, ...at ? circles : NO_AXES, ...axes)
   }
   /**
    * Move the camera to the right, up, and in a 3D scene also backwards, as `translate_cam!(scene, camera, Vec3d(x, y, z))` does. The numbers are lengths in the
@@ -201,6 +203,11 @@ class Scene {
     if (Array.isArray(step)) fail('A 3D scene zooms by one number.')
     this.#move('zoom', step, x - left, y - bottom, this.#camera?.is_perspective, !!at && this.controls?.cad)
   }
+  /** Show all data of a 3D scene from the same side, as `center!(scene)` does. */
+  center() {
+    if (this.limits) fail('A flat scene has no center.')
+    this.#move(this.#camera?.settings.replace('camera', 'center'), ...this.#camera?.box ?? [])
+  }
   /** The width and the height in the data that one unit of the figure shows. In a 3D scene, this is so at the point that the camera looks at. */
   get unit() {
     const [, , width, height] = this.area, { limits } = this
@@ -212,7 +219,8 @@ class Scene {
   #move(name, ...given) {
     const { numbers } = this.#makie(name, ...given), moved = {}
     let at = 0
-    for (const name of this.#known) moved[name] = [...numbers.subarray(at, at += this[name].length)]
+    for (const name of this.#known) moved[name] = this[name].length ? [...numbers.subarray(at, at += this[name].length)] : numbers[at++]
+    this.#camera.lens = [...numbers.subarray(at, at + this.#camera.lens.length)]
     this.change(moved)
   }
 
