@@ -30,6 +30,10 @@ The *viewer* (the compiled library that draws figures) comes prebuilt and is ins
 
 Web figures need a modern browser with WebGPU and hardware acceleration enabled.
 
+## Documentation
+
+WgpuMakie is a Makie backend. New to Makie? Start with [its docs](https://docs.makie.org/stable/tutorials/getting-started).
+
 ## Quick start
 
 In Makie, you create a `Figure`, place a layout block inside it (such as a 2D `Axis` or a 3D `LScene`), and add plots to that block with functions like `lines!` and `scatter!`. Loading `WgpuMakie` automatically activates it as Makie's backend:
@@ -298,7 +302,9 @@ function glide(right, up) {                                         // when the 
 }
 ```
 
-In a cross-origin `iframe`, Safari throttles `requestAnimationFrame` to 30 FPS until the first tap or click. [`web/saved.js`](web/saved.js) includes a `later` helper that drives frames at 60 FPS from the start, along with complete mouse and touch handling you can use as a starting point.
+In a cross-origin `iframe`, Safari throttles `requestAnimationFrame` to 30 FPS until the first tap or click. [`web/saved.js`](web/saved.js) includes a `later` helper that drives frames at 60 FPS from the start.
+
+`viewer.control(figure, later)` handles the mouse, fingers and keys, as in the webpages that `save` writes. `later` is your function that draws the figure. The buttons, keys and speeds are those that the camera has in Julia, for example with `cam3d!(scene; rotation_button = Mouse.right, mouse_zoomspeed = 0.5)`, and `scene.controls` has them by the same names. Only `reposition_button` has no effect.
 
 ### Live figures connected to Julia
 
@@ -316,6 +322,16 @@ Moving the pointer over a WgpuMakie window reveals a compact corner toolbar (wor
 - **Zoom / pan** (default): Drag to zoom to a rectangle, right-drag to move, scroll to zoom (or pan with `scroll = :pan`), hold `x` or `y` to restrict zoom or pan to one axis, and Ctrl+click (`Cmd+click` on macOS) to reset the view.
 - **Select points:** Drag a rectangle to highlight points in an axis and see a summary of the count and x/y ranges.
 - **Tooltips:** Inspect the coordinates and values of the point under the pointer (respecting Makie's `inspector_label` attribute).
+
+`WgpuMakie.selection(figure)` is an observable that holds the rectangle of **Select points**, for example to show the selected part in another figure:
+
+```julia
+on(WgpuMakie.selection(figure)) do selected
+    isnothing(selected) || println(selected.limits)
+end
+```
+
+It is `nothing` while nothing is selected. If you set it, the figure shows the new rectangle.
 
 Pass `fps = true` to `WgpuMakie.activate!` or `display` to show the live frame rate overlay while zooming or scrolling.
 

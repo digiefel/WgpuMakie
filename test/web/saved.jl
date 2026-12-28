@@ -161,6 +161,41 @@ let fig = Figure(size = (600, 300)), clipping = ((; clipping_mode = :adaptive), 
     picture("cameras-moved", fig)
 end
 
+# The user moves cameras that have other buttons, keys and speeds. Each step says which keys are held, what happens meanwhile, and where. Makie does the steps here, and `saved.mjs` does them in the
+# webpage.
+let fig = Figure(size = (900, 300)), seen = events(fig)
+    cameras = [scene -> cam3d!(scene; rotation_button = Mouse.right, translation_button = Keyboard.left_shift & Mouse.left, mouse_rotationspeed = 0.5, mouse_zoomspeed = 2,
+            circular_rotation = (false, false, true)),
+        scene -> cam3d!(scene; cad = true, zoom_shift_lookat = false, fixed_axis = false), scene -> cam3d!(scene; reset = Exclusively(Keyboard.h)),
+        scene -> cam2d!(scene; panbutton = Mouse.left, zoomspeed = 0.2, zoombutton = Keyboard.left_alt)]
+    for (i, camera) in enumerate(cameras)
+        meshscatter!(LScene(fig[1, i]; show_axis = false, scenekw = (; camera)), [Point3f(x, y, z) for x in -1:1 for y in -1:1 for z in -1:1]; markersize = 0.3, color = 1:27)
+    end
+    steps = [([], "right", 100), ([], "left", 100), ([Keyboard.left_shift], "left", 100), ([], "scroll", 100), ([Keyboard.z], "right", 100), ([Keyboard.w, Keyboard.d], "wait", 100),
+        ([Keyboard.j, Keyboard.i, Keyboard.q], "wait", 100), ([Keyboard.u], "wait", 100), ([Keyboard.b], "wait", 100), ([Keyboard.x, Keyboard.a], "wait", 100), ([], "scroll", 300), ([], "left", 550), ([], "right", 550), ([Keyboard.b], "wait", 550), ([Keyboard.h], "wait", 550),
+        ([], "left", 800), ([], "scroll", 800), ([Keyboard.left_alt], "scroll", 800)]
+    ## What Playwright calls these keys.
+    names = Dict(Keyboard.left_shift => "Shift", Keyboard.left_alt => "Alt")
+    page("controls", fig)
+    write(joinpath(FOLDER, "controls.json"), WgpuMakie.JSON.json([(get.(Ref(names), keys, string.(keys)), action, x) for (keys, action, x) in steps]))
+    seen.window_dpi[] = 160
+    for (keys, action, x) in steps
+        seen.mouseposition[] = (x, 200)
+        foreach(key -> seen.keyboardbutton[] = Makie.KeyEvent(key, Keyboard.press), keys)
+        if action == "wait"
+            seen.tick[] = Makie.Tick(Makie.RegularRenderTick, 1, 0.25, 0.25)
+        elseif action == "scroll"
+            seen.scroll[] = (0, 1)
+        else
+            seen.mousebutton[] = Makie.MouseButtonEvent(getproperty(Mouse, Symbol(action)), Mouse.press)
+            seen.mouseposition[] = (x + 40, 180)
+            seen.mousebutton[] = Makie.MouseButtonEvent(getproperty(Mouse, Symbol(action)), Mouse.release)
+        end
+        foreach(key -> seen.keyboardbutton[] = Makie.KeyEvent(key, Keyboard.release), keys)
+    end
+    picture("controls", fig)
+end
+
 # Markers that a function moves on an arc from one figure to the next. The second picture has another height, which `saved.mjs` gives the webpage.
 let fig = Figure(size = (400, 300)), plot = scatter!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), 0.1:0.1:0.9, fill(0.2, 9); markersize = 20), height = Observable(0.2)
     arc(before, after, moment, i) = (; positions = (1 - moment) * before.positions[i] + moment * after.positions[i] + Vec3f(0, after.height * sinpi(moment), 0))

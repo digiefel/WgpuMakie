@@ -337,17 +337,49 @@ end
 place_in_axis(axis, place) = Point2d(Makie.to_world(axis.scene, Point2f(place .- place_of(axis.scene)[1][1:2])))
 between(a, b) = Rect2d(min.(a, b), abs.(b .- a))
 
-function select!(tools::Tools, screen, axis, area)
+"""
+    WgpuMakie.selection(figure) -> Observable
+
+The rectangle that the user drew in `figure` with the tool for selecting: `(; axis, limits)`, its `Axis` and a `Rect2d` in the units of the
+axis, or `nothing` without one. All windows of the figure show it, also when code sets it:
+
+```julia
+on(WgpuMakie.selection(figure)) do selected
+    isnothing(selected) || println(selected.limits)
+end
+WgpuMakie.selection(figure)[] = (; axis = content(figure[1, 1]), limits = Rect2d(1, 0, 2, 5))    # x from 1 to 3, y from 0 to 5
+```
+"""
+selection(figure::Makie.Figure) = get!(() -> Observable{Any}(nothing), figure.attributes, :selection)
+
+# Highlight the selection in the window: the next frame has the rectangle, and a ring around each point in it. Without a selection, the highlight goes away.
+function highlight_selection!(screen, selected)
+    isnothing(screen.tools) && (isnothing(selected) || !screen.config.toolbar) && return
+    isnothing(screen.tools) && (screen.tools = Tools(screen))
+    screen.tools.selection, screen.tools.moved = find_points(selected), true
+    mark!(screen.description)
+    return
+end
+find_points(::Nothing) = nothing
+function find_points((; axis, limits))
+    forth = Makie.transform_func(axis.scene)
+    area = between(Point2d(Makie.apply_transform(forth, minimum(limits))), Point2d(Makie.apply_transform(forth, maximum(limits))))
     points, plots = Point3d[], Pair{AbstractPlot, Vector{Int}}[]
     foreach(plot -> add_points!(points, plots, plot, area), axis.scene.plots)
     ## A line with markers has each of its points in two plots.
-    tools.selection = Selection(axis, area, unique!(points), plots)
+    return Selection(axis, area, unique!(points), plots)
+end
+
+# The user selects what is in the part `area` of the scene of `axis`, or nothing.
+function select!(tools::Tools, screen, axis, area)
+    selection(screen.figure)[] = (; axis, limits = limits_of(axis, area))
     tell_editor(screen, tools.selection)
     return
 end
 function select!(tools::Tools, screen, ::Nothing)
-    isnothing(tools.selection) || tell_editor(screen, nothing)
-    tools.selection = nothing
+    isnothing(tools.selection) && return
+    selection(screen.figure)[] = nothing
+    tell_editor(screen, nothing)
     return
 end
 
@@ -365,19 +397,22 @@ function add_points!(points, plots, plot::Union{Scatter, Lines}, area)
 end
 
 # The area in the units of the axis.
-function limits_of(selection::Selection)
-    back = Makie.inverse_transform(Makie.transform_func(selection.axis.scene))
-    return between(Point2d(Makie.apply_transform(back, minimum(selection.area))), Point2d(Makie.apply_transform(back, maximum(selection.area))))
+function limits_of(axis, area)
+    back = Makie.inverse_transform(Makie.transform_func(axis.scene))
+    return between(Point2d(Makie.apply_transform(back, minimum(area))), Point2d(Makie.apply_transform(back, maximum(area))))
 end
 function summary_of(selection::Selection)
     count = length(selection.points)
-    lines = ["$count $(count == 1 ? "point" : "points")"]
-    if count > 0
-        back = Makie.inverse_transform(Makie.transform_func(selection.axis.scene))
-        values = Makie.apply_transform(back, selection.points)
-        (; xlabel, ylabel) = point_labels(first(selection.plots)[1])
-        append!(lines, ["$name: $(join(unique(short.(extrema(value -> value[i], values))), " to "))" for (i, name) in enumerate((xlabel, ylabel))])
+    ## Such as over a histogram, whose bars have no points.
+    if count == 0
+        limits = limits_of(selection.axis, selection.area)
+        return join(["$name: $(short(minimum(limits)[i])) to $(short(maximum(limits)[i]))" for (i, name) in enumerate(("x", "y"))], "\n")
     end
+    lines = ["$count $(count == 1 ? "point" : "points")"]
+    back = Makie.inverse_transform(Makie.transform_func(selection.axis.scene))
+    values = Makie.apply_transform(back, selection.points)
+    (; xlabel, ylabel) = point_labels(first(selection.plots)[1])
+    append!(lines, ["$name: $(join(unique(short.(extrema(value -> value[i], values))), " to "))" for (i, name) in enumerate((xlabel, ylabel))])
     return join(lines, "\n")
 end
 area_in_figure(selection::Selection) = Rect2f(between(place_in_figure.(Ref(selection.axis.scene), (minimum(selection.area), maximum(selection.area)))...))
@@ -463,7 +498,7 @@ function tell_editor(screen, selection)
     isnothing(editor) && return
     command = Dict{String, Any}("cmd" => "select_brush", "rect" => nothing)
     if !isnothing(selection)
-        area = limits_of(selection)
+        area = limits_of(selection.axis, selection.area)
         command["rect"] = (minimum(area)..., maximum(area)...)
         command["axis_id"] = objectid(selection.axis)
         command["plots"] = [(objectid(plot), indices) for (plot, indices) in selection.plots]

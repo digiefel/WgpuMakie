@@ -18,7 +18,7 @@
 #                  └──▶ figures/a51c07….png        the picture of a figure
 #
 # The script draws the figure at the size of the window, and then removes the picture. In a browser without WebGPU, the picture stays. The
-# reader can turn, move and zoom scenes without an axis (see `saved.js`), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
+# reader can turn, move and zoom scenes without an axis (see `control.js`), and the shaders of an animation run: see `animations.jl`. JavaScript in another webpage can
 # load the same file with the viewer, and draw it in its own way: see `figures.js`.
 #
 # TODO: The limits of an `Axis` and the camera of an `Axis3` can't change in a browser, because Makie computes their ticks and lines anew each time, in
@@ -47,7 +47,7 @@ function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Sc
     return
 end
 
-# The rectangle with which the user zooms a flat scene, hidden until `saved.js` shows it. It is the one that `RectangleZoom` of Makie draws in an `Axis`, which
+# The rectangle with which the user zooms a flat scene, hidden until `control.js` shows it. It is the one that `RectangleZoom` of Makie draws in an `Axis`, which
 # darkens the scene around it. Its points are the corners of the scene, and then those of the rectangle, in pixels. The figure in Julia has it only
 # while it is saved, and the windows that show the figure don't get it.
 function add_rectangle!(scene::Scene)
@@ -190,15 +190,32 @@ end
 camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
-    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()))
+    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()),
+        controls = object(; panbutton = presses(camera.panbutton[]), zoombutton = presses(camera.zoombutton[]), zoomspeed = camera.zoomspeed[]))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
-    (; eyeposition, lookat, upvector, settings) = camera
+    (; eyeposition, lookat, upvector, settings, controls) = camera
     sphere = camera.bounding_sphere[]
-    return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[],
-        camera = object(; number, settings = camera_name(camera), lens = (camera.fov[], camera.near[], camera.far[], sphere.center..., sphere.r),
-            is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat))
+    return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[], fov = camera.fov[], near = camera.near[], far = camera.far[],
+        camera = object(; number, settings = camera_name(camera), lens = (sphere.center..., sphere.r), box = box_of(scene), circles = settings.circular_rotation[],
+            is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat),
+        controls = object(; (name => presses(setting[]) for (name, setting) in controls)..., (name => settings[name][] for name in CONTROL_SETTINGS)...))
 end
+# The box that Makie's `center!(scene)` shows, from its lowest corner on, with its widths. Without data, it has no size, and Makie leaves the camera as it is.
+function box_of(scene)
+    box = Makie.boundingbox(scene, Makie.not_in_data_space)
+    low, widths = minimum(box), Makie.widths(box)
+    return all(isfinite, (low..., widths...)) ? [low .- 0.01widths; 1.02widths] : zeros(6)
+end
+const CONTROL_SETTINGS = (:mouse_rotationspeed, :mouse_translationspeed, :mouse_zoomspeed, :keyboard_rotationspeed, :keyboard_translationspeed, :keyboard_zoomspeed, :cad, :zoom_shift_lookat)
+# What has to be down for a control of the camera, for example `["and", 340, 0]` for `Keyboard.left_shift & Mouse.left`: see `control.js`.
+presses(is_on::Bool) = is_on
+presses(button::Union{Keyboard.Button, Mouse.Button}) = Int(button)
+presses(both::Makie.And) = ("and", presses(both.left), presses(both.right))
+presses(either::Makie.Or) = ("or", presses(either.left), presses(either.right))
+presses(other::Makie.Not) = ("not", presses(other.x))
+presses(all::Union{Set, Vector, Tuple}) = ("and", map(presses, collect(all))...)
+presses(only::Makie.Exclusively) = ("only", map(presses, collect(only.x))...)
 # The function of `gen/core/makie.jl` for a camera with these settings.
 camera_name(camera::Makie.Camera3D) = "camera_$(camera.settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic")_$(camera.settings.clipping_mode[])"
 

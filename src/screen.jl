@@ -162,8 +162,10 @@ mutable struct Screen <: Makie.MakieScreen
     updated::Observable{Nothing}
     # What Grafico's panel of the plot editor asks of a window.
     services::NamedTuple
-    # The tools over the figure, once the user has moved the pointer there.
+    # The tools over the figure, once the user has moved the pointer there or the figure has a selection.
     tools::Union{Nothing, Tools}
+    # What Makie's `on` gives for the selection of the figure, to stop it with `off`.
+    selection_listener::Any
     # How many frames the window draws in a second, if the user wants to see it.
     rate::Union{Nothing, FrameRate}
     # The elevation and the azimuth of each 3D axis before the user turned it.
@@ -190,7 +192,7 @@ end
 # Makie calls this for pictures, and tells their format.
 function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, format, args...; page = nothing)
     updated = Observable(nothing)
-    screen = Screen(config, scene, nothing, Description(), nothing, nothing, page, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, 0.0, true, Base.Event(), updated, window_services(updated), nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    screen = Screen(config, scene, nothing, Description(), nothing, nothing, page, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, 0.0, true, Base.Event(), updated, window_services(updated), nothing, nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
     screen.description = new_description(screen)
     return screen
 end
@@ -240,6 +242,9 @@ function Base.display(screen::Screen, scene::Scene; figure = nothing, unused...)
         ## A webpage decides itself whether it is visible.
         screen.config.visible || !isnothing(screen.page) || return screen
         isnothing(screen.window) && open_window!(screen)
+        if !isnothing(screen.figure) && isnothing(screen.selection_listener)
+            screen.selection_listener = Makie.on(selected -> highlight_selection!(screen, selected), selection(screen.figure); update = true)
+        end
         Makie.events(scene).window_open[] = true
         take_events!(screen)
         tell_library!(screen)
@@ -318,8 +323,9 @@ wants_less_motion(::Desktop.Window) = false
 function leave!(screen::Screen)
     scene = screen.scene
     unfollow!(screen.tools)
+    isnothing(screen.selection_listener) || Makie.off(screen.selection_listener)
     isnothing(screen.unseen) || empty!(screen.unseen)
-    screen.scene = screen.figure = screen.tools = screen.rate = screen.unseen = nothing
+    screen.scene = screen.figure = screen.tools = screen.rate = screen.unseen = screen.selection_listener = nothing
     empty!(screen.views)
     isnothing(scene) && return
     filter!(other -> other !== screen, scene.current_screens)
