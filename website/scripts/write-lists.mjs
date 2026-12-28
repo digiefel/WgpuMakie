@@ -26,7 +26,12 @@ let programs = 0
 const script = String(read('figures/viewer.js')).replace(/'([A-Za-z0-9+/=]{1000,})'/g, (_, text) => { programs += gunzipSync(Buffer.from(text, 'base64')).length; return '' })
 const unpacked = Math.round((programs + script.length) / 10000) * 10
 const put = (text, [before, after]) => { if (!before.test(text)) throw new Error(`index.html has no ${before}.`); return text.replace(before, after) }
+if (kilobytes > 100) throw new Error(`The renderer has ${kilobytes} kB, but its title on the website says that it fits in 100 kB.`)
+// The functions beside the stars are those that move them.
+const shown = [...home.matchAll(/<div class="code">.*?<pre>(.*?)<\/pre>/gs)].flatMap(([, code]) => code.replace(/<[^>]*>/g, '').match(/^function .*?^end$/ms) ?? []).map(String)
+if (!shown.length) throw new Error('index.html has no functions beside the stars.')
+for (const code of shown) if (!String(read('scripts/stars.jl')).includes(`\n${code}\n`)) throw new Error(`scripts/stars.jl has another version of this code in index.html:\n${code}`)
 writeFileSync(new URL('index.html', site), [
-  [/all of this is \d+ kB/, `all of this is ${kilobytes} kB`], [/Unpacked, it is \d+ kB/, `Unpacked, it is ${unpacked} kB`],
+  [/Unpacked, it is \d+ kB/, `Unpacked, it is ${unpacked} kB`],
   [/--kb:\d+"><dt>WgpuMakie<\/dt><dd>\d+ kB/, `--kb:${kilobytes}"><dt>WgpuMakie</dt><dd>${kilobytes} kB`],
 ].reduce(put, home))

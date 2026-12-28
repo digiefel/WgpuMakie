@@ -1,4 +1,4 @@
-// The arrow keys and the two round buttons go to the next rest of the page or the one before: a step of a presentation, a section, or a row of its pictures.
+// The arrow keys go to the next rest of the page or the one before: a step of a presentation, a section, or a row of its pictures.
 import { between, scrolling, still } from './helpers.js'
 
 /** The places of the page that a step goes to, from the top to the bottom. */
@@ -10,7 +10,7 @@ function stops() {
   return [...places, end].map(place => Math.round(between(place, 0, end))).sort((a, b) => a - b).filter((place, k, all) => k === 0 || place - all[k - 1] > 0.3 * innerHeight)
 }
 
-export function steps(up, down) {
+export function followArrowKeys() {
   const root = document.documentElement
   let frame = 0, goal, rest = 0
   // During a movement, the browser must not make each of its pictures end at a rest.
@@ -65,10 +65,4 @@ export function steps(up, down) {
     event.preventDefault()
     if (!event.repeat || !frame) go(way)
   })
-  up.addEventListener('click', () => go(-1))
-  down.addEventListener('click', () => go(1))
-  const show = () => { up.disabled = scrollY < 8; down.disabled = scrollY > root.scrollHeight - innerHeight - 8 }
-  addEventListener('scroll', show, { passive: true })
-  addEventListener('resize', show)
-  show()
 }
