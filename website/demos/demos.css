@@ -75,7 +75,7 @@ button, .panel fieldset span { font: inherit; }
 .time { font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; min-width: 6.5em; text-align: right; }
 .slides { list-style: none; padding: 5vh var(--side) 10vh; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 28px 24px; }
 .slides button { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-.slides img { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; background: #000; margin-bottom: 10px; box-shadow: 0 0 0 1px var(--line); }
+.slides img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 12px; background: #000; margin-bottom: 10px; box-shadow: 0 0 0 1px var(--line); }
 .slides .now img { box-shadow: 0 0 0 2px var(--ink); }
 
 @media (max-width: 899px) {

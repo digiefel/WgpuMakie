@@ -75,6 +75,7 @@ const COLORS = "A shader then computes the color of every pixel that the triangl
 step!(f -> three!(f, TRIANGLES); seconds = 1.2, hold = 1)
 step!(f -> three!(f, TRIANGLES; triangles = 1); seconds = 1, hold = 3)
 step!(f -> three!(f, COLORS; triangles = 1, filled = 1); seconds = 1.2, hold = 3)
+picture!()
 
 # One marker, with its square of pixels at the left.
 const ZOOM = 36
@@ -314,6 +315,7 @@ step!(; seconds = 1, hold = 3) do f
     columns!(f); walk!(f; alpha = 0.35); blocks!(f; dots = true)
     say!(f, "Of each section, it keeps the first, last, lowest and highest point.")
 end
+picture!()
 step!(; seconds = 1, hold = 3) do f
     columns!(f)
     line!(f, on_line.(KEPT), "thinned"; color = ORANGE, width = 2)
