@@ -37,14 +37,15 @@
     y = r * sin(lat)
     z = middle - r * cos(lat) * cos(lon)
     <b>return</b> Point3f(x, y, z)
-<b>end</b>
-
-plt = scatter!(ax, longitude, latitude)</pre>
+<b>end</b></pre>
     </div>
     <div class="code">
       <h2>With animated transitions</h2>
       <pre>play!(fig) <b>do</b>
-    update!(plt, colour, brightness)
+    update!(plot, colour, brightness; markersize)
+    ax.xlabel = "Colour, from blue to red"
+    ax.ylabel = "Brightness"
+    autolimits!(ax)
 <b>end</b></pre>
     </div>
     <div class="code">
