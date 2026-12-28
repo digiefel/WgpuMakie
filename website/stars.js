@@ -24,8 +24,8 @@ const STEPS = {
 const NAMES = Object.keys(STEPS), PLOTS = ['in-space', 'map', 'diagram', 'histograms']
 
 // The page scrolls into a transition up to this share of it, and goes on when the reader has played it: when the stars form a sphere, before it opens; when
-// the map has lost its names and axes, and its stars begin to move; and when there is room for the histograms, before the stars fly into them.
-const PEAKS = [0.72 * SPHERE, 0.2, 0.35]
+// the map is complete, and the text beside it is that of the next transition; and when there is room for the histograms, before the stars fly into them.
+const PEAKS = [0.72 * SPHERE, 0, 0.35]
 
 // The stars stand still while a text gives way to the next one.
 function momentOf(scrolled) {
