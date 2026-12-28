@@ -1,15 +1,14 @@
 // The second section: one line of ten million points, which `scripts/line.jl` makes. The graphics card computes them with a function in Julia. This file moves
 // the camera and draws the axis: it calculates the ticks anew for each view.
 import { between, canDraw, drag, fitCanvas, loop, openViewer, screenOf, showPart, showPictures, still, unitOf, way } from './helpers.js'
-import { calm } from './loading.js'
 
 const LAST = 36 // how many points show at the end
 const ROOM = 3 // the points get markers when each has more pixels than this
 
-export async function line(section) {
+export async function line(section, calm) {
   const stage = section.querySelector('.stage'), [canvas, scale] = stage.querySelectorAll('canvas'), title = stage.querySelector('.title'), count = title.querySelector('output')
   if (!canDraw) return section.classList.add('one'), showPictures(stage, 'random-walk/line')
-  const momentOf = way(section), steps = Number(section.dataset.steps), viewer = await openViewer(canvas)
+  const momentOf = way(section), steps = Number(section.dataset.steps), viewer = await openViewer(canvas, calm)
 
   let screen, figure, data, plot, markers, many, middle
   async function load() {
@@ -88,7 +87,6 @@ export async function line(section) {
   addEventListener('scroll', wake, { passive: true })
   await load()
   await document.fonts.load(`13px ${style.fontFamily}`).catch(() => {}) // a canvas doesn't wait for its font
-  await calm(section)
   // The end of the zoom, the moment when the markers appear and the start of the zoom once, before anyone sees them, because each needs shaders of its own.
   // The start comes last, with its own vertical range.
   const momentWith = points => (steps - 1) * Math.log(points / many) / Math.log(LAST / many)

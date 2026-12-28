@@ -3,7 +3,7 @@
 # A browser, or a webview inside another app, draws a figure with the same core as a window does, compiled to WebAssembly. `web/page.js` is its side of this file:
 #
 #     Julia                                                               browser
-#       │ display_in_client: the whole figure ───────────────────────────▶ │ draws it
+#       │ display: the whole figure ─────────────────────────────────────▶ │ draws it
 #       │ ◀─────────────────────────────── receive!: size, mouse, keyboard │
 #       │ what changed in the figure, such as the limits of an axis ─────▶ │ draws it again
 #       │ ◀───────────────────────── confirm!: it has the first 2 messages │
@@ -47,8 +47,11 @@ mutable struct Page
     refreshed::Bool
     const look::Base.Event
     timer::Union{Nothing, Timer}
+    # Whether the user asked the browser or the system for less motion.
+    is_calm::Bool
 end
-Page(send, width, height) = Page(send, width, height, 1.0, Desktop.Event[], 0, 0, ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing)
+# It has no size until it opens.
+Page(send, width = 0, height = 0) = Page(send, width, height, 1.0, Desktop.Event[], 0, 0, ReentrantLock(), 0, 0, Tuple{Float64, Bool}[], 1, Inf, false, Base.Event(true), nothing, false)
 
 "The times per second that Julia looks for changes of a figure in a browser."
 const PAGE_RATE = 60
@@ -76,6 +79,9 @@ function Base.close(page::Page)
 end
 # The webpage chooses the size of the figure.
 Base.resize!(page::Page, width, height) = page
+# The next figure takes the size that the browser gave to the one before.
+fit!(page::Page, screen, scene) = (@lock page.lock push!(page.events, Desktop.Resized(page.width, page.height)); nothing)
+wants_less_motion(page::Page) = page.is_calm
 function Desktop.events!(page::Page)
     return @lock page.lock begin
         page.taken = page.steps
@@ -116,7 +122,7 @@ end
 # ## The messages of the browser
 
 # An event has 4 numbers of 64 bits: its kind, a code, x and y. The kinds are those of a window (`MEANINGS` in `window.jl`), except for
-# files, and 0, which gives the pixels of a point.
+# files, and 0, which gives the pixels of a point, and whether the user wants less motion.
 const PAGE_EVENTS = (1:7..., 9:12...)
 # The kind of the entry after the steps of the fingers, whose code is the number of the last one: see `move.jl` of the core.
 const STEPS = 13
@@ -125,13 +131,14 @@ function receive!(page::Page, bytes::AbstractVector{UInt8})
     @lock page.lock for i in 1:4:(length(numbers) - 3)
         kind, code = round(Int, numbers[i]), round(Int, numbers[i + 1])
         if kind == 0
-            page.scale = numbers[i + 2]
+            page.scale, page.is_calm = numbers[i + 2], numbers[i + 3] == 1
         elseif kind == STEPS
             page.steps = code
         elseif kind in PAGE_EVENTS
             event = Desktop.MEANINGS[kind](Desktop.GivenEvent(kind, code, numbers[i + 2], numbers[i + 3], C_NULL))
             event isa Desktop.Resized && ((page.width, page.height) = (event.width, event.height))
-            push!(page.events, event)
+            ## A closed screen keeps only the size, for its next figure.
+            isopen(page) && push!(page.events, event)
         end
     end
     look_again!(page)

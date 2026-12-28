@@ -3,10 +3,32 @@
 import { open } from './figures/viewer.js'
 export { open }
 
-/** A viewer for `canvas`, with `figure(name)`, which loads a figure for this window: `figures/<name>-phone.html` or `figures/<name>-desktop.html`. `screen` asks for another one. */
-export async function openViewer(canvas) {
+/** A viewer for `canvas`, with `figure(name)`, which loads a figure for this window: `figures/<name>-phone.html` or `figures/<name>-desktop.html`. `screen` asks for another one.
+ * With `calm`, the viewer has its shaders before it draws, and compiles those of one figure or transition at a time, each after `calm()`. The files download before. */
+export async function openViewer(canvas, calm) {
   const viewer = await open(canvas), loaded = {}
-  return { ...viewer, figure: (name, screen = screenOf(canvas)) => loaded[`${name}-${screen}`] ??= viewer.load(`figures/${name}-${screen}.html`) }
+  let turn = Promise.resolve()
+  async function load(address) {
+    if (!calm) return viewer.load(address)
+    await download(address)
+    // A figure can also need shaders to compute its data, and these compile when it loads.
+    const result = turn.then(calm).then(() => viewer.load(address)).then(async figure => { await viewer.compile(figure); return figure })
+    turn = result.catch(() => {})
+    return result
+  }
+  return {
+    ...viewer, load, figure: (name, screen = screenOf(canvas)) => loaded[`${name}-${screen}`] ??= load(`figures/${name}-${screen}.html`),
+    compile: (...figures) => calm ? compileCalmly(viewer, calm, ...figures) : viewer.compile(...figures),
+  }
+}
+/** Compile the shaders of `figures` and of the way from each to the next, one after another, each after `calm()`. */
+export async function compileCalmly(viewer, calm, ...figures) {
+  for (let k = 0; k < figures.length; k++) { await calm(); await viewer.compile(...figures.slice(Math.max(0, k - 1), k + 1)) }
+}
+/** Download a figure and its files, so that the viewer finds them in the browser's cache. */
+async function download(address) {
+  const page = await (await fetch(address)).text()
+  await Promise.all([...page.matchAll(/"file":"([^"]+)"/g)].map(async ([, file]) => (await fetch(new URL(file, new URL(address, document.baseURI)), { cache: 'force-cache' })).arrayBuffer()))
 }
 export const screenOf = el => el.clientWidth < 800 ? 'phone' : 'desktop'
 

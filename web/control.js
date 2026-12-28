@@ -1,5 +1,6 @@
-// What the user does with the scenes of a saved figure. `gestures.js` says what the mouse, the fingers and the keys do, as for a figure of a running Julia. There, Makie then moves
-// its cameras. Here, this file does the same with Makie's functions: see `rotate`, `translate` and `zoom` of a scene in `figures.js`.
+// Decide what a drag, a scroll or a key does in a saved figure. In a live figure, Makie decides this in Julia. Most of that code is attached to `Observable`s (see `add_mouse_controls!` of
+// Makie), so it can't be compiled for a browser as it is. This file repeats it in JavaScript, and what the keys do (`on_pulse` of Makie), so it has to change when Makie does. The camera
+// then moves with Makie's own code, compiled: see `rotate`, `translate` and `zoom` in `figures.js`.
 //
 //                                    3D scene           flat scene with `cam2d!`
 //     left button of a mouse         turns              zooms to a rectangle, as in an `Axis`

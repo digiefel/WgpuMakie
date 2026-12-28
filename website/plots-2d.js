@@ -1,9 +1,8 @@
 // Six plots in two dimensions, in one figure: `scripts/plots-2d.jl`. They grow to their values while the reader scrolls to them: a transition of WgpuMakie. The
 // buttons below show them in another theme of Makie.
 import { between, canDraw, fitCanvas, loop, openViewer, screenOf, showPictures, smooth, still } from './helpers.js'
-import { compile } from './loading.js'
 
-export async function plots2d(section) {
+export async function plots2d(section, calm) {
   const box = section.querySelector('.grid'), canvas = box.querySelector('canvas'), buttons = [...section.querySelectorAll('.themes button')]
   let theme = buttons[0].value, choose = () => showPictures(box, `2d-plots/${theme}-theme`)
   for (const button of buttons) button.addEventListener('click', () => {
@@ -12,7 +11,7 @@ export async function plots2d(section) {
     choose()
   })
   if (!canDraw) return choose()
-  const viewer = await openViewer(canvas)
+  const viewer = await openViewer(canvas, calm)
   let figures, screen, shown, grown = false
   async function load() {
     screen = screenOf(canvas)
@@ -37,7 +36,7 @@ export async function plots2d(section) {
   addEventListener('scroll', wake, { passive: true })
   fitCanvas(canvas)
   await load()
-  await compile(viewer, section, ...figures)
+  await viewer.compile(...figures)
   box.classList.add('ready')
   wake()
 }

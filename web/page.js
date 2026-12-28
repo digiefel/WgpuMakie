@@ -1,7 +1,7 @@
 // A figure in a browser that Makie keeps up to date: it draws what Julia sends, and tells Julia what the user does.
 //
-//     display_in_client ── bytes ──▶ page.js ── receive ──▶ core ──▶ canvas
-//     receive!          ◀─ bytes ─── page.js ◀── send ───── mouse, keyboard, fingers, size
+//     send     ── bytes ──▶ page.js ── receive ──▶ core ──▶ canvas
+//     receive! ◀─ bytes ─── page.js ◀── send ───── mouse, keyboard, fingers, size
 //
 // Julia does everything else, such as the new limits of an axis after a zoom. `page.jl` has the other side. Only when fingers move an axis, the core shows
 // it at once, before the answer of Julia: see `move.jl`. `gestures.js` decides what the fingers mean.
@@ -16,7 +16,7 @@ const SCALE = 0, SIZE = 1, SHIFT = 11, ZOOM = 12, STEPS = 13
 /**
  * Show a figure in `element`, in place of what it holds, at the size of `element`.
  *
- * `first` has the messages that `display_in_client` gave so far. `receive` takes later ones, and `send` gets each message for `receive!`.
+ * `first` has the messages that the `send` of the `WgpuMakie.Screen` got so far. `receive` takes later ones, and `send` gets each message for `receive!`.
  * After the figure has drawn a message, `applied` gets the number of all messages so far, for `confirm!`.
  * `restart` shows another figure in the same canvas, from its first messages. It returns false if the browser has lost the graphics card, for
  * example after a reset of the card: then close this viewer and open another one. `close` ends the figure.
@@ -45,7 +45,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     canvas.width = Math.round(clientWidth * devicePixelRatio)
     canvas.height = Math.round(clientHeight * devicePixelRatio)
     changed = true
-    tell(SCALE, 0, devicePixelRatio)
+    tell(SCALE, 0, devicePixelRatio, +matchMedia('(prefers-reduced-motion: reduce)').matches)
     tell(SIZE, 0, canvas.width, canvas.height)
   }
   const show = () => {

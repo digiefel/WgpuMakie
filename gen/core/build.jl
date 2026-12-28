@@ -14,6 +14,7 @@ using StaticCompiler: @override, StaticTarget, LLDToolchain, StaticCompilerParam
 using StaticTools: StaticTools, StaticString
 using StaticCompiler.GPUCompiler: GPUCompiler, CompilerJob
 using StaticCompiler.GPUCompiler.CC: OptimizationParams
+using Base.BinaryPlatforms: HostPlatform
 using LLVM: LLVM, run!, ConstantMergePass, MergeFunctionsPass, GlobalDCEPass
 # StaticCompiler links with the compiler of Clang_jll and the linker of LLD_jll if they are loaded.
 import Clang_jll, LLD_jll, wgpu_native_jll
@@ -134,6 +135,9 @@ else
         LLVM.link!(program, parse(LLVM.Module, VARIABLES))
         merge_copies!(program)
     end
-    path = compile_shlib([ViewerCore.LIBRARY; ViewerHost.LIBRARY], mktempdir(), "wgpu_makie_desktop"; llvm_finalize = finish!, cflags = link_wgpu())
+    ## The library also runs on other computers than this one: a release has it, and GitHub's machines have several processors. So it is made for every
+    ## x86 processor with AVX2, or every Mac with Apple's processors, and not for the processor of this machine.
+    target = StaticTarget(HostPlatform(), Sys.ARCH == :x86_64 ? "x86-64-v3" : Sys.isapple() ? "apple-m1" : "generic")
+    path = compile_shlib([ViewerCore.LIBRARY; ViewerHost.LIBRARY], mktempdir(), "wgpu_makie_desktop"; target, llvm_finalize = finish!, cflags = link_wgpu())
     install(path, mkpath(get(ARGS, 2, joinpath(ROOT, "native"))))
 end
