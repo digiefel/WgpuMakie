@@ -30,7 +30,8 @@ The *viewer* (the compiled library that draws figures) comes prebuilt and is ins
 
 Web figures need a modern browser with WebGPU and hardware acceleration enabled.
 
-You write figures with Makie, so the [Makie documentation](https://docs.makie.org/stable/) explains how to plot. This README describes what WgpuMakie adds.
+> [!IMPORTANT]
+> **Learn to plot in the [Makie documentation](https://docs.makie.org/stable/).** You write every figure with Makie, and WgpuMakie draws it. This README describes what WgpuMakie adds.
 
 ## Quick start
 
