@@ -4,7 +4,7 @@
 # calls. This writes the list:
 #
 #     {
-#       "functions": [[1021, 1388], [1390, 2204, 0, 7], …],                      the first and the last byte of each function, and the functions that it calls
+#       "functions": [[1021, 1388], [1390, 2204, 0, 7], …],                      the first and the last byte of each function, and the functions of the file that it calls
 #       "exports": { "viewer_open": 12, … },                                     the functions that JavaScript calls
 #       "parts": [
 #         { "name": "order", "functions": [40, 41], "shaders": [[150200, 153707], …] },     the functions that nobody calls without this part, and its shaders
@@ -23,7 +23,7 @@ function write_parts(path, text, bytes, parts)
     functions = split(text, "\n (func \$")[2:end]
     name(code) = match(r"^[^\s()]+", code).match
     numbers = Dict(name(code) => i - 1 for (i, code) in enumerate(functions))
-    calls = [sort!(unique(numbers[call[1]] for call in eachmatch(r"\((?:return_)?call \$([^\s()]+)", code))) for code in functions]
+    calls = [sort!(unique(numbers[call[1]] for call in eachmatch(r"\((?:return_)?call \$([^\s()]+)", code) if haskey(numbers, call[1]))) for code in functions]
     places = places_of_functions(bytes)
     @assert length(places) == length(functions) && !contains(text, r"call_indirect|ref\.func")
     exports = Dict(export_[1] => numbers[export_[2]] for export_ in eachmatch(r"\(export \"([^\"]+)\" \(func \$([^\s()]+)\)\)", text))

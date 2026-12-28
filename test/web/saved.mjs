@@ -116,6 +116,22 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   check('no errors', !errors.length, ...errors)
 }
 {
+  const { page, errors, settle } = await open('controls', 900, 300), { mouse, keyboard } = page
+  // The time stands still, but for a quarter of a second in each `wait`.
+  await page.evaluate(() => { window.now = performance.now(); performance.now = () => window.now })
+  for (const [keys, action, x] of JSON.parse(readFileSync(`${folder}/controls.json`))) {
+    await mouse.move(x, 100)
+    for (const key of keys) await keyboard.down(key)
+    if (action === 'wait') await page.evaluate(() => { window.now += 250 })
+    else if (action === 'scroll') await mouse.wheel(0, -100)
+    else { await mouse.down({ button: action }); await mouse.move(x + 40, 120); await mouse.up({ button: action }) }
+    await settle()
+    for (const key of keys) await keyboard.up(key)
+  }
+  await matches('buttons, keys and speeds of a camera do the same as in Makie', await page.screenshot(), 'controls')
+  check('no errors', !errors.length, ...errors)
+}
+{
   const { page, errors } = await open('flat-scene-alone', 400, 300)
   const drawings = await page.evaluate(async () => {
     const real = GPUQueue.prototype.onSubmittedWorkDone, frames = async count => { while (count--) await new Promise(requestAnimationFrame) }
@@ -125,7 +141,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     GPUQueue.prototype.onSubmittedWorkDone = function () { count++; return real.call(this) }
     await frames(10)
     const atRest = count
-    for (let i = 0; i < 5; i++) document.getElementById('figure').dispatchEvent(new WheelEvent('wheel', { deltaY: -20, clientX: 150, clientY: 100, cancelable: true }))
+    for (let i = 0; i < 5; i++) document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: -20, clientX: 150, clientY: 100, cancelable: true }))
     await frames(10)
     return { atRest, afterFiveMovements: count - atRest }
   })

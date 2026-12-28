@@ -298,7 +298,9 @@ function glide(right, up) {                                         // when the 
 }
 ```
 
-In a cross-origin `iframe`, Safari throttles `requestAnimationFrame` to 30 FPS until the first tap or click. [`web/saved.js`](web/saved.js) includes a `later` helper that drives frames at 60 FPS from the start, along with complete mouse and touch handling you can use as a starting point.
+In a cross-origin `iframe`, Safari throttles `requestAnimationFrame` to 30 FPS until the first tap or click. [`web/saved.js`](web/saved.js) includes a `later` helper that drives frames at 60 FPS from the start.
+
+`viewer.control(figure, later)` handles the mouse, fingers and keys, as in the webpages that `save` writes. `later` is your function that draws the figure. The buttons, keys and speeds are those that the camera has in Julia, for example with `cam3d!(scene; rotation_button = Mouse.right, mouse_zoomspeed = 0.5)`, and `scene.controls` has them by the same names. Only `reposition_button` has no effect.
 
 ### Live figures connected to Julia
 
