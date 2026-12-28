@@ -22,11 +22,12 @@ include("core.jl")
     lines!(ax, [1, 10, 1000], [1, 3, 2])
     lines!(linked, 1:3, [1, 3, 2])
     viewer, count = ViewerCore.Viewer(), Ref(0)
-    screen = WgpuMakie.display_in_client(fig; size = (600, 400)) do bytes
+    screen = WgpuMakie.Screen() do bytes
         messages = bytes[1:(4 + reinterpret(UInt32, bytes[1:4])[1])]
         length(bytes) > 4 && ViewerCore.read!(viewer, messages)
         count[] += 1
     end
+    display(screen, fig)
     wait_for(f) = @test timedwait(f, 20) === :ok
     scenes() = [viewer.core.states[1].scenes[Int(screen.description.scenes[objectid(axis.scene)])].projectionview for axis in (ax, linked)]
     wait_for(() -> haskey(screen.description.scenes, objectid(ax.scene)) && length(viewer.core.states[1].scenes) > 2)
@@ -64,10 +65,11 @@ end
     on(_ -> (offset[] = Vec2f(0, clamp(offset[][2] - WgpuMakie.FINGERS[].points, -300, 0)); Consume(true)), Makie.events(fig).scroll)
 
     viewer, count = ViewerCore.Viewer(), Ref(0)
-    screen = WgpuMakie.display_in_client(fig; size = (300, 200)) do bytes
+    screen = WgpuMakie.Screen() do bytes
         length(bytes) > 4 && ViewerCore.read!(viewer, bytes[1:(4 + reinterpret(UInt32, bytes[1:4])[1])])
         count[] += 1
     end
+    display(screen, fig)
     wait_for(f) = @test timedwait(f, 20) === :ok
     wait_for(() -> haskey(screen.description.scenes, objectid(inner)) && length(viewer.core.states[1].scenes) > 2)
     ViewerCore.draw_now!(viewer, 0.0, 300, 200, 1.0f0)

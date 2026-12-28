@@ -252,6 +252,14 @@ end
 
 <img src="docs/pictures/shader.png" alt="The moments 0.2, 0.5 and 0.8: markers with noise, then higher and bright red, then near a sine curve, while a pen writes the title Fitted over Measured" width="800">
 
+The next figure that you display can come in the same way. Without this setting, it shows at once:
+
+```julia
+WgpuMakie.activate!(transition = 0.3)
+display(fig)
+display(next_fig)
+```
+
 An `Animation` in place of the `Transition` moves a plot without end: see `examples/11_fluid.jl`. The docstrings of `WgpuMakie.Shader`,
 `WgpuMakie.Transition` and `WgpuMakie.Animation` say what the functions get and return.
 

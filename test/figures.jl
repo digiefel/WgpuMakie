@@ -14,7 +14,7 @@ edit!(screen, command) = editor(screen)(command)
 editor_state(screen) = editor(screen)(Dict("cmd" => "read_state"))
 
 # Show a figure as in a webpage, where the user can point, click, scroll and type without a window.
-show_figure(figure; settings...) = WgpuMakie.display_in_client(identity, figure; size = size(figure.scene), settings...)
+show_figure(figure; settings...) = display(WgpuMakie.Screen(identity; settings...), figure)
 
 # The webpage gives four numbers for each event: see `web/page.js`.
 function user!(screen::WgpuMakie.Screen, events...)
@@ -1005,8 +1005,7 @@ count_parts(screen::WgpuMakie.Screen) = (length(screen.description.scenes), leng
             display(second_fig; visible = true)
             second_screen = Makie.getscreen(second_fig.scene)
             @test second_screen.window === window
-            @test isopen(second_screen)
-            @test !isopen(first_screen)
+            @test isopen(second_screen) && second_screen === first_screen
             @test isnothing(Makie.getscreen(first_fig.scene))
             # The window draws the second figure alone.
             @test count(is_red, Makie.colorbuffer(second_screen)) == 0
@@ -1020,7 +1019,6 @@ count_parts(screen::WgpuMakie.Screen) = (length(screen.description.scenes), leng
             # The first figure takes the window back.
             display(first_fig; visible = true)
             @test Makie.getscreen(first_fig.scene).window === window
-            @test !isopen(second_screen)
 
             # Once the window is closed, the next figure opens a new one.
             close(Makie.getscreen(first_fig.scene))
