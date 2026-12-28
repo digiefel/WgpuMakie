@@ -53,11 +53,11 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .card > * + * { margin-top: 24px; }
 .card p { font-size: 19px; line-height: 1.45; }
 /* The title and the code of a transition. The demos also have a `.code`, beside their stage: see `demos.css`. Its longest line has 43 letters, each 0.6 times as wide as the text is high, and always fits. */
-.stage .code { position: absolute; left: var(--side); top: 50%; transform: translateY(-50%); opacity: 0; }
+.stage .code { position: absolute; left: var(--side); bottom: calc(50% - var(--code, 0px) / 2 + 12px); opacity: 0; }
 .stage .code h2 { width: min(440px, 34vw); margin-bottom: 28px; font-size: min(38px, 2.9vw); }
 .stage .code pre { font-size: min(14px, 1.29vw); line-height: 1.7; color: #b4b4c0; overflow: visible; }
-/* The buttons stay in one place, while the texts and the plots change. */
-.player { position: absolute; left: calc(var(--side) - 11px); bottom: 24px; display: flex; visibility: hidden; opacity: 0; transition: opacity .3s, visibility .3s; }
+/* The buttons stay in one place below the code, while the texts and the plots change. */
+.player { position: absolute; left: calc(var(--side) - 11px); top: calc(50% + var(--code, 0px) / 2 + 4px); gap: 4px; display: flex; visibility: hidden; opacity: 0; transition: opacity .3s, visibility .3s; }
 .has-code .player { visibility: visible; opacity: 1; }
 .player button { width: 40px; height: 40px; padding: 11px; border: 0; border-radius: 50%; background: none; color: #9a9aa6; cursor: pointer; transition: color .2s, opacity .2s; }
 @media (hover: hover) { .player button:hover { color: var(--ink); } }
@@ -65,6 +65,12 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .player button:focus-visible { outline: 2px solid #8ea4ff; }
 .player svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .player .play svg { fill: currentColor; }
+/* The page ends at the peak of a transition until the reader plays it: see `player.js`. */
+.stops { overflow-y: clip; }
+.player .play { position: relative; }
+.waits .play, .waits .play:hover { color: var(--ground); background: var(--ink); }
+.waits .play::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--ink); animation: ring 2s infinite ease-out; }
+@keyframes ring { 60%, 100% { scale: 1.5; opacity: 0; } }
 /* The name of a number that the reader can change. */
 .stage .code i { font-style: normal; color: #8ea4ff; }
 .card.first { opacity: 1; width: min(560px, 42vw); }
@@ -243,10 +249,10 @@ footer a:hover { color: var(--ink); }
   .live { font-size: 16px; }
   /* From the top: figure, title, code, and the buttons at the bottom of the window. The figure is 390 x 700 units, and its axes end 52 above its middle. */
   #stars { --travel: 12px; }
-  .stage .code { top: calc(50% - min(13.3vw, 7.4svh) + 18px); right: var(--side); transform: none; }
+  .stage .code { top: calc(50% - min(13.3vw, 7.4svh) + 18px); bottom: auto; right: var(--side); }
   .stage .code h2 { width: auto; margin-bottom: min(16px, 2svh); font-size: min(28px, 4.2svh); }
   .stage .code pre { font-size: 11px; line-height: min(14.5px, 2.2svh); }
-  .player { left: 50%; bottom: 12px; translate: -50%; }
+  .player { left: 50%; top: auto; bottom: 12px; translate: -50%; }
   .player button { width: 44px; height: 44px; padding: 13px; }
   .title .live { margin-top: 8px; }
   .grid { flex: none; height: 150vw; }

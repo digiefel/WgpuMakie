@@ -240,10 +240,10 @@ export function way(section) {
     return between(k + between((place - k * (pause + change) - pause) / change, 0, 1), 0, count - 1)
   }
   momentOf.layOut = layOut
-  // Where the page is when the movement from step k begins, and when it ends.
-  momentOf.movement = k => {
-    const [pause, change] = lengths(), top = section.getBoundingClientRect().top + scrollY
-    return [beginOf(k), 1].map(share => Math.round(top + (k * (pause + change) + pause + share * change - skipped()) * stage.offsetHeight / 100))
+  // Where the page is when the picture has done a share of its movement from step k: it begins at 0, and ends at 1.
+  momentOf.placeOf = (k, share) => {
+    const [pause, change] = lengths(), top = section.getBoundingClientRect().top + scrollY, begin = beginOf(k)
+    return Math.round(top + (k * (pause + change) + pause + (begin + share * (1 - begin)) * change - skipped()) * stage.offsetHeight / 100)
   }
   ways.set(section, momentOf)
   layOut()

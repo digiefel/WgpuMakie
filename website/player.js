@@ -1,5 +1,6 @@
 // Three buttons for a section with code: to the plot before, play, and to the next plot. They only scroll the page, which moves the picture.
-import { way } from './helpers.js'
+// The page also ends at the peak of each transition until the reader has played it.
+import { between, still, way } from './helpers.js'
 
 const SECONDS = 3
 const KINDS = {
@@ -15,10 +16,20 @@ const KINDS = {
  *     plot       1 ───────────▶ 2           2 ───────────▶ 3
  *     text       code of 1 to 2             code of 2 to 3
  *     before     ◀──────┤                   ◀──────┤            from anywhere in a transition, and from its beginning to that of the one before
- *     next              ├──────▶                   ├──────▶     from anywhere in a transition, and from its end to that of the next
+ *     play              ├──────▶                   ├──────▶     from anywhere in a transition, and from its end to that of the next
+ *     next              ├──────▶                   ├──────▶     the same at once
+ *
+ * After `lock()`, the page ends at the *peak* of the first transition that the reader has not played. `peaks` has the peak of each, as a share of its movement:
+ *
+ *     address                  the page ends
+ *     index.html               at the peak of 1 to 2
+ *     index.html?played=1      at the peak of 2 to 3
+ *     index.html?played=2      where it always does
+ *
+ * So a reload, a bookmark and the way back from another page don't lock again what the reader has seen.
  */
-export function addPlayer(section) {
-  const stage = section.querySelector('.stage'), path = way(section), count = stage.querySelectorAll('.code').length, root = document.documentElement
+export function addPlayer(section, peaks) {
+  const stage = section.querySelector('.stage'), path = way(section), count = peaks.length, root = document.documentElement, main = section.parentElement
   const row = document.createElement('div')
   row.className = 'player'
   const draw = (button, kind) => { button.className = kind; button.ariaLabel = KINDS[kind][0]; button.querySelector('path').setAttribute('d', KINDS[kind][1]); return button }
@@ -33,38 +44,85 @@ export function addPlayer(section) {
   // The browser ends a scroll at a whole hundredth of the window.
   const near = () => 0.015 * innerHeight
   /** The transition where the page is: it lasts until the next one begins. */
-  const current = () => { let k = count - 1; while (k > 0 && scrollY < path.movement(k)[0] - near()) k--; return k }
+  const current = () => { let k = count - 1; while (k > 0 && scrollY < path.placeOf(k, 0) - near()) k--; return k }
+  /** The same, but at the end of a transition it is already the next one. */
+  const coming = () => { const k = current(); return scrollY < path.placeOf(k, 1) - near() ? k : Math.min(k + 1, count - 1) }
+
+  // How many transitions the reader has played, and where the page ends until they play the next one.
+  let played = count
+  const end = () => path.placeOf(played, peaks[played])
+  function layOut() {
+    main.classList.toggle('stops', played < count)
+    main.style.height = played < count ? `${end() + innerHeight}px` : ''
+    update()
+  }
+  function unlock(k) {
+    if (k <= played) return
+    played = k
+    layOut()
+    const address = new URL(location)
+    address.searchParams.set('played', played)
+    history.replaceState(history.state, '', address)
+  }
+  function lock() {
+    if (still || location.hash) return
+    played = between(Math.floor(Number(new URLSearchParams(location.search).get('played'))) || 0, 0, count)
+    // The reader can already be farther down.
+    while (played < count && scrollY > end() + near()) played++
+    layOut()
+    addEventListener('resize', layOut)
+    // A link to a section, or the tab key, leads to what is below.
+    addEventListener('click', event => { if (event.target.closest?.('a[href^="#"]')) unlock(count) }, { capture: true })
+    addEventListener('hashchange', () => unlock(count))
+    addEventListener('focusin', event => { if (!section.contains(event.target)) unlock(count) })
+  }
 
   let frame = 0
-  const stop = () => { if (!frame) return; cancelAnimationFrame(frame); frame = 0; root.classList.remove('moves'); section.classList.remove('plays'); draw(middle, 'play') }
+  const stop = () => { if (!frame) return; cancelAnimationFrame(frame); frame = 0; root.classList.remove('moves'); section.classList.remove('plays'); draw(middle, 'play'); update() }
   function play() {
     if (frame) return stop()
-    const [from, to] = path.movement(current()), start = scrollY > to - near() || scrollY < from ? from : scrollY, begin = performance.now()
+    const k = coming(), from = path.placeOf(k, 0), to = path.placeOf(k, 1), start = Math.max(scrollY, from), begin = performance.now()
+    unlock(k + 1)
     root.classList.add('moves')
     section.classList.add('plays')
     draw(middle, 'pause')
     const scroll = now => {
-      const top = Math.min(start + (now - begin) / 1000 / SECONDS * (to - from), to)
-      go(Math.max(top, start))
+      // It takes half a second to reach its speed.
+      const seconds = Math.max(now - begin, 0) / 1000, passed = seconds < 0.5 ? seconds ** 2 : seconds - 0.25
+      const top = Math.min(start + passed / SECONDS * (to - from), to)
+      go(top)
       frame = requestAnimationFrame(scroll)
       if (top >= to) stop()
     }
     frame = requestAnimationFrame(scroll)
+    update()
   }
   add('before', () => {
     stop()
-    const k = current(), [from] = path.movement(k)
-    go(scrollY > from + near() ? from : path.movement(Math.max(k - 1, 0))[0])
+    const k = current(), from = path.placeOf(k, 0)
+    go(scrollY > from + near() ? from : path.placeOf(Math.max(k - 1, 0), 0))
   })
   const middle = add('play', play)
   const next = add('next', () => {
     stop()
-    const k = current(), [, to] = path.movement(k)
-    go(scrollY < to - near() ? to : path.movement(Math.min(k + 1, count - 1))[1])
+    const k = coming()
+    unlock(k + 1)
+    go(path.placeOf(k, 1))
   })
+  function update() {
+    next.disabled = scrollY > path.placeOf(count - 1, 1) - near()
+    middle.disabled = next.disabled && !frame
+    // At a peak, the button says that the page goes on from here.
+    row.classList.toggle('waits', !frame && played < count && scrollY > end() - near())
+  }
   // The reader's own scrolling, or another button, takes over.
   const leave = event => { if (!row.contains(event.target)) stop() }
   for (const kind of ['wheel', 'touchstart', 'pointerdown', 'keydown']) addEventListener(kind, leave, { passive: true, capture: true })
-  addEventListener('scroll', () => { next.disabled = scrollY > path.movement(count - 1)[1] - near() }, { passive: true })
+  addEventListener('scroll', update, { passive: true })
   stage.append(row)
+
+  // The buttons stand below the code in one place, so all codes end at the same height. The longest is in the middle of the window.
+  const codes = [...stage.querySelectorAll('.code')]
+  new ResizeObserver(() => stage.style.setProperty('--code', `${Math.max(...codes.map(code => code.offsetHeight))}px`)).observe(codes[0])
+  return { lock }
 }
