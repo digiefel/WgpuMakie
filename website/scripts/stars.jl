@@ -181,25 +181,26 @@ function space_figure(screen)
     return figure
 end
 
-# The picture that moves while the website loads: the stars that the stream begins with drift to their places one after another, and a wave of light that runs inward again and
-# again. The figure has the same stars at the same places from its first moment on, and covers the picture.
+# The picture that moves while the website loads: the stars that the stream begins with, in gray, and a little larger so that they can be seen. They drift to
+# their places one after another, and a soft band of light glides over them from left to right, again and again. The figure has the same stars at the same
+# places from its first moment on, and covers the picture.
 function save_first_stars(file, screen)
     scene = only(space_figure(screen).content).scene
     on_screen(place) = (p = Makie.project(scene, :data, :pixel, place) .+ [minimum(scene.viewport[]); 0]; Vec2d(p[1], screen.size[2] - p[2]))
-    sun, all_sizes, colors = on_screen(Point3d(0)), sizes(b -> screen.small * (1.5 + 6b^3)), star_colors(0.6)
+    sun, all_sizes = on_screen(Point3d(0)), sizes(b -> screen.small * (1.5 + 6b^3))
     begins = [begins_in_stream(Float32(norm(places[i])), i, all_sizes[i][1] / screen.small) for i in 1:N]
     is_inside(i) = all(0 .< on_screen(places[i]) .< screen.size)
     first_ones = sort(filter(i -> begins[i] < FIRST && is_inside(i), 1:N); by = i -> begins[i])
     open(file, "w") do io
         println(io, """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $(screen.size[1]) $(screen.size[2])"><style>
-circle { fill: currentColor; stroke: currentColor; stroke-width: 0; transform-origin: $(round(sun[1]; digits = 1))px $(round(sun[2]; digits = 1))px; animation: appear 1.2s cubic-bezier(.2, .7, .3, 1) both, wave 1.6s infinite both }
+circle { r: $(1.1 * screen.small)px; fill: #ddd; transform-origin: $(round(sun[1]; digits = 1))px $(round(sun[2]; digits = 1))px; animation: appear 1.2s cubic-bezier(.2, .7, .3, 1) both, shimmer 2s ease-in-out infinite both }
 @keyframes appear { from { opacity: 0; transform: scale($(1 + DRIFT)) } }
-@keyframes wave { 0%, 60%, 100% { fill-opacity: .5; stroke-width: 0 } 25% { fill-opacity: 1; stroke-width: $(1.3 * screen.small) } }
+@keyframes shimmer { 0%, 50%, 100% { fill-opacity: .35 } 25% { fill-opacity: 1 } }
 </style>""")
         for (k, i) in enumerate(first_ones)
-            x, y = place = on_screen(places[i])
-            comes, passes = 0.8 * k / length(first_ones), 1.6 - 1.6 * norm(place - sun) / screen.size[2]
-            println(io, """<circle cx="$(round(x; digits = 1))" cy="$(round(y; digits = 1))" r="$(round(all_sizes[i][1] / 2; digits = 2))" color="#$(hex(RGB(colors[i])))" style="animation-delay:$(round(comes; digits = 2))s,$(round(passes; digits = 2))s"/>""")
+            x, y = on_screen(places[i])
+            comes, passes = 0.8 * k / length(first_ones), 1.2 * (x / screen.size[1] + 0.3 * y / screen.size[2]) - 0.3
+            println(io, """<circle cx="$(round(x; digits = 1))" cy="$(round(y; digits = 1))" style="animation-delay:$(round(comes; digits = 2))s,$(round(passes; digits = 2))s"/>""")
         end
         println(io, "</svg>")
         println(basename(file), ": ", length(first_ones), " stars")
