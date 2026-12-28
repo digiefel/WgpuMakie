@@ -208,7 +208,9 @@ function start_animation!(core::At{Core}, figure::At{Figure}, animation::At{Anim
     isempty(animation.start) && return nothing
     compute!(core.commands)
     for other in figure.animations
-        other.exists && other.starts && share_start!(core, figure, animation, other) && return nothing
+        other.exists && other.starts || continue
+        share_start!(core, figure, animation, other) && return nothing
+        stop_sharing!(core, figure, animation, other)
     end
     run!(core, figure, animation, animation.start)
     animation.starts = true
@@ -245,6 +247,14 @@ function share_start!(core::At{Core}, figure::At{Figure}, animation::At{Animatio
     end
     return true
 end
+# The parameters of one of the two can have changed since the frame before.
+function stop_sharing!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, other::At{Animation})
+    for array in animation.arrays, same in other.arrays
+        part = figure.arrays[array.number]
+        part.buffer != 0 && part.buffer == figure.arrays[same.number].buffer && leave_buffer!(core, part)
+    end
+    return nothing
+end
 function written_by_steps(animation::At{Animation})
     written = UInt32(0)
     for number in animation.steps
@@ -252,6 +262,10 @@ function written_by_steps(animation::At{Animation})
     end
     return written
 end
+
+# Whether a program that reads no array can write straight into this one, which then needs no spare. Another figure can still need the values that came from
+# the host, and so can a transition. Arrays that share a buffer without such values get the same new ones: see `share_start!`.
+is_free(part::At{ArrayPart}) = part.buffer != 0 && !part.is_kept && !part.has_copies && !(part.is_shared && part.is_first)
 
 # Run programs one after the other. Each reads what the ones before have written.
 function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, order::List{Int})
@@ -267,12 +281,18 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
         for (k, array) in enumerate(arrays)
             is_in(program.reads, k) && push!(resources, figure.arrays[array.number].buffer)
         end
+        in_place = UInt32(0)
         for k in 1:length(arrays)
             is_in(program.writes, k) || continue
             part = figure.arrays[arrays[k].number]
-            make_spare!(core, arrays, k, part.bytes)
-            push!(resources, arrays[k].spare)
             pieces = length(part)
+            if is_free(part) && program.reads == 0
+                in_place |= UInt32(1) << (k - 1)
+                push!(resources, part.buffer)
+            else
+                make_spare!(core, arrays, k, part.bytes)
+                push!(resources, arrays[k].spare)
+            end
         end
         for (k, array) in enumerate(arrays)
             is_in(program.adds, k) && push!(resources, figure.arrays[array.number].buffer)
@@ -285,6 +305,11 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
         for k in 1:length(arrays)
             is_in(program.writes, k) || continue
             array, part = arrays[k], figure.arrays[arrays[k].number]
+            if is_in(in_place, k)
+                part.given += 1
+                part.is_first = part.is_copied = false
+                continue
+            end
             old = part.is_kept || part.is_shared ? UInt32(0) : part.buffer
             leave_buffer!(core, part)
             ## No shader may write into a buffer with two copies.

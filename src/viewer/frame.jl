@@ -24,19 +24,18 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
 end
 
 """
-Write the commands that give back the textures that each frame clears. They have the size of the picture, and the next frame makes them again in no time. If the figure
-is `out_of_sight`, also give back what the graphics card finds in the data for the frames, such as which pieces of a large plot are visible. Then only the
-data stays.
+Write the commands that give back the two textures on which each frame begins. They have the size of the picture, and the next frame makes them again in no time. If the
+figure is `out_of_sight`, also give back all other textures, and what the graphics card finds in the data for the frames, such as which pieces of a large plot are
+visible. Then only the data stays.
 """
 function drop_frame!(core::At{Core}, out_of_sight::Bool)
     list = open_list!(core)
-    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS, SUM_COLORS, SUM_HIDES, DEEP_COLORS, DEEP_COUNTERS))
-    core.frame_size = core.sum_size = core.deep_size = (0, 0)
+    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS))
+    core.frame_size = (0, 0)
     core.finished = true
     out_of_sight || return list
-    drop_texture!(list, NEWEST_COLORS)
-    drop_texture!(list, NEWEST_COUNTERS)
-    core.newest_size = (0, 0)
+    foreach(id -> drop_texture!(list, id), (SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
+    core.sum_size = core.newest_size = core.deep_size = (0, 0)
     drop_farthest!(core)
     is_playing(core) || forget_between!(core)
     for figure in core.states, plot in figure.plots

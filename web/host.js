@@ -38,6 +38,16 @@ function letGo(texture) {
   if (textures.get(texture.key) === texture) textures.delete(texture.key)
   texture.destroy()
 }
+// Safari frees a buffer or a texture that was destroyed only when its garbage collector has removed all groups that read it. The collector doesn't know how much memory
+// they hold, and waits for minutes. An empty block of the same size, which nobody keeps, tells it.
+const MUCH = 2 ** 27
+let waiting = 0
+export function hint(bytes, least = MUCH) {
+  waiting += bytes
+  if (waiting < least) return
+  new ArrayBuffer(Math.min(waiting, 2 ** 30))
+  waiting = 0
+}
 export function device(fail = console.error) {
   return card ??= (async () => {
     const adapter = await navigator.gpu?.requestAdapter()
@@ -148,7 +158,11 @@ export class Host {
   written(id) { if (this.buffers.get(id).length > 1) this.newest.set(id, this.turn); return this.buffer(id) }
   group(id) { const { copies } = this.groups.get(id); return copies[this.turn % copies.length] }
   // Safari frees a buffer or a texture that was destroyed only when no group has it any more. So forget the groups of what goes. The core makes new ones before it uses them.
-  forgetReaders(id) { this.readers.get(id)?.forEach(group => { group.copies = undefined }); this.readers.delete(id) }
+  forgetReaders(id, bytes = 0) {
+    hint(bytes)
+    this.readers.get(id)?.forEach(group => { group.copies = undefined })
+    this.readers.delete(id)
+  }
   forgetGroup(id) {
     const group = this.groups.get(id)
     for (const read of group?.reads ?? []) this.readers.get(read)?.delete(group)
@@ -176,8 +190,14 @@ export class Host {
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
 
-function DROP_BUFFER([id]) { this.forgetReaders(id); this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
-function DROP_TEXTURE([id]) { this.forgetReaders(id); letGo(this.textures.get(id)?.texture); this.textures.delete(id) }
+function DROP_BUFFER([id]) { this.forgetReaders(id, this.buffers.get(id)?.reduce((bytes, { size }) => bytes + size, 0)); this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
+function DROP_TEXTURE([id]) {
+  const { texture } = this.textures.get(id) ?? {}
+  // Most have 4 bytes for each of their samples.
+  this.forgetReaders(id, texture && 4 * texture.width * texture.height * texture.depthOrArrayLayers * texture.sampleCount)
+  letGo(texture)
+  this.textures.delete(id)
+}
 
 // The operations, in the order of `Operation` in `commands.jl`. Each gets its arguments as whole and as decimal numbers.
 const OPERATIONS = [
