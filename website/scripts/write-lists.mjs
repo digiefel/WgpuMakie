@@ -20,7 +20,7 @@ const sizeOf = path => (/\.(js|css|html|svg)$/.test(path) ? gzipSync(read(path))
 const lines = paths.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(path => `  '${path}': ${sizeOf(path)},\n`)
 writeFileSync(new URL('figures/sizes.js', site), `export const SIZES = {\n${lines.join('')}}\n`)
 // The page compares the renderer with other packages. Write its size there, after compression and before it.
-const kilobytes = Math.round(sizeOf('figures/viewer.js') / 1000), core = read('../web/core.wasm').length + read('../web/makie.wasm').length
+const kilobytes = Math.round(sizeOf('figures/viewer.js') / 1000), core = read('../web/saved.wasm').length + read('../web/makie.wasm').length
 // The two WebAssembly files are the two long texts in `viewer.js`. What is left without them is JavaScript.
 const unpacked = Math.round((core + String(read('figures/viewer.js')).replace(/'[A-Za-z0-9+/=]{1000,}'/g, '').length) / 10000) * 10
 const put = (text, [before, after]) => { if (!before.test(text)) throw new Error(`index.html has no ${before}.`); return text.replace(before, after) }

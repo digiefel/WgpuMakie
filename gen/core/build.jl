@@ -2,8 +2,9 @@
 # collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-#     julia --project=gen/core gen/core/build.jl web               for browsers: web/core.wasm, the core, and web/makie.wasm, functions of Makie,
-#                                                                  and a compressed copy of each
+#     julia --project=gen/core gen/core/build.jl web               for browsers, each with a compressed copy: web/core.wasm, the core for figures that
+#                                                                  a running Julia keeps up to date, web/saved.wasm, the core for the webpages of
+#                                                                  `save`, and web/makie.wasm, functions of Makie for those webpages
 #     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
 #                                                                  the core and the host. It uses the library of wgpu
 #     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
@@ -98,13 +99,17 @@ if ARGS[1] == "web"
         return page == typemax(UInt32) ? Address(0) : (page % Address) << 16
     end
     @override ViewerCore.let_go(block::Address) = nothing
-    compile_for_web(ViewerCore.LIBRARY, "core"; link! = program -> LLVM.link!(program, parse(LLVM.Module, """
+    link_memory!(program) = LLVM.link!(program, parse(LLVM.Module, """
         target triple = "wasm32-unknown-unknown"
         declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
         define i32 @grow_memory(i32 %pages) {
           %page = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %pages)
           ret i32 %page
-        }""")))
+        }"""))
+    compile_for_web([ViewerCore.SAVED_LIBRARY; ViewerCore.LIVE_LIBRARY], "core"; link! = link_memory!)
+    ## A new method in place of an `@override`, which would not reach the functions that are already compiled.
+    @eval ViewerCore is_live() = false
+    compile_for_web(ViewerCore.SAVED_LIBRARY, "saved"; link! = link_memory!)
     ## The core knows nothing about Makie, so these functions have a file of their own.
     include("makie.jl")
     compile_for_web(MAKIE_FUNCTIONS, "makie")
