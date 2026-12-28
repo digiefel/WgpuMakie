@@ -77,6 +77,7 @@ export async function stars(section) {
     if (runs) seconds += (now - (before ?? now)) / 1000
     before = now
     last = t
+    player.show(scrolled)
     if (t < 1) way.change({ seconds, turn, tilt })
     // At the moment 0 the viewer would show the first figure without the function that has the stream and the wave.
     return drawMoment(viewer, figures, Object.values(STEPS), Math.max(t, 0.0001)) || runs
