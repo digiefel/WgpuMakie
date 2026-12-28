@@ -191,18 +191,19 @@ const COMMANDS = with_theme(THEME) do
 end
 println(length(COMMANDS), " commands")
 # What each command draws, in the order of the list: the arguments of DRAW are a pipeline, a group, the corners of a piece, the number of pieces, and the first piece.
-const PARTS = ["", "", "background", "3 lines of the grid", "3 lines of the grid", "4 letters", "8 letters", "3 ticks", "3 ticks", "1 line", "1 line", "", "40 markers", "", ""]
-@assert [name for (name, _) in COMMANDS] == ["RENDER"; "VIEWPORT"; "DRAW_INDEXED"; fill("DRAW", 8); "VIEWPORT"; "DRAW"; "VIEWPORT"; "FINISH"]
+# The commands after the last DRAW draw nothing, so how many there are doesn't matter here.
+const PARTS = ["", "", "background", "3 lines of the grid", "3 lines of the grid", "4 letters", "8 letters", "3 ticks", "3 ticks", "1 line", "1 line", "", "40 markers"]
+@assert [name for (name, _) in COMMANDS[eachindex(PARTS)]] == ["RENDER"; "VIEWPORT"; "DRAW_INDEXED"; fill("DRAW", 8); "VIEWPORT"; "DRAW"]
 @assert [a[4] for (name, a) in COMMANDS if name == "DRAW"] == [3, 3, 4, 8, 3, 3, 1, 1, 40]
 const PICTURE = ((640, 180), (560, 400))
 function commands!(f, done)
     box!(f, (70, 105), (460, 560), "list")
     for (n, (name, arguments)) in enumerate(COMMANDS)
-        y = 640 - 35.5 * (n - 1)
+        y = 640 - 510 / (length(COMMANDS) - 1) * (n - 1)
         color = n == done ? ORANGE : n < done ? INK : DIM
         shown = name == "DRAW" ? "$name $(arguments[3]) $(arguments[4])" : name == "DRAW_INDEXED" ? "$name $(arguments[4])" : name
         code!(f, shown, (92, y); size = 18, color, name = "command $n", change = :fade)
-        txt!(f, PARTS[n], (290, y); size = 17, color, name = "part $n $(PARTS[n])")
+        n <= length(PARTS) && txt!(f, PARTS[n], (290, y); size = 17, color, name = "part $n $(PARTS[n])")
     end
     shows(n) = done >= n
     ax = example!(f, PICTURE...; backgroundcolor = shows(3) ? BACK : :transparent, xgridvisible = shows(4), ygridvisible = shows(5), xticklabelsvisible = shows(6), yticklabelsvisible = shows(7),
