@@ -41,7 +41,7 @@
     </div>
     <div class="code">
       <h2>With animated transitions</h2>
-      <pre>fig, ax, plt = scatter(longitude, latitude)
+      <pre>plt = scatter!(ax, longitude, latitude)
 
 play!(fig) <b>do</b>
     update!(plt, colour, brightness)
