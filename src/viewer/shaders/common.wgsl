@@ -66,8 +66,7 @@ fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, 
 // What the graphics card gives each corner of a piece.
 struct Given {
   @builtin(vertex_index) corner: u32,
-  // Without the two highest bits, this is the number of the piece: see `half_of`. With a first instance, never give it a name with `let`: for DirectX,
-  // wgpu (naga 29) then adds the first instance twice.
+  // The number of the piece. If a draw has a first instance, never give this a name with `let`: for DirectX, wgpu (naga 29) then adds the first instance twice.
   @builtin(instance_index) instance: u32,
   //#if ORDERED
   // Pieces that are drawn in the order of their distance come in several *runs*, and this is the place of the first piece of the run: see `order.wgsl`.
@@ -87,7 +86,12 @@ fn drawn(given: Given, i: u32, count: u32) -> u32 {
   //#if LISTED
   if (uses(LISTED)) { return list[1 + i]; }
   //#end
+  //#if SEE_THROUGH
+  // Soft edges mix with what is behind them, so those of the nearest piece come last.
+  return i;
+  //#else
   return select(i, count - 1 - i, plot.last_first > 0);
+  //#end
   //#end
 }
 
@@ -174,13 +178,6 @@ fn picture_at(uv: vec2f) -> vec4f {
 }
 //#end
 
-//#if TWICE
-// Whether a pixel of this opacity belongs to the `half` that is drawn: 1 is the inside of the pieces, which hides what lies behind, and 2 their edges,
-// which come after. With 0, the plot is drawn at once. The two highest bits of the first instance say which half it is.
-fn is_in_half(half: u32, opacity: f32) -> bool { return half == 0 || (half == 1) == (opacity >= 0.99); }
-fn half_of(instance: u32) -> u32 { return instance >> 30; }
-//#end
-fn piece_of(instance: u32) -> u32 { return instance & 0x3fffffff; }
 
 // Give the pixel a color at a depth from 0 to 1.
 fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {

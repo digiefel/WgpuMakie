@@ -83,17 +83,20 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     choose_order!(core, figure)
     choose_ways!(core, figure)
     has_part(core, ORDER_PART) && choose_nearest_first!(core, figure)
-    ## What a plot with `transparency = true` shows depends on the depths of the others.
     needs_depths = false
     for plot in figure.plots
         needs_depths |= plot.exists && plot.transparency
+    end
+    if needs_depths != core.needs_depths
+        core.needs_depths = needs_depths
+        foreach(plot -> plot.changed = true, figure.plots)
     end
     for i in figure.order
         scene = figure.scenes[i]
         is_shown(core, scene) || continue
         for k in scene.plots
             plot = figure.plots[k]
-            is_hidden_and_large(plot) ? forget_selection!(core, plot) : update!(core, plot, needs_depths)
+            is_hidden_and_large(plot) ? forget_selection!(core, plot) : update!(core, plot)
         end
     end
     has_part(core, LARGE_PART) && core.farthest_size != (0, 0) && !needs_farthest(core, figure) && drop_farthest!(core)
@@ -393,7 +396,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     ## Through a sphere that is cut or mixes its colors without an order, its far side shows.
     plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
-    soft && plot.inside_first && (features |= kind.pieces == EACH_SEGMENT ? SEE_THROUGH : SEE_THROUGH | TWICE)
+    soft && plot.inside_first && (features |= SEE_THROUGH)
     core.smooths && !plot.fxaa && (features |= SHARP)
     plot.transparency && (features |= SEE_THROUGH | TRANSPARENCY)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
@@ -411,6 +414,17 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     return features
 end
 
+# The features of the shader for the inside of a plot: see `inside_first`.
+function inside_features(core::At{Core}, plot::At{Plot})
+    features = features_of(core, plot, plot.way) | INNER
+    KINDS[plot.kind].pieces == EACH_SEGMENT && return features
+    ## The triangles of a marker don't tell where its inside is.
+    features & SOLID != 0 && has_array(plot, KINDS[plot.kind].roles.triangles) && return features & ~SOLID | HARD | CURVES
+    ## With layers, the largest square inside of a circle is enough, because its other pixels come in the order of the markers. The graphics card draws a square
+    ## faster than a circle, because it looks for the color of a hidden pixel only if the shader can leave out pixels.
+    return features & ROUND != 0 && plot.has_layers && !core.needs_depths ? features & ~(ROUND | HARD) | SOLID : features
+end
+
 # Whether the graphics card can draw the pieces of a plot as plain triangles. A browser allows 8 arrays for the corners of a plot, and one of
 # them can be the list of the pieces to draw.
 function has_plain_shape(plot::At{Plot}, kind::At{<:Kind})
@@ -418,7 +432,7 @@ function has_plain_shape(plot::At{Plot}, kind::At{<:Kind})
     value_of(plot, kind, kind.roles.shape) in (1, FAST_PIXEL) || has_array(plot, kind.roles.triangles) || return false
     arrays = 1
     for i in 1:length(kind.attributes)
-        arrays += has_array(plot, i) && is_read(kind.attributes[i], SOLID) && stages_of(kind, kind.attributes[i], SOLID) & UInt8(VERTEX) != 0
+        arrays += has_array(plot, i) && is_read(kind.attributes[i], SOLID) && stages_of(kind.attributes[i], SOLID) & UInt8(VERTEX) != 0
     end
     return arrays <= 8
 end
@@ -514,7 +528,7 @@ function look(algorithm::Float32)
 end
 
 # Bring the plot on the graphics card up to date: its shared values, its pipeline, and the group of its buffers.
-function update!(core::At{Core}, plot::At{Plot}, needs_depths::Bool)
+function update!(core::At{Core}, plot::At{Plot})
     has_painter(plot) && send_painter!(core, plot)
     has_part(core, VOLUME_PART) && fill_texture!(core, plot)
     made = given = 0
@@ -531,7 +545,7 @@ function update!(core::At{Core}, plot::At{Plot}, needs_depths::Bool)
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
     inside_first = is_soft(core, plot) && can_hide(core, plot) &&
-        (needs_depths || kind.pieces == EACH_SEGMENT && plot.has_layers || flat_depth(core.figure.scenes[plot.scene], plot) < 0)
+        (core.needs_depths || plot.has_layers || flat_depth(core.figure.scenes[plot.scene], plot) < 0)
     plot.changed |= inside_first != plot.inside_first
     plot.inside_first = inside_first
     plot.changed || return nothing
@@ -561,16 +575,18 @@ function update!(core::At{Core}, plot::At{Plot}, needs_depths::Bool)
     pipeline == 0 && (pipeline = pipeline_for!(core, plot, kind, is_as_pixels(plot) ? PIXELS_SHADER : kind.shader, features))
     is_new = features & DASHES != 0 && make_room!(core, plot)
     has_selection(plot) && (is_new |= make_lists!(core, plot, plot.selection))
-    if pipeline != plot.pipeline || made != plot.drawn_with || is_new
+    is_new |= pipeline != plot.pipeline || made != plot.drawn_with
+    if is_new
         plot.pipeline, plot.drawn_with = pipeline, made
         group!(core, plot, kind, plot.group, pipeline, features)
         measures = TESTS | MEASURES | features & CUT
         plot.way == FARTHEST_FIRST && group!(core.commands, plot.selection.test, pipeline_for!(core, plot, kind, kind.shader, measures), resources!(core, plot, kind, measures))
     end
     if inside_first
-        ## The same shader draws the inside and the edges, but only the inside changes the depths.
-        whole = kind.pieces == EACH_SEGMENT ? features_of(core, plot, plot.way) : features & ~SEE_THROUGH
-        plot.inside_pipeline = plot.shares ? pipeline_for_several!(core, plot, kind, whole) : pipeline_for!(core, plot, kind, kind.shader, whole)
+        inner = inside_features(core, plot)
+        inside = pipeline_for!(core, plot, kind, kind.shader, inner)
+        (is_new || inside != plot.inside_pipeline) && group!(core, plot, kind, plot.inside_group, inside, inner)
+        plot.inside_pipeline = inside
     end
     if has_selection(plot)
         update_selection!(core, plot, kind, features)
@@ -642,7 +658,7 @@ const MANY_LAYERS = 1000
 # and plain shapes need no code for edges of any kind.
 function shares_of(kind::At{<:Kind}, features::Features)
     features & (ROUND | SOLID) == 0 && return kind.shares
-    return kind.shares & ~(PICTURE | CURVES | RIM | (features & SOLID != 0 ? HARD | TWICE : Features(0)))
+    return kind.shares & ~(PICTURE | CURVES | RIM | (features & SOLID != 0 ? HARD : Features(0)))
 end
 # What a plot needs of a shader: the bits of its features that not all plots of its kind have, and of its arrays.
 function needs_of(plot::At{Plot}, kind::At{<:Kind}, features::Features)
@@ -715,7 +731,7 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
     bindings = empty!(core.bindings)
     push!(bindings, Binding(READS_UNIFORM, VERTEX | FRAGMENT), Binding(READS_UNIFORM, VERTEX | FRAGMENT))
     for attribute in kind.attributes
-        is_shared_array(kind, attribute, features) && push!(bindings, Binding(READS_BUFFER, stages_of(kind, attribute, features)))
+        is_shared_array(kind, attribute, features) && push!(bindings, Binding(READS_BUFFER, stages_of(attribute, features)))
     end
     push!(bindings, Binding(READS_BUFFER, VERTEX))
     shared_text!(empty!(core.shader), kind, with | features & ~shares_of(kind, features), without | ~features & ~all, has_many)
@@ -740,7 +756,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
 end
 
 # A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
-covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && KINDS[plot.kind].pieces == EACH_SEGMENT ? features & SOLID != 0 : features & COMPUTES == 0 && count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot)
+covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & INNER != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on.
 counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 255
@@ -759,7 +775,7 @@ function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, feat
         i == kind.roles.position && is_many(source) && (source = Source(source.element, 3))
         push!(sources, source)
         key = mixed(key, (source.width % UInt64) << 4 | UInt64(UInt8(source.element)))
-        is_many(source) && push!(bindings, Binding(READS_BUFFER, stages_of(kind, kind.attributes[i], features)))
+        is_many(source) && push!(bindings, Binding(READS_BUFFER, stages_of(kind.attributes[i], features)))
     end
     for added in added_buffers(features)
         added.access == NO_ACCESS || push!(bindings, Binding(added.access, added.stages))
@@ -786,7 +802,7 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
         depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, depth, has_runs)
     else
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, has_soft_edges(plot, features) ? SOFTLY : covers ? REPLACE : COVER),), topology, depth, has_runs, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, features & INNER == 0 && has_soft_edges(plot, features) ? SOFTLY : covers ? REPLACE : COVER),), topology, depth, has_runs, coverage, needed)
     end
     return nothing
 end
@@ -1029,12 +1045,12 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
         return draw_selected!(core, plot, kind, pass)
     end
     if plot.inside_first && pass in (OPAQUE_PASS, HIDING_PASS)
-        draw!(core.commands, plot.inside_pipeline, plot.group, corners_of(core, plot, kind), pieces, INSIDE)
+        draw!(core.commands, plot.inside_pipeline, plot.inside_group, corners_of(core, plot, kind), pieces)
         pass == HIDING_PASS && return nothing
     end
     pipeline, own_group = plot.pipeline, plot.group
     if pass == NUMBERS_PASS
-        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | TWICE) | NUMBERS
+        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP) | NUMBERS
         ## A marker is a rectangle here, but a line keeps its shape.
         kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
         pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
@@ -1047,13 +1063,10 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
         faces = array_of(core, plot, kind.roles.faces)
         draw_indexed!(core.commands, pipeline, own_group, faces.buffer, 3 * length(faces), pieces)
     else
-        draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces == EACH_POINT ? 4 : corners_of(core, plot, kind), pieces,
-            pass != NUMBERS_PASS && plot.inside_first ? EDGES : 0)
+        draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces == EACH_POINT ? 4 : corners_of(core, plot, kind), pieces)
     end
     return nothing
 end
-# Which half of the pieces a draw of a plot with `TWICE` is for, as its first instance: see `half_of` in `common.wgsl`.
-const INSIDE, EDGES = 1 << 30, 2 << 30
 # Draw the markers that `pixels.wgsl` wrote into the pixels, and those that are too large for it. `NUMBERS` as `what` draws their numbers.
 @noinline function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
     list, selection = core.commands, plot.selection
@@ -1066,9 +1079,10 @@ end
 @noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
     draws_edges = plot.inside_first && pass == MIXING_PASS
-    is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS || draws_edges
-    pipeline = plot.inside_first && !draws_edges ? plot.inside_pipeline : plot.pipeline
-    group, offset = is_first ? plot.group : selection.rest, is_first ? 0 : 20
+    is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
+    pipeline, group = plot.inside_first && !draws_edges ? (plot.inside_pipeline, plot.inside_group) : (plot.pipeline, plot.group)
+    offset = is_first ? 0 : 20
+    is_first || (group = selection.rest)
     if has_triangles(core, plot, kind)
         draw_indexed_indirect!(core.commands, pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)
     else

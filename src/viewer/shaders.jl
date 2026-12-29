@@ -24,7 +24,7 @@
 # or clip planes, plots that hide nothing behind them and leave the depths as they are (`order.jl`), depths that the shader finds itself, voxels, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
 # are places in the colormap, and surfaces inside each other. The last row is mostly for large plots (`large.jl`): a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
-# line, and the choice of its points; `SOLID`, a line or a marker whose triangles are all drawn whole, because nothing shows through them; and at last a plot of which only the nearest
+# line, and the choice of its points; `SOLID`, a line or a marker that the graphics card fills as plain triangles; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
 # `sorted.wgsl`, the one that drops markers of the last frame that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
@@ -34,17 +34,17 @@
 # that is a sphere: see `meshes.wgsl`. `LIMITS` is the computation of `limits.wgsl`. `UNDER` is a plot whose last or nearest piece is drawn first, and each
 # other one under those before it. `ORDERED` is a plot whose pieces are drawn in the order of their distance, and `MEASURES` the computation that finds how
 # far away they are: see `order.jl`. `COUNTS` is a marker drawn under others that counts only where it surely covers the pixel: see `shapes.wgsl`.
-# `TRANSPARENCY` is a plot with Makie's `transparency = true`: see `draw_transparent!`. `TWICE` is an opaque plot with soft edges in a 3D scene. It is drawn
-# once for the full pixels, which hide what is behind them, and once for its edges, which hide nothing. `SHARP` is a plot with `fxaa = false` beside
+# `TRANSPARENCY` is a plot with Makie's `transparency = true`: see `draw_transparent!`. `INNER` draws only the pixels that an
+# opaque plot with soft edges covers completely. They hide what lies behind them, and the whole plot comes after that, which hides nothing. `SHARP` is a plot with `fxaa = false` beside
 # others whose edges `smooth.wgsl` smooths.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "WRITTEN", "NUMBERS",
     "LIT", "WORLD", "LISTED", "THINNED", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "TWICE", "SHARP")
+    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "INNER", "SHARP")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, WRITTEN, NUMBERS,
     LIT, WORLD, LISTED, THINNED, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, TWICE, SHARP = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, INNER, SHARP = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # The core has the text of each file once, and leaves out what a plot doesn't need when it writes a shader. In place of a line `//#if`, `//#else` or
 # `//#end`, the text has *marks*, characters that a shader never has. `with` begins lines for plots that have a feature, `without` lines for those that

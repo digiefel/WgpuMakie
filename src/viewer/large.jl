@@ -277,6 +277,11 @@ function sides_of(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     return (share * scene.area[3] * abs(plot.values[size + 1] * plot.values[scale + 1] * m[1]), share * scene.area[4] * abs(plot.values[size + 2] * plot.values[scale + 2] * m[6]))
 end
 
+# The limit above for markers or a line in space.
+function fewest_in_parts(core::At{Core}, plot::At{Plot})
+    KINDS[plot.kind].pieces == EACH_SEGMENT && return LARGE_IN_SPACE
+    return features_of(core, plot, ALL_PIECES) & (SOLID | ROUND) == 0 ? LARGE : LARGE_SHORT
+end
 # Whether a plot has as many pieces as its limit above, or as the limit of a test.
 function is_large(core::At{Core}, plot::At{Plot})
     kind, count = KINDS[plot.kind], count_pieces(core, plot)
@@ -285,8 +290,7 @@ function is_large(core::At{Core}, plot::At{Plot})
     ## A line in a plane is drawn from its newest segment on.
     kind.pieces == EACH_SEGMENT && plot.is_flat && return false
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
-    kind.pieces == EACH_POINT && return count >= (features_of(core, plot, ALL_PIECES) & (SOLID | ROUND) == 0 ? LARGE : LARGE_SHORT)
-    kind.pieces == EACH_SEGMENT && return count >= LARGE_IN_SPACE
+    kind.pieces == EACH_PLACE || return count >= fewest_in_parts(core, plot)
     features_of(core, plot) & BALL == 0 || return true
     return count * length(array_of(core, plot, kind.roles.faces)) >= LARGE_TRIANGLES
 end
@@ -306,9 +310,9 @@ end
 
 # Whether nothing shows through a piece of the plot, not even at its edges. On a texture of its own, a plot has soft edges.
 hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_soft(core, plot) && can_hide(core, plot)
-# Whether an opaque plot has soft edges, which its shader computes. The others have one color for each pixel, and `smooth.wgsl` smooths them, for two reasons:
-# what lies behind them has to be hidden completely, or they are too many. With soft edges, ten lines of a million points took 1.7 times as long in a plane
-# as with hard ones, and 2.1 times in space, where a soft plot is drawn twice.
+# Whether an opaque plot has soft edges, which its shader computes. If the figure has depth or many layers, the plot is drawn twice: first the inside of its
+# pieces, so that the graphics card skips what they hide, and then the pieces with their edges. Plots that are drawn in parts have hard edges, which `smooth.wgsl`
+# smooths. With soft ones, a line of a million points in space takes 24 ms instead of 13, and a million markers 29 instead of 23, with a virtual M1.
 function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     kind = KINDS[plot.kind]
     kind.pieces in (EACH_POINT, EACH_SEGMENT) || return false
@@ -316,9 +320,10 @@ function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     ## the background would show. `FastPixel()` asks for hard edges.
     kind.pieces == EACH_POINT && features_of(core, plot, ALL_PIECES) & SOLID != 0 &&
         (space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL) && return false
-    kind.pieces == EACH_SEGMENT && return way != NEWEST_FIRST
+    ## A line in a plane is never drawn in parts, and up to 10 million points its edges cost nothing.
+    kind.pieces == EACH_SEGMENT && plot.is_flat && return way != NEWEST_FIRST
     ## A test that compares a plot in parts with the whole one needs hard edges in both.
-    return way == ALL_PIECES && count_pieces(core, plot) < (core.fewest_pieces > 0 ? MANY_LAYERS : LARGE_REVERSED)
+    return way == ALL_PIECES && count_pieces(core, plot) < (core.fewest_pieces > 0 ? MANY_LAYERS : fewest_in_parts(core, plot))
 end
 function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false

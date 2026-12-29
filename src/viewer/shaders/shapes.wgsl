@@ -1,6 +1,6 @@
-// A marker without transparency and soft edges is drawn as the triangles that fill its shape: two for a square, and those of `triangles` for
-// any other shape with straight sides, such as a hexagon (see `is_soft` in `large.jl`). The graphics card finds which pixels they cover, so the shader for
-// the pixels only has to give the color.
+// A marker with hard edges is drawn as the triangles that fill its shape: two for a square, and those of `triangles` for any other shape with straight
+// sides, such as a hexagon (see `is_soft` in `large.jl`). The graphics card finds which pixels they cover, so the shader for the pixels only has to give the
+// color. The inside of a square is drawn the same way before the marker itself, and in a plane also that of a circle (`INNER`).
 //
 // Any other marker, such as a circle or one with a stroke, and a letter are a rectangle at a point. The shader for the pixels computes what the shape
 // covers: from a formula, as for a circle, or from the curves of its outline.
@@ -28,9 +28,6 @@ struct Corner {
   // The center in the picture, in pixels, and 1 / the radius along x and along y.
   @location(4) @interpolate(flat) circle: vec4f,
   //#end
-  //#if TWICE
-  @location(5) @interpolate(flat) half: u32,
-  //#end
 }
 //#end
 
@@ -48,11 +45,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   is_square = place == SQUARE_AFTER;
   return corner_of(drawn(given, SQUARE_AFTER * (i / (SQUARE_AFTER + 1)) + place % SQUARE_AFTER, position_count()), given.corner);
   //#else
-  var out = corner_of(drawn(given, piece_of(given.instance), position_count()), given.corner);
-  //#if TWICE
-  out.half = half_of(given.instance);
-  //#end
-  return out;
+  return corner_of(drawn(given, given.instance, position_count()), given.corner);
   //#end
 }
 
@@ -123,24 +116,34 @@ fn corner_of(i: u32, number: u32) -> Corner {
   // Where the corner is, from the center of the marker, as a share of its size.
   let side = vec2f(f32(corner >> 1), f32(1 - (corner & 1)));
   var local: vec2f;
+  // How many pixels a step of 1 to the right and up is, near the center.
+  let right_px = 0.5 * scene.size * (right.xy - center.xy / center.w * right.w) / center.w;
+  let up_px = 0.5 * scene.size * (up.xy - center.xy / center.w * up.w) / center.w;
+  let pixels = abs(size) * max(vec2f(length(right_px), length(up_px)), vec2f(1e-6));
   //#if SOLID
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   local = plot.filled * (side - 0.5);
+  //#if INNER
+  // The pixels that the marker covers completely lie 0.7072 pixels inside of its edge, and of a circle only the largest square inside of it is drawn.
+  local = (side - 0.5) * max(plot.filled * select(1.0, 0.7071, plot.shape == 0) - 1.4143 / pixels, vec2f(0));
+  //#end
   if (plot.shape == 3) {
     local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner);
   }
   //#else
   out.piece = i;
-  // How many pixels a step of 1 to the right and up is, near the center.
-  let right_px = 0.5 * scene.size * (right.xy - center.xy / center.w * right.w) / center.w;
-  let up_px = 0.5 * scene.size * (up.xy - center.xy / center.w * up.w) / center.w;
-  out.pixels = abs(size) * max(vec2f(length(right_px), length(up_px)), vec2f(1e-6));
+  out.pixels = pixels;
   //#if ROUND
   // All pixels of the circle have one color, and it has no soft edge, so its rectangle needs no room around it.
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
-  out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * out.pixels));
+  out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * pixels));
+  //#if INNER
+  let inner = plot.filled * pixels - 1.4143;
+  if (min(inner.x, inner.y) <= 0) { return out; }
+  out.circle = vec4f(out.circle.xy, 2 / inner);
+  //#end
   let room = vec2f(0);
   //#else
   // The room around the shape for its soft edge, which ends at 0.7071 pixels (see `soft_step`), its stroke and its glow.
@@ -200,6 +203,10 @@ fn piece_reach(piece: u32) -> f32 { return 0; }
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   out.color = in.color;
+  //#if INNER
+  // The marker gets its edges later, so FXAA has to leave it alone.
+  out.color.a = 0;
+  //#end
   return out;
 }
 //#else
@@ -355,6 +362,9 @@ fn fill_color(in: Corner) -> vec4f {
   let away = (in.at.xy - in.circle.xy) * in.circle.zw;
   if (dot(away, away) >= 1) { discard; }
   out.color = vec4f(in.color.rgb, 1);
+  //#if INNER
+  out.color.a = 0;
+  //#end
   //#else
   to_right = dpdx(in.uv);
   to_below = dpdy(in.uv);
@@ -367,6 +377,12 @@ fn fill_color(in: Corner) -> vec4f {
   let stroke = plot.strokewidth * scene.px;
 
   let here = covered_at(in, in.uv);
+  //#if INNER
+  // Whether the marker and its stroke cover the whole pixel. A marker without a color is a hole inside its stroke.
+  let whole = select(here.share, soft_step(-stroke, here.inside), stroke > 0);
+  if (whole < 0.998 || (fill.a <= 0 && here.inside > max(-stroke, 0) - 0.7072)) { discard; }
+  out.color = vec4f(select(fill.rgb, strokecolor_at(in.piece).rgb, here.inside < max(-stroke, 0)), 0);
+  //#else
   //#if HARD
   if (uses(HARD)) {
     // A marker without a color is a hole inside its stroke.
@@ -414,11 +430,9 @@ fn fill_color(in: Corner) -> vec4f {
     if (color.a <= FAINT) { discard; }
     out.part = numbered(in.piece);
     //#end
-    //#if TWICE
-    if (!is_in_half(in.half, color.a)) { discard; }
-    //#end
     paint(&out, color, in.at.z);
   }
+  //#end
   //#end
   //#end
   return out;

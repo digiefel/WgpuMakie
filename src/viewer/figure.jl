@@ -168,7 +168,7 @@ struct Plot <: Record
     fxaa::Bool
     # Whether something shows through it in a scene with depth, and the number of the ordering of its pieces in the core, or 0: see `order.jl`.
     see_through::Bool
-    # Whether its inside is drawn before its edges: see `TWICE` in `shaders.jl`.
+    # Whether its inside is drawn before its edges: see `INNER` in `shaders.jl`.
     inside_first::Bool
     ordering::Int
     # How high the plot lies in its scene.
@@ -213,6 +213,8 @@ struct Plot <: Record
     # The buffers of its shader, and those of the shader that draws the numbers of its pieces.
     group::UInt32
     numbers_group::UInt32
+    # The same for its inside: see `inside_first`.
+    inside_group::UInt32
     inside_pipeline::UInt32
     drawn_with::Int
     given::Int
@@ -530,6 +532,8 @@ struct Core <: Record
     frame_size::NTuple{2, Int}
     # Whether the frame has edges for `smooth.wgsl`: see `choose_smoothing!`.
     smooths::Bool
+    # Whether the figure has a plot with `transparency = true`. What it shows depends on the depths of the others.
+    needs_depths::Bool
 end
 
 # Every graphics card allows 128 MB in a buffer.
@@ -548,7 +552,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), false))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), false, false))
     push!(core.states, figure)
     return core
 end
@@ -797,7 +801,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, false, new_id!(core), new_id!(core), 0, 0, 0, new_id!(core), lengths, 0, false))
+        true, 0, false, new_id!(core), new_id!(core), new_id!(core), 0, 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -1009,6 +1013,7 @@ function remove_plot!(core::At{Core}, number::Int)
     plot.exists = false
     drop_group!(core.commands, plot.group)
     drop_group!(core.commands, plot.numbers_group)
+    drop_group!(core.commands, plot.inside_group)
     drop_buffer!(core.commands, plot.uniform)
     plot.paint_bytes > 0 && drop_buffer!(core.commands, plot.paint)
     if plot.lengths.count > 0

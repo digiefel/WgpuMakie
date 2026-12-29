@@ -1,7 +1,8 @@
 // A line is drawn as one strip of triangles for each segment, in one of two ways.
 //
-// `SOLID`: a large opaque line. Its triangles have the shape of the segment with its round ends, and the graphics card finds which pixels they cover.
-// Segments overlap where they join, which doesn't show:
+// `SOLID`: the inside of an opaque line (`INNER`), which hides what lies behind it before the line itself is drawn, and a very large line in space. The
+// triangles have the shape of the segment with its round ends, and the graphics card finds which pixels they cover. Segments overlap where they join, which
+// doesn't show:
 //
 //          3────────────────────────────5
 //        ╱ │                            │ ╲       a segment and its corners in their order. A wider line has more corners, so that its
@@ -10,7 +11,7 @@
 //        ╲ │                            │ ╱
 //          2────────────────────────────4
 //
-// In any other line, each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
+// The line itself: each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
 // dashes. The segments share a joint in such a way that no pixel gets the color twice:
 //
 //      a gentle turn: both segments end at the same cut       a sharp turn: both have round ends, and each pixel belongs
@@ -92,8 +93,7 @@ fn piece_reach(piece: u32) -> f32 {
 }
 //#else
 @vertex fn vs(given: Given) -> Corner {
-  var out = corner_of(drawn(given, piece_of(given.instance), piece_count()), given.corner);
-  return out;
+  return corner_of(drawn(given, given.instance, piece_count()), given.corner);
 }
 
 // The corner `i` of a polygon with `count` corners, an even number, around a circle with the radius 1. They come in pairs from left to right, one
@@ -174,7 +174,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#if NUMBERS
   // The user can point at a thin line too.
   width = max(width, 1.5);
-  //#else
+  //#end
+  //#if INNER
   // Half a pixel less on each side, so that the line covers each of these pixels completely.
   width -= 1;
   if (width <= 0) { return out; }
@@ -184,8 +185,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
   var reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
-  //#if NUMBERS
-  //#else
+  //#if INNER
   if (!is_round && plot.cap == 0) { reach.x = -0.5; }
   //#end
   var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
@@ -342,8 +342,8 @@ fn share_of(in: Corner) -> f32 {
   out.part = numbered(in.point);
   //#end
   paint(&out, color, in.at.z);
-  //#if SOLID
-  // The edges of the line are soft, so FXAA leaves it alone.
+  //#if INNER
+  // The line gets its edges later, so FXAA has to leave it alone.
   out.color.a = 0;
   //#end
   return out;

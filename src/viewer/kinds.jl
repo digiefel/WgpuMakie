@@ -171,7 +171,7 @@ const SHARED_ATTRIBUTES = length(EVERY_PLOT)
 # each two points are a line of their own. `pattern` describes the dashes: see `distance_to_dash` in `lines.wgsl`.
 const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("position", 3, 0, VERTEX | COMPUTING),
-    Attribute("color", 4, (0, 0, 0, 1), VERTEX),
+    Attribute("color", 4, (0, 0, 0, 1), VERTEX | FRAGMENT),
     Attribute("width", 1, 1, VERTEX | COMPUTING),
     Attribute("cap", 1, 0),
     Attribute("segments", 1, 0),
@@ -220,7 +220,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("strings", 1, 0),
     # The least opacity that a marker has, 0 if it isn't known.
     Attribute("faintest", 1, 0),
-], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED | TWICE)
+], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
 # points away from the surface at each corner of a triangle.
@@ -457,9 +457,13 @@ end
 const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
 # The parts of a shader that read an attribute, for a plot with these features. A shape that is drawn as plain triangles,
 # a circle and a sphere have their color from their corners.
-function stages_of(kind::At{<:Kind}, attribute::At{Attribute}, features::Features)
+function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
-    features & (SOLID | ROUND | BALL) != 0 && kind.pieces != EACH_SEGMENT && key(attribute) in (name"color", name"colormap") && return UInt8(VERTEX)
+    if features & (SOLID | ROUND | BALL) != 0
+        key(attribute) == name"color" && return UInt8(VERTEX)
+        ## A line has several colors between its corners.
+        key(attribute) == name"colormap" && return UInt8(VERTEX | FRAGMENT)
+    end
     ## The triangles that are drawn in an order come from a list, so their shader looks up their corners.
     key(attribute) == name"faces" && return UInt8(VERTEX)
     return attribute.stages & UInt8(VERTEX | FRAGMENT)

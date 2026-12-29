@@ -1222,6 +1222,13 @@ end
     end
 end
 
+@testset "A line in 3D is as wide with hard edges as with soft ones" begin
+    fig = Figure(size = (300, 200))
+    lines!(LScene(fig[1, 1]; show_axis = false), [Point3f(t, 0.3t, 0.2t) for t in range(0, 1; length = 2000)]; color = :black, linewidth = 7)
+    soft, hard = (sum(pixel -> 1 - pixel[1] / 255, draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000))
+    @test soft ≈ hard rtol = 0.02
+end
+
 @testset "Many circles in one plot look the same as in several plots" begin
     count = 150_000
     points, colors = rand(Makie.Random.Xoshiro(1), Point2f, count), rand(Makie.Random.Xoshiro(2), RGBf, count)
