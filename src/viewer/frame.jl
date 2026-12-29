@@ -1114,6 +1114,9 @@ function choose_smoothing!(core::At{Core}, figure::At{Figure})
     smooths, samples = false, 1
     for plot in figure.plots
         plot.exists && plot.visible || continue
+        saves_edges = core.px <= plot.saves_edges_until
+        plot.changed |= plot.saves_edges != saves_edges
+        plot.saves_edges = saves_edges
         smooths |= plot.fxaa || plot.saves_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
         plot.msaa && (samples = 4)
     end

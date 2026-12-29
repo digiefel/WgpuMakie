@@ -111,11 +111,12 @@ end
 # Where the messages of a description end, and its arrays begin.
 messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
-# Each figure with the default settings, and with four samples in each pixel those that read the depths of others.
+# Each figure with the default settings, some with lines and markers that find their own edges, and with four samples in each pixel those that read the depths of others.
 figures = [figure => (;) for figure in (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)]
 with_samples = [figure => (; gbaa = false, fxaa = false, msaa = true) for figure in (lines_and_letters, depths, sorted_by_depth, large_plots)]
-for (figure, smoothing) in [figures; with_samples]
-    name = isempty(smoothing) ? "$figure" : "msaa_$figure"
+with_edges = [figure => (; gbaa = true) for figure in (lines_and_letters, depths)]
+for (figure, smoothing) in [figures; with_edges; with_samples]
+    name = isempty(smoothing) ? "$figure" : haskey(smoothing, :msaa) ? "msaa_$figure" : "gbaa_$figure"
     fig, change! = figure()
     description, picture = Description(; smoothing...), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)
