@@ -66,7 +66,8 @@ fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, 
 // What the graphics card gives each corner of a piece.
 struct Given {
   @builtin(vertex_index) corner: u32,
-  // Without the two highest bits, this is the number of the piece: see `half_of`.
+  // Without the two highest bits, this is the number of the piece: see `half_of`. With a first instance, never give it a name with `let`: for DirectX,
+  // wgpu (naga 29) then adds the first instance twice.
   @builtin(instance_index) instance: u32,
   //#if ORDERED
   // Pieces that are drawn in the order of their distance come in several *runs*, and this is the place of the first piece of the run: see `order.wgsl`.

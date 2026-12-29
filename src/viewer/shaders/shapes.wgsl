@@ -42,15 +42,15 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 }
 
 @vertex fn vs(given: Given) -> Corner {
-  let i = given.instance;
   //#if COUNTS
+  let i = given.instance;
   let place = i % (SQUARE_AFTER + 1);
   is_square = place == SQUARE_AFTER;
   return corner_of(drawn(given, SQUARE_AFTER * (i / (SQUARE_AFTER + 1)) + place % SQUARE_AFTER, position_count()), given.corner);
   //#else
-  var out = corner_of(drawn(given, piece_of(i), position_count()), given.corner);
+  var out = corner_of(drawn(given, piece_of(given.instance), position_count()), given.corner);
   //#if TWICE
-  out.half = half_of(i);
+  out.half = half_of(given.instance);
   //#end
   return out;
   //#end
