@@ -539,7 +539,8 @@ has_one_width(plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plo
 # ## What the computations need
 
 # Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
-const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 32 * 341
+const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 8 * 341
+const MOST_LISTED = 2^20             # as in `lists.wgsl`
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -605,13 +606,16 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
     pixels = is_as_pixels(plot) ? prod(pixels_of(core, core.figure.scenes[plot.scene])) : 0
-    count == selection.count && pixels == selection.pixels && !selection.is_outdated && return false
+    is_sorted_now = plot.way == IN_PARTS && is_sorted(plot)
+    count == selection.count && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated && return false
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
-    selection.count, selection.pixels, selection.is_outdated = count, pixels, false
+    selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
-    buffer!(list, selection.lists[1], has_list ? 4 * (count + 1 + 2 * CELLS^2) : 4, STORAGE)
-    buffer!(list, selection.lists[2], plot.way == IN_PARTS ? 4 * (count + 1) : 4, STORAGE)
+    ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
+    listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
+    buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
+    buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 4, STORAGE)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
     buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : max(4, (plot.way == SPREAD_AS_PIXELS ? 16 : 8) * pixels), STORAGE)
     return true
@@ -685,6 +689,8 @@ end
 function dispatch_lists!(core::At{Core}, selection::At{Selection})
     groups = cld(selection.count, TESTED)
     for (step, count) in enumerate((cld(groups, 32), 1, groups))
+        ## `sort_visible!` writes the list.
+        step == 3 && selection.is_sorted && break
         dispatch!(core.commands, list_pipeline!(core), selection.list_group, count, step)
     end
     return nothing
@@ -1009,8 +1015,8 @@ end
 end
 
 # Whether the visible markers are drawn in the order of their places on the screen. In 3D two of them can have the same depth, and then the
-# later one of the plot has to stay on top.
-is_sorted(plot::At{Plot}) = plot.has_layers && KINDS[plot.kind].pieces == EACH_POINT
+# later one of the plot has to stay on top. The colors of a plot with `transparency = true` are summed up, and the sum depends a little on the order.
+is_sorted(plot::At{Plot}) = plot.has_layers && !plot.transparency && KINDS[plot.kind].pieces == EACH_POINT
 function sort_visible!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, tests::Features)
     groups = cld(plot.selection.count, TESTED)
     for (step, count) in enumerate((groups, 1, groups))

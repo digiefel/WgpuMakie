@@ -1,4 +1,4 @@
-# Plots with 10 million points look the same when the viewer leaves out what is hidden. Without a graphics card it takes 6 minutes,
+# Plots with 10 million points look the same when the viewer leaves out what is hidden. Without a graphics card it takes 7 minutes,
 # so `runtests.jl` leaves it out: julia --project=. test/ten_million.jl
 using Test
 using WgpuMakie
@@ -32,10 +32,13 @@ function wave()
 end
 # A ball of 3,000 turns, whose front hides its back.
 ball() = [Point3f(cos(6000pi * t) * sin(pi * t), sin(6000pi * t) * sin(pi * t), cos(pi * t)) for t in range(0, 1; length = COUNT)]
+# A line that goes to and fro all over the plane. No point can be left out, so millions of them are in the picture.
+all_over() = [Point2f(1000 * mod(i / 4000, 1), i ÷ 4000) + 3 * rand(Makie.Random.Xoshiro(i), Point2f) for i in 1:COUNT]
 
 figures = [
     "a line in a plane, noise" => () -> axis(ax -> lines!(ax, 1:COUNT, randn(random(), Float32, COUNT)), (0, COUNT, -6, 6), (0.3COUNT, 0.35COUNT, -4, 4)),
     "a line in a plane, a wave with four peaks" => () -> axis(ax -> lines!(ax, 1:COUNT, wave()), (0, COUNT, -2, 6), (0.37COUNT, 0.38COUNT, -2, 6)),
+    "a line in a plane, all over it" => () -> axis(ax -> lines!(ax, all_over(); linewidth = 0.5), (0, 1000, 0, 600), (200, 1200, 900, 1500)),
     "markers in a plane" => () -> axis(ax -> scatter!(ax, randn(random(), Point2f, COUNT); color = 1:COUNT, markersize = 5), (-4, 4, -4, 4), (-1, 0.5, -0.5, 1)),
     "markers in space" => () -> space(ax -> scatter!(ax, randn(random(), Point3f, COUNT); color = 1:COUNT, markersize = 5)),
     "a line in space" => () -> space(ax -> lines!(ax, ball(); color = 1:COUNT)),

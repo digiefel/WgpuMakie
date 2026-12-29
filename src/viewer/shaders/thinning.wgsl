@@ -19,15 +19,27 @@
 //
 // The blocks stay as long as the points do (`BLOCKS`). The choice is new for each zoom or pan (`CHOOSES`).
 
-struct Block {
+// A block in the buffer. The box around ten million points would take much memory, so there are only the numbers of the points at its ends, counted from the start of
+// the 4096 points: the left and the right one, and the lower and the upper one, each in 12 bits.
+struct Block { x: u32, y: u32 }
+// The highest bit of `x` says that a point of the block is missing, which cuts the line, and the next one that all are.
+const GAP = 0x80000000u;
+const EMPTY = 0x40000000u;
+struct Box {
   // The box around the points, without those that are missing.
   low: vec2f,
   high: vec2f,
-  // The numbers of the points at the left, the right, the lower and the upper end. In the first one, the highest bit says that a point
-  // of the block is missing, which cuts the line.
+  // The numbers of the points at the left, the right, the lower and the upper end.
   ends: vec4u,
+  has_gap: bool,
 }
-const GAP = 0x80000000u;
+// `block` is one of the 4096 points from `start` on.
+fn box_of(block: Block, start: u32) -> Box {
+  let has_gap = (block.x & GAP) != 0;
+  let ends = start + vec4u(block.x & 4095, (block.x >> 12) & 4095, block.y & 4095, block.y >> 12);
+  if ((block.x & EMPTY) != 0) { return Box(vec2f(1e38), vec2f(-1e38), ends, has_gap); }
+  return Box(vec2f(position_at(ends.x).x, position_at(ends.z).y), vec2f(position_at(ends.y).x, position_at(ends.w).y), ends, has_gap);
+}
 // Of 4096 points: 256 blocks of 16, then 64 of 64, 16 of 256, 4 of 1024 and one of all.
 const POINTS = 4096u;
 const BLOCKS_EACH = 341u;
@@ -35,24 +47,26 @@ const BLOCKS_EACH = 341u;
 fn level_start(level: u32) -> u32 { return (1024u - (1024u >> (2 * level))) / 3; }
 
 //#if BLOCKS
-fn joined(a: Block, b: Block) -> Block {
+fn joined(a: Box, b: Box) -> Box {
   let lower = b.low < a.low;
   let higher = b.high > a.high;
-  let gap = (a.ends.x | b.ends.x) & GAP;
-  var ends = select(a.ends, b.ends, vec4<bool>(lower.x, higher.x, lower.y, higher.y));
-  ends.x = (ends.x & ~GAP) | gap;
-  return Block(select(a.low, b.low, lower), select(a.high, b.high, higher), ends);
+  let ends = select(a.ends, b.ends, vec4<bool>(lower.x, higher.x, lower.y, higher.y));
+  return Box(select(a.low, b.low, lower), select(a.high, b.high, higher), ends, a.has_gap || b.has_gap);
+}
+fn block_of(box: Box) -> Block {
+  let ends = box.ends & vec4u(4095);
+  return Block(ends.x | (ends.y << 12) | select(0u, GAP, box.has_gap) | select(0u, EMPTY, box.low.x > box.high.x), ends.z | (ends.w << 12));
 }
 
 @compute @workgroup_size(256) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let start = POINTS * group.x + 16 * local;
+  let start = POINTS * group.x;
   let own = BLOCKS_EACH * group.x;
-  var block = Block(vec2f(1e38), vec2f(-1e38), vec4u(0));
-  for (var i = start; i < min(start + 16, position_count()); i++) {
+  var box = Box(vec2f(1e38), vec2f(-1e38), vec4u(0), false);
+  for (var i = start + 16 * local; i < min(start + 16 * local + 16, position_count()); i++) {
     let p = position_at(i);
-    if (is_point(p)) { block = joined(block, Block(p.xy, p.xy, vec4u(i))); } else { block.ends.x |= GAP; }
+    if (is_point(p)) { box = joined(box, Box(p.xy, p.xy, vec4u(i), false)); } else { box.has_gap = true; }
   }
-  blocks[own + local] = block;
+  blocks[own + local] = block_of(box);
   var count = 256u;
   var first = own;
   while (count > 1) {
@@ -61,7 +75,9 @@ fn joined(a: Block, b: Block) -> Block {
     count = count / 4;
     if (local < count) {
       let from_block = first + 4 * local;
-      blocks[next + local] = joined(joined(blocks[from_block], blocks[from_block + 1]), joined(blocks[from_block + 2], blocks[from_block + 3]));
+      box = box_of(blocks[from_block], start);
+      for (var i = 1u; i < 4; i++) { box = joined(box, box_of(blocks[from_block + i], start)); }
+      blocks[next + local] = block_of(box);
     }
     first = next;
   }
@@ -95,16 +111,15 @@ fn chosen(leaf: u32, start: u32, shown: Shown) -> u32 {
   let place = leaf % 256;
   let last_point = position_count() - 1;
   for (var level = 4i; level >= 0; level--) {
-    let block = blocks[own + level_start(u32(level)) + (place >> (2 * u32(level)))];
+    let box = box_of(blocks[own + level_start(u32(level)) + (place >> (2 * u32(level)))], POINTS * (leaf / 256));
     let size = 16u << (2 * u32(level));
     let first = (16 * leaf) & ~(size - 1);
     let ends = bit_of(first, start) | bit_of(min(first + size - 1, last_point), start);
     // The line between two points of a block stays inside its box.
-    if (any(block.low > shown.high) || any(block.high < shown.low)) { return ends; }
-    let gap = (block.ends.x & GAP) != 0;
-    let narrow = (block.high - block.low) * shown.scale < vec2f(NARROW);
-    if (!gap && narrow.x) { return ends | bit_of(block.ends.z, start) | bit_of(block.ends.w, start); }
-    if (!gap && narrow.y) { return ends | bit_of(block.ends.x, start) | bit_of(block.ends.y, start); }
+    if (any(box.low > shown.high) || any(box.high < shown.low)) { return ends; }
+    let narrow = (box.high - box.low) * shown.scale < vec2f(NARROW);
+    if (!box.has_gap && narrow.x) { return ends | bit_of(box.ends.z, start) | bit_of(box.ends.w, start); }
+    if (!box.has_gap && narrow.y) { return ends | bit_of(box.ends.x, start) | bit_of(box.ends.y, start); }
   }
   // All points of the block.
   let points = min(16u, last_point + 1 - 16 * leaf);
