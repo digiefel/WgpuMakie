@@ -226,12 +226,16 @@ fn packed_edges(is_flat: bool, before: f32, after: f32) -> f32 {
   }
   return f32(select(121u, 0u, is_flat) + code) / 255;
 }
-// The same for a shape between two parallel edges, where `t` is -1 and 1. The others are the changes of `t` to the next pixel.
+// The same for a shape between two parallel edges, where `t` is -1 and 1. The others are the changes of `t` to the next pixel. If the shape is thinner than a pixel,
+// it can miss the center of the pixel. Then one edge goes through the center, and the other one is as far away as the shape is thick.
 fn edges_across(t: f32, t_x: f32, t_y: f32) -> f32 {
   let is_flat = abs(t_y) >= abs(t_x);
   let by = select(t_x, t_y, is_flat);
-  let low = (1 + t) / max(abs(by), 1e-6);
-  let high = (1 - t) / max(abs(by), 1e-6);
+  let thick = 2 / max(abs(by), 1e-6);
+  var low = clamp(0.5 * (1 + t), 0, 1) * thick;
+  // The two steps together have to say how thick a thin shape is, or it would look too dark.
+  if (thick < 1) { low = (floor(9 * low) + 0.5) / 9; }
+  let high = thick - low;
   return packed_edges(is_flat, select(high, low, by > 0), select(low, high, by > 0));
 }
 

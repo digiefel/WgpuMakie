@@ -1382,6 +1382,18 @@ end
     end
 end
 
+@testset "A line of a quarter of a pixel has no gaps" begin
+    for space in (:plane, :space), color in (:black, (:black, 0.5)), smoothing in ((; gbaa = true), (; gbaa = false), (; gbaa = false, fxaa = false))
+        fig, scene = pixels_scene()
+        lines!(scene, [Point3f(5, 40.2, 0), Point3f(95, 60.4, space == :plane ? 0 : 1)]; linewidth = 0.25, color)
+        seen = picture(fig; smoothing...)
+        @test all(column -> any(pixel -> pixel[1] < 250, column), (view(seen, i, :) for i in 10:90))
+        ## With `gbaa`, the line gives each column a quarter of its color, a bit more because it is slanted.
+        ink = sum(pixel -> 1 - pixel[1] / 255, view(seen, 10:90, :)) / 81
+        smoothing.gbaa && @test ink ≈ 0.25 * hypot(90, 20.2) / 90 * (color == :black ? 1 : 0.5) rtol = 0.15
+    end
+end
+
 @testset "The edges of a mesh are smooth unless `fxaa` is off" begin
     draw(; everywhere = true, options...) = begin
         fig, scene = pixels_scene()

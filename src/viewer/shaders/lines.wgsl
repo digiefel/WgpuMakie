@@ -183,7 +183,13 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   var across = vec2f(-along.y, along.x);
   let widths = scene.px * plot.share_of_width * vec2f(width_at(i), width_at(i + 1));
   //#if SOLID
-  var width = select(widths.x, widths.y, at_second);
+  let own_width = select(widths.x, widths.y, at_second);
+  var width = own_width;
+  //#if SAMPLES
+  //#else
+  // A line thinner than a pixel misses the centers of some pixels, which would leave holes in it. So it is drawn a pixel wide, and its edges say that it covers less.
+  if (width > 0) { width = max(width, 1); }
+  //#end
   //#if NUMBERS
   // The user can point at a thin line too.
   width = max(width, 1.5);
@@ -193,7 +199,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
   var reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
-  out.across = side * reach.y / (0.5 * width);
+  out.across = side * reach.y / max(0.5 * own_width, 1e-4);
   var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
   //#else
   // A point that comes twice leaves its joint to the segments around it.
@@ -304,7 +310,15 @@ fn distance_to_dash(periods: f32, width: f32) -> f32 {
 //#end
 
 fn share_of(in: Corner) -> f32 {
-  let half = in.within.z;
+  var half = in.within.z;
+  // With hard edges, a line thinner than a pixel would have holes: see `corner_of`.
+  if ((plot.hard_edges > 0 || uses(HARD)) && half > 0) {
+    //#if SAMPLES
+    half = max(half, 0.25);
+    //#else
+    half = max(half, 0.5);
+    //#end
+  }
   let beyond = max(max(-in.within.x, in.within.x - in.length), 0);
   let away = sqrt(beyond * beyond + in.within.y * in.within.y);
   // How much of the pixel lies between the two edges. Below 0, it lies outside.
