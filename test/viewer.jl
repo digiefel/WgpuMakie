@@ -1369,6 +1369,22 @@ end
     @test ink(draw()) ≈ ink(draw(; fxaa = false)) rtol = 0.01
 end
 
+@testset "The edge of a mesh is smooth at every angle" begin
+    ## At exactly 45 degrees, the frame has the same steps wherever the edge cuts the pixels, so nothing there tells how much it covers.
+    for angle in 2:5:177
+        ## A rectangle around the center covers half of the scene.
+        fig, scene = pixels_scene()
+        along, across = 200 .* reverse(sincosd(angle)), 200 .* (-sind(angle), cosd(angle))
+        mesh!(scene, [Point2f(50.2, 50.3) .+ p for p in (along, .-along, .-along .+ across, along .+ across)], [1 2 3; 1 3 4]; color = :black)
+        ## The exact picture: the mean of 8 x 8 pixels.
+        large = picture(fig; px = 8, fxaa = false)
+        exact = [sum(pixel -> pixel[1] / 255, @view large[8i-7:8i, 8j-7:8j]) / 64 for i in 1:100, j in 1:100]
+        at_edge = [p for p in CartesianIndices((3:98, 3:98)) if 0.01 < exact[p] < 0.99]
+        differs(seen) = sqrt(sum(p -> (seen[p][1] / 255 - exact[p])^2, at_edge) / length(at_edge))
+        @test differs(picture(fig)) < differs(picture(fig; fxaa = false)) / 2
+    end
+end
+
 @testset "A bar keeps its sharp corners" begin
     fig, scene = pixels_scene()
     poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)

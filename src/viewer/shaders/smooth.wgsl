@@ -20,6 +20,11 @@ fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2
 // Red and blue count half as much as green, which looks the brightest. To the eye, blue is darker than that, but its edges have to be found too.
 fn light(color: vec4f) -> f32 { return dot(color.rgb, vec3f(0.25, 0.5, 0.25)); }
 
+fn is_nearer(place: vec2i, own: f32, other: f32) -> bool {
+  let here = light(at_pixel(place));
+  return abs(here - own) < abs(here - other);
+}
+
 const FARTHEST = 16;
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let place = vec2i(at.xy);
@@ -78,9 +83,42 @@ const FARTHEST = 16;
   let next_row = light(at_pixel(end - step_across));
   let is_step = abs(next_row - m) < abs(next_row - other);
   if (is_step && (m < middle) != (difference < 0) && abs(difference) >= enough) { share = max(0.5 - nearest / length, 0); }
+  var mixed = select(select(e, s, is_flat), select(w, n, is_flat), side < 0).rgb;
+  // Near 45 degrees, each step is only one or two pixels long, so the steps say little. There, follow the diagonal through the corners of the steps:
+  //
+  //     ░░░░░█       The edge cuts off a corner of the pixel. The diagonal ends where the edge
+  //     ░░░███       leaves it, to the side of the pixel's own color or to the other side, and
+  //     ░░████       the corner grows from one end to the other.
+  //     ░█████
+  let up = select(1, -1, abs(ln - m) >= abs(ls - m));
+  let left = select(1, -1, abs(lw - m) >= abs(le - m));
+  let beside_y = select(s, n, up < 0);
+  let beside_x = select(e, w, left < 0);
+  let far = 0.5 * (light(beside_y) + light(beside_x));
+  let near = 0.5 * abs(far - m);
+  let is_corner = abs(light(beside_y) - far) < 0.5 * near && abs(select(ln, ls, up < 0) - m) < near && abs(select(lw, le, left < 0) - m) < near;
+  if (is_corner) {
+    var steps = vec2i(0);
+    // Where the diagonal ends: -1 at the other color, 1 at the pixel's own, 0 if it is longer than `FARTHEST`.
+    var turns = vec2i(0);
+    for (var k = 0; k < 2; k++) {
+      let way = select(-1, 1, k == 1);
+      for (var i = 1; i <= FARTHEST; i++) {
+        let next = place + way * i * vec2i(left, -up);
+        if (!is_nearer(next, m, far)) { turns[k] = -1; break; }
+        if (is_nearer(next + vec2i(0, up), m, far) || is_nearer(next + vec2i(left, 0), m, far)) { turns[k] = 1; break; }
+        steps[k] = i;
+      }
+    }
+    let count = f32(steps.x + steps.y) + 1;
+    if (count > 1 && count >= length) {
+      let along = select((f32(select(steps.y, steps.x, turns.x < turns.y)) + 0.5) / count, 0.5, turns.x == turns.y);
+      share = 0.5 * (1 - along) * (1 - along);
+      mixed = 0.5 * (beside_y.rgb + beside_x.rgb);
+    }
+  }
   // A single pixel that differs from all around it mixes with them.
   let around = (2 * (ln + ls + lw + le) + nw + ne + sw + se) / 12;
   share = max(share, 0.5 * smoothstep(0.6, 1, abs(around - m) / range));
-  let neighbor = select(select(e, s, is_flat), select(w, n, is_flat), side < 0);
-  return vec4f(mix(own.rgb, neighbor.rgb, share), 1);
+  return vec4f(mix(own.rgb, mixed, share), 1);
 }
