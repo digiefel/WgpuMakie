@@ -32,6 +32,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     transition = 0.0,
     gbaa = true,
     fxaa = true,
+    smaa = false,
     msaa = false,
 )
 

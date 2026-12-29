@@ -19,6 +19,7 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     prepare!(core, figure, width, height, px, corner)
     draw_groups!(core)
     if core.smooths || core.samples > 1
+        core.smaa && find_edges!(core)
         render!(core.commands, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
         draw!(core.commands, smooth_pipeline!(core), SMOOTH_GROUP, 3)
     end
@@ -34,7 +35,7 @@ visible, and the arrays that it can compute again. Then only the data from the h
 """
 function drop_frame!(core::At{Core}, out_of_sight::Bool)
     list = open_list!(core)
-    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS))
+    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS, EDGES_FOUND, SHARES))
     core.frame_size = (0, 0)
     core.finished = true
     out_of_sight || return list
@@ -1092,16 +1093,18 @@ end
 # on the screen.
 frame_colors(core::At{Core}) = core.smooths || core.samples > 1 ? PICTURE_COLORS : UInt32(SCREEN)
 function choose_smoothing!(core::At{Core}, figure::At{Figure})
-    smooths, samples = false, 1
+    smooths, smaa, samples = false, false, 1
     for plot in figure.plots
         plot.exists && plot.visible || continue
         smooths |= plot.fxaa || plot.saves_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
+        smaa |= plot.fxaa && plot.smaa
         plot.msaa && (samples = 4)
     end
     ## Four colors in each pixel are smooth edges already.
     smooths &= samples == 1
-    (smooths, samples) == (core.smooths, core.samples) && return nothing
-    core.smooths, core.samples = smooths, samples
+    smaa &= smooths
+    (smooths, smaa, samples) == (core.smooths, core.smaa, core.samples) && return nothing
+    core.smooths, core.smaa, core.samples = smooths, smaa, samples
     foreach(plot -> (plot.changed = true), figure.plots)
     return make_frame!(core)
 end
@@ -1111,7 +1114,18 @@ function make_frame!(core::At{Core})
     texture!(list, PICTURE_DEPTHS, core.frame_size..., DEPTH32; samples, usage)
     if frame_colors(core) == PICTURE_COLORS
         texture!(list, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; samples, usage)
-        group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0))
+    end
+    if core.smaa
+        texture!(list, EDGES_FOUND, core.frame_size..., R8; usage)
+        texture!(list, SHARES, core.frame_size..., RGBA8; usage)
+        group!(list, EDGES_GROUP, smaa_pipeline!(core, FIRST), Level(PICTURE_COLORS, 0))
+        group!(list, SHARES_GROUP, smaa_pipeline!(core, SECOND), Level(EDGES_FOUND, 0))
+    else
+        foreach(id -> drop_group!(list, id), (EDGES_GROUP, SHARES_GROUP))
+        foreach(id -> drop_texture!(list, id), (EDGES_FOUND, SHARES))
+    end
+    if frame_colors(core) == PICTURE_COLORS
+        core.smaa ? group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0), Level(SHARES, 0)) : group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0))
     else
         drop_group!(list, SMOOTH_GROUP)
         drop_texture!(list, PICTURE_COLORS)
@@ -1136,12 +1150,33 @@ function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
     return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa || features & PICTURE != 0 && features & LIT == 0
 end
 function smooth_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(1) << 63 | sampled(core))
+    features = core.smaa ? THIRD : sampled(core)
+    known = find(core.pipelines, UInt64(1) << 63 | features)
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(1) << 63 | sampled(core), Int(id))
-    text!(empty!(core.shader), SMOOTH, sampled(core))
-    pipeline!(core.commands, id, core.shader, (Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+    put!(core.pipelines, UInt64(1) << 63 | features, Int(id))
+    text!(empty!(core.shader), SMOOTH, features)
+    bindings = empty!(core.bindings)
+    push!(bindings, Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT))
+    core.smaa && push!(bindings, Binding(READS_TEXTURE, FRAGMENT))
+    pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+    return id
+end
+# Find the jagged edges of the frame, and how much the pixels beside them mix: see `smaa.wgsl`.
+function find_edges!(core::At{Core})
+    for (step, texture, group) in ((FIRST, EDGES_FOUND, EDGES_GROUP), (SECOND, SHARES, SHARES_GROUP))
+        render!(core.commands, Attachment(texture, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+        draw!(core.commands, smaa_pipeline!(core, step), group, 3)
+    end
+    return nothing
+end
+function smaa_pipeline!(core::At{Core}, step::Features)
+    known = find(core.pipelines, UInt64(1) << 63 | step)
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, UInt64(1) << 63 | step, Int(id))
+    text!(empty!(core.shader), SMAA, step)
+    pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(step == FIRST ? R8 : RGBA8, REPLACE),), topology = TRIANGLES)
     return id
 end
 

@@ -1378,12 +1378,13 @@ end
         @test !mixed()
         @test mixed(gbaa = true) == (name != "mesh")
         @test mixed(fxaa = true)
+        @test mixed(smaa = true)
         @test mixed(msaa = true)
     end
 end
 
 @testset "A line of a quarter of a pixel has no gaps" begin
-    for space in (:plane, :space), color in (:black, (:black, 0.5)), smoothing in ((; gbaa = true), (; gbaa = false), (; gbaa = false, fxaa = false))
+    for space in (:plane, :space), color in (:black, (:black, 0.5)), smoothing in ((; gbaa = true), (; gbaa = false), (; gbaa = false, smaa = true), (; gbaa = false, fxaa = false))
         fig, scene = pixels_scene()
         lines!(scene, [Point3f(5, 40.2, 0), Point3f(95, 60.4, space == :plane ? 0 : 1)]; linewidth = 0.25, color)
         seen = picture(fig; smoothing...)
@@ -1420,16 +1421,20 @@ end
         exact = [sum(pixel -> pixel[1] / 255, @view large[8i-7:8i, 8j-7:8j]) / 64 for i in 1:100, j in 1:100]
         at_edge = [p for p in CartesianIndices((3:98, 3:98)) if 0.01 < exact[p] < 0.99]
         differs(seen) = sqrt(sum(p -> (seen[p][1] / 255 - exact[p])^2, at_edge) / length(at_edge))
-        @test differs(picture(fig)) < differs(picture(fig; fxaa = false)) / 2
+        hard = differs(picture(fig; fxaa = false))
+        @test differs(picture(fig)) < hard / 2
+        @test differs(picture(fig; smaa = true)) < hard / 2
     end
 end
 
 @testset "A bar keeps its sharp corners" begin
     fig, scene = pixels_scene()
     poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)
-    seen = picture(fig)
-    @test count_color(seen, :blue) == 40 * 50
-    @test count_color(seen, :white) == 100 * 100 - 40 * 50
+    for smaa in (false, true)
+        seen = picture(fig; smaa)
+        @test count_color(seen, :blue) == 40 * 50
+        @test count_color(seen, :white) == 100 * 100 - 40 * 50
+    end
 end
 
 @testset "No background shows between the contents of an axis and its frame" begin
@@ -1447,7 +1452,7 @@ end
     ## The background of the axis is a polygon, whose edges are smoothed.
     fig = Figure(size = (200, 200))
     heatmap!(Axis(fig[1, 1]), [isodd(i * j) for i in 1:50, j in 1:50])
-    @test picture(fig) == picture(fig; fxaa = false)
+    @test picture(fig) == picture(fig; smaa = true) == picture(fig; fxaa = false)
 end
 
 @testset "In 3D, a line in front of a surface looks the same whichever is drawn first" begin

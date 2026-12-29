@@ -360,7 +360,7 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     plot.scene = (k == 0 ? a : b).scenes[from.scene].place_between
     ## At the same height, what disappears lies below what appears.
     plot.order = 2from.order - (k == 0)
-    plot.overdraw, plot.transparency, plot.fxaa, plot.saves_edges, plot.msaa = from.overdraw, from.transparency, from.fxaa, from.saves_edges, from.msaa
+    plot.overdraw, plot.transparency, plot.fxaa, plot.saves_edges, plot.msaa, plot.smaa = from.overdraw, from.transparency, from.fxaa, from.saves_edges, from.msaa, from.smaa
     plot.opaque = i != 0 && k != 0 && from.opaque && a.plots[i].opaque
     plot.plane = from.plane
     ## For a new transition that begins at a moment of this one.

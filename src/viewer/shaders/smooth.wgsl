@@ -16,11 +16,16 @@
 //     ░░░░░█████                 ·····▁▂▃▅▇
 //     ██████████
 //
-// This is the idea of Lottes, "FXAA" (2009), without its textures that mix by themselves.
+// This is the idea of Lottes, "FXAA" (2009), without its textures that mix by themselves. With `smaa = true` (`THIRD`), `smaa.wgsl` has found these edges already, and how
+// much the pixels beside them mix.
 //#if SAMPLES
 @group(0) @binding(0) var frame: texture_multisampled_2d<f32>;
 //#else
 @group(0) @binding(0) var frame: texture_2d<f32>;
+//#end
+//#if THIRD
+// How much each pixel mixes with the one above it, how much that one mixes with it, and the same for the one on its left.
+@group(0) @binding(1) var shares: texture_2d<f32>;
 //#end
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -113,6 +118,23 @@ fn mixed_by_edges(own: vec4f, near: array<vec4f, 4>) -> vec4f {
   return vec4f(own.rgb * (1 - weight * scale) + sum * scale, 1);
 }
 
+//#if THIRD
+fn mixed_by_shares(own: vec4f, place: vec2i) -> vec4f {
+  let last = vec2i(textureDimensions(shares)) - 1;
+  let here = textureLoad(shares, place, 0);
+  let below = select(textureLoad(shares, min(place + vec2i(0, 1), last), 0).y, 0, place.y == last.y);
+  let right = select(textureLoad(shares, min(place + vec2i(1, 0), last), 0).w, 0, place.x == last.x);
+  // The side with the larger share decides whether the pixel mixes with those above and below it, or with those beside it.
+  let is_beside = max(here.z, right) > max(here.x, below);
+  let share = select(vec2f(here.x, below), vec2f(here.z, right), is_beside);
+  let sum = share.x + share.y;
+  if (sum < 0.00001) { return vec4f(own.rgb, 1); }
+  let way = select(vec2i(0, 1), vec2i(1, 0), is_beside);
+  let mixed = share.x * mix(own.rgb, at_pixel(place - way).rgb, share.x) + share.y * mix(own.rgb, at_pixel(place + way).rgb, share.y);
+  return vec4f(mixed / sum, 1);
+}
+//#end
+
 const FARTHEST = 16;
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let place = vec2i(at.xy);
@@ -126,6 +148,9 @@ const FARTHEST = 16;
   if (edges_of(own.a).exist || edges_of(n.a).exist || edges_of(s.a).exist || edges_of(w.a).exist || edges_of(e.a).exist) {
     return mixed_by_edges(own, array(n, s, w, e));
   }
+  //#if THIRD
+  return mixed_by_shares(own, place);
+  //#else
   if (min(own.a, min(min(n.a, s.a), min(w.a, e.a))) < 1) { return plain; }
   let m = light(own);
   let ln = light(n);
@@ -212,5 +237,6 @@ const FARTHEST = 16;
   let around = (2 * (ln + ls + lw + le) + nw + ne + sw + se) / 12;
   share = max(share, 0.5 * smoothstep(0.6, 1, abs(around - m) / range));
   return vec4f(mix(own.rgb, mixed, share), 1);
+  //#end
 }
 //#end

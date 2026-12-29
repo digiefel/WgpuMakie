@@ -17,7 +17,7 @@
 # window belongs to the main thread and waits too.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, gbaa, fxaa, msaa)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, gbaa, fxaa, smaa, msaa)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -44,10 +44,13 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   edges of the shape are, and when the frame is finished, the pixels at an edge take their share of the color beside them. This is *geometry buffer antialiasing*.
 - `fxaa::Bool = true`: Smooth the edges of `mesh!`, `surface!`, `poly!`, `band!` and all other plots made of meshes, in 2D and 3D, by looking for jagged edges in the
   colors of the finished frame. With `gbaa = false`, it does the same for opaque lines and markers. As in GLMakie, `fxaa = false` in one plot leaves out that plot.
-- `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all plots. `fxaa` then does nothing. This gives the most even edges, also where
+- `smaa::Bool = false`: Smooth what `fxaa` smooths with another method, which takes its place. It draws a straight line through the steps of each edge and
+  computes how much the line cuts off from every pixel beside it. This is *subpixel morphological antialiasing*. It takes 5 bytes more for each pixel than `fxaa`. Again, `fxaa = false` in one
+  plot leaves out that plot.
+- `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all plots. `fxaa` and `smaa` then do nothing. This gives the most even edges, also where
   something transparent covers them, and takes several times the graphics memory for a frame.
 
-With all three off, every edge is hard except those of `text!`. The number of points never changes which of them is used.
+With all four off, every edge is hard except those of `text!`. The number of points never changes which of them is used.
 """
 mutable struct ScreenConfig
     title::String
@@ -61,6 +64,7 @@ mutable struct ScreenConfig
     transition::Float64
     gbaa::Bool
     fxaa::Bool
+    smaa::Bool
     msaa::Bool
 
     function ScreenConfig(
@@ -75,6 +79,7 @@ mutable struct ScreenConfig
         transition::Real = 0,
         gbaa::Bool = true,
         fxaa::Bool = true,
+        smaa::Bool = false,
         msaa::Bool = false,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
@@ -91,6 +96,7 @@ mutable struct ScreenConfig
             transition,
             gbaa,
             fxaa,
+            smaa,
             msaa,
         )
     end
@@ -217,7 +223,7 @@ Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenCon
 Screen(send::Function; screen_config...) =
     Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; page = Page(send))
 # How to smooth the edges.
-smoothing(settings::Union{ScreenConfig, Description}) = (; settings.gbaa, settings.fxaa, settings.msaa)
+smoothing(settings::Union{ScreenConfig, Description}) = (; settings.gbaa, settings.fxaa, settings.smaa, settings.msaa)
 new_description(screen::Screen) = Description(; smoothing(screen.config)..., tell = () -> end_rest!(screen))
 # A `Page` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing
