@@ -444,7 +444,7 @@ struct Movement
     y_shift::Float64
 end
 
-# What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next frame will be.
+# What the functions of `library.jl` return: the address of the commands, the number of their words, and what the next frame will be. `words` is always 8 bytes after the start.
 struct Answer <: Record
     commands::Address
     words::Int
