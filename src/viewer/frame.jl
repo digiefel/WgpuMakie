@@ -613,7 +613,7 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     name == BITS_BUFFER && return plot.selection.bits
     name == LIMITS_BUFFER && return LIMITS_FOUND
     ## The buffer `blocks` of a line has the pixels of markers.
-    return plot.selection.blocks
+    return is_as_pixels(plot) ? core.figure.plots[plot.holder].selection.blocks : plot.selection.blocks
 end
 
 # The fewest pieces of an opaque plot whose colors replace those behind them, so that the graphics card can skip its hidden layers. The other plots share their shader with

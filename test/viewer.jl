@@ -1147,9 +1147,9 @@ end
     marker = Makie.FastPixel()
     axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, 0.2, 0.7, 0.3, 0.8)))
     space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
-    ways(viewer) = [plot.way for plot in ViewerCore.core_of(viewer.core).states[1].plots if plot.exists && ViewerCore.is_as_pixels(plot)]
     ## Now and then, the two ways round the place of a marker between two pixels in another direction.
     are_alike(one, other) = Base.count(one .!= other) < length(one) / 5000
+    ways(viewer) = [plot.way for plot in ViewerCore.core_of(viewer.core).states[1].plots if plot.exists && ViewerCore.is_as_pixels(plot)]
     ## Few markers write all of their pixels, and many write one each.
     for count in (3, 3000, 100_000)
         spots, cloud, colors = rand(random, Point2f, count), randn(random, Point3f, count), rand(random, Makie.RGBf, count)
@@ -1179,6 +1179,20 @@ end
             moved = draw!(pixels, fig)
             @test are_alike(moved, draw!(rectangles, fig))
             @test moved == draw!(OpenViewer(fig, 0), fig) != seen
+        end
+    end
+
+    @testset "plots of $sides pixels that share an axis change on their own" for sides in ((7, 7, 7), (2, 2, 2), (3, 7, 2))
+        fig = Figure(size = (300, 200))
+        ax = LScene(fig[1, 1])
+        clouds = [Observable(randn(random, Point3f, 10_000)) for _ in sides]
+        plots = [scatter!(ax, cloud; color, marker, markersize) for (cloud, color, markersize) in zip(clouds, (:red, :lime, :blue), sides)]
+        pixels, rectangles = OpenViewer(fig, 0), OpenViewer(fig, typemax(Int))
+        changes = [() -> nothing, () -> (clouds[2][] = randn(random, Point3f, 20_000)), () -> (plots[1].visible = false), () -> (plots[3].visible = false),
+            () -> (plots[1].visible = true), () -> delete!(ax.scene, plots[1]), () -> (plots[2].color = :black)]
+        for change! in changes
+            change!()
+            @test are_alike(draw!(pixels, fig), draw!(rectangles, fig))
         end
     end
 

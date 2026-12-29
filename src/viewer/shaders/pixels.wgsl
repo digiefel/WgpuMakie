@@ -28,11 +28,16 @@
 // rows at the top are for the markers that begin outside of the scene. With `SPREADS`, the results of the two computations follow: for each
 // pixel, the one where the nearest marker begins. With `SOME_LARGE`, the markers that cover too many pixels get a bit in `bits`, and are drawn as
 // rectangles: see `lists.wgsl`.
+//
+// All plots of a scene that write their pixels in the same way share `pixels`: first all of them write their depths, then all write their numbers. In each pixel,
+// the nearest marker of all these plots stays, and each plot then shows only its own markers. So ten plots need no more memory than one.
 
 // The longest side of a marker, as in `large.jl`, and of one that writes all of its pixels.
 const LONGEST_SIDE = 16u;
 const MOST_PIXELS = 4f;
 const MARGIN = LONGEST_SIDE - 1;
+// The plots of a scene can share `pixels`. Then the markers of this plot come after those of the plots before it.
+fn markers_before() -> u32 { return 65536u * u32(plot.before.x) + u32(plot.before.y); }
 fn grid_size() -> vec2u { return vec2u(scene.size) + MARGIN; }
 fn pixel_count() -> u32 { return grid_size().x * grid_size().y; }
 fn index_of(pixel: vec2i) -> u32 {
@@ -89,7 +94,7 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
       let i = index_of(vec2i(x, y));
       //#if SECOND
       // The two computations may round a depth in another way. Of two markers at the same depth, the later one is on top.
-      if (own >= atomicLoad(&pixels[i]) - 2 && !shows_nothing(color_at(piece))) { atomicMax(&pixels[pixel_count() + i], piece + 1); }
+      if (own >= atomicLoad(&pixels[i]) - 2 && !shows_nothing(color_at(piece))) { atomicMax(&pixels[pixel_count() + i], markers_before() + piece + 1); }
       //#else
       if (own > atomicLoad(&pixels[i]) && !shows_nothing(color_at(piece))) { atomicMax(&pixels[i], own); }
       //#end
@@ -178,7 +183,9 @@ struct Corner { @builtin(position) at: vec4f }
   let nearest = nearest_marker(vec2i(in.at.xy - scene.corner));
   if (nearest.y == 0) { discard; }
   var out: Painted;
-  let marker = pixels[pixel_count() + nearest.x] - 1;
+  // The number of a marker of a plot before this one gets very large here.
+  let marker = pixels[pixel_count() + nearest.x] - 1 - markers_before();
+  if (marker >= 65536u * u32(plot.before.z) + u32(plot.before.w)) { discard; }
   //#if NUMBERS
   out.part = numbered(marker);
   //#else

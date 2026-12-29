@@ -206,16 +206,10 @@ const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
 # ### How `FastPixel()` is drawn
 #
-# `pixels.wgsl` has two ways to write markers of the same size, and both give the same frame. If each marker writes all of its pixels, the work grows with the
-# pixels that the markers cover. If each writes only one, giving the markers their size takes the same work for any number of them: for markers of at most 2
-# pixels it goes once over the pixels of the scene, and for larger ones three times, along the rows, along the columns, and to show them. The way with less
-# work is used:
-#
-#     markers       side in pixels    pixels covered    pixels of the scene    each marker writes
-#     1,000                      2             4,000              3,700,000    all of its pixels
-#     1,000,000                  2         4,000,000              3,700,000    one, because 4,000,000 is more than once 3,700,000
-#     100,000                    8         6,400,000              3,700,000    all of its pixels
-#     1,000,000                  8        64,000,000              3,700,000    one, because 64,000,000 is more than three times 3,700,000
+# If all markers of a plot have at most 2 pixels in each direction, each writes only one of them: see `pixels.wgsl`. Larger markers of one size write one too if they
+# are so many that this is less work. Giving them their size goes three times over the pixels of the scene, whatever their number: along the rows, along the
+# columns, and to show them. So each writes one if the markers together cover more than three times as many pixels as the scene has. Both ways give the
+# same frame.
 #
 # A marker of more than `LONGEST_SIDE` pixels is a rectangle of two triangles, which covers the same pixels. So is each marker of a plot that something shows
 # through, because `pixels.wgsl` keeps only the nearest marker of a pixel, while such a plot mixes the colors of several.
@@ -245,9 +239,8 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     end
     sides = sides_of(core, scene, plot)
     max(sides[1], sides[2]) < LONGEST_SIDE + 0.5 || return ALL_PIECES
-    is_tiny = max(sides[1], sides[2]) < 2.5
-    count * max(sides[1], 1) * max(sides[2], 1) < (is_tiny ? 1 : 3) * pixels && return AS_PIXELS
-    is_tiny && return GATHERED_AS_PIXELS
+    max(sides[1], sides[2]) < 2.5 && return GATHERED_AS_PIXELS
+    count * max(sides[1], 1) * max(sides[2], 1) < 3 * pixels && return AS_PIXELS
     return 16 * pixels <= core.largest_buffer ? SPREAD_AS_PIXELS : ALL_PIECES
 end
 is_as_pixels(plot::At{Plot}) = plot.way in (AS_PIXELS, GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS)
@@ -354,6 +347,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
         end
         choose_group_ways!(core, figure, group, plots)
     end
+    share_pixels!(core, figure)
     return nothing
 end
 
@@ -420,6 +414,52 @@ end
     in_parts_now && make_farthest!(core, figure, plots)
     return nothing
 end
+
+# Let the plots of a scene share the buffer for their pixels if they write them in the same way: see `pixels.wgsl`. The first of them, the *holder*, has the buffer.
+@noinline function share_pixels!(core::At{Core}, figure::At{Figure})
+    for i in figure.order
+        scene, before = figure.scenes[i], 0
+        for (n, k) in enumerate(scene.plots)
+            plot = figure.plots[k]
+            is_as_pixels(plot) && is_drawn(core, scene, plot) || continue
+            holder = k
+            for m in 1:(n - 1)
+                other = figure.plots[scene.plots[m]]
+                is_as_pixels(other) && is_drawn(core, scene, other) && other.holder == scene.plots[m] && writes_alike(core, scene, plot, other) || continue
+                holder = scene.plots[m]
+                break
+            end
+            ## The holder comes first here. If it gets a new buffer, the others have to read that one.
+            first = figure.plots[holder]
+            plot.selection.is_outdated |= holder != plot.holder || first.selection.is_outdated || first.selection.count != count_pieces(core, first) || first.selection.pixels != prod(pixels_of(core, scene))
+            plot.changed |= plot.selection.is_outdated
+            plot.holder = holder
+            count = count_pieces(core, plot)
+            for (at, number) in enumerate((before >> 16, before & 0xffff, count >> 16, count & 0xffff))
+                set_value!(plot, KINDS[plot.kind].roles.before, at, Float32(number))
+            end
+            before += count
+        end
+        ## If a plot disappears, the markers that it has hidden have to be written again.
+        for k in scene.plots
+            plot, sharing = figure.plots[k], UInt64(0)
+            is_as_pixels(plot) && plot.holder == k && is_drawn(core, scene, plot) || continue
+            for m in scene.plots
+                shares_with(core, scene, figure.plots[m], k) && (sharing = mixed(sharing, UInt64(m)))
+            end
+            plot.changed |= sharing != plot.sharing
+            plot.sharing = sharing
+        end
+    end
+    return nothing
+end
+shares_with(core::At{Core}, scene::At{Scene}, plot::At{Plot}, holder::Int) = is_as_pixels(plot) && plot.holder == holder && is_drawn(core, scene, plot)
+# If each marker writes only its first pixel, the sides of all have to be the same.
+function writes_alike(core::At{Core}, scene::At{Scene}, plot::At{Plot}, other::At{Plot})
+    writes_all(plot) && writes_all(other) && return true
+    return plot.way == other.way && sides_of(core, scene, plot) == sides_of(core, scene, other)
+end
+writes_all(plot::At{Plot}) = plot.way == AS_PIXELS || plot.way == SMALL_AS_PIXELS
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (plot.transparency || can_hide(core, plot))
 
@@ -598,6 +638,7 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated = count, pixels, false
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
+    pixels > 0 && core.figure.plots[plot.holder].selection.blocks != selection.blocks && (pixels = 0)
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
     buffer!(list, selection.lists[1], has_list ? 4 * (count + 1 + 2 * CELLS^2) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS ? 4 * (count + 1) : 4, STORAGE)
@@ -917,28 +958,40 @@ function pixel_features(core::At{Core}, plot::At{Plot})
     return plot.way == SPREAD_AS_PIXELS ? features | ONE_PIXEL | SPREADS : features
 end
 
-# Write the markers of each plot into its pixels if they changed or moved on the screen.
+# Write the markers `FastPixel()` into their pixels, if one of the plots that share them changed or moved on the screen.
 @noinline function write_pixels!(core::At{Core})
     figure, list = core.figure, core.commands
     for i in figure.order, k in figure.scenes[i].plots
-        scene, plot = figure.scenes[i], figure.plots[k]
-        is_as_pixels(plot) && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
-        kind, selection, features = KINDS[plot.kind], plot.selection, pixel_features(core, plot)
-        clear!(list, selection.blocks)
-        clear!(list, selection.bits)
+        scene, holder = figure.scenes[i], figure.plots[k]
+        shares_with(core, scene, holder, k) || continue
+        changed = scene.changed
+        for m in scene.plots
+            changed |= figure.plots[m].changed && shares_with(core, scene, figure.plots[m], k)
+        end
+        changed || continue
+        clear!(list, holder.selection.blocks)
+        for m in scene.plots
+            shares_with(core, scene, figure.plots[m], k) && clear!(list, figure.plots[m].selection.bits)
+        end
         compute!(list)
-        groups = cld(selection.count, 64)
-        for step in (FIRST, FIRST | SECOND)
-            dispatch!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, features | step), selection.test, min(groups, 65535), cld(groups, 65535))
+        for step in (FIRST, FIRST | SECOND), m in scene.plots
+            plot = figure.plots[m]
+            shares_with(core, scene, plot, k) || continue
+            groups = cld(plot.selection.count, 64)
+            dispatch!(list, pipeline_for!(core, plot, KINDS[plot.kind], PIXELS_SHADER, pixel_features(core, plot) | step), plot.selection.test, min(groups, 65535), cld(groups, 65535))
         end
-        if plot.way == SPREAD_AS_PIXELS
+        if holder.way == SPREAD_AS_PIXELS
+            kind, features = KINDS[holder.kind], pixel_features(core, holder)
             width, height = pixels_of(core, scene)
-            sides = sides_of(core, scene, plot)
+            sides = sides_of(core, scene, holder)
             blocks(length, side) = cld(cld(length, max(unsafe_trunc(Int, side), 1)), 8)
-            dispatch!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, features | THIRD), selection.test, blocks(width, sides[1]), cld(height, 8))
-            dispatch!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, features | THIRD | DOWN), selection.test, blocks(height, sides[2]), cld(width, 8))
+            dispatch!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | THIRD), holder.selection.test, blocks(width, sides[1]), cld(height, 8))
+            dispatch!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | THIRD | DOWN), holder.selection.test, blocks(height, sides[2]), cld(width, 8))
         end
-        plot.way == SMALL_AS_PIXELS && dispatch_lists!(core, selection)
+        for m in scene.plots
+            plot = figure.plots[m]
+            plot.way == SMALL_AS_PIXELS && shares_with(core, scene, plot, k) && dispatch_lists!(core, plot.selection)
+        end
     end
     return nothing
 end
