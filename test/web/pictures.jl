@@ -115,7 +115,7 @@ messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 figures = [figure => (;) for figure in (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)]
 with_samples = [figure => (; gbaa = false, fxaa = false, msaa = true) for figure in (lines_and_letters, depths, sorted_by_depth, large_plots)]
 for (figure, smoothing) in [figures; with_samples]
-    name = isempty(smoothing) ? "$figure" : "$(figure)_msaa"
+    name = isempty(smoothing) ? "$figure" : "msaa_$figure"
     fig, change! = figure()
     description, picture = Description(; smoothing...), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)

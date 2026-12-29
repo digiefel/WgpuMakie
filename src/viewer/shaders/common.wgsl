@@ -206,11 +206,25 @@ fn repaint(color: vec4f, shown: f32, at: vec4f, within: vec2f, piece: u32) -> ve
 
 //#if EDGES
 // Where the edges of a shape cut the pixel's row or column of pixels, for `smooth.wgsl`: `before` is how far the edge lies above or to the left of the pixel's
-// center and `after` below or to the right, in pixels. An edge 1.1 pixels away or farther doesn't matter. All in steps
-// of 1/9 pixel, whose middles have the 0.5 at which an edge between two pixels lies, and in one number from 1/255 to 242/255.
+// center and `after` below or to the right, in pixels. An edge 1.1 pixels away or farther doesn't matter. All in one number from 1/255 to 242/255:
+//
+//     row or column   edges                     codes   steps
+//     0 or 121        both                     1 to 81  9 x 9, of 1/9 pixel
+//     0 or 121        only `before`          82 to 100  19 of 1/17 pixel
+//     0 or 121        only `after`          101 to 119  19 of 1/17 pixel
+//     0 or 121        none                         120
+//
+// The middle of a step is exactly 0.5, where an edge between two pixels lies.
 fn packed_edges(is_flat: bool, before: f32, after: f32) -> f32 {
-  let steps = min(vec2u(max(vec2f(before, after), vec2f(0)) * 9), vec2u(10));
-  return f32(1 + select(121u, 0u, is_flat) + 11 * steps.x + steps.y) / 255;
+  let away = max(vec2f(before, after), vec2f(0));
+  let is_first = away.x <= away.y;
+  let one = u32(min(17 * min(away.x, away.y), 19));
+  var code = select(select(101u, 82u, is_first) + one, 120u, one == 19);
+  if (max(away.x, away.y) < 1) {
+    let both = vec2u(9 * away);
+    code = 1 + 9 * both.x + both.y;
+  }
+  return f32(select(121u, 0u, is_flat) + code) / 255;
 }
 // The same for a shape between two parallel edges, where `t` is -1 and 1. The others are the changes of `t` to the next pixel.
 fn edges_across(t: f32, t_x: f32, t_y: f32) -> f32 {

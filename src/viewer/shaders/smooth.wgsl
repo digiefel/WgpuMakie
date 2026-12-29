@@ -49,10 +49,19 @@ struct Edges { exist: bool, is_flat: bool, before: f32, after: f32 }
 fn edges_of(alpha: f32) -> Edges {
   let code = u32(round(alpha * 255));
   if (code == 0 || code > 242) { return Edges(false, false, 2, 2); }
-  let rest = (code - 1) % 121;
-  let before = rest / 11;
-  let after = rest % 11;
-  return Edges(true, code <= 121, select((f32(before) + 0.5) / 9, 2, before == 10), select((f32(after) + 0.5) / 9, 2, after == 10));
+  let is_flat = code <= 121;
+  let rest = select(code - 121, code, is_flat);
+  var before = 2.0;
+  var after = 2.0;
+  if (rest <= 81) {
+    before = (f32((rest - 1) / 9) + 0.5) / 9;
+    after = (f32((rest - 1) % 9) + 0.5) / 9;
+  } else if (rest <= 100) {
+    before = (f32(rest - 82) + 0.5) / 17;
+  } else if (rest <= 119) {
+    after = (f32(rest - 101) + 0.5) / 17;
+  }
+  return Edges(true, is_flat, before, after);
 }
 // The pixel's own edges say how much of it its neighbors get, and those of its neighbors how much of them reaches into the pixel:
 //
