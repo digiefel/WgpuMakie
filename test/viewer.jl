@@ -1408,6 +1408,15 @@ end
     @test ink(draw()) ≈ ink(draw(; fxaa = false)) rtol = 0.01
 end
 
+@testset "A line without a width leaves the edges of a mesh smooth, and the cells of a heatmap stay sharp" begin
+    slope = [Point2f(10, 10), Point2f(90, 23)]
+    count_mixed(plot!) = (fig_scene = pixels_scene(); plot!(fig_scene[2]); count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), picture(fig_scene[1])))
+    alone = count_mixed(scene -> mesh!(scene, [slope..., Point2f(90, 80)], [1 2 3]; color = :black))
+    @test count_mixed(scene -> (mesh!(scene, [slope..., Point2f(90, 80)], [1 2 3]; color = :black); lines!(scene, slope; linewidth = 0))) == alone > 50
+    @test count_mixed(scene -> band!(scene, [10, 90], [10, 23], [60, 73]; color = :black)) > 50
+    @test count_mixed(scene -> heatmap!(scene, 10:20:90, 10:20:90, [Float32(isodd(i + j)) for i in 1:4, j in 1:4]; colormap = [:black, :white])) == 0
+end
+
 @testset "The edge of a mesh is smooth at every angle" begin
     ## At exactly 45 degrees, the frame has the same steps wherever the edge cuts the pixels, so nothing there tells how much it covers.
     for angle in 2:5:177

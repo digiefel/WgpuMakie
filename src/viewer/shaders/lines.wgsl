@@ -387,6 +387,15 @@ fn edges_of_dashes(in: Corner) -> f32 {
   color.a *= presence_at(in.point);
   //#if NUMBERS
   out.part = numbered(in.point);
+  //#else
+  //#if SOLID
+  //#else
+  //#if UNDER
+  //#else
+  // A pixel beside the line stays as it is. Otherwise `smooth.wgsl` would take it for a soft edge, and leave the edge of a mesh there jagged.
+  if (color.a <= 0.001) { discard; }
+  //#end
+  //#end
   //#end
   paint(&out, color, in.at.z);
   //#if EDGES

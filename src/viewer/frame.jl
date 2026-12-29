@@ -389,7 +389,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     ## Through a sphere that is cut or mixes its colors without an order, its far side shows.
     plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
-    if kind.pieces in (EACH_FACE, EACH_PLACE) && core.smooths && (!plot.fxaa || is_picture && features & LIT == 0)
+    if kind.pieces in (EACH_FACE, EACH_PLACE) && core.smooths && !plot.fxaa
         plot.opaque && !plot.overdraw && !plot.transparency && features & (PRESENCE | PAINTED) == 0 && (features |= SHARP)
     end
     plot.transparency && (features |= SEE_THROUGH | TRANSPARENCY)
@@ -1133,7 +1133,7 @@ end
 # Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture that has to stay sharp.
 function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
     has_edges = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING)
-    return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa || features & PICTURE != 0 && features & LIT == 0
+    return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
 end
 function smooth_pipeline!(core::At{Core})
     known = find(core.pipelines, UInt64(1) << 63 | sampled(core))
