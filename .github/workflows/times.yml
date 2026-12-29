@@ -13,7 +13,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: trial, fetch-depth: 0 }
       - run: |
-          git -C trial worktree add --detach ../before origin/claude/lighter-antialiasing
+          # The commit of the base branch that the pull request contains, so that the two differ only by the pull request.
+          git -C trial worktree add --detach ../before $(git -C trial merge-base origin/claude/lighter-antialiasing origin/claude/thin-every-2d-line)
           git -C trial worktree add --detach ../after origin/claude/thin-every-2d-line
       - uses: julia-actions/setup-julia@v2
         with: { version: "1.13" }
