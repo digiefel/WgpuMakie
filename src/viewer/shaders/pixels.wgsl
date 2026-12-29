@@ -48,9 +48,11 @@ fn index_of(pixel: vec2i) -> u32 {
 // ## Tiles
 //
 // Few markers touch only a small part of the scene. So the scene is divided into tiles of 16 x 16 pixels, each with a number in `pixels` after all else: 1 if a
-// marker covers a part of it. Everything that goes over the pixels leaves out the other tiles, whose pixels are all zero.
+// marker covers a part of it. Then comes a list of these tiles, and then how many it has, with two ones, which is how the graphics card is told to compute for each tile
+// of the list. All other tiles are left out, because their pixels are zero.
 const TILE = 16u;
 fn tile_grid() -> vec2u { return (grid_size() + TILE - 1) / TILE; }
+fn tile_count() -> u32 { return tile_grid().x * tile_grid().y; }
 fn number_of(tile: vec2u) -> u32 {
   //#if SPREADS
   return 2 * pixel_count() + (pixel_count() + 3) / 4 + tile.y * tile_grid().x + tile.x;
@@ -103,7 +105,10 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
   for (var tile = vec2u(vec2i(first) + i32(MARGIN)) / TILE; tile.y <= last.y; tile.y++) {
     for (var x = tile.x; x <= last.x; x++) {
       let i = number_of(vec2u(x, tile.y));
-      if (atomicLoad(&pixels[i]) == 0) { atomicStore(&pixels[i], 1); }
+      if (atomicLoad(&pixels[i]) == 0 && atomicExchange(&pixels[i], 1) == 0) {
+        let list = number_of(vec2u(0)) + tile_count();
+        atomicStore(&pixels[list + atomicAdd(&pixels[list + tile_count()], 1)], tile.y * tile_grid().x + x);
+      }
     }
   }
   //#end
@@ -127,14 +132,14 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
 }
 //#else
 //#if SECOND
-// Empty the tiles of the last frame.
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) tile: vec3u) {
-  if (any(tile.xy >= tile_grid()) || pixels[number_of(tile.xy)] == 0) { return; }
-  pixels[number_of(tile.xy)] = 0;
-  let first = TILE * tile.xy;
-  let end = min(first + TILE, grid_size());
-  for (var y = first.y; y < end.y; y++) {
-    for (var i = y * grid_size().x + first.x; i < y * grid_size().x + end.x; i++) {
+// Empty the tiles of the last frame, and their list. Each invocation empties a row of a tile.
+@compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  let list = number_of(vec2u(0)) + tile_count();
+  let tile = vec2u(pixels[list + group.x] % tile_grid().x, pixels[list + group.x] / tile_grid().x);
+  let row = TILE * tile.y + local;
+  if (row < grid_size().y) {
+    let start = row * grid_size().x;
+    for (var i = start + TILE * tile.x; i < start + min(TILE * tile.x + TILE, grid_size().x); i++) {
       pixels[i] = 0;
       pixels[pixel_count() + i] = 0;
       //#if SPREADS
@@ -142,6 +147,8 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
       //#end
     }
   }
+  pixels[number_of(tile)] = 0;
+  pixels[list + tile_count()] = 0;
 }
 //#else
 fn number_at(i: u32) -> u32 {
@@ -151,7 +158,6 @@ fn number_at(i: u32) -> u32 {
   return pixels[i];
   //#end
 }
-fn is_touched(cell: u32) -> bool { return number_at(number_of(vec2u(cell % grid_size().x, cell / grid_size().x) / TILE)) != 0; }
 fn sides_of_all() -> vec2u { return min(vec2u(sides_of(plot.size, scene.to_clip[u32(plot.markerspace)][3].w)), vec2u(LONGEST_SIDE)); }
 // The nearer of two markers, each given by the pixel where it begins and the inverted depth there. At the same depth, the later one is on top.
 // Two empty pixels are the same depth too, and most pixels are empty, so the check for zero saves much reading.
@@ -187,41 +193,37 @@ fn nearest_at(along: u32, line: u32) -> vec2u {
 //     run before             run of this place
 //     .  .  .  [ .  .  . ]   [ .  .  .  x ]  .  .        markers of 6 pixels
 //
-// So `before` has the nearest marker from each place of the run before to its end, and one walk over the run finds the rest. Each invocation takes `RUNS` runs of
-// a line, because starting one takes time even if there is nothing to do, and because it then has read the run before already.
-const RUNS = 8u;
+// So `before` has the nearest marker from each place of the run before to its end, and one walk over the run finds the rest. Each invocation does this for a line of
+// a tile, where the first run begins with the tile.
 var<private> before: array<vec2u, LONGEST_SIDE + 1>;
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+@compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  let number = number_at(number_of(vec2u(0)) + tile_count() + group.x);
+  var corner = TILE * vec2u(number % tile_grid().x, number / tile_grid().x);
+  var ends = grid_size();
+  var side = sides_of_all().x;
   //#if DOWN
-  let side = sides_of_all().y;
-  let ends = grid_size().yx;
-  //#else
-  let side = sides_of_all().x;
-  let ends = grid_size();
+  corner = corner.yx;
+  ends = ends.yx;
+  side = sides_of_all().y;
   //#end
-  let first = id.x * RUNS * side;
-  if (first >= ends.x || id.y >= ends.y) { return; }
-  for (var k = 0u; k < side && first > 0; k++) { before[k] = nearest_at(first - side + k, id.y); }
-  for (var start = first; start < min(first + RUNS * side, ends.x); start += side) {
-    let is_empty = !is_touched(cell_at(start, id.y)) && !is_touched(cell_at(min(start + side, ends.x) - 1, id.y));
-    if (!is_empty) {
-      for (var k = side - 1; k > 0; k--) { before[k - 1] = nearer(before[k - 1], before[k]); }
-    }
+  let line = corner.y + local;
+  if (line >= ends.y) { return; }
+  let end = min(corner.x + TILE, ends.x);
+  for (var k = 0u; k < side && corner.x > 0; k++) { before[k] = nearest_at(corner.x - side + k, line); }
+  for (var start = corner.x; start < end; start += side) {
+    for (var k = side - 1; k > 0; k--) { before[k - 1] = nearer(before[k - 1], before[k]); }
     var nearest = vec2u(0);
-    for (var k = 0u; k < side; k++) {
-      var own = vec2u(0);
-      if (!is_empty && start + k < ends.x) {
-        own = nearest_at(start + k, id.y);
-        nearest = nearer(nearest, own);
-        let cell = cell_at(start + k, id.y);
-        let found = nearer(nearest, before[k + 1]);
-        //#if DOWN
-        let steps = (cell - found.x) / grid_size().x * 16;
-        //#else
-        let steps = cell - found.x;
-        //#end
-        if (found.y != 0 && steps != 0) { atomicOr(&pixels[2 * pixel_count() + cell / 4], steps << (8 * (cell % 4))); }
-      }
+    for (var k = 0u; k < side && start + k < end; k++) {
+      let own = nearest_at(start + k, line);
+      nearest = nearer(nearest, own);
+      let cell = cell_at(start + k, line);
+      let found = nearer(nearest, before[k + 1]);
+      //#if DOWN
+      let steps = (cell - found.x) / grid_size().x * 16;
+      //#else
+      let steps = cell - found.x;
+      //#end
+      if (found.y != 0 && steps != 0) { atomicOr(&pixels[2 * pixel_count() + cell / 4], steps << (8 * (cell % 4))); }
       before[k] = own;
     }
   }

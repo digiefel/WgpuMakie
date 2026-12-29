@@ -230,7 +230,7 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     count >= core.fewest_pieces || return ALL_PIECES
     kind = KINDS[plot.kind]
     pixels = prod(pixels_of(core, scene))
-    10 * pixels <= core.largest_buffer || return ALL_PIECES
+    10 * pixels <= core.largest_buffer && prod(pixel_tiles(core, scene)) <= 65535 || return ALL_PIECES
     if has_array(plot, kind.roles.size) || camera(scene, space_of(plot, kind.roles.markerspace))[12] != 0
         return count <= MOST_PIECES ? SMALL_AS_PIXELS : ALL_PIECES
     end
@@ -243,6 +243,11 @@ is_as_pixels(plot::At{Plot}) = plot.way in (GATHERED_AS_PIXELS, SPREAD_AS_PIXELS
 function pixels_of(core::At{Core}, scene::At{Scene})
     _, _, width, height = on_screen(core, place(core, scene.area))
     return (width + LONGEST_SIDE, height + LONGEST_SIDE)
+end
+# How many numbers `pixels.wgsl` needs: two for each pixel, a byte for each if the markers are spread, two for each tile, and three to compute for each tile.
+function numbers_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    pixels = prod(pixels_of(core, scene))
+    return 2 * pixels + (plot.way == SPREAD_AS_PIXELS ? cld(pixels, 4) : 0) + 2 * prod(pixel_tiles(core, scene)) + 3
 end
 # One number for both. If it changes, the pixels need a new buffer.
 shape_of((width, height)) = width << 24 + height
@@ -639,14 +644,15 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
-    numbers = has_pixels ? 2 * prod(pixels_of(core, scene)) + (plot.way == SPREAD_AS_PIXELS ? cld(prod(pixels_of(core, scene)), 4) : 0) + prod(pixel_tiles(core, scene)) : 1
+    numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
     ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
     listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
     buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
-    buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 4, STORAGE)
+    buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE)
+    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE | READ_BACK)
+    has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
     return true
 end
 
@@ -963,6 +969,11 @@ function pixel_features(core::At{Core}, plot::At{Plot})
     return features | ONE_PIXEL | SPREADS
 end
 
+# Start to compute for each tile in the list of `pixels.wgsl`.
+function count_tiles!(core::At{Core}, scene::At{Scene}, holder::At{Plot})
+    copy!(core.commands, holder.selection.blocks, 4 * (numbers_as_pixels(core, scene, holder) - 3), holder.selection.lists[2], 12)
+    compute!(core.commands)
+end
 # Write the markers `FastPixel()` into their pixels, if one of the plots that share them changed or moved on the screen.
 @noinline function write_pixels!(core::At{Core})
     figure, list = core.figure, core.commands
@@ -977,8 +988,8 @@ end
         for m in scene.plots
             shares_with(core, scene, figure.plots[m], k) && clear!(list, figure.plots[m].selection.bits)
         end
-        compute!(list)
-        dispatch!(list, pipeline_for!(core, holder, KINDS[holder.kind], PIXELS_SHADER, pixel_features(core, holder) | SECOND), holder.selection.test, map(tiles -> cld(tiles, 8), pixel_tiles(core, scene))...)
+        count_tiles!(core, scene, holder)
+        dispatch_indirect!(list, pipeline_for!(core, holder, KINDS[holder.kind], PIXELS_SHADER, pixel_features(core, holder) | SECOND), holder.selection.test, holder.selection.lists[2])
         for step in (FIRST, FIRST | SECOND), m in scene.plots
             plot = figure.plots[m]
             shares_with(core, scene, plot, k) || continue
@@ -987,11 +998,10 @@ end
         end
         if holder.way == SPREAD_AS_PIXELS
             kind, features = KINDS[holder.kind], pixel_features(core, holder)
-            width, height = pixels_of(core, scene)
-            sides = sides_of(core, scene, holder)
-            blocks(length, side) = cld(length, 8 * 8 * max(unsafe_trunc(Int, side), 1))   # 8 invocations with 8 runs each
-            dispatch!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | THIRD), holder.selection.test, blocks(width, sides[1]), cld(height, 8))
-            dispatch!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | THIRD | DOWN), holder.selection.test, blocks(height, sides[2]), cld(width, 8))
+            count_tiles!(core, scene, holder)
+            for step in (THIRD, THIRD | DOWN)
+                dispatch_indirect!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | step), holder.selection.test, holder.selection.lists[2])
+            end
         end
         for m in scene.plots
             plot = figure.plots[m]
