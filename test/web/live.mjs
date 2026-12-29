@@ -145,8 +145,13 @@ try {
   await touch('touchEnd')
   await until('a pinch', async () => (await state()).w < 0.7 * before.w)
   check('two fingers beside each other stretch only x', near((await state()).h, before.h, 1e-6), await state())
-  const tap = async () => { await touch('touchStart', [300, 200]); await touch('touchEnd') }
-  await tap(); await tap()
+  // Two taps are a double tap if little time passes between them. A slow machine needs longer to send them, so the events say when they happen.
+  const tapTwice = async () => {
+    const began = Date.now() / 1000
+    for (const [i, type] of ['touchStart', 'touchEnd', 'touchStart', 'touchEnd'].entries())
+      await send.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchStart' ? [{ x: 300, y: 200 }] : [], timestamp: began + 0.05 * i })
+  }
+  await tapTwice()
   await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
   check('two taps show the whole axis', true)
 
@@ -166,7 +171,7 @@ try {
   delay = 0; await wait(1200)
   const settled = await state()
   check('Makie has the same limits in the end', near(settled.placeX, x + 100) && near(settled.w, start.w, 1e-6), settled)
-  await tap(); await tap()
+  await tapTwice()
   await until('a double tap', async () => near((await state()).x, start.x, 1e-3))
 
   await touch('touchStart', [x - 60, y - 10]); await wait(700)
@@ -174,7 +179,7 @@ try {
   await touch('touchEnd')
   await until('a rectangle', async () => (await state()).w < 0.9 * start.w)
   check('a finger that holds first draws the rectangle to zoom', true)
-  await tap(); await tap()
+  await tapTwice()
   await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
 
   // The bar has its three buttons at the upper right: zoom, select and tooltips. A drag that selects doesn't zoom. The first tap shows
@@ -188,7 +193,7 @@ try {
   const selecting = await state()
   await slide(); await wait(500)
   check('a tap on the bar that shows chooses the tool for selecting', near((await state()).x, selecting.x, 1e-6))
-  await tapOn(0); await tap(); await tap()
+  await tapOn(0); await tapTwice()
   await until('a double tap', async () => near((await state()).x, start.x, 1e-3))
   check('a tap on the bar leaves the tool again', true)
 
