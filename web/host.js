@@ -3,17 +3,17 @@
 // the arguments.
 
 const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'stencil8', 'depth24plus-stencil8', 'r8unorm']
-const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, fade = { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
+const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, keep = { srcFactor: 'zero', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
 // `TAKES_TURNS` and `ONE_FRAME` of `commands.jl`.
 const TAKES_TURNS = 0x10000, ONE_FRAME = 0x10000
-const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }, { color: over, alpha: fade }]
+const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }, { color: over, alpha: empty }, { color: over, alpha: keep }]
 // How a pixel compares 0 with its counter, for the last five tests of `DepthTest`. With the last two, only the front of a triangle counts.
 const COUNTS_DOWN = { compare: 'less', passOp: 'decrement-clamp' }
 const COUNTERS = { 3: COUNTS_DOWN, 4: { compare: 'equal' }, 5: COUNTS_DOWN, 6: COUNTS_DOWN, 7: COUNTS_DOWN }
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
-  { texture: { sampleType: 'depth' } },
-  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
+  { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
+  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} }, { texture: { multisampled: true, sampleType: 'unfilterable-float' } },
 ]
 
 /** The graphics card, which all figures share. */
@@ -36,8 +36,8 @@ function borrow(device, settings) {
 function letGo(texture) {
   if (!texture || --texture.users > 0) return
   if (textures.get(texture.key) === texture) textures.delete(texture.key)
-  // Most have 4 bytes for each pixel.
-  hint(4 * texture.width * texture.height * texture.depthOrArrayLayers)
+  // Most have 4 bytes for each of their samples.
+  hint(4 * texture.width * texture.height * texture.depthOrArrayLayers * texture.sampleCount)
   texture.destroy()
 }
 // Safari keeps the memory of a deleted buffer or texture until its garbage collector has removed all groups that read it. The collector doesn't know how much memory
@@ -74,12 +74,15 @@ export class Host {
     Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), known: new Map(), readers: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
-    this.clear()
+    this.context.configure({ device, format: this.format })
   }
 
-  // Empty the canvas. Safari has three images of its size for a canvas, and shows them in turn. `configure` replaces them by new ones, which take no memory until something draws on them.
-  // `unconfigure` would keep them.
-  clear() { this.context.configure({ device: this.device, format: this.format }) }
+  // Draw an empty frame.
+  clear() {
+    const encoder = this.device.createCommandEncoder()
+    encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
+    this.device.queue.submit([encoder.finish()])
+  }
 
   /**
    * Run commands. New shaders begin to compile first. `isHidden` then gets the pipelines that the commands use. If it says so, the frame goes to a texture
@@ -223,19 +226,19 @@ const OPERATIONS = [
   },
   function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffer(id)) },
   DROP_BUFFER,
-  function TEXTURE([id, width, height, depth, format, usage, mipLevelCount]) {
+  function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
     DROP_TEXTURE.call(this, [id])
-    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, usage: usage & 0xffff, mipLevelCount }
+    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff, mipLevelCount }
     const texture = usage & ONE_FRAME ? borrow(this.device, settings) : this.device.createTexture(settings)
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
   DROP_TEXTURE,
   function RENDER_PIPELINE(words) {
-    const [topology, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
-    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[17 + 2 * i]] ?? this.format, blend: BLENDS[words[18 + 2 * i]] }))
-    const at = 17 + 2 * targets
+    const [topology, count, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
+    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[18 + 2 * i]] ?? this.format, blend: BLENDS[words[19 + 2 * i]] }))
+    const at = 18 + 2 * targets
     this.compile(words[0], words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
-      layout, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
+      layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
       depthStencil: format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal', 'always', 'always', 'less-equal', 'always', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled, stencilFront: COUNTERS[test], stencilBack: test > 5 ? { compare: 'less' } : COUNTERS[test] } : undefined,
       // All corners get the same number, because the next one is 0 bytes further.
       vertex: { module, entryPoint: 'vs', buffers: hasRuns ? [{ arrayStride: 0, stepMode: 'instance', attributes: [{ format: 'uint32', offset: 0, shaderLocation: 0 }] }] : [] }, fragment: { module, entryPoint: 'fs', targets: colors },

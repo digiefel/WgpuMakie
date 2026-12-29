@@ -63,27 +63,29 @@ function choose_order!(core::At{Core}, figure::At{Figure})
     return nothing
 end
 
-# Add the plots of a group that something shows through to `plots`. Returns whether one of them has several depths, or comes after one that is nearer. In a
-# 2D axis, Makie's order is right already.
+# Add the plots of a group that something shows through to `plots`. Returns whether one of them has several depths, or comes after one that is nearer. If
+# all plots of the group are flat, as in a 2D axis, `draw!` in `frame.jl` sorts them by their depth.
 function find_see_through!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int})
-    is_deep, nearest = false, 1.0
+    is_deep, are_flat, is_mixed, nearest = false, true, false, 1.0
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
             is_in(group, scene, plot) || continue
+            depth = flat_depth(scene, plot)
+            are_flat &= depth >= 0 || !is_drawn(core, scene, plot)
             if !is_drawn(core, scene, plot) || plot.opaque || plot.transparency || KINDS[plot.kind].pieces == EACH_STRING
                 leave_order!(plot)
                 continue
             end
             push!(plots, k)
-            depth = flat_depth(scene, plot)
-            is_deep = is_deep || depth < 0 || depth > nearest + 1.0e-7
+            is_deep |= depth < 0
+            is_mixed |= depth > nearest + 1.0e-7
             nearest = min(nearest, depth)
         end
     end
-    return is_deep
+    return is_deep || is_mixed && !are_flat
 end
 
 # Draw a plot without an ordering. Its ordering may soon belong to other plots, so this holds for a plot that is not on the screen too.
@@ -327,17 +329,17 @@ end
 const DEEP_FORMAT = DEPTH24_STENCIL8
 # Draws the depths of the frame on the texture with the feature `SECOND`, and with `THIRD` the texture onto a frame that has other plots.
 function deep_pipeline!(core::At{Core}, step::Features)
-    key = UInt64(UNDER | DEPTH | step)
+    key = UInt64(UNDER | DEPTH | step | sampled(core))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
-    text!(empty!(core.shader), NEWEST, step)
-    depths = Binding(READS_DEPTH, FRAGMENT)
+    text!(empty!(core.shader), NEWEST, step | sampled(core))
+    depths = Binding(core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, FRAGMENT)
     if step == SECOND
         pipeline!(core.commands, id, core.shader, (depths,); targets = (Target(RGBA16, UNDERLIE),), topology = TRIANGLES, depth = Depth(DEEP_FORMAT, ALWAYS, true))
     else
-        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, SOFTLY),), topology = TRIANGLES)
+        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, LEAVE_ALONE),), topology = TRIANGLES, samples = core.samples)
     end
     return id
 end

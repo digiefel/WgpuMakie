@@ -111,12 +111,14 @@ end
 # Where the messages of a description end, and its arrays begin.
 messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
-# Each figure with FXAA, and two of them also with the other ways of smoothing edges.
-const FIGURES = (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)
-for (figure, smoothing) in (((figure, :fxaa) for figure in FIGURES)..., Iterators.product((lines_and_letters, depths), (:smaa, :cmaa2))...)
+# Each figure with the default settings, two with SMAA in place of FXAA for all plots, and with four samples in each pixel those that read the depths of others.
+figures = [figure => (;) for figure in (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)]
+with_samples = [figure => (; gbaa = false, fxaa = false, msaa = true) for figure in (lines_and_letters, depths, sorted_by_depth, large_plots)]
+with_smaa = [figure => (; gbaa = false, smaa = true) for figure in (lines_and_letters, depths)]
+for (figure, smoothing) in [figures; with_smaa; with_samples]
+    name = isempty(smoothing) ? "$figure" : "$(last(keys(smoothing)))_$figure"
     fig, change! = figure()
-    name = "$figure-$smoothing"
-    description, picture = Description(; smoothing), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
+    description, picture = Description(; smoothing...), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)
     for step in 0:1
         step == 1 && change!()

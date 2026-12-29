@@ -18,7 +18,11 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     has_part(core, ANIMATION_PART) && start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
     draw_groups!(core)
-    core.smoothing == NO_SMOOTHING || smooth!(core)
+    if core.smooths || core.samples > 1
+        core.smaa && find_edges!(core)
+        render!(core.commands, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
+        draw!(core.commands, smooth_pipeline!(core), SMOOTH_GROUP, 3)
+    end
     finish!(core.commands)
     core.finished = true
     return core.commands
@@ -31,8 +35,7 @@ visible, and the arrays that it can compute again. Then only the data from the h
 """
 function drop_frame!(core::At{Core}, out_of_sight::Bool)
     list = open_list!(core)
-    drop_smoothing!(core)
-    drop_texture!(list, PICTURE_DEPTHS)
+    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS, EDGES_FOUND, SHARES))
     core.frame_size = (0, 0)
     core.finished = true
     out_of_sight || return list
@@ -59,9 +62,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     core.figure = figure
     if core.frame_size != (width, height)
         core.frame_size = (width, height)
-        drop_smoothing!(core)
-        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
-        core.farthest_size == (width, height) && group_farthest!(core)
+        make_frame!(core)
     end
     if (core.size, core.px, core.corner) != ((width, height), px, corner)
         core.size, core.px, core.corner = (width, height), px, corner
@@ -76,17 +77,10 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     for i in figure.order
         update!(core, figure.scenes[i])
     end
+    find_level_lines!(core, figure)
     choose_order!(core, figure)
     choose_ways!(core, figure)
     has_part(core, ORDER_PART) && choose_nearest_first!(core, figure)
-    needs_depths = false
-    for plot in figure.plots
-        needs_depths |= plot.exists && plot.transparency
-    end
-    if needs_depths != core.needs_depths
-        core.needs_depths = needs_depths
-        foreach(plot -> plot.changed = true, figure.plots)
-    end
     for i in figure.order
         scene = figure.scenes[i]
         is_shown(core, scene) || continue
@@ -380,21 +374,26 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     if value_of(plot, kind, roles.written) > 0
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
-    ## A painter can make a pixel see-through.
-    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && !soft && !goes_under && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.transparency
-        if features & (RIM | PRESENCE | WRITTEN | DASHES) == 0 && has_plain_shape(plot, kind)
-            features = features & ~CURVES | SOLID
-        elseif kind.pieces == EACH_POINT
-            features |= HARD
-            features & (RIM | CURVES | WRITTEN) == 0 && is_round(core, plot) && (features |= ROUND)
+    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && features & WRITTEN == 0 && !is_picture
+        if plot.opaque && !soft && !goes_under && features & (PAINTED | PRESENCE) == 0 && !plot.overdraw && !plot.transparency
+            if features & (RIM | DASHES) == 0 && has_plain_shape(plot, kind)
+                features = features & ~CURVES | SOLID
+            else
+                features |= HARD
+                features & (RIM | CURVES | DASHES) == 0 && core.samples == 1 && is_round(core, plot) && (features |= ROUND)
+                ## The distance to the outline tells where the edges are.
+                features & CURVES != 0 && (features |= RIM)
+            end
+            core.smooths && plot.saves_edges && plot.shows_edges && (features |= EDGES)
         end
     end
     kind.pieces == EACH_SEGMENT && way == NEWEST_FIRST && plot.opaque && has_hard_edges(core) && (features |= HARD)
     ## Through a sphere that is cut or mixes its colors without an order, its far side shows.
     plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
-    soft && plot.inside_first && (features |= SEE_THROUGH)
-    core.smoothing != NO_SMOOTHING && !plot.fxaa && (features |= SHARP)
+    if kind.pieces in (EACH_FACE, EACH_PLACE) && core.smooths && (!plot.fxaa || is_picture && features & LIT == 0)
+        plot.opaque && !plot.overdraw && !plot.transparency && features & (PRESENCE | PAINTED) == 0 && (features |= SHARP)
+    end
     plot.transparency && (features |= SEE_THROUGH | TRANSPARENCY)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
@@ -406,20 +405,10 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     way == WITH_FEWER_POINTS && (features |= THINNED)
     goes_under && (features |= kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
     features & (LIT | CUT) != 0 && (features |= WORLD)
-    kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
+    features & UNDER == 0 && (features |= sampled(core))
+    kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? Features(0) : look(value_of(plot, kind, roles.algorithm))))
     reads_texture(core, plot) && (features |= FROM_TEXTURE)
     return features
-end
-
-# The features of the shader for the inside of a plot: see `inside_first`.
-function inside_features(core::At{Core}, plot::At{Plot})
-    features = features_of(core, plot, plot.way) | INNER
-    KINDS[plot.kind].pieces == EACH_SEGMENT && return features
-    ## The triangles of a marker don't tell where its inside is.
-    features & SOLID != 0 && has_array(plot, KINDS[plot.kind].roles.triangles) && return features & ~SOLID | HARD | CURVES
-    ## With layers, the largest square inside of a circle is enough, because its other pixels come in the order of the markers. The graphics card draws a square
-    ## faster than a circle, because it looks for the color of a hidden pixel only if the shader can leave out pixels.
-    return features & ROUND != 0 && plot.has_layers && !core.needs_depths ? features & ~(ROUND | HARD) | SOLID : features
 end
 
 # Whether the graphics card can draw the pieces of a plot as plain triangles. A browser allows 8 arrays for the corners of a plot, and one of
@@ -443,7 +432,7 @@ function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
     kind.pieces == ONE_BOX && return 14
     has_triangles(core, plot, kind) && return 3 * length(array_of(core, plot, roles.faces))
     if kind.pieces == EACH_SEGMENT
-        (features_of(core, plot) & SOLID == 0 && !plot.inside_first || value_of(plot, kind, roles.segments) > 0 && value_of(plot, kind, roles.cap) != 2) && return 4
+        (features_of(core, plot) & SOLID == 0 || value_of(plot, kind, roles.segments) > 0 && value_of(plot, kind, roles.cap) != 2) && return 4
         ## The strip has the two corners at the sides of the segment twice.
         return round_corners(core.px * value_of(plot, kind, roles.share_of_width) * value_of(plot, kind, roles.largest) / 2) + 2
     end
@@ -541,10 +530,7 @@ function update!(core::At{Core}, plot::At{Plot})
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
-    inside_first = is_soft(core, plot) && can_hide(core, plot) &&
-        (core.needs_depths || plot.has_layers && count_pieces(core, plot) >= MANY_LAYERS || flat_depth(core.figure.scenes[plot.scene], plot) < 0)
-    plot.changed |= inside_first != plot.inside_first
-    plot.inside_first = inside_first
+    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(!plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)
@@ -578,12 +564,6 @@ function update!(core::At{Core}, plot::At{Plot})
         group!(core, plot, kind, plot.group, pipeline, features)
         measures = TESTS | MEASURES | features & CUT
         plot.way == FARTHEST_FIRST && group!(core.commands, plot.selection.test, pipeline_for!(core, plot, kind, kind.shader, measures), resources!(core, plot, kind, measures))
-    end
-    if inside_first
-        inner = inside_features(core, plot)
-        inside = pipeline_for!(core, plot, kind, kind.shader, inner)
-        (is_new || inside != plot.inside_pipeline) && group!(core, plot, kind, plot.inside_group, inside, inner)
-        plot.inside_pipeline = inside
     end
     if has_selection(plot)
         update_selection!(core, plot, kind, features)
@@ -677,7 +657,7 @@ function all_needs(kind::At{<:Kind}, features::Features)
     end
     return needs
 end
-class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool) = mixed(mixed(plot.kind % UInt64, features & ~(shares_of(kind, features) | PRESENCE)), UInt64(covers) | UInt64(has_soft_edges(plot, features)) << 1)
+class_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool) = mixed(mixed(plot.kind % UInt64, features & ~(shares_of(kind, features) | PRESENCE)), UInt64(covers) | UInt64(blend_of(core, plot, features, covers)) << 1)
 
 # Whether the plot can share a shader. A line with dashes can't, because it reads a buffer that others lack. Neither can a marker made of several triangles, because a browser
 # allows only 8 arrays. A long line has a shader of its own, because each corner would ask which parts apply: with an M1 Pro, a line of a million
@@ -697,7 +677,7 @@ end
 # A pipeline for this plot and all others of the figure that can share it.
 function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     has_many = covers_others(core, plot, features)
-    class, all = class_of(plot, kind, features, has_many), all_needs(kind, features)
+    class, all = class_of(core, plot, kind, features, has_many), all_needs(kind, features)
     with = needs_of(plot, kind, features)
     ## Code for plots that lack a feature is long only for these two. So each shared shader has the code for plots that lack any of the others.
     without = all & ~(with & (HARD | CURVES))
@@ -711,7 +691,7 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
         covers_its = covers_others(core, other, its_features)
         covers_its || (its_features &= ~ROUND)
         ## Whether the plots change the depths is no part of the shader, so both kinds get one with the same text, which compiles once.
-        class_of(other, kind, its_features & ~SEE_THROUGH, covers_its) == class_of(plot, kind, features & ~SEE_THROUGH, has_many) || continue
+        class_of(core, other, kind, its_features & ~SEE_THROUGH, covers_its) == class_of(core, plot, kind, features & ~SEE_THROUGH, has_many) || continue
         needs = needs_of(other, kind, its_features)
         with |= needs
         without |= all & ~needs & (HARD | CURVES)
@@ -753,7 +733,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
 end
 
 # A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
-covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & INNER != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
+covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on.
 counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 255
@@ -791,7 +771,7 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     depth = Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
     if features & TRANSPARENCY != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, depth, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = core.samples, depth, coverage, needed)
     elseif features & NUMBERS != 0
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, depth, has_runs, coverage, needed)
     elseif features & UNDER != 0
@@ -799,7 +779,7 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
         depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, depth, has_runs)
     else
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, features & INNER == 0 && has_soft_edges(plot, features) ? SOFTLY : covers ? REPLACE : COVER),), topology, depth, has_runs, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, blend_of(core, plot, features, covers)),), topology, samples = core.samples, depth, has_runs, coverage, needed)
     end
     return nothing
 end
@@ -983,7 +963,7 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     (plot.see_through || plot.transparency) && return false
     pass == OPAQUE_PASS && return true
     pass == MISSING_PASS && return plot.way == IN_PARTS
-    return hides(core, plot) == (pass == HIDING_PASS) || pass == HIDING_PASS && plot.inside_first
+    return hides(core, plot) == (pass == HIDING_PASS)
 end
 
 # In a 2D axis, a plot with soft edges has to come after all that lies behind it, also in other scenes: the frame of an axis after the contents. So flat plots
@@ -1041,13 +1021,9 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
     elseif plot.way != ALL_PIECES && pass != NUMBERS_PASS
         return draw_selected!(core, plot, kind, pass)
     end
-    if plot.inside_first && pass in (OPAQUE_PASS, HIDING_PASS)
-        draw!(core.commands, plot.inside_pipeline, plot.inside_group, corners_of(core, plot, kind), pieces)
-        pass == HIDING_PASS && return nothing
-    end
     pipeline, own_group = plot.pipeline, plot.group
     if pass == NUMBERS_PASS
-        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP) | NUMBERS
+        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | EDGES | SAMPLES) | NUMBERS
         ## A marker is a rectangle here, but a line keeps its shape.
         kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
         pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
@@ -1075,9 +1051,8 @@ end
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last frame, or those that are missing.
 @noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
-    draws_edges = plot.inside_first && pass == MIXING_PASS
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
-    pipeline, group = plot.inside_first && !draws_edges ? (plot.inside_pipeline, plot.inside_group) : (plot.pipeline, plot.group)
+    pipeline, group = plot.pipeline, plot.group
     offset = is_first ? 0 : 20
     is_first || (group = selection.rest)
     if has_triangles(core, plot, kind)
@@ -1104,8 +1079,8 @@ end
     pipeline = together_pipeline!(core)
     if core.sum_size != core.size
         core.sum_size = core.size
-        texture!(list, SUM_COLORS, core.size..., RGBA16; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
-        texture!(list, SUM_HIDES, core.size..., R8; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = core.samples, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, SUM_HIDES, core.size..., R8; samples = core.samples, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
         group!(list, TOGETHER_GROUP, pipeline, Level(SUM_COLORS, 0), Level(SUM_HIDES, 0))
     end
     render!(list, Attachment(SUM_COLORS, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)), Attachment(SUM_HIDES, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)); depth = PICTURE_DEPTHS)
@@ -1115,118 +1090,106 @@ end
     return nothing
 end
 
-# ## Smooth edges
-#
-# If a plot has edges to smooth, the frame goes on a texture first, and the technique that the user chose puts it on the screen:
-#
-#     FXAA     frame ──▶ screen
-#     SMAA     frame ──▶ EDGES ──▶ SHARES, how much each pixel mixes with its neighbors ──▶ screen
-#     CMAA2    the same, but `SHARES` is a buffer, in which each step of an edge writes to the pixels along the edge
-#
-# Otherwise it goes straight on the screen.
-frame_colors(core::At{Core}) = core.smoothing == NO_SMOOTHING ? UInt32(SCREEN) : PICTURE_COLORS
+# If the frame has edges to smooth, or four colors in each pixel, it goes on a texture first, which `smooth.wgsl` puts on the screen. Otherwise it goes straight
+# on the screen.
+frame_colors(core::At{Core}) = core.smooths || core.samples > 1 ? PICTURE_COLORS : UInt32(SCREEN)
 function choose_smoothing!(core::At{Core}, figure::At{Figure})
-    smooths = false
+    smooths, smaa, samples = false, false, 1
     for plot in figure.plots
-        smooths |= plot.exists && plot.visible && plot.fxaa && KINDS[plot.kind].pieces != EACH_STRING
+        plot.exists && plot.visible || continue
+        smooths |= plot.fxaa || plot.saves_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
+        smaa |= plot.fxaa && plot.smaa
+        plot.msaa && (samples = 4)
     end
-    smoothing = smooths ? figure.smoothing : NO_SMOOTHING
-    smoothing == core.smoothing && return nothing
-    drop_smoothing!(core)
-    core.smoothing = smoothing
+    ## Four colors in each pixel are smooth edges already.
+    smooths &= samples == 1
+    smaa &= smooths
+    (smooths, smaa, samples) == (core.smooths, core.smaa, core.samples) && return nothing
+    core.smooths, core.smaa, core.samples = smooths, smaa, samples
     foreach(plot -> (plot.changed = true), figure.plots)
-    smoothing == NO_SMOOTHING && return nothing
-    list, usage = core.commands, ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
-    texture!(list, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; usage)
-    frame, edges = Level(PICTURE_COLORS, 0), Level(EDGES, 0)
-    if smoothing == FXAA
-        group!(list, SMOOTH_GROUP, smoothing_pipeline!(core, THIRD), frame)
-        return nothing
+    return make_frame!(core)
+end
+function make_frame!(core::At{Core})
+    list, samples = core.commands, core.samples
+    usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
+    texture!(list, PICTURE_DEPTHS, core.frame_size..., DEPTH32; samples, usage)
+    if frame_colors(core) == PICTURE_COLORS
+        texture!(list, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; samples, usage)
     end
-    texture!(list, EDGES, core.frame_size..., R8; usage)
-    group!(list, EDGES_GROUP, smoothing_pipeline!(core, FIRST), frame)
-    if smoothing == SMAA
+    if core.smaa
+        texture!(list, EDGES_FOUND, core.frame_size..., R8; usage)
         texture!(list, SHARES, core.frame_size..., RGBA8; usage)
-        group!(list, SHARES_GROUP, smoothing_pipeline!(core, SECOND), edges)
-        group!(list, SMOOTH_GROUP, smoothing_pipeline!(core, THIRD), frame, Level(SHARES, 0))
+        group!(list, EDGES_GROUP, smaa_pipeline!(core, FIRST), Level(PICTURE_COLORS, 0))
+        group!(list, SHARES_GROUP, smaa_pipeline!(core, SECOND), Level(EDGES_FOUND, 0))
     else
-        buffer!(list, SHARES, 4 * prod(core.frame_size), STORAGE)
-        group!(list, SHARES_GROUP, smoothing_pipeline!(core, SECOND), frame, edges, SHARES)
-        group!(list, SMOOTH_GROUP, smoothing_pipeline!(core, THIRD), frame, edges, SHARES)
-    end
-    return nothing
-end
-function drop_smoothing!(core::At{Core})
-    list = core.commands
-    core.smoothing == NO_SMOOTHING && return nothing
-    drop_group!(list, SMOOTH_GROUP)
-    drop_texture!(list, PICTURE_COLORS)
-    if core.smoothing != FXAA
         foreach(id -> drop_group!(list, id), (EDGES_GROUP, SHARES_GROUP))
-        drop_texture!(list, EDGES)
-        core.smoothing == SMAA ? drop_texture!(list, SHARES) : drop_buffer!(list, SHARES)
+        foreach(id -> drop_texture!(list, id), (EDGES_FOUND, SHARES))
     end
-    core.smoothing = NO_SMOOTHING
+    if frame_colors(core) == PICTURE_COLORS
+        core.smaa ? group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0), Level(SHARES, 0)) : group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0))
+    else
+        drop_group!(list, SMOOTH_GROUP)
+        drop_texture!(list, PICTURE_COLORS)
+    end
+    ## These read the depths, or lie beside them.
+    core.sum_size, core.has_deep_group, core.has_deep_over_group = (0, 0), false, false
+    core.farthest_size == core.frame_size && group_farthest!(core)
     return nothing
 end
-
-# Put the finished frame on the screen with smooth edges.
-function smooth!(core::At{Core})
-    list, nothing_there = core.commands, (0.0f0, 0.0f0, 0.0f0, 0.0f0)
-    if core.smoothing != FXAA
-        render!(list, Attachment(EDGES, true, nothing_there))
-        draw!(list, smoothing_pipeline!(core, FIRST), EDGES_GROUP, 3)
-    end
-    if core.smoothing == SMAA
-        render!(list, Attachment(SHARES, true, nothing_there))
-        draw!(list, smoothing_pipeline!(core, SECOND), SHARES_GROUP, 3)
-    elseif core.smoothing == CMAA2
-        clear!(list, SHARES)
-        compute!(list)
-        dispatch!(list, smoothing_pipeline!(core, SECOND), SHARES_GROUP, cld(core.frame_size[1], 8), cld(core.frame_size[2], 8))
-    end
-    render!(list, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
-    draw!(list, smoothing_pipeline!(core, THIRD), SMOOTH_GROUP, 3)
-    return nothing
+# The feature of all shaders that draw on the frame or read it.
+sampled(core::At{Core}) = core.samples > 1 ? SAMPLES : Features(0)
+# How the colors of a plot join those behind them, and what that does to the alpha of the frame: see `smooth.wgsl`.
+function blend_of(core::At{Core}, plot::At{Plot}, features::Features, covers::Bool)
+    features & (EDGES | SHARP) != 0 && return REPLACE
+    stays_as_it_is(core, plot, features) && return LEAVE_ALONE
+    covers && return REPLACE
+    return can_hide(core, plot) ? COVER : COVER_COLORS
 end
-
-# Whether the plot smooths its edges by itself, or shows a picture that has to stay sharp.
-has_soft_edges(plot::At{Plot}, features::Features) = features & HARD == 0 && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING) && features & (SOLID | ROUND) == 0 || features & SHARP != 0 || features & PICTURE != 0 && features & LIT == 0
-# The pipeline for a `step` of the technique. FXAA has only the last one.
-function smoothing_pipeline!(core::At{Core}, step::Features)
-    smoothing = core.smoothing
-    key = UInt64(1) << 63 | step | UInt64(smoothing)
-    known = find(core.pipelines, key)
+# Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture that has to stay sharp.
+function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
+    has_edges = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING)
+    return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa || features & PICTURE != 0 && features & LIT == 0
+end
+function smooth_pipeline!(core::At{Core})
+    features = core.smaa ? THIRD : sampled(core)
+    known = find(core.pipelines, UInt64(1) << 63 | features)
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, key, Int(id))
-    text!(empty!(core.shader), smoothing == FXAA ? SMOOTH : smoothing == SMAA ? SMAA_SHADER : CMAA2_SHADER, step)
-    computes = smoothing == CMAA2 && step == SECOND
-    stage = computes ? COMPUTING : FRAGMENT
+    put!(core.pipelines, UInt64(1) << 63 | features, Int(id))
+    text!(empty!(core.shader), SMOOTH, features)
     bindings = empty!(core.bindings)
-    push!(bindings, Binding(READS_TEXTURE, stage))
-    if smoothing == SMAA && step == THIRD
-        push!(bindings, Binding(READS_TEXTURE, stage))
-    elseif smoothing == CMAA2 && step != FIRST
-        push!(bindings, Binding(READS_TEXTURE, stage), Binding(computes ? WRITES_BUFFER : READS_BUFFER, stage))
+    push!(bindings, Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT))
+    core.smaa && push!(bindings, Binding(READS_TEXTURE, FRAGMENT))
+    pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+    return id
+end
+# Find the jagged edges of the frame, and how much the pixels beside them mix: see `smaa.wgsl`.
+function find_edges!(core::At{Core})
+    for (step, texture, group) in ((FIRST, EDGES_FOUND, EDGES_GROUP), (SECOND, SHARES, SHARES_GROUP))
+        render!(core.commands, Attachment(texture, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+        draw!(core.commands, smaa_pipeline!(core, step), group, 3)
     end
-    if computes
-        compute_pipeline!(core.commands, id, core.shader, bindings)
-    else
-        format = step == FIRST ? R8 : step == SECOND ? RGBA8 : SCREEN_FORMAT
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(format, REPLACE),), topology = TRIANGLES)
-    end
+    return nothing
+end
+function smaa_pipeline!(core::At{Core}, step::Features)
+    known = find(core.pipelines, UInt64(1) << 63 | step)
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, UInt64(1) << 63 | step, Int(id))
+    text!(empty!(core.shader), SMAA, step)
+    pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(step == FIRST ? R8 : RGBA8, REPLACE),), topology = TRIANGLES)
     return id
 end
 
 function together_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(TRANSPARENCY))
+    known = find(core.pipelines, UInt64(TRANSPARENCY | sampled(core)))
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(TRANSPARENCY), Int(id))
-    text!(empty!(core.shader), TOGETHER, Features(0))
-    pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT), Binding(READS_TEXTURE, FRAGMENT));
-        targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES)
+    put!(core.pipelines, UInt64(TRANSPARENCY | sampled(core)), Int(id))
+    text!(empty!(core.shader), TOGETHER, sampled(core))
+    reads = Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT)
+    pipeline!(core.commands, id, core.shader, (reads, reads);
+        targets = (Target(SCREEN_FORMAT, COVER_COLORS),), topology = TRIANGLES, samples = core.samples)
     return id
 end
 

@@ -1,21 +1,45 @@
 // Smooth the jagged edges of what has one color for each pixel, and put the frame on the screen.
 //
-// The alpha of the frame starts at 1, and a plot with soft edges, such as a line or a text, lowers it by its own opacity. The shader leaves alone what such
-// a plot can have changed, and looks for edges in the rest. It finds in which
-// direction the edge goes, follows it to both ends, and mixes the pixel with its neighbor across the edge, as much as the edge cuts off from the pixel:
+// The alpha of the frame says what the shader does with a pixel:
+//
+//     alpha * 255   the pixel shows                                  the shader
+//     255           the background, or something with hard edges     guesses the edge from the colors
+//     254           something that has to stay sharp                 only mixes in what a line or a marker beside it covers
+//     1 to 242      an opaque line or marker                         reads where the edges are: see `packed_edges`
+//     0             soft edges, mixed while they were drawn          leaves the pixel as it is
+//
+// To guess an edge, the shader looks for a change of the color. It finds in which direction the edge goes, follows it to both ends, and mixes the pixel
+// with its neighbor across the edge, as much as the edge cuts off from the pixel:
 //
 //     the frame               an edge that goes      the pixels next to a step
 //     ░░░░░░░░░░              up by one pixel        get a mix of both colors
 //     ░░░░░█████                 ·····▁▂▃▅▇
 //     ██████████
 //
-// This is the idea of Lottes, "FXAA" (2009), without its textures that mix by themselves.
+// This is the idea of Lottes, "FXAA" (2009), without its textures that mix by themselves. With `smaa = true` (`THIRD`), `smaa.wgsl` has found these edges already, and how
+// much the pixels beside them mix.
+//#if SAMPLES
+@group(0) @binding(0) var frame: texture_multisampled_2d<f32>;
+//#else
 @group(0) @binding(0) var frame: texture_2d<f32>;
+//#end
+//#if THIRD
+// How much each pixel mixes with the one above it, how much that one mixes with it, and the same for the one on its left.
+@group(0) @binding(1) var shares: texture_2d<f32>;
+//#end
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(f32(i & 1u) * 4 - 1, f32(i >> 1u) * 4 - 1, 0, 1);
 }
 
+//#if SAMPLES
+// With `msaa = true`, each pixel has four colors, and the screen gets their mean.
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let place = vec2i(at.xy);
+  let sum = textureLoad(frame, place, 0) + textureLoad(frame, place, 1) + textureLoad(frame, place, 2) + textureLoad(frame, place, 3);
+  return vec4f(0.25 * sum.rgb, 1);
+}
+//#else
 fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2i(0), vec2i(textureDimensions(frame)) - 1), 0); }
 // Red and blue count half as much as green, which looks the brightest. To the eye, blue is darker than that, but its edges have to be found too.
 fn light(color: vec4f) -> f32 { return dot(color.rgb, vec3f(0.25, 0.5, 0.25)); }
@@ -25,15 +49,109 @@ fn is_nearer(place: vec2i, own: f32, other: f32) -> bool {
   return abs(here - own) < abs(here - other);
 }
 
+// The edges that a line or a marker has saved for its pixel: how far they lie from the pixel's center in the direction of `along_y`, before and after it.
+struct Edges { exist: bool, is_flat: bool, before: f32, after: f32 }
+fn edges_of(alpha: f32) -> Edges {
+  let code = u32(round(alpha * 255));
+  if (code == 0 || code > 242) { return Edges(false, false, 2, 2); }
+  let is_flat = code <= 121;
+  let rest = select(code - 121, code, is_flat);
+  var before = 2.0;
+  var after = 2.0;
+  if (rest <= 81) {
+    before = (f32((rest - 1) / 9) + 0.5) / 9;
+    after = (f32((rest - 1) % 9) + 0.5) / 9;
+  } else if (rest <= 100) {
+    before = (f32(rest - 82) + 0.5) / 17;
+  } else if (rest <= 119) {
+    after = (f32(rest - 101) + 0.5) / 17;
+  }
+  return Edges(true, is_flat, before, after);
+}
+// The pixel's own edges say how much of it its neighbors get, and those of its neighbors how much of them reaches into the pixel:
+//
+//     ┌───┬───┐      The edge of N lies 0.8 pixels above its center, so N reaches 0.3 pixels into P.
+//     │ P │   │      With 0.2 pixels, N would be cut off, and P would give it 0.3 of its color.
+//     ├───┼───┤
+//     │ N │   │
+//     └───┴───┘
+fn mixed_by_edges(own: vec4f, near: array<vec4f, 4>) -> vec4f {
+  var pixels = near;   // above, below, left, right
+  let mine = edges_of(own.a);
+  var parts = vec4f(0);
+  // How far the edges of the neighbors lie beside this pixel, for those whose edges go the other way.
+  var beside = array<vec2f, 4>();
+  for (var k = 0; k < 4; k++) {
+    let is_flat = k < 2;
+    let is_before = (k & 1) == 0;
+    let other = edges_of(pixels[k].a);
+    beside[k] = select(vec2f(2), vec2f(other.before, other.after), other.exist && other.is_flat != is_flat);
+    let from_me = select(2.0, select(mine.after, mine.before, is_before), mine.is_flat == is_flat);
+    let from_it = select(2.0, select(other.before, other.after, is_before), other.is_flat == is_flat);
+    if (from_me < 2) { parts[k] = max(0.5 - from_me, 0); }
+    else if (from_it < 2) { parts[k] = clamp(from_it - 0.5, 0, 0.5); }
+  }
+  if (!mine.exist) {
+    // The edges of two neighbors tell the same if one goes across and the other one up.
+    parts *= select(vec4f(0, 0, 1, 1), vec4f(1, 1, 0, 0), parts.x + parts.y >= parts.z + parts.w);
+    // Where the edge of a circle turns from flat to steep, both look past this pixel. The edge then goes through the two places that they know.
+    if (all(parts == vec4f(0))) {
+      for (var k = 0; k < 2; k++) {
+        for (var j = 0; j < 2; j++) {
+          // The neighbor above or below knows how far its edge lies to the left or right, and the one to the side how far up or down.
+          let a = beside[k][1 - j];
+          let b = beside[2 + j][1 - k];
+          if (a >= 2 || b >= 2) { continue; }
+          // With both neighbors in the directions 1 and 1, the edge goes from (-a, 1) to (1, -b).
+          let normal = normalize(vec2f(1 + b, 1 + a));
+          let share = clamp(0.5 + dot(vec2f(a, -1), normal), 0, 0.5);
+          parts[k] = 0.5 * share;
+          parts[2 + j] = 0.5 * share;
+        }
+      }
+    }
+  }
+  let weight = parts.x + parts.y + parts.z + parts.w;
+  let scale = 1 / max(weight, 1);
+  var sum = vec3f(0);
+  for (var k = 0; k < 4; k++) { sum += parts[k] * pixels[k].rgb; }
+  return vec4f(own.rgb * (1 - weight * scale) + sum * scale, 1);
+}
+
+//#if THIRD
+fn mixed_by_shares(own: vec4f, place: vec2i) -> vec4f {
+  let last = vec2i(textureDimensions(shares)) - 1;
+  let here = textureLoad(shares, place, 0);
+  let below = select(textureLoad(shares, min(place + vec2i(0, 1), last), 0).y, 0, place.y == last.y);
+  let right = select(textureLoad(shares, min(place + vec2i(1, 0), last), 0).w, 0, place.x == last.x);
+  // The side with the larger share decides whether the pixel mixes with those above and below it, or with those beside it.
+  let is_beside = max(here.z, right) > max(here.x, below);
+  let share = select(vec2f(here.x, below), vec2f(here.z, right), is_beside);
+  let sum = share.x + share.y;
+  if (sum < 0.00001) { return vec4f(own.rgb, 1); }
+  let way = select(vec2i(0, 1), vec2i(1, 0), is_beside);
+  let mixed = share.x * mix(own.rgb, at_pixel(place - way).rgb, share.x) + share.y * mix(own.rgb, at_pixel(place + way).rgb, share.y);
+  return vec4f(mixed / sum, 1);
+}
+//#end
+
 const FARTHEST = 16;
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let place = vec2i(at.xy);
   let own = at_pixel(place);
+  let plain = vec4f(own.rgb, 1);
+  if (own.a == 0) { return plain; }
   let n = at_pixel(place + vec2i(0, -1));
   let s = at_pixel(place + vec2i(0, 1));
   let w = at_pixel(place + vec2i(-1, 0));
   let e = at_pixel(place + vec2i(1, 0));
-  let plain = vec4f(own.rgb, 1);
+  if (edges_of(own.a).exist || edges_of(n.a).exist || edges_of(s.a).exist || edges_of(w.a).exist || edges_of(e.a).exist) {
+    return mixed_by_edges(own, array(n, s, w, e));
+  }
+  //#if THIRD
+  return mixed_by_shares(own, place);
+  //#else
+  if (min(own.a, min(min(n.a, s.a), min(w.a, e.a))) < 1) { return plain; }
   let m = light(own);
   let ln = light(n);
   let ls = light(s);
@@ -42,9 +160,7 @@ const FARTHEST = 16;
   let most = max(m, max(max(ln, ls), max(lw, le)));
   let least = min(m, min(min(ln, ls), min(lw, le)));
   let range = most - least;
-  // A line with the opacity 0.1 changes a pixel by at most 0.1. A larger difference is the edge of something else.
-  let by_soft = 1 - min(own.a, min(min(n.a, s.a), min(w.a, e.a)));
-  if (range < max(0.03, 0.1 * most) + by_soft) { return plain; }
+  if (range < max(0.03, 0.1 * most)) { return plain; }
   let nw = light(at_pixel(place + vec2i(-1, -1)));
   let ne = light(at_pixel(place + vec2i(1, -1)));
   let sw = light(at_pixel(place + vec2i(-1, 1)));
@@ -121,4 +237,6 @@ const FARTHEST = 16;
   let around = (2 * (ln + ls + lw + le) + nw + ne + sw + se) / 12;
   share = max(share, 0.5 * smoothstep(0.6, 1, abs(around - m) / range));
   return vec4f(mix(own.rgb, mixed, share), 1);
+  //#end
 }
+//#end

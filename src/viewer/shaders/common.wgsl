@@ -183,6 +183,9 @@ fn picture_at(uv: vec2f) -> vec4f {
 fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
   // The color is multiplied by its opacity already.
   (*out).color = vec4f(color.rgb * color.a, color.a);
+  //#if SHARP
+  (*out).color.a = 254.0 / 255;
+  //#end
   //#if TRANSPARENCY
   // What is near counts more in the mean of the colors.
   (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth_without_layers(depth), 0, 1), 3)), 1e-2, 3e3);
@@ -198,6 +201,80 @@ fn repaint(color: vec4f, shown: f32, at: vec4f, within: vec2f, piece: u32) -> ve
   let next = painted(vec4f(color.rgb, color.a / max(shown, 1e-6)), vec2f(share.x, -share.y), within, piece);
   if (next.a <= 0) { discard; }
   return vec4f(next.rgb, min(next.a, 1) * shown);
+}
+//#end
+
+//#if EDGES
+// Where the edges of a shape cut the pixel's row or column of pixels, for `smooth.wgsl`: `before` is how far the edge lies above or to the left of the pixel's
+// center and `after` below or to the right, in pixels. An edge 1.1 pixels away or farther doesn't matter. All in one number from 1/255 to 242/255:
+//
+//     row or column   edges                     codes   steps
+//     0 or 121        both                     1 to 81  9 x 9, of 1/9 pixel
+//     0 or 121        only `before`          82 to 100  19 of 1/17 pixel
+//     0 or 121        only `after`          101 to 119  19 of 1/17 pixel
+//     0 or 121        none                         120
+//
+// The middle of a step is exactly 0.5, where an edge between two pixels lies.
+fn packed_edges(is_flat: bool, before: f32, after: f32) -> f32 {
+  let away = max(vec2f(before, after), vec2f(0));
+  let is_first = away.x <= away.y;
+  let one = u32(min(17 * min(away.x, away.y), 19));
+  var code = select(select(101u, 82u, is_first) + one, 120u, one == 19);
+  if (max(away.x, away.y) < 1) {
+    let both = vec2u(9 * away);
+    code = 1 + 9 * both.x + both.y;
+  }
+  return f32(select(121u, 0u, is_flat) + code) / 255;
+}
+// The same for a shape between two parallel edges, where `t` is -1 and 1. The others are the changes of `t` to the next pixel. If the shape is thinner than a pixel,
+// it can miss the center of the pixel. Then one edge goes through the center, and the other one is as far away as the shape is thick.
+fn edges_across(t: f32, t_x: f32, t_y: f32) -> f32 {
+  let is_flat = abs(t_y) >= abs(t_x);
+  let by = select(t_x, t_y, is_flat);
+  let thick = 2 / max(abs(by), 1e-6);
+  var low = clamp(0.5 * (1 + t), 0, 1) * thick;
+  // The two steps together have to say how thick a thin shape is, or it would look too dark.
+  if (thick < 1) { low = (floor(9 * low) + 0.5) / 9; }
+  let high = thick - low;
+  return packed_edges(is_flat, select(high, low, by > 0), select(low, high, by > 0));
+}
+
+// How much of a pixel lies between an edge at this distance and the nearest line between two pixels. At a corner, the pixel can save the edges of only one side, so it
+// takes the side for which this is most.
+fn shares_beyond(away: vec3f) -> vec3f { return select(vec3f(0), abs(away - 0.5), away < vec3f(1)); }
+// The same for a square, where `t` is -1 at the left and the lower side and 1 at the others.
+fn edges_of_square(t: vec2f, t_x: vec2f, t_y: vec2f) -> f32 {
+  let sizes = max(vec2f(length(vec2f(t_x.x, t_y.x)), length(vec2f(t_x.y, t_y.y))), vec2f(1e-6));
+  let share = shares_beyond(vec3f((1 - abs(t)) / sizes, 0));
+  return select(edges_across(t.y, t_x.y, t_y.y), edges_across(t.x, t_x.x, t_y.x), share.x > share.y);
+}
+// The same for a triangle, where `near` says how near the pixel is to each corner, from 0 at the side across to 1. 
+fn edges_of_triangle(near: vec3f, near_x: vec3f, near_y: vec3f) -> f32 {
+  let share = shares_beyond(near / max(sqrt(near_x * near_x + near_y * near_y), vec3f(1e-6)));
+  let k = select(select(2, 1, share.y >= share.z), 0, share.x >= max(share.y, share.z));
+  let is_flat = abs(near_y[k]) >= abs(near_x[k]);
+  let by = select(near_x, near_y, is_flat);
+  let far = near / max(abs(by), vec3f(1e-6));
+  let before = select(vec3f(2), far, by > vec3f(0));
+  let after = select(vec3f(2), far, by < vec3f(0));
+  return packed_edges(is_flat, min(before.x, min(before.y, before.z)), min(after.x, min(after.y, after.z)));
+}
+// The same for a circle or an ellipse with these radii along x and y. The pixel is at `p`, seen from the center.
+fn edges_of_circle(p: vec2f, radii: vec2f) -> f32 {
+  let away = p / radii;
+  let is_flat = abs(away.y / radii.y) >= abs(away.x / radii.x);
+  let row = select(away, away.yx, is_flat);
+  let half_row = sqrt(max(1 - row.y * row.y, 0));
+  let radius = select(radii.x, radii.y, is_flat);
+  return packed_edges(is_flat, (half_row + row.x) * radius, (half_row - row.x) * radius);
+}
+// The same from the distance to the nearest edge, which grows by `rises` to the next pixel. The other edge is far away.
+fn edges_from_distance(inside: f32, rises: vec2f) -> f32 {
+  let is_flat = abs(rises.y) >= abs(rises.x);
+  let by = select(rises.x, rises.y, is_flat);
+  // A distance grows by 1 from pixel to pixel. Near the middle of a small marker, the difference between two pixels is less.
+  let far = inside * length(rises) / max(abs(by), 1e-6);
+  return packed_edges(is_flat, select(2, far, by > 0), select(far, 2, by > 0));
 }
 //#end
 

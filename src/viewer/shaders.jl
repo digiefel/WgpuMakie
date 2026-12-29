@@ -21,7 +21,7 @@
 # whose shader finds what it covers of a pixel, shapes from curves, a stroke or a glow around shapes, the parts of a computation with several, such as `lengths.wgsl`, a plot
 # that appears or disappears, a text that is written, and the numbers of
 # the pieces in place of their colors: see `draw_numbers!`. The next row has light on surfaces, places in the scene for light
-# or clip planes, plots that hide nothing behind them and leave the depths as they are (`order.jl`), depths that the shader finds itself, voxels, and
+# or clip planes, plots that hide nothing behind them and leave the depths as they are (`order.jl`), depths that the shader finds itself, four colors in each pixel, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
 # are places in the colormap, and surfaces inside each other. The last row is mostly for large plots (`large.jl`): a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
 # line, and the choice of its points; `SOLID`, a line or a marker that the graphics card fills as plain triangles; and at last a plot of which only the nearest
@@ -34,17 +34,17 @@
 # that is a sphere: see `meshes.wgsl`. `LIMITS` is the computation of `limits.wgsl`. `UNDER` is a plot whose last or nearest piece is drawn first, and each
 # other one under those before it. `ORDERED` is a plot whose pieces are drawn in the order of their distance, and `MEASURES` the computation that finds how
 # far away they are: see `order.jl`. `COUNTS` is a marker drawn under others that counts only where it surely covers the pixel: see `shapes.wgsl`.
-# `TRANSPARENCY` is a plot with Makie's `transparency = true`: see `draw_transparent!`. `INNER` draws only the pixels that an
-# opaque plot with soft edges covers completely. They hide what lies behind them, and the whole plot comes after that, which hides nothing. `SHARP` is a plot with `fxaa = false` beside
-# others whose edges `smooth.wgsl` smooths.
+# `TRANSPARENCY` is a plot with Makie's `transparency = true`: see `draw_transparent!`. `EDGES` is an opaque line or marker
+# that saves for each pixel where its edges are, so that `smooth.wgsl` can mix the pixel with its neighbors. `SHARP` is a plot with `fxaa = false` beside
+# others whose edges `smooth.wgsl` smooths. `SAMPLES` is a figure with `msaa = true`, whose frame has four colors in each pixel.
 # A bit for each feature of a plot.
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "WRITTEN", "NUMBERS",
-    "LIT", "WORLD", "LISTED", "THINNED", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "INNER", "SHARP")
+    "LIT", "WORLD", "LISTED", "THINNED", "SEE_THROUGH", "DEPTH", "SAMPLES", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
+    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "EDGES", "SHARP")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, WRITTEN, NUMBERS,
-    LIT, WORLD, LISTED, THINNED, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, INNER, SHARP = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    LIT, WORLD, LISTED, THINNED, SEE_THROUGH, DEPTH, SAMPLES, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
+    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, EDGES, SHARP = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # The core has the text of each file once, and leaves out what a plot doesn't need when it writes a shader. In place of a line `//#if`, `//#else` or
 # `//#end`, the text has *marks*, characters that a shader never has. `with` begins lines for plots that have a feature, `without` lines for those that

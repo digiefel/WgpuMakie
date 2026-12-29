@@ -1,20 +1,45 @@
-// SMAA, a smoothing of the finished frame: Jimenez and others, "SMAA: Enhanced Subpixel Morphological Antialiasing" (2012), in the version for one sample in each pixel. It
-// takes three steps, each of which draws on the whole frame:
+// Find the jagged edges in the finished frame, and how much the pixels beside them mix, for `smaa = true`. `smooth.wgsl` then mixes them:
 //
-//     FIRST: find the edges       SECOND: draw a straight line through the steps,      THIRD: mix both pixels at the edge
-//                                 and measure what it cuts off from each pixel
+//     FIRST: find the edges       SECOND: draw a straight line through the steps,      `smooth.wgsl`: mix both pixels
+//                                 and measure what it cuts off from each pixel         at the edge
 //     ░░░░░░░░░░                  ░░░░░░░░░░                                           ░░░░░░░░░░
 //     ░░░░░┏━━━━                  ·····▁▂▃▅▇   from the middle of one step             ░░░░▒▓████
 //     ━━━━━┛████                  ▁▂▃▅▇█████   to the middle of the next               ░▒▓███████
 //
-// The original reads the areas under the lines from a texture of 180 kB. They follow from the lines, so `areas_beside` and `areas_beside_diagonal` compute them.
+// This is the version for one sample in each pixel of Jimenez and others, "SMAA: Enhanced Subpixel Morphological Antialiasing" (2012). The original reads
+// the areas under the lines from a texture of 180 kB. They follow from the lines, so `areas_beside` and `areas_beside_diagonal` compute them.
+//
+// It follows the original code, whose license is:
+//
+//     Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)
+//     Copyright (C) 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)
+//     Copyright (C) 2013 Belen Masia (bmasia@unizar.es)
+//     Copyright (C) 2013 Fernando Navarro (fernandn@microsoft.com)
+//     Copyright (C) 2013 Diego Gutierrez (diegog@unizar.es)
+//
+//     Permission is hereby granted, free of charge, to any person obtaining a copy
+//     this software and associated documentation files (the "Software"), to deal in
+//     the Software without restriction, including without limitation the rights to
+//     use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+//     the Software, and to permit persons to whom the Software is furnished to do so,
+//     subject to the following conditions:
+//
+//     The above copyright notice and this permission notice shall be included in all
+//     copies or substantial portions of the Software. As clarification, there is no
+//     requirement that the copyright notice and permission be included in binary
+//     distributions of the Software.
+//
+//     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//     IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+//     FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+//     COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+//     IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+//     CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 //#if SECOND
 @group(0) @binding(0) var edges: texture_2d<f32>;
 //#else
 @group(0) @binding(0) var frame: texture_2d<f32>;
-//#end
-//#if THIRD
-@group(0) @binding(1) var shares: texture_2d<f32>;
 //#end
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -27,11 +52,10 @@ const TOP = 2u;
 
 //#if FIRST
 fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2i(0), vec2i(textureDimensions(frame)) - 1), 0); }
-// How much two pixels differ in the color that differs the most. What a plot with soft edges can have changed doesn't count: the alpha of the frame starts at 1, and such
-// a plot lowers it by its own opacity.
+// How much two pixels differ in the color that differs the most. Only pixels with the alpha 1 have an edge here: see the table in `smooth.wgsl`.
 fn contrast(a: vec4f, b: vec4f) -> f32 {
   let far = abs(a.rgb - b.rgb);
-  return max(far.r, max(far.g, far.b)) - (1 - min(a.a, b.a));
+  return select(max(far.r, max(far.g, far.b)), 0, min(a.a, b.a) < 1);
 }
 const LEAST = 0.05;
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
@@ -176,25 +200,5 @@ fn shares_beside_diagonal(place: vec2i, way: vec2i) -> vec2f {
   }
   if ((own & LEFT) != 0) { both = vec4f(both.xy, shares_beside(place, LEFT, vec2i(0, 1))); }
   return both;
-}
-//#end
-
-//#if THIRD
-fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2i(0), vec2i(textureDimensions(frame)) - 1), 0); }
-@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
-  let place = vec2i(at.xy);
-  let own = at_pixel(place);
-  let here = textureLoad(shares, place, 0);
-  let last = vec2i(textureDimensions(shares)) - 1;
-  let below = select(textureLoad(shares, min(place + vec2i(0, 1), last), 0).y, 0, place.y == last.y);
-  let right = select(textureLoad(shares, min(place + vec2i(1, 0), last), 0).w, 0, place.x == last.x);
-  // The side with the larger share decides whether the pixel mixes with those above and below it, or with those beside it.
-  let is_beside = max(here.z, right) > max(here.x, below);
-  let share = select(vec2f(here.x, below), vec2f(here.z, right), is_beside);
-  let sum = share.x + share.y;
-  if (sum < 0.00001) { return vec4f(own.rgb, 1); }
-  let way = select(vec2i(0, 1), vec2i(1, 0), is_beside);
-  let mixed = share.x * mix(own.rgb, at_pixel(place - way).rgb, share.x) + share.y * mix(own.rgb, at_pixel(place + way).rgb, share.y);
-  return vec4f(mixed / sum, 1);
 }
 //#end

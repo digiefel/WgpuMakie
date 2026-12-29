@@ -83,6 +83,7 @@ struct Roles <: Record
     moment::Small{UInt8}
     number::Small{UInt8}
     overdraw::Small{UInt8}
+    hard_edges::Small{UInt8}
     normal::Small{UInt8}
     shading::Small{UInt8}
     algorithm::Small{UInt8}
@@ -185,6 +186,8 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("corners", 1, 4),
     # The least opacity that a point has, times the share of the line that its dashes cover. 0 if it isn't known.
     Attribute("faintest", 1, 0),
+    # 1 if the shader makes no soft edges, because the user has turned them off.
+    Attribute("hard_edges", 1, 0),
 ], marked_text("lines.wgsl"), CUT | VALUES | WORLD)
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
@@ -208,7 +211,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("filled", 1, 1),
     Attribute("outline", 1, 0, VERTEX | FRAGMENT),
     Attribute("outlines", 1, 0, VERTEX | FRAGMENT),
-    Attribute("triangles", 2, 0, VERTEX),
+    Attribute("triangles", 3, 0, VERTEX),
     Attribute("region", 4, (0, 0, 1, 1), FRAGMENT),
     Attribute("strokewidth", 1, 0),
     Attribute("strokecolor", 4, (0, 0, 0, 1), FRAGMENT),
@@ -220,6 +223,8 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("strings", 1, 0),
     # The least opacity that a marker has, 0 if it isn't known.
     Attribute("faintest", 1, 0),
+    # 1 if the shader makes no soft edges, because the user has turned them off.
+    Attribute("hard_edges", 1, 0),
 ], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
@@ -319,7 +324,7 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "smaa", "cmaa2")])
+const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "smaa")])
 const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
@@ -327,7 +332,7 @@ const TABLE = UInt8[]
 const KINDS = pack!(TABLE, ALL_KINDS)
 const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, SMAA_SHADER, CMAA2_SHADER = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
+const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, SMAA = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 

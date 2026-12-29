@@ -184,9 +184,9 @@ function run_next!(host::At{Runner})
         drop_buffer!(host, id!(host))
     elseif operation == ViewerCore.TEXTURE
         id, width, height, depth, kind = id!(host), number!(host), number!(host), number!(host), next!(words, ViewerCore.Format)
-        usage, levels = number!(host) & 0xffff, number!(host)
+        samples, usage, levels = number!(host), number!(host) & 0xffff, number!(host)
         drop_texture!(host, id)
-        put!(host.textures, id % UInt64, address(open_texture!(host.region, host.card, width, height, format(host, kind); depth, usage, levels)) % Int)
+        put!(host.textures, id % UInt64, address(open_texture!(host.region, host.card, width, height, format(host, kind); depth, samples, usage, levels)) % Int)
     elseif operation == ViewerCore.DROP_TEXTURE
         drop_texture!(host, id!(host))
     elseif operation == ViewerCore.RENDER_PIPELINE || operation == ViewerCore.COMPUTE_PIPELINE
@@ -366,12 +366,12 @@ end
 
 function layout_entry(access::ViewerCore.Access, stages::UInt32, binding::Int)
     buffer(type) = make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages, buffer = make(C.WGPUBufferBindingLayout; type))
-    texture(sampleType) = make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
-        texture = make(C.WGPUTextureBindingLayout; sampleType, viewDimension = C.WGPUTextureViewDimension_2D))
+    texture(sampleType, multisampled = false) = make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
+        texture = make(C.WGPUTextureBindingLayout; sampleType, multisampled, viewDimension = C.WGPUTextureViewDimension_2D))
     access == ViewerCore.READS_UNIFORM && return buffer(C.WGPUBufferBindingType_Uniform)
     access == ViewerCore.READS_BUFFER && return buffer(C.WGPUBufferBindingType_ReadOnlyStorage)
     access == ViewerCore.WRITES_BUFFER && return buffer(C.WGPUBufferBindingType_Storage)
-    access == ViewerCore.READS_TEXTURE && return texture(C.WGPUTextureSampleType_UnfilterableFloat)
+    access in (ViewerCore.READS_TEXTURE, ViewerCore.READS_SAMPLES) && return texture(C.WGPUTextureSampleType_UnfilterableFloat, access == ViewerCore.READS_SAMPLES)
     access == ViewerCore.READS_VOLUME && return make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
         texture = make(C.WGPUTextureBindingLayout; sampleType = C.WGPUTextureSampleType_Float, viewDimension = C.WGPUTextureViewDimension_3D))
     access == ViewerCore.WRITES_VOLUME && return make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
@@ -379,7 +379,7 @@ function layout_entry(access::ViewerCore.Access, stages::UInt32, binding::Int)
             viewDimension = C.WGPUTextureViewDimension_3D))
     access == ViewerCore.MIXES_VALUES && return make(C.WGPUBindGroupLayoutEntry; binding, visibility = stages,
         sampler = make(C.WGPUSamplerBindingLayout; type = C.WGPUSamplerBindingType_Filtering))
-    return texture(C.WGPUTextureSampleType_Depth)
+    return texture(C.WGPUTextureSampleType_Depth, access == ViewerCore.READS_DEPTH_SAMPLES)
 end
 
 # The layout of the group that a pipeline reads, whose bindings come next in the commands, and that of the pipeline, which has this
@@ -402,13 +402,15 @@ function blend_state(blend::ViewerCore.Blend)
         blend == ViewerCore.ADD ? part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_One) :
         blend == ViewerCore.UNDERLIE ? part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One) :
         blend == ViewerCore.EMPTY ? part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
-    blend == ViewerCore.SOFTLY && return C.WGPUBlendState(part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha), part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrcAlpha))
+    over = part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha)
+    blend == ViewerCore.LEAVE_ALONE && return C.WGPUBlendState(over, part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero))
+    blend == ViewerCore.COVER_COLORS && return C.WGPUBlendState(over, part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_One))
     return C.WGPUBlendState(both, both)
 end
 
 function make_render_pipeline(host::At{Runner})
     words = host.words
-    topology = next!(words, ViewerCore.Topology)
+    topology, samples = next!(words, ViewerCore.Topology), number!(host)
     depth = ViewerCore.Depth(next!(words, ViewerCore.Format), next!(words, ViewerCore.DepthTest), next!(words, Bool))
     has_runs = next!(words, Bool)
     colors = entries_of(C.WGPUColorTargetState, host)
@@ -437,7 +439,7 @@ function make_render_pipeline(host::At{Runner})
         primitive = make(C.WGPUPrimitiveState; topology = topology == ViewerCore.STRIP ? C.WGPUPrimitiveTopology_TriangleStrip : C.WGPUPrimitiveTopology_TriangleList,
             frontFace = C.WGPUFrontFace_CCW, cullMode = C.WGPUCullMode_None),
         depthStencil = depth.format == ViewerCore.SCREEN_FORMAT ? Ptr{C.WGPUDepthStencilState}(0) : given!(host, depths),
-        multisample = make(C.WGPUMultisampleState; count = 1, mask = typemax(UInt32)),
+        multisample = make(C.WGPUMultisampleState; count = samples, mask = typemax(UInt32)),
         fragment = isempty(colors) ? Ptr{C.WGPUFragmentState}(0) : given!(host, fragment))
     ## A faulty shader says so once, and not again for its pipeline.
     handle = has_fault(host.card) ? C_NULL : Ptr{Cvoid}(C.wgpuDeviceCreateRenderPipeline(host.card.device, given!(host, description)))

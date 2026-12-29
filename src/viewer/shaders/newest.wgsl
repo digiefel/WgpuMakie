@@ -7,7 +7,11 @@
 //#else
 //#if SECOND
 // Take over the depths of the frame.
+//#if SAMPLES
+@group(0) @binding(0) var depths: texture_depth_multisampled_2d;
+//#else
 @group(0) @binding(0) var depths: texture_depth_2d;
+//#end
 struct Taken { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 }
 @fragment fn fs(@builtin(position) at: vec4f) -> Taken {
   return Taken(vec4f(0), textureLoad(depths, vec2u(at.xy), 0));

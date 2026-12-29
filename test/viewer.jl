@@ -14,9 +14,9 @@ struct TestViewer
     figure::Desktop.Figure
     picture::Desktop.Picture
 end
-function TestViewer(fig; px = 1, fxaa = true, smoothing = fxaa ? :fxaa : :none)
+function TestViewer(fig; px = 1, smoothing...)
     picture = Desktop.Picture(DEVICE, (px .* size(fig.scene))...)
-    return TestViewer(Description(; smoothing), Desktop.Figure(DEVICE, picture), picture)
+    return TestViewer(Description(; smoothing...), Desktop.Figure(DEVICE, picture), picture)
 end
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
@@ -28,7 +28,7 @@ function draw!(viewer::TestViewer, fig; px = 1)
     colors = map(((r, g, b, _),) -> (r, g, b, 0xff), Desktop.pixels(viewer.picture))
     return (; picture = colors, bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
-picture(fig; px = 1, options...) = draw!(TestViewer(fig; px, options...), fig; px).picture
+picture(fig; px = 1, smoothing...) = draw!(TestViewer(fig; px, smoothing...), fig; px).picture
 
 rgb(color) = round.(Int, 255 .* (Makie.red(color), Makie.green(color), Makie.blue(color)))
 is_color(pixel, color) = maximum(abs.(Int.(pixel[1:3]) .- rgb(Makie.to_color(color)))) <= 3
@@ -1068,11 +1068,11 @@ end
             "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
             "on a ball" => space((; markersize = 8)),
         )
-        one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, count)
+        one, other = (OpenViewer(fig, fewest; msaa = true) for fewest in (typemax(Int), count))
         for k in 0:2
             k > 0 && move!(k)
             seen, expected = draw!(other, fig), draw!(one, fig)
-            ## A marker that is left out sticks out by at most half a pixel to each side.
+            ## A marker that is left out sticks out by at most half a pixel to each side, which four samples can show.
             differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
             @test differ < 0.001 * length(seen)
             visible, missing = first(count_drawn(other))
@@ -1362,6 +1362,39 @@ end
     @test many - few == 999_990 * sizeof(Point2f)
 end
 
+@testset "The user chooses what smooths the edges of a $name" for (name, plot!) in (
+        "line" => (ax, z, options) -> lines!(ax, [Point3f(-0.9, -0.5, 0), Point3f(0.2, 0.8, z), Point3f(0.9, -0.7, 0)]; linewidth = 5, options...),
+        "marker" => (ax, z, options) -> scatter!(ax, [Point3f(-0.5, 0, 0), Point3f(0.5, 0.1, z)]; markersize = 40, options...),
+        "mesh" => (ax, z, options) -> mesh!(ax, [Point3f(-0.9, -0.5, 0), Point3f(0.2, 0.8, z), Point3f(0.9, -0.7, 0)], [1 2 3]; shading = NoShading, options...),
+    )
+    for (space, z) in ((:plane, 0), (:space, 0.5)), color in (:black, (:black, 0.5))
+        fig = Figure(size = (100, 100))
+        ax = space == :plane ? Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = Makie.campixel!) : LScene(fig[1, 1]; show_axis = false)
+        space == :plane && Makie.scale!(ax, 1, 1)
+        plot = plot!(ax, z, (; color))
+        space == :plane && (Makie.translate!(plot, 50, 50, 0); Makie.scale!(plot, 40, 40, 1))
+        ## Smooth edges have more colors than that of the plot and that of the background.
+        mixed(; smoothing...) = length(unique(pixel -> (Int(pixel[1]) + 4) ÷ 8, picture(fig; (; gbaa = false, fxaa = false, msaa = false, smoothing...)...))) > 2
+        @test !mixed()
+        @test mixed(gbaa = true) == (name != "mesh")
+        @test mixed(fxaa = true)
+        @test mixed(smaa = true)
+        @test mixed(msaa = true)
+    end
+end
+
+@testset "A line of a quarter of a pixel has no gaps" begin
+    for space in (:plane, :space), color in (:black, (:black, 0.5)), smoothing in ((; gbaa = true), (; gbaa = false), (; gbaa = false, smaa = true), (; gbaa = false, fxaa = false))
+        fig, scene = pixels_scene()
+        lines!(scene, [Point3f(5, 40.2, 0), Point3f(95, 60.4, space == :plane ? 0 : 1)]; linewidth = 0.25, color)
+        seen = picture(fig; smoothing...)
+        @test all(column -> any(pixel -> pixel[1] < 250, column), (view(seen, i, :) for i in 10:90))
+        ## With `gbaa`, the line gives each column a quarter of its color, a bit more because it is slanted.
+        ink = sum(pixel -> 1 - pixel[1] / 255, view(seen, 10:90, :)) / 81
+        smoothing.gbaa && @test ink ≈ 0.25 * hypot(90, 20.2) / 90 * (color == :black ? 1 : 0.5) rtol = 0.15
+    end
+end
+
 @testset "The edges of a mesh are smooth unless `fxaa` is off" begin
     draw(; everywhere = true, options...) = begin
         fig, scene = pixels_scene()
@@ -1388,16 +1421,20 @@ end
         exact = [sum(pixel -> pixel[1] / 255, @view large[8i-7:8i, 8j-7:8j]) / 64 for i in 1:100, j in 1:100]
         at_edge = [p for p in CartesianIndices((3:98, 3:98)) if 0.01 < exact[p] < 0.99]
         differs(seen) = sqrt(sum(p -> (seen[p][1] / 255 - exact[p])^2, at_edge) / length(at_edge))
-        @test differs(picture(fig)) < differs(picture(fig; fxaa = false)) / 2
+        hard = differs(picture(fig; fxaa = false))
+        @test differs(picture(fig)) < hard / 2
+        @test differs(picture(fig; smaa = true)) < hard / 2
     end
 end
 
 @testset "A bar keeps its sharp corners" begin
     fig, scene = pixels_scene()
     poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)
-    seen = picture(fig)
-    @test count_color(seen, :blue) == 40 * 50
-    @test count_color(seen, :white) == 100 * 100 - 40 * 50
+    for smaa in (false, true)
+        seen = picture(fig; smaa)
+        @test count_color(seen, :blue) == 40 * 50
+        @test count_color(seen, :white) == 100 * 100 - 40 * 50
+    end
 end
 
 @testset "SMAA and CMAA2 smooth lines, markers and meshes" begin
@@ -1455,7 +1492,7 @@ end
     ## The background of the axis is a polygon, whose edges are smoothed.
     fig = Figure(size = (200, 200))
     heatmap!(Axis(fig[1, 1]), [isodd(i * j) for i in 1:50, j in 1:50])
-    @test picture(fig) == picture(fig; fxaa = false)
+    @test picture(fig) == picture(fig; smaa = true) == picture(fig; fxaa = false)
 end
 
 @testset "In 3D, a line in front of a surface looks the same whichever is drawn first" begin
