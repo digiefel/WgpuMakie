@@ -12,8 +12,8 @@ const COUNTS_DOWN = { compare: 'less', passOp: 'decrement-clamp' }
 const COUNTERS = { 3: COUNTS_DOWN, 4: { compare: 'equal' }, 5: COUNTS_DOWN, 6: COUNTS_DOWN, 7: COUNTS_DOWN }
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
-  { texture: { sampleType: 'depth' } },
-  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
+  { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
+  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} }, { texture: { multisampled: true, sampleType: 'unfilterable-float' } },
 ]
 
 /** The graphics card, which all figures share. */
@@ -36,8 +36,8 @@ function borrow(device, settings) {
 function letGo(texture) {
   if (!texture || --texture.users > 0) return
   if (textures.get(texture.key) === texture) textures.delete(texture.key)
-  // Most have 4 bytes for each pixel.
-  hint(4 * texture.width * texture.height * texture.depthOrArrayLayers)
+  // Most have 4 bytes for each of their samples.
+  hint(4 * texture.width * texture.height * texture.depthOrArrayLayers * texture.sampleCount)
   texture.destroy()
 }
 // Safari keeps the memory of a deleted buffer or texture until its garbage collector has removed all groups that read it. The collector doesn't know how much memory
@@ -223,19 +223,19 @@ const OPERATIONS = [
   },
   function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffer(id)) },
   DROP_BUFFER,
-  function TEXTURE([id, width, height, depth, format, usage, mipLevelCount]) {
+  function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
     DROP_TEXTURE.call(this, [id])
-    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, usage: usage & 0xffff, mipLevelCount }
+    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff, mipLevelCount }
     const texture = usage & ONE_FRAME ? borrow(this.device, settings) : this.device.createTexture(settings)
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
   DROP_TEXTURE,
   function RENDER_PIPELINE(words) {
-    const [topology, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
-    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[17 + 2 * i]] ?? this.format, blend: BLENDS[words[18 + 2 * i]] }))
-    const at = 17 + 2 * targets
+    const [topology, count, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
+    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[18 + 2 * i]] ?? this.format, blend: BLENDS[words[19 + 2 * i]] }))
+    const at = 18 + 2 * targets
     this.compile(words[0], words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
-      layout, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
+      layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
       depthStencil: format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal', 'always', 'always', 'less-equal', 'always', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled, stencilFront: COUNTERS[test], stencilBack: test > 5 ? { compare: 'less' } : COUNTERS[test] } : undefined,
       // All corners get the same number, because the next one is 0 bytes further.
       vertex: { module, entryPoint: 'vs', buffers: hasRuns ? [{ arrayStride: 0, stepMode: 'instance', attributes: [{ format: 'uint32', offset: 0, shaderLocation: 0 }] }] : [] }, fragment: { module, entryPoint: 'fs', targets: colors },

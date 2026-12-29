@@ -596,7 +596,7 @@ function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Feat
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
 list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST_BINDINGS)
-farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, sampled(core), (Binding(core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
@@ -897,13 +897,13 @@ value_at(plot::At{Plot}, attribute, i::Int) = plot.values[4 * place(KINDS[plot.k
 layer_of(plot::At{Plot}) = (layers = KINDS[plot.kind].roles.layers; (unsafe_trunc(UInt32, value_at(plot, layers, 1)) << 16) + unsafe_trunc(UInt32, value_at(plot, layers, 2)))
 
 function newest_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(UNDER))
+    known = find(core.pipelines, UInt64(UNDER | sampled(core)))
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(UNDER), Int(id))
+    put!(core.pipelines, UInt64(UNDER | sampled(core)), Int(id))
     text!(empty!(core.shader), NEWEST, Features(0))
     pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),);
-        targets = (Target(SCREEN_FORMAT, LEAVE_ALONE),), topology = TRIANGLES, depth = Depth(DEPTH32, AS_NEAR, false))
+        targets = (Target(SCREEN_FORMAT, LEAVE_ALONE),), topology = TRIANGLES, samples = core.samples, depth = Depth(DEPTH32, AS_NEAR, false))
     return id
 end
 # Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0. `format` is that of the counters.

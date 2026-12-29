@@ -18,7 +18,7 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     has_part(core, ANIMATION_PART) && start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
     draw_groups!(core)
-    if core.smooths
+    if core.smooths || core.samples > 1
         render!(core.commands, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
         draw!(core.commands, smooth_pipeline!(core), SMOOTH_GROUP, 3)
     end
@@ -36,7 +36,6 @@ function drop_frame!(core::At{Core}, out_of_sight::Bool)
     list = open_list!(core)
     foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS))
     core.frame_size = (0, 0)
-    core.smooths = false
     core.finished = true
     out_of_sight || return list
     foreach(id -> drop_texture!(list, id), (SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
@@ -62,10 +61,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     core.figure = figure
     if core.frame_size != (width, height)
         core.frame_size = (width, height)
-        core.smooths = false
-        drop_texture!(list, PICTURE_COLORS)
-        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
-        core.farthest_size == (width, height) && group_farthest!(core)
+        make_frame!(core)
     end
     if (core.size, core.px, core.corner) != ((width, height), px, corner)
         core.size, core.px, core.corner = (width, height), px, corner
@@ -383,7 +379,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
                 features = features & ~CURVES | SOLID
             else
                 features |= HARD
-                features & (RIM | CURVES | DASHES) == 0 && is_round(core, plot) && (features |= ROUND)
+                features & (RIM | CURVES | DASHES) == 0 && core.samples == 1 && is_round(core, plot) && (features |= ROUND)
                 ## The distance to the outline tells where the edges are.
                 features & CURVES != 0 && (features |= RIM)
             end
@@ -407,7 +403,8 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     way == WITH_FEWER_POINTS && (features |= THINNED)
     goes_under && (features |= kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
     features & (LIT | CUT) != 0 && (features |= WORLD)
-    kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
+    features & UNDER == 0 && (features |= sampled(core))
+    kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? Features(0) : look(value_of(plot, kind, roles.algorithm))))
     reads_texture(core, plot) && (features |= FROM_TEXTURE)
     return features
 end
@@ -531,7 +528,7 @@ function update!(core::At{Core}, plot::At{Plot})
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
-    set_value!(plot, kind.roles.hard_edges, 1, Float32(!plot.saves_edges))
+    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(!plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)
@@ -772,7 +769,7 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     depth = Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
     if features & TRANSPARENCY != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, depth, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = core.samples, depth, coverage, needed)
     elseif features & NUMBERS != 0
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, depth, has_runs, coverage, needed)
     elseif features & UNDER != 0
@@ -780,7 +777,7 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
         depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, depth, has_runs)
     else
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, blend_of(core, plot, features, covers)),), topology, depth, has_runs, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, blend_of(core, plot, features, covers)),), topology, samples = core.samples, depth, has_runs, coverage, needed)
     end
     return nothing
 end
@@ -1024,7 +1021,7 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
     end
     pipeline, own_group = plot.pipeline, plot.group
     if pass == NUMBERS_PASS
-        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | EDGES) | NUMBERS
+        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | EDGES | SAMPLES) | NUMBERS
         ## A marker is a rectangle here, but a line keeps its shape.
         kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
         pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
@@ -1080,8 +1077,8 @@ end
     pipeline = together_pipeline!(core)
     if core.sum_size != core.size
         core.sum_size = core.size
-        texture!(list, SUM_COLORS, core.size..., RGBA16; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
-        texture!(list, SUM_HIDES, core.size..., R8; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = core.samples, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, SUM_HIDES, core.size..., R8; samples = core.samples, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
         group!(list, TOGETHER_GROUP, pipeline, Level(SUM_COLORS, 0), Level(SUM_HIDES, 0))
     end
     render!(list, Attachment(SUM_COLORS, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)), Attachment(SUM_HIDES, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)); depth = PICTURE_DEPTHS)
@@ -1091,25 +1088,41 @@ end
     return nothing
 end
 
-# If a plot has edges to smooth, the frame goes on a texture first, which `smooth.wgsl` puts on the screen. Otherwise it goes straight on the screen.
-frame_colors(core::At{Core}) = core.smooths ? PICTURE_COLORS : UInt32(SCREEN)
+# If the frame has edges to smooth, or four colors in each pixel, it goes on a texture first, which `smooth.wgsl` puts on the screen. Otherwise it goes straight
+# on the screen.
+frame_colors(core::At{Core}) = core.smooths || core.samples > 1 ? PICTURE_COLORS : UInt32(SCREEN)
 function choose_smoothing!(core::At{Core}, figure::At{Figure})
-    smooths = false
+    smooths, samples = false, 1
     for plot in figure.plots
-        smooths |= plot.exists && plot.visible && (plot.fxaa || plot.saves_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT))
+        plot.exists && plot.visible || continue
+        smooths |= plot.fxaa || plot.saves_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
+        plot.msaa && (samples = 4)
     end
-    smooths == core.smooths && return nothing
-    core.smooths = smooths
+    ## Four colors in each pixel are smooth edges already.
+    smooths &= samples == 1
+    (smooths, samples) == (core.smooths, core.samples) && return nothing
+    core.smooths, core.samples = smooths, samples
     foreach(plot -> (plot.changed = true), figure.plots)
-    if smooths
-        texture!(core.commands, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
-        group!(core.commands, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0))
+    return make_frame!(core)
+end
+function make_frame!(core::At{Core})
+    list, samples = core.commands, core.samples
+    usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
+    texture!(list, PICTURE_DEPTHS, core.frame_size..., DEPTH32; samples, usage)
+    if frame_colors(core) == PICTURE_COLORS
+        texture!(list, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; samples, usage)
+        group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0))
     else
-        drop_group!(core.commands, SMOOTH_GROUP)
-        drop_texture!(core.commands, PICTURE_COLORS)
+        drop_group!(list, SMOOTH_GROUP)
+        drop_texture!(list, PICTURE_COLORS)
     end
+    ## These read the depths, or lie beside them.
+    core.sum_size, core.has_deep_group, core.has_deep_over_group = (0, 0), false, false
+    core.farthest_size == core.frame_size && group_farthest!(core)
     return nothing
 end
+# The feature of all shaders that draw on the frame or read it.
+sampled(core::At{Core}) = core.samples > 1 ? SAMPLES : Features(0)
 # How the colors of a plot join those behind them, and what that does to the alpha of the frame: see `smooth.wgsl`.
 function blend_of(core::At{Core}, plot::At{Plot}, features::Features, covers::Bool)
     features & (EDGES | SHARP) != 0 && return REPLACE
@@ -1123,23 +1136,24 @@ function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
     return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa || features & PICTURE != 0 && features & LIT == 0
 end
 function smooth_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(1) << 63)
+    known = find(core.pipelines, UInt64(1) << 63 | sampled(core))
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(1) << 63, Int(id))
-    text!(empty!(core.shader), SMOOTH, Features(0))
-    pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+    put!(core.pipelines, UInt64(1) << 63 | sampled(core), Int(id))
+    text!(empty!(core.shader), SMOOTH, sampled(core))
+    pipeline!(core.commands, id, core.shader, (Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
     return id
 end
 
 function together_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(TRANSPARENCY))
+    known = find(core.pipelines, UInt64(TRANSPARENCY | sampled(core)))
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(TRANSPARENCY), Int(id))
-    text!(empty!(core.shader), TOGETHER, Features(0))
-    pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT), Binding(READS_TEXTURE, FRAGMENT));
-        targets = (Target(SCREEN_FORMAT, COVER_COLORS),), topology = TRIANGLES)
+    put!(core.pipelines, UInt64(TRANSPARENCY | sampled(core)), Int(id))
+    text!(empty!(core.shader), TOGETHER, sampled(core))
+    reads = Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT)
+    pipeline!(core.commands, id, core.shader, (reads, reads);
+        targets = (Target(SCREEN_FORMAT, COVER_COLORS),), topology = TRIANGLES, samples = core.samples)
     return id
 end
 

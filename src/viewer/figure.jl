@@ -170,6 +170,8 @@ struct Plot <: Record
     saves_edges::Bool
     shows_edges::Bool
     is_level::Bool
+    # Whether the frame has four colors in each pixel.
+    msaa::Bool
     # Whether something shows through it in a scene with depth, and the number of the ordering of its pieces in the core, or 0: see `order.jl`.
     see_through::Bool
     ordering::Int
@@ -531,6 +533,8 @@ struct Core <: Record
     frame_size::NTuple{2, Int}
     # Whether the frame has edges for `smooth.wgsl`: see `choose_smoothing!`.
     smooths::Bool
+    # How many colors each pixel of the frame has, 1 or 4.
+    samples::Int
 end
 
 # Every graphics card allows 128 MB in a buffer.
@@ -549,7 +553,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), false))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), false, 1))
     push!(core.states, figure)
     return core
 end
@@ -797,7 +801,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
@@ -875,6 +879,8 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             plot.opaque = is_true!(r)
         elseif field == name"fxaa"
             plot.fxaa = is_true!(r)
+        elseif field == name"msaa"
+            plot.msaa = is_true!(r)
         elseif field == name"gbaa"
             plot.saves_edges = is_true!(r)
         elseif field == name"transparency"

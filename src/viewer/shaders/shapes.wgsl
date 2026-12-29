@@ -17,7 +17,11 @@ struct Corner {
 //#else
 struct Corner {
   @builtin(position) @invariant at: vec4f,
+  //#if SAMPLES
+  @location(0) @interpolate(perspective, sample) uv: vec2f,
+  //#else
   @location(0) uv: vec2f,
+  //#end
   @location(1) @interpolate(flat) piece: u32,
   // The size of the rectangle in pixels.
   @location(2) @interpolate(flat) pixels: vec2f,

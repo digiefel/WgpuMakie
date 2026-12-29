@@ -17,7 +17,7 @@
 # window belongs to the main thread and waits too.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, fxaa)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, gbaa, fxaa, msaa)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -54,7 +54,9 @@ mutable struct ScreenConfig
     fps::Bool
     folder::Union{Nothing, String}
     transition::Float64
+    gbaa::Bool
     fxaa::Bool
+    msaa::Bool
 
     function ScreenConfig(
         title::AbstractString,
@@ -66,7 +68,9 @@ mutable struct ScreenConfig
         fps::Bool = false,
         folder::Union{Nothing, AbstractString} = nothing,
         transition::Real = 0,
+        gbaa::Bool = true,
         fxaa::Bool = true,
+        msaa::Bool = false,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         transition >= 0 || throw(ArgumentError("A transition can't take $transition seconds."))
@@ -80,7 +84,9 @@ mutable struct ScreenConfig
             fps,
             folder,
             transition,
+            gbaa,
             fxaa,
+            msaa,
         )
     end
 end
@@ -205,7 +211,9 @@ end
 Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing)
 Screen(send::Function; screen_config...) =
     Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; page = Page(send))
-new_description(screen::Screen) = Description(; fxaa = screen.config.fxaa, tell = () -> end_rest!(screen))
+# How to smooth the edges.
+smoothing(settings::Union{ScreenConfig, Description}) = (; settings.gbaa, settings.fxaa, settings.msaa)
+new_description(screen::Screen) = Description(; smoothing(screen.config)..., tell = () -> end_rest!(screen))
 # A `Page` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing
 
@@ -217,8 +225,8 @@ Makie.isvisible(screen::Screen) = screen.config.visible
 function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
     screen.config = config
     set_scroll!(screen)
-    ## The figure tells the viewer about `fxaa` only at the start.
-    screen.drawing isa Desktop.Figure && screen.description.fxaa != config.fxaa && @lock FIGURE_LOCK start_drawing!(screen)
+    ## The figure tells the viewer about these settings only at the start.
+    screen.drawing isa Desktop.Figure && smoothing(screen.description) != smoothing(config) && @lock FIGURE_LOCK start_drawing!(screen)
     return screen
 end
 # Let a scroll over the axes zoom or pan, as the setting `scroll` says.

@@ -27,7 +27,7 @@
 function Makie.backend_show(screen::Screen, io::IO, ::MIME"text/html", scene::Scene, figure = nothing)
     figure = Makie.get_figure(something(figure, Some(scene)))
     ## JavaScript can draw moments between two figures, for which their parts need names.
-    description = Description(; transitions = true, fxaa = screen.config.fxaa)
+    description = Description(; transitions = true, smoothing(screen.config)...)
     @lock FIGURE_LOCK begin
         picture = IOBuffer()
         PNGFiles.save(picture, Makie.colorbuffer(screen; figure))

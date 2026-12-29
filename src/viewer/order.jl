@@ -327,17 +327,17 @@ end
 const DEEP_FORMAT = DEPTH24_STENCIL8
 # Draws the depths of the frame on the texture with the feature `SECOND`, and with `THIRD` the texture onto a frame that has other plots.
 function deep_pipeline!(core::At{Core}, step::Features)
-    key = UInt64(UNDER | DEPTH | step)
+    key = UInt64(UNDER | DEPTH | step | sampled(core))
     known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
-    text!(empty!(core.shader), NEWEST, step)
-    depths = Binding(READS_DEPTH, FRAGMENT)
+    text!(empty!(core.shader), NEWEST, step | sampled(core))
+    depths = Binding(core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, FRAGMENT)
     if step == SECOND
         pipeline!(core.commands, id, core.shader, (depths,); targets = (Target(RGBA16, UNDERLIE),), topology = TRIANGLES, depth = Depth(DEEP_FORMAT, ALWAYS, true))
     else
-        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, LEAVE_ALONE),), topology = TRIANGLES)
+        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, LEAVE_ALONE),), topology = TRIANGLES, samples = core.samples)
     end
     return id
 end

@@ -19,8 +19,16 @@ struct Corner {
   //#end
   //#if BALL
   // The ray of the pixel, with the center of the sphere at 0 and its radius 1: a point near the sphere, and the way into the picture.
+  //#if SAMPLES
+  @location(4) @interpolate(perspective, sample) start: vec3f,
+  //#else
   @location(4) start: vec3f,
+  //#end
+  //#if SAMPLES
+  @location(5) @interpolate(perspective, sample) way: vec3f,
+  //#else
   @location(5) way: vec3f,
+  //#end
   // The center of the sphere in the scene, and where its points (1, 0, 0), (0, 1, 0) and (0, 0, 1) are from there.
   @location(6) @interpolate(flat) center: vec3f,
   @location(7) @interpolate(flat) x: vec3f,

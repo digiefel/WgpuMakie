@@ -17,12 +17,24 @@
 //     ██████████
 //
 // This is the idea of Lottes, "FXAA" (2009), without its textures that mix by themselves.
+//#if SAMPLES
+@group(0) @binding(0) var frame: texture_multisampled_2d<f32>;
+//#else
 @group(0) @binding(0) var frame: texture_2d<f32>;
+//#end
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(f32(i & 1u) * 4 - 1, f32(i >> 1u) * 4 - 1, 0, 1);
 }
 
+//#if SAMPLES
+// With `msaa = true`, each pixel has four colors, and the screen gets their mean.
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let place = vec2i(at.xy);
+  let sum = textureLoad(frame, place, 0) + textureLoad(frame, place, 1) + textureLoad(frame, place, 2) + textureLoad(frame, place, 3);
+  return vec4f(0.25 * sum.rgb, 1);
+}
+//#else
 fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2i(0), vec2i(textureDimensions(frame)) - 1), 0); }
 // Red and blue count half as much as green, which looks the brightest. To the eye, blue is darker than that, but its edges have to be found too.
 fn light(color: vec4f) -> f32 { return dot(color.rgb, vec3f(0.25, 0.5, 0.25)); }
@@ -192,3 +204,4 @@ const FARTHEST = 16;
   share = max(share, 0.5 * smoothstep(0.6, 1, abs(around - m) / range));
   return vec4f(mix(own.rgb, mixed, share), 1);
 }
+//#end

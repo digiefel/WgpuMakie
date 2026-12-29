@@ -39,14 +39,26 @@ struct Corner {
   @location(2) @interpolate(linear) across: f32,
   //#else
   // How far the pixel is from the first point along the segment and to its side, and half of the line's width there, in pixels.
+  //#if SAMPLES
+  @location(2) @interpolate(linear, sample) within: vec3f,
+  //#else
   @location(2) @interpolate(linear) within: vec3f,
+  //#end
   // The length of the segment.
   @location(3) @interpolate(flat) length: f32,
   // Where the line stops at the first point and at the second one: see `halfway`.
+  //#if SAMPLES
+  @location(4) @interpolate(linear, sample) stops: vec4f,
+  //#else
   @location(4) @interpolate(linear) stops: vec4f,
+  //#end
   //#if DASHES
   // The place in the pattern of the dashes, counted in periods.
+  //#if SAMPLES
+  @location(5) @interpolate(linear, sample) periods: f32,
+  //#else
   @location(5) @interpolate(linear) periods: f32,
+  //#end
   //#end
   //#end
 }
@@ -299,7 +311,13 @@ fn share_of(in: Corner) -> f32 {
   // How much of the pixel lies between the two edges. Below 0, it lies outside.
   let covered = min(half + 0.5 - away, min(1, 2 * half));
   let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
-  if (plot.hard_edges > 0) { return select(1.0, 0.0, half - away < 0 || any(min(in.stops.xz, in.stops.yw) > vec2f(0))); }
+  if (plot.hard_edges > 0) {
+    var outside = half - away < 0 || any(min(in.stops.xz, in.stops.yw) > vec2f(0));
+    //#if DASHES
+    outside = outside || distance_to_dash(in.periods, 2 * half) > 0;
+    //#end
+    return select(1.0, 0.0, outside);
+  }
   //#if UNDER
   // A pixel at the corner of the segment, or on the side of the next one, keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`.
   var share = max(covered * shown.x * shown.y, 1.0 / 256);
