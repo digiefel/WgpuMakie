@@ -408,8 +408,14 @@ end
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
         else
-            way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
-                layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
+            thinned = is_thinned(core, scene, plot)
+            way = plot.ordering > 0 ? FARTHEST_FIRST : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) && !thinned ? IN_PARTS :
+                layers && can_go_under(core, plot) ? NEWEST_FIRST : thinned ? WITH_FEWER_POINTS : ALL_PIECES
+            ## The two ways work together: the chosen points say which segments there are, and the newest of them comes first.
+            fewer = thinned && way == NEWEST_FIRST
+            plot.changed |= fewer != plot.has_fewer_points
+            fewer != plot.has_fewer_points && (plot.selection.is_outdated = true)
+            plot.has_fewer_points = fewer
         end
         plot.changed |= way != plot.way || layers != plot.has_layers
         ## Each way has other buffers.
@@ -601,9 +607,11 @@ list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST
 farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, sampled(core), (Binding(core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
-has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
+has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST || chooses_points(plot)
+# Whether the plot is a line that is drawn with the points that `thinning.wgsl` chooses.
+chooses_points(plot::At{Plot}) = plot.way == WITH_FEWER_POINTS || plot.way == NEWEST_FIRST && plot.has_fewer_points
 @noinline function make_lists!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
-    list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
+    list, is_line = core.commands, chooses_points(plot)
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
     pixels = is_as_pixels(plot) ? prod(pixels_of(core, core.figure.scenes[plot.scene])) : 0
     is_sorted_now = plot.way == IN_PARTS && is_sorted(plot)
@@ -633,7 +641,7 @@ end
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
-    elseif plot.way == WITH_FEWER_POINTS
+    elseif chooses_points(plot)
         group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
@@ -701,7 +709,7 @@ end
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
-        plot.way == WITH_FEWER_POINTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
+        chooses_points(plot) && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
@@ -732,7 +740,7 @@ function find_between!(core::At{Core}, group::Group)
             plot = figure.plots[scene.plots[n]]
             is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             plot.is_between = false
-            can_go_under(core, plot) && !is_thinned(core, scene, plot) || continue
+            can_go_under(core, plot) || continue
             for k in (last == 0 ? n : last + 1):(n - 1)
                 lower, between = figure.plots[scene.plots[last]], figure.plots[scene.plots[k]]
                 is_in(group, scene, between) && is_drawn(core, scene, between) || continue
@@ -891,7 +899,11 @@ end
             end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
             ## Some markers have a square that counts: see `shapes.wgsl`.
-            draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
+            if plot.has_fewer_points
+                draw_indirect!(list, plot.pipeline, plot.group, plot.selection.draws, 0)
+            else
+                draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
+            end
             first, pieces = false, pieces + count
         end
         counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)

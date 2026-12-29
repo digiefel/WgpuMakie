@@ -188,6 +188,8 @@ struct Plot <: Record
     way::Way
     # Whether it is a small plot between two large ones that share a texture, and can be drawn there: see `find_between!`.
     is_between::Bool
+    # Whether it is a line that is drawn from its newest segment on, with only the points that `thinning.wgsl` chooses.
+    has_fewer_points::Bool
     # Whether its pieces are many small spheres, which need no triangles: see `large.jl`.
     are_small_balls::Bool
     # Whether only the nearest marker in each place is drawn.
@@ -803,7 +805,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
