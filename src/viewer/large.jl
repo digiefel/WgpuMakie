@@ -206,10 +206,8 @@ const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
 # ### How `FastPixel()` is drawn
 #
-# If all markers of a plot have at most 2 pixels in each direction, each writes only one of them: see `pixels.wgsl`. Larger markers of one size write one too if they
-# are so many that this is less work. Giving them their size goes three times over the pixels of the scene, whatever their number: along the rows, along the
-# columns, and to show them. So each writes one if the markers together cover more than three times as many pixels as the scene has. Both ways give the
-# same frame.
+# If all markers of a plot have the same size, each writes only one of its pixels, and the steps after that give it its size: see `pixels.wgsl`. They go only over
+# the parts of the scene that have markers, so few markers cost little.
 #
 # A marker of more than `LONGEST_SIDE` pixels is a rectangle of two triangles, which covers the same pixels. So is each marker of a plot that something shows
 # through, because `pixels.wgsl` keeps only the nearest marker of a pixel, while such a plot mixes the colors of several.
@@ -221,7 +219,6 @@ is_fast_pixel(plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && value_o
 
 # How the markers `FastPixel()` of a plot are drawn:
 #
-#     AS_PIXELS             each marker writes all of its pixels
 #     GATHERED_AS_PIXELS    each marker writes one, and the shader that shows the pixels looks for markers beside each pixel
 #     SPREAD_AS_PIXELS      each marker writes one, and two more computations spread it over the others
 #     SMALL_AS_PIXELS       the markers have different sizes: the small ones write all of their pixels, and the large ones are rectangles
@@ -233,17 +230,15 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     count >= core.fewest_pieces || return ALL_PIECES
     kind = KINDS[plot.kind]
     pixels = prod(pixels_of(core, scene))
-    9 * pixels <= core.largest_buffer || return ALL_PIECES
+    10 * pixels <= core.largest_buffer || return ALL_PIECES
     if has_array(plot, kind.roles.size) || camera(scene, space_of(plot, kind.roles.markerspace))[12] != 0
         return count <= MOST_PIECES ? SMALL_AS_PIXELS : ALL_PIECES
     end
     sides = sides_of(core, scene, plot)
     max(sides[1], sides[2]) < LONGEST_SIDE + 0.5 || return ALL_PIECES
-    max(sides[1], sides[2]) < 2.5 && return GATHERED_AS_PIXELS
-    count * max(sides[1], 1) * max(sides[2], 1) < 3 * pixels && return AS_PIXELS
-    return 17 * pixels <= core.largest_buffer ? SPREAD_AS_PIXELS : ALL_PIECES
+    return max(sides[1], sides[2]) < 2.5 ? GATHERED_AS_PIXELS : SPREAD_AS_PIXELS
 end
-is_as_pixels(plot::At{Plot}) = plot.way in (AS_PIXELS, GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS)
+is_as_pixels(plot::At{Plot}) = plot.way in (GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS)
 # How many pixels of the scene are in the picture, with the margin for markers that begin outside: see `pixels.wgsl`.
 function pixels_of(core::At{Core}, scene::At{Scene})
     _, _, width, height = on_screen(core, place(core, scene.area))
@@ -459,11 +454,8 @@ end
 end
 shares_with(core::At{Core}, scene::At{Scene}, plot::At{Plot}, holder::Int) = is_as_pixels(plot) && plot.holder == holder && is_drawn(core, scene, plot)
 # If each marker writes only its first pixel, the sides of all have to be the same.
-function writes_alike(core::At{Core}, scene::At{Scene}, plot::At{Plot}, other::At{Plot})
-    writes_all(plot) && writes_all(other) && return true
-    return plot.way == other.way && sides_of(core, scene, plot) == sides_of(core, scene, other)
-end
-writes_all(plot::At{Plot}) = plot.way == AS_PIXELS || plot.way == SMALL_AS_PIXELS
+writes_alike(core::At{Core}, scene::At{Scene}, plot::At{Plot}, other::At{Plot}) =
+    plot.way == other.way && (plot.way == SMALL_AS_PIXELS || sides_of(core, scene, plot) == sides_of(core, scene, other))
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (plot.transparency || can_hide(core, plot))
 
@@ -646,7 +638,7 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
-    numbers = has_pixels ? (plot.way == SPREAD_AS_PIXELS ? 4 : 2) * prod(pixels_of(core, scene)) + prod(pixel_tiles(core, scene)) : 1
+    numbers = has_pixels ? 2 * prod(pixels_of(core, scene)) + (plot.way == SPREAD_AS_PIXELS ? cld(prod(pixels_of(core, scene)), 4) : 0) + prod(pixel_tiles(core, scene)) : 1
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
     ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
     listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
@@ -967,7 +959,7 @@ function pixel_features(core::At{Core}, plot::At{Plot})
     features = DOTS | features_of(core, plot) & (VALUES | CUT)
     plot.way == SMALL_AS_PIXELS && return features | SOME_LARGE
     plot.way == GATHERED_AS_PIXELS && return features | ONE_PIXEL
-    return plot.way == SPREAD_AS_PIXELS ? features | ONE_PIXEL | SPREADS : features
+    return features | ONE_PIXEL | SPREADS
 end
 
 # Write the markers `FastPixel()` into their pixels, if one of the plots that share them changed or moved on the screen.
