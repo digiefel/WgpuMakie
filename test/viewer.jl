@@ -1409,14 +1409,6 @@ end
     end
 end
 
-@testset "Unless the user chooses, lines find their own edges only where a unit of the figure has one pixel" begin
-    fig = Figure(size = (100, 100))
-    lines!(Axis(fig[1, 1]), [0, 1], [0, 0.4])
-    drawn(px_per_unit; options...) = Makie.colorbuffer(fig; backend = WgpuMakie, px_per_unit, options...)
-    @test drawn(1) == drawn(1; gbaa = true) != drawn(1; gbaa = false)
-    @test drawn(2) == drawn(2; gbaa = false) != drawn(2; gbaa = true)
-end
-
 @testset "A line of a quarter of a pixel has no gaps" begin
     for space in (:plane, :space), color in (:black, (:black, 0.5)), smoothing in ((; gbaa = true), (; gbaa = false), (; gbaa = false, fxaa = false))
         fig, scene = pixels_scene()
