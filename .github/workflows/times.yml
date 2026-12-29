@@ -1,0 +1,43 @@
+# A trial, never merged: frame times of MSAA, FXAA, SMAA and CMAA2 on GitHub's Macs.
+name: times
+on: { push: { branches: [claude/smaa-times-trial] } }
+env: { JULIA_CPU_TARGET: apple-m1, JULIA_PKG_PRECOMPILE_AUTO: 0 }
+jobs:
+  times:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: { plots: ["1,2", "3,4", "5", "6"] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new, fetch-depth: 0 }
+      - run: git -C new worktree add --detach ../old origin/main
+      - uses: julia-actions/setup-julia@v2
+        with: { version: "1.13" }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: apple-m1-test-macos-latest-none
+          restore-keys: apple-m1-test-macos-latest-
+      - run: |
+          system_profiler SPDisplaysDataType SPHardwareDataType | grep -v Serial
+          for v in old new; do cd $v; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; cd ..; done
+      - if: matrix.plots == '5'
+        run: |
+          mkdir out; julia --project=old new/trial/pictures.jl msaa $PWD/out
+          for v in fxaa smaa cmaa2; do julia --project=new new/trial/pictures.jl $v $PWD/out; done
+      - if: matrix.plots == '5'
+        uses: actions/upload-artifact@v4
+        with: { name: pictures, path: out }
+      - run: |
+          for v in MSAA FXAA SMAA CMAA2 CMAA2 SMAA FXAA MSAA; do
+            julia --heap-size-hint=3G --project=$([ $v = MSAA ] && echo old || echo new) new/trial/times.jl $v $PWD/times.txt; done
+        env: { PLOTS: "${{ matrix.plots }}" }
+      - if: always()
+        run: cat times.txt
