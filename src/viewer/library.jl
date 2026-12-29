@@ -112,12 +112,19 @@ viewer_share(core::Address, state::UInt32, number::UInt32, from::UInt32, other::
     UInt32(share_array!(At{Core}(core), state % Int, number % Int, from % Int, other % Int))
 
 """
-Where the graphics card has the array `number` of the figure `state`: the lower 32 bits are the number of its buffer, and the upper ones how many bytes the
-array has.
+Find where the graphics card has the array `number` of the figure `state`. If the array was given back because nobody saw the figure, write the commands that compute it
+again. Returns an answer. The lower 32 bits of its third number are the number of the buffer, and the upper ones how many bytes the array has.
 """
 function viewer_array(core::Address, state::UInt32, number::UInt32)
-    array = At{Core}(core).states[state % Int].arrays[number % Int]
-    return UInt64(array.bytes) << 32 | array.buffer
+    core = At{Core}(core)
+    figure, list = core.states[state % Int], open_list!(core)
+    if figure.arrays[number % Int].buffer == 0 && has_part(core, ANIMATION_PART)
+        start_animations!(core, figure)
+        finish!(list)
+    end
+    core.finished = true
+    array = figure.arrays[number % Int]
+    return answer!(core, list, array.bytes << 32 | array.buffer % Int)
 end
 
 """
