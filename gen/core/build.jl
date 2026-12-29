@@ -21,6 +21,8 @@ import Clang_jll, LLD_jll, wgpu_native_jll
 import Binaryen_jll
 
 const ROOT = dirname(dirname(@__DIR__))
+# How many bits an address has: see `memory.jl`.
+const ADDRESS = ARGS[1] == "web" ? UInt32 : UInt64
 include(joinpath(ROOT, "src", "viewer", "ViewerCore.jl"))
 using .ViewerCore: Address
 
