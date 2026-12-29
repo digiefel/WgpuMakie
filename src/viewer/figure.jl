@@ -164,7 +164,7 @@ struct Plot <: Record
     opaque::Bool
     # Whether its colors are mixed without an order, as Makie's `transparency = true` asks: see `draw_transparent!`.
     transparency::Bool
-    # Whether the technique of the figure smooths its edges.
+    # Whether `smooth.wgsl` smooths its edges.
     fxaa::Bool
     # Whether a line or a marker finds its own edges: see `is_soft`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
     saves_edges::Bool
@@ -325,9 +325,6 @@ struct Animation <: Record
 end
 
 "A figure as the core keeps it: its parts, each at the place of its number."
-# The techniques that smooth the edges of a finished frame, which come in the message as these numbers: none, `smooth.wgsl`, `smaa.wgsl` and `cmaa2.wgsl`.
-@enum Smoothing::UInt32 NO_SMOOTHING FXAA SMAA CMAA2
-
 struct Figure <: Record
     # The memory of its parts.
     region::At{Region}
@@ -340,8 +337,6 @@ struct Figure <: Record
     # In the order in which they are drawn.
     groups::Items{Group}
     size::NTuple{2, Float32}
-    # What the user chose to smooth its edges.
-    smoothing::Smoothing
     # Whether the order of the plots has to be found again.
     sorted::Bool
     # Changes with each message about the figure, except for one that only has new parameters or a new view from a camera. The figure between two others takes those for each moment, and
@@ -349,7 +344,7 @@ struct Figure <: Record
     version::Int
 end
 Figure(region::At{Region}) = Figure(region, Items{At{ArrayPart}}(region), Items{At{Plot}}(region), Items{At{Scene}}(region), Items{At{Animation}}(region), Items{Int}(region), Items{Group}(region),
-    (0, 0), NO_SMOOTHING, false, 0)
+    (0, 0), false, 0)
 
 # An array that a shader mixes for each moment between two figures: its `uniform`, the numbers of values and the widths of the
 # two arrays and of the mixed one, and the plot whose points it holds, or 0. See `between.jl`.
@@ -685,8 +680,6 @@ function read_figure!(core::At{Core}, r::At{Reader}, count::Int)
         if field == name"size"
             list!(r)
             figure.size = (Float32(number!(r)), Float32(number!(r)))
-        elseif field == name"smoothing"
-            figure.smoothing = reinterpret(Smoothing, UInt32(clamp(whole!(r), 0, 3)))
         elseif field == name"scenes"
             empty!(figure.order)
             for _ in 1:list!(r)

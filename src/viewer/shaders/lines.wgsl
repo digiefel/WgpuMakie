@@ -338,12 +338,7 @@ fn share_of(in: Corner) -> f32 {
   var share = max(covered * shown.x * shown.y, 0);
   //#end
   //#if DASHES
-  let dash = distance_to_dash(in.periods, 2 * half);
-  //#if HARD
-  share *= select(0.0, 1.0, dash < 0);
-  //#else
-  share *= clamp(0.5 - dash, 0, 1);
-  //#end
+  share *= clamp(0.5 - distance_to_dash(in.periods, 2 * half), 0, 1);
   //#end
   return share;
 }

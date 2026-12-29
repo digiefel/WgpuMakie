@@ -25,16 +25,10 @@ fn color_of_pixel(place: vec2u) -> vec4f {
   if (color.a > 2.001) { return vec4f(color.rgb / (color.a - 2), 1); }
   return select(color, vec4f(0), color.a >= 2);
 }
-// Put the plots onto the frame: all pixels, only the see-through ones (`PRESENCE`), or only the opaque ones (`HARD`).
+// Put the plots onto the frame.
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let color = color_of_pixel(vec2u(at.xy));
   if (color.a <= 0) { discard; }
-  //#if PRESENCE
-  if (color.a == 1) { discard; }
-  //#end
-  //#if HARD
-  if (color.a < 1) { discard; }
-  //#end
   return color;
 }
 //#end

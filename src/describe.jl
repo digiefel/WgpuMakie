@@ -213,7 +213,6 @@ function describe_scenes!(description::Description, root::Scene, over = ())
     put_if_new!(batch, last_message(description, UInt32(0))) do
         message = open_message!(batch, "put_figure")
         floats!(batch, "size", widths(Makie.viewport(root)[]), 2)
-        field!(batch, "smoothing", UInt32(findfirst(==(description.smoothing), (:none, :fxaa, :smaa, :cmaa2)) - 1))
         name!(batch, "scenes")
         list!(batch, length(scenes))
         foreach(number -> value!(batch, number), scenes)

@@ -5,7 +5,8 @@ using WgpuMakie: Description, describe!, Desktop
 const DEVICE = Desktop.device()
 const VERSION_NAME, RESULTS = ARGS[1], ARGS[2]
 const SIZES = [parse.(Int, split(s, 'x')) for s in split(get(ARGS, 3, "1x1000 1x1000000 1x10000000 10x1000000"))]
-describing() = VERSION_NAME == "MSAA" ? Description() : Description(; smoothing = Symbol(lowercase(VERSION_NAME)))
+const WAYS = Dict("FXAA" => (; gbaa = false), "SMAA" => (; gbaa = false, smaa = true), "MSAA" => (; gbaa = false, fxaa = false, msaa = true), "GBAA" => (;))
+describing() = Description(; WAYS[VERSION_NAME]...)
 wave(n, j) = (r = Xoshiro(j); [Point2f(x, 0.5 + 0.03j + 0.3sin(20x) + 0.05randn(r)) for x in range(0, 1; length = n)])
 flat(n, j) = rand(Xoshiro(j), Point2f, n)
 cloud(n, j) = (r = Xoshiro(j); [Point3f(randn(r, Vec3f) ./ 3) for _ in 1:n])

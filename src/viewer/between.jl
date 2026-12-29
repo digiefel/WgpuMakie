@@ -69,7 +69,6 @@ function pair_parts!(core::At{Core}, between::At{Between})
     figure = empty_between!(core, between)
     a, b = state_of(core, between.first), state_of(core, between.second)
     figure.size = b.size
-    figure.smoothing = b.smoothing
     pair_scenes!(core, between, a, b)
     pair_plots!(core, between, a, b)
     for plot in figure.plots

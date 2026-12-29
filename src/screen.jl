@@ -82,7 +82,6 @@ mutable struct ScreenConfig
         smaa::Bool = false,
         msaa::Bool = false,
     )
-        smaa && cmaa2 && throw(ArgumentError("smaa and cmaa2 can't both be true"))
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         transition >= 0 || throw(ArgumentError("A transition can't take $transition seconds."))
         return new(

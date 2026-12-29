@@ -333,8 +333,6 @@ function are_tiles(core::At{Core}, plot::At{Plot})
     kind.pieces == EACH_POINT && has_plain_shape(plot, kind) || return false
     return space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL
 end
-# SMAA and CMAA2 smooth every opaque plot, whatever its size.
-has_hard_edges(core::At{Core}) = core.figure.smoothing in (SMAA, CMAA2)
 function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
