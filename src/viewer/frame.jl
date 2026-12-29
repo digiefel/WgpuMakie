@@ -26,7 +26,7 @@ end
 """
 Write the commands that give back the two textures on which each frame begins. They have the size of the picture, and the next frame makes them again in no time. If the
 figure is `out_of_sight`, also give back all other textures, and what the graphics card finds in the data for the frames, such as which pieces of a large plot are
-visible. Then only the data stays.
+visible, and the arrays that it can compute again. Then only the data from the host stays.
 """
 function drop_frame!(core::At{Core}, out_of_sight::Bool)
     list = open_list!(core)
@@ -37,7 +37,10 @@ function drop_frame!(core::At{Core}, out_of_sight::Bool)
     foreach(id -> drop_texture!(list, id), (SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
     core.sum_size = core.newest_size = core.deep_size = (0, 0)
     drop_farthest!(core)
-    is_playing(core) || forget_between!(core)
+    if !is_playing(core)
+        forget_between!(core)
+        foreach(figure -> drop_computed!(core, figure), core.states)
+    end
     for figure in core.states, plot in figure.plots
         forget_selection!(core, plot)
     end

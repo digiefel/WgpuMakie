@@ -43,11 +43,11 @@ const TOGETHER_PIECES, MOST_GROUPS = 64, 1024
     while length(figure.animations) < number
         region = figure.region
         push!(figure.animations, new!(region, Animation(false, 0, Items{AnimatedArray}(region), Items{Program}(region), Items{Int}(region), Items{Int}(region),
-            Items{UInt32}(region), new_id!(core), true, new_id!(core), -1, 0, 0, false)))
+            Items{UInt32}(region), new_id!(core), true, new_id!(core), -1, 0, 0, false, true)))
     end
     animation = figure.animations[number]
     animation.exists && remove_animation!(core, number)
-    animation.exists, animation.last, animation.due, animation.rounds = true, -1, 0, 0
+    animation.exists, animation.last, animation.due, animation.rounds, animation.can_repeat = true, -1, 0, 0, true
     for _ in 2:count
         field = name!(r)
         if field == name"rate"
@@ -87,6 +87,7 @@ end
     end
     length(animation.parameters) == before || buffer!(core.commands, animation.uniform, 4 * length(animation.parameters), UNIFORM)
     animation.changed = true
+    animation.rounds > 0 && (animation.can_repeat = false)
     return nothing
 end
 
@@ -337,6 +338,32 @@ function drop_spares!(core::At{Core}, animation::At{Animation})
     return nothing
 end
 is_in(bits::UInt32, k::Int) = bits >> (k - 1) & 1 != 0
+
+# Give back the arrays that only the programs of `start` write, if these read nothing but parameters. The next frame computes them again. Then ten million
+# points of a figure that nobody sees take no memory.
+function drop_computed!(core::At{Core}, figure::At{Figure})
+    for animation in figure.animations
+        animation.exists && animation.rounds > 0 && animation.can_repeat || continue
+        written, reads = UInt32(0), UInt32(0)
+        for number in animation.start
+            program = animation.programs[number]
+            written |= program.writes
+            reads |= program.reads | program.adds
+        end
+        written != 0 && reads == 0 && written & written_by_steps(animation) == 0 || continue
+        for (k, array) in enumerate(animation.arrays)
+            is_in(written, k) || continue
+            part = figure.arrays[array.number]
+            leave_buffer!(core, part)
+            part.buffer == 0 || drop_buffer!(core.commands, part.buffer)
+            part.buffer = 0
+            part.is_first = part.has_copies = part.is_copied = false
+            part.made += 1
+        end
+        animation.rounds = 0
+    end
+    return nothing
+end
 function make_spare!(core::At{Core}, arrays::List{AnimatedArray}, k::Int, bytes::Int)
     array = arrays[k]
     array.spare != 0 && array.bytes == bytes && return nothing

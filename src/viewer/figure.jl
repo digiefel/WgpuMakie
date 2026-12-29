@@ -308,6 +308,8 @@ struct Animation <: Record
     rounds::Int
     # Whether the first values are computed in this list of commands: see `share_start!`.
     starts::Bool
+    # Whether the programs of `start` would compute the same values again, because the parameters are still those of the first time.
+    can_repeat::Bool
 end
 
 "A figure as the core keeps it: its parts, each at the place of its number."
