@@ -65,8 +65,7 @@ const COARSE = `${TRIANGLE}
   return min(any, 1u);
 }`
 
-// Give the lines their width. Segments whose depths differ by less than the width of the line count as one surface, so that the
-// joints of a line don't get its color twice. What lies behind that surface shows through its soft edge.
+// Give the lines their width.
 const WIDEN = `${COMMON}
 ${TRIANGLE}
 @group(0) @binding(2) var numbers: texture_2d<u32>;
@@ -90,7 +89,6 @@ const MOST = 12;
   var alongs: array<f32, MOST>;
   var count = 0;
   var last = 0u;
-  var nearest = 1e30;
   for (var y = -reach; y <= reach; y++) {
     for (var x = -reach; x <= reach; x++) {
       let number = textureLoad(numbers, own + vec2i(x, y), 0).x;
@@ -113,20 +111,25 @@ const MOST = 12;
       }
       if (share <= 0) { continue; }
       seen[count] = number; found[count] = best; shares[count] = share; depths[count] = depth; alongs[count] = along;
-      nearest = min(nearest, depth);
       count++;
     }
   }
   if (count == 0) { return vec4f(0); }
-  let until = nearest * (1 + scene.width * scene.unit);
-  var front = vec2f(0, -1); var back = vec2f(0, -1);
-  for (var k = 0; k < count; k++) {
-    if (depths[k] <= until) { if (shares[k] > front.x) { front = vec2f(shares[k], f32(k)); } }
-    else if (shares[k] > back.x) { back = vec2f(shares[k], f32(k)); }
+  // From the nearest segment to the farthest: each one covers its share of what the nearer ones left. Segments that follow each other along
+  // the line count as one, so that a joint doesn't get its color twice.
+  var out = vec4f(0);
+  for (var round = 0; round < count && out.a < 0.998; round++) {
+    var first = -1;
+    for (var k = 0; k < count; k++) { if (shares[k] > 0 && (first < 0 || depths[k] < depths[first])) { first = k; } }
+    if (first < 0) { break; }
+    let number = i32(found[first]);
+    var most = first;
+    for (var k = 0; k < count; k++) { if (abs(i32(found[k]) - number) <= JOINED && shares[k] > shares[most]) { most = k; } }
+    let share = shares[most];
+    let shown = most;
+    for (var k = 0; k < count; k++) { if (abs(i32(found[k]) - number) <= JOINED) { shares[k] = 0; } }
+    out += (1 - out.a) * vec4f(color(found[shown] - 1, alongs[shown]) * share, share);
   }
-  let f = i32(front.y);
-  var out = vec4f(color(found[f] - 1, alongs[f]) * front.x, front.x);
-  if (back.y >= 0) { let b = i32(back.y); out += (1 - front.x) * vec4f(color(found[b] - 1, alongs[b]) * back.x, back.x); }
   return out;
 }`
 
@@ -178,7 +181,7 @@ export async function openWays(gpu, { points, perLine, width, height, lineWidth,
       const isCoarse = way === 'thin-coarse'
       const thin = await pipeline(THIN, { topology: 'line-strip', target: 'r32uint', depthed: true, vertex: true }), thinGroup = group(thin, [[0, { buffer: scene }]])
       const small = isCoarse && await pipeline(COARSE, { target: 'r32uint' }), smallGroup = isCoarse && group(small, [[0, numbers]])
-      const widen = await pipeline(only(WIDEN, isCoarse).replaceAll('NEIGHBOURS', String(neighbours)), { blend: over })
+      const widen = await pipeline(only(WIDEN, isCoarse).replaceAll('NEIGHBOURS', String(neighbours)).replaceAll('JOINED', String(3 + 2 * neighbours)), { blend: over })
       const widenGroup = group(widen, [[0, { buffer: scene }], [1, { buffer: data }], [2, numbers], ...(isCoarse ? [[3, coarse]] : [])])
       made[way] = e => {
         let pass = e.beginRenderPass({ colorAttachments: [{ view: numbers, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], depthStencilAttachment: depthAttachment })
