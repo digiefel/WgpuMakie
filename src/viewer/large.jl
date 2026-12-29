@@ -324,8 +324,11 @@ function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     ## A line in a plane is never drawn in parts, and up to 10 million points its edges cost nothing.
     kind.pieces == EACH_SEGMENT && return plot.is_flat && way != NEWEST_FIRST
     ## A test that compares a plot in parts with the whole one needs hard edges in both.
+    is_hard_shape(core, plot) && return false
     return way == ALL_PIECES && count_pieces(core, plot) < (core.fewest_pieces > 0 ? MANY_LAYERS : fewest_in_parts(core, plot))
 end
+# Whether the shader of an opaque marker saves its edges.
+is_hard_shape(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && plot.opaque && features_of(core, plot, ALL_PIECES) & (SOLID | HARD) != 0 && features_of(core, plot, ALL_PIECES) & (CURVES | WRITTEN | PICTURE) == 0
 function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)

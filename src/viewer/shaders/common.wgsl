@@ -216,6 +216,20 @@ fn edges_across(t: f32, t_x: f32, t_y: f32) -> f32 {
   return packed_edges(is_flat, select(high, low, by > 0), select(low, high, by > 0));
 }
 
+// The same for a square, where `t` is -1 at the left and the lower side and 1 at the others.
+fn edges_of_square(t: vec2f, t_x: vec2f, t_y: vec2f) -> f32 {
+  let sizes = max(vec2f(length(vec2f(t_x.x, t_y.x)), length(vec2f(t_x.y, t_y.y))), vec2f(1e-6));
+  let away = (1 - abs(t)) / sizes;
+  return select(edges_across(t.y, t_x.y, t_y.y), edges_across(t.x, t_x.x, t_y.x), away.x < away.y);
+}
+// The same from the distance to the nearest edge, which grows by `rises` to the next pixel. The other edge is far away.
+fn edges_from_distance(inside: f32, rises: vec2f) -> f32 {
+  let is_flat = abs(rises.y) >= abs(rises.x);
+  let by = select(rises.x, rises.y, is_flat);
+  let far = inside / max(abs(by), 0.5);
+  return packed_edges(is_flat, select(2, far, by > 0), select(far, 2, by > 0));
+}
+
 struct Painted {
   //#if NUMBERS
   // The number of the plot, and that of the piece, counted from 0. The color goes nowhere.

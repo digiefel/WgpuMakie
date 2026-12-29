@@ -11,6 +11,8 @@
 struct Corner {
   @builtin(position) @invariant at: vec4f,
   @location(0) @interpolate(flat) color: vec4f,
+  // From -1 at one side of a square to 1 at the other.
+  @location(1) within: vec2f,
 }
 //#else
 struct Corner {
@@ -124,6 +126,7 @@ fn corner_of(i: u32, number: u32) -> Corner {
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   local = plot.filled * (side - 0.5);
+  out.within = 2 * side - 1;
   //#if INNER
   // The pixels that the marker covers completely lie 0.7072 pixels inside of its edge, and of a circle only the largest square inside of it is drawn.
   local = (side - 0.5) * max(plot.filled * select(1.0, 0.7071, plot.shape == 0) - 1.4143 / pixels, vec2f(0));
@@ -203,6 +206,10 @@ fn piece_reach(piece: u32) -> f32 { return 0; }
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   out.color = in.color;
+  //#if INNER
+  //#else
+  if (plot.shape != 3) { out.color.a = edges_of_square(in.within, dpdx(in.within), dpdy(in.within)); }
+  //#end
   //#if INNER
   // The marker gets its edges later, so FXAA has to leave it alone.
   out.color.a = 0;
@@ -361,7 +368,11 @@ fn fill_color(in: Corner) -> vec4f {
   //#if ROUND
   let away = (in.at.xy - in.circle.xy) * in.circle.zw;
   if (dot(away, away) >= 1) { discard; }
-  out.color = vec4f(in.color.rgb, 1);
+  let is_flat = abs(away.y * in.circle.w) >= abs(away.x * in.circle.z);
+  let row = select(away.xy, away.yx, is_flat);
+  let radius = 1 / select(in.circle.z, in.circle.w, is_flat);
+  let half_row = sqrt(max(1 - row.y * row.y, 0));
+  out.color = vec4f(in.color.rgb, packed_edges(is_flat, (half_row + row.x) * radius, (half_row - row.x) * radius));
   //#if INNER
   out.color.a = 0;
   //#end
@@ -377,6 +388,9 @@ fn fill_color(in: Corner) -> vec4f {
   let stroke = plot.strokewidth * scene.px;
 
   let here = covered_at(in, in.uv);
+  //#if HARD
+  let rises = vec2f(dpdx(here.inside), dpdy(here.inside));
+  //#end
   //#if INNER
   // Whether the marker and its stroke cover the whole pixel. A marker without a color is a hole inside its stroke.
   let whole = select(here.share, soft_step(-stroke, here.inside), stroke > 0);
@@ -388,7 +402,9 @@ fn fill_color(in: Corner) -> vec4f {
     // A marker without a color is a hole inside its stroke.
     let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
     if (here.inside <= -max(stroke, 0) || here.inside >= hole) { discard; }
-    out.color = vec4f(select(fill.rgb, strokecolor_at(in.piece).rgb, here.inside < max(-stroke, 0)), 1);
+    // The colors of the fill and of the stroke are both known here, so they mix at once.
+    let on_stroke = select(0.0, 1 - soft_step(max(-stroke, 0), here.inside), stroke != 0);
+    out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, select(on_stroke, 1, fill.a <= 0)), edges_from_distance(here.inside + max(stroke, 0), rises));
   }
   //#else
   if (lacks(HARD)) {
