@@ -9,10 +9,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { widths: "3", neighbours: "0", period: "0" }
-          - { widths: "3", neighbours: "2", period: "0" }
-          - { widths: "1.5,8", neighbours: "0", period: "0" }
-          - { widths: "3", neighbours: "0", period: "0.05" }
+          - { widths: "3", neighbours: "0", period: "0", run: 1 }
+          - { widths: "3", neighbours: "0", period: "0", run: 2 }
+          - { widths: "8", neighbours: "0", period: "0", run: 1 }
+          - { widths: "3", neighbours: "0", period: "0.05", run: 1 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

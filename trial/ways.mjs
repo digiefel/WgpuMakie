@@ -4,6 +4,7 @@
 //   thin          the card's own 1-pixel lines write the number of their segment, with the depth test. Then one triangle over the frame:
 //                 each pixel reads the numbers around it, and calculates its distance to those segments and the share of it that they cover
 //   thin-coarse   the same, and a texture of a quarter of the size says where no line is near, so that most empty pixels read 4 texels
+//   thin-tiles    the same, and a computation lists the tiles of 16 x 16 pixels with a line near, so that only those are visited
 //
 // `openWays(gpu, options)` returns an object that draws a frame into a texture and reads it back.
 
@@ -83,8 +84,32 @@ const COARSE = `${TRIANGLE}
 }`
 
 // Give the lines their width.
+// The tiles of 16 x 16 pixels that have a segment within reach, for the widening pass: their count goes into the draw command.
+const TILES = `${COMMON}
+@group(0) @binding(2) var coarse: texture_2d<u32>;
+@group(0) @binding(3) var<storage, read_write> list: array<u32>;
+@group(0) @binding(4) var<storage, read_write> command: array<atomic<u32>, 4>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let tiles = vec2u(ceil(scene.size / 16));
+  if (any(id.xy >= tiles)) { return; }
+  let reach = (scene.reach + 3) / 4;
+  let first = vec2i(id.xy) * 4;
+  var near = 0u;
+  for (var y = -reach; y < 4 + reach; y++) { for (var x = -reach; x < 4 + reach; x++) { near |= textureLoad(coarse, first + vec2i(x, y), 0).x; } }
+  if (near != 0) { list[atomicAdd(&command[1], 1u)] = id.y * tiles.x + id.x; }
+}`
+
 const WIDEN = `${COMMON}
+//#if TILES
+@group(0) @binding(5) var<storage, read> list: array<u32>;
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> @builtin(position) vec4f {
+  let tiles = u32(ceil(scene.size.x / 16));
+  let corner = 16 * (vec2f(f32(list[i] % tiles), f32(list[i] / tiles)) + vec2f(f32(v & 1), f32(v >> 1)));
+  return vec4f(corner.x / scene.size.x * 2 - 1, 1 - corner.y / scene.size.y * 2, 0, 1);
+}
+//#else
 ${TRIANGLE}
+//#end
 @group(0) @binding(2) var numbers: texture_2d<u32>;
 @group(0) @binding(4) var<storage, read> lengths: array<f32>;
 //#if COARSE
@@ -157,7 +182,7 @@ const MOST = 12;
   return out;
 }`
 
-const only = (code, flag) => code.replace(/\/\/#if COARSE\n([\s\S]*?)\/\/#end\n/g, flag ? '$1' : '')
+const only = (code, coarse, tiles = false) => code.replace(/\/\/#if TILES\n([\s\S]*?)\/\/#else\n([\s\S]*?)\/\/#end\n/g, tiles ? '$1' : '$2').replace(/\/\/#if COARSE\n([\s\S]*?)\/\/#end\n/g, coarse ? '$1' : '')
 
 function camera(angle, width, height) {
   const eye = [3 * Math.sin(angle), 1.1, 3 * Math.cos(angle)], f = 1 / Math.tan(20 * Math.PI / 180), near = 0.5, far = 10
@@ -186,6 +211,9 @@ export async function openWays(gpu, { points, perLine, width, height, lineWidth,
   const texture = (f, w = width, h = height, usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC) => device.createTexture({ size: [w, h], format: f, usage })
   const frame = texture(format), depth = texture('depth32float').createView(), numbers = texture('r32uint').createView()
   const coarse = texture('r32uint', Math.ceil(width / 4), Math.ceil(height / 4)).createView()
+  const tilesX = Math.ceil(width / 16), tilesY = Math.ceil(height / 16)
+  const list = device.createBuffer({ size: 4 * tilesX * tilesY, usage: GPUBufferUsage.STORAGE })
+  const command = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST })
   const module = code => device.createShaderModule({ code })
   const pipeline = (code, { topology = 'triangle-strip', target = format, depthed = false, vertex = false, blend }) => device.createRenderPipelineAsync({
     layout: 'auto', primitive: { topology },
@@ -206,11 +234,14 @@ export async function openWays(gpu, { points, perLine, width, height, lineWidth,
         pass.setPipeline(p); pass.setBindGroup(0, g); pass.draw(4, count); pass.end()
       }
     } else {
-      const isCoarse = way === 'thin-coarse'
+      // `parts-1` and `parts-2` draw only the first one or two steps, to see what each costs.
+      const isTiles = way === 'thin-tiles', isCoarse = way === 'thin-coarse' || isTiles || way === 'parts-2', isWhole = way.startsWith('thin')
       const thin = await pipeline(THIN, { topology: 'line-strip', target: 'r32uint', depthed: true, vertex: true }), thinGroup = group(thin, [[0, { buffer: scene }]])
       const small = isCoarse && await pipeline(COARSE, { target: 'r32uint' }), smallGroup = isCoarse && group(small, [[0, numbers]])
-      const widen = await pipeline(only(WIDEN, isCoarse).replaceAll('NEIGHBOURS', String(neighbours)).replaceAll('JOINED', String(3 + 2 * neighbours)), { blend: over })
-      const widenGroup = group(widen, [[0, { buffer: scene }], [1, { buffer: data }], [2, numbers], [4, { buffer: along }], ...(isCoarse ? [[3, coarse]] : [])])
+      const widen = await pipeline(only(WIDEN, isCoarse, isTiles).replaceAll('NEIGHBOURS', String(neighbours)).replaceAll('JOINED', String(3 + 2 * neighbours)), { blend: over })
+      const widenGroup = group(widen, [[0, { buffer: scene }], [1, { buffer: data }], [2, numbers], [4, { buffer: along }], ...(isCoarse ? [[3, coarse]] : []), ...(isTiles ? [[5, { buffer: list }]] : [])])
+      const choose = isTiles && await device.createComputePipelineAsync({ layout: 'auto', compute: { module: module(TILES) } })
+      const chooseGroup = isTiles && group(choose, [[0, { buffer: scene }], [2, coarse], [3, { buffer: list }], [4, { buffer: command }]])
       made[way] = e => {
         let pass = e.beginRenderPass({ colorAttachments: [{ view: numbers, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], depthStencilAttachment: depthAttachment })
         pass.setPipeline(thin); pass.setBindGroup(0, thinGroup); pass.setVertexBuffer(0, data); pass.setVertexBuffer(1, along)
@@ -220,8 +251,14 @@ export async function openWays(gpu, { points, perLine, width, height, lineWidth,
           pass = e.beginRenderPass({ colorAttachments: [{ view: coarse, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] })
           pass.setPipeline(small); pass.setBindGroup(0, smallGroup); pass.draw(3); pass.end()
         }
+        if (isTiles) {
+          device.queue.writeBuffer(command, 0, new Uint32Array([4, 0, 0, 0]))
+          pass = e.beginComputePass(); pass.setPipeline(choose); pass.setBindGroup(0, chooseGroup)
+          pass.dispatchWorkgroups(Math.ceil(tilesX / 8), Math.ceil(tilesY / 8)); pass.end()
+        }
         pass = e.beginRenderPass({ colorAttachments: [{ view: frame.createView(), ...clear }] })
-        pass.setPipeline(widen); pass.setBindGroup(0, widenGroup); pass.draw(3); pass.end()
+        if (isWhole) { pass.setPipeline(widen); pass.setBindGroup(0, widenGroup); if (isTiles) pass.drawIndirect(command, 0); else pass.draw(3) }
+        pass.end()
       }
     }
   }

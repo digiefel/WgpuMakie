@@ -9,7 +9,7 @@ const GPU = create([]), gpu = () => GPU
 const [, , what, ...rest] = process.argv
 
 if (what === 'times') {
-  const [width, height, frames] = rest.map(Number), ways = (process.env.WAYS ?? 'rectangles,thin,thin-coarse').split(',')
+  const [width, height, frames] = rest.map(Number), ways = (process.env.WAYS ?? 'rectangles,thin-coarse,thin-tiles,parts-1,parts-2').split(',')
   const cases = (process.env.CASES ?? '1:1000,1:1000000,1:10000000,10:1000000').split(',').map(c => c.split(':').map(Number))
   for (const lineWidth of (process.env.WIDTHS ?? '3').split(',').map(Number)) for (const [lines, perLine] of cases) {
     const p = await openWays(gpu(), { points: knots(lines, perLine, 0.003), perLine, width, height, lineWidth, ways, neighbours: +(process.env.NEIGHBOURS ?? 0), period: +(process.env.PERIOD ?? 0) })
@@ -31,7 +31,7 @@ if (what === 'times') {
   for (const [name, f] of Object.entries(figures)) for (const px of [1, 2]) {
     const points = knots(f.lines, f.perLine, f.noise)
     // The reference has 16 samples for each pixel: rectangles with hard edges at four times the size.
-    for (const [way, scale, neighbours] of [['thin', 1, 0], ['thin', 1, 2], ['rectangles', 1, 0], ['rectangles', 4, 0]]) {
+    for (const [way, scale, neighbours] of [['thin', 1, 0], ['thin-tiles', 1, 0], ['thin', 1, 2], ['rectangles', 1, 0], ['rectangles', 4, 0]]) {
       const width = 480 * px * scale, height = 300 * px * scale
       const p = await openWays(gpu(), { points, perLine: f.perLine, width, height, lineWidth: f.lineWidth * px * scale, mode: f.mode, ways: [way], neighbours, period: f.period ?? 0 })
       p.use(way); p.look(0.4); p.draw(); await p.done()
