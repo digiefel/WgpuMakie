@@ -44,8 +44,8 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   Text and all other lines and scatter plots have soft edges by themselves. As in GLMakie, `fxaa = false` in a plot leaves out that plot. With `false`, a
   frame takes 4 bytes less for each pixel.
 - `smaa::Bool = false`: Smooth the frame with SMAA in place of FXAA. It finds each edge in the finished frame, draws a straight line through its steps, and mixes the
-  pixels beside the edge as much as the line cuts off from them. All opaque lines and markers then have hard edges first, whatever their number. A frame takes 9 bytes for each pixel.
-- `cmaa2::Bool = false`: The same with CMAA2, which changes only pixels near the steps of an edge, so it leaves small shapes sharper. A frame takes 9 bytes for each pixel.
+  pixels beside the edge as much as the line cuts off from them. All opaque lines and markers then have hard edges first, whatever their number. A frame takes 5 bytes more for each pixel than without smoothing.
+- `cmaa2::Bool = false`: The same with CMAA2, which changes only pixels near the steps of an edge, so it leaves small shapes sharper. A frame takes 9 bytes more for each pixel than without smoothing.
 """
 mutable struct ScreenConfig
     title::String
