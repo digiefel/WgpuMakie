@@ -73,6 +73,8 @@ if ARGS[1] == "web"
         for f in LLVM.functions(program), attribute in ("optsize", "minsize")
             LLVM.isdeclaration(f) || push!(LLVM.function_attributes(f), LLVM.EnumAttribute(attribute, 0))
         end
+        ## Without the layout of the memory in WebAssembly, LLVM would take a struct of a 32-bit and a 64-bit number for 12 bytes instead of 16, and lose the last ones.
+        LLVM.datalayout!(program, LLVM.DataLayout(LLVM.TargetMachine(LLVM.Target(triple = LLVM.triple(program)), LLVM.triple(program))))
         run!("default<Oz>", program)
         merge_copies!(program)
     end
