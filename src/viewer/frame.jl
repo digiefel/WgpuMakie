@@ -1119,8 +1119,8 @@ end
 # If a plot has edges to smooth, the frame goes on a texture first, and the technique that the user chose puts it on the screen:
 #
 #     FXAA     frame ──▶ screen
-#     SMAA     frame ──▶ EDGES ──▶ screen
-#     CMAA2    frame ──▶ EDGES ──▶ SHARES, how much each pixel mixes with its neighbors ──▶ screen
+#     SMAA     frame ──▶ EDGES ──▶ SHARES, how much each pixel mixes with its neighbors ──▶ screen
+#     CMAA2    the same, but `SHARES` is a buffer, in which each step of an edge writes to the pixels along the edge
 #
 # Otherwise it goes straight on the screen.
 frame_colors(core::At{Core}) = core.smoothing == NO_SMOOTHING ? UInt32(SCREEN) : PICTURE_COLORS
@@ -1145,7 +1145,9 @@ function choose_smoothing!(core::At{Core}, figure::At{Figure})
     texture!(list, EDGES, core.frame_size..., R8; usage)
     group!(list, EDGES_GROUP, smoothing_pipeline!(core, FIRST), frame)
     if smoothing == SMAA
-        group!(list, SMOOTH_GROUP, smoothing_pipeline!(core, THIRD), frame, edges)
+        texture!(list, SHARES, core.frame_size..., RGBA8; usage)
+        group!(list, SHARES_GROUP, smoothing_pipeline!(core, SECOND), edges)
+        group!(list, SMOOTH_GROUP, smoothing_pipeline!(core, THIRD), frame, Level(SHARES, 0))
     else
         buffer!(list, SHARES, 4 * prod(core.frame_size), STORAGE)
         group!(list, SHARES_GROUP, smoothing_pipeline!(core, SECOND), frame, edges, SHARES)
@@ -1159,12 +1161,9 @@ function drop_smoothing!(core::At{Core})
     drop_group!(list, SMOOTH_GROUP)
     drop_texture!(list, PICTURE_COLORS)
     if core.smoothing != FXAA
-        drop_group!(list, EDGES_GROUP)
+        foreach(id -> drop_group!(list, id), (EDGES_GROUP, SHARES_GROUP))
         drop_texture!(list, EDGES)
-    end
-    if core.smoothing == CMAA2
-        drop_group!(list, SHARES_GROUP)
-        drop_buffer!(list, SHARES)
+        core.smoothing == SMAA ? drop_texture!(list, SHARES) : drop_buffer!(list, SHARES)
     end
     core.smoothing = NO_SMOOTHING
     return nothing
@@ -1172,12 +1171,15 @@ end
 
 # Put the finished frame on the screen with smooth edges.
 function smooth!(core::At{Core})
-    list = core.commands
+    list, nothing_there = core.commands, (0.0f0, 0.0f0, 0.0f0, 0.0f0)
     if core.smoothing != FXAA
-        render!(list, Attachment(EDGES, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+        render!(list, Attachment(EDGES, true, nothing_there))
         draw!(list, smoothing_pipeline!(core, FIRST), EDGES_GROUP, 3)
     end
-    if core.smoothing == CMAA2
+    if core.smoothing == SMAA
+        render!(list, Attachment(SHARES, true, nothing_there))
+        draw!(list, smoothing_pipeline!(core, SECOND), SHARES_GROUP, 3)
+    elseif core.smoothing == CMAA2
         clear!(list, SHARES)
         compute!(list)
         dispatch!(list, smoothing_pipeline!(core, SECOND), SHARES_GROUP, cld(core.frame_size[1], 8), cld(core.frame_size[2], 8))
@@ -1189,7 +1191,7 @@ end
 
 # Whether the plot smooths its edges by itself, or shows a picture that has to stay sharp.
 has_soft_edges(plot::At{Plot}, features::Features) = features & HARD == 0 && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING) && features & (SOLID | ROUND) == 0 || features & SHARP != 0 || features & PICTURE != 0 && features & LIT == 0
-# The pipeline for a `step` of the technique. FXAA has only the last one, and SMAA the first and the last.
+# The pipeline for a `step` of the technique. FXAA has only the last one.
 function smoothing_pipeline!(core::At{Core}, step::Features)
     smoothing = core.smoothing
     key = UInt64(1) << 63 | step | UInt64(smoothing)
@@ -1198,16 +1200,20 @@ function smoothing_pipeline!(core::At{Core}, step::Features)
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
     text!(empty!(core.shader), smoothing == FXAA ? SMOOTH : smoothing == SMAA ? SMAA_SHADER : CMAA2_SHADER, step)
-    computes = step == SECOND
+    computes = smoothing == CMAA2 && step == SECOND
     stage = computes ? COMPUTING : FRAGMENT
     bindings = empty!(core.bindings)
     push!(bindings, Binding(READS_TEXTURE, stage))
-    smoothing == FXAA || step == FIRST || push!(bindings, Binding(READS_TEXTURE, stage))
-    smoothing == CMAA2 && step != FIRST && push!(bindings, Binding(computes ? WRITES_BUFFER : READS_BUFFER, stage))
+    if smoothing == SMAA && step == THIRD
+        push!(bindings, Binding(READS_TEXTURE, stage))
+    elseif smoothing == CMAA2 && step != FIRST
+        push!(bindings, Binding(READS_TEXTURE, stage), Binding(computes ? WRITES_BUFFER : READS_BUFFER, stage))
+    end
     if computes
         compute_pipeline!(core.commands, id, core.shader, bindings)
     else
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(step == FIRST ? R8 : SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+        format = step == FIRST ? R8 : step == SECOND ? RGBA8 : SCREEN_FORMAT
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(format, REPLACE),), topology = TRIANGLES)
     end
     return id
 end

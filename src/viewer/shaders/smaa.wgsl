@@ -1,17 +1,20 @@
 // SMAA, a smoothing of the finished frame: Jimenez and others, "SMAA: Enhanced Subpixel Morphological Antialiasing" (2012), in the version for one sample in each pixel. It
-// goes over the frame twice:
+// takes three steps, each of which draws on the whole frame:
 //
-//     FIRST: find the edges       THIRD: draw a straight line through the steps,        and mix both pixels at the edge by what it
-//                                 from the middle of one to the middle of the next,     cuts off from them
-//     ░░░░░░░░░░                  ░░░░░░░░░░                                            ░░░░░░░░░░
-//     ░░░░░┏━━━━                  ·····▁▂▃▅▇                                            ░░░░▒▓████
-//     ━━━━━┛████                  ▁▂▃▅▇█████                                            ░▒▓███████
+//     FIRST: find the edges       SECOND: draw a straight line through the steps,      THIRD: mix both pixels at the edge
+//                                 and measure what it cuts off from each pixel
+//     ░░░░░░░░░░                  ░░░░░░░░░░                                           ░░░░░░░░░░
+//     ░░░░░┏━━━━                  ·····▁▂▃▅▇   from the middle of one step             ░░░░▒▓████
+//     ━━━━━┛████                  ▁▂▃▅▇█████   to the middle of the next               ░▒▓███████
 //
-// The original saves the shares of each pixel in a texture between these two, and reads the areas under the lines from another one of 180 kB. Here each pixel asks its
-// neighbors for their shares, which takes 4 bytes less for each pixel, and `areas_beside` and `areas_beside_diagonal` compute the areas.
+// The original reads the areas under the lines from a texture of 180 kB. They follow from the lines, so `areas_beside` and `areas_beside_diagonal` compute them.
+//#if SECOND
+@group(0) @binding(0) var edges: texture_2d<f32>;
+//#else
 @group(0) @binding(0) var frame: texture_2d<f32>;
+//#end
 //#if THIRD
-@group(0) @binding(1) var edges: texture_2d<f32>;
+@group(0) @binding(1) var shares: texture_2d<f32>;
 //#end
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -22,9 +25,8 @@
 const LEFT = 1u;
 const TOP = 2u;
 
-fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2i(0), vec2i(textureDimensions(frame)) - 1), 0); }
-
 //#if FIRST
+fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2i(0), vec2i(textureDimensions(frame)) - 1), 0); }
 // How much two pixels differ in the color that differs the most. What a plot with soft edges can have changed doesn't count: the alpha of the frame starts at 1, and such
 // a plot lowers it by its own opacity.
 fn contrast(a: vec4f, b: vec4f) -> f32 {
@@ -48,11 +50,8 @@ const LEAST = 0.05;
 }
 //#end
 
-//#if THIRD
-fn edges_at(place: vec2i) -> u32 {
-  if (any(place < vec2i(0)) || any(place >= vec2i(textureDimensions(edges)))) { return 0; }
-  return u32(255 * textureLoad(edges, place, 0).r + 0.5);
-}
+//#if SECOND
+fn edges_at(place: vec2i) -> u32 { return u32(255 * textureLoad(edges, clamp(place, vec2i(0), vec2i(textureDimensions(edges)) - 1), 0).r + 0.5); }
 fn has(place: vec2i, edge: u32) -> f32 { return f32((edges_at(place) & edge) != 0); }
 
 const FARTHEST = 32;
@@ -164,34 +163,38 @@ fn shares_beside_diagonal(place: vec2i, way: vec2i) -> vec2f {
   return select(areas.yx, areas, rises);
 }
 
-// What the pixel gets from the one above it and gives to it, and the same for the one on its left, as far as `sides` asks for them. Where a diagonal goes through the pixel, it
-// mixes only up and down.
-fn shares_of(place: vec2i, sides: u32) -> vec4f {
+// What each pixel gets from the one above it and gives to it, and the same for the one on its left.
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let place = vec2i(at.xy);
   let own = edges_at(place);
-  if ((own & sides) == 0) { return vec4f(0); }
-  var shares = vec4f(0);
+  if (own == 0) { return vec4f(0); }
+  var both = vec4f(0);
   if ((own & TOP) != 0) {
     let diagonal = shares_beside_diagonal(place, vec2i(1, -1)) + shares_beside_diagonal(place, vec2i(-1, -1));
     if (any(diagonal != vec2f(0))) { return vec4f(diagonal, 0, 0); }
-    if ((sides & TOP) != 0) { shares = vec4f(shares_beside(place, TOP, vec2i(1, 0)), 0, 0); }
+    both = vec4f(shares_beside(place, TOP, vec2i(1, 0)), 0, 0);
   }
-  if ((own & sides & LEFT) != 0) { shares = vec4f(shares.xy, shares_beside(place, LEFT, vec2i(0, 1))); }
-  return shares;
+  if ((own & LEFT) != 0) { both = vec4f(both.xy, shares_beside(place, LEFT, vec2i(0, 1))); }
+  return both;
 }
+//#end
 
+//#if THIRD
+fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2i(0), vec2i(textureDimensions(frame)) - 1), 0); }
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let place = vec2i(at.xy);
-  let own = at_pixel(place).rgb;
-  let here = shares_of(place, TOP | LEFT);
-  let up_and_down = vec2f(here.x, shares_of(place + vec2i(0, 1), TOP).y);
-  let left_and_right = vec2f(here.z, shares_of(place + vec2i(1, 0), LEFT).w);
+  let own = at_pixel(place);
+  let here = textureLoad(shares, place, 0);
+  let last = vec2i(textureDimensions(shares)) - 1;
+  let below = select(textureLoad(shares, min(place + vec2i(0, 1), last), 0).y, 0, place.y == last.y);
+  let right = select(textureLoad(shares, min(place + vec2i(1, 0), last), 0).w, 0, place.x == last.x);
   // The side with the larger share decides whether the pixel mixes with those above and below it, or with those beside it.
-  let is_beside = max(left_and_right.x, left_and_right.y) > max(up_and_down.x, up_and_down.y);
-  let share = select(up_and_down, left_and_right, is_beside);
+  let is_beside = max(here.z, right) > max(here.x, below);
+  let share = select(vec2f(here.x, below), vec2f(here.z, right), is_beside);
   let sum = share.x + share.y;
-  if (sum < 0.00001) { return vec4f(own, 1); }
+  if (sum < 0.00001) { return vec4f(own.rgb, 1); }
   let way = select(vec2i(0, 1), vec2i(1, 0), is_beside);
-  let mixed = share.x * mix(own, at_pixel(place - way).rgb, share.x) + share.y * mix(own, at_pixel(place + way).rgb, share.y);
+  let mixed = share.x * mix(own.rgb, at_pixel(place - way).rgb, share.x) + share.y * mix(own.rgb, at_pixel(place + way).rgb, share.y);
   return vec4f(mixed / sum, 1);
 }
 //#end
