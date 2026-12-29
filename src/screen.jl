@@ -504,8 +504,13 @@ function may_rest(screen)
     is_busy = time() - screen.changed < 1 || time() < screen.next_try
     return !is_busy && !needs_ticks(Makie.events(screen.scene))
 end
-# Another thread can change the figure before the window rests.
-start_rest!(screen) = (@atomic screen.window.rests = true; (@atomic screen.description.changed) && Desktop.end_rest!(screen.window))
+function start_rest!(screen)
+    Desktop.rest!(screen.drawing)
+    @atomic screen.window.rests = true
+    ## Another thread can change the figure before the window rests.
+    (@atomic screen.description.changed) && Desktop.end_rest!(screen.window)
+    return
+end
 # Makie's 3D camera listens to the ticks too, but moves only while the user holds a key.
 needs_ticks(events) = any(((_, listener),) -> !(listener isa Makie.CameraLift) || !isempty(events.keyboardstate), events.tick.listeners)
 # Start again after a failure. Until then the window keeps its last frame.

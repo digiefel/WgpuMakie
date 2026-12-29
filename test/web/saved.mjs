@@ -346,6 +346,9 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   check('the graphics card gets each list of commands that a figure begins', begun > 0 && begun === handedIn, begun, handedIn)
   // What a viewer of its own has on the graphics card. A texture or a buffer without `destroy` stays there until the browser collects its garbage.
   const memory = await page.evaluate(async () => {
+    const pause = () => new Promise(done => setTimeout(done, 3500))
+    // The figures of a webpage share textures, and those of the figures above would not be counted here.
+    await pause()
     const { open } = await import('./figures/viewer.js'), { prototype } = GPUDevice, { createTexture, createBuffer } = prototype, textures = new Set(), buffers = new Map()
     const keep = (list, add, thing) => { const { destroy } = thing; add(thing); thing.destroy = () => { list.delete(thing); destroy.call(thing) }; return thing }
     prototype.createTexture = function (settings) { return keep(textures, texture => textures.add(texture), createTexture.call(this, settings)) }
@@ -359,8 +362,9 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     await viewer.compile(before, after)
     await drawn(before)
     const compiled = textures.size
-    const pause = () => new Promise(done => setTimeout(done, 3500))
     await pause()
+    // A shader that is ready late draws one more frame.
+    for (let k = 0; k < 50 && textures.size; k++) await new Promise(done => setTimeout(done, 100))
     const resting = textures.size
     const other = await open(Object.assign(document.createElement('canvas'), { width: 400, height: 300 })), same = await other.load('before.html')
     await drawn(before)

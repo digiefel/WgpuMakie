@@ -22,6 +22,8 @@ struct Figure <: Record
     # Whether the window shows the figure as the core knows it, and whether drawing it failed.
     drawn::Bool
     failed::Bool
+    # Whether nothing changes in the figure, so that it needs its textures only for the frame that is still to come.
+    rests::Bool
 end
 
 "Make a figure for windows and pictures with the format of `screen`."
@@ -29,7 +31,7 @@ function open_figure(card::At{Card}, screen::At{Screen})
     figure = At{Figure}(take(sizeof(Figure)))
     address(figure) == 0 && fault()
     store!(address(figure.region), Region())
-    store!(address(figure), Figure(card, open_core(card.largest_buffer, card.mixes_values, isempty(card.shared)), open_runner(card, screen), Region(), Items{UInt8}(figure.region), false, false))
+    store!(address(figure), Figure(card, open_core(card.largest_buffer, card.mixes_values, isempty(card.shared)), open_runner(card, screen), Region(), Items{UInt8}(figure.region), false, false, false))
     return figure
 end
 "Give back all that the figure has. No window may show it any more."
@@ -85,9 +87,26 @@ Read a message of `bytes` bytes about the figure `state`. `arrays` is the addres
 function tell!(figure::At{Figure}, state::Int, message::Address, bytes::Int, arrays::Address, count::Int)
     lock_for!(figure)
     works = run!(figure, At{Screen}(0), read!(figure.core, message, bytes, state).items, arrays, count)
-    figure.drawn = false
+    figure.drawn = figure.rests = false
     unlock_for!(figure)
     return works
+end
+
+"""
+Give back the textures that the figure needs only while it changes. If its window still has to draw it, this happens again after that frame.
+"""
+function rest!(figure::At{Figure})
+    lock_for!(figure)
+    figure.rests = true
+    drop_textures!(figure)
+    unlock_for!(figure)
+    return nothing
+end
+function drop_textures!(figure::At{Figure})
+    run!(figure, At{Screen}(0), drop_frame!(figure.core, false).items)
+    ## wgpu frees the memory of a texture when it looks at what the graphics card has finished, and without a next frame it wouldn't look.
+    C.wgpuDevicePoll(figure.card.device, 0x00000000, C_NULL)
+    return nothing
 end
 
 "Draw a moment between two states of the figure, as `draw_between!` of the core does."

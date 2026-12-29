@@ -1346,6 +1346,35 @@ end
     end
 end
 
+@testset "A figure that rests has no textures of the size of the frame, and draws the same frame again" begin
+    fig = Figure(size = (400, 200))
+    lines!(Axis(fig[1, 1]), cumsum(randn(Makie.Random.Xoshiro(1), 5000)))
+    scatter!(LScene(fig[1, 2]), rand(Makie.Random.Xoshiro(1), Point3f, 100); color = (:blue, 0.5), transparency = true)
+    viewer = OpenViewer(fig, 1000)
+    (; core, figure, picture) = viewer
+    alive = Set{UInt32}()
+    function run!(words, arrays...)
+        at = 1
+        while at < length(words)
+            words[at] == UInt32(ViewerCore.TEXTURE) && push!(alive, words[at + 2])
+            words[at] == UInt32(ViewerCore.DROP_TEXTURE) && delete!(alive, words[at + 2])
+            at += 2 + words[at + 1]
+        end
+        Desktop.run!(figure, picture, words, arrays...)
+    end
+    run!(ViewerCore.read!(core, copy(describe!(viewer.description, fig))).words, viewer.description.new_arrays)
+    draw_frame!() = (run!(ViewerCore.draw!(core, 400, 200, 1.0f0).words); copy(Desktop.pixels(picture)))
+    ## The first frame tells which pieces are hidden.
+    draw_frame!()
+    seen = draw_frame!()
+    ## A click asks for the number of what it hits.
+    run!(ViewerCore.draw_numbers!(core, 400, 200, 1.0f0, (1, 1, 1, 1)).words)
+    @test length(alive) > 4
+    run!(ViewerCore.drop_frame!(core, false).words)
+    @test isempty(alive)
+    @test draw_frame!() == seen
+end
+
 @testset "The core works without a graphics card and never gets a large array" begin
     function described(count)
         fig, scene = pixels_scene()
