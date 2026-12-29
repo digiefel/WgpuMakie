@@ -14,9 +14,9 @@ struct TestViewer
     figure::Desktop.Figure
     picture::Desktop.Picture
 end
-function TestViewer(fig; px = 1)
+function TestViewer(fig; px = 1, fxaa = true)
     picture = Desktop.Picture(DEVICE, (px .* size(fig.scene))...)
-    return TestViewer(Description(), Desktop.Figure(DEVICE, picture), picture)
+    return TestViewer(Description(; fxaa), Desktop.Figure(DEVICE, picture), picture)
 end
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
@@ -24,9 +24,11 @@ function draw!(viewer::TestViewer, fig; px = 1)
     bytes = copy(describe!(viewer.description, fig))
     Desktop.tell!(viewer.figure, bytes, viewer.description.new_arrays)
     Desktop.draw!(viewer.figure, viewer.picture, px)
-    return (; picture = Desktop.pixels(viewer.picture), bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
+    ## The opacity of a frame shows nowhere, and only tells `smooth.wgsl` which edges are soft already.
+    colors = map(((r, g, b, _),) -> (r, g, b, 0xff), Desktop.pixels(viewer.picture))
+    return (; picture = colors, bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
-picture(fig; px = 1) = draw!(TestViewer(fig; px), fig; px).picture
+picture(fig; px = 1, fxaa = true) = draw!(TestViewer(fig; px, fxaa), fig; px).picture
 
 rgb(color) = round.(Int, 255 .* (Makie.red(color), Makie.green(color), Makie.blue(color)))
 is_color(pixel, color) = maximum(abs.(Int.(pixel[1:3]) .- rgb(Makie.to_color(color)))) <= 3
@@ -1351,4 +1353,44 @@ end
     (small, few), (large, many) = described(10), described(1_000_000)
     @test large == small
     @test many - few == 999_990 * sizeof(Point2f)
+end
+
+@testset "The edges of a mesh are smooth unless `fxaa` is off" begin
+    draw(; everywhere = true, options...) = begin
+        fig, scene = pixels_scene()
+        mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = :black, options...)
+        return picture(fig; fxaa = everywhere)
+    end
+    count_mixed(seen) = count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), seen)
+    @test count_mixed(draw()) > 100
+    @test count_mixed(draw(; fxaa = false)) == count_mixed(draw(; everywhere = false)) == 0
+    ## Half of the pixels at an edge get darker, and the others get lighter.
+    ink(seen) = sum(pixel -> 1 - pixel[1] / 255, seen)
+    @test ink(draw()) ≈ ink(draw(; fxaa = false)) rtol = 0.01
+end
+
+@testset "A bar keeps its sharp corners" begin
+    fig, scene = pixels_scene()
+    poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)
+    seen = picture(fig)
+    @test count_color(seen, :blue) == 40 * 50
+    @test count_color(seen, :white) == 100 * 100 - 40 * 50
+end
+
+@testset "No background shows between the contents of an axis and its frame" begin
+    fig = Figure(size = (200, 200))
+    ax = Axis(fig[1, 1]; spinewidth = 2.5)
+    heatmap!(ax, zeros(2, 2); colormap = [:black, :black], colorrange = (0, 1))
+    seen = picture(fig)
+    middle = [pixel[1] for pixel in seen[:, 100]]
+    dark = findall(<(20), middle)
+    @test length(dark) > 100
+    @test all(<(20), middle[first(dark):last(dark)])
+end
+
+@testset "The pixels of a heatmap are not smoothed" begin
+    ## The background of the axis is a polygon, whose edges are smoothed.
+    fig = Figure(size = (200, 200))
+    heatmap!(Axis(fig[1, 1]), [isodd(i * j) for i in 1:50, j in 1:50])
+    @test picture(fig) == picture(fig; fxaa = false)
 end

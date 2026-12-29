@@ -175,6 +175,14 @@ fn picture_at(uv: vec2f) -> vec4f {
 // Give the pixel a color at a depth from 0 to 1.
 fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
   // The color is multiplied by its opacity already.
+  //#if TWICE
+  // First comes the inside of the pieces, which hides what lies behind, and then come their edges.
+  //#if SEE_THROUGH
+  if (color.a >= 0.99) { discard; }
+  //#else
+  if (color.a < 0.99) { discard; }
+  //#end
+  //#end
   (*out).color = vec4f(color.rgb * color.a, color.a);
   //#if TRANSPARENCY
   // What is near counts more in the mean of the colors.
@@ -209,9 +217,6 @@ struct Painted {
   //#if DEPTH
   @builtin(frag_depth) depth: f32,
   //#end
-  //#if HARD
-  @builtin(sample_mask) samples: u32,
-  //#end
 }
 
 //#if NUMBERS
@@ -220,14 +225,3 @@ fn numbered(piece: u32) -> vec2u { return vec2u(u32(plot.number), piece); }
 const FAINT = 0.1;
 //#end
 
-//#if HARD
-// The four places in a pixel where the graphics card keeps a color and a depth, in pixels from its center. A marker
-// without transparency covers some of them and leaves the others. So the background doesn't show between two
-// that overlap, whatever the order they are drawn in.
-const SAMPLES_X = vec4f(-0.125, 0.375, -0.375, 0.125);
-const SAMPLES_Y = vec4f(-0.375, -0.125, 0.125, 0.375);
-fn mask(covers: vec4<bool>) -> u32 {
-  let bits = select(vec4u(0), vec4u(1, 2, 4, 8), covers);
-  return bits.x | bits.y | bits.z | bits.w;
-}
-//#end

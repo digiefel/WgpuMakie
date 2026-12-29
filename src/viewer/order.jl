@@ -261,8 +261,7 @@ end
 #     1,000,000 of 3 pixels                    26                   10.4
 #     1,000,000 of 9 pixels                    74                   11.8
 #
-# The texture has one color for a pixel and the frame has four, so the edges of a mesh or a surface are less smooth on it. That is why small plots stay in the
-# other order. The texture takes 12 bytes for each pixel.
+# The texture takes 12 bytes for each pixel, so small plots stay in the other order.
 
 # The fewest markers, segments and small spheres that are drawn in this way.
 const FEWEST_NEAREST_FIRST = 20_000
@@ -315,7 +314,7 @@ end
 # Draw the pieces on their texture. With `takes_depths`, they stay behind what the frame has already.
 @noinline function draw_nearest_first!(core::At{Core}, ordering::At{Ordering}, takes_depths::Bool)
     list = core.commands
-    render!(list, Attachment(DEEP_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = DEEP_COUNTERS, far = ordering.layers)
+    render!(list, Attachment(DEEP_COLORS, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = DEEP_COUNTERS, far = ordering.layers)
     if takes_depths
         viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
         draw!(list, deep_pipeline!(core, SECOND), DEPTHS_GROUP, 3)
@@ -334,11 +333,11 @@ function deep_pipeline!(core::At{Core}, step::Features)
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
     text!(empty!(core.shader), NEWEST, step)
-    depths = Binding(READS_DEPTH_SAMPLES, FRAGMENT)
+    depths = Binding(READS_DEPTH, FRAGMENT)
     if step == SECOND
         pipeline!(core.commands, id, core.shader, (depths,); targets = (Target(RGBA16, UNDERLIE),), topology = TRIANGLES, depth = Depth(DEEP_FORMAT, ALWAYS, true))
     else
-        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT), depths); targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4)
+        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, SOFTLY),), topology = TRIANGLES)
     end
     return id
 end
@@ -366,8 +365,8 @@ function has_others(core::At{Core}, group::Group)
     return false
 end
 
-# Draw the plots of a group that something shows through, after all others. If the group `is_split`, that needs another pass, the last one that draws on `resolved`.
-function draw_see_through!(core::At{Core}, group::Group, number::Int, is_split::Bool, resolved::UInt32)
+# Draw the plots of a group that something shows through, after all others. If the group `is_split`, that needs another pass.
+function draw_see_through!(core::At{Core}, group::Group, number::Int, is_split::Bool)
     list = core.commands
     number == 0 && return draw!(core, group, SEE_THROUGH_PASS)
     ordering = core.orderings[number]
@@ -375,13 +374,13 @@ function draw_see_through!(core::At{Core}, group::Group, number::Int, is_split::
     if is_split
         if !core.has_deep_over_group
             group!(list, DEPTHS_GROUP, deep_pipeline!(core, SECOND), Level(PICTURE_DEPTHS, 0))
-            group!(list, DEEP_OVER_GROUP, deep_pipeline!(core, THIRD), Level(DEEP_COLORS, 0), Level(PICTURE_DEPTHS, 0))
+            group!(list, DEEP_OVER_GROUP, deep_pipeline!(core, THIRD), Level(DEEP_COLORS, 0))
             core.has_deep_over_group = true
         end
         draw_nearest_first!(core, ordering, true)
-        render!(list, Attachment(PICTURE_COLORS, resolved, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+        render!(list, Attachment(frame_colors(core), false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
         viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
-        draw!(list, deep_pipeline!(core, THIRD), DEEP_OVER_GROUP, 3, 2)
+        draw!(list, deep_pipeline!(core, THIRD), DEEP_OVER_GROUP, 3)
         return nothing
     end
     core.has_deep_group || group!(list, DEEP_GROUP, newest_pipeline!(core), Level(DEEP_COLORS, 0))

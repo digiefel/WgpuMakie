@@ -3,17 +3,17 @@
 // the arguments.
 
 const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'stencil8', 'depth24plus-stencil8', 'r8unorm']
-const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
+const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, fade = { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
 // `TAKES_TURNS` and `ONE_FRAME` of `commands.jl`.
 const TAKES_TURNS = 0x10000, ONE_FRAME = 0x10000
-const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }]
+const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }, { color: over, alpha: fade }]
 // How a pixel compares 0 with its counter, for the last five tests of `DepthTest`. With the last two, only the front of a triangle counts.
 const COUNTS_DOWN = { compare: 'less', passOp: 'decrement-clamp' }
 const COUNTERS = { 3: COUNTS_DOWN, 4: { compare: 'equal' }, 5: COUNTS_DOWN, 6: COUNTS_DOWN, 7: COUNTS_DOWN }
 const READS = [
   { buffer: { type: 'uniform' } }, { buffer: { type: 'read-only-storage' } }, { buffer: { type: 'storage' } }, { texture: {} },
-  { texture: { sampleType: 'depth' } }, { texture: { sampleType: 'depth', multisampled: true } },
-  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} }, { texture: { multisampled: true, sampleType: 'unfilterable-float' } },
+  { texture: { sampleType: 'depth' } },
+  { texture: { viewDimension: '3d' } }, { storageTexture: { format: 'r32float', viewDimension: '3d' } }, { sampler: {} },
 ]
 
 /** The graphics card, which all figures share. */
@@ -192,8 +192,8 @@ export class Host {
 function DROP_BUFFER([id]) { this.forgetReaders(id, this.buffers.get(id)?.reduce((bytes, { size }) => bytes + size, 0)); this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
 function DROP_TEXTURE([id]) {
   const { texture } = this.textures.get(id) ?? {}
-  // Most have 4 bytes for each of their samples.
-  this.forgetReaders(id, texture && 4 * texture.width * texture.height * texture.depthOrArrayLayers * texture.sampleCount)
+  // Most have 4 bytes for each pixel.
+  this.forgetReaders(id, texture && 4 * texture.width * texture.height * texture.depthOrArrayLayers)
   letGo(texture)
   this.textures.delete(id)
 }
@@ -217,19 +217,19 @@ const OPERATIONS = [
   },
   function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffer(id)) },
   DROP_BUFFER,
-  function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
+  function TEXTURE([id, width, height, depth, format, usage, mipLevelCount]) {
     DROP_TEXTURE.call(this, [id])
-    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff, mipLevelCount }
+    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, usage: usage & 0xffff, mipLevelCount }
     const texture = usage & ONE_FRAME ? borrow(this.device, settings) : this.device.createTexture(settings)
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
   DROP_TEXTURE,
   function RENDER_PIPELINE(words) {
-    const [topology, count, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
-    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[18 + 2 * i]] ?? this.format, blend: BLENDS[words[19 + 2 * i]] }))
-    const at = 18 + 2 * targets
+    const [topology, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
+    const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[17 + 2 * i]] ?? this.format, blend: BLENDS[words[18 + 2 * i]] }))
+    const at = 17 + 2 * targets
     this.compile(words[0], words, at, at + 1 + 2 * words[at], (layout, module) => this.device.createRenderPipelineAsync({
-      layout, multisample: { count }, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
+      layout, primitive: { topology: topology ? 'triangle-strip' : 'triangle-list' },
       depthStencil: format ? { format: FORMATS[format], depthCompare: ['always', 'less', 'less-equal', 'always', 'always', 'less-equal', 'always', 'less-equal'][test], depthWriteEnabled: !!depthWriteEnabled, stencilFront: COUNTERS[test], stencilBack: test > 5 ? { compare: 'less' } : COUNTERS[test] } : undefined,
       // All corners get the same number, because the next one is 0 bytes further.
       vertex: { module, entryPoint: 'vs', buffers: hasRuns ? [{ arrayStride: 0, stepMode: 'instance', attributes: [{ format: 'uint32', offset: 0, shaderLocation: 0 }] }] : [] }, fragment: { module, entryPoint: 'fs', targets: colors },
@@ -271,11 +271,11 @@ const OPERATIONS = [
     this.end()
     const words = new Uint32Array(floats.buffer, floats.byteOffset, floats.length), NONE = 0xffffffff
     const colorAttachments = Array.from({ length: count }, (_, i) => {
-      const at = 4 + 7 * i, [texture, resolved, cleared] = words.subarray(at)
-      return { view: this.view(texture), resolveTarget: resolved === NONE ? undefined : this.view(resolved), clearValue: [...floats.subarray(at + 3, at + 7)], loadOp: cleared ? 'clear' : 'load', storeOp: resolved === NONE ? 'store' : 'discard' }
+      const at = 4 + 6 * i, [texture, cleared] = words.subarray(at)
+      return { view: this.view(texture), clearValue: [...floats.subarray(at + 2, at + 6)], loadOp: cleared ? 'clear' : 'load', storeOp: 'store' }
     })
     const format = this.textures.get(depth)?.texture.format
-    const depthStencilAttachment = depth === NONE ? undefined : format === 'depth24plus-stencil8' ? { view: this.view(depth), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard', stencilClearValue: floats[2], stencilLoadOp: 'clear', stencilStoreOp: 'discard' } : format === 'stencil8' ? { view: this.view(depth), stencilClearValue: floats[2], stencilLoadOp: clears ? 'clear' : 'load', stencilStoreOp: 'store' } : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: colorAttachments[0].resolveTarget ? 'discard' : 'store' }
+    const depthStencilAttachment = depth === NONE ? undefined : format === 'depth24plus-stencil8' ? { view: this.view(depth), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard', stencilClearValue: floats[2], stencilLoadOp: 'clear', stencilStoreOp: 'discard' } : format === 'stencil8' ? { view: this.view(depth), stencilClearValue: floats[2], stencilLoadOp: clears ? 'clear' : 'load', stencilStoreOp: 'store' } : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: 'store' }
     this.pass = this.encoder.beginRenderPass({ colorAttachments, depthStencilAttachment })
   },
   function VIEWPORT(words, floats) {

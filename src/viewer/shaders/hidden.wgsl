@@ -98,7 +98,7 @@ fn is_visible(piece: u32) -> bool {
     high = max(high, at);
     nearest = min(nearest, corner.z / corner.w);
   }
-  // The places in a pixel where the graphics card keeps a color lie up to half a pixel from its center.
+  // A piece colors the pixels whose center it covers. The half pixel is for the rounding of the graphics card.
   let reach = piece_reach(piece) + 0.5;
   low -= reach;
   high += reach;

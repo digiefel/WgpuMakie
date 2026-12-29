@@ -77,6 +77,7 @@ function pair_parts!(core::At{Core}, between::At{Between})
         push!(between.buffers, plot.lengths.buffer)
         push!(between.groups, plot.group)
         push!(between.groups, plot.numbers_group)
+        push!(between.groups, plot.inside_group)
         foreach(group -> push!(between.groups, group), plot.lengths.groups)
         selection = plot.selection
         foreach(id -> push!(between.buffers, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
@@ -360,7 +361,7 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     plot.scene = (k == 0 ? a : b).scenes[from.scene].place_between
     ## At the same height, what disappears lies below what appears.
     plot.order = 2from.order - (k == 0)
-    plot.overdraw, plot.transparency = from.overdraw, from.transparency
+    plot.overdraw, plot.transparency, plot.fxaa = from.overdraw, from.transparency, from.fxaa
     plot.opaque = i != 0 && k != 0 && from.opaque && a.plots[i].opaque
     plot.plane = from.plane
     ## For a new transition that begins at a moment of this one.
@@ -482,7 +483,7 @@ function mix_array!(core::At{Core}, between::At{Between}, one::At{ArrayPart}, ot
     size = length(one) > length(other) ? one.size : other.size
     source = Source(other.source.element, max(one.source.width, other.source.width, plot == 0 ? 0 : 3))
     array = new_array!(core, between, source, size, other.dims)
-    features = source.element == BYTES ? COLORS : plot == 0 ? Features(0) : POINTS
+    features = source.element == BYTES ? SECOND : plot == 0 ? Features(0) : FIRST
     mix = Mix(new_id!(core), new_id!(core), mix_pipeline!(core, features), (length(one), length(other), length(array)),
         (one.source.width, other.source.width, source.width), plot, (one, other, array), one.made + other.made)
     push!(between.mixes, mix)

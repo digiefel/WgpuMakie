@@ -305,7 +305,24 @@ function are_small_balls(core::At{Core}, scene::At{Scene}, plot::At{Plot})
 end
 
 # Whether nothing shows through a piece of the plot, not even at its edges. On a texture of its own, a plot has soft edges.
-hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && can_hide(core, plot)
+hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_soft(core, plot) && can_hide(core, plot)
+# Whether an opaque plot has soft edges, which its shader computes. The others have one color for each pixel, and `smooth.wgsl` smooths them, for two reasons:
+# what lies behind them has to be hidden completely, or they are too many.
+function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
+    kind = KINDS[plot.kind]
+    kind.pieces in (EACH_POINT, EACH_SEGMENT) || return false
+    way == WITH_FEWER_POINTS && return true
+    ## Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`, and between two soft edges
+    ## the background would show. `FastPixel()` asks for hard edges.
+    kind.pieces == EACH_POINT && features_of(core, plot, ALL_PIECES) & SOLID != 0 &&
+        (space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL) && return false
+    ## A large line in a plane has soft edges too: see "Plots from the newest piece on".
+    is_line = kind.pieces == EACH_SEGMENT
+    is_line && plot.is_flat && return way == ALL_PIECES
+    ## A soft marker in space is drawn twice, which takes too long for many. A test that compares a plot in parts with the whole one needs hard edges in both.
+    most = core.fewest_pieces > 0 ? MANY_LAYERS : is_line ? MOST_PIECES : LARGE_REVERSED
+    return way == ALL_PIECES && count_pieces(core, plot) < most
+end
 function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
@@ -567,7 +584,7 @@ function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Feat
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
 list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST_BINDINGS)
-farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH_SAMPLES, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, Features(0), (Binding(READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
@@ -804,19 +821,6 @@ function is_next(core::At{Core}, group::Group, one::At{Plot}, other::At{Plot})
     end
     return true
 end
-# The last round with a plot of the group.
-function last_round(core::At{Core}, group::Group)
-    last = 0
-    for i in core.figure.order
-        scene = core.figure.scenes[i]
-        scene.group == group.scene || continue
-        for k in scene.plots
-            is_in(group, scene, core.figure.plots[k]) && (last = max(last, core.figure.plots[k].round))
-        end
-    end
-    return last
-end
-
 # Draw the plots of a round on their texture, the last plot first. If the frame has only one round, the texture keeps the plots of all scenes that
 # look the same as in the last frame.
 @noinline function draw_round!(core::At{Core}, round::Int)
@@ -855,7 +859,7 @@ end
             plot.round == round || continue
             count = count_pieces(core, plot)
             if before == 0 || starts !== nothing || pieces + count > MOST_AT_ONCE
-                colors = Attachment(NEWEST_COLORS, NOTHING, empties, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
+                colors = Attachment(NEWEST_COLORS, empties, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
                 if starts !== nothing
                     render!(list, colors; depth = NEWEST_COUNTERS, far = starts)
                 else
@@ -887,7 +891,7 @@ function newest_pipeline!(core::At{Core})
     put!(core.pipelines, UInt64(UNDER), Int(id))
     text!(empty!(core.shader), NEWEST, Features(0))
     pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),);
-        targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4, depth = Depth(DEPTH32, AS_NEAR, false))
+        targets = (Target(SCREEN_FORMAT, SOFTLY),), topology = TRIANGLES, depth = Depth(DEPTH32, AS_NEAR, false))
     return id
 end
 # Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0. `format` is that of the counters.

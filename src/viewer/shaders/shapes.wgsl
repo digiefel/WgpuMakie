@@ -1,5 +1,5 @@
-// A marker without transparency is drawn as the triangles that fill its shape: two for a square, and those of `triangles` for
-// any other shape with straight sides, such as a hexagon. The graphics card finds which of the four places in a pixel they cover, so the shader for
+// A marker without transparency and soft edges is drawn as the triangles that fill its shape: two for a square, and those of `triangles` for
+// any other shape with straight sides, such as a hexagon (see `is_soft` in `large.jl`). The graphics card finds which pixels they cover, so the shader for
 // the pixels only has to give the color.
 //
 // Any other marker, such as a circle or one with a stroke, and a letter are a rectangle at a point. The shader for the pixels computes what the shape
@@ -162,7 +162,7 @@ fn corner_of(i: u32, number: u32) -> Corner {
   //#else
   if (lacks(CURVES)) {
     // The rectangle fits the shape tightly, which leaves fewer empty pixels: with many markers above each other, that halves the time. The
-    // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other samples.
+    // graphics card rounds the corners to a small part of a pixel, so on another rectangle the edge of the shape can cover other pixels.
     local = (side - 0.5) * (plot.filled + 2 * room / out.pixels);
     //#if COUNTS
     // The largest square inside of a circle. With 0.8 of the diameter and not 0.71, its corners stick out, and a smooth dense curve gets holes again. The
@@ -345,10 +345,8 @@ fn fill_color(in: Corner) -> vec4f {
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   //#if ROUND
-  let x = (in.at.x - in.circle.x + SAMPLES_X) * in.circle.z;
-  let y = (in.at.y - in.circle.y + SAMPLES_Y) * in.circle.w;
-  out.samples = mask(x * x + y * y < vec4f(1));
-  if (out.samples == 0) { discard; }
+  let away = (in.at.xy - in.circle.xy) * in.circle.zw;
+  if (dot(away, away) >= 1) { discard; }
   out.color = vec4f(in.color.rgb, 1);
   //#else
   to_right = dpdx(in.uv);
@@ -361,44 +359,16 @@ fn fill_color(in: Corner) -> vec4f {
   // The stroke lies outside the shape, or inside it if its width is negative.
   let stroke = plot.strokewidth * scene.px;
 
-  // A soft edge needs the center of the pixel, and a hard one the four places where the graphics card keeps a color. One loop does both, because the graphics
-  // card then has the long code of the outlines only once.
-  var places = 1u;
-  var aside_x = vec4f(0);
-  var aside_y = vec4f(0);
+  let here = covered_at(in, in.uv);
   //#if HARD
   if (uses(HARD)) {
-    places = 4;
-    aside_x = SAMPLES_X;
-    aside_y = SAMPLES_Y;
-  }
-  // A marker without a color is a hole inside its stroke.
-  let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
-  var samples = 0u;
-  var on_fill = 0.0;
-  var on_stroke = 0.0;
-  //#end
-  var here: Covered;
-  for (var k = 0u; k < places; k++) {
-    here = covered_at(in, in.uv + to_right * aside_x[k] + to_below * aside_y[k]);
-    //#if HARD
-    if (here.inside > -max(stroke, 0) && here.inside < hole) {
-      samples |= 1u << k;
-      if (here.inside < max(-stroke, 0)) { on_stroke += 1; } else { on_fill += 1; }
-    }
-    //#end
-  }
-  //#if HARD
-  if (uses(HARD)) {
-    if (samples == 0) { discard; }
-    out.samples = samples;
-    out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, on_stroke / (on_stroke + on_fill)), 1);
+    // A marker without a color is a hole inside its stroke.
+    let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
+    if (here.inside <= -max(stroke, 0) || here.inside >= hole) { discard; }
+    out.color = vec4f(select(fill.rgb, strokecolor_at(in.piece).rgb, here.inside < max(-stroke, 0)), 1);
   }
   //#else
   if (lacks(HARD)) {
-    //#if HARD
-    out.samples = 15;
-    //#end
     //#if WRITTEN
     var color = vec4f(fill.rgb, fill.a * written(in));
     //#else
@@ -406,6 +376,8 @@ fn fill_color(in: Corner) -> vec4f {
     var color = vec4f(fill.rgb, fill.a * here.share);
     //#if RIM
     if (stroke != 0) {
+      // The stroke covers the edge of the fill.
+      color.a = select(0.0, fill.a, inside > -0.7072 || stroke < 0);
       let on_stroke = soft_step(min(-stroke, 0), inside) - soft_step(max(-stroke, 0), inside);
       let line = strokecolor_at(in.piece);
       let behind = select(color, vec4f(line.rgb, 0), inside < -0.5 * stroke);

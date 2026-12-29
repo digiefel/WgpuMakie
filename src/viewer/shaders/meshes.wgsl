@@ -152,25 +152,7 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
-  //#if HARD
-  let start_x = dpdx(in.start);
-  let start_y = dpdy(in.start);
-  let way_x = dpdx(in.way);
-  let way_y = dpdy(in.way);
-  var hits: vec4<bool>;
-  for (var i = 0; i < 4; i++) {
-    hits[i] = is_hit(in.start + SAMPLES_X[i] * start_x + SAMPLES_Y[i] * start_y, in.way + SAMPLES_X[i] * way_x + SAMPLES_Y[i] * way_y);
-  }
-  out.samples = mask(hits);
-  if (out.samples == 0) { discard; }
-  //#if UNDER
-  // The texture has one color for a pixel, so the edge of the sphere is fainter there.
-  let share = dot(select(vec4f(0), vec4f(0.25), hits), vec4f(1));
-  out.samples = 15;
-  //#end
-  //#else
   if (!is_hit(in.start, in.way)) { discard; }
-  //#end
   // At the edge, the ray through the middle of the pixel can miss the sphere, and then the pixel shows the place next to it.
   let nearest = nearest_to_center(in.start, in.way);
   let inside = sqrt(max(1 - dot(nearest, nearest), 0)) * normalize(in.way);
@@ -203,9 +185,6 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   //#if NUMBERS
   if (color.a <= FAINT) { discard; }
   //#end
-  //#end
-  //#if UNDER
-  color.a *= share;
   //#end
   paint(&out, color, out.depth);
   return out;

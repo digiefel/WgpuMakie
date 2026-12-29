@@ -1,8 +1,7 @@
 // A line is drawn as one strip of triangles for each segment, in one of two ways.
 //
-// `SOLID`: nothing shows through the line, or it has only separate segments without dashes, such as the lines of a grid. Its triangles have the shape of
-// the segment with its round ends, and the graphics card finds which of the four places in a pixel they cover. Segments of an opaque line overlap where
-// they join, which doesn't show:
+// `SOLID`: a large opaque line. Its triangles have the shape of the segment with its round ends, and the graphics card finds which pixels they cover.
+// Segments overlap where they join, which doesn't show:
 //
 //          3────────────────────────────5
 //        ╱ │                            │ ╲       a segment and its corners in their order. A wider line has more corners, so that its
@@ -11,7 +10,7 @@
 //        ╲ │                            │ ╱
 //          2────────────────────────────4
 //
-// Otherwise the line has transparency or dashes. Then each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
+// In any other line, each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
 // dashes. The segments share a joint in such a way that no pixel gets the color twice:
 //
 //      a gentle turn: both segments end at the same cut       a sharp turn: both have round ends, and each pixel belongs
@@ -322,16 +321,9 @@ fn share_of(in: Corner) -> f32 {
   //#end
   //#else
   let share = share_of(in);
-  var shown = 1.0;
-  //#if HARD
-  // Of the four places in the pixel, the line gets as many as its share. The others keep their depth, so that what is behind them still shows.
-  out.samples = mask(vec4f(0.125, 0.375, 0.625, 0.875) < vec4f(share));
-  //#else
-  shown = share;
   color.a *= share;
-  //#end
   //#if PAINTED
-  color = repaint(color, shown, in.at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
+  color = repaint(color, share, in.at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
   //#end
   //#end
   color.a *= presence_at(in.point);

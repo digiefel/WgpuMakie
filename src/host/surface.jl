@@ -7,10 +7,10 @@ struct Texture <: Record
     views::Items{C.WGPUTextureView}
 end
 
-function open_texture!(region::At{Region}, card::At{Card}, width, height, format; depth = 0, samples = 1, usage = ViewerCore.ATTACHMENT, levels = 1)
+function open_texture!(region::At{Region}, card::At{Card}, width, height, format; depth = 0, usage = ViewerCore.ATTACHMENT, levels = 1)
     ## A texture with a depth is a box.
     description = make(C.WGPUTextureDescriptor; usage, dimension = depth == 0 ? C.WGPUTextureDimension_2D : C.WGPUTextureDimension_3D, size = C.WGPUExtent3D(width % UInt32, height % UInt32, max(depth, 1) % UInt32),
-        format, mipLevelCount = levels, sampleCount = samples)
+        format, mipLevelCount = levels, sampleCount = 1)
     given = given!(region, description)
     texture = new!(region, Texture(C.wgpuDeviceCreateTexture(card.device, given), format, Items{C.WGPUTextureView}(region)))
     give_back!(region, given)

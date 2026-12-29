@@ -30,6 +30,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     fps = false,
     folder = nothing,
     transition = 0.0,
+    fxaa = true,
 )
 
 """

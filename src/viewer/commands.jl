@@ -186,12 +186,12 @@ drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 const SCREEN = 0
 const NOTHING = typemax(UInt32)
 
-"Make a texture that the graphics card draws on, with `samples` colors in each pixel."
-function texture!(list, id, width, height, format::Format; samples = 1, usage = ATTACHMENT, levels = 1)
-    return command!(list, TEXTURE, id, width, height, 0, format, samples, usage, levels)
+"Make a texture that the graphics card draws on, for example the colors or the depths of a frame."
+function texture!(list, id, width, height, format::Format; usage = ATTACHMENT, levels = 1)
+    return command!(list, TEXTURE, id, width, height, 0, format, usage, levels)
 end
 "Make a texture with a decimal number in each cell of a box. A shader can fill it, and read values that the graphics card mixes from the cells around a place."
-volume_texture!(list, id, counts) = command!(list, TEXTURE, id, counts, R32, 1, TEXTURE_BINDING | STORAGE_BINDING, 1)
+volume_texture!(list, id, counts) = command!(list, TEXTURE, id, counts, R32, TEXTURE_BINDING | STORAGE_BINDING, 1)
 drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 
 # ## Pipelines
@@ -199,7 +199,7 @@ drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
 # A *pipeline* is a shader compiled for the graphics card, with the settings to draw with it.
 
 # What a shader reads or writes, in the order of the numbers after `@binding`, and the stage that uses it.
-@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_DEPTH READS_DEPTH_SAMPLES READS_VOLUME WRITES_VOLUME MIXES_VALUES READS_SAMPLES NO_ACCESS
+@enum Access::UInt32 READS_UNIFORM READS_BUFFER WRITES_BUFFER READS_TEXTURE READS_DEPTH READS_VOLUME WRITES_VOLUME MIXES_VALUES NO_ACCESS
 const VERTEX, FRAGMENT, COMPUTING = 0x1, 0x2, 0x4
 struct Binding
     access::Access
@@ -208,8 +208,9 @@ end
 
 # How a new color joins the one that is there: replace it, cover it by its opacity, add to it, or go under it,
 # where only as much of the new color shows as the old one lets through. `EMPTY` leaves neither of them, and
-# `LET_THROUGH` as much of the old one as the new color says.
-@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH
+# `LET_THROUGH` as much of the old one as the new color says. `SOFTLY` covers it by the opacity too, and multiplies the old alpha by what the new color lets
+# through: see `smooth.wgsl`.
+@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH SOFTLY
 struct Target
     format::Format
     blend::Blend
@@ -256,8 +257,8 @@ Make a pipeline that draws with the shader `code`, written in WGSL with the func
 host has another pipeline that covers what is `needed`, it takes that one and compiles nothing. The shader itself has a `coverage` that can be larger.
 If the pipeline `has_runs`, each corner gets the number of `start_run!` at `@location(0)`.
 """
-function pipeline!(list, id, code, bindings; targets, topology = STRIP, samples = 1, depth = NO_DEPTH, has_runs = false, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
-    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), halves(needed.with), halves(needed.without), topology, samples, depth.format, depth.test, depth.writes, has_runs)) do
+function pipeline!(list, id, code, bindings; targets, topology = STRIP, depth = NO_DEPTH, has_runs = false, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
+    return command!(list, RENDER_PIPELINE, (id, halves(coverage.class), halves(coverage.with), halves(coverage.without), halves(needed.with), halves(needed.without), topology, depth.format, depth.test, depth.writes, has_runs)) do
         word!(list, length(targets))
         for target in targets
             word!(list, (target.format, target.blend))
@@ -310,18 +311,15 @@ compute!(list) = command!(list, COMPUTE)
 "Run a computation `x` times `y` times `z` times, each time for as many values as its shader says."
 dispatch!(list, pipeline, group, x, y = 1, z = 1) = command!(list, DISPATCH, pipeline, group, x, y, z)
 
-# A texture to draw on. The colors that it has stay, or the picture starts with the color `clear`. The picture is
-# `resolved` into another texture by the mean of the samples of each pixel. After that, the graphics card forgets the samples and
-# their depths, because to save them takes longer than to draw a small figure.
+# A texture to draw on. The colors that it has stay, or the picture starts with the color `clear`.
 struct Attachment
     texture::UInt32
-    resolved::UInt32
     clears::Bool
     clear::NTuple{4, Float32}
 end
-Attachment(texture; resolved = NOTHING, clear = nothing) = attachment(texture, resolved, clear)
-attachment(texture, resolved, ::Nothing) = Attachment(texture, resolved, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
-attachment(texture, resolved, clear) = Attachment(texture, resolved, true, clear)
+Attachment(texture; clear = nothing) = attachment(texture, clear)
+attachment(texture, ::Nothing) = Attachment(texture, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
+attachment(texture, clear) = Attachment(texture, true, clear)
 
 """
 Start to draw on `attachments`, with the depths or counters in the texture `depth` if there is one. They start at
@@ -330,7 +328,7 @@ Start to draw on `attachments`, with the depths or counters in the texture `dept
 function render!(list, attachments...; depth = NOTHING, far = nothing)
     return command!(list, RENDER, (depth, far !== nothing, far === nothing ? 0.0f0 : Float32(far), length(attachments))) do
         for a in attachments
-            word!(list, (a.texture, a.resolved, a.clears, a.clear))
+            word!(list, (a.texture, a.clears, a.clear))
         end
     end
 end

@@ -17,7 +17,7 @@
 # window belongs to the main thread and waits too.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, fxaa)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -40,6 +40,8 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   as [`play!`](@ref) does for a change of one figure. With 0, the next figure shows at once. It also does if it has other axes or
   colorbars than the figure before, if that one showed for less than this time, for example while the user holds a key that goes
   through many figures, and in a browser whose user asked for less motion.
+- `fxaa::Bool = true`: Smooth the jagged edges of meshes, surfaces, polygons and large scatter plots. As in GLMakie, `fxaa = false` in a plot leaves out
+  that plot. Lines, text and small scatter plots have soft edges by themselves. With `false`, a frame takes 4 bytes less for each pixel.
 """
 mutable struct ScreenConfig
     title::String
@@ -51,6 +53,7 @@ mutable struct ScreenConfig
     fps::Bool
     folder::Union{Nothing, String}
     transition::Float64
+    fxaa::Bool
 
     function ScreenConfig(
         title::AbstractString,
@@ -62,6 +65,7 @@ mutable struct ScreenConfig
         fps::Bool = false,
         folder::Union{Nothing, AbstractString} = nothing,
         transition::Real = 0,
+        fxaa::Bool = true,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         transition >= 0 || throw(ArgumentError("A transition can't take $transition seconds."))
@@ -75,6 +79,7 @@ mutable struct ScreenConfig
             fps,
             folder,
             transition,
+            fxaa,
         )
     end
 end
@@ -199,7 +204,7 @@ end
 Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing)
 Screen(send::Function; screen_config...) =
     Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; page = Page(send))
-new_description(screen::Screen) = Description(; tell = () -> end_rest!(screen))
+new_description(screen::Screen) = Description(; fxaa = screen.config.fxaa, tell = () -> end_rest!(screen))
 # A `Page` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing
 

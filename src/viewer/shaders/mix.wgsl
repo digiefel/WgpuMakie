@@ -37,7 +37,7 @@ fn mixed(a: vec4f, b: vec4f, share: f32) -> vec4f {
   return mix(a, b, share);
 }
 
-//#if COLORS
+//#if SECOND
 fn first_at(i: u32) -> vec4f { return unpack4x8unorm(first[i]); }
 fn second_at(i: u32) -> vec4f { return unpack4x8unorm(second[i]); }
 //#else
@@ -61,12 +61,12 @@ fn second_at(i: u32) -> vec4f { return vec4f(second_number(i, 0), second_number(
   let b = place_in(plot.second_count, i);
   var from_value = mixed(first_at(a.low), first_at(a.high), a.share);
   var to_value = mixed(second_at(b.low), second_at(b.high), b.share);
-  //#if POINTS
+  //#if FIRST
   from_value = plot.first_to_picture * vec4f(from_value.xyz, 1);
   to_value = plot.second_to_picture * vec4f(to_value.xyz, 1);
   //#end
   let value = mix(from_value, to_value, plot.moment);
-  //#if COLORS
+  //#if SECOND
   between[i] = pack4x8unorm(value);
   //#else
   let at = plot.width * i;
