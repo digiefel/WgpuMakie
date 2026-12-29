@@ -44,9 +44,9 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   edges of the shape are, and when the frame is finished, the pixels at an edge take their share of the color beside them. This is *geometry buffer antialiasing*.
 - `fxaa::Bool = true`: Smooth the edges of `mesh!`, `surface!`, `poly!`, `band!` and all other plots made of meshes, in 2D and 3D, by looking for jagged edges in the
   colors of the finished frame. With `gbaa = false`, it does the same for opaque lines and markers. As in GLMakie, `fxaa = false` in one plot leaves out that plot.
-- `smaa::Bool = false`: Smooth what `fxaa` smooths with another method, which takes its place. It draws a straight line through the steps of each edge and
-  computes how much the line cuts off from every pixel beside it. This is *subpixel morphological antialiasing*. It takes 5 bytes more for each pixel than `fxaa`. Again, `fxaa = false` in one
-  plot leaves out that plot.
+- `smaa::Bool = false`: Smooth what `fxaa` smooths, in its place, with another method: draw a straight line through the steps of each edge, and mix each pixel beside
+  the edge by how much the line cuts off from it. This is *subpixel morphological antialiasing*. With `gbaa = false`, thin lines and small markers get more even edges
+  than with `fxaa`. A frame takes 5 bytes more for each pixel. Here too, `fxaa = false` in one plot leaves out that plot.
 - `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all plots. `fxaa` and `smaa` then do nothing. This gives the most even edges, also where
   something transparent covers them, and takes several times the graphics memory for a frame.
 
