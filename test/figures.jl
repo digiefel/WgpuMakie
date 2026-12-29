@@ -86,6 +86,13 @@ count_parts(screen::WgpuMakie.Screen) = (length(screen.description.scenes), leng
         @test occursin("<title>Three points</title>", read(page, String))
     end
 
+    # The website says so. Each reader of a webpage with figures downloads the renderer.
+    @testset "The renderer with all its parts fits in 100 kB" begin
+        parts = [part.name for file in ("saved", "makie") for part in WgpuMakie.web_parts(file).parts]
+        renderer = WgpuMakie.viewer_script(WgpuMakie.ViewerContents([], parts))
+        @test length(read(pipeline(IOBuffer(renderer), `$(WgpuMakie.p7zip()) a -tgzip -si -so -bso0 -bsp0 renderer`))) < 100_000
+    end
+
     @testset "One number as the color takes its color from the colormap" begin
         # At 0.5 the colormap is green, below its range `lowclip` holds, and NaN has its own color.
         colors = (; colormap = [:red, :lime, :blue], colorrange = (0, 1), lowclip = :magenta, nan_color = :yellow)

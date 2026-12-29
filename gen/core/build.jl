@@ -68,12 +68,22 @@ if ARGS[1] == "web"
         return stop - rem(stop - start, step)
     end
 
+    # Let LLVM optimize the whole program once more, now for a small size (`Oz`) instead of speed. So it no longer writes a loop as several steps in a row, for example.
+    function shorten!(program)
+        for f in LLVM.functions(program), attribute in ("optsize", "minsize")
+            LLVM.isdeclaration(f) || push!(LLVM.function_attributes(f), LLVM.EnumAttribute(attribute, 0))
+        end
+        run!("default<Oz>", program)
+        merge_copies!(program)
+    end
+
     # Compile functions to a file in `web`. A browser has no functions of the system or of Julia, so the build fails if they call one that is not in `MATH`.
     ## `parts` says what `save` can leave out of the file: see `write_parts`.
     function compile_for_web(functions, name; link! = Returns(nothing), parts = [])
         function finish!(program)
             link!(program)
             merge_copies!(program)
+            shorten!(program)
             missing_functions = filter(name -> !startswith(name, "llvm.") && Symbol(name) ∉ MATH, [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
             isempty(missing_functions) || error("A browser does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
         end
