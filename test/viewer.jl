@@ -14,9 +14,9 @@ struct TestViewer
     figure::Desktop.Figure
     picture::Desktop.Picture
 end
-function TestViewer(fig; px = 1, fxaa = true)
+function TestViewer(fig; px = 1, smoothing...)
     picture = Desktop.Picture(DEVICE, (px .* size(fig.scene))...)
-    return TestViewer(Description(; fxaa), Desktop.Figure(DEVICE, picture), picture)
+    return TestViewer(Description(; smoothing...), Desktop.Figure(DEVICE, picture), picture)
 end
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
@@ -28,7 +28,7 @@ function draw!(viewer::TestViewer, fig; px = 1)
     colors = map(((r, g, b, _),) -> (r, g, b, 0xff), Desktop.pixels(viewer.picture))
     return (; picture = colors, bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
-picture(fig; px = 1, fxaa = true) = draw!(TestViewer(fig; px, fxaa), fig; px).picture
+picture(fig; px = 1, smoothing...) = draw!(TestViewer(fig; px, smoothing...), fig; px).picture
 
 rgb(color) = round.(Int, 255 .* (Makie.red(color), Makie.green(color), Makie.blue(color)))
 is_color(pixel, color) = maximum(abs.(Int.(pixel[1:3]) .- rgb(Makie.to_color(color)))) <= 3
@@ -1360,6 +1360,26 @@ end
     (small, few), (large, many) = described(10), described(1_000_000)
     @test large == small
     @test many - few == 999_990 * sizeof(Point2f)
+end
+
+@testset "The user chooses what smooths the edges of a $name" for (name, plot!) in (
+        "line" => (ax, z, options) -> lines!(ax, [Point3f(-0.9, -0.5, 0), Point3f(0.2, 0.8, z), Point3f(0.9, -0.7, 0)]; linewidth = 5, options...),
+        "marker" => (ax, z, options) -> scatter!(ax, [Point3f(-0.5, 0, 0), Point3f(0.5, 0.1, z)]; markersize = 40, options...),
+        "mesh" => (ax, z, options) -> mesh!(ax, [Point3f(-0.9, -0.5, 0), Point3f(0.2, 0.8, z), Point3f(0.9, -0.7, 0)], [1 2 3]; shading = NoShading, options...),
+    )
+    for (space, z) in ((:plane, 0), (:space, 0.5)), color in (:black, (:black, 0.5))
+        fig = Figure(size = (100, 100))
+        ax = space == :plane ? Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = Makie.campixel!) : LScene(fig[1, 1]; show_axis = false)
+        space == :plane && Makie.scale!(ax, 1, 1)
+        plot = plot!(ax, z, (; color))
+        space == :plane && (Makie.translate!(plot, 50, 50, 0); Makie.scale!(plot, 40, 40, 1))
+        ## Smooth edges have more colors than that of the plot and that of the background.
+        mixed(; smoothing...) = length(unique(pixel -> (Int(pixel[1]) + 4) ÷ 8, picture(fig; (; gbaa = false, fxaa = false, msaa = false, smoothing...)...))) > 2
+        @test !mixed()
+        @test mixed(gbaa = true) == (name != "mesh")
+        @test mixed(fxaa = true)
+        @test mixed(msaa = true)
+    end
 end
 
 @testset "The edges of a mesh are smooth unless `fxaa` is off" begin
