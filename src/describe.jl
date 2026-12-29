@@ -457,7 +457,8 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     by_name = Dict(attributes)
     field!(batch, "opaque", hides_background(plot, by_name))
-    field!(batch, "fxaa", (description.fxaa || description.smaa) && (kind in ("lines", "shapes") || Bool(value_or(attr, :fxaa, true))))
+    ## The cells of a heatmap and the pixels of an image have to stay sharp.
+    field!(batch, "fxaa", (description.fxaa || description.smaa) && !(plot isa Union{Heatmap, Image}) && (kind in ("lines", "shapes") || Bool(value_or(attr, :fxaa, true))))
     field!(batch, "msaa", description.msaa)
     field!(batch, "smaa", description.smaa)
     field!(batch, "gbaa", description.gbaa || plot isa Makie.Text)
