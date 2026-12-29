@@ -337,7 +337,7 @@ function deep_pipeline!(core::At{Core}, step::Features)
     if step == SECOND
         pipeline!(core.commands, id, core.shader, (depths,); targets = (Target(RGBA16, UNDERLIE),), topology = TRIANGLES, depth = Depth(DEEP_FORMAT, ALWAYS, true))
     else
-        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, SOFTLY),), topology = TRIANGLES)
+        pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, LEAVE_ALONE),), topology = TRIANGLES)
     end
     return id
 end

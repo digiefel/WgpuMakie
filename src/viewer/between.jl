@@ -77,7 +77,6 @@ function pair_parts!(core::At{Core}, between::At{Between})
         push!(between.buffers, plot.lengths.buffer)
         push!(between.groups, plot.group)
         push!(between.groups, plot.numbers_group)
-        push!(between.groups, plot.inside_group)
         foreach(group -> push!(between.groups, group), plot.lengths.groups)
         selection = plot.selection
         foreach(id -> push!(between.buffers, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
@@ -361,7 +360,7 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     plot.scene = (k == 0 ? a : b).scenes[from.scene].place_between
     ## At the same height, what disappears lies below what appears.
     plot.order = 2from.order - (k == 0)
-    plot.overdraw, plot.transparency, plot.fxaa = from.overdraw, from.transparency, from.fxaa
+    plot.overdraw, plot.transparency, plot.fxaa, plot.saves_edges = from.overdraw, from.transparency, from.fxaa, from.saves_edges
     plot.opaque = i != 0 && k != 0 && from.opaque && a.plots[i].opaque
     plot.plane = from.plane
     ## For a new transition that begins at a moment of this one.

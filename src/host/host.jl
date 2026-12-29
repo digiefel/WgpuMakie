@@ -402,7 +402,9 @@ function blend_state(blend::ViewerCore.Blend)
         blend == ViewerCore.ADD ? part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_One) :
         blend == ViewerCore.UNDERLIE ? part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One) :
         blend == ViewerCore.EMPTY ? part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
-    blend == ViewerCore.SOFTLY && return C.WGPUBlendState(part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha), part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrcAlpha))
+    over = part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha)
+    blend == ViewerCore.LEAVE_ALONE && return C.WGPUBlendState(over, part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero))
+    blend == ViewerCore.COVER_COLORS && return C.WGPUBlendState(over, part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_One))
     return C.WGPUBlendState(both, both)
 end
 

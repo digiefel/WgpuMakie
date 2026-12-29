@@ -83,6 +83,7 @@ struct Roles <: Record
     moment::Small{UInt8}
     number::Small{UInt8}
     overdraw::Small{UInt8}
+    hard_edges::Small{UInt8}
     normal::Small{UInt8}
     shading::Small{UInt8}
     algorithm::Small{UInt8}
@@ -185,6 +186,8 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("corners", 1, 4),
     # The least opacity that a point has, times the share of the line that its dashes cover. 0 if it isn't known.
     Attribute("faintest", 1, 0),
+    # 1 if the shader makes no soft edges, because the user has turned them off.
+    Attribute("hard_edges", 1, 0),
 ], marked_text("lines.wgsl"), CUT | VALUES | WORLD)
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
@@ -220,6 +223,8 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("strings", 1, 0),
     # The least opacity that a marker has, 0 if it isn't known.
     Attribute("faintest", 1, 0),
+    # 1 if the shader makes no soft edges, because the user has turned them off.
+    Attribute("hard_edges", 1, 0),
 ], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`

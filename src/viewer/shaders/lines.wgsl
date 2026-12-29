@@ -1,6 +1,6 @@
 // A line is drawn as one strip of triangles for each segment, in one of two ways.
 //
-// `SOLID`: the inside of an opaque line (`INNER`), which hides what lies behind it before the line itself is drawn, and a very large line in space. The
+// `SOLID`: an opaque line in space. The
 // triangles have the shape of the segment with its round ends, and the graphics card finds which pixels they cover. Segments overlap where they join, which
 // doesn't show:
 //
@@ -177,19 +177,11 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   // The user can point at a thin line too.
   width = max(width, 1.5);
   //#end
-  //#if INNER
-  // Half a pixel less on each side, so that the line covers each of these pixels completely.
-  width -= 1;
-  if (width <= 0) { return out; }
-  //#end
   // How far the corner is from its point: away from the segment, and to its side.
   // The corners go around a circle with a corner at each side of the segment. Its halves are the two ends.
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
   var reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
-  //#if INNER
-  if (!is_round && plot.cap == 0) { reach.x = -0.5; }
-  //#end
   out.across = side * reach.y / (0.5 * width);
   var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
   //#else
@@ -307,6 +299,7 @@ fn share_of(in: Corner) -> f32 {
   // How much of the pixel lies between the two edges. Below 0, it lies outside.
   let covered = min(half + 0.5 - away, min(1, 2 * half));
   let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
+  if (plot.hard_edges > 0) { return select(1.0, 0.0, half - away < 0 || any(min(in.stops.xz, in.stops.yw) > vec2f(0))); }
   //#if UNDER
   // A pixel at the corner of the segment, or on the side of the next one, keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`.
   var share = max(covered * shown.x * shown.y, 1.0 / 256);
@@ -318,13 +311,26 @@ fn share_of(in: Corner) -> f32 {
   //#end
   return share;
 }
+//#if EDGES
+// Where the edges of a line with dashes are: at its sides, or at the end of a dash if that is nearer.
+fn edges_of_dashes(in: Corner) -> f32 {
+  let across = in.within.y / max(in.within.z, 1e-4);
+  let sides = edges_across(across, dpdx(across), dpdy(across));
+  let inside = -distance_to_dash(in.periods, 2 * in.within.z);
+  let ends = edges_from_distance(inside, vec2f(dpdx(inside), dpdy(inside)));
+  return select(sides, ends, inside < in.within.z - abs(in.within.y));
+}
+//#end
 //#end
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
+  //#if EDGES
   //#if SOLID
-  let across_x = dpdx(in.across);
-  let across_y = dpdy(in.across);
+  let edges = edges_across(in.across, dpdx(in.across), dpdy(in.across));
+  //#else
+  let edges = edges_of_dashes(in);
+  //#end
   //#end
   var given: vec4f;
   //#if VALUES
@@ -338,7 +344,10 @@ fn share_of(in: Corner) -> f32 {
   if (color.a <= 0) { discard; }
   //#end
   //#else
-  let share = share_of(in);
+  var share = share_of(in);
+  //#if HARD
+  if (uses(HARD)) { if (share < 0.5) { discard; } share = 1; }
+  //#end
   color.a *= share;
   //#if PAINTED
   color = repaint(color, share, in.at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
@@ -349,13 +358,8 @@ fn share_of(in: Corner) -> f32 {
   out.part = numbered(in.point);
   //#end
   paint(&out, color, in.at.z);
-  //#if INNER
-  // The line gets its edges later, so FXAA has to leave it alone.
-  out.color.a = 0;
-  //#else
-  //#if SOLID
-  out.color.a = edges_across(in.across, across_x, across_y);
-  //#end
+  //#if EDGES
+  out.color.a = edges;
   //#end
   return out;
 }

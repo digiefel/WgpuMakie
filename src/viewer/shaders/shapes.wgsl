@@ -1,6 +1,6 @@
 // A marker with hard edges is drawn as the triangles that fill its shape: two for a square, and those of `triangles` for any other shape with straight
 // sides, such as a hexagon (see `is_soft` in `large.jl`). The graphics card finds which pixels they cover, so the shader for the pixels only has to give the
-// color. The inside of a square is drawn the same way before the marker itself, and in a plane also that of a circle (`INNER`).
+// color.
 //
 // Any other marker, such as a circle or one with a stroke, and a letter are a rectangle at a point. The shader for the pixels computes what the shape
 // covers: from a formula, as for a circle, or from the curves of its outline.
@@ -11,7 +11,7 @@
 struct Corner {
   @builtin(position) @invariant at: vec4f,
   @location(0) @interpolate(flat) color: vec4f,
-  // From -1 at one side of a square to 1 at the other.
+  // From -1 at one side of a square to 1 at the other. In a triangle, how near the pixel is to the first and to the second corner, from 0 to 1.
   @location(1) within: vec2f,
 }
 //#else
@@ -127,12 +127,9 @@ fn corner_of(i: u32, number: u32) -> Corner {
   if (out.color.a <= 0) { return out; }
   local = plot.filled * (side - 0.5);
   out.within = 2 * side - 1;
-  //#if INNER
-  // The pixels that the marker covers completely lie 0.7072 pixels inside of its edge, and of a circle only the largest square inside of it is drawn.
-  local = (side - 0.5) * max(plot.filled * select(1.0, 0.7071, plot.shape == 0) - 1.4143 / pixels, vec2f(0));
-  //#end
   if (plot.shape == 3) {
     local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner);
+    out.within = vec2f(f32(corner % 3 == 0), f32(corner % 3 == 1));
   }
   //#else
   out.piece = i;
@@ -142,11 +139,6 @@ fn corner_of(i: u32, number: u32) -> Corner {
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * pixels));
-  //#if INNER
-  let inner = plot.filled * pixels - 1.4143;
-  if (min(inner.x, inner.y) <= 0) { return out; }
-  out.circle = vec4f(out.circle.xy, 2 / inner);
-  //#end
   let room = vec2f(0);
   //#else
   // The room around the shape for its soft edge, which ends at 0.7071 pixels (see `soft_step`), its stroke and its glow.
@@ -206,13 +198,11 @@ fn piece_reach(piece: u32) -> f32 { return 0; }
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   out.color = in.color;
-  //#if INNER
-  //#else
+  //#if EDGES
   if (plot.shape != 3) { out.color.a = edges_of_square(in.within, dpdx(in.within), dpdy(in.within)); }
-  //#end
-  //#if INNER
-  // The marker gets its edges later, so FXAA has to leave it alone.
-  out.color.a = 0;
+  else { out.color.a = edges_of_triangle(in.within, dpdx(in.within), dpdy(in.within)); }
+  //#else
+  out.color.a = 1;
   //#end
   return out;
 }
@@ -292,6 +282,7 @@ fn covered_at(in: Corner, uv: vec2f) -> Covered {
   //#if CURVES
   if (uses(CURVES)) {
     here.share = filled(in, uv, pixel_size());
+    if (plot.hard_edges > 0) { here.share = step(0.5, here.share); }
     here.inside = inside_outline(in, uv, here.share);
   }
   //#else
@@ -347,7 +338,10 @@ fn written(in: Corner) -> f32 {
 var<private> to_right: vec2f;
 var<private> to_below: vec2f;
 fn pixel_size() -> vec2f { return max(abs(to_right) + abs(to_below), vec2f(1e-6)); }
-fn soft_step(edge: f32, far: f32) -> f32 { return smoothstep(edge - 0.70710678, edge + 0.70710678, far); }
+fn soft_step(edge: f32, far: f32) -> f32 {
+  if (plot.hard_edges > 0) { return step(edge, far); }
+  return smoothstep(edge - 0.70710678, edge + 0.70710678, far);
+}
 
 fn fill_color(in: Corner) -> vec4f {
   var given: vec4f;
@@ -368,9 +362,10 @@ fn fill_color(in: Corner) -> vec4f {
   //#if ROUND
   let away = (in.at.xy - in.circle.xy) * in.circle.zw;
   if (dot(away, away) >= 1) { discard; }
+  //#if EDGES
   out.color = vec4f(in.color.rgb, edges_of_circle(in.at.xy - in.circle.xy, 1 / in.circle.zw));
-  //#if INNER
-  out.color.a = 0;
+  //#else
+  out.color = vec4f(in.color.rgb, 1);
   //#end
   //#else
   to_right = dpdx(in.uv);
@@ -384,21 +379,17 @@ fn fill_color(in: Corner) -> vec4f {
   let stroke = plot.strokewidth * scene.px;
 
   let here = covered_at(in, in.uv);
-  //#if HARD
+  //#if EDGES
   let rises = vec2f(dpdx(here.inside), dpdy(here.inside));
   //#end
-  //#if INNER
-  // Whether the marker and its stroke cover the whole pixel. A marker without a color is a hole inside its stroke.
-  let whole = select(here.share, soft_step(-stroke, here.inside), stroke > 0);
-  if (whole < 0.998 || (fill.a <= 0 && here.inside > max(-stroke, 0) - 0.7072)) { discard; }
-  out.color = vec4f(select(fill.rgb, strokecolor_at(in.piece).rgb, here.inside < max(-stroke, 0)), 0);
-  //#else
   //#if HARD
   if (uses(HARD)) {
     // A marker without a color is a hole inside its stroke.
     let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
     if (here.inside <= -max(stroke, 0) || here.inside >= hole) { discard; }
-var edges = edges_from_distance(here.inside + max(stroke, 0), rises);
+    var edges = 1.0;
+    //#if EDGES
+    edges = edges_from_distance(here.inside + max(stroke, 0), rises);
     let half = 0.5 * plot.filled * in.pixels;
     //#if CURVES
     //#else
@@ -408,7 +399,8 @@ var edges = edges_from_distance(here.inside + max(stroke, 0), rises);
       edges = edges_of_circle(vec2f(dot(from_center, to_right * in.pixels), dot(from_center, to_below * in.pixels)), vec2f(half.x + max(stroke, 0)));
     }
     //#end
-        // The colors of the fill and of the stroke are both known here, so they mix at once.
+    //#end
+    // The colors of the fill and of the stroke are both known here, so they mix at once.
     let on_stroke = select(0.0, 1 - soft_step(max(-stroke, 0), here.inside), stroke != 0);
     out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, select(on_stroke, 1, fill.a <= 0)), edges);
   }
@@ -454,7 +446,6 @@ var edges = edges_from_distance(here.inside + max(stroke, 0), rises);
     //#end
     paint(&out, color, in.at.z);
   }
-  //#end
   //#end
   //#end
   return out;

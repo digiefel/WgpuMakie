@@ -208,9 +208,9 @@ end
 
 # How a new color joins the one that is there: replace it, cover it by its opacity, add to it, or go under it,
 # where only as much of the new color shows as the old one lets through. `EMPTY` leaves neither of them, and
-# `LET_THROUGH` as much of the old one as the new color says. `SOFTLY` covers it by the opacity too, and multiplies the old alpha by what the new color lets
-# through: see `smooth.wgsl`.
-@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH SOFTLY
+# `LET_THROUGH` as much of the old one as the new color says. `LEAVE_ALONE` and `COVER_COLORS` cover the color as `COVER` does.
+# The first one sets the alpha to 0, so that `smooth.wgsl` leaves the pixel as it is, and the second one keeps the alpha.
+@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH LEAVE_ALONE COVER_COLORS
 struct Target
     format::Format
     blend::Blend

@@ -1,7 +1,14 @@
 // Smooth the jagged edges of what has one color for each pixel, and put the frame on the screen.
 //
-// The alpha of the frame starts at 1, and a plot with soft edges, such as a line or a text, lowers it by its own opacity. The shader leaves alone what such
-// a plot can have changed, and looks for edges in the rest. It finds in which
+// The alpha of the frame says what the shader does with a pixel:
+//
+//     alpha * 255   the pixel shows                                  the shader
+//     255           the background, or something with hard edges     guesses the edge from the colors
+//     254           something that has to stay sharp                 only mixes in what a line or a marker beside it covers
+//     1 to 242      an opaque line or marker                         reads where the edges are: see `packed_edges`
+//     0             soft edges, mixed while they were drawn          leaves the pixel as it is
+//
+// To guess an edge, the shader looks for a change of the color. It finds in which
 // direction the edge goes, follows it to both ends, and mixes the pixel with its neighbor across the edge, as much as the edge cuts off from the pixel:
 //
 //     the frame               an edge that goes      the pixels next to a step
@@ -89,6 +96,8 @@ const FARTHEST = 16;
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let place = vec2i(at.xy);
   let own = at_pixel(place);
+  let plain = vec4f(own.rgb, 1);
+  if (own.a == 0) { return plain; }
   let n = at_pixel(place + vec2i(0, -1));
   let s = at_pixel(place + vec2i(0, 1));
   let w = at_pixel(place + vec2i(-1, 0));
@@ -96,7 +105,7 @@ const FARTHEST = 16;
   if (edges_of(own.a).exist || edges_of(n.a).exist || edges_of(s.a).exist || edges_of(w.a).exist || edges_of(e.a).exist) {
     return mixed_by_edges(own, array(n, s, w, e));
   }
-  let plain = vec4f(own.rgb, 1);
+  if (min(own.a, min(min(n.a, s.a), min(w.a, e.a))) < 1) { return plain; }
   let m = light(own);
   let ln = light(n);
   let ls = light(s);
@@ -105,9 +114,7 @@ const FARTHEST = 16;
   let most = max(m, max(max(ln, ls), max(lw, le)));
   let least = min(m, min(min(ln, ls), min(lw, le)));
   let range = most - least;
-  // A line with the opacity 0.1 changes a pixel by at most 0.1. A larger difference is the edge of something else.
-  let by_soft = 1 - min(own.a, min(min(n.a, s.a), min(w.a, e.a)));
-  if (range < max(0.03, 0.1 * most) + by_soft) { return plain; }
+  if (range < max(0.03, 0.1 * most)) { return plain; }
   let nw = light(at_pixel(place + vec2i(-1, -1)));
   let ne = light(at_pixel(place + vec2i(1, -1)));
   let sw = light(at_pixel(place + vec2i(-1, 1)));

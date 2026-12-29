@@ -113,7 +113,7 @@ function copy_figure!(core::At{Core}, to::At{Figure}, from::At{Figure}, used::At
         copy.exists = plot.exists
         plot.exists || continue
         copy.name, copy.scene, copy.order, copy.visible, copy.overdraw = plot.name, plot.scene, plot.order, plot.visible, plot.overdraw
-        copy.fxaa = plot.fxaa
+        copy.fxaa, copy.saves_edges = plot.fxaa, plot.saves_edges
         copy.opaque, copy.transparency, copy.height, copy.is_flat, copy.plane = plot.opaque, plot.transparency, plot.height, plot.is_flat, plot.plane
         copy.letters, copy.strings, copy.change = plot.letters, plot.strings, plot.change
         copy_list!(copy.values, plot.values)

@@ -183,6 +183,9 @@ fn picture_at(uv: vec2f) -> vec4f {
 fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
   // The color is multiplied by its opacity already.
   (*out).color = vec4f(color.rgb * color.a, color.a);
+  //#if SHARP
+  (*out).color.a = 254.0 / 255;
+  //#end
   //#if TRANSPARENCY
   // What is near counts more in the mean of the colors.
   (*out).color *= clamp(color.a * max(1e-2, 3e3 * pow(1 - clamp(depth_without_layers(depth), 0, 1), 3)), 1e-2, 3e3);
@@ -201,6 +204,7 @@ fn repaint(color: vec4f, shown: f32, at: vec4f, within: vec2f, piece: u32) -> ve
 }
 //#end
 
+//#if EDGES
 // Where the edges of a shape cut the pixel's row or column of pixels, for `smooth.wgsl`: `before` is how far the edge lies above or to the left of the pixel's
 // center and `after` below or to the right, in pixels. An edge a pixel away or farther doesn't matter. All in one number from 1/255 to 242/255.
 fn packed_edges(is_flat: bool, before: f32, after: f32) -> f32 {
@@ -222,6 +226,15 @@ fn edges_of_square(t: vec2f, t_x: vec2f, t_y: vec2f) -> f32 {
   let away = (1 - abs(t)) / sizes;
   return select(edges_across(t.y, t_x.y, t_y.y), edges_across(t.x, t_x.x, t_y.x), away.x < away.y);
 }
+// The same for a triangle, where `corners` says how near the pixel is to the first and to the second corner, from 0 at the side across to 1.
+fn edges_of_triangle(corners: vec2f, corners_x: vec2f, corners_y: vec2f) -> f32 {
+  let near = vec3f(corners, 1 - corners.x - corners.y);
+  let x = vec3f(corners_x, -corners_x.x - corners_x.y);
+  let y = vec3f(corners_y, -corners_y.x - corners_y.y);
+  let away = near / max(sqrt(x * x + y * y), vec3f(1e-6));
+  let k = select(select(2, 1, away.y <= away.z), 0, away.x <= min(away.y, away.z));
+  return edges_from_distance(away[k], vec2f(x[k], y[k]));
+}
 // The same for a circle or an ellipse with these radii along x and y. The pixel is at `p`, seen from the center.
 fn edges_of_circle(p: vec2f, radii: vec2f) -> f32 {
   let away = p / radii;
@@ -239,6 +252,7 @@ fn edges_from_distance(inside: f32, rises: vec2f) -> f32 {
   let far = inside * length(rises) / max(abs(by), 1e-6);
   return packed_edges(is_flat, select(2, far, by > 0), select(far, 2, by > 0));
 }
+//#end
 
 struct Painted {
   //#if NUMBERS

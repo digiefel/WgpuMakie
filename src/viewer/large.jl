@@ -311,28 +311,32 @@ end
 
 # Whether nothing shows through a piece of the plot, not even at its edges. On a texture of its own, a plot has soft edges.
 hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_soft(core, plot) && can_hide(core, plot)
-# Whether an opaque plot has soft edges, which its shader computes. If the figure has depth or many layers, the plot is drawn twice: first the inside of its
-# pieces, so that the graphics card skips what they hide, and then the pieces with their edges. Plots that are drawn in parts have hard edges, which `smooth.wgsl`
-# smooths. With soft ones, a line of a million points in space takes 24 ms instead of 13, and a million markers 29 instead of 23, with a virtual M1.
-function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
-    kind = KINDS[plot.kind]
-    kind.pieces in (EACH_POINT, EACH_SEGMENT) || return false
-    ## Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`, and between two soft edges
-    ## the background would show. `FastPixel()` asks for hard edges.
-    kind.pieces == EACH_POINT && features_of(core, plot, ALL_PIECES) & SOLID != 0 &&
-        (space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL) && return false
-    ## A line in a plane is never drawn in parts, and up to 10 million points its edges cost nothing.
-    kind.pieces == EACH_SEGMENT && return plot.is_flat && way != NEWEST_FIRST
-    ## A test that compares a plot in parts with the whole one needs hard edges in both.
-    is_hard_shape(core, plot) && return false
-    return way == ALL_PIECES && count_pieces(core, plot) < (core.fewest_pieces > 0 ? MANY_LAYERS : fewest_in_parts(core, plot))
+# Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
+# where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
+# shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
+is_soft(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && plot.way != NEWEST_FIRST
+# Find the lines that lie in a plane across the view, all at one depth.
+function find_level_lines!(core::At{Core}, figure::At{Figure})
+    for plot in figure.plots
+        plot.exists || continue
+        is_level = plot.is_flat && flat_depth(figure.scenes[plot.scene], plot) >= 0
+        shows_edges = !are_tiles(core, plot)
+        plot.changed |= is_level != plot.is_level || shows_edges != plot.shows_edges
+        plot.is_level, plot.shows_edges = is_level, shows_edges
+    end
+    return nothing
 end
-# Whether the shader of an opaque marker saves its edges.
-is_hard_shape(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && plot.opaque && features_of(core, plot, ALL_PIECES) & (SOLID | HARD) != 0 && features_of(core, plot, ALL_PIECES) & (CURVES | WRITTEN | PICTURE) == 0
+# Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`. Between two soft edges, the background
+# would show. `FastPixel()` asks for hard edges.
+function are_tiles(core::At{Core}, plot::At{Plot})
+    kind = KINDS[plot.kind]
+    kind.pieces == EACH_POINT && has_plain_shape(plot, kind) || return false
+    return space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL
+end
 function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
-    return features & SOLID != 0 || features & HARD != 0 && KINDS[plot.kind].pieces != EACH_SEGMENT || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
+    return features & SOLID != 0 || features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
 
 # Decide for each plot how it is drawn.
@@ -427,10 +431,10 @@ end
     return nothing
 end
 
-is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && (plot.transparency || can_hide(core, plot))
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (plot.transparency || can_hide(core, plot))
 
 # Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
-is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && can_hide(core, plot)
+is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && !has_array(plot, KINDS[plot.kind].roles.pattern) && can_hide(core, plot)
 
 # Change number `i` of an attribute that has one value for the whole plot.
 function set_value!(plot::At{Plot}, attribute, i::Int, value::Float32)
@@ -899,7 +903,7 @@ function newest_pipeline!(core::At{Core})
     put!(core.pipelines, UInt64(UNDER), Int(id))
     text!(empty!(core.shader), NEWEST, Features(0))
     pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),);
-        targets = (Target(SCREEN_FORMAT, SOFTLY),), topology = TRIANGLES, depth = Depth(DEPTH32, AS_NEAR, false))
+        targets = (Target(SCREEN_FORMAT, LEAVE_ALONE),), topology = TRIANGLES, depth = Depth(DEPTH32, AS_NEAR, false))
     return id
 end
 # Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0. `format` is that of the counters.
