@@ -35,7 +35,7 @@
 // The longest side of a marker, as in `large.jl`, and of one that writes all of its pixels.
 const LONGEST_SIDE = 16u;
 const MOST_PIXELS = 4f;
-const MARGIN = LONGEST_SIDE - 1;
+const MARGIN = LONGEST_SIDE;
 // The plots of a scene can share `pixels`. Then the markers of this plot come after those of the plots before it.
 fn markers_before() -> u32 { return 65536u * u32(plot.before.x) + u32(plot.before.y); }
 fn grid_size() -> vec2u { return vec2u(scene.size) + MARGIN; }
@@ -43,6 +43,20 @@ fn pixel_count() -> u32 { return grid_size().x * grid_size().y; }
 fn index_of(pixel: vec2i) -> u32 {
   let place = vec2u(pixel + i32(MARGIN));
   return place.y * grid_size().x + place.x;
+}
+
+// ## Tiles
+//
+// Few markers touch only a small part of the scene. So the scene is divided into tiles of 16 x 16 pixels, each with a number in `pixels` after all else: 1 if a
+// marker covers a part of it. Everything that goes over the pixels leaves out the other tiles, whose pixels are all zero.
+const TILE = 16u;
+fn tile_grid() -> vec2u { return (grid_size() + TILE - 1) / TILE; }
+fn number_of(tile: vec2u) -> u32 {
+  //#if SPREADS
+  return 4 * pixel_count() + tile.y * tile_grid().x + tile.x;
+  //#else
+  return 2 * pixel_count() + tile.y * tile_grid().x + tile.x;
+  //#end
 }
 
 // How many pixels a marker of this size covers: always the same number, wherever it lies between them, and at least one.
@@ -83,6 +97,16 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
     return;
   }
   //#end
+  //#if SECOND
+  //#else
+  let last = vec2u(vec2i(high) - 1 + i32(MARGIN)) / TILE;
+  for (var tile = vec2u(vec2i(first) + i32(MARGIN)) / TILE; tile.y <= last.y; tile.y++) {
+    for (var x = tile.x; x <= last.x; x++) {
+      let i = number_of(vec2u(x, tile.y));
+      if (atomicLoad(&pixels[i]) == 0) { atomicStore(&pixels[i], 1); }
+    }
+  }
+  //#end
   //#if ONE_PIXEL
   low = first;
   high = first + 1;
@@ -102,6 +126,22 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
   }
 }
 //#else
+//#if SECOND
+// Empty the tiles of the last frame. Each invocation empties a row of a tile.
+@compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_index) local: u32) {
+  let row = TILE * tile.y + local;
+  let number = number_of(tile.xy);
+  if (pixels[number] != 0 && row < grid_size().y) {
+    for (var start = row * grid_size().x; start < number_of(vec2u(0)); start += pixel_count()) {
+      for (var x = TILE * tile.x; x < min(TILE * tile.x + TILE, grid_size().x); x++) { pixels[start + x] = 0; }
+    }
+  }
+  storageBarrier();
+  workgroupBarrier();
+  if (local == 0) { pixels[number] = 0; }
+}
+//#else
+fn is_touched(cell: u32) -> bool { return pixels[number_of(vec2u(cell % grid_size().x, cell / grid_size().x) / TILE)] != 0; }
 fn sides_of_all() -> vec2u { return min(vec2u(sides_of(plot.size, scene.to_clip[u32(plot.markerspace)][3].w)), vec2u(LONGEST_SIDE)); }
 // The nearer of two markers, each given by the pixel where it begins and the inverted depth there. At the same depth, the later one is on top.
 // Two empty pixels are the same depth too, and most pixels are empty, so the check for zero saves much reading.
@@ -140,6 +180,7 @@ var<private> from_before: array<vec2u, LONGEST_SIDE + 1>;
   //#end
   let start = id.x * side;
   if (start >= ends.x || id.y >= ends.y) { return; }
+  if (!is_touched(cell_at(start, id.y)) && !is_touched(cell_at(min(start + side, ends.x) - 1, id.y))) { return; }
   var nearest = nearest_at(start, id.y);
   from_before[side] = nearest;
   for (var k = side - 1; k > 0; k--) {
@@ -148,7 +189,8 @@ var<private> from_before: array<vec2u, LONGEST_SIDE + 1>;
   }
   for (var k = 0u; k < side && start + k < ends.x; k++) {
     if (k > 0) { nearest = nearer(nearest, nearest_at(start + k, id.y)); }
-    pixels[results + cell_at(start + k, id.y)] = nearer(nearest, from_before[k + 1]).x;
+    let found = nearer(nearest, from_before[k + 1]);
+    if (found.y != 0) { pixels[results + cell_at(start + k, id.y)] = found.x; }
   }
 }
 //#else
@@ -176,8 +218,12 @@ fn nearest_marker(place: vec2i) -> vec2u {
 }
 
 struct Corner { @builtin(position) at: vec4f }
-@vertex fn vs(@builtin(vertex_index) corner: u32) -> Corner {
-  return Corner(vec4f(vec2f(f32(corner >> 1), f32(corner & 1)) * 2 - 1, 0, 1));
+// A square for each tile that a marker touches.
+@vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
+  let tile = vec2u(i % tile_grid().x, i / tile_grid().x);
+  if (pixels[number_of(tile)] == 0) { return Corner(NOWHERE); }
+  let place = vec2f(TILE * (tile + vec2u(corner >> 1, corner & 1))) - f32(MARGIN);
+  return Corner(vec4f((clamp(place, vec2f(0), scene.size) / scene.size * 2 - 1) * vec2f(1, -1), 0, 1));
 }
 @fragment fn fs(in: Corner) -> Painted {
   let nearest = nearest_marker(vec2i(in.at.xy - scene.corner));
@@ -194,5 +240,6 @@ struct Corner { @builtin(position) at: vec4f }
   out.depth = bitcast<f32>(~nearest.y);
   return out;
 }
+//#end
 //#end
 //#end

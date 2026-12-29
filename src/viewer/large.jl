@@ -233,7 +233,7 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     count >= core.fewest_pieces || return ALL_PIECES
     kind = KINDS[plot.kind]
     pixels = prod(pixels_of(core, scene))
-    8 * pixels <= core.largest_buffer || return ALL_PIECES
+    9 * pixels <= core.largest_buffer || return ALL_PIECES
     if has_array(plot, kind.roles.size) || camera(scene, space_of(plot, kind.roles.markerspace))[12] != 0
         return count <= MOST_PIECES ? SMALL_AS_PIXELS : ALL_PIECES
     end
@@ -241,14 +241,18 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     max(sides[1], sides[2]) < LONGEST_SIDE + 0.5 || return ALL_PIECES
     max(sides[1], sides[2]) < 2.5 && return GATHERED_AS_PIXELS
     count * max(sides[1], 1) * max(sides[2], 1) < 3 * pixels && return AS_PIXELS
-    return 16 * pixels <= core.largest_buffer ? SPREAD_AS_PIXELS : ALL_PIECES
+    return 17 * pixels <= core.largest_buffer ? SPREAD_AS_PIXELS : ALL_PIECES
 end
 is_as_pixels(plot::At{Plot}) = plot.way in (AS_PIXELS, GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS)
 # How many pixels of the scene are in the picture, with the margin for markers that begin outside: see `pixels.wgsl`.
 function pixels_of(core::At{Core}, scene::At{Scene})
     _, _, width, height = on_screen(core, place(core, scene.area))
-    return (width + LONGEST_SIDE - 1, height + LONGEST_SIDE - 1)
+    return (width + LONGEST_SIDE, height + LONGEST_SIDE)
 end
+# One number for both. If it changes, the pixels need a new buffer.
+shape_of((width, height)) = width << 24 + height
+# How many tiles of 16 x 16 pixels these have along each side, as in `pixels.wgsl`.
+pixel_tiles(core::At{Core}, scene::At{Scene}) = ((width, height) = pixels_of(core, scene); (cld(width, 16), cld(height, 16)))
 # The sides in pixels of the markers of a plot in which all have the same size, before `pixels.wgsl` rounds them.
 function sides_of(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
@@ -390,7 +394,7 @@ end
         ## Without layers, two markers in a plane have one depth, and a large one drawn as a rectangle would not know which comes later.
         way == SMALL_AS_PIXELS && !layers && looks_along_axis(scene, plot) && (way = ALL_PIECES)
         if way != ALL_PIECES
-            plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
+            plot.changed |= plot.selection.pixels != shape_of(pixels_of(core, scene))
         else
             way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
                 layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
@@ -431,7 +435,7 @@ end
             end
             ## The holder comes first here. If it gets a new buffer, the others have to read that one.
             first = figure.plots[holder]
-            plot.selection.is_outdated |= holder != plot.holder || first.selection.is_outdated || first.selection.count != count_pieces(core, first) || first.selection.pixels != prod(pixels_of(core, scene))
+            plot.selection.is_outdated |= holder != plot.holder || first.selection.is_outdated || first.selection.count != count_pieces(core, first) || first.selection.pixels != shape_of(pixels_of(core, scene))
             plot.changed |= plot.selection.is_outdated
             plot.holder = holder
             count = count_pieces(core, plot)
@@ -634,20 +638,22 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
 @noinline function make_lists!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
-    pixels = is_as_pixels(plot) ? prod(pixels_of(core, core.figure.scenes[plot.scene])) : 0
+    scene = core.figure.scenes[plot.scene]
+    pixels = is_as_pixels(plot) ? shape_of(pixels_of(core, scene)) : 0
     is_sorted_now = plot.way == IN_PARTS && is_sorted(plot)
     count == selection.count && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated && return false
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
-    pixels > 0 && core.figure.plots[plot.holder].selection.blocks != selection.blocks && (pixels = 0)
+    has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
+    numbers = has_pixels ? (plot.way == SPREAD_AS_PIXELS ? 4 : 2) * prod(pixels_of(core, scene)) + prod(pixel_tiles(core, scene)) : 1
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
     ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
     listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
     buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 4, STORAGE)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : max(4, (plot.way == SPREAD_AS_PIXELS ? 16 : 8) * pixels), STORAGE)
+    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE)
     return true
 end
 
@@ -975,11 +981,11 @@ end
             changed |= figure.plots[m].changed && shares_with(core, scene, figure.plots[m], k)
         end
         changed || continue
-        clear!(list, holder.selection.blocks)
         for m in scene.plots
             shares_with(core, scene, figure.plots[m], k) && clear!(list, figure.plots[m].selection.bits)
         end
         compute!(list)
+        dispatch!(list, pipeline_for!(core, holder, KINDS[holder.kind], PIXELS_SHADER, pixel_features(core, holder) | SECOND), holder.selection.test, pixel_tiles(core, scene)...)
         for step in (FIRST, FIRST | SECOND), m in scene.plots
             plot = figure.plots[m]
             shares_with(core, scene, plot, k) || continue
