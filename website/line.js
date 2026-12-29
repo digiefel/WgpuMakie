@@ -66,6 +66,8 @@ export async function line(section, calm) {
 
   // The axis: a number and a line at each tick. The distance between two ticks is the smallest of 1, 2, 5, 10, 20, … that leaves room for the numbers.
   const pen = scale.getContext('2d'), style = getComputedStyle(stage)
+  // A canvas without pixels takes no memory. The next frame of the line gives it its size back.
+  new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) scale.width = 0 }, { rootMargin: '50%' }).observe(stage)
   function drawAxis(left, across, top) {
     const width = canvas.clientWidth, height = canvas.clientHeight, ratio = canvas.width / width
     if (scale.width !== canvas.width || scale.height !== canvas.height) Object.assign(scale, { width: canvas.width, height: canvas.height })
