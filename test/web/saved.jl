@@ -40,6 +40,14 @@ let fig = Figure(size = (400, 300))
     page("animation", fig; folder = "figures")
     page("animation-alone", fig)
 end
+# The graphics card computes these points once, before the first round, for the line and its markers.
+on_a_line(now, i) = (; positions = Point2f(i * 1.0f-5, 0.5f0))
+count_on(now, i) = (; rounds = now.rounds[i] + 1)
+let fig = Figure(size = (400, 300))
+    plot = scatterlines!(Axis(fig[1, 1]; limits = (0, 1, 0, 1)), zeros(Point2f, 100_000))
+    play!(fig, Shader(plot => Animation(elements = count_on, start = on_a_line, state = (; rounds = [0.0f0]))))
+    page("computed-once", fig; folder = "figures")
+end
 
 # ## Figures for another webpage, which `saved.mjs` makes. They share a folder.
 

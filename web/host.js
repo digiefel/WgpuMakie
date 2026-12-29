@@ -4,8 +4,8 @@
 
 const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32float', 'r32uint', 'rg32uint', 'rgba16float', 'stencil8', 'depth24plus-stencil8', 'r8unorm']
 const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
-// `TAKES_TURNS` of `commands.jl`.
-const TAKES_TURNS = 0x10000
+// `TAKES_TURNS` and `ONE_FRAME` of `commands.jl`.
+const TAKES_TURNS = 0x10000, ONE_FRAME = 0x10000
 const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }]
 // How a pixel compares 0 with its counter, for the last five tests of `DepthTest`. With the last two, only the front of a triangle counts.
 const COUNTS_DOWN = { compare: 'less', passOp: 'decrement-clamp' }
@@ -23,6 +23,50 @@ const pipelines = new Map()
 // Those of them that can draw several plots, with their `Coverage` in `commands.jl`: six words for the class, what the plots may have, and what they may lack.
 const shared = []
 const covers = (one, other) => one.every((word, i) => i < 2 ? word === other[i] : !(other[i] & ~word))
+// The textures that count only within one frame, by their settings. All canvases of one size use the same, and `users` says how many do.
+const textures = new Map()
+function borrow(device, settings) {
+  const key = JSON.stringify(settings), known = textures.get(key)
+  if (known) return known.users++, known
+  const texture = Object.assign(device.createTexture(settings), { key, users: 1 })
+  textures.set(key, texture)
+  return texture
+}
+// Give back the memory of a texture, once no other canvas uses it.
+function letGo(texture) {
+  if (!texture || --texture.users > 0) return
+  if (textures.get(texture.key) === texture) textures.delete(texture.key)
+  // Most have 4 bytes for each of their samples.
+  hint(4 * texture.width * texture.height * texture.depthOrArrayLayers * texture.sampleCount)
+  texture.destroy()
+}
+// Safari keeps the memory of a deleted buffer or texture until its garbage collector has removed all groups that read it. The collector doesn't know how much memory
+// they hold (https://bugs.webkit.org/show_bug.cgi?id=283321), and can wait for minutes. So once much was deleted, make it run. Firefox has the same fault. Chrome, the only one with
+// `userAgentData`, gives the memory back at once.
+const MUCH = 2 ** 27, isLate = !globalThis.navigator?.userAgentData
+let deleted = 0, isCollecting = false
+export function hint(bytes, least = MUCH) {
+  deleted += bytes
+  if (deleted < least || isCollecting || !isLate) return
+  deleted = 0
+  collect()
+}
+// The collector runs after a webpage has asked for much memory. So ask for blocks that nobody keeps, until it has run. They stay empty, and take no memory themselves.
+// Most runs look only at objects made since the last one, but the groups are older. An object that was there during one run goes away only in a run that looks at all.
+async function collect() {
+  isCollecting = true
+  let old = {}
+  const first = new WeakRef({}), last = new WeakRef(old)
+  // A browser with too little room for a block needs no hint.
+  try {
+    for (let n = 0; n < 24 && last.deref(); n++) {
+      new ArrayBuffer(2 ** 30)
+      await new Promise(done => setTimeout(done, 50))
+      if (!first.deref()) old = undefined
+    }
+  } catch {}
+  isCollecting = false
+}
 export function device(fail = console.error) {
   return card ??= (async () => {
     const adapter = await navigator.gpu?.requestAdapter()
@@ -32,7 +76,7 @@ export function device(fail = console.error) {
     const device = await adapter.requestDevice({ requiredFeatures, requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
     device.onuncapturederror = e => fail(e.error.message)
     // After a reset of the graphics card, the next figure asks for the card again, and compiles its shaders for it.
-    device.lost.then(() => { device.isLost = true; card = undefined; pipelines.clear(); shared.length = 0 })
+    device.lost.then(() => { device.isLost = true; card = undefined; pipelines.clear(); textures.clear(); shared.length = 0 })
     return device
   })()
 }
@@ -49,6 +93,13 @@ export class Host {
     this.context.configure({ device, format: this.format })
   }
 
+  // Draw an empty frame.
+  clear() {
+    const encoder = this.device.createCommandEncoder()
+    encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
+    this.device.queue.submit([encoder.finish()])
+  }
+
   /**
    * Run commands. New shaders begin to compile first. `isHidden` then gets the pipelines that the commands use. If it says so, the frame goes to a texture
    * that nobody sees, and the canvas keeps the one before. Returns what `isHidden` said.
@@ -60,10 +111,19 @@ export class Host {
     const used = new Set()
     each((operation, from) => USES.has(operation) && used.add(this.pipelines.get(words[from])))
     const hides = isHidden([...used])
-    this.hidden = hides ? this.device.createTexture({ size: [this.canvas.width, this.canvas.height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
+    this.hide(hides)
     this.list = this.pass = this.computing = null
     each((operation, from, to) => PIPELINES.has(operation) || operation.call(this, words.subarray(from, to), floats.subarray(from, to)))
     return hides
+  }
+
+  // Let the next frames go to a texture that nobody sees, or to the canvas again. A browser gives back a texture that is only forgotten much later, and `compile`
+  // draws dozens of such frames, each as large as the canvas. So they share one texture.
+  hide(hides) {
+    const { width, height } = this.canvas
+    if (hides && this.hidden?.width === width && this.hidden.height === height) return
+    letGo(this.hidden)
+    this.hidden = hides ? borrow(this.device, { size: [width, height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
   }
 
   /** The first `count` words of a buffer, as the commands so far leave them. The graphics card gives them some time later. */
@@ -111,8 +171,9 @@ export class Host {
 
   /** Give the memory on the graphics card back. */
   close() {
+    this.hide(false)
     for (const copies of this.buffers.values()) copies.forEach(buffer => buffer.destroy())
-    for (const { texture } of this.textures.values()) texture.destroy()
+    for (const { texture } of this.textures.values()) letGo(texture)
   }
 
   // The graphics card works on a frame while the page sends the next one, which must not write where the card still reads. So each buffer that changes
@@ -121,7 +182,12 @@ export class Host {
   buffer(id) { const copies = this.buffers.get(id); return copies[this.turn % copies.length] }
   // The copy for new values.
   written(id) { if (this.buffers.get(id).length > 1) this.newest.set(id, this.turn); return this.buffer(id) }
-  group(id) { const copies = this.groups.get(id); return copies[this.turn % copies.length] }
+  group(id) { const { copies } = this.groups.get(id); return copies[this.turn % copies.length] }
+  // Forget the groups that read a buffer or a texture, because it goes away. The core makes new ones before it uses them.
+  forgetReaders(id, bytes = 0) {
+    hint(bytes)
+    for (const group of this.groups.values()) if (group.reads.has(id)) group.copies = undefined
+  }
   takeTurn() {
     for (const [id, turn] of this.newest) {
       if (turn === this.turn) continue
@@ -144,7 +210,13 @@ export class Host {
   end() { this.pass?.end(); this.computing?.end(); this.pass = this.computing = null }
 }
 
-function DROP_BUFFER([id]) { this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
+function DROP_BUFFER([id]) { this.forgetReaders(id, this.buffers.get(id)?.reduce((bytes, { size }) => bytes + size, 0)); this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
+function DROP_TEXTURE([id]) {
+  const { texture } = this.textures.get(id) ?? {}
+  this.forgetReaders(id)
+  letGo(texture)
+  this.textures.delete(id)
+}
 
 // The operations, in the order of `Operation` in `commands.jl`. Each gets its arguments as whole and as decimal numbers.
 const OPERATIONS = [
@@ -166,11 +238,12 @@ const OPERATIONS = [
   function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffer(id)) },
   DROP_BUFFER,
   function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
-    this.textures.get(id)?.texture.destroy()
-    const texture = this.device.createTexture({ size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage, mipLevelCount })
+    DROP_TEXTURE.call(this, [id])
+    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff, mipLevelCount }
+    const texture = usage & ONE_FRAME ? borrow(this.device, settings) : this.device.createTexture(settings)
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
-  function DROP_TEXTURE([id]) { this.textures.get(id)?.texture.destroy(); this.textures.delete(id) },
+  DROP_TEXTURE,
   function RENDER_PIPELINE(words) {
     const [topology, count, format, test, depthWriteEnabled, hasRuns, targets] = words.subarray(11)
     const colors = Array.from({ length: targets }, (_, i) => ({ format: FORMATS[words[18 + 2 * i]] ?? this.format, blend: BLENDS[words[19 + 2 * i]] }))
@@ -186,15 +259,17 @@ const OPERATIONS = [
     this.compile(words[0], words, 1, 2 + 2 * words[1], (layout, module) => this.device.createComputePipelineAsync({ layout, compute: { module, entryPoint: 'main' } }))
   },
   function GROUP(words) {
+    const reads = new Set()
     let hasCopies = false
     const entries = turn => Array.from({ length: words[2] }, (_, binding) => {
       const [kind, id, level] = words.subarray(3 + 3 * binding)
+      if (kind !== 2) reads.add(id)
       const copies = kind ? [] : this.buffers.get(id)
       hasCopies ||= copies.length > 1
       return { binding, resource: kind === 2 ? this.mixer ??= this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) : kind ? this.textures.get(id).levels[level] : { buffer: copies[turn % copies.length] } }
     })
     const make = turn => this.device.createBindGroup({ layout: this.pipelines.get(words[1]).layout, entries: entries(turn) }), first = make(0)
-    this.groups.set(words[0], hasCopies ? [first, make(1)] : [first])
+    this.groups.set(words[0], { reads, copies: hasCopies ? [first, make(1)] : [first] })
   },
   function DROP_GROUP([id]) { this.groups.delete(id) },
   function COMPUTE() { this.end(); this.computing = this.encoder.beginComputePass() },

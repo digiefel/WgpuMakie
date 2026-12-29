@@ -30,11 +30,11 @@ end
 # Let the plot between two figures have the colors of `from`.
 # TODO: A painter that only the first figure has stops at once when the transition begins.
 function take_painter!(plot::At{Plot}, from::At{Plot})
-    is_passing = from.passing.key != 0
-    copy_painter!(plot.painter, is_passing ? from.passing : from.painter)
-    plot.moment = is_passing ? 0 : -1
+    copy_painter!(plot.painter, painter_between(from))
+    plot.moment = from.passing.key != 0 ? 0 : -1
     return nothing
 end
+painter_between(plot::At{Plot}) = plot.passing.key != 0 ? plot.passing : plot.painter
 
 has_painter(plot::At{Plot}) = plot.painter.key != 0
 "Whether a painter changes the colors of a plot all the time."

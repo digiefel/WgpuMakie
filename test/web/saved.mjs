@@ -344,6 +344,90 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   })
   // Safari takes the graphics card away from a page after 1000 lists that it never got.
   check('the graphics card gets each list of commands that a figure begins', begun > 0 && begun === handedIn, begun, handedIn)
+  // What a viewer of its own has on the graphics card. A texture or a buffer without `destroy` stays there until the browser collects its garbage.
+  const memory = await page.evaluate(async () => {
+    const { open } = await import('./figures/viewer.js'), { prototype } = GPUDevice, { createTexture, createBuffer } = prototype, textures = new Set(), buffers = new Map()
+    const keep = (list, add, thing) => { const { destroy } = thing; add(thing); thing.destroy = () => { list.delete(thing); destroy.call(thing) }; return thing }
+    prototype.createTexture = function (settings) { return keep(textures, texture => textures.add(texture), createTexture.call(this, settings)) }
+    prototype.createBuffer = function (settings) { return keep(buffers, buffer => buffers.set(buffer, settings.size), createBuffer.call(this, settings)) }
+    const canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 300 }), viewer = await open(canvas)
+    const [before, after, once] = await Promise.all(['before', 'after', 'computed-once'].map(name => viewer.load(`${name}.html`)))
+    const drawn = async (...moment) => { while (viewer.draw(...moment) && moment.length === 1) await new Promise(requestAnimationFrame) }
+    await viewer.compile(before)
+    await drawn(before)
+    const needed = textures.size
+    await viewer.compile(before, after)
+    await drawn(before)
+    const compiled = textures.size
+    const pause = () => new Promise(done => setTimeout(done, 3500))
+    await pause()
+    const resting = textures.size
+    const other = await open(Object.assign(document.createElement('canvas'), { width: 400, height: 300 })), same = await other.load('before.html')
+    await drawn(before)
+    const alone = textures.size
+    while (other.draw(same)) await new Promise(requestAnimationFrame)
+    const together = textures.size
+    other.close()
+    const picture = canvas.toDataURL().split(',')[1]
+    await viewer.compile(once)
+    for (const time of [0, 0.1, 0.2, 0.3]) { await queue.onSubmittedWorkDone(); viewer.draw(once, once, 0, time) }
+    const countCopies = (bytes = 800_000) => [...buffers.values()].filter(size => size === bytes).length, copies = countCopies()
+    const line = canvas.toDataURL()
+    // Each step of this animation goes on from the one before, with 1000 points of 8 bytes.
+    const stepper = await open(Object.assign(document.createElement('canvas'), { width: 400, height: 300 })), walk = await stepper.load('animation.html'), [walker] = walk.content[0].scene.plots
+    await stepper.compile(walk)
+    for (const time of [0, 0.1, 0.2, 0.3]) { await queue.onSubmittedWorkDone(); stepper.draw(walk, walk, 0, time) }
+    const reached = [...await walker.positions]
+    // A canvas of the webpage goes out of sight and comes back.
+    const moved = Object.assign(document.createElement('canvas'), { width: 400, height: 300, style: 'position: fixed; left: 0; top: 0; width: 400px; height: 300px' }), mover = await open(moved), figure = await mover.load('before.html')
+    // This one is as large as its pixels, so the webpage would move if it had fewer.
+    const unsized = Object.assign(document.createElement('canvas'), { width: 400, height: 300, style: 'position: fixed; left: 0; top: -9000px' }), last = await open(unsized)
+    document.body.append(moved, unsized)
+    await mover.compile(figure)
+    await queue.onSubmittedWorkDone()
+    mover.draw(figure)
+    const shown = moved.toDataURL()
+    moved.style.top = '-9000px'
+    await pause()
+    const states = countCopies(8000), staysThere = [...await walker.positions].every((value, k) => value === reached[k])
+    stepper.close()
+    const hidden = countCopies(), left = moved.width * moved.height, layout = unsized.offsetWidth, point = [...await once.content[0].scene.plots[0].plots[0].positions].at(-2)
+    moved.style.top = '0'
+    for (let k = 0; k < 30 && moved.toDataURL() !== shown; k++) await new Promise(requestAnimationFrame)
+    last.close()
+    unsized.remove()
+    const returns = moved.toDataURL() === shown
+    mover.close()
+    moved.remove()
+    for (const time of [4, 4.1]) { await queue.onSubmittedWorkDone(); viewer.draw(once, once, 0, time) }
+    const isSame = canvas.toDataURL() === line
+    // The website changes a parameter for each frame between two figures.
+    const way = await Promise.all(['arc-1', 'arc-2'].map(name => viewer.load(`${name}.html`))), [plot] = way[1].content[0].scene.plots
+    await viewer.compile(...way)
+    await queue.onSubmittedWorkDone()
+    viewer.draw(...way, 0.5)
+    const had = new Set(buffers.keys())
+    plot.change({ height: 0.5 })
+    await queue.onSubmittedWorkDone()
+    viewer.draw(...way, 0.5)
+    const kept = [...buffers.keys()].every(buffer => had.has(buffer))
+    viewer.close()
+    Object.assign(prototype, { createTexture, createBuffer })
+    return { needed, compiled, resting, alone, together, copies, hidden, isSame, kept, picture, left, layout, returns, point, states, staysThere }
+  })
+  check('compiling leaves no textures behind', memory.compiled === memory.needed, memory.needed, memory.compiled)
+  check('after a pause, a figure has no textures', memory.resting === 0, memory.resting)
+  check('two canvases of one size draw on the same textures', memory.together === memory.alone, memory.alone, memory.together)
+  await matches('it shows again after that', Buffer.from(memory.picture, 'base64'), 'before')
+  check('a new parameter needs no new buffers between two figures', memory.kept)
+  check('points that are computed once are on the graphics card once', memory.copies === 1, memory.copies)
+  check('out of sight, they take no memory', memory.hidden === 0, memory.hidden)
+  check('out of sight, an animation has the values that it reached once', memory.states === 1 && memory.staysThere, memory.states, memory.staysThere)
+  check('JavaScript can still read them', Math.abs(memory.point - 1) < 1e-4, memory.point)
+  check('out of sight, the canvas has only one pixel', memory.left === 1, memory.left)
+  check('its place in the webpage keeps its size', memory.layout === 400, memory.layout)
+  check('it draws the frame again by itself when it comes back', memory.returns)
+  check('they are the same when the figure shows again', memory.isSame)
   // The graphics card finishes a picture when the test says so.
   const busy = await page.evaluate(async () => {
     const canvas = document.querySelector('canvas'), { before, after } = figures, real = GPUQueue.prototype.onSubmittedWorkDone, finish = []

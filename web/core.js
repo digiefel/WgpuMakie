@@ -1,11 +1,14 @@
 // Draw figures in a browser with the core of the viewer, `core.wasm`, which `gen/core/build.jl` makes from Julia code.
 // `library.jl` explains the functions of the core.
-import { Host, device } from './host.js'
+import { Host, device, hint } from './host.js'
 
 // The buffer with the numbers that `limits.wgsl` finds: see `limits.jl`.
 const LIMITS_FOUND = 5
 // The decimal number with this place in the `order` of `limits.wgsl`.
 const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
+
+// After how many milliseconds without a frame a figure gives back the memory that only frames need.
+const PAUSE = 3000
 
 let program
 // How many figures the webpage has opened.
@@ -44,6 +47,9 @@ export function unpackFigure(file) {
  * and show the reader what they did several frames ago. So while two frames are unfinished, the canvas also keeps the frame before, and `draw`
  * returns true. As soon as the graphics card has finished one, the figure draws itself.
  *
+ * The graphics card needs more memory for drawing a frame than for showing it. So when no frame has come for a while, the figure gives that memory back, and the next
+ * frame makes it again. If the canvas is also out of sight, only the data of the figure stays on the graphics card, and the canvas gets its frame back before it comes into sight.
+ *
  * `parts` has a bit for each part of the code that the core has: see `parts.jl` of the core.
  */
 export async function openFigure(canvas, { fail = console.error, parts = 0xffffffff } = {}) {
@@ -59,6 +65,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   let shown, moves = false
   // The time in the figure stands still while the browser compiles shaders.
   let time, before
+  // The timer for the pause, and whether the canvas is on the screen or near it.
+  let pause, isNear = true
   const start = () => {
     const own = id = core.viewer_open(Math.min(card.limits.maxStorageBufferBindingSize, card.limits.maxBufferSize, 2 ** 32 - 1), card.features.has('float32-filterable'), !opened++, parts)
     ask = before = late = shown = undefined, waits = moves = false, used = [], time = 0
@@ -69,16 +77,45 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
       if (ask && !(waits && host.isCompiling(used))) frame ||= requestAnimationFrame(() => { frame = 0; show(before) })
     }, fail)
   }
-  const stop = () => { cancelAnimationFrame(frame); frame = 0; late = undefined; host.close(); core.viewer_close(id); id = undefined }
+  const stop = () => { cancelAnimationFrame(frame); frame = 0; late = undefined; host.close(); core.viewer_close(id); id = undefined; clearTimeout(pause) }
   // Run the commands of an answer of the core: see `library.jl`. `isHidden` gets the third number of the answer.
-  const run = (answer, isHidden = () => false) => {
+  const run = (answer, isHidden) => { startPause(); return execute(answer, isHidden) }
+  const execute = (answer, isHidden = () => false) => {
     const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
     // The host reads the commands in the memory of the core.
     return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
   }
+  const startPause = () => { clearTimeout(pause); pause = setTimeout(rest, PAUSE) }
+  const rest = () => {
+    if (card.isLost) return
+    execute(core.viewer_drop_frame(id, !isNear))
+    // JavaScript can still copy the frame of a canvas that is not in the webpage.
+    if (!isNear && canvas.isConnected) shrink()
+    hint(0, 2 ** 24)
+  }
+  // A canvas has three images of its size, which the browser shows in turn. Safari gives them back only once the canvas has drawn a frame of another size. So out of sight, a canvas
+  // has a single pixel. If the webpage would look different then, because its style doesn't give the canvas a size, it keeps its own.
+  let full
+  const shrink = () => {
+    if (full) return
+    const { width, height, offsetWidth, offsetHeight } = canvas
+    canvas.width = canvas.height = 1
+    if (canvas.offsetWidth !== offsetWidth || canvas.offsetHeight !== offsetHeight) Object.assign(canvas, { width, height })
+    else { full = { width, height }; host.clear() }
+    size = shown = undefined
+  }
+  // JavaScript can have given the canvas another size in the meantime.
+  const unshrink = () => { if (full && canvas.width === 1 && canvas.height === 1) Object.assign(canvas, full); full = undefined }
+  const observer = new IntersectionObserver(entries => {
+    isNear = entries.at(-1).isIntersecting
+    if (!isNear) startPause()
+    else if (ask && !size) show(before)
+    else unshrink()
+  }, { rootMargin: '50%' })
   const show = (now = performance.now() / 1000) => {
     // Safari would show its last three frames in turn.
     if (card.isLost) return false
+    unshrink()
     // A new size has cleared the canvas, so it needs a frame at once.
     late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
     // The frame that waits is drawn below. If it only shows the same moment again, nobody needs to ask for another one.
@@ -107,6 +144,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   }
   const saved = (first, second, moment) => core.viewer_draw(id, time, first, second, moment, canvas.width, canvas.height)
   start()
+  observer.observe(canvas)
   return {
     /** Read a figure description, as `WgpuMakie.describe` gives it. With several saved figures, `state` is the number of this one, from 1 on. */
     read(file, state = 1) {
@@ -140,6 +178,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     },
     /** Compile the shaders for moments, each `[first, second, moment]`, so that `drawSaved` shows them at once. The canvas keeps its frame. */
     async compile(moments) {
+      unshrink()
       for (const moment of moments) run(saved(...moment), () => true)
       await host.compiled()
     },
@@ -149,6 +188,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
      */
     async limits(state, plot, left, right) {
       const find = () => {
+        unshrink()
         run(core.viewer_limits(id, state, plot, left, right, canvas.width, canvas.height))
         return host.read(LIMITS_FOUND, 7)
       }
@@ -165,7 +205,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     share: (state, number, [from, other]) => Boolean(core.viewer_share(id, state, number, from, other)),
     /** The bytes of the array `number` of the saved figure `state`, from the graphics card. */
     async array(state, number) {
-      const place = core.viewer_array(id, state, number), bytes = Number(place >> 32n)
+      const answer = core.viewer_array(id, state, number), place = new BigUint64Array(core.memory.buffer, Number(answer), 3)[2], bytes = Number(place >> 32n)
+      run(answer)
       return (await host.read(Number(place & 0xffffffffn), Math.ceil(bytes / 4))).buffer.slice(0, bytes)
     },
     /** Whether the browser lost the graphics card, for example after a reset of the card. The figure then draws nothing more. */
@@ -175,6 +216,6 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     /** Forget the figure, so that `read` can take another one. */
     restart() { stop(); start() },
     /** Give the memory of the figure back, also that on the graphics card. */
-    close: stop,
+    close() { observer.disconnect(); stop() },
   }
 }

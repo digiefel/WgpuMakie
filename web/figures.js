@@ -59,6 +59,10 @@ export async function open(canvas) {
      * If the graphics card hasn't finished the last two frames, the viewer also draws the new one later, so that the reader never sees what they did
      * several frames ago.
      *
+     * A few seconds after the last frame, the viewer gives back the memory that only frames need. The next one makes it again.
+     * A canvas that is out of sight for that long has only one pixel, until it comes back or `draw` is called. So call `draw` before you copy the canvas with
+     * `toDataURL` or print the webpage.
+     *
      * Returns whether the next frame is another one, because an animation runs or this one was not drawn yet. Then call `draw` again in the next frame.
      *
      * `time` is the time for the animations, in seconds from any start, and by default that of the webpage. An animation pauses while it stays the same.

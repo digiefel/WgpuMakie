@@ -95,7 +95,7 @@ export function loop(box, draw) {
     if (draw(now, seconds) && seen) frame = requestAnimationFrame(run)
   }
   const wake = () => { if (seen && !frame) { before = performance.now(); frame = requestAnimationFrame(run) } }
-  new IntersectionObserver(([entry]) => { seen = entry.isIntersecting; if (seen) wake() }, { rootMargin: '10%' }).observe(box)
+  new IntersectionObserver(([entry]) => { seen = entry.isIntersecting; if (seen) wake(); else { cancelAnimationFrame(frame); frame = 0 } }, { rootMargin: '10%' }).observe(box)
   addEventListener('resize', wake)
   // Draw once also while nobody sees it, which asks for the shaders.
   wake.once = () => draw(performance.now(), 0)

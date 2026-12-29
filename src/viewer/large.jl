@@ -517,6 +517,23 @@ tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
 # The size of the buffer for the depths of the squares of the picture, with or without the nearest marker at each place.
 farthest_bytes(core::At{Core}, has_places::Bool) = 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * prod(tiles(core)))
 
+# The buffer takes up to 90 MB for a window of 3000 x 1700 pixels, so a figure has it only while it draws a plot in parts.
+function needs_farthest(core::At{Core}, figure::At{Figure})
+    for plot in figure.plots
+        plot.exists && plot.way == IN_PARTS && is_drawn(core, figure.scenes[plot.scene], plot) && return true
+    end
+    return false
+end
+function drop_farthest!(core::At{Core})
+    core.farthest_size == (0, 0) && return nothing
+    drop_buffer!(core.commands, core.farthest)
+    drop_group!(core.commands, core.farthest_group)
+    core.farthest_size, core.has_places, core.nearest_of = (0, 0), false, NOTHING
+    return nothing
+end
+
+group_farthest!(core::At{Core}) = group!(core.commands, core.farthest_group, farthest_pipeline!(core), Level(PICTURE_DEPTHS, 0), core.farthest)
+
 # Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
 function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     has_places = core.farthest_size == core.size && core.has_places
@@ -527,8 +544,7 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
     core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
     list = core.commands
     buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
-    pipeline = farthest_pipeline!(core)
-    group!(list, core.farthest_group, pipeline, Level(PICTURE_DEPTHS, 0), core.farthest)
+    group_farthest!(core)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
     end
@@ -620,6 +636,16 @@ const PIXELS = 1   # as in `Scene` in `common.wgsl`
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
     foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.rest))
     selection.count = 0
+    return nothing
+end
+
+# The buffers of a large plot that is hidden would take as much memory as its points. The graphics card fills them anew when the plot shows again.
+is_hidden_and_large(plot::At{Plot}) = !plot.visible && has_selection(plot)
+function forget_selection!(core::At{Core}, plot::At{Plot})
+    plot.selection.count == 0 && return nothing
+    drop_selection!(core.commands, plot.selection)
+    core.nearest_of == plot.selection.bits && (core.nearest_of = NOTHING)
+    plot.changed = true
     return nothing
 end
 

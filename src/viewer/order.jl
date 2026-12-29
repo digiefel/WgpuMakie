@@ -284,8 +284,8 @@ goes_nearest_first(core::At{Core}, plot::At{Plot}) = plot.ordering > 0 && core.o
     size == core.deep_size && return nothing
     core.deep_size, core.has_deep_group, core.has_deep_over_group = size, false, false
     if is_used
-        texture!(list, DEEP_COLORS, size..., RGBA16; usage = ATTACHMENT | TEXTURE_BINDING)
-        texture!(list, DEEP_COUNTERS, size..., DEPTH24_STENCIL8)
+        texture!(list, DEEP_COLORS, size..., RGBA16; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, DEEP_COUNTERS, size..., DEPTH24_STENCIL8; usage = ATTACHMENT | ONE_FRAME)
     else
         drop_texture!(list, DEEP_COLORS)
         drop_texture!(list, DEEP_COUNTERS)

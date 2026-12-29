@@ -184,7 +184,7 @@ function run_next!(host::At{Runner})
         drop_buffer!(host, id!(host))
     elseif operation == ViewerCore.TEXTURE
         id, width, height, depth, kind = id!(host), number!(host), number!(host), number!(host), next!(words, ViewerCore.Format)
-        samples, usage, levels = number!(host), number!(host), number!(host)
+        samples, usage, levels = number!(host), number!(host) & 0xffff, number!(host)
         drop_texture!(host, id)
         put!(host.textures, id % UInt64, address(open_texture!(host.region, host.card, width, height, format(host, kind); depth, samples, usage, levels)) % Int)
     elseif operation == ViewerCore.DROP_TEXTURE

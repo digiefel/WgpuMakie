@@ -43,11 +43,11 @@ const TOGETHER_PIECES, MOST_GROUPS = 64, 1024
     while length(figure.animations) < number
         region = figure.region
         push!(figure.animations, new!(region, Animation(false, 0, Items{AnimatedArray}(region), Items{Program}(region), Items{Int}(region), Items{Int}(region),
-            Items{UInt32}(region), new_id!(core), true, new_id!(core), -1, 0, 0)))
+            Items{UInt32}(region), new_id!(core), true, new_id!(core), -1, 0, 0, false, true)))
     end
     animation = figure.animations[number]
     animation.exists && remove_animation!(core, number)
-    animation.exists, animation.last, animation.due, animation.rounds = true, -1, 0, 0
+    animation.exists, animation.last, animation.due, animation.rounds, animation.can_repeat = true, -1, 0, 0, true
     for _ in 2:count
         field = name!(r)
         if field == name"rate"
@@ -87,6 +87,7 @@ end
     end
     length(animation.parameters) == before || buffer!(core.commands, animation.uniform, 4 * length(animation.parameters), UNIFORM)
     animation.changed = true
+    animation.rounds > 0 && (animation.can_repeat = false)
     return nothing
 end
 
@@ -172,6 +173,7 @@ end
 
 # Bring the animations of a figure to the time `now`.
 @noinline function advance!(core::At{Core}, figure::At{Figure}, now::Float64)
+    foreach(animation -> (animation.starts = false), figure.animations)
     for animation in figure.animations
         animation.exists || continue
         animation.last >= 0 && (animation.due += max(now - animation.last, 0.0) * animation.rate)
@@ -184,7 +186,10 @@ end
         rounds > 0 || continue
         animation.due = rounds == MOST_ROUNDS ? 0.0 : animation.due - rounds
         compute!(core.commands)
-        animation.rounds == 0 && run!(core, figure, animation, animation.start)
+        if animation.rounds == 0
+            start_animation!(core, figure, animation)
+            drop_spares!(core, animation)
+        end
         for _ in 1:rounds
             run!(core, figure, animation, animation.steps)
         end
@@ -194,6 +199,7 @@ end
 end
 # Until the first round, each frame computes the first values anew: the host may not have had the shaders for the frame before.
 @noinline function start_animations!(core::At{Core}, figure::At{Figure})
+    foreach(animation -> (animation.starts = false), figure.animations)
     for animation in figure.animations
         animation.exists && animation.rounds == 0 && start_animation!(core, figure, animation)
     end
@@ -202,8 +208,65 @@ end
 function start_animation!(core::At{Core}, figure::At{Figure}, animation::At{Animation})
     isempty(animation.start) && return nothing
     compute!(core.commands)
-    return run!(core, figure, animation, animation.start)
+    for other in figure.animations
+        other.exists && other.starts || continue
+        share_start!(core, figure, animation, other) && return nothing
+        stop_sharing!(core, figure, animation, other)
+    end
+    run!(core, figure, animation, animation.start)
+    animation.starts = true
+    return nothing
 end
+
+# The line and the markers of a `scatterlines!` have an animation each, and both compute the same points. If the programs of `start` read only parameters, and
+# those are the same too, let the arrays of one use the buffers of the other. Returns whether they do.
+function share_start!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, other::At{Animation})
+    length(animation.start) == length(other.start) && length(animation.parameters) == length(other.parameters) || return false
+    for i in 1:length(animation.parameters)
+        animation.parameters[i] == other.parameters[i] || return false
+    end
+    written = UInt32(0)
+    for i in 1:length(animation.start)
+        program, same = animation.programs[animation.start[i]], other.programs[other.start[i]]
+        program.pipeline == same.pipeline && program.writes == same.writes && program.reads | program.adds | same.reads | same.adds == 0 && program.over == same.over || return false
+        written |= program.writes
+    end
+    written & (written_by_steps(animation) | written_by_steps(other)) == 0 || return false
+    for (k, array) in enumerate(animation.arrays)
+        is_in(written, k) && figure.arrays[array.number].bytes != figure.arrays[other.arrays[k].number].bytes && return false
+    end
+    for (k, array) in enumerate(animation.arrays)
+        is_in(written, k) || continue
+        part, source = figure.arrays[array.number], figure.arrays[other.arrays[k].number]
+        part.buffer == source.buffer && continue
+        leave_buffer!(core, part)
+        part.buffer == 0 || push!(core.unused, part.buffer)
+        part.buffer = source.buffer
+        part.is_shared = source.is_shared = true
+        part.is_first = part.has_copies = part.is_copied = false
+        part.made += 1
+    end
+    return true
+end
+# The parameters of one of the two can have changed since the frame before.
+function stop_sharing!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, other::At{Animation})
+    for array in animation.arrays, same in other.arrays
+        part = figure.arrays[array.number]
+        part.buffer != 0 && part.buffer == figure.arrays[same.number].buffer && leave_buffer!(core, part)
+    end
+    return nothing
+end
+function written_by_steps(animation::At{Animation})
+    written = UInt32(0)
+    for number in animation.steps
+        written |= animation.programs[number].writes
+    end
+    return written
+end
+
+# Whether a program that reads no array can write straight into this one, which then needs no spare. Another figure can still need the values that came from
+# the host, and so can a transition. Arrays that share a buffer without such values get the same new ones: see `share_start!`.
+is_free(part::At{ArrayPart}) = part.buffer != 0 && !part.is_kept && !part.has_copies && !(part.is_shared && part.is_first)
 
 # Run programs one after the other. Each reads what the ones before have written.
 function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, order::List{Int})
@@ -219,12 +282,18 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
         for (k, array) in enumerate(arrays)
             is_in(program.reads, k) && push!(resources, figure.arrays[array.number].buffer)
         end
+        in_place = UInt32(0)
         for k in 1:length(arrays)
             is_in(program.writes, k) || continue
             part = figure.arrays[arrays[k].number]
-            make_spare!(core, arrays, k, part.bytes)
-            push!(resources, arrays[k].spare)
             pieces = length(part)
+            if is_free(part) && program.reads == 0
+                in_place |= UInt32(1) << (k - 1)
+                push!(resources, part.buffer)
+            else
+                make_spare!(core, arrays, k, part.bytes)
+                push!(resources, arrays[k].spare)
+            end
         end
         for (k, array) in enumerate(arrays)
             is_in(program.adds, k) && push!(resources, figure.arrays[array.number].buffer)
@@ -237,6 +306,11 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
         for k in 1:length(arrays)
             is_in(program.writes, k) || continue
             array, part = arrays[k], figure.arrays[arrays[k].number]
+            if is_in(in_place, k)
+                part.given += 1
+                part.is_first = part.is_copied = false
+                continue
+            end
             old = part.is_kept || part.is_shared ? UInt32(0) : part.buffer
             leave_buffer!(core, part)
             ## No shader may write into a buffer with two copies.
@@ -253,7 +327,52 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
     end
     return nothing
 end
+# The programs of `start` don't run again. Drop the spares that only they wrote, which can be as large as the data of the plot.
+function drop_spares!(core::At{Core}, animation::At{Animation})
+    written = written_by_steps(animation)
+    for (k, array) in enumerate(animation.arrays)
+        (array.spare == 0 || is_in(written, k)) && continue
+        push!(core.unused, array.spare)
+        animation.arrays[k] = AnimatedArray(array.number, 0, 0)
+    end
+    return nothing
+end
+# Between two rounds a spare holds nothing that anyone needs, and the next round makes it again.
+function drop_spares!(core::At{Core}, figure::At{Figure})
+    for animation in figure.animations, (k, array) in enumerate(animation.arrays)
+        array.spare == 0 && continue
+        drop_buffer!(core.commands, array.spare)
+        animation.arrays[k] = AnimatedArray(array.number, 0, 0)
+    end
+    return nothing
+end
 is_in(bits::UInt32, k::Int) = bits >> (k - 1) & 1 != 0
+
+# Give back the arrays that only the programs of `start` write, if these read nothing but parameters. The next frame computes them again. Then ten million
+# points of a figure that nobody sees take no memory.
+function drop_computed!(core::At{Core}, figure::At{Figure})
+    for animation in figure.animations
+        animation.exists && animation.rounds > 0 && animation.can_repeat || continue
+        written, reads = UInt32(0), UInt32(0)
+        for number in animation.start
+            program = animation.programs[number]
+            written |= program.writes
+            reads |= program.reads | program.adds
+        end
+        written != 0 && reads == 0 && written & written_by_steps(animation) == 0 || continue
+        for (k, array) in enumerate(animation.arrays)
+            is_in(written, k) || continue
+            part = figure.arrays[array.number]
+            leave_buffer!(core, part)
+            part.buffer == 0 || drop_buffer!(core.commands, part.buffer)
+            part.buffer = 0
+            part.is_first = part.has_copies = part.is_copied = false
+            part.made += 1
+        end
+        animation.rounds = 0
+    end
+    return nothing
+end
 function make_spare!(core::At{Core}, arrays::List{AnimatedArray}, k::Int, bytes::Int)
     array = arrays[k]
     array.spare != 0 && array.bytes == bytes && return nothing

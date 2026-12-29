@@ -80,6 +80,9 @@ function viewer_draw_now(core::Address, now::Float64, width::UInt32, height::UIn
     return answer!(core, list, is_playing(core) ? 1 : is_animated(core) ? 2 : 0)
 end
 
+"Write the commands that give back memory between two frames, and more of it if nobody can see the figure: see `drop_frame!`. Returns an answer."
+viewer_drop_frame(core::Address, out_of_sight::UInt32) = answer!(At{Core}(core), drop_frame!(At{Core}(core), out_of_sight != 0))
+
 """
 Write the commands for a picture whose pixels are the numbers of the plots and of their pieces, within a rectangle of the picture that `viewer_draw` makes
 of the figure `state`: see `draw_numbers!`. Returns an answer.
@@ -109,12 +112,19 @@ viewer_share(core::Address, state::UInt32, number::UInt32, from::UInt32, other::
     UInt32(share_array!(At{Core}(core), state % Int, number % Int, from % Int, other % Int))
 
 """
-Where the graphics card has the array `number` of the figure `state`: the lower 32 bits are the number of its buffer, and the upper ones how many bytes the
-array has.
+Find where the graphics card has the array `number` of the figure `state`. If the array was given back because nobody saw the figure, write the commands that compute it
+again. Returns an answer. The lower 32 bits of its third number are the number of the buffer, and the upper ones how many bytes the array has.
 """
 function viewer_array(core::Address, state::UInt32, number::UInt32)
-    array = At{Core}(core).states[state % Int].arrays[number % Int]
-    return UInt64(array.bytes) << 32 | array.buffer
+    core = At{Core}(core)
+    figure, list = core.states[state % Int], open_list!(core)
+    if figure.arrays[number % Int].buffer == 0 && has_part(core, ANIMATION_PART)
+        start_animations!(core, figure)
+        finish!(list)
+    end
+    core.finished = true
+    array = figure.arrays[number % Int]
+    return answer!(core, list, array.bytes << 32 | array.buffer % Int)
 end
 
 """
@@ -134,7 +144,7 @@ viewer_parts(core::Address, state::UInt32) = find_parts!(At{Core}(core), state %
 
 # The functions with the types of their arguments, for the compiler. These are for every figure:
 const SAVED_LIBRARY = [
-    (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)),
+    (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_drop_frame, (Address, UInt32)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
 ]

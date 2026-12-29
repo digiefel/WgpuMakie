@@ -23,13 +23,44 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     return core.commands
 end
 
+"""
+Write the commands that give back the two textures on which each frame begins. They have the size of the picture, and the next frame makes them again in no time. If the
+figure is `out_of_sight`, also give back all other textures, and what the graphics card finds in the data for the frames, such as which pieces of a large plot are
+visible, and the arrays that it can compute again. Then only the data from the host stays.
+"""
+function drop_frame!(core::At{Core}, out_of_sight::Bool)
+    list = open_list!(core)
+    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS))
+    core.frame_size = (0, 0)
+    core.finished = true
+    out_of_sight || return list
+    foreach(id -> drop_texture!(list, id), (SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
+    core.sum_size = core.newest_size = core.deep_size = (0, 0)
+    drop_farthest!(core)
+    if !is_playing(core)
+        forget_between!(core)
+        foreach(figure -> drop_computed!(core, figure), core.states)
+        foreach(figure -> drop_spares!(core, figure), core.states)
+    end
+    for figure in core.states, plot in figure.plots
+        forget_selection!(core, plot)
+    end
+    for ordering in core.orderings
+        drop_order!(core, ordering)
+        ordering.key = 0
+    end
+    return list
+end
+
 # Send what changed since the last frame to the graphics card.
 function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32})
     list = open_list!(core)
     core.figure = figure
-    if core.size != (width, height)
-        texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4)
-        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+    if core.frame_size != (width, height)
+        core.frame_size = (width, height)
+        texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4, usage = ATTACHMENT | ONE_FRAME)
+        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        core.farthest_size == (width, height) && group_farthest!(core)
     end
     if (core.size, core.px, core.corner) != ((width, height), px, corner)
         core.size, core.px, core.corner = (width, height), px, corner
@@ -50,9 +81,11 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         scene = figure.scenes[i]
         is_shown(core, scene) || continue
         for k in scene.plots
-            update!(core, figure.plots[k])
+            plot = figure.plots[k]
+            is_hidden_and_large(plot) ? forget_selection!(core, plot) : update!(core, plot)
         end
     end
+    has_part(core, LARGE_PART) && core.farthest_size != (0, 0) && !needs_farthest(core, figure) && drop_farthest!(core)
     has_part(core, DASHES_PART) && measure_dashes!(core)
     has_part(core, LARGE_PART) && choose_points!(core)
     has_part(core, ORDER_PART) && sort_pieces!(core)
@@ -68,7 +101,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         for k in figure.scenes[i].plots
             plot = figure.plots[k]
             (has_moved || plot.changed) && core.nearest_of == plot.selection.bits && (core.nearest_of = NOTHING)
-            plot.changed = false
+            plot.changed = is_hidden_and_large(plot)
         end
     end
     return nothing
@@ -239,6 +272,8 @@ root(x::Float64) = Base.Math.sqrt_llvm(x)
     return map(Float64, scene.projection)
 end
 const NO_CHANGE = ntuple(i -> i % 5 == 1 ? 1.0 : 0.0, 16)
+# Whether the camera shows what is farther away smaller.
+has_perspective(matrix) = (matrix[4], matrix[8], matrix[12]) != (0, 0, 0)
 
 # Send the shared values of a scene or a plot to its buffer, which is made before the first time.
 function send!(core::At{Core}, uniform::UInt32, numbers::List{Float32}, is_new::Bool, bytes::Int = 4 * length(numbers))
@@ -1008,8 +1043,8 @@ end
     pipeline = together_pipeline!(core)
     if core.sum_size != core.size
         core.sum_size = core.size
-        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
-        texture!(list, SUM_HIDES, core.size..., R8; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING)
+        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, SUM_HIDES, core.size..., R8; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
         group!(list, TOGETHER_GROUP, pipeline, Level(SUM_COLORS, 0), Level(SUM_HIDES, 0))
     end
     render!(list, Attachment(SUM_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)), Attachment(SUM_HIDES, NOTHING, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)); depth = PICTURE_DEPTHS)
