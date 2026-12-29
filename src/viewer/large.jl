@@ -307,21 +307,19 @@ end
 # Whether nothing shows through a piece of the plot, not even at its edges. On a texture of its own, a plot has soft edges.
 hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_soft(core, plot) && can_hide(core, plot)
 # Whether an opaque plot has soft edges, which its shader computes. The others have one color for each pixel, and `smooth.wgsl` smooths them, for two reasons:
-# what lies behind them has to be hidden completely, or they are too many.
+# what lies behind them has to be hidden completely, or they are too many. With soft edges, ten lines of a million points took 1.7 times as long in a plane
+# as with hard ones, and 2.1 times in space, where a soft plot is drawn twice.
 function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     kind = KINDS[plot.kind]
     kind.pieces in (EACH_POINT, EACH_SEGMENT) || return false
-    way == WITH_FEWER_POINTS && return true
     ## Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`, and between two soft edges
     ## the background would show. `FastPixel()` asks for hard edges.
     kind.pieces == EACH_POINT && features_of(core, plot, ALL_PIECES) & SOLID != 0 &&
         (space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL) && return false
-    ## A large line in a plane has soft edges too: see "Plots from the newest piece on".
-    is_line = kind.pieces == EACH_SEGMENT
-    is_line && plot.is_flat && return way == ALL_PIECES
-    ## A soft marker in space is drawn twice, which takes too long for many. A test that compares a plot in parts with the whole one needs hard edges in both.
-    most = core.fewest_pieces > 0 ? MANY_LAYERS : is_line ? MOST_PIECES : LARGE_REVERSED
-    return way == ALL_PIECES && count_pieces(core, plot) < most
+    ## A line in many colors is under others on a texture of its own, where it has soft edges, so it has them also when it is drawn whole.
+    plot.is_flat && kind.pieces == EACH_SEGMENT && !has_one_look(core, plot) && return way == ALL_PIECES
+    ## A test that compares a plot in parts with the whole one needs hard edges in both.
+    return way == ALL_PIECES && count_pieces(core, plot) < (core.fewest_pieces > 0 ? MANY_LAYERS : LARGE_REVERSED)
 end
 function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false
@@ -517,11 +515,13 @@ function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
     count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE):MOST_PIECES || return false
-    (has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
-    can_hide(core, plot) || return false
+    has_one_look(core, plot) && can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
 end
+
+# Whether all points of a line have the same color and width, and no dashes.
+has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)))
 
 # ## What the computations need
 

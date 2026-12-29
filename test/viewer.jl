@@ -954,15 +954,15 @@ end
     t = range(0, 1; length = count)
     walk = cumsum(randn(Makie.Random.Xoshiro(1), count))
     for (name, points) in ("a smooth curve" => Point2f.(t, sin.(20t)), "a random walk" => Point2f.(t, walk)), linewidth in (1.5, 6)
-        ## A line in one color, drawn whole, shows which pixels it covers.
-        frames = map((:black, fill(RGBAf(0, 0, 0, 1), count))) do color
+        ## A line in one color, drawn whole, shows which pixels it covers. It is not quite opaque, so that it has soft edges as the other one does.
+        frames = map(((:black, 0.99), fill(RGBAf(0, 0, 0, 1), count))) do color
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             hidedecorations!(ax)
             lines!(ax, points; color, linewidth)
             ## The segments of the first line have round ends, so the ends of the two lines differ. They lie outside.
             xlims!(ax, 0.05, 0.95)
-            viewer = color == :black ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
+            viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
             copy(draw!(viewer, fig))
         end
         @testset "$name, $linewidth wide" begin

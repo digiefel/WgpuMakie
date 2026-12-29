@@ -40,8 +40,8 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   as [`play!`](@ref) does for a change of one figure. With 0, the next figure shows at once. It also does if it has other axes or
   colorbars than the figure before, if that one showed for less than this time, for example while the user holds a key that goes
   through many figures, and in a browser whose user asked for less motion.
-- `fxaa::Bool = true`: Smooth the jagged edges of meshes, surfaces, polygons and large scatter plots. As in GLMakie, `fxaa = false` in a plot leaves out
-  that plot. Lines, text and small scatter plots have soft edges by themselves. With `false`, a frame takes 4 bytes less for each pixel.
+- `fxaa::Bool = true`: Smooth the jagged edges of meshes, surfaces, polygons, and of lines and scatter plots with 20,000 points or more. As in GLMakie, `fxaa = false` in a plot leaves out
+  that plot. Text and smaller lines and scatter plots have soft edges by themselves. With `false`, a frame takes 4 bytes less for each pixel.
 """
 mutable struct ScreenConfig
     title::String
