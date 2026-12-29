@@ -8,11 +8,11 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      matrix: { plots: ["1,2", "3,4", "5", "6"] }
+      matrix: { plots: ["1,2", "3", "5", "6", "cost"] }
     steps:
       - uses: actions/checkout@v4
         with: { path: new, fetch-depth: 0 }
-      - run: git -C new worktree add --detach ../old origin/main
+      - run: git -C new worktree add --detach ../old origin/main && git -C new worktree add --detach ../three e47e86e
       - uses: julia-actions/setup-julia@v2
         with: { version: "1.13" }
       - uses: actions/cache/restore@v6
@@ -27,17 +27,18 @@ jobs:
           restore-keys: apple-m1-test-macos-latest-
       - run: |
           system_profiler SPDisplaysDataType SPHardwareDataType | grep -v Serial
-          for v in old new; do cd $v; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; cd ..; done
-      - if: matrix.plots == '5'
+          for v in old new three; do [ $v = three ] && [ "${{ matrix.plots }}" != cost ] && continue; cd $v; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; cd ..; done
+      - if: matrix.plots == 'cost'
         run: |
           mkdir out; julia --project=old new/trial/pictures.jl msaa $PWD/out
-          for v in fxaa smaa cmaa2; do julia --project=new new/trial/pictures.jl $v $PWD/out; done
-      - if: matrix.plots == '5'
-        uses: actions/upload-artifact@v4
-        with: { name: pictures, path: out }
-      - run: |
+          for f in out/*; do echo "PICTURE $(basename $f) $(base64 -i $f | tr -d '\n')"; done
+          for v in MSAA FXAA SMAA SMAA-three CMAA2 CMAA2 SMAA-three SMAA FXAA MSAA; do
+            p=new; [ $v = MSAA ] && p=old; [ $v = SMAA-three ] && p=three
+            julia --project=$p new/trial/cost.jl $v; done
+      - if: matrix.plots != 'cost'
+        run: |
           for v in MSAA FXAA SMAA CMAA2 CMAA2 SMAA FXAA MSAA; do
             julia --heap-size-hint=3G --project=$([ $v = MSAA ] && echo old || echo new) new/trial/times.jl $v $PWD/times.txt; done
         env: { PLOTS: "${{ matrix.plots }}" }
-      - if: always()
+      - if: matrix.plots != 'cost'
         run: cat times.txt
