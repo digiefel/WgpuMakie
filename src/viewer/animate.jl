@@ -337,6 +337,15 @@ function drop_spares!(core::At{Core}, animation::At{Animation})
     end
     return nothing
 end
+# Between two rounds a spare holds nothing that anyone needs, and the next round makes it again.
+function drop_spares!(core::At{Core}, figure::At{Figure})
+    for animation in figure.animations, (k, array) in enumerate(animation.arrays)
+        array.spare == 0 && continue
+        drop_buffer!(core.commands, array.spare)
+        animation.arrays[k] = AnimatedArray(array.number, 0, 0)
+    end
+    return nothing
+end
 is_in(bits::UInt32, k::Int) = bits >> (k - 1) & 1 != 0
 
 # Give back the arrays that only the programs of `start` write, if these read nothing but parameters. The next frame computes them again. Then ten million

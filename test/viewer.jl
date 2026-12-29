@@ -353,8 +353,8 @@ end
         fig, scene = pixels_scene()
         values = Observable([Float32(sin(i) * cos(j) + k / 4) for i in 1:6, j in 1:5, k in 1:4])
         volume!(scene, 0 .. 100, 0 .. 100, 0 .. 100, values; algorithm = :mip, colorrange = (0, 2))
-        ## The library lets the graphics card mix them if it can, and a core in this session doesn't.
-        by_card, by_shader = TestViewer(fig), OpenViewer(fig, 0)
+        ## The library lets the graphics card mix them if it can, and a core in this session doesn't. FXAA is off, because a rounded value can decide whether it finds an edge.
+        by_card, by_shader = TestViewer(fig; fxaa = false), OpenViewer(fig, 0; fxaa = false)
         ## Each of these changes the values, and the last one also the sides.
         for change in (identity, reverse, v -> permutedims(v, (3, 1, 2)))
             values[] = change(values[])

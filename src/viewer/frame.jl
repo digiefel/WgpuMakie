@@ -44,6 +44,7 @@ function drop_frame!(core::At{Core}, out_of_sight::Bool)
     if !is_playing(core)
         forget_between!(core)
         foreach(figure -> drop_computed!(core, figure), core.states)
+        foreach(figure -> drop_spares!(core, figure), core.states)
     end
     for figure in core.states, plot in figure.plots
         forget_selection!(core, plot)
