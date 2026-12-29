@@ -1,0 +1,37 @@
+# Never merged: frame times of 2D lines on the branch claude/thin-every-2d-line and on the branch that it starts from.
+name: times of 2D lines
+on: { push: { branches: [claude/thin-every-2d-line-times] } }
+env: { JULIA_CPU_TARGET: apple-m1, JULIA_PKG_PRECOMPILE_AUTO: 0 }
+jobs:
+  times:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: { order: ["before after", "after before"] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: trial, fetch-depth: 0 }
+      - run: |
+          git -C trial worktree add --detach ../before origin/claude/lighter-antialiasing
+          git -C trial worktree add --detach ../after origin/claude/thin-every-2d-line
+      - uses: julia-actions/setup-julia@v2
+        with: { version: "1.13" }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: apple-m1-test-macos-latest-none
+          restore-keys: apple-m1-test-macos-latest-
+      - run: |
+          system_profiler SPDisplaysDataType SPHardwareDataType | grep -v Serial
+          for v in before after; do cd $v; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; ls -la native; cd ..; done
+      - run: |
+          for v in $ORDER; do julia --heap-size-hint=3G --project=$v trial/trial/times.jl times $v $PWD/times.txt; done
+        env: { ORDER: "${{ matrix.order }} ${{ matrix.order }}" }
+      - if: always()
+        run: cat times.txt
