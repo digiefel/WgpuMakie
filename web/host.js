@@ -74,12 +74,15 @@ export class Host {
     Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), known: new Map(), readers: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
-    this.clear()
+    this.context.configure({ device, format: this.format })
   }
 
-  // Empty the canvas. Safari has three images of its size for a canvas, and shows them in turn. `configure` replaces them by new ones, which take no memory until something draws on them.
-  // `unconfigure` would keep them.
-  clear() { this.context.configure({ device: this.device, format: this.format }) }
+  // Draw an empty frame.
+  clear() {
+    const encoder = this.device.createCommandEncoder()
+    encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
+    this.device.queue.submit([encoder.finish()])
+  }
 
   /**
    * Run commands. New shaders begin to compile first. `isHidden` then gets the pipelines that the commands use. If it says so, the frame goes to a texture
