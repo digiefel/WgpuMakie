@@ -18,10 +18,7 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     has_part(core, ANIMATION_PART) && start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
     draw_groups!(core)
-    if core.smooths
-        render!(core.commands, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
-        draw!(core.commands, smooth_pipeline!(core), SMOOTH_GROUP, 3)
-    end
+    core.smoothing == NO_SMOOTHING || smooth!(core)
     finish!(core.commands)
     core.finished = true
     return core.commands
@@ -34,9 +31,9 @@ visible, and the arrays that it can compute again. Then only the data from the h
 """
 function drop_frame!(core::At{Core}, out_of_sight::Bool)
     list = open_list!(core)
-    foreach(id -> drop_texture!(list, id), (PICTURE_COLORS, PICTURE_DEPTHS))
+    drop_smoothing!(core)
+    drop_texture!(list, PICTURE_DEPTHS)
     core.frame_size = (0, 0)
-    core.smooths = false
     core.finished = true
     out_of_sight || return list
     foreach(id -> drop_texture!(list, id), (SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS))
@@ -62,8 +59,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     core.figure = figure
     if core.frame_size != (width, height)
         core.frame_size = (width, height)
-        core.smooths = false
-        drop_texture!(list, PICTURE_COLORS)
+        drop_smoothing!(core)
         texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
         core.farthest_size == (width, height) && group_farthest!(core)
     end
@@ -397,7 +393,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
     soft && plot.inside_first && (features |= SEE_THROUGH)
-    core.smooths && !plot.fxaa && (features |= SHARP)
+    core.smoothing != NO_SMOOTHING && !plot.fxaa && (features |= SHARP)
     plot.transparency && (features |= SEE_THROUGH | TRANSPARENCY)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
@@ -1118,34 +1114,107 @@ end
     return nothing
 end
 
-# If a plot has edges to smooth, the frame goes on a texture first, which `smooth.wgsl` puts on the screen. Otherwise it goes straight on the screen.
-frame_colors(core::At{Core}) = core.smooths ? PICTURE_COLORS : UInt32(SCREEN)
+# ## Smooth edges
+#
+# If a plot has edges to smooth, the frame goes on a texture first, and the technique that the user chose puts it on the screen:
+#
+#     FXAA     frame ──▶ screen
+#     SMAA     frame ──▶ EDGES ──▶ SHARES, how much each pixel mixes with its neighbors ──▶ screen
+#     CMAA2    the same, but `SHARES` is a buffer, in which each step of an edge writes to the pixels along the edge
+#
+# Otherwise it goes straight on the screen.
+frame_colors(core::At{Core}) = core.smoothing == NO_SMOOTHING ? UInt32(SCREEN) : PICTURE_COLORS
 function choose_smoothing!(core::At{Core}, figure::At{Figure})
     smooths = false
     for plot in figure.plots
         smooths |= plot.exists && plot.visible && plot.fxaa && KINDS[plot.kind].pieces != EACH_STRING
     end
-    smooths == core.smooths && return nothing
-    core.smooths = smooths
+    smoothing = smooths ? figure.smoothing : NO_SMOOTHING
+    smoothing == core.smoothing && return nothing
+    drop_smoothing!(core)
+    core.smoothing = smoothing
     foreach(plot -> (plot.changed = true), figure.plots)
-    if smooths
-        texture!(core.commands, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
-        group!(core.commands, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0))
+    smoothing == NO_SMOOTHING && return nothing
+    list, usage = core.commands, ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
+    texture!(list, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; usage)
+    frame, edges = Level(PICTURE_COLORS, 0), Level(EDGES, 0)
+    if smoothing == FXAA
+        group!(list, SMOOTH_GROUP, smoothing_pipeline!(core, THIRD), frame)
+        return nothing
+    end
+    texture!(list, EDGES, core.frame_size..., R8; usage)
+    group!(list, EDGES_GROUP, smoothing_pipeline!(core, FIRST), frame)
+    if smoothing == SMAA
+        texture!(list, SHARES, core.frame_size..., RGBA8; usage)
+        group!(list, SHARES_GROUP, smoothing_pipeline!(core, SECOND), edges)
+        group!(list, SMOOTH_GROUP, smoothing_pipeline!(core, THIRD), frame, Level(SHARES, 0))
     else
-        drop_group!(core.commands, SMOOTH_GROUP)
-        drop_texture!(core.commands, PICTURE_COLORS)
+        buffer!(list, SHARES, 4 * prod(core.frame_size), STORAGE)
+        group!(list, SHARES_GROUP, smoothing_pipeline!(core, SECOND), frame, edges, SHARES)
+        group!(list, SMOOTH_GROUP, smoothing_pipeline!(core, THIRD), frame, edges, SHARES)
     end
     return nothing
 end
+function drop_smoothing!(core::At{Core})
+    list = core.commands
+    core.smoothing == NO_SMOOTHING && return nothing
+    drop_group!(list, SMOOTH_GROUP)
+    drop_texture!(list, PICTURE_COLORS)
+    if core.smoothing != FXAA
+        foreach(id -> drop_group!(list, id), (EDGES_GROUP, SHARES_GROUP))
+        drop_texture!(list, EDGES)
+        core.smoothing == SMAA ? drop_texture!(list, SHARES) : drop_buffer!(list, SHARES)
+    end
+    core.smoothing = NO_SMOOTHING
+    return nothing
+end
+
+# Put the finished frame on the screen with smooth edges.
+function smooth!(core::At{Core})
+    list, nothing_there = core.commands, (0.0f0, 0.0f0, 0.0f0, 0.0f0)
+    if core.smoothing != FXAA
+        render!(list, Attachment(EDGES, true, nothing_there))
+        draw!(list, smoothing_pipeline!(core, FIRST), EDGES_GROUP, 3)
+    end
+    if core.smoothing == SMAA
+        render!(list, Attachment(SHARES, true, nothing_there))
+        draw!(list, smoothing_pipeline!(core, SECOND), SHARES_GROUP, 3)
+    elseif core.smoothing == CMAA2
+        clear!(list, SHARES)
+        compute!(list)
+        dispatch!(list, smoothing_pipeline!(core, SECOND), SHARES_GROUP, cld(core.frame_size[1], 8), cld(core.frame_size[2], 8))
+    end
+    render!(list, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
+    draw!(list, smoothing_pipeline!(core, THIRD), SMOOTH_GROUP, 3)
+    return nothing
+end
+
 # Whether the plot smooths its edges by itself, or shows a picture that has to stay sharp.
 has_soft_edges(plot::At{Plot}, features::Features) = features & HARD == 0 && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING) && features & (SOLID | ROUND) == 0 || features & SHARP != 0 || features & PICTURE != 0 && features & LIT == 0
-function smooth_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(1) << 63)
+# The pipeline for a `step` of the technique. FXAA has only the last one.
+function smoothing_pipeline!(core::At{Core}, step::Features)
+    smoothing = core.smoothing
+    key = UInt64(1) << 63 | step | UInt64(smoothing)
+    known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(1) << 63, Int(id))
-    text!(empty!(core.shader), SMOOTH, Features(0))
-    pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+    put!(core.pipelines, key, Int(id))
+    text!(empty!(core.shader), smoothing == FXAA ? SMOOTH : smoothing == SMAA ? SMAA_SHADER : CMAA2_SHADER, step)
+    computes = smoothing == CMAA2 && step == SECOND
+    stage = computes ? COMPUTING : FRAGMENT
+    bindings = empty!(core.bindings)
+    push!(bindings, Binding(READS_TEXTURE, stage))
+    if smoothing == SMAA && step == THIRD
+        push!(bindings, Binding(READS_TEXTURE, stage))
+    elseif smoothing == CMAA2 && step != FIRST
+        push!(bindings, Binding(READS_TEXTURE, stage), Binding(computes ? WRITES_BUFFER : READS_BUFFER, stage))
+    end
+    if computes
+        compute_pipeline!(core.commands, id, core.shader, bindings)
+    else
+        format = step == FIRST ? R8 : step == SECOND ? RGBA8 : SCREEN_FORMAT
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(format, REPLACE),), topology = TRIANGLES)
+    end
     return id
 end
 

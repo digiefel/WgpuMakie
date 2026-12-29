@@ -317,6 +317,7 @@ hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_soft(cor
 function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     kind = KINDS[plot.kind]
     kind.pieces in (EACH_POINT, EACH_SEGMENT) || return false
+    has_hard_edges(core) && return false
     ## Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`, and between two soft edges
     ## the background would show. `FastPixel()` asks for hard edges.
     kind.pieces == EACH_POINT && features_of(core, plot, ALL_PIECES) & SOLID != 0 &&
@@ -326,6 +327,8 @@ function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     ## A test that compares a plot in parts with the whole one needs hard edges in both.
     return way == ALL_PIECES && count_pieces(core, plot) < (core.fewest_pieces > 0 ? MANY_LAYERS : fewest_in_parts(core, plot))
 end
+# SMAA and CMAA2 smooth every opaque plot, whatever its size.
+has_hard_edges(core::At{Core}) = core.figure.smoothing in (SMAA, CMAA2)
 function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
@@ -703,7 +706,7 @@ end
 # Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
 # can have no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
-    (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
+    (KINDS[plot.kind].pieces == EACH_SEGMENT && !has_hard_edges(core) || !plot.opaque)
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw && !plot.transparency
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.

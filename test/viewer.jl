@@ -14,9 +14,9 @@ struct TestViewer
     figure::Desktop.Figure
     picture::Desktop.Picture
 end
-function TestViewer(fig; px = 1, fxaa = true)
+function TestViewer(fig; px = 1, fxaa = true, smoothing = fxaa ? :fxaa : :none)
     picture = Desktop.Picture(DEVICE, (px .* size(fig.scene))...)
-    return TestViewer(Description(; fxaa), Desktop.Figure(DEVICE, picture), picture)
+    return TestViewer(Description(; smoothing), Desktop.Figure(DEVICE, picture), picture)
 end
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
@@ -28,7 +28,7 @@ function draw!(viewer::TestViewer, fig; px = 1)
     colors = map(((r, g, b, _),) -> (r, g, b, 0xff), Desktop.pixels(viewer.picture))
     return (; picture = colors, bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
-picture(fig; px = 1, fxaa = true) = draw!(TestViewer(fig; px, fxaa), fig; px).picture
+picture(fig; px = 1, options...) = draw!(TestViewer(fig; px, options...), fig; px).picture
 
 rgb(color) = round.(Int, 255 .* (Makie.red(color), Makie.green(color), Makie.blue(color)))
 is_color(pixel, color) = maximum(abs.(Int.(pixel[1:3]) .- rgb(Makie.to_color(color)))) <= 3

@@ -17,7 +17,7 @@
 # window belongs to the main thread and waits too.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, fxaa)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, fxaa, smaa, cmaa2)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -43,6 +43,9 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 - `fxaa::Bool = true`: Smooth the jagged edges of meshes, surfaces and polygons, and of scatter plots and 3D lines with about a million points or more.
   Text and all other lines and scatter plots have soft edges by themselves. As in GLMakie, `fxaa = false` in a plot leaves out that plot. With `false`, a
   frame takes 4 bytes less for each pixel.
+- `smaa::Bool = false`: Smooth the frame with SMAA in place of FXAA. It finds each edge in the finished frame, draws a straight line through its steps, and mixes the
+  pixels beside the edge as much as the line cuts off from them. All opaque lines and markers then have hard edges first, whatever their number. A frame takes 9 bytes for each pixel.
+- `cmaa2::Bool = false`: The same with CMAA2, which changes only pixels near the steps of an edge, so it leaves small shapes sharper. A frame takes 9 bytes for each pixel.
 """
 mutable struct ScreenConfig
     title::String
@@ -55,6 +58,8 @@ mutable struct ScreenConfig
     folder::Union{Nothing, String}
     transition::Float64
     fxaa::Bool
+    smaa::Bool
+    cmaa2::Bool
 
     function ScreenConfig(
         title::AbstractString,
@@ -67,7 +72,10 @@ mutable struct ScreenConfig
         folder::Union{Nothing, AbstractString} = nothing,
         transition::Real = 0,
         fxaa::Bool = true,
+        smaa::Bool = false,
+        cmaa2::Bool = false,
     )
+        smaa && cmaa2 && throw(ArgumentError("smaa and cmaa2 can't both be true"))
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         transition >= 0 || throw(ArgumentError("A transition can't take $transition seconds."))
         return new(
@@ -81,6 +89,8 @@ mutable struct ScreenConfig
             folder,
             transition,
             fxaa,
+            smaa,
+            cmaa2,
         )
     end
 end
@@ -205,7 +215,8 @@ end
 Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing)
 Screen(send::Function; screen_config...) =
     Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; page = Page(send))
-new_description(screen::Screen) = Description(; fxaa = screen.config.fxaa, tell = () -> end_rest!(screen))
+new_description(screen::Screen) = Description(; smoothing = smoothing_of(screen.config), tell = () -> end_rest!(screen))
+smoothing_of(config::ScreenConfig) = config.smaa ? :smaa : config.cmaa2 ? :cmaa2 : config.fxaa ? :fxaa : :none
 # A `Page` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing
 
@@ -217,8 +228,8 @@ Makie.isvisible(screen::Screen) = screen.config.visible
 function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
     screen.config = config
     set_scroll!(screen)
-    ## The figure tells the viewer about `fxaa` only at the start.
-    screen.drawing isa Desktop.Figure && screen.description.fxaa != config.fxaa && @lock FIGURE_LOCK start_drawing!(screen)
+    ## The figure tells the viewer about the smoothing only at the start.
+    screen.drawing isa Desktop.Figure && screen.description.smoothing != smoothing_of(config) && @lock FIGURE_LOCK start_drawing!(screen)
     return screen
 end
 # Let a scroll over the axes zoom or pan, as the setting `scroll` says.

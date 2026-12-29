@@ -31,6 +31,8 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     folder = nothing,
     transition = 0.0,
     fxaa = true,
+    smaa = false,
+    cmaa2 = false,
 )
 
 """

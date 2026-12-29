@@ -164,7 +164,7 @@ struct Plot <: Record
     opaque::Bool
     # Whether its colors are mixed without an order, as Makie's `transparency = true` asks: see `draw_transparent!`.
     transparency::Bool
-    # Whether `smooth.wgsl` smooths its edges.
+    # Whether the technique of the figure smooths its edges.
     fxaa::Bool
     # Whether something shows through it in a scene with depth, and the number of the ordering of its pieces in the core, or 0: see `order.jl`.
     see_through::Bool
@@ -322,6 +322,9 @@ struct Animation <: Record
 end
 
 "A figure as the core keeps it: its parts, each at the place of its number."
+# The techniques that smooth the edges of a finished frame, which come in the message as these numbers: none, `smooth.wgsl`, `smaa.wgsl` and `cmaa2.wgsl`.
+@enum Smoothing::UInt32 NO_SMOOTHING FXAA SMAA CMAA2
+
 struct Figure <: Record
     # The memory of its parts.
     region::At{Region}
@@ -334,6 +337,8 @@ struct Figure <: Record
     # In the order in which they are drawn.
     groups::Items{Group}
     size::NTuple{2, Float32}
+    # What the user chose to smooth its edges.
+    smoothing::Smoothing
     # Whether the order of the plots has to be found again.
     sorted::Bool
     # Changes with each message about the figure, except for one that only has new parameters or a new view from a camera. The figure between two others takes those for each moment, and
@@ -341,7 +346,7 @@ struct Figure <: Record
     version::Int
 end
 Figure(region::At{Region}) = Figure(region, Items{At{ArrayPart}}(region), Items{At{Plot}}(region), Items{At{Scene}}(region), Items{At{Animation}}(region), Items{Int}(region), Items{Group}(region),
-    (0, 0), false, 0)
+    (0, 0), NO_SMOOTHING, false, 0)
 
 # An array that a shader mixes for each moment between two figures: its `uniform`, the numbers of values and the widths of the
 # two arrays and of the mixed one, and the plot whose points it holds, or 0. See `between.jl`.
@@ -530,8 +535,8 @@ struct Core <: Record
     answered::Int
     # The size of the textures on which each frame is drawn, or (0, 0) while the core has given them back: see `drop_frame!`.
     frame_size::NTuple{2, Int}
-    # Whether the frame has edges for `smooth.wgsl`: see `choose_smoothing!`.
-    smooths::Bool
+    # How the edges of this frame get smooth: see `choose_smoothing!`.
+    smoothing::Smoothing
     # Whether the figure has a plot with `transparency = true`. What it shows depends on the depths of the others.
     needs_depths::Bool
 end
@@ -552,7 +557,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
         Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), false, false))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), NO_SMOOTHING, false))
     push!(core.states, figure)
     return core
 end
@@ -578,7 +583,7 @@ end
 
 # The ids of the textures that the core draws on, of the buffer and the group in `limits.jl`, of a group without buffers, and the first id for all else.
 # `web/core.js` has a copy of `LIMITS_FOUND`.
-const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, DEEP_COLORS, DEEP_COUNTERS, DEEP_GROUP, DEEP_OVER_GROUP, DEPTHS_GROUP, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, SMOOTH_GROUP, FIRST_FREE = ntuple(UInt32, 20)
+const PICTURE_COLORS, PICTURE_DEPTHS, PIECE_NUMBERS, PIECE_DEPTHS, LIMITS_FOUND, LIMITS_GROUP, NO_GROUP, NEWEST_COLORS, NEWEST_COUNTERS, NEWEST_GROUP, DEEP_COLORS, DEEP_COUNTERS, DEEP_GROUP, DEEP_OVER_GROUP, DEPTHS_GROUP, SUM_COLORS, SUM_HIDES, TOGETHER_GROUP, SMOOTH_GROUP, EDGES, EDGES_GROUP, SHARES, SHARES_GROUP, FIRST_FREE = ntuple(UInt32, 24)
 new_id!(core::At{Core}) = (id = core.next; core.next += UInt32(1); id)
 
 # ## Reading the parts
@@ -675,6 +680,8 @@ function read_figure!(core::At{Core}, r::At{Reader}, count::Int)
         if field == name"size"
             list!(r)
             figure.size = (Float32(number!(r)), Float32(number!(r)))
+        elseif field == name"smoothing"
+            figure.smoothing = reinterpret(Smoothing, UInt32(clamp(whole!(r), 0, 3)))
         elseif field == name"scenes"
             empty!(figure.order)
             for _ in 1:list!(r)

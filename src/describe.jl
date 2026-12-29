@@ -79,8 +79,8 @@ mutable struct Description
     steps::Int
     answered::Int
     transitions::Bool
-    # Whether the viewer smooths the edges of plots without soft edges.
-    fxaa::Bool
+    # How the viewer smooths the edges of the finished frame: `:none`, `:fxaa`, `:smaa` or `:cmaa2`.
+    smoothing::Symbol
     # The transition that the next messages start: see `play!`.
     play::Any
     @atomic changed::Bool
@@ -89,9 +89,9 @@ mutable struct Description
     const listeners::Dict{UInt64, Vector{Any}}
 end
 
-Description(; transitions = false, fxaa = true, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
+Description(; transitions = false, smoothing = :fxaa, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
     Dict{UInt32, Many}(),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), Dict{UInt64, NTuple{4, UInt32}}(), Dict{UInt64, Vector{Float32}}(), 0, 0, transitions, fxaa, nothing, true, tell, Dict{UInt64, Vector{Any}}())
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), Dict{UInt64, NTuple{4, UInt32}}(), Dict{UInt64, Vector{Float32}}(), 0, 0, transitions, smoothing, nothing, true, tell, Dict{UInt64, Vector{Any}}())
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -207,6 +207,7 @@ function describe_scenes!(description::Description, root::Scene, over = ())
     put_if_new!(batch, last_message(description, UInt32(0))) do
         message = open_message!(batch, "put_figure")
         floats!(batch, "size", widths(Makie.viewport(root)[]), 2)
+        field!(batch, "smoothing", UInt32(findfirst(==(description.smoothing), (:none, :fxaa, :smaa, :cmaa2)) - 1))
         name!(batch, "scenes")
         list!(batch, length(scenes))
         foreach(number -> value!(batch, number), scenes)
@@ -451,7 +452,8 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     by_name = Dict(attributes)
     field!(batch, "opaque", hides_background(plot, by_name))
-    field!(batch, "fxaa", description.fxaa && (kind in ("lines", "shapes") || Bool(value_or(attr, :fxaa, true))))
+    ## Makie sets `fxaa = false` for lines and markers, because its other backends draw them with soft edges.
+    field!(batch, "fxaa", description.smoothing != :none && (kind in ("lines", "shapes") || Bool(value_or(attr, :fxaa, true))))
     field!(batch, "transparency", Bool(attr[:transparency][]))
     plane = plane_of(kind, by_name)
     isnothing(plane) || !isnothing(playing) && leaves_plane(playing) || field!(batch, "plane", plane)
