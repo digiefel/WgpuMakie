@@ -37,6 +37,8 @@ function parts_of(description::Description, messages, scene::Scene, figure; can_
     foreach(part -> part.visible[] && append!(parts, parts_of_camera(part, Makie.cameracontrols(part))), all_scenes(scene))
     ## A plot without points gets them from JavaScript, and nobody knows how many.
     can_change && any(is_waiting, plots_of_user(scene, figure)) && push!(parts, "large")
+    ## With `gbaa`, lines and markers save their edges once JavaScript gives them a color that nothing shows through.
+    can_change && description.gbaa && push!(parts, "smoothing")
     return sort!(unique!(parts))
 end
 function possible_changes(description, scene, figure)

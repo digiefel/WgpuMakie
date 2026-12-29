@@ -60,11 +60,12 @@ end
 # The code that returns the address of a table or a text: a constant in the language of LLVM, the compiler that Julia uses.
 function table_code(table::Vector{UInt8})
     bytes = join("\\" * uppercase(string(byte; base = 16, pad = 2)) for byte in table)
+    address = "i$(8sizeof(Address))"
     code = """
     @table = private unnamed_addr constant [$(length(table)) x i8] c"$bytes", align 16
-    define i64 @entry() #0 {
-      %address = ptrtoint ptr @table to i64
-      ret i64 %address
+    define $address @entry() #0 {
+      %address = ptrtoint ptr @table to $address
+      ret $address %address
     }
     attributes #0 = { alwaysinline }
     """
