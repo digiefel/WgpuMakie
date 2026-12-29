@@ -316,8 +316,7 @@ function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     ## the background would show. `FastPixel()` asks for hard edges.
     kind.pieces == EACH_POINT && features_of(core, plot, ALL_PIECES) & SOLID != 0 &&
         (space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL) && return false
-    ## A line in many colors is under others on a texture of its own, where it has soft edges, so it has them also when it is drawn whole.
-    plot.is_flat && kind.pieces == EACH_SEGMENT && !has_one_look(core, plot) && return way == ALL_PIECES
+    kind.pieces == EACH_SEGMENT && return way != NEWEST_FIRST
     ## A test that compares a plot in parts with the whole one needs hard edges in both.
     return way == ALL_PIECES && count_pieces(core, plot) < (core.fewest_pieces > 0 ? MANY_LAYERS : LARGE_REVERSED)
 end

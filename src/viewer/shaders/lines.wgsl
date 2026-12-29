@@ -46,9 +46,6 @@ struct Corner {
   @location(5) @interpolate(linear) periods: f32,
   //#end
   //#end
-  //#if TWICE
-  @location(7) @interpolate(flat) half: u32,
-  //#end
 }
 
 // The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
@@ -96,9 +93,6 @@ fn piece_reach(piece: u32) -> f32 {
 //#else
 @vertex fn vs(given: Given) -> Corner {
   var out = corner_of(drawn(given, piece_of(given.instance), piece_count()), given.corner);
-  //#if TWICE
-  out.half = half_of(given.instance);
-  //#end
   return out;
 }
 
@@ -180,12 +174,20 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#if NUMBERS
   // The user can point at a thin line too.
   width = max(width, 1.5);
+  //#else
+  // Half a pixel less on each side, so that the line covers each of these pixels completely.
+  width -= 1;
+  if (width <= 0) { return out; }
   //#end
   // How far the corner is from its point: away from the segment, and to its side.
   // The corners go around a circle with a corner at each side of the segment. Its halves are the two ends.
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
-  let reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
+  var reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
+  //#if NUMBERS
+  //#else
+  if (!is_round && plot.cap == 0) { reach.x = -0.5; }
+  //#end
   var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
   //#else
   // A point that comes twice leaves its joint to the segments around it.
@@ -339,10 +341,11 @@ fn share_of(in: Corner) -> f32 {
   //#if NUMBERS
   out.part = numbered(in.point);
   //#end
-  //#if TWICE
-  if (!is_in_half(in.half, color.a)) { discard; }
-  //#end
   paint(&out, color, in.at.z);
+  //#if SOLID
+  // The edges of the line are soft, so FXAA leaves it alone.
+  out.color.a = 0;
+  //#end
   return out;
 }
 //#end
