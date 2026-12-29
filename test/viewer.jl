@@ -1394,6 +1394,17 @@ end
     end
 end
 
+@testset "A thin line is as dark with a shader of its own as with a shared one" begin
+    ## A line that is drawn with fewer points has a shader of its own.
+    inks = map((2, typemax(Int))) do fewest
+        fig, scene = pixels_scene()
+        lines!(scene, [Point3f(5, 40.2, 0), Point3f(95, 60.4, 0)]; linewidth = 0.25, color = :black)
+        sum(pixel -> 1 - pixel[1] / 255, view(draw!(OpenViewer(fig, fewest), fig), 10:90, :)) / 81
+    end
+    @test inks[1] ≈ inks[2] rtol = 0.05
+    @test inks[2] ≈ 0.25 * hypot(90, 20.2) / 90 rtol = 0.15
+end
+
 @testset "The edges of a mesh are smooth unless `fxaa` is off" begin
     draw(; everywhere = true, options...) = begin
         fig, scene = pixels_scene()
