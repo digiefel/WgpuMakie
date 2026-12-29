@@ -706,7 +706,7 @@ end
 # Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
 # can have no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
-    (KINDS[plot.kind].pieces == EACH_SEGMENT && !has_hard_edges(core) || !plot.opaque)
+    (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw && !plot.transparency
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
@@ -892,14 +892,20 @@ value_at(plot::At{Plot}, attribute, i::Int) = plot.values[4 * place(KINDS[plot.k
 # The layer of the first piece of a plot.
 layer_of(plot::At{Plot}) = (layers = KINDS[plot.kind].roles.layers; (unsafe_trunc(UInt32, value_at(plot, layers, 1)) << 16) + unsafe_trunc(UInt32, value_at(plot, layers, 2)))
 
-function newest_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(UNDER))
+# Put the texture with the plots onto the frame, with `group`. SMAA and CMAA2 leave alone what `SOFTLY` drew, so the opaque pixels come in a step of their own.
+function draw_newest!(core::At{Core}, group::UInt32, layer = 0)
+    draw!(core.commands, newest_pipeline!(core), group, 3, 1, layer)
+    has_hard_edges(core) && draw!(core.commands, newest_pipeline!(core, HARD), group, 3, 1, layer)
+    return nothing
+end
+function newest_pipeline!(core::At{Core}, step::Features = has_hard_edges(core) ? PRESENCE : Features(0))
+    known = find(core.pipelines, UInt64(UNDER | step))
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(UNDER), Int(id))
-    text!(empty!(core.shader), NEWEST, Features(0))
+    put!(core.pipelines, UInt64(UNDER | step), Int(id))
+    text!(empty!(core.shader), NEWEST, step)
     pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),);
-        targets = (Target(SCREEN_FORMAT, SOFTLY),), topology = TRIANGLES, depth = Depth(DEPTH32, AS_NEAR, false))
+        targets = (Target(SCREEN_FORMAT, step == HARD ? REPLACE : SOFTLY),), topology = TRIANGLES, depth = Depth(DEPTH32, AS_NEAR, false))
     return id
 end
 # Draws a triangle that empties a scene if `empties`, or else marks the pixels whose counter is at 0. `format` is that of the counters.

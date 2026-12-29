@@ -176,6 +176,11 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   width = max(width, 1.5);
   //#end
   //#if INNER
+  //#else
+  // A thinner line would have holes.
+  width = max(width, 1);
+  //#end
+  //#if INNER
   // Half a pixel less on each side, so that the line covers each of these pixels completely.
   width -= 1;
   if (width <= 0) { return out; }
@@ -302,8 +307,13 @@ fn share_of(in: Corner) -> f32 {
   let beyond = max(max(-in.within.x, in.within.x - in.length), 0);
   let away = sqrt(beyond * beyond + in.within.y * in.within.y);
   // How much of the pixel lies between the two edges. Below 0, it lies outside.
-  let covered = min(half + 0.5 - away, min(1, 2 * half));
-  let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
+  var covered = min(half + 0.5 - away, min(1, 2 * half));
+  var shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
+  //#if HARD
+  // SMAA and CMAA2 smooth the edges later, so a pixel is inside or outside.
+  covered = select(0.0, 1.0, away <= max(half, 0.5));
+  shown = select(vec2f(0), vec2f(1), shown >= vec2f(0.5));
+  //#end
   //#if UNDER
   // A pixel at the corner of the segment, or on the side of the next one, keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`.
   var share = max(covered * shown.x * shown.y, 1.0 / 256);
@@ -311,7 +321,12 @@ fn share_of(in: Corner) -> f32 {
   var share = max(covered * shown.x * shown.y, 0);
   //#end
   //#if DASHES
-  share *= clamp(0.5 - distance_to_dash(in.periods, 2 * half), 0, 1);
+  let dash = distance_to_dash(in.periods, 2 * half);
+  //#if HARD
+  share *= select(0.0, 1.0, dash < 0);
+  //#else
+  share *= clamp(0.5 - dash, 0, 1);
+  //#end
   //#end
   return share;
 }

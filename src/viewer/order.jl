@@ -386,7 +386,7 @@ function draw_see_through!(core::At{Core}, group::Group, number::Int, is_split::
     core.has_deep_group || group!(list, DEEP_GROUP, newest_pipeline!(core), Level(DEEP_COLORS, 0))
     core.has_deep_group = true
     viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
-    draw!(list, newest_pipeline!(core), DEEP_GROUP, 3)
+    draw_newest!(core, DEEP_GROUP)
     return nothing
 end
 @noinline function draw_runs!(core::At{Core}, ordering::At{Ordering})

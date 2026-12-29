@@ -1400,6 +1400,46 @@ end
     @test count_color(seen, :white) == 100 * 100 - 40 * 50
 end
 
+@testset "SMAA and CMAA2 smooth lines, markers and meshes" begin
+    plots = (
+        scene -> lines!(scene, [10, 90], [20, 45]; color = :black, linewidth = 6),
+        ## The same line as many points.
+        scene -> lines!(scene, range(10, 90; length = 30_000), range(20, 45; length = 30_000); color = :black, linewidth = 6),
+        scene -> scatter!(scene, [50], [50]; color = :black, markersize = 60),
+        scene -> mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = :black),
+    )
+    ink(seen) = sum(pixel -> 1 - pixel[1] / 255, seen)
+    for add! in plots, smoothing in (:smaa, :cmaa2)
+        draw(smoothing) = ((fig, scene) = pixels_scene(); add!(scene); picture(fig; smoothing))
+        smooth = draw(smoothing)
+        @test count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), smooth) > 50
+        @test ink(smooth) ≈ ink(draw(:fxaa)) rtol = 0.04
+    end
+end
+
+@testset "With SMAA and CMAA2, a very thin line has no holes" begin
+    for smoothing in (:smaa, :cmaa2), points in (2, 30_000)
+        fig, scene = pixels_scene()
+        lines!(scene, range(10, 90; length = points), range(20, 45; length = points); color = :black, linewidth = 0.3)
+        seen = picture(fig; smoothing)
+        @test all(x -> any(pixel -> !is_color(pixel, :white), seen[x, :]), 12:88)
+    end
+end
+
+@testset "With SMAA, a bar keeps its sharp corners" begin
+    fig, scene = pixels_scene()
+    poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)
+    @test count_color(picture(fig; smoothing = :smaa), :blue) == 40 * 50
+end
+
+@testset "SMAA and CMAA2 leave texts as they are" begin
+    fig, scene = pixels_scene()
+    scatter!(scene, [10], [10]; markersize = 10)
+    text!(scene, 5, 40; text = "Text", fontsize = 40)
+    fxaa, smaa, cmaa2 = (picture(fig; smoothing)[:, 1:80] for smoothing in (:fxaa, :smaa, :cmaa2))
+    @test fxaa == smaa == cmaa2
+end
+
 @testset "No background shows between the contents of an axis and its frame" begin
     fig = Figure(size = (200, 200))
     ax = Axis(fig[1, 1]; spinewidth = 2.5)

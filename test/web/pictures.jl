@@ -111,17 +111,20 @@ end
 # Where the messages of a description end, and its arrays begin.
 messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
-for figure in (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)
+# Each figure with FXAA, and two of them also with the other ways of smoothing edges.
+const FIGURES = (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)
+for (figure, smoothing) in (((figure, :fxaa) for figure in FIGURES)..., Iterators.product((lines_and_letters, depths), (:smaa, :cmaa2))...)
     fig, change! = figure()
-    description, picture = Description(), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
+    name = "$figure-$smoothing"
+    description, picture = Description(; smoothing), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)
     for step in 0:1
         step == 1 && change!()
         bytes = with_arrays(describe!(description, fig), description.new_arrays)
-        write(joinpath(FOLDER, "$figure-$step.description"), bytes)
+        write(joinpath(FOLDER, "$name-$step.description"), bytes)
         Desktop.tell!(drawing, bytes, description.new_arrays; last = messages(bytes))
         Desktop.draw!(drawing, picture, 2)
-        write(joinpath(FOLDER, "$figure-$step.pixels"), Desktop.pixels(picture))
+        write(joinpath(FOLDER, "$name-$step.pixels"), Desktop.pixels(picture))
     end
 end
 

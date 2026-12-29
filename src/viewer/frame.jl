@@ -389,6 +389,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
             features & (RIM | CURVES | WRITTEN) == 0 && is_round(core, plot) && (features |= ROUND)
         end
     end
+    kind.pieces == EACH_SEGMENT && way == NEWEST_FIRST && plot.opaque && has_hard_edges(core) && (features |= HARD)
     ## Through a sphere that is cut or mixes its colors without an order, its far side shows.
     plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
@@ -1035,7 +1036,7 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
             go_on!(core)
             viewport!(core, scene, area)
         end
-        draw!(core.commands, newest_pipeline!(core), NEWEST_GROUP, 3, 1, layer_of(plot))
+        draw_newest!(core, NEWEST_GROUP, layer_of(plot))
         return nothing
     elseif plot.way != ALL_PIECES && pass != NUMBERS_PASS
         return draw_selected!(core, plot, kind, pass)
