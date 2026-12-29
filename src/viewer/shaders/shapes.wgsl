@@ -368,11 +368,7 @@ fn fill_color(in: Corner) -> vec4f {
   //#if ROUND
   let away = (in.at.xy - in.circle.xy) * in.circle.zw;
   if (dot(away, away) >= 1) { discard; }
-  let is_flat = abs(away.y * in.circle.w) >= abs(away.x * in.circle.z);
-  let row = select(away.xy, away.yx, is_flat);
-  let radius = 1 / select(in.circle.z, in.circle.w, is_flat);
-  let half_row = sqrt(max(1 - row.y * row.y, 0));
-  out.color = vec4f(in.color.rgb, packed_edges(is_flat, (half_row + row.x) * radius, (half_row - row.x) * radius));
+  out.color = vec4f(in.color.rgb, edges_of_circle(in.at.xy - in.circle.xy, 1 / in.circle.zw));
   //#if INNER
   out.color.a = 0;
   //#end
@@ -402,9 +398,19 @@ fn fill_color(in: Corner) -> vec4f {
     // A marker without a color is a hole inside its stroke.
     let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
     if (here.inside <= -max(stroke, 0) || here.inside >= hole) { discard; }
-    // The colors of the fill and of the stroke are both known here, so they mix at once.
+var edges = edges_from_distance(here.inside + max(stroke, 0), rises);
+    let half = 0.5 * plot.filled * in.pixels;
+    //#if CURVES
+    //#else
+    if (lacks(CURVES) && plot.shape == 0 && abs(half.x - half.y) < 0.01) {
+      // Seen from the center of the circle, the pixel is here, to the right and down.
+      let from_center = (in.uv - 0.5) * in.pixels;
+      edges = edges_of_circle(vec2f(dot(from_center, to_right * in.pixels), dot(from_center, to_below * in.pixels)), vec2f(half.x + max(stroke, 0)));
+    }
+    //#end
+        // The colors of the fill and of the stroke are both known here, so they mix at once.
     let on_stroke = select(0.0, 1 - soft_step(max(-stroke, 0), here.inside), stroke != 0);
-    out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, select(on_stroke, 1, fill.a <= 0)), edges_from_distance(here.inside + max(stroke, 0), rises));
+    out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, select(on_stroke, 1, fill.a <= 0)), edges);
   }
   //#else
   if (lacks(HARD)) {

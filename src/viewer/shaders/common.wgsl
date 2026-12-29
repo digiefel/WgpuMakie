@@ -222,11 +222,21 @@ fn edges_of_square(t: vec2f, t_x: vec2f, t_y: vec2f) -> f32 {
   let away = (1 - abs(t)) / sizes;
   return select(edges_across(t.y, t_x.y, t_y.y), edges_across(t.x, t_x.x, t_y.x), away.x < away.y);
 }
+// The same for a circle or an ellipse with these radii along x and y. The pixel is at `p`, seen from the center.
+fn edges_of_circle(p: vec2f, radii: vec2f) -> f32 {
+  let away = p / radii;
+  let is_flat = abs(away.y / radii.y) >= abs(away.x / radii.x);
+  let row = select(away, away.yx, is_flat);
+  let half_row = sqrt(max(1 - row.y * row.y, 0));
+  let radius = select(radii.x, radii.y, is_flat);
+  return packed_edges(is_flat, (half_row + row.x) * radius, (half_row - row.x) * radius);
+}
 // The same from the distance to the nearest edge, which grows by `rises` to the next pixel. The other edge is far away.
 fn edges_from_distance(inside: f32, rises: vec2f) -> f32 {
   let is_flat = abs(rises.y) >= abs(rises.x);
   let by = select(rises.x, rises.y, is_flat);
-  let far = inside / max(abs(by), 0.5);
+  // A distance grows by 1 from pixel to pixel. Near the middle of a small marker, the difference between two pixels is less.
+  let far = inside * length(rises) / max(abs(by), 1e-6);
   return packed_edges(is_flat, select(2, far, by > 0), select(far, 2, by > 0));
 }
 

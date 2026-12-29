@@ -35,26 +35,53 @@ fn edges_of(alpha: f32) -> Edges {
   let after = rest % 11;
   return Edges(true, code <= 121, select(0.12 * (f32(before) + 0.5), 2, before == 10), select(0.12 * (f32(after) + 0.5), 2, after == 10));
 }
-// The pixel's own edges say how much of it its neighbors get, and those of its neighbors how much of them reaches into the pixel.
-fn mixed_by_edges(place: vec2i, own: vec4f, near: array<vec4f, 4>) -> vec4f {
-  var pixels = near;
+// The pixel's own edges say how much of it its neighbors get, and those of its neighbors how much of them reaches into the pixel:
+//
+//     ┌───┬───┐      The edge of N lies 0.8 pixels above its center, so N reaches 0.3 pixels into P.
+//     │ P │   │      With 0.2 pixels, N would be cut off, and P would give it 0.3 of its color.
+//     ├───┼───┤
+//     │ N │   │
+//     └───┴───┘
+fn mixed_by_edges(own: vec4f, near: array<vec4f, 4>) -> vec4f {
+  var pixels = near;   // above, below, left, right
   let mine = edges_of(own.a);
-  var sum = vec3f(0);
-  var weight = 0.0;
+  var parts = vec4f(0);
+  // How far the edges of the neighbors lie beside this pixel, for those whose edges go the other way.
+  var beside = array<vec2f, 4>();
   for (var k = 0; k < 4; k++) {
-    // Above, below, left, right.
     let is_flat = k < 2;
     let is_before = (k & 1) == 0;
     let other = edges_of(pixels[k].a);
+    beside[k] = select(vec2f(2), vec2f(other.before, other.after), other.exist && other.is_flat != is_flat);
     let from_me = select(2.0, select(mine.after, mine.before, is_before), mine.is_flat == is_flat);
     let from_it = select(2.0, select(other.before, other.after, is_before), other.is_flat == is_flat);
-    var part = 0.0;
-    if (from_me < 1) { part = max(0.5 - from_me, 0); }
-    else if (from_it < 2) { part = clamp(from_it - 0.5, 0, 0.5); }
-    sum += part * pixels[k].rgb;
-    weight += part;
+    if (from_me < 2) { parts[k] = max(0.5 - from_me, 0); }
+    else if (from_it < 2) { parts[k] = clamp(from_it - 0.5, 0, 0.5); }
   }
+  if (!mine.exist) {
+    // The edges of two neighbors tell the same if one goes across and the other one up.
+    parts *= select(vec4f(0, 0, 1, 1), vec4f(1, 1, 0, 0), parts.x + parts.y >= parts.z + parts.w);
+    // Where the edge of a circle turns from flat to steep, both look past this pixel. The edge then goes through the two places that they know.
+    if (all(parts == vec4f(0))) {
+      for (var k = 0; k < 2; k++) {
+        for (var j = 0; j < 2; j++) {
+          // The neighbor above or below knows how far its edge lies to the left or right, and the one to the side how far up or down.
+          let a = beside[k][1 - j];
+          let b = beside[2 + j][1 - k];
+          if (a >= 2 || b >= 2) { continue; }
+          // With both neighbors in the directions 1 and 1, the edge goes from (-a, 1) to (1, -b).
+          let normal = normalize(vec2f(1 + b, 1 + a));
+          let share = clamp(0.5 + dot(vec2f(a, -1), normal), 0, 0.5);
+          parts[k] = 0.5 * share;
+          parts[2 + j] = 0.5 * share;
+        }
+      }
+    }
+  }
+  let weight = parts.x + parts.y + parts.z + parts.w;
   let scale = 1 / max(weight, 1);
+  var sum = vec3f(0);
+  for (var k = 0; k < 4; k++) { sum += parts[k] * pixels[k].rgb; }
   return vec4f(own.rgb * (1 - weight * scale) + sum * scale, 1);
 }
 
@@ -67,7 +94,7 @@ const FARTHEST = 16;
   let w = at_pixel(place + vec2i(-1, 0));
   let e = at_pixel(place + vec2i(1, 0));
   if (edges_of(own.a).exist || edges_of(n.a).exist || edges_of(s.a).exist || edges_of(w.a).exist || edges_of(e.a).exist) {
-    return mixed_by_edges(place, own, array(n, s, w, e));
+    return mixed_by_edges(own, array(n, s, w, e));
   }
   let plain = vec4f(own.rgb, 1);
   let m = light(own);
