@@ -201,6 +201,21 @@ fn repaint(color: vec4f, shown: f32, at: vec4f, within: vec2f, piece: u32) -> ve
 }
 //#end
 
+// Where the edges of a shape cut the pixel's row or column of pixels, for `smooth.wgsl`: `before` is how far the edge lies above or to the left of the pixel's
+// center and `after` below or to the right, in pixels. An edge a pixel away or farther doesn't matter. All in one number from 1/255 to 242/255.
+fn packed_edges(is_flat: bool, before: f32, after: f32) -> f32 {
+  let steps = min(vec2u(max(vec2f(before, after), vec2f(0)) / 0.12), vec2u(10));
+  return f32(1 + select(121u, 0u, is_flat) + 11 * steps.x + steps.y) / 255;
+}
+// The same for a shape between two parallel edges, where `t` is -1 and 1. The others are the changes of `t` to the next pixel.
+fn edges_across(t: f32, t_x: f32, t_y: f32) -> f32 {
+  let is_flat = abs(t_y) >= abs(t_x);
+  let by = select(t_x, t_y, is_flat);
+  let low = (1 + t) / max(abs(by), 1e-6);
+  let high = (1 - t) / max(abs(by), 1e-6);
+  return packed_edges(is_flat, select(high, low, by > 0), select(low, high, by > 0));
+}
+
 struct Painted {
   //#if NUMBERS
   // The number of the plot, and that of the piece, counted from 0. The color goes nowhere.

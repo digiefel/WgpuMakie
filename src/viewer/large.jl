@@ -322,7 +322,7 @@ function is_soft(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     kind.pieces == EACH_POINT && features_of(core, plot, ALL_PIECES) & SOLID != 0 &&
         (space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL) && return false
     ## A line in a plane is never drawn in parts, and up to 10 million points its edges cost nothing.
-    kind.pieces == EACH_SEGMENT && plot.is_flat && return way != NEWEST_FIRST
+    kind.pieces == EACH_SEGMENT && return plot.is_flat && way != NEWEST_FIRST
     ## A test that compares a plot in parts with the whole one needs hard edges in both.
     return way == ALL_PIECES && count_pieces(core, plot) < (core.fewest_pieces > 0 ? MANY_LAYERS : fewest_in_parts(core, plot))
 end

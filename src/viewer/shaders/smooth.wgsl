@@ -25,6 +25,39 @@ fn is_nearer(place: vec2i, own: f32, other: f32) -> bool {
   return abs(here - own) < abs(here - other);
 }
 
+// The edges that a line or a marker has saved for its pixel: how far they lie from the pixel's center in the direction of `along_y`, before and after it.
+struct Edges { exist: bool, is_flat: bool, before: f32, after: f32 }
+fn edges_of(alpha: f32) -> Edges {
+  let code = u32(round(alpha * 255));
+  if (code == 0 || code > 242) { return Edges(false, false, 2, 2); }
+  let rest = (code - 1) % 121;
+  let before = rest / 11;
+  let after = rest % 11;
+  return Edges(true, code <= 121, select(0.12 * (f32(before) + 0.5), 2, before == 10), select(0.12 * (f32(after) + 0.5), 2, after == 10));
+}
+// The pixel's own edges say how much of it its neighbors get, and those of its neighbors how much of them reaches into the pixel.
+fn mixed_by_edges(place: vec2i, own: vec4f, near: array<vec4f, 4>) -> vec4f {
+  var pixels = near;
+  let mine = edges_of(own.a);
+  var sum = vec3f(0);
+  var weight = 0.0;
+  for (var k = 0; k < 4; k++) {
+    // Above, below, left, right.
+    let is_flat = k < 2;
+    let is_before = (k & 1) == 0;
+    let other = edges_of(pixels[k].a);
+    let from_me = select(2.0, select(mine.after, mine.before, is_before), mine.is_flat == is_flat);
+    let from_it = select(2.0, select(other.before, other.after, is_before), other.is_flat == is_flat);
+    var part = 0.0;
+    if (from_me < 1) { part = max(0.5 - from_me, 0); }
+    else if (from_it < 2) { part = clamp(from_it - 0.5, 0, 0.5); }
+    sum += part * pixels[k].rgb;
+    weight += part;
+  }
+  let scale = 1 / max(weight, 1);
+  return vec4f(own.rgb * (1 - weight * scale) + sum * scale, 1);
+}
+
 const FARTHEST = 16;
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let place = vec2i(at.xy);
@@ -33,6 +66,9 @@ const FARTHEST = 16;
   let s = at_pixel(place + vec2i(0, 1));
   let w = at_pixel(place + vec2i(-1, 0));
   let e = at_pixel(place + vec2i(1, 0));
+  if (edges_of(own.a).exist || edges_of(n.a).exist || edges_of(s.a).exist || edges_of(w.a).exist || edges_of(e.a).exist) {
+    return mixed_by_edges(place, own, array(n, s, w, e));
+  }
   let plain = vec4f(own.rgb, 1);
   let m = light(own);
   let ln = light(n);

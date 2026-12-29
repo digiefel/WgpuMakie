@@ -35,6 +35,8 @@ struct Corner {
   //#end
   @location(1) @interpolate(flat) point: u32,
   //#if SOLID
+  // From -1 at one edge of the line to 1 at the other.
+  @location(2) @interpolate(linear) across: f32,
   //#else
   // How far the pixel is from the first point along the segment and to its side, and half of the line's width there, in pixels.
   @location(2) @interpolate(linear) within: vec3f,
@@ -188,6 +190,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#if INNER
   if (!is_round && plot.cap == 0) { reach.x = -0.5; }
   //#end
+  out.across = side * reach.y / (0.5 * width);
   var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
   //#else
   // A point that comes twice leaves its joint to the segments around it.
@@ -319,6 +322,10 @@ fn share_of(in: Corner) -> f32 {
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
+  //#if SOLID
+  let across_x = dpdx(in.across);
+  let across_y = dpdy(in.across);
+  //#end
   var given: vec4f;
   //#if VALUES
   if (uses(VALUES)) { given = vec4f(in.value); }
@@ -345,6 +352,10 @@ fn share_of(in: Corner) -> f32 {
   //#if INNER
   // The line gets its edges later, so FXAA has to leave it alone.
   out.color.a = 0;
+  //#else
+  //#if SOLID
+  out.color.a = edges_across(in.across, across_x, across_y);
+  //#end
   //#end
   return out;
 }
