@@ -59,9 +59,9 @@ save_picture("3-commands") do f
     drawn = [(n, a) for (n, (name, a)) in enumerate(COMMANDS) if startswith(name, "DRAW")]
     box!(f, (12, 16), (344, 428), "list")
     for (k, (n, a)) in enumerate(drawn)
-        color = n == 13 ? ORANGE : INK
-        code!(f, length(a) > 4 || COMMANDS[n][1] == "DRAW_INDEXED" ? "DRAW $(a[4])" : "DRAW $(a[3]) $(a[4])", (30, 450 - 40 * k); size = 23, color)
-        txt!(f, replace(PARTS[n], " of the grid" => " of grid"), (182, 450 - 40 * k); size = 23, color = n == 13 ? ORANGE : DIM)
+        color = PARTS[n] == "40 markers" ? ORANGE : INK
+        code!(f, length(a) > 4 || COMMANDS[n][1] == "DRAW_INDEXED" ? "DRAW $(a[4])" : "DRAW $(a[3]) $(a[4])", (30, 447 - 37 * k); size = 23, color)
+        txt!(f, replace(PARTS[n], " of the grid" => " of grid"), (182, 447 - 37 * k); size = 23, color = PARTS[n] == "40 markers" ? ORANGE : DIM)
     end
     points!(example!(f, (424, 130), (186, 230); xticks = 0:5:10, yticks = 0:500:1000, xticklabelsize = 20, yticklabelsize = 20); size = 8)
 end
@@ -76,7 +76,7 @@ save_picture("4-pixels") do f
     for (n, p) in enumerate(SAMPLES)
         y = 390 - 80 * (n - 1)
         dots!(f, [(480, y)], "sample $n"; marker = Rect, size = 46, color = color_of(p), strokewidth = 1, strokecolor = rgba(LINE))
-        code!(f, "$(25 * count(q -> is_inside(p + q), TESTED)) %", (616, y); size = 27, align = (:right, :center))
+        code!(f, "$(round(Int, 100 * share_of(p))) %", (616, y); size = 27, align = (:right, :center))
         dots!(f, [low + zoom * (p .+ 0.5f0)], "at $n"; size = 8, color = GROUND, strokewidth = 1.5, strokecolor = INK)
     end
 end
