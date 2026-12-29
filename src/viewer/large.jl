@@ -610,9 +610,7 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
-    ## A frame seldom needs more than half of the points of a line: see `lists.wgsl`.
-    listed = is_line ? cld(count, 2) : count
-    buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
+    buffer!(list, selection.lists[1], has_list ? 4 * (1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 4, STORAGE)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
     buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : max(4, (plot.way == SPREAD_AS_PIXELS ? 16 : 8) * pixels), STORAGE)

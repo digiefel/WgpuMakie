@@ -62,20 +62,16 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers. If it has no room for all of these, the
-// line is drawn with every point: see `lists.wgsl`.
-//#if THINNED
-fn has_list() -> bool { return uses(THINNED) && list[0] < arrayLength(&list); }
-//#end
+// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
 fn point_count() -> u32 {
   //#if THINNED
-  if (has_list()) { return list[0]; }
+  if (uses(THINNED)) { return list[0]; }
   //#end
   return position_count();
 }
 fn point_number(i: u32) -> u32 {
   //#if THINNED
-  if (has_list()) { return list[1 + i]; }
+  if (uses(THINNED)) { return list[1 + i]; }
   //#end
   return i;
 }

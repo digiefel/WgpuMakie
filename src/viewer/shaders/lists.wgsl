@@ -8,9 +8,6 @@
 //     ADD       add up the counts before each group             places:  0  3  3     the list has 8 pieces
 //     WRITE     each group writes its pieces from its place on
 //
-// The list of a large line has room for half of its points. If a frame needs more, the line is drawn with every point, which takes about as long as going through
-// a long list. The draw command then counts whole groups, and `lines.wgsl` draws nothing past the last point.
-//
 // One shader does all three. The number of rows of workgroups tells it the step, and only the first row works.
 const COUNT = 1u;
 const ADD = 2u;
@@ -55,7 +52,7 @@ fn add_counts() {
   }
   visible[0] = sum.x;
   missing[0] = sum.y;
-  draws[1] = select(1024 * group_count(), sum.x, sum.x < arrayLength(&visible));
+  draws[1] = sum.x;
   draws[6] = sum.y;
 }
 
@@ -64,7 +61,7 @@ fn write_pieces(group: u32, local: u32) {
   var at = 1 + vec2u(bits[sums_at(group)], bits[sums_at(group) + 1]);
   for (var before = 32 * group; before < word; before++) { at += countOneBits(bits_of(before)); }
   let own = bits_of(word);
-  for (var rest = own.x; rest != 0 && at.x < arrayLength(&visible); rest &= rest - 1) {
+  for (var rest = own.x; rest != 0; rest &= rest - 1) {
     visible[at.x] = 32 * word + firstTrailingBit(rest);
     at.x++;
   }
