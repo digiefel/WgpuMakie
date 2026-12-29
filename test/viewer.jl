@@ -1405,6 +1405,11 @@ end
     ## Half of the pixels at an edge get darker, and the others get lighter.
     ink(seen) = sum(pixel -> 1 - pixel[1] / 255, seen)
     @test ink(draw()) ≈ ink(draw(; fxaa = false)) rtol = 0.01
+    ## The edge shows by its color alone, because this red and this green are equally bright.
+    fig, scene = pixels_scene()
+    poly!(scene, Rect2f(0, 0, 100, 100); color = RGBf(0, 0.5, 0))
+    mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = RGBf(1, 0, 0))
+    @test count(pixel -> 10 < pixel[1] < 245, picture(fig)) > 100
 end
 
 @testset "A line without a width leaves the edges of a mesh smooth, and the cells of a heatmap stay sharp" begin
