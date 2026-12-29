@@ -359,6 +359,11 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     await viewer.compile(before, after)
     await drawn(before)
     const compiled = textures.size
+    // Nothing to draw while the canvas has no pixels. A wrong command would count as an error below.
+    canvas.width = 0
+    viewer.draw(before)
+    canvas.width = 400
+    viewer.draw(before)
     const pause = () => new Promise(done => setTimeout(done, 3500))
     await pause()
     const resting = textures.size

@@ -113,8 +113,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     else unshrink()
   }, { rootMargin: '50%' })
   const show = (now = performance.now() / 1000) => {
-    // Safari would show its last three frames in turn.
-    if (card.isLost) return false
+    // Safari would show its last three frames in turn. A canvas that the webpage doesn't display can have no pixels.
+    if (card.isLost || !canvas.width || !canvas.height) return false
     unshrink()
     // A new size has cleared the canvas, so it needs a frame at once.
     late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
