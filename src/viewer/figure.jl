@@ -213,7 +213,6 @@ struct Plot <: Record
     # The buffers of its shader, and those of the shader that draws the numbers of its pieces.
     group::UInt32
     numbers_group::UInt32
-    inside_group::UInt32
     inside_pipeline::UInt32
     drawn_with::Int
     given::Int
@@ -798,7 +797,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     selection = Selection(0, 0, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, false, new_id!(core), new_id!(core), new_id!(core), 0, 0, 0, new_id!(core), lengths, 0, false))
+        true, 0, false, new_id!(core), new_id!(core), 0, 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
@@ -1010,7 +1009,6 @@ function remove_plot!(core::At{Core}, number::Int)
     plot.exists = false
     drop_group!(core.commands, plot.group)
     drop_group!(core.commands, plot.numbers_group)
-    drop_group!(core.commands, plot.inside_group)
     drop_buffer!(core.commands, plot.uniform)
     plot.paint_bytes > 0 && drop_buffer!(core.commands, plot.paint)
     if plot.lengths.count > 0

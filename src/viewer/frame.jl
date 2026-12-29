@@ -562,10 +562,9 @@ function update!(core::At{Core}, plot::At{Plot})
         plot.way == FARTHEST_FIRST && group!(core.commands, plot.selection.test, pipeline_for!(core, plot, kind, kind.shader, measures), resources!(core, plot, kind, measures))
     end
     if inside_first
-        features = features_of(core, plot) & ~SEE_THROUGH
-        plot.inside_pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
-        group!(core, plot, kind, plot.inside_group, plot.inside_pipeline, features)
-        features = features_of(core, plot)
+        ## The same shader draws the inside and the edges, but only the inside changes the depths.
+        whole = features & ~SEE_THROUGH
+        plot.inside_pipeline = plot.shares ? pipeline_for_several!(core, plot, kind, whole) : pipeline_for!(core, plot, kind, kind.shader, whole)
     end
     if has_selection(plot)
         update_selection!(core, plot, kind, features)
@@ -591,7 +590,7 @@ function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::
     list = empty!(core.resources)
     push!(list, core.figure.scenes[plot.scene].uniform)
     push!(list, plot.uniform)
-    if plot.shares && features == features_of(core, plot)
+    if plot.shares && (features ⊻ features_of(core, plot)) & ~SEE_THROUGH == 0
         ## The shader reads an array that the plot lacks for other plots only, so any array can take its place.
         for i in 1:length(kind.attributes)
             is_shared_array(kind, kind.attributes[i], features) && push!(list, array_of(core, plot, has_array(plot, i) ? i : kind.roles.position).buffer)
@@ -692,7 +691,8 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
         can_share(core, other, kind, its_features) || continue
         covers_its = covers_others(core, other, its_features)
         covers_its || (its_features &= ~ROUND)
-        class_of(other, kind, its_features, covers_its) == class || continue
+        ## Whether the plots change the depths is no part of the shader, so both kinds get one with the same text, which compiles once.
+        class_of(other, kind, its_features & ~SEE_THROUGH, covers_its) == class_of(plot, kind, features & ~SEE_THROUGH, has_many) || continue
         needs = needs_of(other, kind, its_features)
         with |= needs
         without |= all & ~needs & (HARD | CURVES)
@@ -1023,7 +1023,7 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
         return draw_selected!(core, plot, kind, pass)
     end
     if plot.inside_first && pass in (OPAQUE_PASS, HIDING_PASS)
-        draw!(core.commands, plot.inside_pipeline, plot.inside_group, corners_of(core, plot, kind), pieces)
+        draw!(core.commands, plot.inside_pipeline, plot.group, corners_of(core, plot, kind), pieces, INSIDE)
         pass == HIDING_PASS && return nothing
     end
     pipeline, own_group = plot.pipeline, plot.group
@@ -1041,10 +1041,13 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
         faces = array_of(core, plot, kind.roles.faces)
         draw_indexed!(core.commands, pipeline, own_group, faces.buffer, 3 * length(faces), pieces)
     else
-        draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces == EACH_POINT ? 4 : corners_of(core, plot, kind), pieces)
+        draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces == EACH_POINT ? 4 : corners_of(core, plot, kind), pieces,
+            pass != NUMBERS_PASS && plot.inside_first ? EDGES : 0)
     end
     return nothing
 end
+# Which half of the pieces a draw of a plot with `TWICE` is for, as its first instance: see `half_of` in `common.wgsl`.
+const INSIDE, EDGES = 1 << 30, 2 << 30
 # Draw the markers that `pixels.wgsl` wrote into the pixels, and those that are too large for it. `NUMBERS` as `what` draws their numbers.
 @noinline function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
     list, selection = core.commands, plot.selection

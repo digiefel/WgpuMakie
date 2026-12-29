@@ -77,7 +77,6 @@ function pair_parts!(core::At{Core}, between::At{Between})
         push!(between.buffers, plot.lengths.buffer)
         push!(between.groups, plot.group)
         push!(between.groups, plot.numbers_group)
-        push!(between.groups, plot.inside_group)
         foreach(group -> push!(between.groups, group), plot.lengths.groups)
         selection = plot.selection
         foreach(id -> push!(between.buffers, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))

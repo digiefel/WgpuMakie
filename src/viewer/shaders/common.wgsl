@@ -66,6 +66,7 @@ fn depth_without_layers(z: f32) -> f32 { return select(select(z, plot.layers.z, 
 // What the graphics card gives each corner of a piece.
 struct Given {
   @builtin(vertex_index) corner: u32,
+  // Without the two highest bits, this is the number of the piece: see `half_of`.
   @builtin(instance_index) instance: u32,
   //#if ORDERED
   // Pieces that are drawn in the order of their distance come in several *runs*, and this is the place of the first piece of the run: see `order.wgsl`.
@@ -172,17 +173,17 @@ fn picture_at(uv: vec2f) -> vec4f {
 }
 //#end
 
+//#if TWICE
+// Whether a pixel of this opacity belongs to the `half` that is drawn: 1 is the inside of the pieces, which hides what lies behind, and 2 their edges,
+// which come after. With 0, the plot is drawn at once. The two highest bits of the first instance say which half it is.
+fn is_in_half(half: u32, opacity: f32) -> bool { return half == 0 || (half == 1) == (opacity >= 0.99); }
+fn half_of(instance: u32) -> u32 { return instance >> 30; }
+//#end
+fn piece_of(instance: u32) -> u32 { return instance & 0x3fffffff; }
+
 // Give the pixel a color at a depth from 0 to 1.
 fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
   // The color is multiplied by its opacity already.
-  //#if TWICE
-  // First comes the inside of the pieces, which hides what lies behind, and then come their edges.
-  //#if SEE_THROUGH
-  if (color.a >= 0.99) { discard; }
-  //#else
-  if (color.a < 0.99) { discard; }
-  //#end
-  //#end
   (*out).color = vec4f(color.rgb * color.a, color.a);
   //#if TRANSPARENCY
   // What is near counts more in the mean of the colors.

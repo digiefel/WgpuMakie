@@ -46,6 +46,9 @@ struct Corner {
   @location(5) @interpolate(linear) periods: f32,
   //#end
   //#end
+  //#if TWICE
+  @location(7) @interpolate(flat) half: u32,
+  //#end
 }
 
 // The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
@@ -91,7 +94,13 @@ fn piece_reach(piece: u32) -> f32 {
   return 1.4143 * (0.5 * max(width, 0.8) + 1);
 }
 //#else
-@vertex fn vs(given: Given) -> Corner { return corner_of(drawn(given, given.instance, piece_count()), given.corner); }
+@vertex fn vs(given: Given) -> Corner {
+  var out = corner_of(drawn(given, piece_of(given.instance), piece_count()), given.corner);
+  //#if TWICE
+  out.half = half_of(given.instance);
+  //#end
+  return out;
+}
 
 // The corner `i` of a polygon with `count` corners, an even number, around a circle with the radius 1. They come in pairs from left to right, one
 // below and one above, so that they make a strip of triangles.
@@ -329,6 +338,9 @@ fn share_of(in: Corner) -> f32 {
   color.a *= presence_at(in.point);
   //#if NUMBERS
   out.part = numbered(in.point);
+  //#end
+  //#if TWICE
+  if (!is_in_half(in.half, color.a)) { discard; }
   //#end
   paint(&out, color, in.at.z);
   return out;

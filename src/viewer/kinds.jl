@@ -185,7 +185,7 @@ const LINES = Kind("lines", EACH_SEGMENT, [
     Attribute("corners", 1, 4),
     # The least opacity that a point has, times the share of the line that its dashes cover. 0 if it isn't known.
     Attribute("faintest", 1, 0),
-], marked_text("lines.wgsl"), CUT | VALUES | WORLD)
+], marked_text("lines.wgsl"), CUT | VALUES | WORLD | TWICE)
 
 # Markers and letters. The rectangle of a marker has its lower left corner at `offset` from the point, in the units of
 # `markerspace`, and turns around the point by the quaternion `rotation`. `marker_offset` moves the point itself. `shape` is
@@ -220,7 +220,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("strings", 1, 0),
     # The least opacity that a marker has, 0 if it isn't known.
     Attribute("faintest", 1, 0),
-], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
+], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED | TWICE)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
 # points away from the surface at each corner of a triangle.

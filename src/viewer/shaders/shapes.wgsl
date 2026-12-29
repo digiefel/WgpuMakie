@@ -28,6 +28,9 @@ struct Corner {
   // The center in the picture, in pixels, and 1 / the radius along x and along y.
   @location(4) @interpolate(flat) circle: vec4f,
   //#end
+  //#if TWICE
+  @location(5) @interpolate(flat) half: u32,
+  //#end
 }
 //#end
 
@@ -45,7 +48,11 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
   is_square = place == SQUARE_AFTER;
   return corner_of(drawn(given, SQUARE_AFTER * (i / (SQUARE_AFTER + 1)) + place % SQUARE_AFTER, position_count()), given.corner);
   //#else
-  return corner_of(drawn(given, i, position_count()), given.corner);
+  var out = corner_of(drawn(given, piece_of(i), position_count()), given.corner);
+  //#if TWICE
+  out.half = half_of(i);
+  //#end
+  return out;
   //#end
 }
 
@@ -406,6 +413,9 @@ fn fill_color(in: Corner) -> vec4f {
     //#if NUMBERS
     if (color.a <= FAINT) { discard; }
     out.part = numbered(in.piece);
+    //#end
+    //#if TWICE
+    if (!is_in_half(in.half, color.a)) { discard; }
     //#end
     paint(&out, color, in.at.z);
   }
