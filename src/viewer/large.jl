@@ -500,7 +500,7 @@ function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
     count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE):MOST_PIECES || return false
-    (has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
+    (has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)) && return false
     can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5

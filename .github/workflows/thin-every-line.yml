@@ -1,0 +1,40 @@
+# A trial, never merged: frame times of 2D lines with a color for each point, drawn with only the points that change the frame.
+name: thin every line
+on: { push: { branches: [claude/thin-every-line-trial] } }
+env: { JULIA_CPU_TARGET: apple-m1, JULIA_PKG_PRECOMPILE_AUTO: 0 }
+jobs:
+  times:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: { order: ["main trial no_limit", "no_limit trial main"] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: trial, fetch-depth: 0 }
+      - run: |
+          git -C trial worktree add --detach ../main origin/main
+          git -C trial worktree add --detach ../no_limit
+          # Without the limit of 20,000 points: every line is drawn with the points that the computation chooses.
+          perl -pi -e "s/^const LARGE_LINE = 20_000/const LARGE_LINE = 2/" no_limit/src/viewer/large.jl
+          git -C no_limit diff
+      - uses: julia-actions/setup-julia@v2
+        with: { version: "1.13" }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: apple-m1-test-macos-latest-none
+          restore-keys: apple-m1-test-macos-latest-
+      - run: |
+          system_profiler SPDisplaysDataType SPHardwareDataType | grep -v Serial
+          for v in main trial no_limit; do cd $v; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; ls -la native; cd ..; done
+      - run: |
+          for v in $ORDER; do julia --heap-size-hint=3G --project=$v trial/trial/thin_every_line.jl times $v $PWD/times.txt; done
+        env: { ORDER: "${{ matrix.order }} ${{ matrix.order }}" }
+      - if: always()
+        run: cat times.txt
