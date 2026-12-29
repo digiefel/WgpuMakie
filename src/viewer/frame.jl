@@ -633,10 +633,10 @@ const MANY_LAYERS = 1000
 # Plots share a shader if they have the same *class*: their kind, and the way in which the graphics card joins their colors with those behind them.
 
 # The features that plots with one shader can differ in. Circles alone and plain shapes have no picture, no outline and no stroke,
-# and plain shapes need no code for sharp edges.
+# and plain shapes need no code for edges of any kind.
 function shares_of(kind::At{<:Kind}, features::Features)
     features & (ROUND | SOLID) == 0 && return kind.shares
-    return kind.shares & ~(PICTURE | CURVES | RIM | (features & SOLID != 0 ? HARD : Features(0)))
+    return kind.shares & ~(PICTURE | CURVES | RIM | (features & SOLID != 0 ? HARD | TWICE : Features(0)))
 end
 # What a plot needs of a shader: the bits of its features that not all plots of its kind have, and of its arrays.
 function needs_of(plot::At{Plot}, kind::At{<:Kind}, features::Features)

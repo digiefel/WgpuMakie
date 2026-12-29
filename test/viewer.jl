@@ -1298,11 +1298,11 @@ end
     @test darkness ≈ 0.5 * 7 atol = 0.05
 end
 
-@testset "Six axes need no more shaders than two" begin
+@testset "Six axes need no more shaders than two: $Kind" for Kind in (Axis, LScene)
     count_shaders(axes) = begin
         fig = Figure(size = (900, 600))
         for i in 1:axes
-            ax = Axis(fig[fldmod1(i, 3)...])
+            ax = Kind(fig[fldmod1(i, 3)...])
             lines!(ax, 1:20, rand(20); color = isodd(i) ? :red : (:blue, 0.5))
             lines!(ax, 1:20, rand(20); color = isodd(i) ? (:red, 0.5) : :blue)
             scatter!(ax, 1:20, rand(20); color = isodd(i) ? (1:20) : :green, marker = isodd(i) ? :circle : :star5)
@@ -1393,4 +1393,18 @@ end
     fig = Figure(size = (200, 200))
     heatmap!(Axis(fig[1, 1]), [isodd(i * j) for i in 1:50, j in 1:50])
     @test picture(fig) == picture(fig; fxaa = false)
+end
+
+@testset "In 3D, a line in front of a surface looks the same whichever is drawn first" begin
+    draws = (ax -> lines!(ax, [Point3f(1, -1, -1), Point3f(1, 1, 0.7)]; color = :black, linewidth = 6),
+        ax -> mesh!(ax, Rect3f(Point3f(-1), Vec3f(1.5)); color = :red))
+    pictures = map((draws, reverse(draws))) do draws
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        foreach(draw! -> draw!(ax), draws)
+        cam3d!(ax.scene; eyeposition = Vec3f(5, 1, 2), lookat = Vec3f(0), center = false)
+        picture(fig)
+    end
+    ## A pixel that the line covers to 99 % counts as full, which leaves out up to 3 of 255 of what is behind.
+    @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(pictures...)) <= 3
 end
