@@ -207,18 +207,18 @@ const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 # ### How `FastPixel()` is drawn
 #
 # `pixels.wgsl` has two ways to write markers of the same size, and both give the same frame. If each marker writes all of its pixels, the work grows with the
-# pixels that the markers cover. If each writes only one, giving the markers their size takes the same work for any number of them: it reads each pixel of the
-# scene a few times. So the second way is less work once the markers together cover `TIMES_COVERED` times as many pixels as the scene has:
+# pixels that the markers cover. If each writes only one, giving the markers their size takes the same work for any number of them, because it goes once over
+# the pixels of the scene. So each marker writes one if the markers together cover more pixels than the scene has:
 #
 #     markers       side in pixels    pixels covered    pixels of the scene    each marker writes
 #     1,000                      2             4,000              3,700,000    all of its pixels
-#     1,000,000                  2         4,000,000              3,700,000    all of its pixels
-#     10,000,000                 2        40,000,000              3,700,000    one
+#     100,000                    4         1,600,000              3,700,000    all of its pixels
+#     1,000,000                  2         4,000,000              3,700,000    one
 #     1,000,000                  8        64,000,000              3,700,000    one
 #
 # A marker of more than `LONGEST_SIDE` pixels is a rectangle of two triangles, which covers the same pixels. So is each marker of a plot that something shows
 # through, because `pixels.wgsl` keeps only the nearest marker of a pixel, while such a plot mixes the colors of several.
-const TIMES_COVERED = 3
+
 # The longest side of a marker that is drawn as pixels, as in `pixels.wgsl`.
 const LONGEST_SIDE = 16
 const FAST_PIXEL = 6   # the number of the shape: see `SHAPES`
@@ -244,7 +244,7 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     end
     sides = sides_of(core, scene, plot)
     max(sides[1], sides[2]) < LONGEST_SIDE + 0.5 || return ALL_PIECES
-    count * max(sides[1], 1) * max(sides[2], 1) < TIMES_COVERED * pixels && return AS_PIXELS
+    count * max(sides[1], 1) * max(sides[2], 1) < pixels && return AS_PIXELS
     max(sides[1], sides[2]) < 2.5 && return GATHERED_AS_PIXELS
     return 16 * pixels <= core.largest_buffer ? SPREAD_AS_PIXELS : ALL_PIECES
 end
