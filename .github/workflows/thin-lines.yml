@@ -1,0 +1,23 @@
+# A trial, never merged: frame times of 3D lines drawn as rectangles, and as the card's own 1-pixel lines that a pass over the frame widens.
+name: thin lines
+on: { push: { branches: [claude/thin-lines-trial] } }
+jobs:
+  times:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { widths: "3", neighbours: "0" }
+          - { widths: "3", neighbours: "2" }
+          - { widths: "1.5,8", neighbours: "0" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          system_profiler SPDisplaysDataType SPHardwareDataType | grep -v Serial
+          cd trial && npm init -y > /dev/null && npm install webgpu
+          node run.mjs times 3024 1720 60
+        env: { WIDTHS: "${{ matrix.widths }}", NEIGHBOURS: "${{ matrix.neighbours }}" }
