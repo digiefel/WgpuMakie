@@ -36,6 +36,8 @@ function borrow(device, settings) {
 function letGo(texture) {
   if (!texture || --texture.users > 0) return
   if (textures.get(texture.key) === texture) textures.delete(texture.key)
+  // Most have 4 bytes for each pixel.
+  hint(4 * texture.width * texture.height * texture.depthOrArrayLayers)
   texture.destroy()
 }
 // Safari keeps the memory of a deleted buffer or texture until its garbage collector has removed all groups that read it. The collector doesn't know how much memory
@@ -45,7 +47,8 @@ let deleted = 0
 export function hint(bytes, least = MUCH) {
   deleted += bytes
   if (deleted < least) return
-  new ArrayBuffer(Math.min(deleted, 2 ** 30))
+  // A browser with too little room for the block needs no hint.
+  try { new ArrayBuffer(Math.min(deleted, 2 ** 30)) } catch {}
   deleted = 0
 }
 export function device(fail = console.error) {
@@ -196,8 +199,7 @@ export class Host {
 function DROP_BUFFER([id]) { this.forgetReaders(id, this.buffers.get(id)?.reduce((bytes, { size }) => bytes + size, 0)); this.buffers.get(id)?.forEach(buffer => buffer.destroy()); this.buffers.delete(id); this.newest.delete(id) }
 function DROP_TEXTURE([id]) {
   const { texture } = this.textures.get(id) ?? {}
-  // Most have 4 bytes for each pixel.
-  this.forgetReaders(id, texture && 4 * texture.width * texture.height * texture.depthOrArrayLayers)
+  this.forgetReaders(id)
   letGo(texture)
   this.textures.delete(id)
 }

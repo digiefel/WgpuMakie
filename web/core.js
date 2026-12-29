@@ -188,7 +188,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     share: (state, number, [from, other]) => Boolean(core.viewer_share(id, state, number, from, other)),
     /** The bytes of the array `number` of the saved figure `state`, from the graphics card. */
     async array(state, number) {
-      const place = core.viewer_array(id, state, number), bytes = Number(place >> 32n)
+      const answer = core.viewer_array(id, state, number), place = new BigUint64Array(core.memory.buffer, Number(answer), 3)[2], bytes = Number(place >> 32n)
+      run(answer)
       return (await host.read(Number(place & 0xffffffffn), Math.ceil(bytes / 4))).buffer.slice(0, bytes)
     },
     /** Whether the browser lost the graphics card, for example after a reset of the card. The figure then draws nothing more. */
