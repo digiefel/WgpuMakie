@@ -90,17 +90,32 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     if (card.isLost) return
     execute(core.viewer_drop_frame(id, !isNear))
     // JavaScript can still copy the frame of a canvas that is not in the webpage.
-    if (!isNear && size && canvas.isConnected) { host.clear(); size = shown = undefined }
+    if (!isNear && canvas.isConnected) shrink()
     hint(0, 2 ** 24)
   }
+  // A canvas has three images of its size, which the browser shows in turn. Safari gives them back only once the canvas has drawn a frame of another size. So out of sight, a canvas
+  // has a single pixel. If the webpage would look different then, because its style doesn't give the canvas a size, it keeps its own.
+  let full
+  const shrink = () => {
+    if (full) return
+    const { width, height, offsetWidth, offsetHeight } = canvas
+    canvas.width = canvas.height = 1
+    if (canvas.offsetWidth !== offsetWidth || canvas.offsetHeight !== offsetHeight) Object.assign(canvas, { width, height })
+    else { full = { width, height }; host.clear() }
+    size = shown = undefined
+  }
+  // JavaScript can have given the canvas another size in the meantime.
+  const unshrink = () => { if (full && canvas.width === 1 && canvas.height === 1) Object.assign(canvas, full); full = undefined }
   const observer = new IntersectionObserver(entries => {
     isNear = entries.at(-1).isIntersecting
     if (!isNear) startPause()
     else if (ask && !size) show(before)
+    else unshrink()
   }, { rootMargin: '50%' })
   const show = (now = performance.now() / 1000) => {
     // Safari would show its last three frames in turn.
     if (card.isLost) return false
+    unshrink()
     // A new size has cleared the canvas, so it needs a frame at once.
     late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
     // The frame that waits is drawn below. If it only shows the same moment again, nobody needs to ask for another one.
@@ -163,6 +178,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     },
     /** Compile the shaders for moments, each `[first, second, moment]`, so that `drawSaved` shows them at once. The canvas keeps its frame. */
     async compile(moments) {
+      unshrink()
       for (const moment of moments) run(saved(...moment), () => true)
       await host.compiled()
     },
@@ -172,6 +188,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
      */
     async limits(state, plot, left, right) {
       const find = () => {
+        unshrink()
         run(core.viewer_limits(id, state, plot, left, right, canvas.width, canvas.height))
         return host.read(LIMITS_FOUND, 7)
       }

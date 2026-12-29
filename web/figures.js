@@ -60,7 +60,8 @@ export async function open(canvas) {
      * several frames ago.
      *
      * A few seconds after the last frame, the viewer gives back the memory that only frames need. The next one makes it again.
-     * A canvas that is out of sight for that long is also empty until it comes back, so draw the figure again before you copy it with `toDataURL` or print the webpage.
+     * A canvas that is out of sight for that long has only one pixel, until it comes back or `draw` is called. So call `draw` before you copy the canvas with
+     * `toDataURL` or print the webpage.
      *
      * Returns whether the next frame is another one, because an animation runs or this one was not drawn yet. Then call `draw` again in the next frame.
      *
