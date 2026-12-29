@@ -74,8 +74,10 @@ function marked_text(name)
     path = joinpath(@__DIR__, "shaders", name)
     include_dependency(path)
     text, open = IOBuffer(), Int[]
-    for line in eachline(path)
-        line = strip(line)
+    ## Where the function that is being read begins in `text`, or 0. Only the first and the last line of a function are not indented.
+    begins = 0
+    for given in eachline(path)
+        line, is_outside = strip(given), !startswith(given, " ")
         if startswith(line, "//#if ")
             push!(open, findfirst(==(line[7:end]), FEATURES)::Int - 1)
             print(text, mark(WITH_MARK + open[end]))
@@ -86,10 +88,19 @@ function marked_text(name)
             print(text, mark(END_MARK))
         else
             line = replace(strip(first(split(line, "//"))), r"\b(uses|lacks)\((\w+)\)" => asks_for_feature)
-            isempty(line) || println(text, line)
+            isempty(line) && continue
+            is_header = is_outside && contains(line, r"\bfn ")
+            is_header && begins == 0 && (begins = position(text) + 1)
+            println(text, line)
+            if is_outside && begins > 0 && (is_header ? endswith(line, "}") : line == "}")
+                all = take!(text)
+                write(text, all[1:(begins - 1)], shorten_locals(String(all[begins:end])))
+                begins = 0
+            end
         end
     end
     isempty(open) || error("$name has an open //#if")
+    begins == 0 || error("$name has a function without an end")
     return String(take!(text))
 end
 
@@ -99,15 +110,29 @@ end
 # spaces that a shader doesn't need:
 #
 #     in `common.wgsl`    fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
-#     in the core         fn by(az:vec4f)->vec2f{return(0.5*az.xy/az.w+0.5)*J.size;}
+#     in the core         fn bW(a:vec4f)->vec2f{return(0.5*a.xy/a.w+0.5)*aj.size;}
 #
+# The variables of each function are called `a`, `b`, `c` and so on, in the order in which they come. So functions look alike, and compress better.
 # A name keeps its letters if something outside of these files uses it too: the language of shaders, or the lines that the core writes. To
 # find out what a name in a message of the graphics card stands for, look it up in `SHORT_NAMES`.
 
 const NAME = r"\b[A-Za-z_]\w*"
-# The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. `painted` is the function of a painter. The last three are the functions that the
-# graphics card starts.
+# The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. All those lines are outside of the
+# functions in the files. `painted` is the function of a painter. The last three are the functions that the graphics card starts.
 const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "given_color", "COVERS", "uses", "lacks", "lengths", "list", "farthest", "bits", "blocks", "Block", "pixels", "limits", "distances", "painted", "values", "mixer", "vs", "fs", "main"]
+
+# A name that stands for itself, unlike the `x` in `at.x` and the `position` in `@builtin(position)`.
+const OWN_NAME = r"(?<![\w.@]|@builtin\()[A-Za-z_]\w*"
+const LOCAL_NAMES = setdiff([string.(['a':'z'; 'A':'Z']); vec([string(a, b) for b in 'a':'z', a in 'a':'z'])], ["if", "fn", "do", "as", "or", "of"])
+# Give the arguments and the variables of a function short names. Two functions can use the same ones for different things. The function can have several first lines, for
+# plots with different features.
+function shorten_locals(text)
+    headers = join(m.match for m in eachmatch(r"\bfn [^{]*\{", text))
+    declared = Set(String(only(m.captures)) for (pattern, place) in ((r"\b(?:let|const|var(?:<[^>]*>)?)\s+(\w+)", text), (r"\b(\w+)\s*:", headers)) for m in eachmatch(pattern, place))
+    names = unique(m.match for m in eachmatch(OWN_NAME, text))
+    short = Dict(zip(filter(in(declared), names), setdiff(LOCAL_NAMES, setdiff(names, declared))))
+    return replace(text, OWN_NAME => name -> get(short, name, name))
+end
 
 # Give each name that `texts` declare a short one, the shortest to those that come most often. `kept` keep theirs.
 function short_names(texts::Vector{String}, kept)

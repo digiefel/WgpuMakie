@@ -37,6 +37,8 @@ function parts_of(description::Description, messages, scene::Scene, figure; can_
     foreach(part -> part.visible[] && append!(parts, parts_of_camera(part, Makie.cameracontrols(part))), all_scenes(scene))
     ## A plot without points gets them from JavaScript, and nobody knows how many.
     can_change && any(is_waiting, plots_of_user(scene, figure)) && push!(parts, "large")
+    ## With `gbaa`, lines and markers save their edges once JavaScript gives them a color that nothing shows through.
+    can_change && description.gbaa && push!(parts, "smoothing")
     return sort!(unique!(parts))
 end
 function possible_changes(description, scene, figure)
@@ -75,13 +77,13 @@ web_parts(name) = JSON.parsefile(joinpath(web_viewer_folder(), "$name.json"))
 
 # ## The script
 
-# One script with the core of the viewer and the functions of Makie. Its files share their names, so each loses its imports and exports. It also has no comments, because
-# each reader of the webpage downloads it.
+# One script with the core of the viewer and the functions of Makie. Its files share their names, so each loses its imports and exports. It also has no comments and
+# no indentation, because each reader of the webpage downloads it.
 function viewer_script(contents::ViewerContents)
     folder = web_viewer_folder()
     all(isfile, joinpath.(folder, ["host.js", "core.js", "gestures.js", "control.js", "figures.js", "saved.wasm", "saved.json", "makie.wasm", "makie.json"])) ||
         error("The web viewer in $folder is not complete. Build it with `julia --project=gen/core gen/core/build.jl web` in $(pkgdir(@__MODULE__)).")
-    code(file) = replace(read(joinpath(folder, file), String), COMMENT => "", r"^import .*\n"m => "", r"^export "m => "")
+    code(file) = replace(read(joinpath(folder, file), String), COMMENT => "", r"^import .*\n"m => "", r"^export "m => "", r"^ +"m => "")
     bits = sum(UInt32(1) << (i - 1) for (i, part) in enumerate(web_parts("saved").parts) if part.name in contents.parts; init = UInt32(0))
     return join(["// $(JSON.json(contents))"; code.(["host.js", "core.js", ("camera_numbers" in contents.parts ? ["gestures.js", "control.js"] : [])..., "figures.js"]); "const PARTS = $(JSON.json(contents.parts)), PART_BITS = $bits";
         "const CORE = '$(web_program("saved", contents.parts))'"; "const MAKIE = '$("camera_numbers" in contents.parts ? web_program("makie", contents.parts) : "")'"; "export { open }\n"], "\n")

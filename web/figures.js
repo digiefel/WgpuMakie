@@ -366,7 +366,7 @@ function cameraOf(makie) {
   return (name, camera, given) => {
     const numbers = new Float64Array(makie.memory.buffer, place, makie.camera_numbers())
     numbers.set(camera)
-    return { result: makie[name](BigInt(place), ...given), numbers }
+    return { result: makie[name](place, ...given), numbers }
   }
 }
 

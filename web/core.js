@@ -81,9 +81,10 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   // Run the commands of an answer of the core: see `library.jl`. `isHidden` gets the third number of the answer.
   const run = (answer, isHidden) => { startPause(); return execute(answer, isHidden) }
   const execute = (answer, isHidden = () => false) => {
-    const [start, count, next] = new BigUint64Array(core.memory.buffer, Number(answer), 3).slice()
+    // The address of the commands, of 32 bits, and two numbers of 64 bits. WebAssembly returns `answer` as a number with a sign.
+    const [start, , count, , next] = new Uint32Array(core.memory.buffer, answer >>> 0, 6).slice()
     // The host reads the commands in the memory of the core.
-    return { next: Number(next), wasHidden: host.run(new Uint32Array(core.memory.buffer, Number(start), Number(count)), pipelines => isHidden(Number(next), pipelines)) }
+    return { next, wasHidden: host.run(new Uint32Array(core.memory.buffer, start, count), pipelines => isHidden(next, pipelines)) }
   }
   const startPause = () => { clearTimeout(pause); pause = setTimeout(rest, PAUSE) }
   const rest = () => {
@@ -154,7 +155,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     /** Read messages whose arrays are in a map, each by its number. */
     take(messages, arrays, state = 1) {
       // The place first: the memory gets another buffer when it grows.
-      const place = Number(core.viewer_reserve_memory(id, messages.length))
+      const place = core.viewer_reserve_memory(id, messages.length) >>> 0
       new Uint8Array(core.memory.buffer, place, messages.length).set(messages)
       host.arrays = arrays
       run(core.viewer_read(id, messages.length, state))
@@ -205,9 +206,9 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     share: (state, number, [from, other]) => Boolean(core.viewer_share(id, state, number, from, other)),
     /** The bytes of the array `number` of the saved figure `state`, from the graphics card. */
     async array(state, number) {
-      const answer = core.viewer_array(id, state, number), place = new BigUint64Array(core.memory.buffer, Number(answer), 3)[2], bytes = Number(place >> 32n)
+      const answer = core.viewer_array(id, state, number), [buffer, bytes] = new Uint32Array(core.memory.buffer, answer >>> 0, 6).slice(4)
       run(answer)
-      return (await host.read(Number(place & 0xffffffffn), Math.ceil(bytes / 4))).buffer.slice(0, bytes)
+      return (await host.read(buffer, Math.ceil(bytes / 4))).buffer.slice(0, bytes)
     },
     /** Whether the browser lost the graphics card, for example after a reset of the card. The figure then draws nothing more. */
     isLost: () => !!card.isLost,
