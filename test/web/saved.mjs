@@ -371,8 +371,13 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const picture = canvas.toDataURL().split(',')[1]
     await viewer.compile(once)
     for (const time of [0, 0.1, 0.2, 0.3]) { await queue.onSubmittedWorkDone(); viewer.draw(once, once, 0, time) }
-    const countCopies = () => [...buffers.values()].filter(size => size === 800_000).length, copies = countCopies()
+    const countCopies = (bytes = 800_000) => [...buffers.values()].filter(size => size === bytes).length, copies = countCopies()
     const line = canvas.toDataURL()
+    // Each step of this animation goes on from the one before, with 1000 points of 8 bytes.
+    const stepper = await open(Object.assign(document.createElement('canvas'), { width: 400, height: 300 })), walk = await stepper.load('animation.html'), [walker] = walk.content[0].scene.plots
+    await stepper.compile(walk)
+    for (const time of [0, 0.1, 0.2, 0.3]) { await queue.onSubmittedWorkDone(); stepper.draw(walk, walk, 0, time) }
+    const reached = [...await walker.positions]
     // A canvas of the webpage goes out of sight and comes back.
     const moved = Object.assign(document.createElement('canvas'), { width: 400, height: 300, style: 'position: fixed; left: 0; top: 0; width: 400px; height: 300px' }), mover = await open(moved), figure = await mover.load('before.html')
     // This one is as large as its pixels, so the webpage would move if it had fewer.
@@ -384,6 +389,8 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const shown = moved.toDataURL()
     moved.style.top = '-9000px'
     await pause()
+    const states = countCopies(8000), staysThere = [...await walker.positions].every((value, k) => value === reached[k])
+    stepper.close()
     const hidden = countCopies(), left = moved.width * moved.height, layout = unsized.offsetWidth, point = [...await once.content[0].scene.plots[0].plots[0].positions].at(-2)
     moved.style.top = '0'
     for (let k = 0; k < 30 && moved.toDataURL() !== shown; k++) await new Promise(requestAnimationFrame)
@@ -406,7 +413,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const kept = [...buffers.keys()].every(buffer => had.has(buffer))
     viewer.close()
     Object.assign(prototype, { createTexture, createBuffer })
-    return { needed, compiled, resting, alone, together, copies, hidden, isSame, kept, picture, left, layout, returns, point }
+    return { needed, compiled, resting, alone, together, copies, hidden, isSame, kept, picture, left, layout, returns, point, states, staysThere }
   })
   check('compiling leaves no textures behind', memory.compiled === memory.needed, memory.needed, memory.compiled)
   check('after a pause, a figure has no textures', memory.resting === 0, memory.resting)
@@ -415,6 +422,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   check('a new parameter needs no new buffers between two figures', memory.kept)
   check('points that are computed once are on the graphics card once', memory.copies === 1, memory.copies)
   check('out of sight, they take no memory', memory.hidden === 0, memory.hidden)
+  check('out of sight, an animation has the values that it reached once', memory.states === 1 && memory.staysThere, memory.states, memory.staysThere)
   check('JavaScript can still read them', Math.abs(memory.point - 1) < 1e-4, memory.point)
   check('out of sight, the canvas has only one pixel', memory.left === 1, memory.left)
   check('its place in the webpage keeps its size', memory.layout === 400, memory.layout)
