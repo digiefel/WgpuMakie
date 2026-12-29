@@ -41,15 +41,31 @@ function letGo(texture) {
   texture.destroy()
 }
 // Safari keeps the memory of a deleted buffer or texture until its garbage collector has removed all groups that read it. The collector doesn't know how much memory
-// they hold, and can wait for minutes. A block of the same size, which nobody keeps, makes it run sooner. The block stays empty, so it takes no memory itself.
-const MUCH = 2 ** 27
-let deleted = 0
+// they hold (https://bugs.webkit.org/show_bug.cgi?id=283321), and can wait for minutes. So once much was deleted, make it run. Firefox has the same fault. Chrome, the only one with
+// `userAgentData`, gives the memory back at once.
+const MUCH = 2 ** 27, isLate = !globalThis.navigator?.userAgentData
+let deleted = 0, isCollecting = false
 export function hint(bytes, least = MUCH) {
   deleted += bytes
-  if (deleted < least) return
-  // A browser with too little room for the block needs no hint.
-  try { new ArrayBuffer(Math.min(deleted, 2 ** 30)) } catch {}
+  if (deleted < least || isCollecting || !isLate) return
   deleted = 0
+  collect()
+}
+// The collector runs after a webpage has asked for much memory. So ask for blocks that nobody keeps, until it has run. They stay empty, and take no memory themselves.
+// Most runs look only at objects made since the last one, but the groups are older. An object that was there during one run goes away only in a run that looks at all.
+async function collect() {
+  isCollecting = true
+  let old = {}
+  const first = new WeakRef({}), last = new WeakRef(old)
+  // A browser with too little room for a block needs no hint.
+  try {
+    for (let n = 0; n < 24 && last.deref(); n++) {
+      new ArrayBuffer(2 ** 30)
+      await new Promise(done => setTimeout(done, 50))
+      if (!first.deref()) old = undefined
+    }
+  } catch {}
+  isCollecting = false
 }
 export function device(fail = console.error) {
   return card ??= (async () => {
@@ -74,12 +90,15 @@ export class Host {
     Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), known: new Map(), readers: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
-    this.clear()
+    this.context.configure({ device, format: this.format })
   }
 
-  // Empty the canvas. Safari has three images of its size for a canvas, and shows them in turn. `configure` replaces them by new ones, which take no memory until something draws on them.
-  // `unconfigure` would keep them.
-  clear() { this.context.configure({ device: this.device, format: this.format }) }
+  // Draw an empty frame.
+  clear() {
+    const encoder = this.device.createCommandEncoder()
+    encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
+    this.device.queue.submit([encoder.finish()])
+  }
 
   /**
    * Run commands. New shaders begin to compile first. `isHidden` then gets the pipelines that the commands use. If it says so, the frame goes to a texture
