@@ -40,9 +40,14 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   as [`play!`](@ref) does for a change of one figure. With 0, the next figure shows at once. It also does if it has other axes or
   colorbars than the figure before, if that one showed for less than this time, for example while the user holds a key that goes
   through many figures, and in a browser whose user asked for less motion.
-- `fxaa::Bool = true`: Smooth the jagged edges of meshes, surfaces and polygons, and of scatter plots and 3D lines with about a million points or more.
-  Text and all other lines and scatter plots have soft edges by themselves. As in GLMakie, `fxaa = false` in a plot leaves out that plot. With `false`, a
-  frame takes 4 bytes less for each pixel.
+- `gbaa::Bool = true`: Smooth the edges of `lines!`, `scatter!` and the plots made of them, in 2D and 3D. Each pixel of an opaque line or marker saves where the
+  edges of the shape are, and when the frame is finished, the pixels at an edge take their share of the color beside them. This is *geometry buffer antialiasing*.
+- `fxaa::Bool = true`: Smooth the edges of `mesh!`, `surface!`, `poly!`, `band!` and all other plots made of meshes, in 2D and 3D, by looking for jagged edges in the
+  colors of the finished frame. With `gbaa = false`, it does the same for opaque lines and markers. As in GLMakie, `fxaa = false` in one plot leaves out that plot.
+- `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all plots. `fxaa` then does nothing. This gives the most even edges, also where
+  something transparent covers them, and takes several times the graphics memory for a frame.
+
+With all three off, every edge is hard except those of `text!`. The number of points never changes which of them is used.
 """
 mutable struct ScreenConfig
     title::String

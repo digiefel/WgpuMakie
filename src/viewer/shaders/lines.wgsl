@@ -1,8 +1,7 @@
 // A line is drawn as one strip of triangles for each segment, in one of two ways.
 //
-// `SOLID`: an opaque line in space. The
-// triangles have the shape of the segment with its round ends, and the graphics card finds which pixels they cover. Segments overlap where they join, which
-// doesn't show:
+// `SOLID`: an opaque line in 3D, with hard edges. The triangles have the shape of the segment with its round ends, and the graphics card finds which
+// pixels they cover. With `gbaa`, each pixel saves where the edges of the line are, for `smooth.wgsl`. Segments overlap where they join, which doesn't show:
 //
 //          3────────────────────────────5
 //        ╱ │                            │ ╲       a segment and its corners in their order. A wider line has more corners, so that its
@@ -11,7 +10,7 @@
 //        ╲ │                            │ ╱
 //          2────────────────────────────4
 //
-// The line itself: each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
+// Any other line, such as one in 2D or a transparent one: each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
 // dashes. The segments share a joint in such a way that no pixel gets the color twice:
 //
 //      a gentle turn: both segments end at the same cut       a sharp turn: both have round ends, and each pixel belongs

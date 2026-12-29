@@ -8,8 +8,8 @@
 //     1 to 242      an opaque line or marker                         reads where the edges are: see `packed_edges`
 //     0             soft edges, mixed while they were drawn          leaves the pixel as it is
 //
-// To guess an edge, the shader looks for a change of the color. It finds in which
-// direction the edge goes, follows it to both ends, and mixes the pixel with its neighbor across the edge, as much as the edge cuts off from the pixel:
+// To guess an edge, the shader looks for a change of the color. It finds in which direction the edge goes, follows it to both ends, and mixes the pixel
+// with its neighbor across the edge, as much as the edge cuts off from the pixel:
 //
 //     the frame               an edge that goes      the pixels next to a step
 //     ░░░░░░░░░░              up by one pixel        get a mix of both colors

@@ -79,7 +79,7 @@ mutable struct Description
     steps::Int
     answered::Int
     transitions::Bool
-    # Whether the viewer smooths the edges of plots without soft edges.
+    # What smooths the edges: see `ScreenConfig`.
     fxaa::Bool
     # Whether lines and markers find their own edges.
     gbaa::Bool
