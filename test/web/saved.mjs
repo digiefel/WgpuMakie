@@ -373,8 +373,21 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     for (const time of [0, 0.1, 0.2, 0.3]) { await queue.onSubmittedWorkDone(); viewer.draw(once, once, 0, time) }
     const countCopies = () => [...buffers.values()].filter(size => size === 800_000).length, copies = countCopies()
     const line = canvas.toDataURL()
+    // A canvas of the webpage goes out of sight and comes back.
+    const moved = Object.assign(document.createElement('canvas'), { width: 400, height: 300, style: 'position: fixed; left: 0; top: 0' }), mover = await open(moved), figure = await mover.load('before.html')
+    document.body.append(moved)
+    await mover.compile(figure)
+    await queue.onSubmittedWorkDone()
+    mover.draw(figure)
+    const shown = moved.toDataURL()
+    moved.style.top = '-9000px'
     await pause()
-    const hidden = countCopies()
+    const hidden = countCopies(), left = moved.toDataURL()
+    moved.style.top = '0'
+    for (let k = 0; k < 30 && moved.toDataURL() !== shown; k++) await new Promise(requestAnimationFrame)
+    const goes = left !== shown, returns = moved.toDataURL() === shown
+    mover.close()
+    moved.remove()
     for (const time of [4, 4.1]) { await queue.onSubmittedWorkDone(); viewer.draw(once, once, 0, time) }
     const isSame = canvas.toDataURL() === line
     // The website changes a parameter for each frame between two figures.
@@ -389,7 +402,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const kept = [...buffers.keys()].every(buffer => had.has(buffer))
     viewer.close()
     Object.assign(prototype, { createTexture, createBuffer })
-    return { needed, compiled, resting, alone, together, copies, hidden, isSame, kept, picture }
+    return { needed, compiled, resting, alone, together, copies, hidden, isSame, kept, picture, goes, returns }
   })
   check('compiling leaves no textures behind', memory.compiled === memory.needed, memory.needed, memory.compiled)
   check('after a pause, a figure has no textures', memory.resting === 0, memory.resting)
@@ -398,6 +411,8 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
   check('a new parameter needs no new buffers between two figures', memory.kept)
   check('points that are computed once are on the graphics card once', memory.copies === 1, memory.copies)
   check('out of sight, they take no memory', memory.hidden === 0, memory.hidden)
+  check('out of sight, the canvas gives its images back', memory.goes)
+  check('it draws the frame again by itself when it comes back', memory.returns)
   check('they are the same when the figure shows again', memory.isSame)
   // The graphics card finishes a picture when the test says so.
   const busy = await page.evaluate(async () => {
