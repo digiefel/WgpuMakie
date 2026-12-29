@@ -23,7 +23,7 @@ const pipelines = new Map()
 // Those of them that can draw several plots, with their `Coverage` in `commands.jl`: six words for the class, what the plots may have, and what they may lack.
 const shared = []
 const covers = (one, other) => one.every((word, i) => i < 2 ? word === other[i] : !(other[i] & ~word))
-// The textures that count only within one frame, by their settings. All canvases of one size use the same, and `users` says how many do.
+// The textures that count only within one frame, by their settings and their id in the core. All canvases of one size use the same, and `users` says how many do.
 const textures = new Map()
 function borrow(device, settings) {
   const key = JSON.stringify(settings), known = textures.get(key)
@@ -229,7 +229,7 @@ const OPERATIONS = [
   function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
     DROP_TEXTURE.call(this, [id])
     const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff, mipLevelCount }
-    const texture = usage & ONE_FRAME ? borrow(this.device, settings) : this.device.createTexture(settings)
+    const texture = usage & ONE_FRAME ? borrow(this.device, { ...settings, label: `${id}` }) : this.device.createTexture(settings)
     this.textures.set(id, { texture, view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
   DROP_TEXTURE,
