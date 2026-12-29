@@ -36,8 +36,10 @@
 }
 //#else
 fn at_pixel(place: vec2i) -> vec4f { return textureLoad(frame, clamp(place, vec2i(0), vec2i(textureDimensions(frame)) - 1), 0); }
-// Red and blue count half as much as green, which looks the brightest. To the eye, blue is darker than that, but its edges have to be found too.
-fn light(color: vec4f) -> f32 { return dot(color.rgb, vec3f(0.25, 0.5, 0.25)); }
+// The shader compares pixels by red, green or blue alone: the one that differs the most around the pixel. The brightness would hide the edge between a red and a green that are
+// equally bright.
+var<private> compared: vec3f;
+fn light(color: vec4f) -> f32 { return dot(color.rgb, compared); }
 
 fn is_nearer(place: vec2i, own: f32, other: f32) -> bool {
   let here = light(at_pixel(place));
@@ -127,6 +129,9 @@ const FARTHEST = 16;
     return mixed_by_edges(own, array(n, s, w, e));
   }
   if (min(own.a, min(min(n.a, s.a), min(w.a, e.a))) < 1) { return plain; }
+  let far_colors = max(own, max(max(n, s), max(w, e))) - min(own, min(min(n, s), min(w, e)));
+  let farthest = max(far_colors.r, max(far_colors.g, far_colors.b));
+  compared = select(select(vec3f(0, 0, 1), vec3f(1, 0, 0), far_colors.r == farthest), vec3f(0, 1, 0), far_colors.g == farthest);
   let m = light(own);
   let ln = light(n);
   let ls = light(s);
