@@ -48,7 +48,7 @@ export function unpackFigure(file) {
  * returns true. As soon as the graphics card has finished one, the figure draws itself.
  *
  * The graphics card needs more memory for drawing a frame than for showing it. So when no frame has come for a while, the figure gives that memory back, and the next
- * frame makes it again. If the canvas is also out of sight, only the data of the figure stays on the graphics card.
+ * frame makes it again. If the canvas is also out of sight, only the data of the figure stays on the graphics card, and the canvas gets its frame back before it comes into sight.
  *
  * `parts` has a bit for each part of the code that the core has: see `parts.jl` of the core.
  */
@@ -89,11 +89,14 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   const rest = () => {
     if (card.isLost) return
     execute(core.viewer_drop_frame(id, !isNear))
+    // JavaScript can still copy the frame of a canvas that is not in the webpage.
+    if (!isNear && size && canvas.isConnected) { host.clear(); size = shown = undefined }
     hint(0, 2 ** 24)
   }
   const observer = new IntersectionObserver(entries => {
     isNear = entries.at(-1).isIntersecting
     if (!isNear) startPause()
+    else if (ask && !size) show(before)
   }, { rootMargin: '50%' })
   const show = (now = performance.now() / 1000) => {
     // Safari would show its last three frames in turn.
