@@ -545,7 +545,7 @@ function update!(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
     inside_first = is_soft(core, plot) && can_hide(core, plot) &&
-        (core.needs_depths || plot.has_layers || flat_depth(core.figure.scenes[plot.scene], plot) < 0)
+        (core.needs_depths || plot.has_layers && count_pieces(core, plot) >= MANY_LAYERS || flat_depth(core.figure.scenes[plot.scene], plot) < 0)
     plot.changed |= inside_first != plot.inside_first
     plot.inside_first = inside_first
     plot.changed || return nothing

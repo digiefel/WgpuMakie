@@ -217,6 +217,8 @@ Makie.isvisible(screen::Screen) = screen.config.visible
 function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
     screen.config = config
     set_scroll!(screen)
+    ## The figure tells the viewer about `fxaa` only at the start.
+    screen.drawing isa Desktop.Figure && screen.description.fxaa != config.fxaa && @lock FIGURE_LOCK start_drawing!(screen)
     return screen
 end
 # Let a scroll over the axes zoom or pan, as the setting `scroll` says.

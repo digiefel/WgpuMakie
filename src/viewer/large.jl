@@ -279,7 +279,8 @@ end
 
 # The limit above for markers or a line in space.
 function fewest_in_parts(core::At{Core}, plot::At{Plot})
-    KINDS[plot.kind].pieces == EACH_SEGMENT && return LARGE_IN_SPACE
+    ## A line has one segment less than points.
+    KINDS[plot.kind].pieces == EACH_SEGMENT && return LARGE_IN_SPACE - 1
     return features_of(core, plot, ALL_PIECES) & (SOLID | ROUND) == 0 ? LARGE : LARGE_SHORT
 end
 # Whether a plot has as many pieces as its limit above, or as the limit of a test.
