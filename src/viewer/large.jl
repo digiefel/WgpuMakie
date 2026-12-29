@@ -246,8 +246,9 @@ function pixels_of(core::At{Core}, scene::At{Scene})
 end
 # One number for both. If it changes, the pixels need a new buffer.
 shape_of((width, height)) = width << 24 + height
-# How many tiles of 16 x 16 pixels these have along each side, as in `pixels.wgsl`.
-pixel_tiles(core::At{Core}, scene::At{Scene}) = ((width, height) = pixels_of(core, scene); (cld(width, 16), cld(height, 16)))
+# How many tiles these have along each side, and how many pixels a tile has there, as in `pixels.wgsl`.
+pixel_tiles(core::At{Core}, scene::At{Scene}) = ((width, height) = pixels_of(core, scene); (cld(width, TILE_SIDE), cld(height, TILE_SIDE)))
+const TILE_SIDE = 16
 # The sides in pixels of the markers of a plot in which all have the same size, before `pixels.wgsl` rounds them.
 function sides_of(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
