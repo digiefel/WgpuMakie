@@ -2,7 +2,9 @@
 // time, so it draws small markers several times faster if those that follow each other in the list are also neighbors there. The depth of
 // each marker says what is on top, so the order changes nothing in the picture.
 //
-// The scene has 64 x 64 *cells*. Three steps follow each other, in one shader, as in `lists.wgsl`:
+// The pieces that are missing, as in `hidden.wgsl`, come first, so one list serves both draws of a frame.
+//
+// The scene has 64 x 64 *cells*, once for the missing markers and once for the others. Three steps follow each other, in one shader, as in `lists.wgsl`:
 //
 //     COUNT     count the visible markers of each cell      counts:  3  0  5
 //     ADD       add up the counts before each cell          starts:  0  3  3
@@ -12,16 +14,17 @@
 // it come the counts of all cells, and then their starts. They share a buffer because a browser allows only 8 of them.
 
 const CELLS = 64u;
+const COUNTS = 2 * CELLS * CELLS;
 const COUNT = 1u;
 const ADD = 2u;
 const PLACE = 3u;
-fn counts() -> u32 { return arrayLength(&list) - 2 * CELLS * CELLS; }
+fn counts() -> u32 { return arrayLength(&list) - 2 * COUNTS; }
 
 fn add_counts() {
   let first = counts();
   var sum = 0u;
-  for (var i = 0u; i < CELLS * CELLS; i++) {
-    atomicStore(&list[first + CELLS * CELLS + i], sum);
+  for (var i = 0u; i < COUNTS; i++) {
+    atomicStore(&list[first + COUNTS + i], sum);
     // The next frame counts from 0 again.
     sum += atomicExchange(&list[first + i], 0);
   }
@@ -40,13 +43,15 @@ fn cell_of(piece: u32) -> u32 {
     return;
   }
   let word = 32 * group.x + local;
+  let missing = bits[32 * (arrayLength(&bits) / 66) + word];
   for (var rest = bits[word]; rest != 0; rest &= rest - 1) {
-    let piece = 32 * word + firstTrailingBit(rest);
-    let cell = cell_of(piece);
+    let bit = firstTrailingBit(rest);
+    let piece = 32 * word + bit;
+    let cell = cell_of(piece) + select(CELLS * CELLS, 0, ((missing >> bit) & 1) != 0);
     if (workgroups.y == COUNT) {
       atomicAdd(&list[counts() + cell], 1);
     } else {
-      atomicStore(&list[1 + atomicAdd(&list[counts() + CELLS * CELLS + cell], 1)], piece);
+      atomicStore(&list[1 + atomicAdd(&list[counts() + COUNTS + cell], 1)], piece);
     }
   }
 }

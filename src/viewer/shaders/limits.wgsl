@@ -74,10 +74,10 @@ fn add(i: u32) {
     for (var level = 4i; level >= 0 && size == 0; level--) {
       let leaves = 1u << (2 * u32(level));
       if (leaf % leaves != 0) { continue; }
-      let block = blocks[BLOCKS_EACH * i + level_start(u32(level)) + leaf / leaves];
-      let outside = block.high.x < left() || block.low.x > right();
-      let inside = block.low.x >= left() && block.high.x <= right();
-      if (inside && !outside) { add_box(block.low, block.high); }
+      let box = box_of(blocks[BLOCKS_EACH * i + level_start(u32(level)) + leaf / leaves], POINTS * i);
+      let outside = box.high.x < left() || box.low.x > right();
+      let inside = box.low.x >= left() && box.high.x <= right();
+      if (inside && !outside) { add_box(box.low, box.high); }
       if (inside || outside) { size = leaves; }
     }
     let first = POINTS * i + 16 * leaf;
