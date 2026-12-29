@@ -1346,6 +1346,20 @@ end
     end
 end
 
+@testset "A large line all over the plane looks the same, whether a frame needs all of its points or a tenth" begin
+    count = 20_000
+    random = Makie.Random.Xoshiro(1)
+    fig = Figure(size = (300, 200))
+    ax = Axis(fig[1, 1])
+    lines!(ax, [Point2f(mod(i / 100, 1) + 0.05rand(random), i / count + 0.02rand(random)) for i in 1:count]; linewidth = 0.5)
+    one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+    for (top, needs_few) in ((1, false), (0.1, true), (1, false))
+        limits!(ax, 0, 1, 0, top)
+        @test draw!(other, fig) == draw!(one, fig)
+        @test (only(count_drawn(other))[1] < count / 2) == needs_few
+    end
+end
+
 @testset "The core works without a graphics card and never gets a large array" begin
     function described(count)
         fig, scene = pixels_scene()
