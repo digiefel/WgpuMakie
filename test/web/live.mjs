@@ -145,8 +145,10 @@ try {
   await touch('touchEnd')
   await until('a pinch', async () => (await state()).w < 0.7 * before.w)
   check('two fingers beside each other stretch only x', near((await state()).h, before.h, 1e-6), await state())
-  const tap = async () => { await touch('touchStart', [300, 200]); await touch('touchEnd') }
-  await tap(); await tap()
+  const tap = () => Promise.all([touch('touchStart', [300, 200]), touch('touchEnd')])
+  // All at once: on a slow machine, the browser can take longer to answer the first tap than the two may lie apart.
+  const twoTaps = () => Promise.all([tap(), tap()])
+  await twoTaps()
   await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
   check('two taps show the whole axis', true)
 
@@ -166,7 +168,7 @@ try {
   delay = 0; await wait(1200)
   const settled = await state()
   check('Makie has the same limits in the end', near(settled.placeX, x + 100) && near(settled.w, start.w, 1e-6), settled)
-  await tap(); await tap()
+  await twoTaps()
   await until('a double tap', async () => near((await state()).x, start.x, 1e-3))
 
   await touch('touchStart', [x - 60, y - 10]); await wait(700)
@@ -174,7 +176,7 @@ try {
   await touch('touchEnd')
   await until('a rectangle', async () => (await state()).w < 0.9 * start.w)
   check('a finger that holds first draws the rectangle to zoom', true)
-  await tap(); await tap()
+  await twoTaps()
   await until('a double tap', async () => near((await state()).w, start.w, 1e-3))
 
   // The bar has its three buttons at the upper right: zoom, select and tooltips. A drag that selects doesn't zoom. The first tap shows
@@ -188,7 +190,7 @@ try {
   const selecting = await state()
   await slide(); await wait(500)
   check('a tap on the bar that shows chooses the tool for selecting', near((await state()).x, selecting.x, 1e-6))
-  await tapOn(0); await tap(); await tap()
+  await tapOn(0); await twoTaps()
   await until('a double tap', async () => near((await state()).x, start.x, 1e-3))
   check('a tap on the bar leaves the tool again', true)
 

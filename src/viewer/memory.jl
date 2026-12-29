@@ -16,7 +16,9 @@
 #
 # Both are only an address, so copying one doesn't copy the plot or the list.
 
-const Address = UInt64
+# An address has 64 bits, but only 32 in a browser, whose memory for WebAssembly has at most 4 GB. The build for browsers says so with an `ADDRESS` of its own, which makes the
+# code shorter: WebAssembly wants each address with 32 bits, so it had to shorten all others.
+const Address = isdefined(parentmodule(@__MODULE__), :ADDRESS) ? parentmodule(@__MODULE__).ADDRESS : UInt64
 
 "Ask the host for `bytes` bytes of memory, at an address that is a multiple of 16. A web page has its own method."
 take(bytes::Int) = Address(Libc.malloc(bytes))
@@ -29,8 +31,8 @@ let_go(block::Address) = Libc.free(Ptr{Cvoid}(block))
 
 # The address `bytes` bytes further on.
 @inline after(address::Address, bytes::Int) = address + bytes % Address
-@inline load(::Type{T}, address::Address) where {T} = unsafe_load(Ptr{T}(address))
-@inline store!(address::Address, value::T) where {T} = (unsafe_store!(Ptr{T}(address), value); nothing)
+@inline load(::Type{T}, address::Address) where {T} = unsafe_load(Ptr{T}(address % UInt))
+@inline store!(address::Address, value::T) where {T} = (unsafe_store!(Ptr{T}(address % UInt), value); nothing)
 
 # `value` as the type of the place that it goes to. Whole numbers keep their lowest bits, so this never fails.
 @inline as(::Type{T}, value) where {T} = convert(T, value)
@@ -41,8 +43,8 @@ let_go(block::Address) = Libc.free(Ptr{Cvoid}(block))
 "What lies at one address and changes there, such as a plot. The fields of a record are numbers, lists or other records."
 abstract type Record end
 
-# A type of its own with 64 bits, because a function gets a struct through a place in memory, even a struct with a single number.
-primitive type At{T <: Record} 64 end
+# A type of its own with the bits of an address, because a function gets a struct through a place in memory, even a struct with a single number.
+primitive type At{T <: Record} 8sizeof(Address) end
 @inline At{T}(address::Integer) where {T} = reinterpret(At{T}, address % Address)
 @inline address(at::At) = reinterpret(Address, at)
 
@@ -61,11 +63,11 @@ Base.@constprop :aggressive @inline Base.getproperty(at::At, name::Symbol) = fie
 Base.@constprop :aggressive @inline Base.setproperty!(at::At, name::Symbol, value) = set_field!(at, Val(name), value)
 @inline @generated function field(at::At{T}, ::Val{name}) where {T, name}
     i = Base.fieldindex(T, name)
-    return :(entry($(fieldtype(T, i)), address(at) + $(fieldoffset(T, i))))
+    return :(entry($(fieldtype(T, i)), address(at) + $(fieldoffset(T, i) % Address)))
 end
 @inline @generated function set_field!(at::At{T}, ::Val{name}, value) where {T, name}
     i = Base.fieldindex(T, name)
-    return :(store!(address(at) + $(fieldoffset(T, i)), as($(fieldtype(T, i)), value)))
+    return :(store!(address(at) + $(fieldoffset(T, i) % Address), as($(fieldtype(T, i)), value)))
 end
 Base.propertynames(::At{T}) where {T} = fieldnames(T)
 
@@ -87,7 +89,7 @@ const BLOCK_BYTES, BLOCK_HEAD = 1 << 16, 16
 
 # The number of the size of a piece with room for `bytes`: 4 for 2^4.
 size_number(bytes::Int) = max(64 - leading_zeros(bytes - 1), 4)
-@inline free_pieces(region::At{Region}, number::Int) = after(address(region) + fieldoffset(Region, 5), 8 * (number - 1))
+@inline free_pieces(region::At{Region}, number::Int) = after(address(region) + fieldoffset(Region, 5) % Address, 8 * (number - 1))
 
 function piece!(region::At{Region}, bytes::Int)
     number = size_number(bytes)
@@ -116,12 +118,12 @@ end
         size = max(BLOCK_BYTES, bytes + BLOCK_HEAD)
         block = take(size)
         block == 0 && fault()
-        store!(block + 8, size)
+        store!(after(block, 8), size)
     end
     store!(block, region.block)
     region.block = block
     region.next = block + BLOCK_HEAD % Address
-    region.stop = block + load(Address, block + 8)
+    region.stop = block + load(Address, after(block, 8))
     return nothing
 end
 # Take a block with at least `bytes` bytes from the spare ones, or return 0.
@@ -129,7 +131,7 @@ function spare_block!(region::At{Region}, bytes::Int)
     before, block = Address(0), region.spare
     while block != 0
         next = load(Address, block)
-        if load(Int, block + 8) >= bytes
+        if load(Int, after(block, 8)) >= bytes
             before == 0 ? (region.spare = next) : store!(before, next)
             return block
         end
@@ -176,7 +178,7 @@ give_back!(region::At{Region}, at::At{T}) where {T} = give_back!(region, address
 function given!(region::At{Region}, value::T) where {T}
     place = piece!(region, sizeof(T))
     store!(place, value)
-    return Ptr{T}(place)
+    return Ptr{T}(place % UInt)
 end
 
 # ## Lists
@@ -192,7 +194,7 @@ end
 Items{T}(region::At{Region}) where {T} = Items{T}(0, 0, 0, region)
 
 "A list in the memory of the core. `Vector` copies it into a vector of Julia."
-primitive type List{T} 64 end
+primitive type List{T} 8sizeof(Address) end
 @inline List{T}(items::At{Items{T}}) where {T} = reinterpret(List{T}, address(items))
 @inline Base.getproperty(list::List{T}, name::Symbol) where {T} = name === :items ? At{Items{T}}(reinterpret(Address, list)) : getfield(list, name)
 @inline entry(::Type{Items{T}}, address::Address) where {T} = List{T}(At{Items{T}}(address))
