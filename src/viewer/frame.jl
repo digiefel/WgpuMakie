@@ -17,10 +17,13 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     open_list!(core)
     has_part(core, ANIMATION_PART) && start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
+    make_frame!(core)
     draw_groups!(core)
-    if core.smooths || core.samples > 1
+    if core.smooths
         render!(core.commands, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
         draw!(core.commands, smooth_pipeline!(core), SMOOTH_GROUP, 3)
+    elseif !shows_at_end(core) && core.samples > 1
+        render!(core.commands, Attachment(PICTURE_COLORS); shown = true)
     end
     finish!(core.commands)
     core.finished = true
@@ -60,10 +63,6 @@ end
 function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, px::Float32, corner::NTuple{2, Float32})
     list = open_list!(core)
     core.figure = figure
-    if core.frame_size != (width, height)
-        core.frame_size = (width, height)
-        make_frame!(core)
-    end
     if (core.size, core.px, core.corner) != ((width, height), px, corner)
         core.size, core.px, core.corner = (width, height), px, corner
         for state in core.states
@@ -854,13 +853,9 @@ function draw_groups!(core::At{Core})
         scene.parent == 0 && scene.clear && (clear = scene.color; break)
     end
     clear = (clear[1], clear[2], clear[3], 1.0f0)
-    groups = 0
-    for group in figure.groups
-        groups += has_plots(core, group)
-    end
-    groups == 0 && return render!(list, Attachment(frame_colors(core), true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
     core.rounds > 0 && draw_round!(core, 1)
-    drawn = 0
+    ## Whether the last `render!` still goes on, with colors and depths.
+    drawn, goes_on = 0, false
     for group in figure.groups
         has_plots(core, group) || continue
         drawn += 1
@@ -868,29 +863,51 @@ function draw_groups!(core::At{Core})
         ordering = find_order(core, group)
         goes_over = ordering > 0 && core.orderings[ordering].layers > 0
         is_split = goes_over && has_others(core, group)
+        in_parts = is_in_parts(core, group)
         goes_over && !is_split && draw_nearest_first!(core, core.orderings[ordering], false)
-        if is_in_parts(core, group)
-            drop_covered!(core, group)
-            render!(list, Attachment(frame_colors(core), drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+        in_parts && drop_covered!(core, group)
+        if goes_on && !goes_over && !in_parts
+            viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
+            draw!(list, again_pipeline!(core), NO_GROUP, 3)
+        else
+            render!(list, Attachment(frame_colors(core), drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0, shown = shows_at_end(core))
+        end
+        if in_parts
             draw!(core, group, HIDING_PASS)
             test_pieces!(core, group)
             go_on!(core)
             draw!(core, group, MISSING_PASS)
             draw!(core, group, MIXING_PASS)
+        elseif has_layers(core, group) || is_in_space(core, group)
+            draw!(core, group, HIDING_PASS)
+            draw!(core, group, MIXING_PASS)
         else
-            render!(list, Attachment(frame_colors(core), drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
-            if has_layers(core, group) || is_in_space(core, group)
-                draw!(core, group, HIDING_PASS)
-                draw!(core, group, MIXING_PASS)
-            else
-                draw!(core, group)
-            end
+            draw!(core, group)
         end
         draw_see_through!(core, group, ordering, is_split)
-        has_plots(core, group, true) && draw_transparent!(core, group)
+        sums = has_plots(core, group, true)
+        sums && draw_transparent!(core, group)
+        goes_on = !is_split && !sums
     end
+    drawn == 0 && render!(list, Attachment(frame_colors(core), true, clear); depth = PICTURE_DEPTHS, far = 1.0f0, shown = shows_at_end(core))
     return nothing
 end
+# Whether `draw_groups!` draws the whole frame with one `render!`. The others are for figures where something has to read the frame before the rest is drawn: for the test of
+# large plots, for plots with `transparency = true`, and for see-through plots that are drawn from the nearest piece on.
+function fits_one_pass(core::At{Core})
+    core.rounds > 1 && return false
+    drawn = 0
+    for group in core.figure.groups
+        has_plots(core, group) || continue
+        drawn += 1
+        (is_in_parts(core, group) || has_plots(core, group, true)) && return false
+        ordering = find_order(core, group)
+        ordering > 0 && core.orderings[ordering].layers > 0 && (drawn > 1 || has_others(core, group)) && return false
+    end
+    return true
+end
+# Whether the frame goes to the screen as soon as it is drawn, as the mean of the colors of each pixel.
+shows_at_end(core::At{Core}) = core.samples > 1 && core.is_in_one_pass
 # Draw on the frame again, after something else was drawn.
 go_on!(core::At{Core}) = render!(core.commands, Attachment(frame_colors(core), false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = PICTURE_DEPTHS)
 # Whether a plot of a scene in the group belongs to it.
@@ -1104,22 +1121,28 @@ function choose_smoothing!(core::At{Core}, figure::At{Figure})
     (smooths, samples) == (core.smooths, core.samples) && return nothing
     core.smooths, core.samples = smooths, samples
     foreach(plot -> (plot.changed = true), figure.plots)
-    return make_frame!(core)
+    ## The next frame needs other textures.
+    core.frame_size = (0, 0)
+    return nothing
 end
+# Make the textures of the frame, if those of the last frame don't fit this one.
 function make_frame!(core::At{Core})
-    list, samples = core.commands, core.samples
-    usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
-    texture!(list, PICTURE_DEPTHS, core.frame_size..., DEPTH32; samples, usage)
-    if frame_colors(core) == PICTURE_COLORS
-        texture!(list, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; samples, usage)
-        group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0))
-    else
-        drop_group!(list, SMOOTH_GROUP)
-        drop_texture!(list, PICTURE_COLORS)
+    list, samples, is_in_one_pass = core.commands, core.samples, fits_one_pass(core)
+    if (core.size, is_in_one_pass) != (core.frame_size, core.is_in_one_pass)
+        core.frame_size, core.is_in_one_pass = core.size, is_in_one_pass
+        is_read = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
+        texture!(list, PICTURE_DEPTHS, core.size..., DEPTH32; samples, usage = is_in_one_pass ? ATTACHMENT | ONE_PASS : is_read)
+        if frame_colors(core) == PICTURE_COLORS
+            texture!(list, PICTURE_COLORS, core.size..., SCREEN_FORMAT; samples, usage = shows_at_end(core) ? ATTACHMENT | ONE_PASS : is_read)
+        else
+            drop_texture!(list, PICTURE_COLORS)
+        end
+        core.smooths ? group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0)) : drop_group!(list, SMOOTH_GROUP)
+        ## These read the depths, or lie beside them.
+        core.sum_size, core.has_deep_group, core.has_deep_over_group, core.has_farthest_group = (0, 0), false, false, false
+        is_in_one_pass && foreach(id -> drop_texture!(list, id), (SUM_COLORS, SUM_HIDES))
     end
-    ## These read the depths, or lie beside them.
-    core.sum_size, core.has_deep_group, core.has_deep_over_group = (0, 0), false, false
-    core.farthest_size == core.frame_size && group_farthest!(core)
+    core.farthest_size == core.size && group_farthest!(core)
     return nothing
 end
 # The feature of all shaders that draw on the frame or read it.
@@ -1137,12 +1160,24 @@ function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
     return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
 end
 function smooth_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(1) << 63 | sampled(core))
+    known = find(core.pipelines, UInt64(1) << 63)
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(1) << 63 | sampled(core), Int(id))
-    text!(empty!(core.shader), SMOOTH, sampled(core))
-    pipeline!(core.commands, id, core.shader, (Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+    put!(core.pipelines, UInt64(1) << 63, Int(id))
+    text!(empty!(core.shader), SMOOTH, Features(0))
+    pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+    return id
+end
+# Draws a triangle that makes the frame far away again.
+function again_pipeline!(core::At{Core})
+    key = UInt64(1) << 63 | FIRST | sampled(core)
+    known = find(core.pipelines, key)
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, key, Int(id))
+    text!(empty!(core.shader), AGAIN, Features(0))
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(SCREEN_FORMAT, COVER_COLORS),), topology = TRIANGLES, samples = core.samples, depth = Depth(DEPTH32, ALWAYS, true))
+    group!(core.commands, NO_GROUP, id)
     return id
 end
 

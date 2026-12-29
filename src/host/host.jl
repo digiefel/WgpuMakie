@@ -184,7 +184,7 @@ function run_next!(host::At{Runner})
         drop_buffer!(host, id!(host))
     elseif operation == ViewerCore.TEXTURE
         id, width, height, depth, kind = id!(host), number!(host), number!(host), number!(host), next!(words, ViewerCore.Format)
-        samples, usage, levels = number!(host), number!(host) & 0xffff, number!(host)
+        samples, usage, levels = number!(host), number!(host) & (0xffff | ViewerCore.ONE_PASS), number!(host)
         drop_texture!(host, id)
         put!(host.textures, id % UInt64, address(open_texture!(host.region, host.card, width, height, format(host, kind); depth, samples, usage, levels)) % Int)
     elseif operation == ViewerCore.DROP_TEXTURE
@@ -511,14 +511,15 @@ end
 
 function start_drawing!(host::At{Runner})
     words = host.words
-    depth, clears, far = id!(host), next!(words, Bool), decimal!(host)
+    depth, clears, far, is_shown = id!(host), next!(words, Bool), decimal!(host), next!(words, Bool)
     end_pass!(host)
     colors = entries_of(C.WGPURenderPassColorAttachment, host)
     for _ in 1:number!(host)
         view, is_cleared = target_view(host, id!(host)), next!(words, Bool)
         clearValue = C.WGPUColor(Float64(decimal!(host)), Float64(decimal!(host)), Float64(decimal!(host)), Float64(decimal!(host)))
         push!(colors, make(C.WGPURenderPassColorAttachment; view, depthSlice = C.WGPU_DEPTH_SLICE_UNDEFINED,
-            loadOp = is_cleared ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load, storeOp = C.WGPUStoreOp_Store, clearValue))
+            loadOp = is_cleared ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load, storeOp = is_shown ? C.WGPUStoreOp_Discard : C.WGPUStoreOp_Store, clearValue,
+            resolveTarget = target_view(host, is_shown ? ViewerCore.SCREEN % UInt32 : ViewerCore.NOTHING % UInt32)))
     end
     started = clears ? C.WGPULoadOp_Clear : C.WGPULoadOp_Load
     format = depth == ViewerCore.NOTHING ? C.WGPUTextureFormat_Undefined : texture(host, depth).format
@@ -527,7 +528,8 @@ function start_drawing!(host::At{Runner})
             stencilLoadOp = C.WGPULoadOp_Clear, stencilStoreOp = C.WGPUStoreOp_Discard, stencilClearValue = unsafe_trunc(UInt32, far)) :
         format == C.WGPUTextureFormat_Stencil8 ?
         make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), stencilLoadOp = started, stencilStoreOp = C.WGPUStoreOp_Store, stencilClearValue = unsafe_trunc(UInt32, far)) :
-        make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), depthLoadOp = started, depthStoreOp = C.WGPUStoreOp_Store, depthClearValue = far)
+        make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), depthLoadOp = started,
+            depthStoreOp = depth != ViewerCore.NOTHING && C.wgpuTextureGetUsage(texture(host, depth).handle) & ViewerCore.ONE_PASS != 0 ? C.WGPUStoreOp_Discard : C.WGPUStoreOp_Store, depthClearValue = far)
     description = make(C.WGPURenderPassDescriptor; colorAttachmentCount = length(colors), colorAttachments = pointer_to(colors),
         depthStencilAttachment = depth == ViewerCore.NOTHING ? Ptr{C.WGPURenderPassDepthStencilAttachment}(0) : given!(host, depths))
     has_fault(host.card) || (host.drawing = C.wgpuCommandEncoderBeginRenderPass(encoder!(host), given!(host, description)))
