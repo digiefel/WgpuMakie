@@ -1417,6 +1417,15 @@ end
     end
 end
 
+@testset "With SMAA and CMAA2, a very thin line has no holes" begin
+    for smoothing in (:smaa, :cmaa2), points in (2, 30_000)
+        fig, scene = pixels_scene()
+        lines!(scene, range(10, 90; length = points), range(20, 45; length = points); color = :black, linewidth = 0.3)
+        seen = picture(fig; smoothing)
+        @test all(x -> any(pixel -> !is_color(pixel, :white), seen[x, :]), 12:88)
+    end
+end
+
 @testset "With SMAA, a bar keeps its sharp corners" begin
     fig, scene = pixels_scene()
     poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)
