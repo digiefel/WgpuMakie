@@ -1,0 +1,2 @@
+# `save` puts these files into a webpage, and has to find the ends of their comments. So Git leaves the line ends as they are, also on Windows.
+web/*.js text eol=lf
