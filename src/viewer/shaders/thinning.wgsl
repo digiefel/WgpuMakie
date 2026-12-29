@@ -1,4 +1,4 @@
-// Choose the points to draw of a large line. A screen has only a few thousand pixels from one side to the other, so most points of such a
+// Choose the points to draw of a line. A screen has only a few thousand pixels from one side to the other, so most points of a long
 // line change nothing.
 //
 // The line is cut into *blocks* of 16 points in a row, and four blocks make a larger one, up to 4096 points. A block that is narrower than

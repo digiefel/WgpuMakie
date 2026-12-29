@@ -91,9 +91,9 @@
 #
 # ## Lines with fewer points
 #
-# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses. For that, the
-# color and the width have to be the same all along the line, and it can't have dashes, because they follow the
-# length through all points.
+# A line without transparency that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses,
+# however many points it has. Each point that is drawn keeps its color. For that, the width has to be the same all along the line, and it
+# can't have dashes, because they follow the length through all points.
 
 # ## Plots from the newest piece on
 #
@@ -192,7 +192,7 @@ const LARGE_IN_SPACE, LARGE_TRIANGLES = 1_000_000, 19_200_000
 #     100,000      54              5.1 *     14.9         121   *    315
 #     1,000,000    5             183         20   *       560         44   *
 const MANY_BALLS, LARGEST_BALL = 10_000, 20
-# The fewest points of a line that is drawn with fewer. With 20,000 points both ways take 8 ms, and with 125,000 it is 50 ms against 17.
+# The fewest points of a line that is drawn from its newest segment on (`can_go_under`). A line that is drawn with fewer points (`is_thinned`) has no such number.
 const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
@@ -352,7 +352,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
     is_needed = false
     for plot in figure.plots
-        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
+        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE || is_thinned(core, figure.scenes[plot.scene], plot))
     end
     is_needed || return nothing
     for group in figure.groups
@@ -521,19 +521,20 @@ function flat_depth(scene::At{Scene}, plot::At{Plot})
     return abs(depth - shown) <= 1.0e-6 ? shown : -1.0
 end
 
-# Whether the plot is a line that the shader draws with fewer points.
+# Whether the plot is a line that the shader draws with fewer points: a line without transparency in an axis whose sides follow x and y, however
+# many points it has.
 function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
-    count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE):MOST_PIECES || return false
-    has_one_look(core, plot) && can_hide(core, plot) || return false
+    count_pieces(core, plot) + 1 in max(core.fewest_pieces, 2):MOST_PIECES || return false
+    has_one_width(plot) && can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
 end
 
-# Whether all points of a line have the same color and width, and no dashes.
-has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)))
+# Whether all points of a line have the same width, and no dashes. Each point that is drawn keeps its color.
+has_one_width(plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)))
 
 # ## What the computations need
 
@@ -689,7 +690,7 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
     return nothing
 end
 
-# Choose the points of each large line that changed or moved on the screen.
+# Choose the points of each line that is drawn with fewer, if it changed or moved on the screen.
 @noinline function choose_points!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots

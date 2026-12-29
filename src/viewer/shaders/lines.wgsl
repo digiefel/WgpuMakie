@@ -62,7 +62,7 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
+// The points to draw. If a line needs only some of its points, `list` has them: their count, and then their numbers.
 fn point_count() -> u32 {
   //#if THINNED
   if (uses(THINNED)) { return list[0]; }
@@ -165,7 +165,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   share = select(shown.x, shown.y, at_second);
   //#end
 
-  if (shows_nothing(color_at(i)) && shows_nothing(color_at(i + 1))) { return out; }
+  if (shows_nothing(color_at(point_number(i))) && shows_nothing(color_at(point_number(i + 1)))) { return out; }
 
   var a = to_clip(first);
   var b = to_clip(second);
@@ -258,7 +258,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   var pixel = select(ends[0], ends[1], at_second);
   //#end
   // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
-  let color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
+  let color = select(mix(color_at(point_number(i)), color_at(point_number(i + 1)), share), color_at(point_number(i + 1)), share == 1);
   //#if VALUES
   out.value = color.x;
   //#else

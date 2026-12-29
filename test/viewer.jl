@@ -1327,11 +1327,11 @@ end
     x = range(0, 1; length = count)
     wave = Float32.(sin.(20 .* x))
     wave[count ÷ 3], wave[count ÷ 2] = NaN, 3
-    for (name, y) in ("noise" => randn(Float32, count), "a wave with a gap and a peak" => wave)
+    for (name, y, color) in (("noise", randn(Float32, count), :black), ("a wave with a gap and a peak", wave, :black), ("a color for each point", wave, x))
         @testset "$name" begin
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
-            lines!(ax, x, y)
+            lines!(ax, x, y; color)
             one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
             for limits in ((0, 1, -3, 3), (0.3, 0.35, -2, 2), (0.499, 0.501, -1, 4))
                 limits!(ax, limits...)
@@ -1344,6 +1344,17 @@ end
             end
         end
     end
+end
+
+@testset "A line of 1,000 points is drawn with fewer points too" begin
+    fig = Figure(size = (300, 200))
+    ax = Axis(fig[1, 1]; limits = (0, 1, -3, 3))
+    lines!(ax, range(0.5, 0.52; length = 1000), randn(Float32, 1000))
+    one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+    seen, expected = draw!(other, fig), draw!(one, fig)
+    @test count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
+    drawn, _ = only(count_drawn(other))
+    @test 0 < drawn < 100
 end
 
 @testset "The core works without a graphics card and never gets a large array" begin
