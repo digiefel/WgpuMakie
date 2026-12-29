@@ -1036,10 +1036,10 @@ end
             @test own + sum(i -> !(i in shared) && ViewerCore.is_read(attributes[i], step), 1:length(attributes)) <= 8
         end
         kind = only(Iterators.filter(kind -> kind.pieces == ViewerCore.EACH_POINT, ViewerCore.KINDS))
-        step = ViewerCore.DOTS | ViewerCore.SOME_LARGE | ViewerCore.SECOND
+        step = ViewerCore.DOTS | ViewerCore.SOME_LARGE | ViewerCore.SECOND | ViewerCore.CUT
         own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
-        ## It runs only if the markers are not turned and not cut by a plane.
-        @test own + sum(i -> !(i in (kind.roles.rotation, kind.roles.clip_planes)) && ViewerCore.is_read(kind.attributes[i], step), 1:length(kind.attributes)) <= 8
+        ## The markers `FastPixel()` are never turned, and have their centers at their points.
+        @test own + sum(i -> !(ViewerCore.key(kind.attributes[i]) in (ViewerCore.@name_str("rotation"), ViewerCore.@name_str("offset"))) && ViewerCore.is_read(kind.attributes[i], step), 1:length(kind.attributes)) <= 8
     end
 
     @testset "a segment that shows only in the last half pixel of the scene is drawn" begin
