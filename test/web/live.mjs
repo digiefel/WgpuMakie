@@ -216,19 +216,22 @@ try {
   say('Y3 3 1'); await showsPoint()
   const { placeX: column, y: low, h: high } = await state()
   const other = low + (low + high / 2 < 3 ? 0.2 : 0.8) * high
-  // Whether the marker moves to another place within 12 seconds after `line`, and shows in each frame.
+  // Whether the marker moves to another place within 40 seconds after `line`, and shows in each frame. It has arrived once it stays in one place for 3 seconds.
   const moves = async (name, line) => {
-    const places = [await redIn(column)]
+    const places = [await redIn(column)], different = () => places.filter((place, i) => i === 0 || Math.abs(place - places[i - 1]) > 1)
     say(line)
-    for (const end = Date.now() + 12000; Date.now() < end; await wait(100)) places.push(await redIn(column))
-    const moved = places.filter((place, i) => i === 0 || Math.abs(place - places[i - 1]) > 1), way = moved.at(-1) - moved[0]
+    for (let end = Date.now() + 40000, since = Date.now(); Date.now() < end && (different().length < 4 || Date.now() < since + 3000); await wait(100)) {
+      places.push(await redIn(column))
+      if (Math.abs(places.at(-1) - places.at(-2)) > 1) since = Date.now()
+    }
+    const moved = different(), way = moved.at(-1) - moved[0]
     check(name, places.every(place => place !== undefined) && moved.length > 3 &&
       Math.abs(way) > 20 && moved.every((place, i) => i === 0 || (place - moved[i - 1]) * way > 0), places)
   }
   // Julia compiles during the first two seconds, and without a graphics card a frame takes up to a second, so the transition is long.
-  await moves('the browser plays a transition, with the marker in each frame', `T${other} 8`)
+  await moves('the browser plays a transition, with the marker in each frame', `T${other} 12`)
   // Without a graphics card, the shaders of the first transition between two figures take most of its time.
-  say('N3'); await showsPoint(); await wait(5000)
+  say('N3'); await showsPoint(); await wait(13000)
   await moves('the browser turns the figure into the next one', `N${other}`); await shot('next')
   const next = await state()
   check('the next figure takes the size of its element', next.width === 700 && next.height === 500, next)
