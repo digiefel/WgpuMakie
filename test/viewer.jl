@@ -959,7 +959,8 @@ end
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             hidedecorations!(ax)
-            lines!(ax, points; color, linewidth)
+            ## A width for each point keeps the second line from being drawn with fewer points, which may move its edge by half a pixel.
+            lines!(ax, points; color, linewidth = color isa Tuple ? linewidth : fill(linewidth, count))
             ## The segments of the first line have round ends, so the ends of the two lines differ. They lie outside.
             xlims!(ax, 0.05, 0.95)
             viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
