@@ -8,9 +8,19 @@
 // `openWays(gpu, options)` returns an object that draws a frame into a texture and reads it back.
 
 const COMMON = `
-struct Scene { m: mat4x4f, size: vec2f, width: f32, unit: f32, per_line: u32, mode: u32, lines: u32, reach: i32 }
+struct Scene { m: mat4x4f, size: vec2f, width: f32, unit: f32, per_line: u32, mode: u32, lines: u32, reach: i32, period: f32, filled: f32 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read> points: array<f32>;
+// How far a place is from the nearest dash, in periods: 0 inside of a dash. The argument is the length of the line up to the place.
+fn to_dash(length: f32) -> f32 {
+  let phase = fract(length / scene.period);
+  return max(0, min(phase - scene.filled, 1 - phase));
+}
+// The same with a sign: below 0 inside of a dash, as far as its nearer end is.
+fn to_dash_end(length: f32) -> f32 {
+  let phase = fract(length / scene.period);
+  return select(min(phase - scene.filled, 1 - phase), -min(phase, scene.filled - phase), phase < scene.filled);
+}
 fn point(i: u32) -> vec3f { return vec3f(points[3 * i], points[3 * i + 1], points[3 * i + 2]); }
 fn clip(p: vec3f) -> vec4f { return scene.m * vec4f(p, 1); }
 fn pixels(c: vec4f) -> vec2f { return (vec2f(c.x, -c.y) / c.w * 0.5 + 0.5) * scene.size; }
@@ -25,6 +35,7 @@ fn color(i: u32, along: f32) -> vec3f {
 
 const RECTANGLES = `${COMMON}
 struct Corner { @builtin(position) at: vec4f, @location(0) within: vec2f, @location(1) @interpolate(flat) length: f32, @location(2) @interpolate(flat) i: u32 }
+@group(0) @binding(2) var<storage, read> lengths: array<f32>;
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Corner {
   var out: Corner;
   out.at = vec4f(2, 2, 2, 1);
@@ -45,13 +56,19 @@ struct Corner { @builtin(position) at: vec4f, @location(0) within: vec2f, @locat
 @fragment fn fs(in: Corner) -> @location(0) vec4f {
   let beyond = max(max(-in.within.x, in.within.x - in.length), 0);
   if (beyond * beyond + in.within.y * in.within.y > 0.25 * scene.width * scene.width) { discard; }
-  return vec4f(color(in.i, clamp(in.within.x / max(in.length, 1e-5), 0, 1)), 1);
+  let along = clamp(in.within.x / max(in.length, 1e-5), 0, 1);
+  if (scene.period > 0 && to_dash(mix(lengths[in.i], lengths[in.i + 1], along)) > 0) { discard; }
+  return vec4f(color(in.i, along), 1);
 }`
 
 const THIN = `${COMMON}
-struct Corner { @builtin(position) at: vec4f, @location(0) @interpolate(flat) i: u32 }
-@vertex fn vs(@location(0) p: vec3f, @builtin(vertex_index) v: u32) -> Corner { return Corner(clip(p), v + 1); }
-@fragment fn fs(in: Corner) -> @location(0) u32 { return in.i; }`
+struct Corner { @builtin(position) at: vec4f, @location(0) @interpolate(flat) i: u32, @location(1) length: f32 }
+@vertex fn vs(@location(0) p: vec3f, @location(1) length: f32, @builtin(vertex_index) v: u32) -> Corner { return Corner(clip(p), v + 1, length); }
+// The gap between two dashes stays empty, so that the pixel keeps what lies behind.
+@fragment fn fs(in: Corner) -> @location(0) u32 {
+  if (scene.period > 0 && to_dash(in.length) > 0) { discard; }
+  return in.i;
+}`
 
 const TRIANGLE = `@vertex fn vs(@builtin(vertex_index) v: u32) -> @builtin(position) vec4f { return vec4f(vec2f(f32(v & 1), f32(v >> 1)) * 4 - 1, 0, 1); }`
 
@@ -69,6 +86,7 @@ const COARSE = `${TRIANGLE}
 const WIDEN = `${COMMON}
 ${TRIANGLE}
 @group(0) @binding(2) var numbers: texture_2d<u32>;
+@group(0) @binding(4) var<storage, read> lengths: array<f32>;
 //#if COARSE
 @group(0) @binding(3) var coarse: texture_2d<u32>;
 //#end
@@ -106,7 +124,13 @@ const MOST = 12;
         let pa = pixels(a); let pb = pixels(b);
         let d = pb - pa;
         let t = clamp(dot(at.xy - pa, d) / max(dot(d, d), 1e-10), 0, 1);
-        let s = clamp(0.5 * scene.width + 0.5 - distance(at.xy, pa + t * d), 0, min(1, scene.width));
+        var s = clamp(0.5 * scene.width + 0.5 - distance(at.xy, pa + t * d), 0, min(1, scene.width));
+        if (scene.period > 0) {
+          // The end of a dash is straight and has a soft edge of one pixel.
+          let start = lengths[u32(segment)]; let stop = lengths[u32(segment) + 1];
+          let away = to_dash_end(mix(start, stop, t)) * scene.period * length(d) / max(stop - start, 1e-10);
+          s *= clamp(0.5 - away, 0, 1);
+        }
         if (s > share) { share = s; depth = mix(a.w, b.w, t); along = t; best = u32(segment) + 1; }
       }
       if (share <= 0) { continue; }
@@ -147,21 +171,25 @@ function camera(angle, width, height) {
   return { m, unit: 2 / (height * f) }
 }
 
-export async function openWays(gpu, { points, perLine, width, height, lineWidth, mode = 1, ways, neighbours = 0, background = [1, 1, 1, 1] }) {
+export async function openWays(gpu, { points, perLine, width, height, lineWidth, mode = 1, ways, neighbours = 0, period = 0, filled = 0.6, background = [1, 1, 1, 1] }) {
   const adapter = await gpu.requestAdapter(), { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
   const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } }), errors = []
   device.addEventListener('uncapturederror', e => errors.push(e.error.message))
   const count = points.length / 3, lines = count / perLine, format = 'rgba8unorm'
   const data = device.createBuffer({ size: points.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   device.queue.writeBuffer(data, 0, points)
-  const scene = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+  const lengths = new Float32Array(count)
+  for (let i = 1; i < count; i++) lengths[i] = i % perLine === 0 ? 0 : lengths[i - 1] + Math.hypot(points[3 * i] - points[3 * i - 3], points[3 * i + 1] - points[3 * i - 2], points[3 * i + 2] - points[3 * i - 1])
+  const along = device.createBuffer({ size: lengths.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
+  device.queue.writeBuffer(along, 0, lengths)
+  const scene = device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const texture = (f, w = width, h = height, usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC) => device.createTexture({ size: [w, h], format: f, usage })
   const frame = texture(format), depth = texture('depth32float').createView(), numbers = texture('r32uint').createView()
   const coarse = texture('r32uint', Math.ceil(width / 4), Math.ceil(height / 4)).createView()
   const module = code => device.createShaderModule({ code })
   const pipeline = (code, { topology = 'triangle-strip', target = format, depthed = false, vertex = false, blend }) => device.createRenderPipelineAsync({
     layout: 'auto', primitive: { topology },
-    vertex: { module: module(code), buffers: vertex ? [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }] : [] },
+    vertex: { module: module(code), buffers: vertex ? [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }, { arrayStride: 4, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32' }] }] : [] },
     fragment: { module: module(code), targets: [{ format: target, blend }] },
     depthStencil: depthed ? { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' } : undefined,
   })
@@ -172,7 +200,7 @@ export async function openWays(gpu, { points, perLine, width, height, lineWidth,
   const clear = { loadOp: 'clear', storeOp: 'store', clearValue: background }
   for (const way of ways) {
     if (way === 'rectangles') {
-      const p = await pipeline(RECTANGLES, { depthed: true }), g = group(p, [[0, { buffer: scene }], [1, { buffer: data }]])
+      const p = await pipeline(RECTANGLES, { depthed: true }), g = group(p, [[0, { buffer: scene }], [1, { buffer: data }], [2, { buffer: along }]])
       made[way] = e => {
         const pass = e.beginRenderPass({ colorAttachments: [{ view: frame.createView(), ...clear }], depthStencilAttachment: depthAttachment })
         pass.setPipeline(p); pass.setBindGroup(0, g); pass.draw(4, count); pass.end()
@@ -182,10 +210,10 @@ export async function openWays(gpu, { points, perLine, width, height, lineWidth,
       const thin = await pipeline(THIN, { topology: 'line-strip', target: 'r32uint', depthed: true, vertex: true }), thinGroup = group(thin, [[0, { buffer: scene }]])
       const small = isCoarse && await pipeline(COARSE, { target: 'r32uint' }), smallGroup = isCoarse && group(small, [[0, numbers]])
       const widen = await pipeline(only(WIDEN, isCoarse).replaceAll('NEIGHBOURS', String(neighbours)).replaceAll('JOINED', String(3 + 2 * neighbours)), { blend: over })
-      const widenGroup = group(widen, [[0, { buffer: scene }], [1, { buffer: data }], [2, numbers], ...(isCoarse ? [[3, coarse]] : [])])
+      const widenGroup = group(widen, [[0, { buffer: scene }], [1, { buffer: data }], [2, numbers], [4, { buffer: along }], ...(isCoarse ? [[3, coarse]] : [])])
       made[way] = e => {
         let pass = e.beginRenderPass({ colorAttachments: [{ view: numbers, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }], depthStencilAttachment: depthAttachment })
-        pass.setPipeline(thin); pass.setBindGroup(0, thinGroup); pass.setVertexBuffer(0, data)
+        pass.setPipeline(thin); pass.setBindGroup(0, thinGroup); pass.setVertexBuffer(0, data); pass.setVertexBuffer(1, along)
         for (let l = 0; l < lines; l++) pass.draw(perLine, 1, l * perLine)
         pass.end()
         if (isCoarse) {
@@ -201,10 +229,10 @@ export async function openWays(gpu, { points, perLine, width, height, lineWidth,
   return {
     errors, use(w) { way = made[w] }, done: () => device.queue.onSubmittedWorkDone(),
     look(angle) {
-      const { m, unit } = camera(angle, width, height), bytes = new ArrayBuffer(96), v = new DataView(bytes)
+      const { m, unit } = camera(angle, width, height), bytes = new ArrayBuffer(112), v = new DataView(bytes)
       new Float32Array(bytes, 0, 16).set(m)
       v.setFloat32(64, width, true); v.setFloat32(68, height, true); v.setFloat32(72, lineWidth, true); v.setFloat32(76, unit, true)
-      v.setUint32(80, perLine, true); v.setUint32(84, mode, true); v.setUint32(88, lines, true); v.setInt32(92, Math.ceil(0.5 * lineWidth + 0.5), true)
+      v.setUint32(80, perLine, true); v.setUint32(84, mode, true); v.setUint32(88, lines, true); v.setInt32(92, Math.ceil(0.5 * lineWidth + 0.5), true); v.setFloat32(96, period, true); v.setFloat32(100, filled, true)
       device.queue.writeBuffer(scene, 0, bytes)
     },
     draw() { const e = device.createCommandEncoder(); way(e); device.queue.submit([e.finish()]) },
@@ -217,7 +245,7 @@ export async function openWays(gpu, { points, perLine, width, height, lineWidth,
       buffer.unmap(); buffer.destroy()
       return out
     },
-    close() { data.destroy(); frame.destroy() },
+    close() { data.destroy(); along.destroy(); frame.destroy() },
   }
 }
 

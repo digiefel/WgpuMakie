@@ -12,7 +12,7 @@ if (what === 'times') {
   const [width, height, frames] = rest.map(Number), ways = (process.env.WAYS ?? 'rectangles,thin,thin-coarse').split(',')
   const cases = (process.env.CASES ?? '1:1000,1:1000000,1:10000000,10:1000000').split(',').map(c => c.split(':').map(Number))
   for (const lineWidth of (process.env.WIDTHS ?? '3').split(',').map(Number)) for (const [lines, perLine] of cases) {
-    const p = await openWays(gpu(), { points: knots(lines, perLine, 0.003), perLine, width, height, lineWidth, ways, neighbours: +(process.env.NEIGHBOURS ?? 0) })
+    const p = await openWays(gpu(), { points: knots(lines, perLine, 0.003), perLine, width, height, lineWidth, ways, neighbours: +(process.env.NEIGHBOURS ?? 0), period: +(process.env.PERIOD ?? 0) })
     // Each way twice, in turns, so that a busy moment of the machine shows.
     for (const round of [1, 2]) for (const way of ways) {
       p.use(way)
@@ -27,13 +27,13 @@ if (what === 'times') {
   const [folder] = rest, list = []
   mkdirSync(folder, { recursive: true })
   // Two figures of 480 x 300 units, at one and two pixels per unit: a line 6 units wide, and ten lines of 2 units that cross.
-  const figures = { wide: { lines: 1, perLine: 400, lineWidth: 6, mode: 1, noise: 0 }, crossing: { lines: 10, perLine: 300, lineWidth: 2, mode: 0, noise: 0 }, noisy: { lines: 1, perLine: 200000, lineWidth: 2, mode: 1, noise: 0.01 } }
+  const figures = { wide: { lines: 1, perLine: 400, lineWidth: 6, mode: 1, noise: 0 }, crossing: { lines: 10, perLine: 300, lineWidth: 2, mode: 0, noise: 0 }, noisy: { lines: 1, perLine: 200000, lineWidth: 2, mode: 1, noise: 0.01 }, dashed: { lines: 3, perLine: 300, lineWidth: 3, mode: 0, noise: 0, period: 0.15 } }
   for (const [name, f] of Object.entries(figures)) for (const px of [1, 2]) {
     const points = knots(f.lines, f.perLine, f.noise)
     // The reference has 16 samples for each pixel: rectangles with hard edges at four times the size.
     for (const [way, scale, neighbours] of [['thin', 1, 0], ['thin', 1, 2], ['rectangles', 1, 0], ['rectangles', 4, 0]]) {
       const width = 480 * px * scale, height = 300 * px * scale
-      const p = await openWays(gpu(), { points, perLine: f.perLine, width, height, lineWidth: f.lineWidth * px * scale, mode: f.mode, ways: [way], neighbours })
+      const p = await openWays(gpu(), { points, perLine: f.perLine, width, height, lineWidth: f.lineWidth * px * scale, mode: f.mode, ways: [way], neighbours, period: f.period ?? 0 })
       p.use(way); p.look(0.4); p.draw(); await p.done()
       const file = `${name}-${px}-${way}${neighbours || ''}-${scale}.rgba`
       writeFileSync(`${folder}/${file}`, await p.read()); list.push({ file, width, height, name, px, way: way + (neighbours || ''), scale, errors: p.errors.slice(0, 2) })

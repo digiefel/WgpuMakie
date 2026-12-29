@@ -9,9 +9,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { widths: "3", neighbours: "0" }
-          - { widths: "3", neighbours: "2" }
-          - { widths: "1.5,8", neighbours: "0" }
+          - { widths: "3", neighbours: "0", period: "0" }
+          - { widths: "3", neighbours: "2", period: "0" }
+          - { widths: "1.5,8", neighbours: "0", period: "0" }
+          - { widths: "3", neighbours: "0", period: "0.05" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,4 +21,4 @@ jobs:
           system_profiler SPDisplaysDataType SPHardwareDataType | grep -v Serial
           cd trial && npm init -y > /dev/null && npm install webgpu
           node run.mjs times 3024 1720 60
-        env: { WIDTHS: "${{ matrix.widths }}", NEIGHBOURS: "${{ matrix.neighbours }}" }
+        env: { WIDTHS: "${{ matrix.widths }}", NEIGHBOURS: "${{ matrix.neighbours }}", PERIOD: "${{ matrix.period }}" }
