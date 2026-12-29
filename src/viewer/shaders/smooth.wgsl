@@ -52,7 +52,7 @@ fn edges_of(alpha: f32) -> Edges {
   let rest = (code - 1) % 121;
   let before = rest / 11;
   let after = rest % 11;
-  return Edges(true, code <= 121, select(0.12 * (f32(before) + 0.5), 2, before == 10), select(0.12 * (f32(after) + 0.5), 2, after == 10));
+  return Edges(true, code <= 121, select((f32(before) + 0.5) / 9, 2, before == 10), select((f32(after) + 0.5) / 9, 2, after == 10));
 }
 // The pixel's own edges say how much of it its neighbors get, and those of its neighbors how much of them reaches into the pixel:
 //

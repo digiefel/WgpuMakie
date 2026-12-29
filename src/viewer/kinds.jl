@@ -211,7 +211,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("filled", 1, 1),
     Attribute("outline", 1, 0, VERTEX | FRAGMENT),
     Attribute("outlines", 1, 0, VERTEX | FRAGMENT),
-    Attribute("triangles", 2, 0, VERTEX),
+    Attribute("triangles", 3, 0, VERTEX),
     Attribute("region", 4, (0, 0, 1, 1), FRAGMENT),
     Attribute("strokewidth", 1, 0),
     Attribute("strokecolor", 4, (0, 0, 0, 1), FRAGMENT),

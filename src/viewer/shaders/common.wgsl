@@ -206,9 +206,10 @@ fn repaint(color: vec4f, shown: f32, at: vec4f, within: vec2f, piece: u32) -> ve
 
 //#if EDGES
 // Where the edges of a shape cut the pixel's row or column of pixels, for `smooth.wgsl`: `before` is how far the edge lies above or to the left of the pixel's
-// center and `after` below or to the right, in pixels. An edge a pixel away or farther doesn't matter. All in one number from 1/255 to 242/255.
+// center and `after` below or to the right, in pixels. An edge 1.1 pixels away or farther doesn't matter. All in steps
+// of 1/9 pixel, whose middles have the 0.5 at which an edge between two pixels lies, and in one number from 1/255 to 242/255.
 fn packed_edges(is_flat: bool, before: f32, after: f32) -> f32 {
-  let steps = min(vec2u(max(vec2f(before, after), vec2f(0)) / 0.12), vec2u(10));
+  let steps = min(vec2u(max(vec2f(before, after), vec2f(0)) * 9), vec2u(10));
   return f32(1 + select(121u, 0u, is_flat) + 11 * steps.x + steps.y) / 255;
 }
 // The same for a shape between two parallel edges, where `t` is -1 and 1. The others are the changes of `t` to the next pixel.
@@ -220,20 +221,25 @@ fn edges_across(t: f32, t_x: f32, t_y: f32) -> f32 {
   return packed_edges(is_flat, select(high, low, by > 0), select(low, high, by > 0));
 }
 
+// How much of a pixel lies between an edge at this distance and the nearest line between two pixels. At a corner, the pixel can save the edges of only one side, so it
+// takes the side for which this is most.
+fn shares_beyond(away: vec3f) -> vec3f { return select(vec3f(0), abs(away - 0.5), away < vec3f(1)); }
 // The same for a square, where `t` is -1 at the left and the lower side and 1 at the others.
 fn edges_of_square(t: vec2f, t_x: vec2f, t_y: vec2f) -> f32 {
   let sizes = max(vec2f(length(vec2f(t_x.x, t_y.x)), length(vec2f(t_x.y, t_y.y))), vec2f(1e-6));
-  let away = (1 - abs(t)) / sizes;
-  return select(edges_across(t.y, t_x.y, t_y.y), edges_across(t.x, t_x.x, t_y.x), away.x < away.y);
+  let share = shares_beyond(vec3f((1 - abs(t)) / sizes, 0));
+  return select(edges_across(t.y, t_x.y, t_y.y), edges_across(t.x, t_x.x, t_y.x), share.x > share.y);
 }
-// The same for a triangle, where `corners` says how near the pixel is to the first and to the second corner, from 0 at the side across to 1.
-fn edges_of_triangle(corners: vec2f, corners_x: vec2f, corners_y: vec2f) -> f32 {
-  let near = vec3f(corners, 1 - corners.x - corners.y);
-  let x = vec3f(corners_x, -corners_x.x - corners_x.y);
-  let y = vec3f(corners_y, -corners_y.x - corners_y.y);
-  let away = near / max(sqrt(x * x + y * y), vec3f(1e-6));
-  let k = select(select(2, 1, away.y <= away.z), 0, away.x <= min(away.y, away.z));
-  return edges_from_distance(away[k], vec2f(x[k], y[k]));
+// The same for a triangle, where `near` says how near the pixel is to each corner, from 0 at the side across to 1. 
+fn edges_of_triangle(near: vec3f, near_x: vec3f, near_y: vec3f) -> f32 {
+  let share = shares_beyond(near / max(sqrt(near_x * near_x + near_y * near_y), vec3f(1e-6)));
+  let k = select(select(2, 1, share.y >= share.z), 0, share.x >= max(share.y, share.z));
+  let is_flat = abs(near_y[k]) >= abs(near_x[k]);
+  let by = select(near_x, near_y, is_flat);
+  let far = near / max(abs(by), vec3f(1e-6));
+  let before = select(vec3f(2), far, by > vec3f(0));
+  let after = select(vec3f(2), far, by < vec3f(0));
+  return packed_edges(is_flat, min(before.x, min(before.y, before.z)), min(after.x, min(after.y, after.z)));
 }
 // The same for a circle or an ellipse with these radii along x and y. The pixel is at `p`, seen from the center.
 fn edges_of_circle(p: vec2f, radii: vec2f) -> f32 {

@@ -63,27 +63,29 @@ function choose_order!(core::At{Core}, figure::At{Figure})
     return nothing
 end
 
-# Add the plots of a group that something shows through to `plots`. Returns whether one of them has several depths, or comes after one that is nearer. In a
-# 2D axis, Makie's order is right already.
+# Add the plots of a group that something shows through to `plots`. Returns whether one of them has several depths, or comes after one that is nearer. If
+# all plots of the group are flat, as in a 2D axis, `draw!` in `frame.jl` sorts them by their depth.
 function find_see_through!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int})
-    is_deep, nearest = false, 1.0
+    is_deep, are_flat, is_mixed, nearest = false, true, false, 1.0
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
             is_in(group, scene, plot) || continue
+            depth = flat_depth(scene, plot)
+            are_flat &= depth >= 0 || !is_drawn(core, scene, plot)
             if !is_drawn(core, scene, plot) || plot.opaque || plot.transparency || KINDS[plot.kind].pieces == EACH_STRING
                 leave_order!(plot)
                 continue
             end
             push!(plots, k)
-            depth = flat_depth(scene, plot)
-            is_deep = is_deep || depth < 0 || depth > nearest + 1.0e-7
+            is_deep |= depth < 0
+            is_mixed |= depth > nearest + 1.0e-7
             nearest = min(nearest, depth)
         end
     end
-    return is_deep
+    return is_deep || is_mixed && !are_flat
 end
 
 # Draw a plot without an ordering. Its ordering may soon belong to other plots, so this holds for a plot that is not on the screen too.

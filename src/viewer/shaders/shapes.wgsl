@@ -11,8 +11,9 @@
 struct Corner {
   @builtin(position) @invariant at: vec4f,
   @location(0) @interpolate(flat) color: vec4f,
-  // From -1 at one side of a square to 1 at the other. In a triangle, how near the pixel is to the first and to the second corner, from 0 to 1.
-  @location(1) within: vec2f,
+  // From -1 at one side of a square to 1 at the other. In a triangle, how near the pixel is to each corner, from 0 to 1, or 1
+  // everywhere if the side across from the corner lies inside of the shape.
+  @location(1) within: vec3f,
 }
 //#else
 struct Corner {
@@ -130,10 +131,11 @@ fn corner_of(i: u32, number: u32) -> Corner {
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   local = plot.filled * (side - 0.5);
-  out.within = 2 * side - 1;
+  out.within = vec3f(2 * side - 1, 0);
   if (plot.shape == 3) {
-    local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner);
-    out.within = vec2f(f32(corner % 3 == 0), f32(corner % 3 == 1));
+    local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner).xy;
+    let lies_inside = (vec3u(u32(triangles_at(corner).z)) & vec3u(1, 2, 4)) > vec3u(0);
+    out.within = select(vec3f(0), vec3f(1), lies_inside | (vec3u(corner % 3) == vec3u(0, 1, 2)));
   }
   //#else
   out.piece = i;
@@ -203,7 +205,7 @@ fn piece_reach(piece: u32) -> f32 { return 0; }
   var out: Painted;
   out.color = in.color;
   //#if EDGES
-  if (plot.shape != 3) { out.color.a = edges_of_square(in.within, dpdx(in.within), dpdy(in.within)); }
+  if (plot.shape != 3) { out.color.a = edges_of_square(in.within.xy, dpdx(in.within.xy), dpdy(in.within.xy)); }
   else { out.color.a = edges_of_triangle(in.within, dpdx(in.within), dpdy(in.within)); }
   //#else
   out.color.a = 1;

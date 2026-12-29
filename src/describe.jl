@@ -756,8 +756,8 @@ function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
         push!(attributes, "shape" => 1, "filled" => share_of_quad(attr[:atlas][], marker))
     elseif shape == 3
         push!(attributes, "shape" => 3, "outline" => outlines!(description.outlines, attr, marker_name(attr), :font), "outlines" => all_outlines(description))
-        corners = marker isa AbstractVector ? Vec2f[] : triangles_of(attr[:atlas][], marker, attr[:font][])
-        isempty(corners) || push!(attributes, "triangles" => Many{Float32}(corners, 2, version(attr, marker_name(attr), :font)))
+        corners = marker isa AbstractVector ? Vec3f[] : triangles_of(attr[:atlas][], marker, attr[:font][])
+        isempty(corners) || push!(attributes, "triangles" => Many{Float32}(corners, 3, version(attr, marker_name(attr), :font)))
     else
         push!(attributes, "shape" => attr[:marker][] isa Makie.FastPixel ? 6 : shape)
     end
@@ -1106,16 +1106,27 @@ function outline!(outlines::Outlines, atlas, marker, font)
 end
 
 # The corners of the triangles that fill the shape of a marker, three for each, or nothing if the shape has round sides, several parts or many corners.
+# The third number tells which sides of the triangle lie inside of the shape, where another triangle goes on: 1 for the side across from its first corner, 2 and 4
+# for the others.
 # Most of Makie's markers have only straight sides. The graphics card fills triangles much faster than a shader finds what a curve encloses.
-const MOST_CORNERS = 32
+#
+# Each triangle knows only its own sides, so beside a flat angle, pixels that belong to one triangle miss the edge of the next one. A marker with an angle
+# below `SMALLEST_ANGLE` in degrees is drawn from its outline. All markers of Makie have larger ones.
+const MOST_CORNERS, SMALLEST_ANGLE = 32, 20
 function triangles_of(atlas, marker, font)
     _, marker, font = Makie.get_marker_hash(atlas, marker, font)
     pieces = outline_pieces(_atlas_outline(atlas, marker, font))
     count = length(pieces)
-    3 <= count <= MOST_CORNERS && all(((a, control, b),) -> control == (a + b) / 2, pieces) || return Vec2f[]
-    all(i -> pieces[i][3] == pieces[mod1(i + 1, count)][1], 1:count) || return Vec2f[]
+    3 <= count <= MOST_CORNERS && all(((a, control, b),) -> control == (a + b) / 2, pieces) || return Vec3f[]
+    all(i -> pieces[i][3] == pieces[mod1(i + 1, count)][1], 1:count) || return Vec3f[]
     corners = [Point2f(first(piece)) for piece in pieces]
-    return [Vec2f(corners[i]) for face in Makie.GeometryBasics.earcut_triangulate([corners]) for i in face]
+    faces = [convert.(Int, Tuple(face)) for face in Makie.GeometryBasics.earcut_triangulate([corners])]
+    angle(a, b, c) = (u = corners[b] - corners[a]; v = corners[c] - corners[a]; atand(abs(u[1] * v[2] - u[2] * v[1]), sum(u .* v)))
+    all(((a, b, c),) -> min(angle(a, b, c), angle(b, c, a), angle(c, a, b)) >= SMALLEST_ANGLE, faces) || return Vec3f[]
+    return mapreduce(vcat, faces; init = Vec3f[]) do (a, b, c)
+        inside = sum(((k, (i, j)),) -> mod(i - j, count) in (1, count - 1) ? 0 : 2^(k - 1), enumerate(((b, c), (c, a), (a, b))))
+        return [Vec3f(corners[i]..., inside) for i in (a, b, c)]
+    end
 end
 
 # ### Curves as parabolas

@@ -1068,11 +1068,11 @@ end
             "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
             "on a ball" => space((; markersize = 8)),
         )
-        one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, count)
+        one, other = (OpenViewer(fig, fewest; msaa = true) for fewest in (typemax(Int), count))
         for k in 0:2
             k > 0 && move!(k)
             seen, expected = draw!(other, fig), draw!(one, fig)
-            ## A marker that is left out sticks out by at most half a pixel to each side.
+            ## A marker that is left out sticks out by at most half a pixel to each side, which four samples can show.
             differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
             @test differ < 0.001 * length(seen)
             visible, missing = first(count_drawn(other))

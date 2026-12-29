@@ -499,13 +499,13 @@ function flat_depth(scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     z, offset = Float64(plot.plane[1]), Float64(plot.plane[2])
     shift = Float64(value_of(plot, kind, kind.roles.depth_shift))
-    if kind.pieces == EACH_POINT
+    if kind.pieces in (EACH_POINT, EACH_STRING)
         space, own = space_of(plot, kind.roles.space), space_of(plot, kind.roles.markerspace)
         model = model_of(plot)
         to_own = space == own ? model : times(inverse(camera(scene, own)), times(camera(scene, space), model))
         to_clip = camera(scene, own)
         is_across(to_own) && is_across(to_clip) || return -1.0
-        if value_of(plot, kind, kind.roles.transform_marker) > 0
+        if kind.pieces == EACH_POINT && value_of(plot, kind, kind.roles.transform_marker) > 0
             is_across(model) || return -1.0
             offset *= model[11]
         end

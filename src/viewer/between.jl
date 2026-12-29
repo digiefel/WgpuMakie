@@ -365,7 +365,7 @@ function add_plot!(core::At{Core}, between::At{Between}, i::Int, k::Int, change:
     plot.plane = from.plane
     ## For a new transition that begins at a moment of this one.
     plot.name, plot.letters, plot.strings, plot.change = from.name, from.letters, from.strings, k == 0 || i == 0 ? change : from.change
-    plot.is_flat = from.is_flat && (i == 0 || k == 0 || a.plots[i].is_flat && a.plots[i].plane == from.plane)
+    plot.is_flat = from.is_flat && (i == 0 || k == 0 || are_level(a, a.plots[i], b, from))
     for n in 1:length(plot.values)
         plot.values[n] = from.values[n]
     end
@@ -414,6 +414,7 @@ function add_melting!(core::At{Core}, between::At{Between}, i::Int, k::Int)
     push!(between.plots, (i, k))
     plot.scene, plot.order, plot.overdraw, plot.strings = b.scenes[second.scene].place_between, 2second.order, second.overdraw, second.strings
     plot.name = second.name
+    plot.is_flat, plot.plane = are_level(a, first, b, second), second.plane
     take_painter!(plot, second)
     from = KINDS[second.kind]
     for (n, attribute) in enumerate(KINDS[MELTING_KIND].attributes)
@@ -721,6 +722,7 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             end
             if moves_by_step(own, kind)
                 are_in_picture!(plot, kind)
+                plot.plane = plane_in_picture(k == 0 ? a : b, own)
             elseif turns_around(core, between, plot) && has_one_place(k == 0 ? a : b, own)
                 stay_in_picture!(plot, own, kind, k == 0 ? a : b)
             end
@@ -733,7 +735,10 @@ function mix_plots!(core::At{Core}, between::At{Between}, moment::Float32)
             continue
         end
         mix!(place_of(plot.values, 1), place_of(one.values, 1), place_of(other.values, 1), length(plot.values), moment)
-        (moves_by_step(other, kind) || has_one_place(a, one) && has_one_place(b, other)) && are_in_picture!(plot, kind)
+        if moves_by_step(other, kind) || has_one_place(a, one) && has_one_place(b, other)
+            are_in_picture!(plot, kind)
+            plot.plane = plane_in_picture(b, other)
+        end
     end
     foreach(ticks -> move_ticks!(core, between, ticks, moment), between.ticks)
     between.figure.sorted = false
@@ -742,6 +747,17 @@ end
 
 # Whether a step computes the points of a plot.
 moves_by_step(plot::At{Plot}, kind::At{<:Kind}) = plot.step.pipeline != 0 && !has_ticks(plot) && writes(plot.step, kind.roles.position)
+# The plane of a flat plot, with its height as a place in the picture. The points of a plot between two figures can be places in the picture already.
+function plane_in_picture(figure::At{Figure}, plot::At{Plot})
+    m = plot_to_picture(figure.scenes[plot.scene], plot)
+    return (Float32(m[11] * plot.plane[1] + m[15]), plot.plane[2])
+end
+# Whether two plots lie in the same plane.
+function are_level(a::At{Figure}, p::At{Plot}, b::At{Figure}, q::At{Plot})
+    p.is_flat && q.is_flat || return false
+    one, other = plane_in_picture(a, p), plane_in_picture(b, q)
+    return abs(one[1] - other[1]) <= 1.0f-5 && one[2] == other[2]
+end
 # The points of `plot` are places in the picture already.
 function are_in_picture!(plot::At{Plot}, kind::At{<:Kind})
     first = 4 * place(kind, kind.roles.model)
