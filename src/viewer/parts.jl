@@ -34,7 +34,7 @@ function find_parts!(core::At{Core}, state::Int)
         plot.exists && plot.visible || continue
         kind = KINDS[plot.kind]
         parts |= UInt32(1) << (plot.kind - 1)
-        plot.transparency && (parts |= TRANSPARENCY_PART)
+        sums(plot) && (parts |= TRANSPARENCY_PART)
         has_array(plot, kind.roles.pattern) && (parts |= DASHES_PART)
         (has_painter(plot) || plot.passing.key != 0) && (parts |= ANIMATION_PART)
         is_large(core, plot) && (parts |= LARGE_PART)

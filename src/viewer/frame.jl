@@ -392,7 +392,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     if kind.pieces in (EACH_FACE, EACH_PLACE) && core.smooths && !plot.fxaa
         plot.opaque && !plot.overdraw && !plot.transparency && features & (PRESENCE | PAINTED) == 0 && (features |= SHARP)
     end
-    plot.transparency && (features |= SEE_THROUGH | TRANSPARENCY)
+    sums(plot) && (features |= SEE_THROUGH | TRANSPARENCY)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
     end
@@ -893,7 +893,7 @@ function draw_groups!(core::At{Core})
     return nothing
 end
 # Whether `draw_groups!` draws the whole frame with one `render!`. The others are for figures where something has to read the frame before the rest is drawn: for the test of
-# large plots, for plots with `transparency = true`, and for see-through plots that are drawn from the nearest piece on.
+# large plots, for meshes and the like with `transparency = true`, and for see-through plots that are drawn from the nearest piece on.
 function fits_one_pass(core::At{Core})
     core.rounds > 1 && return false
     drawn = 0
@@ -920,7 +920,7 @@ function has_plots(core::At{Core}, group::Group, transparency::Bool = false)
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
-            is_in(group, scene, plot) && is_drawn(core, scene, plot) && (plot.transparency || !transparency) && return true
+            is_in(group, scene, plot) && is_drawn(core, scene, plot) && (sums(plot) || !transparency) && return true
         end
     end
     return false
@@ -975,8 +975,8 @@ end
 function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     pass == NUMBERS_PASS && return true
     pass == SEE_THROUGH_PASS && return plot.see_through
-    pass == TRANSPARENCY_PASS && return plot.transparency
-    (plot.see_through || plot.transparency) && return false
+    pass == TRANSPARENCY_PASS && return sums(plot)
+    (plot.see_through || sums(plot)) && return false
     pass == OPAQUE_PASS && return true
     pass == MISSING_PASS && return plot.way == IN_PARTS
     return hides(core, plot) == (pass == HIDING_PASS)
@@ -1081,15 +1081,16 @@ end
 
 # ### Plots with `transparency = true`
 #
-# The colors of such a plot are mixed without an order, so that each piece shows, also where large ones cross. The colors are only about right,
-# because nothing tells which piece is in front. Other plots that something shows through are sorted: see `order.jl`. The pieces go into two textures,
-# after all other plots of the group:
+# Such a plot hides nothing, also where its colors are opaque. The pieces of lines, markers and texts are sorted, as those of other plots that something shows through: see
+# `order.jl`. But two large triangles can cross each other, and then neither is in front. So the colors of meshes, surfaces, volumes and polygons are mixed without an order, and
+# each piece shows. The colors are only about right, because nothing tells which piece is in front. The pieces go into two textures, after all other plots of the group:
 #
 #     SUM_COLORS   the sum of the colors, in which a near or solid piece counts more
 #     SUM_HIDES    how much of the background still shows: (1 - opacity 1) * (1 - opacity 2) * …
 #
 # `together.wgsl` then divides the sum by its weights, and lays this mean color over the picture. This is the method of McGuire
 # and Bavoil, "Weighted Blended Order-Independent Transparency" (2013).
+sums(plot::At{Plot}) = plot.transparency && !(KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT))
 @noinline function draw_transparent!(core::At{Core}, group::Group)
     list = core.commands
     pipeline = together_pipeline!(core)
@@ -1157,7 +1158,8 @@ end
 # Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture that has to stay sharp.
 function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
     has_edges = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING)
-    return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
+    ## The grid of a 3D axis crosses the edges of the plots in it, which stay smooth.
+    return has_edges && plot.saves_edges && !plot.transparency && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
 end
 function smooth_pipeline!(core::At{Core})
     known = find(core.pipelines, UInt64(1) << 63)

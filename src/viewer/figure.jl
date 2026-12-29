@@ -162,7 +162,7 @@ struct Plot <: Record
     visible::Bool
     overdraw::Bool
     opaque::Bool
-    # Whether its colors are mixed without an order, as Makie's `transparency = true` asks: see `draw_transparent!`.
+    # Whether it hides nothing, as Makie's `transparency = true` asks: see `draw_transparent!`.
     transparency::Bool
     # Whether `smooth.wgsl` smooths its edges.
     fxaa::Bool
@@ -473,7 +473,7 @@ struct Core <: Record
     px::Float32
     # Where the lower left corner of the figure is in the picture, in pixels.
     corner::NTuple{2, Float32}
-    # The size of the textures for plots with `transparency = true`, which exist once a figure has one.
+    # The size of the textures for plots that `draw_transparent!` draws, which exist once a figure has one.
     sum_size::NTuple{2, Int}
     # The size of the texture for large plots that are drawn from their newest piece on, or (0, 0), the number of rounds of this frame, and the round
     # that the texture has. `newest_figure` is the figure of that round if the next frame can use it again.

@@ -61,9 +61,9 @@
 # The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
 # the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
 # soft edges, and at last, in space, those that something shows through (`order.jl`),
-# and those with `transparency = true`:
+# and those whose colors are mixed without an order (`draw_transparent!`):
 #
-#     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots with transparency
+#     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots without an order
 #
 # ## Layers
 #
@@ -392,10 +392,10 @@ end
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts || as_pixels || reverses || goes_under
     if layers
-        ## From the back to the front. A plot with `transparency = true` comes last, so it lies above the others at its depth.
+        ## From the back to the front. A plot whose colors `draw_transparent!` mixes comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
         for i in plots
-            push!(ranked, Ranked(-figure.plots[i].depth, figure.plots[i].transparency, i))
+            push!(ranked, Ranked(-figure.plots[i].depth, sums(figure.plots[i]), i))
         end
         take_sorted!(plots, core)
     end
@@ -431,7 +431,7 @@ end
     return nothing
 end
 
-is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (plot.transparency || can_hide(core, plot))
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (sums(plot) || can_hide(core, plot))
 
 # Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
 is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && !has_array(plot, KINDS[plot.kind].roles.pattern) && can_hide(core, plot)
@@ -469,7 +469,7 @@ function keeps_order(core::At{Core}, figure::At{Figure}, plots::List{Int}, layer
         in_line && is_large(core, plot) && return false
         for i in 1:(n - 1)
             before = figure.plots[plots[i]]
-            (can_hide(core, before) || before.see_through || before.transparency) && continue
+            (can_hide(core, before) || before.see_through || sums(before)) && continue
             in_line && looks_along_axis(figure.scenes[before.scene], before) && return false
         end
     end
@@ -714,7 +714,7 @@ end
 # can have no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
     (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
-has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw && !plot.transparency
+has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
 function find_between!(core::At{Core}, group::Group)
