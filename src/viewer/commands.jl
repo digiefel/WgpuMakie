@@ -186,7 +186,7 @@ drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 const SCREEN = 0
 const NOTHING = typemax(UInt32)
 
-"Make a texture that the graphics card draws on, with `samples` colors in each pixel."
+"Make a texture that the graphics card draws on, for example the colors or the depths of a frame, with `samples` of them in each pixel."
 function texture!(list, id, width, height, format::Format; samples = 1, usage = ATTACHMENT, levels = 1)
     return command!(list, TEXTURE, id, width, height, 0, format, samples, usage, levels)
 end
@@ -208,8 +208,9 @@ end
 
 # How a new color joins the one that is there: replace it, cover it by its opacity, add to it, or go under it,
 # where only as much of the new color shows as the old one lets through. `EMPTY` leaves neither of them, and
-# `LET_THROUGH` as much of the old one as the new color says.
-@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH
+# `LET_THROUGH` as much of the old one as the new color says. `LEAVE_ALONE` and `COVER_COLORS` cover the color as `COVER` does.
+# The first one sets the alpha to 0, so that `smooth.wgsl` leaves the pixel as it is, and the second one keeps the alpha.
+@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH LEAVE_ALONE COVER_COLORS
 struct Target
     format::Format
     blend::Blend
@@ -310,18 +311,15 @@ compute!(list) = command!(list, COMPUTE)
 "Run a computation `x` times `y` times `z` times, each time for as many values as its shader says."
 dispatch!(list, pipeline, group, x, y = 1, z = 1) = command!(list, DISPATCH, pipeline, group, x, y, z)
 
-# A texture to draw on. The colors that it has stay, or the picture starts with the color `clear`. The picture is
-# `resolved` into another texture by the mean of the samples of each pixel. After that, the graphics card forgets the samples and
-# their depths, because to save them takes longer than to draw a small figure.
+# A texture to draw on. The colors that it has stay, or the picture starts with the color `clear`.
 struct Attachment
     texture::UInt32
-    resolved::UInt32
     clears::Bool
     clear::NTuple{4, Float32}
 end
-Attachment(texture; resolved = NOTHING, clear = nothing) = attachment(texture, resolved, clear)
-attachment(texture, resolved, ::Nothing) = Attachment(texture, resolved, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
-attachment(texture, resolved, clear) = Attachment(texture, resolved, true, clear)
+Attachment(texture; clear = nothing) = attachment(texture, clear)
+attachment(texture, ::Nothing) = Attachment(texture, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
+attachment(texture, clear) = Attachment(texture, true, clear)
 
 """
 Start to draw on `attachments`, with the depths or counters in the texture `depth` if there is one. They start at
@@ -330,7 +328,7 @@ Start to draw on `attachments`, with the depths or counters in the texture `dept
 function render!(list, attachments...; depth = NOTHING, far = nothing)
     return command!(list, RENDER, (depth, far !== nothing, far === nothing ? 0.0f0 : Float32(far), length(attachments))) do
         for a in attachments
-            word!(list, (a.texture, a.resolved, a.clears, a.clear))
+            word!(list, (a.texture, a.clears, a.clear))
         end
     end
 end

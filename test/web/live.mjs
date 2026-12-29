@@ -211,7 +211,7 @@ try {
   say('Y3 3 1'); await showsPoint()
   const { placeX: column, y: low, h: high } = await state()
   const other = low + (low + high / 2 < 3 ? 0.2 : 0.8) * high
-  // Whether the marker moves to another place within 4 seconds after `line`, and shows in each frame.
+  // Whether the marker moves to another place within 12 seconds after `line`, and shows in each frame.
   const moves = async (name, line) => {
     const places = [await redIn(column)]
     say(line)
@@ -220,7 +220,8 @@ try {
     check(name, places.every(place => place !== undefined) && moved.length > 3 &&
       Math.abs(way) > 20 && moved.every((place, i) => i === 0 || (place - moved[i - 1]) * way > 0), places)
   }
-  await moves('the browser plays a transition, with the marker in each frame', `T${other} 4`)
+  // Julia compiles during the first two seconds, and without a graphics card a frame takes up to a second, so the transition is long.
+  await moves('the browser plays a transition, with the marker in each frame', `T${other} 8`)
   // Without a graphics card, the shaders of the first transition between two figures take most of its time.
   say('N3'); await showsPoint(); await wait(5000)
   await moves('the browser turns the figure into the next one', `N${other}`); await shot('next')

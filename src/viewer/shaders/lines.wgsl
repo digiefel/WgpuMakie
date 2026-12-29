@@ -1,8 +1,7 @@
 // A line is drawn as one strip of triangles for each segment, in one of two ways.
 //
-// `SOLID`: nothing shows through the line, or it has only separate segments without dashes, such as the lines of a grid. Its triangles have the shape of
-// the segment with its round ends, and the graphics card finds which of the four places in a pixel they cover. Segments of an opaque line overlap where
-// they join, which doesn't show:
+// `SOLID`: an opaque line in 3D, with hard edges. The triangles have the shape of the segment with its round ends, and the graphics card finds which
+// pixels they cover. With `gbaa`, each pixel saves where the edges of the line are, for `smooth.wgsl`. Segments overlap where they join, which doesn't show:
 //
 //          3────────────────────────────5
 //        ╱ │                            │ ╲       a segment and its corners in their order. A wider line has more corners, so that its
@@ -11,7 +10,7 @@
 //        ╲ │                            │ ╱
 //          2────────────────────────────4
 //
-// Otherwise the line has transparency or dashes. Then each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
+// Any other line, such as one in 2D or a transparent one: each pixel gets a *share* of the color from 0 to 1: less than 1 at an edge, and 0 between two
 // dashes. The segments share a joint in such a way that no pixel gets the color twice:
 //
 //      a gentle turn: both segments end at the same cut       a sharp turn: both have round ends, and each pixel belongs
@@ -35,16 +34,30 @@ struct Corner {
   //#end
   @location(1) @interpolate(flat) point: u32,
   //#if SOLID
+  // From -1 at one edge of the line to 1 at the other.
+  @location(2) @interpolate(linear) across: f32,
   //#else
   // How far the pixel is from the first point along the segment and to its side, and half of the line's width there, in pixels.
+  //#if SAMPLES
+  @location(2) @interpolate(linear, sample) within: vec3f,
+  //#else
   @location(2) @interpolate(linear) within: vec3f,
+  //#end
   // The length of the segment.
   @location(3) @interpolate(flat) length: f32,
   // Where the line stops at the first point and at the second one: see `halfway`.
+  //#if SAMPLES
+  @location(4) @interpolate(linear, sample) stops: vec4f,
+  //#else
   @location(4) @interpolate(linear) stops: vec4f,
+  //#end
   //#if DASHES
   // The place in the pattern of the dashes, counted in periods.
+  //#if SAMPLES
+  @location(5) @interpolate(linear, sample) periods: f32,
+  //#else
   @location(5) @interpolate(linear) periods: f32,
+  //#end
   //#end
   //#end
 }
@@ -120,7 +133,9 @@ fn piece_reach(piece: u32) -> f32 {
   return 1.4143 * (0.5 * max(width, 0.8) + 1);
 }
 //#else
-@vertex fn vs(given: Given) -> Corner { return corner_of(drawn(given, given.instance, piece_count()), given.corner); }
+@vertex fn vs(given: Given) -> Corner {
+  return corner_of(drawn(given, given.instance, piece_count()), given.corner);
+}
 
 // The corner `i` of a polygon with `count` corners, an even number, around a circle with the radius 1. They come in pairs from left to right, one
 // below and one above, so that they make a strip of triangles.
@@ -196,7 +211,13 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   var across = vec2f(-along.y, along.x);
   let widths = scene.px * plot.share_of_width * vec2f(width_at(i), width_at(i + 1));
   //#if SOLID
-  var width = select(widths.x, widths.y, at_second);
+  let own_width = select(widths.x, widths.y, at_second);
+  var width = own_width;
+  //#if SAMPLES
+  //#else
+  // A line thinner than a pixel misses the centers of some pixels, which would leave holes in it. So it is drawn a pixel wide, and its edges say that it covers less.
+  if (width > 0) { width = max(width, 1); }
+  //#end
   //#if NUMBERS
   // The user can point at a thin line too.
   width = max(width, 1.5);
@@ -205,7 +226,8 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   // The corners go around a circle with a corner at each side of the segment. Its halves are the two ends.
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
-  let reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
+  var reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
+  out.across = side * reach.y / max(0.5 * own_width, 1e-4);
   var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
   //#else
   // A point that comes twice leaves its joint to the segments around it.
@@ -316,12 +338,27 @@ fn distance_to_dash(periods: f32, width: f32) -> f32 {
 //#end
 
 fn share_of(in: Corner) -> f32 {
-  let half = in.within.z;
+  var half = in.within.z;
+  // With hard edges, a line thinner than a pixel would have holes: see `corner_of`.
+  if ((plot.hard_edges > 0 || uses(HARD)) && half > 0) {
+    //#if SAMPLES
+    half = max(half, 0.25);
+    //#else
+    half = max(half, 0.5);
+    //#end
+  }
   let beyond = max(max(-in.within.x, in.within.x - in.length), 0);
   let away = sqrt(beyond * beyond + in.within.y * in.within.y);
   // How much of the pixel lies between the two edges. Below 0, it lies outside.
   let covered = min(half + 0.5 - away, min(1, 2 * half));
   let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
+  if (plot.hard_edges > 0) {
+    var outside = half - away < 0 || any(min(in.stops.xz, in.stops.yw) > vec2f(0));
+    //#if DASHES
+    outside = outside || distance_to_dash(in.periods, 2 * half) > 0;
+    //#end
+    return select(1.0, 0.0, outside);
+  }
   //#if UNDER
   // A pixel at the corner of the segment, or on the side of the next one, keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`.
   var share = max(covered * shown.x * shown.y, 1.0 / 256);
@@ -333,10 +370,27 @@ fn share_of(in: Corner) -> f32 {
   //#end
   return share;
 }
+//#if EDGES
+// Where the edges of a line with dashes are: at its sides, or at the end of a dash if that is nearer.
+fn edges_of_dashes(in: Corner) -> f32 {
+  let across = in.within.y / max(in.within.z, 1e-4);
+  let sides = edges_across(across, dpdx(across), dpdy(across));
+  let inside = -distance_to_dash(in.periods, 2 * in.within.z);
+  let ends = edges_from_distance(inside, vec2f(dpdx(inside), dpdy(inside)));
+  return select(sides, ends, inside < in.within.z - abs(in.within.y));
+}
+//#end
 //#end
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
+  //#if EDGES
+  //#if SOLID
+  let edges = edges_across(in.across, dpdx(in.across), dpdy(in.across));
+  //#else
+  let edges = edges_of_dashes(in);
+  //#end
+  //#end
   var given: vec4f;
   //#if VALUES
   if (uses(VALUES)) { given = vec4f(in.value); }
@@ -349,24 +403,32 @@ fn share_of(in: Corner) -> f32 {
   if (color.a <= 0) { discard; }
   //#end
   //#else
-  let share = share_of(in);
-  var shown = 1.0;
+  var share = share_of(in);
   //#if HARD
-  // Of the four places in the pixel, the line gets as many as its share. The others keep their depth, so that what is behind them still shows.
-  out.samples = mask(vec4f(0.125, 0.375, 0.625, 0.875) < vec4f(share));
-  //#else
-  shown = share;
-  color.a *= share;
+  if (uses(HARD)) { if (share < 0.5) { discard; } share = 1; }
   //#end
+  color.a *= share;
   //#if PAINTED
-  color = repaint(color, shown, in.at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
+  color = repaint(color, share, in.at, clamp(vec2f(2 * in.within.x / max(in.length, 1e-4) - 1, in.within.y / max(in.within.z, 1e-4)), vec2f(-1), vec2f(1)), in.point);
   //#end
   //#end
   color.a *= presence_at(in.point);
   //#if NUMBERS
   out.part = numbered(in.point);
+  //#else
+  //#if SOLID
+  //#else
+  //#if UNDER
+  //#else
+  // A pixel beside the line stays as it is. Otherwise `smooth.wgsl` would take it for a soft edge, and leave the edge of a mesh there jagged.
+  if (color.a <= 0.001) { discard; }
+  //#end
+  //#end
   //#end
   paint(&out, color, in.at.z);
+  //#if EDGES
+  out.color.a = edges;
+  //#end
   return out;
 }
 //#end

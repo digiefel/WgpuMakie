@@ -18,6 +18,10 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     has_part(core, ANIMATION_PART) && start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
     draw_groups!(core)
+    if core.smooths || core.samples > 1
+        render!(core.commands, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
+        draw!(core.commands, smooth_pipeline!(core), SMOOTH_GROUP, 3)
+    end
     finish!(core.commands)
     core.finished = true
     return core.commands
@@ -58,9 +62,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     core.figure = figure
     if core.frame_size != (width, height)
         core.frame_size = (width, height)
-        texture!(list, PICTURE_COLORS, width, height, SCREEN_FORMAT; samples = 4, usage = ATTACHMENT | ONE_FRAME)
-        texture!(list, PICTURE_DEPTHS, width, height, DEPTH32; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
-        core.farthest_size == (width, height) && group_farthest!(core)
+        make_frame!(core)
     end
     if (core.size, core.px, core.corner) != ((width, height), px, corner)
         core.size, core.px, core.corner = (width, height), px, corner
@@ -70,10 +72,12 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
             end
         end
     end
+    choose_smoothing!(core, figure)
     figure.sorted || sort_parts!(core, figure)
     for i in figure.order
         update!(core, figure.scenes[i])
     end
+    find_level_lines!(core, figure)
     choose_order!(core, figure)
     choose_ways!(core, figure)
     has_part(core, ORDER_PART) && choose_nearest_first!(core, figure)
@@ -344,7 +348,8 @@ function count_pieces(core::At{Core}, plot::At{Plot})
 end
 
 # `way` is how the plot is drawn: see `Way`.
-function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
+features_of(core::At{Core}, plot::At{Plot}) = features_of(core, plot, plot.way, is_soft(core, plot))
+function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = false)
     kind = KINDS[plot.kind]
     roles = kind.roles
     ## Whether each piece is drawn under those before it.
@@ -369,22 +374,25 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     if value_of(plot, kind, roles.written) > 0
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
-    ## Separate segments, such as the lines of a grid, have no joints, so each of them can be drawn whole even if something shows through it.
-    if kind.pieces == EACH_SEGMENT && !plot.opaque && value_of(plot, kind, roles.segments) > 0 && !goes_under && features & (DASHES | PAINTED) == 0
-        features |= SOLID
-    end
-    ## A painter can make a pixel see-through.
-    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && plot.opaque && !goes_under && features & PAINTED == 0 && !plot.overdraw && !is_picture && !plot.transparency
-        if features & (RIM | PRESENCE | WRITTEN | DASHES) == 0 && has_plain_shape(plot, kind)
-            features = features & ~CURVES | SOLID
-        elseif kind.pieces == EACH_POINT
-            features |= HARD
-            features & (RIM | CURVES | WRITTEN) == 0 && is_round(core, plot) && (features |= ROUND)
+    if kind.pieces in (EACH_POINT, EACH_SEGMENT) && features & WRITTEN == 0 && !is_picture
+        if plot.opaque && !soft && !goes_under && features & (PAINTED | PRESENCE) == 0 && !plot.overdraw && !plot.transparency
+            if features & (RIM | DASHES) == 0 && has_plain_shape(plot, kind)
+                features = features & ~CURVES | SOLID
+            else
+                features |= HARD
+                features & (RIM | CURVES | DASHES) == 0 && core.samples == 1 && is_round(core, plot) && (features |= ROUND)
+                ## The distance to the outline tells where the edges are.
+                features & CURVES != 0 && (features |= RIM)
+            end
+            core.smooths && plot.saves_edges && plot.shows_edges && (features |= EDGES)
         end
     end
     ## Through a sphere that is cut or mixes its colors without an order, its far side shows.
     plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
+    if kind.pieces in (EACH_FACE, EACH_PLACE) && core.smooths && !plot.fxaa
+        plot.opaque && !plot.overdraw && !plot.transparency && features & (PRESENCE | PAINTED) == 0 && (features |= SHARP)
+    end
     plot.transparency && (features |= SEE_THROUGH | TRANSPARENCY)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
         features |= LIT
@@ -395,9 +403,9 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way = plot.way)
     way == FARTHEST_FIRST && (features |= ORDERED)
     way == WITH_FEWER_POINTS && (features |= THINNED)
     goes_under && (features |= kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
-    kind.pieces == EACH_SEGMENT && features & (SOLID | UNDER) == 0 && (features |= HARD)
     features & (LIT | CUT) != 0 && (features |= WORLD)
-    kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? VOXELS_FEATURE : look(value_of(plot, kind, roles.algorithm))))
+    features & UNDER == 0 && (features |= sampled(core))
+    kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? Features(0) : look(value_of(plot, kind, roles.algorithm))))
     reads_texture(core, plot) && (features |= FROM_TEXTURE)
     return features
 end
@@ -521,6 +529,7 @@ function update!(core::At{Core}, plot::At{Plot})
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
+    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(!plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)
@@ -548,7 +557,8 @@ function update!(core::At{Core}, plot::At{Plot})
     pipeline == 0 && (pipeline = pipeline_for!(core, plot, kind, is_as_pixels(plot) ? PIXELS_SHADER : kind.shader, features))
     is_new = features & DASHES != 0 && make_room!(core, plot)
     has_selection(plot) && (is_new |= make_lists!(core, plot, plot.selection))
-    if pipeline != plot.pipeline || made != plot.drawn_with || is_new
+    is_new |= pipeline != plot.pipeline || made != plot.drawn_with
+    if is_new
         plot.pipeline, plot.drawn_with = pipeline, made
         group!(core, plot, kind, plot.group, pipeline, features)
         measures = TESTS | MEASURES | features & CUT
@@ -578,7 +588,7 @@ function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::
     list = empty!(core.resources)
     push!(list, core.figure.scenes[plot.scene].uniform)
     push!(list, plot.uniform)
-    if plot.shares && features == features_of(core, plot)
+    if plot.shares && (features ⊻ features_of(core, plot)) & ~SEE_THROUGH == 0
         ## The shader reads an array that the plot lacks for other plots only, so any array can take its place.
         for i in 1:length(kind.attributes)
             is_shared_array(kind, kind.attributes[i], features) && push!(list, array_of(core, plot, has_array(plot, i) ? i : kind.roles.position).buffer)
@@ -621,7 +631,7 @@ const MANY_LAYERS = 1000
 # Plots share a shader if they have the same *class*: their kind, and the way in which the graphics card joins their colors with those behind them.
 
 # The features that plots with one shader can differ in. Circles alone and plain shapes have no picture, no outline and no stroke,
-# and plain shapes need no code for sharp edges.
+# and plain shapes need no code for edges of any kind.
 function shares_of(kind::At{<:Kind}, features::Features)
     features & (ROUND | SOLID) == 0 && return kind.shares
     return kind.shares & ~(PICTURE | CURVES | RIM | (features & SOLID != 0 ? HARD : Features(0)))
@@ -646,7 +656,7 @@ function all_needs(kind::At{<:Kind}, features::Features)
     end
     return needs
 end
-class_of(plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool) = mixed(mixed(plot.kind % UInt64, features & ~(shares_of(kind, features) | PRESENCE)), UInt64(covers))
+class_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool) = mixed(mixed(plot.kind % UInt64, features & ~(shares_of(kind, features) | PRESENCE)), UInt64(covers) | UInt64(blend_of(core, plot, features, covers)) << 1)
 
 # Whether the plot can share a shader. A line with dashes can't, because it reads a buffer that others lack. Neither can a marker made of several triangles, because a browser
 # allows only 8 arrays. A long line has a shader of its own, because each corner would ask which parts apply: with an M1 Pro, a line of a million
@@ -666,7 +676,7 @@ end
 # A pipeline for this plot and all others of the figure that can share it.
 function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     has_many = covers_others(core, plot, features)
-    class, all = class_of(plot, kind, features, has_many), all_needs(kind, features)
+    class, all = class_of(core, plot, kind, features, has_many), all_needs(kind, features)
     with = needs_of(plot, kind, features)
     ## Code for plots that lack a feature is long only for these two. So each shared shader has the code for plots that lack any of the others.
     without = all & ~(with & (HARD | CURVES))
@@ -679,7 +689,8 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
         can_share(core, other, kind, its_features) || continue
         covers_its = covers_others(core, other, its_features)
         covers_its || (its_features &= ~ROUND)
-        class_of(other, kind, its_features, covers_its) == class || continue
+        ## Whether the plots change the depths is no part of the shader, so both kinds get one with the same text, which compiles once.
+        class_of(core, other, kind, its_features & ~SEE_THROUGH, covers_its) == class_of(core, plot, kind, features & ~SEE_THROUGH, has_many) || continue
         needs = needs_of(other, kind, its_features)
         with |= needs
         without |= all & ~needs & (HARD | CURVES)
@@ -721,7 +732,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
 end
 
 # A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
-covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot)
+covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on.
 counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 255
@@ -759,15 +770,15 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     depth = Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP
     if features & TRANSPARENCY != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = 4, depth, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = core.samples, depth, coverage, needed)
     elseif features & NUMBERS != 0
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, samples = 1, depth, has_runs, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, depth, has_runs, coverage, needed)
     elseif features & UNDER != 0
         fronts = features & COUNTS != 0
         depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, samples = 1, depth, has_runs)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, depth, has_runs)
     else
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, covers ? REPLACE : COVER),), topology, samples = 4, depth, has_runs, coverage, needed)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, blend_of(core, plot, features, covers)),), topology, samples = core.samples, depth, has_runs, coverage, needed)
     end
     return nothing
 end
@@ -842,50 +853,46 @@ function draw_groups!(core::At{Core})
         scene = figure.scenes[i]
         scene.parent == 0 && scene.clear && (clear = scene.color; break)
     end
+    clear = (clear[1], clear[2], clear[3], 1.0f0)
     groups = 0
     for group in figure.groups
         groups += has_plots(core, group)
     end
-    groups == 0 && return render!(list, Attachment(PICTURE_COLORS, SCREEN, true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+    groups == 0 && return render!(list, Attachment(frame_colors(core), true, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
     core.rounds > 0 && draw_round!(core, 1)
     drawn = 0
     for group in figure.groups
         has_plots(core, group) || continue
         drawn += 1
-        shown_in = drawn == groups ? UInt32(SCREEN) : NOTHING
-        transparency = has_plots(core, group, true)
-        last = transparency ? NOTHING : shown_in
         ## Plots that are drawn from their nearest piece on go on a texture of their own, which needs the depths of the others: see `order.jl`.
         ordering = find_order(core, group)
         goes_over = ordering > 0 && core.orderings[ordering].layers > 0
         is_split = goes_over && has_others(core, group)
         goes_over && !is_split && draw_nearest_first!(core, core.orderings[ordering], false)
-        resolved = is_split ? NOTHING : last
         if is_in_parts(core, group)
             drop_covered!(core, group)
-            render!(list, Attachment(PICTURE_COLORS, NOTHING, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+            render!(list, Attachment(frame_colors(core), drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
             draw!(core, group, HIDING_PASS)
             test_pieces!(core, group)
-            go_on!(core, group, resolved)
+            go_on!(core)
             draw!(core, group, MISSING_PASS)
-            draw!(core, group, MIXING_PASS; resolved)
+            draw!(core, group, MIXING_PASS)
         else
-            render!(list, Attachment(PICTURE_COLORS, last_round(core, group) > core.round ? NOTHING : resolved, drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
-            if has_layers(core, group)
+            render!(list, Attachment(frame_colors(core), drawn == 1, clear); depth = PICTURE_DEPTHS, far = 1.0f0)
+            if has_layers(core, group) || is_in_space(core, group)
                 draw!(core, group, HIDING_PASS)
-                draw!(core, group, MIXING_PASS; resolved)
+                draw!(core, group, MIXING_PASS)
             else
                 draw!(core, group)
             end
         end
-        draw_see_through!(core, group, ordering, is_split, last)
-        transparency && draw_transparent!(core, group, shown_in)
+        draw_see_through!(core, group, ordering, is_split)
+        has_plots(core, group, true) && draw_transparent!(core, group)
     end
     return nothing
 end
-# Draw on the frame again, after something else was drawn. Only the last time for a group, the samples go into the texture `resolved`.
-go_on!(core::At{Core}, group::Group, resolved::UInt32) =
-    render!(core.commands, Attachment(PICTURE_COLORS, last_round(core, group) > core.round ? NOTHING : resolved, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = PICTURE_DEPTHS)
+# Draw on the frame again, after something else was drawn.
+go_on!(core::At{Core}) = render!(core.commands, Attachment(frame_colors(core), false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = PICTURE_DEPTHS)
 # Whether a plot of a scene in the group belongs to it.
 is_in(group::Group, scene::At{Scene}, plot::At{Plot}) = group.raised == (scene.parent == 0 && plot.height > RAISED)
 # `transparency` asks only for plots that `draw_transparent!` draws.
@@ -902,6 +909,20 @@ function has_plots(core::At{Core}, group::Group, transparency::Bool = false)
     return false
 end
 
+# Whether the depth alone decides what is in front of the plots that hide something, so that they can come before those with soft edges. A soft edge keeps
+# its depth, and what is drawn later behind it would be missing there.
+function is_in_space(core::At{Core}, group::Group)
+    figure = core.figure
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            is_in(group, scene, plot) && is_drawn(core, scene, plot) && hides(core, plot) && looks_along_axis(scene, plot) && return false
+        end
+    end
+    return true
+end
 # Whether the plots of the group have layers: see `large.jl`.
 function has_layers(core::At{Core}, group::Group)
     figure = core.figure
@@ -944,10 +965,33 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     return hides(core, plot) == (pass == HIDING_PASS)
 end
 
-function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]); resolved::UInt32 = NOTHING)
-    for i in core.figure.order
-        scene = core.figure.scenes[i]
-        scene.group == group.scene && is_shown(core, scene) && draw!(core, group, scene, area, pass, resolved)
+# In a 2D axis, a plot with soft edges has to come after all that lies behind it, also in other scenes: the frame of an axis after the contents. So flat plots
+# are drawn from the back to the front.
+function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]))
+    figure, ranked = core.figure, empty!(core.ranked)
+    ## With layers, the last plot comes first, so that the graphics card skips what it hides.
+    backwards = pass == HIDING_PASS && has_layers(core, group)
+    are_flat = backwards || pass in (OPAQUE_PASS, MIXING_PASS)
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene && is_shown(core, scene) && !is_empty(overlap(on_screen(core, place(core, scene.shown)), area)) || continue
+        scene.drawn_round = 0
+        for k in scene.plots
+            plot = figure.plots[k]
+            is_in(group, scene, plot) && is_in(pass, core, plot) && is_drawn(core, scene, plot) || continue
+            depth = are_flat ? flat_depth(scene, plot) : 0.0
+            are_flat &= depth >= 0
+            n = length(ranked) + 1
+            push!(ranked, Ranked(backwards ? depth : -depth, backwards ? -n : n, k))
+        end
+    end
+    are_flat && sort_list!(ranked, core.spare_ranked)
+    before = 0
+    for one in ranked
+        plot = figure.plots[one.number]
+        plot.scene == before || viewport!(core, figure.scenes[plot.scene], area)
+        before = plot.scene
+        draw!(core, plot, area, pass)
     end
     return nothing
 end
@@ -956,53 +1000,42 @@ function viewport!(core::At{Core}, scene::At{Scene}, area::Rectangle = (0, 0, co
     x, y, width, height = on_screen(core, place(core, scene.area))
     return viewport!(core.commands, x, y, width, height, overlap(on_screen(core, place(core, scene.shown)), area))
 end
-function draw!(core::At{Core}, group::Group, scene::At{Scene}, area::Rectangle, pass::Pass, resolved::UInt32)
-    is_empty(overlap(on_screen(core, place(core, scene.shown)), area)) && return nothing
-    viewport!(core, scene, area)
-    round = 0
-    ## With layers, the last plot comes first, so that the graphics card skips what it hides.
-    count = length(scene.plots)
-    backwards = pass == HIDING_PASS && has_layers(core, group)
-    for n in 1:count
-        plot = core.figure.plots[scene.plots[backwards ? count + 1 - n : n]]
-        is_in(group, scene, plot) && is_in(pass, core, plot) && is_drawn(core, scene, plot) || continue
-        kind = KINDS[plot.kind]
-        pieces = count_pieces(core, plot)
-        if is_as_pixels(plot)
-            draw_pixels!(core, plot, kind, pass == NUMBERS_PASS ? NUMBERS : Features(0))
-            continue
-        elseif plot.way == NEWEST_FIRST && pass != NUMBERS_PASS
-            ## The plots of a round are on one texture.
-            plot.round == round && continue
-            round = plot.round
-            if round != core.round
-                draw_round!(core, round)
-                go_on!(core, group, resolved)
-                viewport!(core, scene, area)
-            end
-            draw!(core.commands, newest_pipeline!(core), NEWEST_GROUP, 3, 1, layer_of(plot))
-            continue
-        elseif plot.way != ALL_PIECES && pass != NUMBERS_PASS
-            draw_selected!(core, plot, kind, pass)
-            continue
+function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
+    kind = KINDS[plot.kind]
+    pieces = count_pieces(core, plot)
+    if is_as_pixels(plot)
+        return draw_pixels!(core, plot, kind, pass == NUMBERS_PASS ? NUMBERS : Features(0))
+    elseif plot.way == NEWEST_FIRST && pass != NUMBERS_PASS
+        ## The plots of a round are on one texture.
+        scene = core.figure.scenes[plot.scene]
+        plot.round == scene.drawn_round && return nothing
+        scene.drawn_round = plot.round
+        if plot.round != core.round
+            draw_round!(core, plot.round)
+            go_on!(core)
+            viewport!(core, scene, area)
         end
-        pipeline, own_group = plot.pipeline, plot.group
-        if pass == NUMBERS_PASS
-            features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES) | NUMBERS
-            ## A marker is a rectangle here, but a line keeps its shape.
-            kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
-            pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
-            own_group = plot.numbers_group
-            group!(core, plot, kind, own_group, pipeline, features)
-        end
-        if kind.pieces == EACH_FACE
-            draw_indexed!(core.commands, pipeline, own_group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
-        elseif has_triangles(core, plot, kind)
-            faces = array_of(core, plot, kind.roles.faces)
-            draw_indexed!(core.commands, pipeline, own_group, faces.buffer, 3 * length(faces), pieces)
-        else
-            draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces == EACH_POINT ? 4 : corners_of(core, plot, kind), pieces)
-        end
+        draw!(core.commands, newest_pipeline!(core), NEWEST_GROUP, 3, 1, layer_of(plot))
+        return nothing
+    elseif plot.way != ALL_PIECES && pass != NUMBERS_PASS
+        return draw_selected!(core, plot, kind, pass)
+    end
+    pipeline, own_group = plot.pipeline, plot.group
+    if pass == NUMBERS_PASS
+        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | EDGES | SAMPLES) | NUMBERS
+        ## A marker is a rectangle here, but a line keeps its shape.
+        kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
+        pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
+        own_group = plot.numbers_group
+        group!(core, plot, kind, own_group, pipeline, features)
+    end
+    if kind.pieces == EACH_FACE
+        draw_indexed!(core.commands, pipeline, own_group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
+    elseif has_triangles(core, plot, kind)
+        faces = array_of(core, plot, kind.roles.faces)
+        draw_indexed!(core.commands, pipeline, own_group, faces.buffer, 3 * length(faces), pieces)
+    else
+        draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces == EACH_POINT ? 4 : corners_of(core, plot, kind), pieces)
     end
     return nothing
 end
@@ -1018,11 +1051,13 @@ end
 @noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
-    group, offset = is_first ? plot.group : selection.rest, is_first ? 0 : 20
+    pipeline, group = plot.pipeline, plot.group
+    offset = is_first ? 0 : 20
+    is_first || (group = selection.rest)
     if has_triangles(core, plot, kind)
-        draw_indexed_indirect!(core.commands, plot.pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)
+        draw_indexed_indirect!(core.commands, pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)
     else
-        draw_indirect!(core.commands, plot.pipeline, group, selection.draws, offset)
+        draw_indirect!(core.commands, pipeline, group, selection.draws, offset)
     end
     return nothing
 end
@@ -1038,30 +1073,88 @@ end
 #
 # `together.wgsl` then divides the sum by its weights, and lays this mean color over the picture. This is the method of McGuire
 # and Bavoil, "Weighted Blended Order-Independent Transparency" (2013).
-@noinline function draw_transparent!(core::At{Core}, group::Group, shown_in::UInt32)
+@noinline function draw_transparent!(core::At{Core}, group::Group)
     list = core.commands
     pipeline = together_pipeline!(core)
     if core.sum_size != core.size
         core.sum_size = core.size
-        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
-        texture!(list, SUM_HIDES, core.size..., R8; samples = 4, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, SUM_COLORS, core.size..., RGBA16; samples = core.samples, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
+        texture!(list, SUM_HIDES, core.size..., R8; samples = core.samples, usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME)
         group!(list, TOGETHER_GROUP, pipeline, Level(SUM_COLORS, 0), Level(SUM_HIDES, 0))
     end
-    render!(list, Attachment(SUM_COLORS, NOTHING, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)), Attachment(SUM_HIDES, NOTHING, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)); depth = PICTURE_DEPTHS)
+    render!(list, Attachment(SUM_COLORS, true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)), Attachment(SUM_HIDES, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)); depth = PICTURE_DEPTHS)
     draw!(core, group, TRANSPARENCY_PASS)
-    render!(list, Attachment(PICTURE_COLORS, shown_in, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
+    render!(list, Attachment(frame_colors(core), false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
     draw!(list, pipeline, TOGETHER_GROUP, 3)
     return nothing
 end
 
-function together_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(TRANSPARENCY))
+# If the frame has edges to smooth, or four colors in each pixel, it goes on a texture first, which `smooth.wgsl` puts on the screen. Otherwise it goes straight
+# on the screen.
+frame_colors(core::At{Core}) = core.smooths || core.samples > 1 ? PICTURE_COLORS : UInt32(SCREEN)
+function choose_smoothing!(core::At{Core}, figure::At{Figure})
+    smooths, samples = false, 1
+    for plot in figure.plots
+        plot.exists && plot.visible || continue
+        smooths |= plot.fxaa || plot.saves_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
+        plot.msaa && (samples = 4)
+    end
+    ## Four colors in each pixel are smooth edges already.
+    smooths &= samples == 1
+    (smooths, samples) == (core.smooths, core.samples) && return nothing
+    core.smooths, core.samples = smooths, samples
+    foreach(plot -> (plot.changed = true), figure.plots)
+    return make_frame!(core)
+end
+function make_frame!(core::At{Core})
+    list, samples = core.commands, core.samples
+    usage = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
+    texture!(list, PICTURE_DEPTHS, core.frame_size..., DEPTH32; samples, usage)
+    if frame_colors(core) == PICTURE_COLORS
+        texture!(list, PICTURE_COLORS, core.frame_size..., SCREEN_FORMAT; samples, usage)
+        group!(list, SMOOTH_GROUP, smooth_pipeline!(core), Level(PICTURE_COLORS, 0))
+    else
+        drop_group!(list, SMOOTH_GROUP)
+        drop_texture!(list, PICTURE_COLORS)
+    end
+    ## These read the depths, or lie beside them.
+    core.sum_size, core.has_deep_group, core.has_deep_over_group = (0, 0), false, false
+    core.farthest_size == core.frame_size && group_farthest!(core)
+    return nothing
+end
+# The feature of all shaders that draw on the frame or read it.
+sampled(core::At{Core}) = core.samples > 1 ? SAMPLES : Features(0)
+# How the colors of a plot join those behind them, and what that does to the alpha of the frame: see `smooth.wgsl`.
+function blend_of(core::At{Core}, plot::At{Plot}, features::Features, covers::Bool)
+    features & (EDGES | SHARP) != 0 && return REPLACE
+    stays_as_it_is(core, plot, features) && return LEAVE_ALONE
+    covers && return REPLACE
+    return can_hide(core, plot) ? COVER : COVER_COLORS
+end
+# Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture that has to stay sharp.
+function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
+    has_edges = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING)
+    return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
+end
+function smooth_pipeline!(core::At{Core})
+    known = find(core.pipelines, UInt64(1) << 63 | sampled(core))
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(TRANSPARENCY), Int(id))
-    text!(empty!(core.shader), TOGETHER, Features(0))
-    pipeline!(core.commands, id, core.shader, (Binding(READS_SAMPLES, FRAGMENT), Binding(READS_SAMPLES, FRAGMENT));
-        targets = (Target(SCREEN_FORMAT, COVER),), topology = TRIANGLES, samples = 4)
+    put!(core.pipelines, UInt64(1) << 63 | sampled(core), Int(id))
+    text!(empty!(core.shader), SMOOTH, sampled(core))
+    pipeline!(core.commands, id, core.shader, (Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
+    return id
+end
+
+function together_pipeline!(core::At{Core})
+    known = find(core.pipelines, UInt64(TRANSPARENCY | sampled(core)))
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, UInt64(TRANSPARENCY | sampled(core)), Int(id))
+    text!(empty!(core.shader), TOGETHER, sampled(core))
+    reads = Binding(core.samples > 1 ? READS_SAMPLES : READS_TEXTURE, FRAGMENT)
+    pipeline!(core.commands, id, core.shader, (reads, reads);
+        targets = (Target(SCREEN_FORMAT, COVER_COLORS),), topology = TRIANGLES, samples = core.samples)
     return id
 end
 
@@ -1090,10 +1183,10 @@ function draw_numbers!(core::At{Core}, width::Int, height::Int, px::Float32, are
         texture!(list, PIECE_DEPTHS, width, height, DEPTH32)
     end
     nothing_there = (0.0f0, 0.0f0, 0.0f0, 0.0f0)
-    render!(list, Attachment(PIECE_NUMBERS, NOTHING, true, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
+    render!(list, Attachment(PIECE_NUMBERS, true, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
     for group in figure.groups
         has_plots(core, group) || continue
-        render!(list, Attachment(PIECE_NUMBERS, NOTHING, false, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
+        render!(list, Attachment(PIECE_NUMBERS, false, nothing_there); depth = PIECE_DEPTHS, far = 1.0f0)
         draw!(core, group, NUMBERS_PASS, area)
     end
     finish!(list)

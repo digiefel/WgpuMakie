@@ -111,17 +111,21 @@ end
 # Where the messages of a description end, and its arrays begin.
 messages(bytes) = 4 + Int(only(reinterpret(UInt32, bytes[1:4])))
 
-for figure in (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)
+# Each figure with the default settings, and with four samples in each pixel those that read the depths of others.
+figures = [figure => (;) for figure in (lines_and_letters, pictures_and_points, depths, sorted_by_depth, large_plots, spheres, fast_pixels, large_fast_pixels)]
+with_samples = [figure => (; gbaa = false, fxaa = false, msaa = true) for figure in (lines_and_letters, depths, sorted_by_depth, large_plots)]
+for (figure, smoothing) in [figures; with_samples]
+    name = isempty(smoothing) ? "$figure" : "msaa_$figure"
     fig, change! = figure()
-    description, picture = Description(), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
+    description, picture = Description(; smoothing...), Desktop.Picture(DEVICE, 2 .* widths(viewport(fig.scene)[])...)
     drawing = Desktop.Figure(DEVICE, picture)
     for step in 0:1
         step == 1 && change!()
         bytes = with_arrays(describe!(description, fig), description.new_arrays)
-        write(joinpath(FOLDER, "$figure-$step.description"), bytes)
+        write(joinpath(FOLDER, "$name-$step.description"), bytes)
         Desktop.tell!(drawing, bytes, description.new_arrays; last = messages(bytes))
         Desktop.draw!(drawing, picture, 2)
-        write(joinpath(FOLDER, "$figure-$step.pixels"), Desktop.pixels(picture))
+        write(joinpath(FOLDER, "$name-$step.pixels"), Desktop.pixels(picture))
     end
 end
 

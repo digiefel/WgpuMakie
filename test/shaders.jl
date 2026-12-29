@@ -86,13 +86,14 @@ end
         "voxels" => deep(scene -> voxels!(scene, -1 .. 1, -1 .. 1, -1 .. 1, rand(4, 4, 4))),
     )
     @testset "$name" for (name, (fig, _)) in kinds
-        before = copy(picture(fig))
+        ## `smooth.wgsl` mixes pixels at edges after the function gave them their colors.
+        before = copy(picture(fig; fxaa = false))
         animation = WgpuMakie.play!(fig, Animation(pixels = red_and_blue_change_places))
-        after = copy(picture(fig))
+        after = copy(picture(fig; fxaa = false))
         @test after != before
         @test nearly(after, painted(color -> (color[3], color[2], color[1], color[4]), before))
         close(animation)
-        @test picture(fig) == before
+        @test picture(fig; fxaa = false) == before
     end
 
     @testset "Many markers `FastPixel()`" begin

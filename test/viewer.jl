@@ -14,9 +14,9 @@ struct TestViewer
     figure::Desktop.Figure
     picture::Desktop.Picture
 end
-function TestViewer(fig; px = 1)
+function TestViewer(fig; px = 1, smoothing...)
     picture = Desktop.Picture(DEVICE, (px .* size(fig.scene))...)
-    return TestViewer(Description(), Desktop.Figure(DEVICE, picture), picture)
+    return TestViewer(Description(; smoothing...), Desktop.Figure(DEVICE, picture), picture)
 end
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
@@ -24,9 +24,11 @@ function draw!(viewer::TestViewer, fig; px = 1)
     bytes = copy(describe!(viewer.description, fig))
     Desktop.tell!(viewer.figure, bytes, viewer.description.new_arrays)
     Desktop.draw!(viewer.figure, viewer.picture, px)
-    return (; picture = Desktop.pixels(viewer.picture), bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
+    ## The opacity of a frame shows nowhere, and only tells `smooth.wgsl` which edges are soft already.
+    colors = map(((r, g, b, _),) -> (r, g, b, 0xff), Desktop.pixels(viewer.picture))
+    return (; picture = colors, bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
-picture(fig; px = 1) = draw!(TestViewer(fig; px), fig; px).picture
+picture(fig; px = 1, smoothing...) = draw!(TestViewer(fig; px, smoothing...), fig; px).picture
 
 rgb(color) = round.(Int, 255 .* (Makie.red(color), Makie.green(color), Makie.blue(color)))
 is_color(pixel, color) = maximum(abs.(Int.(pixel[1:3]) .- rgb(Makie.to_color(color)))) <= 3
@@ -351,8 +353,8 @@ end
         fig, scene = pixels_scene()
         values = Observable([Float32(sin(i) * cos(j) + k / 4) for i in 1:6, j in 1:5, k in 1:4])
         volume!(scene, 0 .. 100, 0 .. 100, 0 .. 100, values; algorithm = :mip, colorrange = (0, 2))
-        ## The library lets the graphics card mix them if it can, and a core in this session doesn't.
-        by_card, by_shader = TestViewer(fig), OpenViewer(fig, 0)
+        ## The library lets the graphics card mix them if it can, and a core in this session doesn't. FXAA is off, because a rounded value can decide whether it finds an edge.
+        by_card, by_shader = TestViewer(fig; fxaa = false), OpenViewer(fig, 0; fxaa = false)
         ## Each of these changes the values, and the last one also the sides.
         for change in (identity, reverse, v -> permutedims(v, (3, 1, 2)))
             values[] = change(values[])
@@ -952,15 +954,15 @@ end
     t = range(0, 1; length = count)
     walk = cumsum(randn(Makie.Random.Xoshiro(1), count))
     for (name, points) in ("a smooth curve" => Point2f.(t, sin.(20t)), "a random walk" => Point2f.(t, walk)), linewidth in (1.5, 6)
-        ## A line in one color, drawn whole, shows which pixels it covers.
-        frames = map((:black, fill(RGBAf(0, 0, 0, 1), count))) do color
+        ## A line in one color, drawn whole, shows which pixels it covers. It is not quite opaque, so that it has soft edges as the other one does.
+        frames = map(((:black, 0.99), fill(RGBAf(0, 0, 0, 1), count))) do color
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             hidedecorations!(ax)
             lines!(ax, points; color, linewidth)
             ## The segments of the first line have round ends, so the ends of the two lines differ. They lie outside.
             xlims!(ax, 0.05, 0.95)
-            viewer = color == :black ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
+            viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
             copy(draw!(viewer, fig))
         end
         @testset "$name, $linewidth wide" begin
@@ -1066,11 +1068,11 @@ end
             "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
             "on a ball" => space((; markersize = 8)),
         )
-        one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, count)
+        one, other = (OpenViewer(fig, fewest; msaa = true) for fewest in (typemax(Int), count))
         for k in 0:2
             k > 0 && move!(k)
             seen, expected = draw!(other, fig), draw!(one, fig)
-            ## A marker that is left out sticks out by at most half a pixel to each side.
+            ## A marker that is left out sticks out by at most half a pixel to each side, which four samples can show.
             differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
             @test differ < 0.001 * length(seen)
             visible, missing = first(count_drawn(other))
@@ -1220,6 +1222,13 @@ end
     end
 end
 
+@testset "A line in 3D is as wide with hard edges as with soft ones" begin
+    fig = Figure(size = (300, 200))
+    lines!(LScene(fig[1, 1]; show_axis = false), [Point3f(t, 0.3t, 0.2t) for t in range(0, 1; length = 2000)]; color = :black, linewidth = 7)
+    soft, hard = (sum(pixel -> 1 - pixel[1] / 255, draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000))
+    @test soft ≈ hard rtol = 0.02
+end
+
 @testset "Many circles in one plot look the same as in several plots" begin
     count = 150_000
     points, colors = rand(Makie.Random.Xoshiro(1), Point2f, count), rand(Makie.Random.Xoshiro(2), RGBf, count)
@@ -1296,11 +1305,11 @@ end
     @test darkness ≈ 0.5 * 7 atol = 0.05
 end
 
-@testset "Six axes need no more shaders than two" begin
+@testset "Six axes need no more shaders than two: $Kind" for Kind in (Axis, LScene)
     count_shaders(axes) = begin
         fig = Figure(size = (900, 600))
         for i in 1:axes
-            ax = Axis(fig[fldmod1(i, 3)...])
+            ax = Kind(fig[fldmod1(i, 3)...])
             lines!(ax, 1:20, rand(20); color = isodd(i) ? :red : (:blue, 0.5))
             lines!(ax, 1:20, rand(20); color = isodd(i) ? (:red, 0.5) : :blue)
             scatter!(ax, 1:20, rand(20); color = isodd(i) ? (1:20) : :green, marker = isodd(i) ? :circle : :star5)
@@ -1351,4 +1360,120 @@ end
     (small, few), (large, many) = described(10), described(1_000_000)
     @test large == small
     @test many - few == 999_990 * sizeof(Point2f)
+end
+
+@testset "The user chooses what smooths the edges of a $name" for (name, plot!) in (
+        "line" => (ax, z, options) -> lines!(ax, [Point3f(-0.9, -0.5, 0), Point3f(0.2, 0.8, z), Point3f(0.9, -0.7, 0)]; linewidth = 5, options...),
+        "marker" => (ax, z, options) -> scatter!(ax, [Point3f(-0.5, 0, 0), Point3f(0.5, 0.1, z)]; markersize = 40, options...),
+        "mesh" => (ax, z, options) -> mesh!(ax, [Point3f(-0.9, -0.5, 0), Point3f(0.2, 0.8, z), Point3f(0.9, -0.7, 0)], [1 2 3]; shading = NoShading, options...),
+    )
+    for (space, z) in ((:plane, 0), (:space, 0.5)), color in (:black, (:black, 0.5))
+        fig = Figure(size = (100, 100))
+        ax = space == :plane ? Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = Makie.campixel!) : LScene(fig[1, 1]; show_axis = false)
+        space == :plane && Makie.scale!(ax, 1, 1)
+        plot = plot!(ax, z, (; color))
+        space == :plane && (Makie.translate!(plot, 50, 50, 0); Makie.scale!(plot, 40, 40, 1))
+        ## Smooth edges have more colors than that of the plot and that of the background.
+        mixed(; smoothing...) = length(unique(pixel -> (Int(pixel[1]) + 4) ÷ 8, picture(fig; (; gbaa = false, fxaa = false, msaa = false, smoothing...)...))) > 2
+        @test !mixed()
+        @test mixed(gbaa = true) == (name != "mesh")
+        @test mixed(fxaa = true)
+        @test mixed(msaa = true)
+    end
+end
+
+@testset "A line of a quarter of a pixel has no gaps" begin
+    for space in (:plane, :space), color in (:black, (:black, 0.5)), smoothing in ((; gbaa = true), (; gbaa = false), (; gbaa = false, fxaa = false))
+        fig, scene = pixels_scene()
+        lines!(scene, [Point3f(5, 40.2, 0), Point3f(95, 60.4, space == :plane ? 0 : 1)]; linewidth = 0.25, color)
+        seen = picture(fig; smoothing...)
+        @test all(column -> any(pixel -> pixel[1] < 250, column), (view(seen, i, :) for i in 10:90))
+        ## With `gbaa`, the line gives each column a quarter of its color, a bit more because it is slanted.
+        ink = sum(pixel -> 1 - pixel[1] / 255, view(seen, 10:90, :)) / 81
+        smoothing.gbaa && @test ink ≈ 0.25 * hypot(90, 20.2) / 90 * (color == :black ? 1 : 0.5) rtol = 0.15
+    end
+end
+
+@testset "The edges of a mesh are smooth unless `fxaa` is off" begin
+    draw(; everywhere = true, options...) = begin
+        fig, scene = pixels_scene()
+        mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = :black, options...)
+        return picture(fig; fxaa = everywhere)
+    end
+    count_mixed(seen) = count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), seen)
+    @test count_mixed(draw()) > 100
+    @test count_mixed(draw(; fxaa = false)) == count_mixed(draw(; everywhere = false)) == 0
+    ## Half of the pixels at an edge get darker, and the others get lighter.
+    ink(seen) = sum(pixel -> 1 - pixel[1] / 255, seen)
+    @test ink(draw()) ≈ ink(draw(; fxaa = false)) rtol = 0.01
+    ## The edge shows by its color alone, because this red and this green are equally bright.
+    fig, scene = pixels_scene()
+    poly!(scene, Rect2f(0, 0, 100, 100); color = RGBf(0, 0.5, 0))
+    mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = RGBf(1, 0, 0))
+    @test count(pixel -> 10 < pixel[1] < 245, picture(fig)) > 100
+end
+
+@testset "A line without a width leaves the edges of a mesh smooth, and the cells of a heatmap stay sharp" begin
+    slope = [Point2f(10, 10), Point2f(90, 23)]
+    count_mixed(plot!) = (fig_scene = pixels_scene(); plot!(fig_scene[2]); count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), picture(fig_scene[1])))
+    alone = count_mixed(scene -> mesh!(scene, [slope..., Point2f(90, 80)], [1 2 3]; color = :black))
+    @test count_mixed(scene -> (mesh!(scene, [slope..., Point2f(90, 80)], [1 2 3]; color = :black); lines!(scene, slope; linewidth = 0))) == alone > 50
+    @test count_mixed(scene -> band!(scene, [10, 90], [10, 23], [60, 73]; color = :black)) > 50
+    @test count_mixed(scene -> heatmap!(scene, 10:20:90, 10:20:90, [Float32(isodd(i + j)) for i in 1:4, j in 1:4]; colormap = [:black, :white])) == 0
+end
+
+@testset "The edge of a mesh is smooth at every angle" begin
+    ## At exactly 45 degrees, the frame has the same steps wherever the edge cuts the pixels, so nothing there tells how much it covers.
+    for angle in 2:5:177
+        ## A rectangle around the center covers half of the scene.
+        fig, scene = pixels_scene()
+        along, across = 200 .* reverse(sincosd(angle)), 200 .* (-sind(angle), cosd(angle))
+        mesh!(scene, [Point2f(50.2, 50.3) .+ p for p in (along, .-along, .-along .+ across, along .+ across)], [1 2 3; 1 3 4]; color = :black)
+        ## The exact picture: the mean of 8 x 8 pixels.
+        large = picture(fig; px = 8, fxaa = false)
+        exact = [sum(pixel -> pixel[1] / 255, @view large[8i-7:8i, 8j-7:8j]) / 64 for i in 1:100, j in 1:100]
+        at_edge = [p for p in CartesianIndices((3:98, 3:98)) if 0.01 < exact[p] < 0.99]
+        differs(seen) = sqrt(sum(p -> (seen[p][1] / 255 - exact[p])^2, at_edge) / length(at_edge))
+        @test differs(picture(fig)) < differs(picture(fig; fxaa = false)) / 2
+    end
+end
+
+@testset "A bar keeps its sharp corners" begin
+    fig, scene = pixels_scene()
+    poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)
+    seen = picture(fig)
+    @test count_color(seen, :blue) == 40 * 50
+    @test count_color(seen, :white) == 100 * 100 - 40 * 50
+end
+
+@testset "No background shows between the contents of an axis and its frame" begin
+    fig = Figure(size = (200, 200))
+    ax = Axis(fig[1, 1]; spinewidth = 2.5)
+    heatmap!(ax, zeros(2, 2); colormap = [:black, :black], colorrange = (0, 1))
+    seen = picture(fig)
+    middle = [pixel[1] for pixel in seen[:, 100]]
+    dark = findall(<(20), middle)
+    @test length(dark) > 100
+    @test all(<(20), middle[first(dark):last(dark)])
+end
+
+@testset "The pixels of a heatmap are not smoothed" begin
+    ## The background of the axis is a polygon, whose edges are smoothed.
+    fig = Figure(size = (200, 200))
+    heatmap!(Axis(fig[1, 1]), [isodd(i * j) for i in 1:50, j in 1:50])
+    @test picture(fig) == picture(fig; fxaa = false)
+end
+
+@testset "In 3D, a line in front of a surface looks the same whichever is drawn first" begin
+    draws = (ax -> lines!(ax, [Point3f(1, -1, -1), Point3f(1, 1, 0.7)]; color = :black, linewidth = 6),
+        ax -> mesh!(ax, Rect3f(Point3f(-1), Vec3f(1.5)); color = :red))
+    pictures = map((draws, reverse(draws))) do draws
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        foreach(draw! -> draw!(ax), draws)
+        cam3d!(ax.scene; eyeposition = Vec3f(5, 1, 2), lookat = Vec3f(0), center = false)
+        picture(fig)
+    end
+    ## A pixel that the line covers to 99 % counts as full, which leaves out up to 3 of 255 of what is behind.
+    @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(pictures...)) <= 3
 end
