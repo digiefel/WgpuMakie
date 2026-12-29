@@ -127,13 +127,14 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
 }
 //#else
 //#if SECOND
-// Empty the tiles of the last frame. Each invocation empties a row of a tile.
-@compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_index) local: u32) {
-  let row = TILE * tile.y + local;
-  let number = number_of(tile.xy);
-  if (pixels[number] != 0 && row < grid_size().y) {
-    let start = row * grid_size().x;
-    for (var i = start + TILE * tile.x; i < start + min(TILE * tile.x + TILE, grid_size().x); i++) {
+// Empty the tiles of the last frame.
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) tile: vec3u) {
+  if (any(tile.xy >= tile_grid()) || pixels[number_of(tile.xy)] == 0) { return; }
+  pixels[number_of(tile.xy)] = 0;
+  let first = TILE * tile.xy;
+  let end = min(first + TILE, grid_size());
+  for (var y = first.y; y < end.y; y++) {
+    for (var i = y * grid_size().x + first.x; i < y * grid_size().x + end.x; i++) {
       pixels[i] = 0;
       pixels[pixel_count() + i] = 0;
       //#if SPREADS
@@ -141,9 +142,6 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
       //#end
     }
   }
-  storageBarrier();
-  workgroupBarrier();
-  if (local == 0) { pixels[number] = 0; }
 }
 //#else
 fn number_at(i: u32) -> u32 {
@@ -185,6 +183,7 @@ fn nearest_at(along: u32, line: u32) -> vec2u {
   return vec2u(i, number_at(i));
 }
 var<private> from_before: array<vec2u, LONGEST_SIDE + 1>;
+// Each invocation takes a part as long as a marker of all the lines in a row of tiles. To start one takes time even if its tiles are empty, so there are few.
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   //#if DOWN
   let side = sides_of_all().y;
@@ -194,17 +193,21 @@ var<private> from_before: array<vec2u, LONGEST_SIDE + 1>;
   let ends = grid_size();
   //#end
   let start = id.x * side;
-  if (start >= ends.x || id.y >= ends.y) { return; }
-  if (!is_touched(cell_at(start, id.y)) && !is_touched(cell_at(min(start + side, ends.x) - 1, id.y))) { return; }
-  var nearest = nearest_at(start, id.y);
+  let first = TILE * id.y;
+  if (start >= ends.x || first >= ends.y) { return; }
+  if (!is_touched(cell_at(start, first)) && !is_touched(cell_at(min(start + side, ends.x) - 1, first))) { return; }
+  for (var line = first; line < min(first + TILE, ends.y); line++) { spread(start, line, side, ends.x); }
+}
+fn spread(start: u32, line: u32, side: u32, end: u32) {
+  var nearest = nearest_at(start, line);
   from_before[side] = nearest;
   for (var k = side - 1; k > 0; k--) {
     from_before[k] = from_before[k + 1];
-    if (start > 0) { from_before[k] = nearer(from_before[k], nearest_at(start - side + k, id.y)); }
+    if (start > 0) { from_before[k] = nearer(from_before[k], nearest_at(start - side + k, line)); }
   }
-  for (var k = 0u; k < side && start + k < ends.x; k++) {
-    if (k > 0) { nearest = nearer(nearest, nearest_at(start + k, id.y)); }
-    let cell = cell_at(start + k, id.y);
+  for (var k = 0u; k < side && start + k < end; k++) {
+    if (k > 0) { nearest = nearer(nearest, nearest_at(start + k, line)); }
+    let cell = cell_at(start + k, line);
     let found = nearer(nearest, from_before[k + 1]);
     //#if DOWN
     let steps = (cell - found.x) / grid_size().x * 16;

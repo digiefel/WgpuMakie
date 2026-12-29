@@ -978,7 +978,7 @@ end
             shares_with(core, scene, figure.plots[m], k) && clear!(list, figure.plots[m].selection.bits)
         end
         compute!(list)
-        dispatch!(list, pipeline_for!(core, holder, KINDS[holder.kind], PIXELS_SHADER, pixel_features(core, holder) | SECOND), holder.selection.test, pixel_tiles(core, scene)...)
+        dispatch!(list, pipeline_for!(core, holder, KINDS[holder.kind], PIXELS_SHADER, pixel_features(core, holder) | SECOND), holder.selection.test, map(tiles -> cld(tiles, 8), pixel_tiles(core, scene))...)
         for step in (FIRST, FIRST | SECOND), m in scene.plots
             plot = figure.plots[m]
             shares_with(core, scene, plot, k) || continue
@@ -988,10 +988,11 @@ end
         if holder.way == SPREAD_AS_PIXELS
             kind, features = KINDS[holder.kind], pixel_features(core, holder)
             width, height = pixels_of(core, scene)
+            columns, rows = pixel_tiles(core, scene)
             sides = sides_of(core, scene, holder)
             blocks(length, side) = cld(cld(length, max(unsafe_trunc(Int, side), 1)), 8)
-            dispatch!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | THIRD), holder.selection.test, blocks(width, sides[1]), cld(height, 8))
-            dispatch!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | THIRD | DOWN), holder.selection.test, blocks(height, sides[2]), cld(width, 8))
+            dispatch!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | THIRD), holder.selection.test, blocks(width, sides[1]), cld(rows, 8))
+            dispatch!(list, pipeline_for!(core, holder, kind, PIXELS_SHADER, features | THIRD | DOWN), holder.selection.test, blocks(height, sides[2]), cld(columns, 8))
         end
         for m in scene.plots
             plot = figure.plots[m]
