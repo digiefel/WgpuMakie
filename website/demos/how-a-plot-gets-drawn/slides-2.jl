@@ -191,10 +191,10 @@ const COMMANDS = with_theme(THEME) do
 end
 println(length(COMMANDS), " commands")
 # What each command draws, in the order of the list: the arguments of DRAW are a pipeline, a group, the corners of a piece, the number of pieces, and the first piece.
-# The commands after the last DRAW draw nothing, so how many there are doesn't matter here.
-const PARTS = ["", "", "background", "3 lines of the grid", "3 lines of the grid", "4 letters", "8 letters", "3 ticks", "3 ticks", "1 line", "1 line", "", "40 markers"]
-@assert [name for (name, _) in COMMANDS[eachindex(PARTS)]] == ["RENDER"; "VIEWPORT"; "DRAW_INDEXED"; fill("DRAW", 8); "VIEWPORT"; "DRAW"]
-@assert [a[4] for (name, a) in COMMANDS if name == "DRAW"] == [3, 3, 4, 8, 3, 3, 1, 1, 40]
+# The last DRAW puts the finished picture on the screen and smooths the edges in it.
+const PARTS = ["", "", "background", "3 lines of the grid", "3 lines of the grid", "4 letters", "8 letters", "", "40 markers", "", "3 ticks", "3 ticks", "1 line", "1 line", "", "smooth edges"]
+@assert [name for (name, _) in COMMANDS[eachindex(PARTS)]] == ["RENDER"; "VIEWPORT"; "DRAW_INDEXED"; fill("DRAW", 4); "VIEWPORT"; "DRAW"; "VIEWPORT"; fill("DRAW", 4); "RENDER"; "DRAW"]
+@assert [a[4] for (name, a) in COMMANDS if name == "DRAW"] == [3, 3, 4, 8, 40, 3, 3, 1, 1, 1]
 const PICTURE = ((640, 180), (560, 400))
 function commands!(f, done)
     box!(f, (70, 105), (460, 560), "list")
@@ -207,13 +207,13 @@ function commands!(f, done)
     end
     shows(n) = done >= n
     ax = example!(f, PICTURE...; backgroundcolor = shows(3) ? BACK : :transparent, xgridvisible = shows(4), ygridvisible = shows(5), xticklabelsvisible = shows(6), yticklabelsvisible = shows(7),
-        xticksvisible = shows(8), yticksvisible = shows(9), bottomspinevisible = shows(10), leftspinevisible = shows(11))
-    shows(13) && points!(ax)
+        xticksvisible = shows(11), yticksvisible = shows(12), bottomspinevisible = shows(13), leftspinevisible = shows(14))
+    shows(9) && points!(ax)
 end
 const ORDERS = "The renderer turns the messages into commands for the graphics card."
 step!(f -> (commands!(f, 0); say!(f, ORDERS)); seconds = 1.2, hold = 2)
-for n in (3, 5, 7, 9, 11, 13)
-    step!(f -> (commands!(f, n); say!(f, n < 13 ? ORDERS : "$(length(COMMANDS)) commands draw the whole figure.")); seconds = 0.45, hold = n == 13 ? 3 : 0.45)
+for n in (3, 5, 7, 9, 12, 14, 16)
+    step!(f -> (commands!(f, n); say!(f, n < 16 ? ORDERS : "$(length(COMMANDS)) commands draw the whole figure.")); seconds = 0.45, hold = n == 16 ? 3 : 0.45)
 end
 function hosts!(f, both)
     box!(f, (420, 500), (440, 110), "core"; border = both ? LINE : INK)

@@ -1115,7 +1115,8 @@ function choose_smoothing!(core::At{Core}, figure::At{Figure})
     smooths, samples = false, 1
     for plot in figure.plots
         plot.exists && plot.visible || continue
-        smooths |= plot.fxaa || plot.saves_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
+        ## Text and other plots that something shows through have soft edges already.
+        smooths |= plot.fxaa || plot.saves_edges && plot.opaque && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
         plot.msaa && (samples = 4)
     end
     ## Four colors in each pixel are smooth edges already.
