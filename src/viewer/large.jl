@@ -85,9 +85,8 @@
 #
 # ## Markers as pixels
 #
-# The markers `FastPixel()` have no soft edges, and most of them cover a few pixels. A computation writes them into the picture without
-# triangles: see `pixels.wgsl`, and "When markers are drawn as pixels" below. If the plot is see-through, or if its markers are turned or large,
-# they are drawn as rectangles instead.
+# The markers `FastPixel()` have no soft edges, and each covers whole pixels. A computation writes them into the picture without triangles, whatever their
+# number: see `pixels.wgsl`, and "How `FastPixel()` is drawn" below. Large and see-through markers are rectangles that cover the same pixels.
 #
 # ## Lines with fewer points
 #
@@ -205,63 +204,50 @@ const MOST_AT_ONCE = 1_000_000
 # The number of layers that `piece_depth` in `common.wgsl` has depths for, and the most pieces that `lists.wgsl` can list.
 const MOST_LAYERS, MOST_PIECES = 200_000_000, 1024 * 65535
 
-# ### When markers are drawn as pixels
+# ### How `FastPixel()` is drawn
 #
-# `pixels.wgsl` has two ways to write markers of the same size. If each marker writes all of its pixels, the time grows with their number. If it
-# writes only one, the time grows slowly with the number of markers, but giving the markers their size takes longer, up to 7 ms if they are large.
-# So the best way depends on how many markers a plot has and how large they are. These are the milliseconds that an Apple M1 Pro works for a
-# picture of 2560 x 1440 pixels, for a scan of a city seen from above. The star marks the way that is used:
+# `pixels.wgsl` has two ways to write markers of the same size, and both give the same frame. If each marker writes all of its pixels, the work grows with the
+# pixels that the markers cover. If each writes only one, giving the markers their size takes the same work for any number of them: it reads each pixel of the
+# scene a few times. So the second way is less work once the markers together cover `TIMES_COVERED` times as many pixels as the scene has:
 #
-#     markers       side in pixels    rectangles   all pixels   one pixel
-#     300,000                    2          2.4         2.0 *         2.4
-#     1,000,000                  2          5.1         3.0 *         2.7
-#     2,000,000                  2                      3.8           3.1 *
-#     10,000,000                 2         27.8         7.4           5.2 *
-#     1,000,000                  4          4.1 *       5.9           5.9
-#     5,000,000                  4         12.7                       7.1 *
-#     10,000,000                 4         24.8        18.3           8.5 *
-#     3,000,000                  8          8.0 *                     7.6
-#     5,000,000                  8         12.1                       8.8 *
-#     10,000,000                 8         22.9                       9.8 *
-#     3,000,000                 16          8.1 *                     8.9
-#     5,000,000                 16         12.6                       9.4 *
-#     10,000,000                16         24.3                      10.6 *
+#     markers       side in pixels    pixels covered    pixels of the scene    each marker writes
+#     1,000                      2             4,000              3,700,000    all of its pixels
+#     1,000,000                  2         4,000,000              3,700,000    all of its pixels
+#     10,000,000                 2        40,000,000              3,700,000    one
+#     1,000,000                  8        64,000,000              3,700,000    one
 #
-# From the street, more of the markers are outside of the picture. There, 1 million markers of 2 pixels take 2.1 with all pixels and 2.5 with one,
-# and 3 million markers of 8 pixels take 6.6 as rectangles and 7.9 with one pixel. So a plot needs `LARGE` markers to write all of their pixels,
-# `TIMES_GATHERED` as many to write one, and `TIMES_SPREAD` as many if they are larger than 2 pixels.
-const TIMES_GATHERED, TIMES_SPREAD = 8, 16
+# A marker of more than `LONGEST_SIDE` pixels is a rectangle of two triangles, which covers the same pixels. So is each marker of a plot that something shows
+# through, because `pixels.wgsl` keeps only the nearest marker of a pixel, while such a plot mixes the colors of several.
+const TIMES_COVERED = 3
 # The longest side of a marker that is drawn as pixels, as in `pixels.wgsl`.
 const LONGEST_SIDE = 16
+const FAST_PIXEL = 6   # the number of the shape: see `SHAPES`
+is_fast_pixel(plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.shape) == FAST_PIXEL
 
-# Whether the markers `FastPixel()` of a plot are drawn as pixels:
+# How the markers `FastPixel()` of a plot are drawn:
 #
 #     AS_PIXELS             each marker writes all of its pixels
 #     GATHERED_AS_PIXELS    each marker writes one, and the shader that shows the pixels looks for markers beside each pixel
 #     SPREAD_AS_PIXELS      each marker writes one, and two more computations spread it over the others
 #     SMALL_AS_PIXELS       the markers have different sizes: the small ones write all of their pixels, and the large ones are rectangles
-#     ALL_PIECES            no
+#     ALL_PIECES            all are rectangles
 function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
-    kind = KINDS[plot.kind]
-    roles = kind.roles
+    is_fast_pixel(plot) && features_of(core, plot, ALL_PIECES) & SOLID != 0 || return ALL_PIECES
     count = count_pieces(core, plot)
-    fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE
-    count >= fewest && features_of(core, plot, ALL_PIECES) & SOLID != 0 && value_of(plot, kind, roles.shape) == FAST_PIXEL || return ALL_PIECES
-    16 * prod(pixels_of(core, scene)) <= core.largest_buffer || return ALL_PIECES
-    ## The sides of the markers have to be those of the screen.
-    first = 4 * place(kind, roles.rotation)
-    is_turned = has_array(plot, roles.rotation) || value_of(plot, kind, roles.transform_marker) != 0 || plot.values[first + 1] != 0 || plot.values[first + 2] != 0 || plot.values[first + 3] != 0
-    m = camera(scene, space_of(plot, roles.markerspace))
-    (is_turned || m[2] != 0 || m[3] != 0 || m[4] != 0 || m[5] != 0 || m[7] != 0 || m[8] != 0) && return ALL_PIECES
-    if has_array(plot, roles.size) || m[12] != 0
-        ## In 2D, a marker has to cover the ones before it, whatever the size of both.
-        return count <= MOST_PIECES && !looks_along_axis(scene, plot) ? SMALL_AS_PIXELS : ALL_PIECES
+    ## A test draws rectangles, to compare them.
+    count >= core.fewest_pieces || return ALL_PIECES
+    kind = KINDS[plot.kind]
+    pixels = prod(pixels_of(core, scene))
+    8 * pixels <= core.largest_buffer || return ALL_PIECES
+    if has_array(plot, kind.roles.size) || camera(scene, space_of(plot, kind.roles.markerspace))[12] != 0
+        return count <= MOST_PIECES ? SMALL_AS_PIXELS : ALL_PIECES
     end
-    side = maximum(sides_of(core, scene, plot))
-    side < 2.5 && return count < TIMES_GATHERED * fewest ? AS_PIXELS : GATHERED_AS_PIXELS
-    return side < LONGEST_SIDE + 0.5 && count >= TIMES_SPREAD * fewest ? SPREAD_AS_PIXELS : ALL_PIECES
+    sides = sides_of(core, scene, plot)
+    max(sides[1], sides[2]) < LONGEST_SIDE + 0.5 || return ALL_PIECES
+    count * max(sides[1], 1) * max(sides[2], 1) < TIMES_COVERED * pixels && return AS_PIXELS
+    max(sides[1], sides[2]) < 2.5 && return GATHERED_AS_PIXELS
+    return 16 * pixels <= core.largest_buffer ? SPREAD_AS_PIXELS : ALL_PIECES
 end
-const FAST_PIXEL = 6   # the number of the shape: see `SHAPES`
 is_as_pixels(plot::At{Plot}) = plot.way in (AS_PIXELS, GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS)
 # How many pixels of the scene are in the picture, with the margin for markers that begin outside: see `pixels.wgsl`.
 function pixels_of(core::At{Core}, scene::At{Scene})
@@ -273,7 +259,7 @@ function sides_of(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     m = camera(scene, space_of(plot, kind.roles.markerspace))
     size, scale = 4 * place(kind, kind.roles.size), 4 * place(kind, kind.roles.scale)
-    share = value_of(plot, kind, kind.roles.filled) * core.px / abs(m[16]) / 2
+    share = core.px / abs(m[16]) / 2
     return (share * scene.area[3] * abs(plot.values[size + 1] * plot.values[scale + 1] * m[1]), share * scene.area[4] * abs(plot.values[size + 2] * plot.values[scale + 2] * m[6]))
 end
 
@@ -352,7 +338,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
     is_needed = false
     for plot in figure.plots
-        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
+        is_needed |= plot.exists && (is_fast_pixel(plot) || plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
     end
     is_needed || return nothing
     for group in figure.groups
@@ -405,6 +391,8 @@ end
         plot = figure.plots[k]
         scene = figure.scenes[plot.scene]
         way = way_as_pixels(core, scene, plot)
+        ## Without layers, two markers in a plane have one depth, and a large one drawn as a rectangle would not know which comes later.
+        way == SMALL_AS_PIXELS && !layers && looks_along_axis(scene, plot) && (way = ALL_PIECES)
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != prod(pixels_of(core, scene))
         else
@@ -921,7 +909,7 @@ end
 
 # The features of the computations of `pixels.wgsl`, without the step, and of the rectangle that shows the pixels, without its `DEPTH`.
 function pixel_features(core::At{Core}, plot::At{Plot})
-    features = DOTS | features_of(core, plot) & VALUES
+    features = DOTS | features_of(core, plot) & (VALUES | CUT)
     plot.way == SMALL_AS_PIXELS && return features | SOME_LARGE
     plot.way == GATHERED_AS_PIXELS && return features | ONE_PIXEL
     return plot.way == SPREAD_AS_PIXELS ? features | ONE_PIXEL | SPREADS : features

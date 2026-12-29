@@ -1142,74 +1142,73 @@ end
     end
 end
 
-@testset "The markers `FastPixel()` look the same as pixels and as rectangles" begin
-    count = 3000
+@testset "The markers `FastPixel()` look the same whether they are drawn as pixels or as rectangles" begin
     random = Makie.Random.Xoshiro(1)
-    spots, colors = rand(random, Point2f, count), rand(random, Makie.RGBf, count)
-    cloud = randn(random, Point3f, count)
-    options = (; marker = Makie.FastPixel(), markersize = 2)
+    marker = Makie.FastPixel()
     axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, 0.2, 0.7, 0.3, 0.8)))
     space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
-    figures = [
-        "in 2D, between a line and a text" => () -> axis() do ax
-            lines!(ax, 0:1, 0:1; color = :red, linewidth = 5)
-            scatter!(ax, spots; color = colors, options...)
-            text!(ax, 0.3, 0.4; text = "over", fontsize = 60)
-        end,
-        "in 3D, through a mesh" => () -> space() do ax
-            scatter!(ax, cloud; color = last.(cloud), colormap = [:blue, :orange], options...)
-            mesh!(ax, Rect3f(Vec3f(-1), Vec3f(2)); color = :green)
-        end,
-        "values without a color" => () -> space(ax -> scatter!(ax, cloud; color = last.(cloud), colorrange = (0, 1), lowclip = :transparent, options...)),
-        "markers of 7 pixels in 2D" => () -> axis(ax -> scatter!(ax, spots; color = colors, marker = Makie.FastPixel(), markersize = 7)),
-        "markers of 7 pixels in 3D" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 7)),
-        "two plots" => () -> axis(ax -> foreach(c -> scatter!(ax, reverse.(spots) .* c; color = colors, options...), (0.9, 1))),
-        "sizes in the units of the data" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 0.5, markerspace = :data)),
-    ]
-    ## The places of the rectangles are not whole pixels, so their edges are mixed colors. This is the share of pixels that differ clearly.
-    differ(one, other) = Base.count(((a, b),) -> maximum(abs.(Int.(a[1:3]) .- Int.(b[1:3]))) > 130, zip(one, other)) / length(one)
-    ## A viewer draws markers in another way if it has many of them, so one that counts 180 as many draws these 3000 like a very large plot.
-    for (name, make) in figures, fewest in (count, 180)
-        fewest == count && contains(name, "7 pixels") && continue
-        @testset "$name, $fewest" begin
-            (rectangles, move_one), (pixels, move_other) = make(), make()
-            one, other = OpenViewer(rectangles, typemax(Int)), OpenViewer(pixels, fewest)
-            seen = draw!(other, pixels)
-            @test differ(draw!(one, rectangles), seen) < 0.03
-            @test any(plot -> ViewerCore.is_as_pixels(plot), ViewerCore.core_of(other.core).states[1].plots)
-            ## Near the camera some markers are too large for pixels.
-            name == "sizes in the units of the data" && @test 0 < first(only(count_drawn(other))) < count
-            @test draw!(other, pixels) == seen
-            move_one()
-            move_other()
-            moved = draw!(other, pixels)
-            @test differ(draw!(one, rectangles), moved) < 0.03
-            @test moved == draw!(OpenViewer(pixels, fewest), pixels) != seen
+    ways(viewer) = [plot.way for plot in ViewerCore.core_of(viewer.core).states[1].plots if plot.exists && ViewerCore.is_as_pixels(plot)]
+    ## Now and then, the two ways round the place of a marker between two pixels in another direction.
+    are_alike(one, other) = Base.count(one .!= other) < length(one) / 5000
+    ## Few markers write all of their pixels, and many write one each.
+    for count in (3, 3000, 100_000)
+        spots, cloud, colors = rand(random, Point2f, count), randn(random, Point3f, count), rand(random, Makie.RGBf, count)
+        figures = [
+            "2 pixels in 2D, between a line and a text" => () -> axis() do ax
+                lines!(ax, 0:1, 0:1; color = :red, linewidth = 5)
+                scatter!(ax, spots; color = colors, marker, markersize = 2)
+                text!(ax, 0.3, 0.4; text = "over", fontsize = 60)
+            end,
+            "2 pixels in 3D, through a mesh" => () -> space() do ax
+                scatter!(ax, cloud; color = last.(cloud), colormap = [:blue, :orange], marker, markersize = 2)
+                mesh!(ax, Rect3f(Vec3f(-1), Vec3f(2)); color = :green)
+            end,
+            "values without a color" => () -> space(ax -> scatter!(ax, cloud; color = last.(cloud), colorrange = (0, 1), lowclip = :transparent, marker, markersize = 2)),
+            "7 pixels in 2D, two plots" => () -> axis(ax -> foreach(c -> scatter!(ax, reverse.(spots) .* c; color = colors, marker, markersize = 7), (0.9, 1))),
+            "7 pixels in 3D, cut by a plane" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker, markersize = 7, clip_planes = [Makie.Plane3f(Vec3f(1, 0, 0), 0.0)])),
+            "different sizes in 2D" => () -> axis(ax -> scatter!(ax, spots; color = colors, marker, markersize = 1 .+ 19 .* first.(spots))),
+            "sizes in the units of the data" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker, markersize = 0.2, markerspace = :data)),
+        ]
+        @testset "$count markers, $name" for (name, make) in figures
+            (fig, move) = make()
+            pixels, rectangles = OpenViewer(fig, 0), OpenViewer(fig, typemax(Int))
+            seen = draw!(pixels, fig)
+            @test !isempty(ways(pixels)) && isempty((draw!(rectangles, fig); ways(rectangles)))
+            @test are_alike(seen, draw!(rectangles, fig))
+            move()
+            moved = draw!(pixels, fig)
+            @test are_alike(moved, draw!(rectangles, fig))
+            @test moved == draw!(OpenViewer(fig, 0), fig) != seen
         end
     end
 
     @testset "a camera without perspective changes the picture as a new viewer draws it" begin
-        fig, _ = space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 0.1, markerspace = :data))
-        viewer = OpenViewer(fig, count)
+        fig, _ = space(ax -> scatter!(ax, randn(random, Point3f, 3000); marker, markersize = 0.1, markerspace = :data))
+        viewer = OpenViewer(fig, 0)
         controls = cameracontrols(only(fig.content).scene)
         for projection in (Makie.Orthographic, Makie.Perspective)
             before = draw!(viewer, fig)
             controls.settings.projectiontype[] = projection
             update_cam!(only(fig.content).scene)
-            @test before != draw!(viewer, fig) == draw!(OpenViewer(fig, count), fig)
+            @test before != draw!(viewer, fig) == draw!(OpenViewer(fig, 0), fig)
         end
     end
 
-    @testset "each marker covers as many pixels as its size, and the later one is on top" begin
+    @testset "$copies times, $side pixels: each marker covers as many pixels as its size, and the later one is on top" for side in (1, 2, 3, 16, 25), copies in (1, 20_000)
+        fig, scene = pixels_scene()
         points, names = [Point2f(20.3, 50.3), Point2f(60.7, 50.7), Point2f(61.7, 50.7)], [:red, :lime, :blue]
-        for (side, fewest) in ((2, 48), (2, 3), (3, 3), (16, 3))
-            fig, scene = pixels_scene()
-            scatter!(scene, repeat(points, 16); color = repeat(names, 16), marker = Makie.FastPixel(), markersize = side)
-            viewer = OpenViewer(fig, fewest)
-            seen = draw!(viewer, fig)
-            @test ViewerCore.is_as_pixels(only(ViewerCore.core_of(viewer.core).states[1].plots))
-            @test [count_color(seen, color) for color in names] == [side^2, side, side^2]
-        end
+        ## A rotation changes nothing.
+        scatter!(scene, repeat(points, copies); color = repeat(names, copies), marker, markersize = side, rotation = 0.5)
+        seen = draw!(OpenViewer(fig, 0), fig)
+        @test [count_color(seen, color) for color in names] == [side^2, side, side^2]
+    end
+
+    @testset "a see-through marker has hard edges and mixes with what lies behind it" begin
+        fig, scene = pixels_scene()
+        scatter!(scene, [Point2f(20.3, 50.3), Point2f(22.3, 50.3)]; color = (:black, 0.5), marker, markersize = 4)
+        colors = map(pixel -> pixel[1], picture(fig))
+        ## Each covers 16 pixels, and 8 of them belong to both.
+        @test sort([count(==(color), colors) for color in unique(colors)]) == [8, 16, 100^2 - 24]
     end
 end
 

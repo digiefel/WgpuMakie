@@ -528,7 +528,7 @@ function update!(core::At{Core}, plot::At{Plot})
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
-    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(!plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
+    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(is_fast_pixel(plot) || !plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)
@@ -1130,8 +1130,9 @@ function blend_of(core::At{Core}, plot::At{Plot}, features::Features, covers::Bo
     covers && return REPLACE
     return can_hide(core, plot) ? COVER : COVER_COLORS
 end
-# Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture that has to stay sharp.
+# Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture or markers `FastPixel()`, which have to stay sharp.
 function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
+    is_fast_pixel(plot) && return true
     has_edges = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING)
     return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
 end

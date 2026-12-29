@@ -43,7 +43,7 @@ fn index_of(pixel: vec2i) -> u32 {
 // How many pixels a marker of this size covers: always the same number, wherever it lies between them, and at least one.
 fn sides_of(size: vec2f, w: f32) -> vec2f {
   let markerspace = scene.to_clip[u32(plot.markerspace)];
-  return max(round(0.5 * plot.filled * abs(plot.scale.xy * size) * scene.size * abs(vec2f(markerspace[0].x, markerspace[1].y)) / w), vec2f(1));
+  return whole_sides(0.5 * abs(plot.scale.xy * size) * scene.size * abs(vec2f(markerspace[0].x, markerspace[1].y)) / w);
 }
 
 //#if FIRST
@@ -54,17 +54,21 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
   let point = position_at(piece);
   let size = abs(plot.scale.xy * size_at(piece));
   if (!is_point(point) || any(size < vec2f(1e-9))) { return; }
+  //#if CUT
+  for (var k = 0u; k < clip_planes_count(); k++) {
+    if (inside_plane(point, k) < 0) { return; }
+  }
+  //#end
   // The center is that of the shader for markers, `shapes.wgsl`, in fewer steps: the marker is not turned, so its sides are those of the screen.
   let markerspace = scene.to_clip[u32(plot.markerspace)];
   let clip = to_clip(point);
   let from = scene.from_clip[u32(plot.markerspace)];
-  let shift = plot.scale * marker_offset_at(piece) + vec3f(plot.scale.xy * (offset_at(piece) + 0.5 * size_at(piece)), 0);
-  let center = clip / dot(vec4f(from[0].w, from[1].w, from[2].w, from[3].w), clip) + markerspace * vec4f(shift, 0);
+  let center = clip / dot(vec4f(from[0].w, from[1].w, from[2].w, from[3].w), clip) + markerspace * vec4f(plot.scale * marker_offset_at(piece), 0);
   if (!(center.w > 1e-5)) { return; }
   let depth = piece_depth(piece, center.z, center.w, plot.depth_shift) / center.w;
   if (!(depth >= 0 && depth <= 1)) { return; }
   let sides = sides_of(size_at(piece), center.w);
-  let first = round((vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size - 0.5 * sides);
+  let first = first_pixel(center, sides);
   var low = max(first, vec2f(0));
   var high = min(first + sides, scene.size);
   if (any(low >= high)) { return; }
