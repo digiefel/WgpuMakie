@@ -885,9 +885,9 @@ function draw_groups!(core::At{Core})
             draw!(core, group)
         end
         draw_see_through!(core, group, ordering, is_split)
-        sums = has_plots(core, group, true)
-        sums && draw_transparent!(core, group)
-        goes_on = !is_split && !sums
+        mixes = has_plots(core, group, true)
+        mixes && draw_transparent!(core, group)
+        goes_on = !is_split && !mixes
     end
     drawn == 0 && render!(list, Attachment(frame_colors(core), true, clear); depth = PICTURE_DEPTHS, far = 1.0f0, shown = shows_at_end(core))
     return nothing
@@ -1090,6 +1090,7 @@ end
 #
 # `together.wgsl` then divides the sum by its weights, and lays this mean color over the picture. This is the method of McGuire
 # and Bavoil, "Weighted Blended Order-Independent Transparency" (2013).
+# Whether `draw_transparent!` draws the plot.
 sums(plot::At{Plot}) = plot.transparency && !(KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT))
 @noinline function draw_transparent!(core::At{Core}, group::Group)
     list = core.commands
