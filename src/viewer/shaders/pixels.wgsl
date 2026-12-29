@@ -182,8 +182,15 @@ fn nearest_at(along: u32, line: u32) -> vec2u {
   //#end
   return vec2u(i, number_at(i));
 }
-var<private> from_before: array<vec2u, LONGEST_SIDE + 1>;
-// Each invocation takes a part as long as a marker of all the lines in a row of tiles. To start one takes time even if its tiles are empty, so there are few.
+// Divide each line into runs as long as a marker. The marker that covers a place then begins in the run of that place, up to there, or in the run before it, after there:
+//
+//     run before             run of this place
+//     .  .  .  [ .  .  . ]   [ .  .  .  x ]  .  .        markers of 6 pixels
+//
+// So `before` has the nearest marker from each place of the run before to its end, and one walk over the run finds the rest. Each invocation takes `RUNS` runs of
+// a line, because starting one takes time even if there is nothing to do, and because it then has read the run before already.
+const RUNS = 8u;
+var<private> before: array<vec2u, LONGEST_SIDE + 1>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   //#if DOWN
   let side = sides_of_all().y;
@@ -192,29 +199,31 @@ var<private> from_before: array<vec2u, LONGEST_SIDE + 1>;
   let side = sides_of_all().x;
   let ends = grid_size();
   //#end
-  let start = id.x * side;
-  let first = TILE * id.y;
-  if (start >= ends.x || first >= ends.y) { return; }
-  if (!is_touched(cell_at(start, first)) && !is_touched(cell_at(min(start + side, ends.x) - 1, first))) { return; }
-  for (var line = first; line < min(first + TILE, ends.y); line++) { spread(start, line, side, ends.x); }
-}
-fn spread(start: u32, line: u32, side: u32, end: u32) {
-  var nearest = nearest_at(start, line);
-  from_before[side] = nearest;
-  for (var k = side - 1; k > 0; k--) {
-    from_before[k] = from_before[k + 1];
-    if (start > 0) { from_before[k] = nearer(from_before[k], nearest_at(start - side + k, line)); }
-  }
-  for (var k = 0u; k < side && start + k < end; k++) {
-    if (k > 0) { nearest = nearer(nearest, nearest_at(start + k, line)); }
-    let cell = cell_at(start + k, line);
-    let found = nearer(nearest, from_before[k + 1]);
-    //#if DOWN
-    let steps = (cell - found.x) / grid_size().x * 16;
-    //#else
-    let steps = cell - found.x;
-    //#end
-    if (found.y != 0 && steps != 0) { atomicOr(&pixels[2 * pixel_count() + cell / 4], steps << (8 * (cell % 4))); }
+  let first = id.x * RUNS * side;
+  if (first >= ends.x || id.y >= ends.y) { return; }
+  for (var k = 0u; k < side && first > 0; k++) { before[k] = nearest_at(first - side + k, id.y); }
+  for (var start = first; start < min(first + RUNS * side, ends.x); start += side) {
+    let is_empty = !is_touched(cell_at(start, id.y)) && !is_touched(cell_at(min(start + side, ends.x) - 1, id.y));
+    if (!is_empty) {
+      for (var k = side - 1; k > 0; k--) { before[k - 1] = nearer(before[k - 1], before[k]); }
+    }
+    var nearest = vec2u(0);
+    for (var k = 0u; k < side; k++) {
+      var own = vec2u(0);
+      if (!is_empty && start + k < ends.x) {
+        own = nearest_at(start + k, id.y);
+        nearest = nearer(nearest, own);
+        let cell = cell_at(start + k, id.y);
+        let found = nearer(nearest, before[k + 1]);
+        //#if DOWN
+        let steps = (cell - found.x) / grid_size().x * 16;
+        //#else
+        let steps = cell - found.x;
+        //#end
+        if (found.y != 0 && steps != 0) { atomicOr(&pixels[2 * pixel_count() + cell / 4], steps << (8 * (cell % 4))); }
+      }
+      before[k] = own;
+    }
   }
 }
 //#else
