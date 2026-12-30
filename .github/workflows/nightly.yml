@@ -92,9 +92,10 @@ jobs:
           for commit in before now; do julia --project=environment-$commit -e 'using Pkg; Pkg.precompile()'; done
         env:
           JULIA_PKG_PRECOMPILE_AUTO: 0
+      # A run takes 3 to 20 minutes. `alarm` ends one after 25, because a commit can have a fault for which a frame never ends.
       - run: |
           for run in before-1 now-1 now-2 before-2; do
-            julia --heap-size-hint=3G --project=environment-${run%-*} now/test/nightly/measure.jl ${{ matrix.group }} "$PWD/measurements/$run" || echo "::warning::$run of ${{ matrix.group }} ended early"
+            perl -e 'alarm shift; exec @ARGV' 1500 julia --heap-size-hint=3G --project=environment-${run%-*} now/test/nightly/measure.jl ${{ matrix.group }} "$PWD/measurements/$run" || echo "::warning::$run of ${{ matrix.group }} ended early"
           done
       - uses: actions/upload-artifact@v4
         with:
