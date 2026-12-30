@@ -108,15 +108,24 @@ const FARTHEST = 16;
   let place = vec2i(at.xy);
   let own = at_pixel(place);
   let plain = vec4f(own.rgb, 1);
+  //#if FIRST
+  // Here, the alpha says how much of the pixel was mixed while it was drawn.
+  if (own.a > 0) { return plain; }
+  //#else
   if (own.a == 0) { return plain; }
+  //#end
   let n = at_pixel(place + vec2i(0, -1));
   let s = at_pixel(place + vec2i(0, 1));
   let w = at_pixel(place + vec2i(-1, 0));
   let e = at_pixel(place + vec2i(1, 0));
+  //#if FIRST
+  if (max(max(n.a, s.a), max(w.a, e.a)) > 0) { return plain; }
+  //#else
   if (edges_of(own.a).exist || edges_of(n.a).exist || edges_of(s.a).exist || edges_of(w.a).exist || edges_of(e.a).exist) {
     return mixed_by_edges(own, array(n, s, w, e));
   }
   if (min(own.a, min(min(n.a, s.a), min(w.a, e.a))) < 1) { return plain; }
+  //#end
   let far_colors = max(own, max(max(n, s), max(w, e))) - min(own, min(min(n, s), min(w, e)));
   let farthest = max(far_colors.r, max(far_colors.g, far_colors.b));
   compared = select(select(vec3f(0, 0, 1), vec3f(1, 0, 0), far_colors.r == farthest), vec3f(0, 1, 0), far_colors.g == farthest);

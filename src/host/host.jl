@@ -411,10 +411,14 @@ function blend_state(blend::ViewerCore.Blend)
         blend == ViewerCore.EMPTY ? part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero) : part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_OneMinusSrc)
     over = part(C.WGPUBlendFactor_One, C.WGPUBlendFactor_OneMinusSrcAlpha)
     blend == ViewerCore.LEAVE_ALONE && return C.WGPUBlendState(over, part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero))
+    blend == ViewerCore.UNDERLIE_ALONE && return C.WGPUBlendState(part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One), part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_Zero))
+    blend == ViewerCore.UNDERLIE_COLORS && return C.WGPUBlendState(part(C.WGPUBlendFactor_OneMinusDstAlpha, C.WGPUBlendFactor_One), part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_One))
     blend == ViewerCore.COVER_COLORS && return C.WGPUBlendState(over, part(C.WGPUBlendFactor_Zero, C.WGPUBlendFactor_One))
     return C.WGPUBlendState(both, both)
 end
 
+# The highest bit of a counter: see `DepthTest`.
+const MARK = 0x80
 function make_render_pipeline(host::At{Runner})
     words = host.words
     topology, samples = next!(words, ViewerCore.Topology), number!(host)
@@ -432,12 +436,15 @@ function make_render_pipeline(host::At{Runner})
     ## Each pixel compares 0 with its counter.
     is_near = depth.test in (ViewerCore.COUNTS_NEAR, ViewerCore.FRONTS_NEAR)
     counts = is_near || depth.test in (ViewerCore.COUNTS_DOWN, ViewerCore.FRONTS_DOWN)
+    marks, reads_mark = depth.test in (ViewerCore.FILLS, ViewerCore.MARKS), depth.test in (ViewerCore.MARKED, ViewerCore.UNMARKED)
     face(is_counted) = make(C.WGPUStencilFaceState; failOp = C.WGPUStencilOperation_Keep, depthFailOp = C.WGPUStencilOperation_Keep,
-        compare = counts ? C.WGPUCompareFunction_Less : depth.test == ViewerCore.COUNTED ? C.WGPUCompareFunction_Equal : C.WGPUCompareFunction_Always,
-        passOp = is_counted ? C.WGPUStencilOperation_DecrementClamp : C.WGPUStencilOperation_Keep)
+        compare = counts || marks || depth.test == ViewerCore.NOT_FULL ? C.WGPUCompareFunction_Less : depth.test in (ViewerCore.COUNTED, ViewerCore.MARKED) ? C.WGPUCompareFunction_Equal :
+            depth.test == ViewerCore.UNMARKED ? C.WGPUCompareFunction_NotEqual : C.WGPUCompareFunction_Always,
+        passOp = is_counted ? C.WGPUStencilOperation_DecrementClamp : marks ? C.WGPUStencilOperation_Replace : C.WGPUStencilOperation_Keep)
     compare = depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : is_near || depth.test == ViewerCore.AS_NEAR ? C.WGPUCompareFunction_LessEqual : C.WGPUCompareFunction_Always
     depths = make(C.WGPUDepthStencilState; format = format(host, depth.format), depthWriteEnabled = depth.writes ? C.WGPUOptionalBool_True : C.WGPUOptionalBool_False,
-        depthCompare = compare, stencilFront = face(counts), stencilBack = face(counts && !(depth.test in (ViewerCore.FRONTS_DOWN, ViewerCore.FRONTS_NEAR))), stencilReadMask = typemax(UInt32), stencilWriteMask = typemax(UInt32))
+        depthCompare = compare, stencilFront = face(counts), stencilBack = face(counts && !(depth.test in (ViewerCore.FRONTS_DOWN, ViewerCore.FRONTS_NEAR))), stencilReadMask = reads_mark ? UInt32(MARK) : UInt32(MARK - 1),
+        stencilWriteMask = depth.test == ViewerCore.FILLS ? UInt32(MARK - 1) : depth.test == ViewerCore.MARKS ? UInt32(MARK) : UInt32(MARK - 1))
     ## All corners get the same number, because the next one is 0 bytes further.
     run = given!(host, make(C.WGPUVertexAttribute; format = C.WGPUVertexFormat_Uint32))
     runs = make(C.WGPUVertexBufferLayout; stepMode = C.WGPUVertexStepMode_Instance, attributeCount = 1, attributes = run)
@@ -540,6 +547,7 @@ function start_drawing!(host::At{Runner})
     description = make(C.WGPURenderPassDescriptor; colorAttachmentCount = length(colors), colorAttachments = pointer_to(colors),
         depthStencilAttachment = depth == ViewerCore.NOTHING ? Ptr{C.WGPURenderPassDepthStencilAttachment}(0) : given!(host, depths))
     has_fault(host.card) || (host.drawing = C.wgpuCommandEncoderBeginRenderPass(encoder!(host), given!(host, description)))
+    has_fault(host.card) || C.wgpuRenderPassEncoderSetStencilReference(host.drawing, UInt32(MARK))
     return nothing
 end
 

@@ -18,7 +18,7 @@ function draw_figure!(core::At{Core}, figure::At{Figure}, width::Int, height::In
     has_part(core, ANIMATION_PART) && start_animations!(core, figure)
     prepare!(core, figure, width, height, px, corner)
     make_frame!(core)
-    draw_groups!(core)
+    core.newest_first ? draw_newest_first!(core) : draw_groups!(core)
     if core.smooths
         render!(core.commands, Attachment(SCREEN, true, (1.0f0, 1.0f0, 1.0f0, 1.0f0)))
         draw!(core.commands, smooth_pipeline!(core), SMOOTH_GROUP, 3)
@@ -76,6 +76,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         update!(core, figure.scenes[i])
     end
     find_level_lines!(core, figure)
+    core.newest_first = is_in_plane(core, figure)
     choose_order!(core, figure)
     choose_ways!(core, figure)
     has_part(core, ORDER_PART) && choose_nearest_first!(core, figure)
@@ -660,7 +661,7 @@ class_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, c
 # allows only 8 arrays. A long line has a shader of its own, because each corner would ask which parts apply: with an M1 Pro, a line of a million
 # points would take 30 to 70 % longer.
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS) && features & (PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
+    kind.shares != 0 && !core.newest_first && plot.way in (ALL_PIECES, IN_PARTS) && features & (PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
     features & SOLID != 0 && has_array(plot, kind.roles.triangles) && return false
     kind.pieces == EACH_SEGMENT && count_pieces(core, plot) >= MANY_LAYERS && return false
     for i in 1:length(kind.attributes)
@@ -730,15 +731,15 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
 end
 
 # A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
-covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
+covers_others(core::At{Core}, plot::At{Plot}, features::Features) = !core.newest_first && features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on.
-counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 255
+counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 127
 
 # Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
 function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
     computes = features & COMPUTES != 0
-    key = mixed(mixed(plot.kind % UInt64, UInt64(features & ~PRESENCE)), UInt64(covers) | UInt64(counts_layers(core, plot, features)) << 1)
+    key = mixed(mixed(plot.kind % UInt64, UInt64(features & ~PRESENCE)), UInt64(covers) | UInt64(counts_layers(core, plot, features)) << 1 | UInt64(core.newest_first ? 1 + (plot.fxaa && core.smooths) + 2can_hide(core, plot) : 0) << 2)
     features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
     sources = empty!(core.sources)
     bindings = empty!(core.bindings)
@@ -771,6 +772,11 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, ADD), Target(R8, LET_THROUGH)), topology, samples = core.samples, depth, coverage, needed)
     elseif features & NUMBERS != 0
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, depth, has_runs, coverage, needed)
+    elseif core.newest_first
+        is_filled = kind.pieces in (EACH_FACE, EACH_PLACE)
+        is_smoothed = is_filled && core.smooths && plot.fxaa
+        test = features & UNDER != 0 && counts_layers(core, plot, features) ? (features & COUNTS != 0 ? FRONTS_DOWN : COUNTS_DOWN) : is_smoothed ? (can_hide(core, plot) ? FILLS : MARKS) : NOT_FULL
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, test == FILLS ? UNDERLIE_COLORS : UNDERLIE),), topology, depth = Depth(STENCIL8, test, false), coverage, needed)
     elseif features & UNDER != 0
         fronts = features & COUNTS != 0
         depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
@@ -843,6 +849,64 @@ end
 # ## The frame
 
 is_drawn(core::At{Core}, scene::At{Scene}, plot::At{Plot}) = plot.visible && is_shown(core, scene) && count_pieces(core, plot) > 0
+
+# Whether all plots of the figure lie flat, so that the order of drawing alone says what is in front.
+function is_in_plane(core::At{Core}, figure::At{Figure})
+    asks = false
+    for i in figure.order, k in figure.scenes[i].plots
+        scene, plot = figure.scenes[i], figure.plots[k]
+        is_drawn(core, scene, plot) || continue
+        asks |= plot.ftbc
+        flat_depth(scene, plot) >= 0 && !plot.msaa && !sums(plot) && !plot.overdraw && !is_fast_pixel(plot) || return false
+    end
+    return asks
+end
+
+# Draw the frame from its newest piece on, and the background last. Each piece goes under those that are there already, and a pixel that is full takes no more of them:
+#
+#     newest plot ──▶ … ──▶ oldest plot ──▶ background
+#
+# The alpha of the frame says how much of a pixel is covered, and its counter how many pieces it still takes. The counters start at the number that the faintest plot needs.
+@noinline function draw_newest_first!(core::At{Core})
+    figure, list = core.figure, core.commands
+    clear = (1.0f0, 1.0f0, 1.0f0, 1.0f0)
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.parent == 0 && scene.clear && (clear = scene.color; break)
+    end
+    most = 1
+    for i in figure.order, k in figure.scenes[i].plots
+        plot = figure.plots[k]
+        is_drawn(core, figure.scenes[i], plot) && plot.way == NEWEST_FIRST && (layers = most_layers(core, plot)) <= 127 && (most = max(most, layers))
+    end
+    render!(list, Attachment(frame_colors(core), true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = PICTURE_DEPTHS, far = most)
+    for n in length(figure.groups):-1:1
+        draw!(core, figure.groups[n])
+    end
+    viewport!(list, 0, 0, core.size..., (0, 0, core.size...))
+    ## The shader draws a triangle with one color, which the background's number gives it.
+    color = round_to_byte(clear[1]) | round_to_byte(clear[2]) << 8 | round_to_byte(clear[3]) << 16
+    if core.smooths
+        draw!(list, background_pipeline!(core, UNMARKED), NO_GROUP, 3, 1, color)
+        draw!(list, background_pipeline!(core, MARKED), NO_GROUP, 3, 1, color)
+    else
+        draw!(list, background_pipeline!(core, ALWAYS), NO_GROUP, 3, 1, color)
+    end
+    return nothing
+end
+round_to_byte(x::Float32) = unsafe_trunc(UInt32, 255 * min(max(x, 0.0f0), 1.0f0) + 0.5f0)
+# Draws the background under all that is there. If `smooth.wgsl` follows, the alpha still says how much of a pixel was mixed while it was drawn, and what is marked counts as not mixed.
+function background_pipeline!(core::At{Core}, test::DepthTest)
+    key = UInt64(1) << 63 | UInt64(1) << 62 | UInt64(UInt32(test))
+    known = find(core.pipelines, key)
+    known == 0 || return known % UInt32
+    id = new_id!(core)
+    put!(core.pipelines, key, Int(id))
+    text!(empty!(core.shader), AGAIN, FIRST)
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(SCREEN_FORMAT, test == UNMARKED ? UNDERLIE_COLORS : test == MARKED ? UNDERLIE_ALONE : UNDERLIE),), topology = TRIANGLES, depth = Depth(STENCIL8, test, false))
+    group!(core.commands, NO_GROUP, id)
+    return id
+end
 
 function draw_groups!(core::At{Core})
     figure, list = core.figure, core.commands
@@ -986,7 +1050,7 @@ end
 function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]))
     figure, ranked = core.figure, empty!(core.ranked)
     ## With layers, the last plot comes first, so that the graphics card skips what it hides.
-    backwards = pass == HIDING_PASS && has_layers(core, group)
+    backwards = core.newest_first && pass == OPAQUE_PASS || pass == HIDING_PASS && has_layers(core, group)
     are_flat = backwards || pass in (OPAQUE_PASS, MIXING_PASS)
     for i in figure.order
         scene = figure.scenes[i]
@@ -1021,6 +1085,10 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
     pieces = count_pieces(core, plot)
     if is_as_pixels(plot)
         return draw_pixels!(core, plot, kind, pass == NUMBERS_PASS ? NUMBERS : Features(0))
+    elseif core.newest_first && plot.way == NEWEST_FIRST && pass != NUMBERS_PASS
+        count = pieces
+        draw!(core.commands, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ counted_after(plot) : count)
+        return nothing
     elseif plot.way == NEWEST_FIRST && pass != NUMBERS_PASS
         ## The plots of a round are on one texture.
         scene = core.figure.scenes[plot.scene]
@@ -1130,10 +1198,10 @@ end
 # Make the textures of the frame, if those of the last frame don't fit this one.
 function make_frame!(core::At{Core})
     list, samples, is_in_one_pass = core.commands, core.samples, fits_one_pass(core)
-    if (core.size, is_in_one_pass) != (core.frame_size, core.is_in_one_pass)
-        core.frame_size, core.is_in_one_pass = core.size, is_in_one_pass
+    if (core.size, is_in_one_pass) != (core.frame_size, core.is_in_one_pass) || core.newest_first != core.was_newest_first
+        core.frame_size, core.is_in_one_pass, core.was_newest_first = core.size, is_in_one_pass, core.newest_first
         is_read = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
-        texture!(list, PICTURE_DEPTHS, core.size..., DEPTH32; samples, usage = is_in_one_pass ? ATTACHMENT | ONE_PASS : is_read)
+        texture!(list, PICTURE_DEPTHS, core.size..., core.newest_first ? STENCIL8 : DEPTH32; samples, usage = core.newest_first ? UInt32(ATTACHMENT) : is_in_one_pass ? UInt32(ATTACHMENT | ONE_PASS) : UInt32(is_read))
         if frame_colors(core) == PICTURE_COLORS
             texture!(list, PICTURE_COLORS, core.size..., SCREEN_FORMAT; samples, usage = shows_at_end(core) ? ATTACHMENT | ONE_PASS : is_read)
         else
@@ -1164,11 +1232,12 @@ function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
     return has_edges && plot.saves_edges && !plot.transparency && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
 end
 function smooth_pipeline!(core::At{Core})
-    known = find(core.pipelines, UInt64(1) << 63)
+    key = UInt64(1) << 63 | UInt64(core.newest_first) << 61
+    known = find(core.pipelines, key)
     known == 0 || return known % UInt32
     id = new_id!(core)
-    put!(core.pipelines, UInt64(1) << 63, Int(id))
-    text!(empty!(core.shader), SMOOTH, Features(0))
+    put!(core.pipelines, key, Int(id))
+    text!(empty!(core.shader), SMOOTH, core.newest_first ? FIRST : Features(0))
     pipeline!(core.commands, id, core.shader, (Binding(READS_TEXTURE, FRAGMENT),); targets = (Target(SCREEN_FORMAT, REPLACE),), topology = TRIANGLES)
     return id
 end

@@ -218,7 +218,7 @@ end
 # where only as much of the new color shows as the old one lets through. `EMPTY` leaves neither of them, and
 # `LET_THROUGH` as much of the old one as the new color says. `LEAVE_ALONE` and `COVER_COLORS` cover the color as `COVER` does.
 # The first one sets the alpha to 0, so that `smooth.wgsl` leaves the pixel as it is, and the second one keeps the alpha.
-@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH LEAVE_ALONE COVER_COLORS
+@enum Blend::UInt32 REPLACE COVER ADD UNDERLIE EMPTY LET_THROUGH LEAVE_ALONE COVER_COLORS UNDERLIE_ALONE UNDERLIE_COLORS
 struct Target
     format::Format
     blend::Blend
@@ -228,7 +228,9 @@ end
 # depth: `COUNTS_DOWN` draws until it is at 0, one less each time, and `COUNTED` draws only where it is.
 # `COUNTS_NEAR` counts down too, but only where it is as near as the depth. `FRONTS_DOWN` and `FRONTS_NEAR` are the same, but only triangles whose corners go
 # counterclockwise count. The others are drawn until the counter is at 0 and leave it as it is.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_NEAR FRONTS_DOWN FRONTS_NEAR
+# The highest bit of a counter is a mark, so it counts from 127 at most. `NOT_FULL` draws until the counter is at 0, `FILLS` also sets it to 0,
+# and `MARKS` only marks it. `MARKED` and `UNMARKED` draw where a pixel has a mark or none.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_NEAR FRONTS_DOWN FRONTS_NEAR NOT_FULL FILLS MARKS MARKED UNMARKED
 # A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format

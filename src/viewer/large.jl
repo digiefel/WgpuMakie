@@ -775,7 +775,7 @@ end
 
 # Whether the user asked for it with `ftbc`, and the plot is a line, or has markers that something shows through. The nearer one of two pieces has to be the
 # newer one, so its scene can have no depth: see `choose_ways!`. The number of pieces plays no part.
-can_go_under(core::At{Core}, plot::At{Plot}) = plot.ftbc && has_shader_for_under(plot) && plot.shows_edges
+can_go_under(core::At{Core}, plot::At{Plot}) = (core.newest_first || plot.ftbc) && has_shader_for_under(plot) && plot.shows_edges
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
@@ -818,10 +818,10 @@ function most_layers(core::At{Core}, plot::At{Plot})
         ## At its edge, a line covers half of a pixel, and in a sharp turn only one of two segments does.
         kind.pieces == EACH_SEGMENT && (opacity *= 0.25f0 * min(width, 1.0f0))
         darkness = opacity + opacity^2 / 2 + opacity^3 / 3
-        return counted_after(plot) * darkness * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / (counted_after(plot) * darkness)) : typemax(Int)
+        return counted_after(plot) * darkness * 125 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / (counted_after(plot) * darkness)) : typemax(Int)
     end
     opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * (kind.pieces == EACH_PLACE ? 1 : width / (width + 1))
-    return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
+    return opacity * (127 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
 end
 
 # Find the round in which each such plot is drawn: see "Plots from the newest piece on".
@@ -831,6 +831,7 @@ end
     foreach(plot -> (plot.round = 0), figure.plots)
     foreach(i -> (figure.scenes[i].round = 0), figure.order)
     counted = false
+    core.newest_first && return nothing
     for group in figure.groups, i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
