@@ -7,9 +7,11 @@
 //
 // A run also goes on for as long as all its points are beyond the same side of the axis, where nothing shows. Then the first and the last point are enough.
 //
-// The graphics card follows many parts of the line at once, each with `PART` points. A run ends where its part does, so each part adds a few points.
+// The graphics card follows many parts of the line at once. A run ends where its part does, so each part adds a few points. But a part takes time for each of its
+// points in turn, and the next line waits for it. So a line has about 8192 parts, and each has 64 to 512 points: see `points_in_part` in `large.jl`.
 
-const PART = 512u;
+fn points_in_part() -> u32 { return clamp(1u << firstLeadingBit(max(position_count() / 8192, 1)), 64, LONGEST_PART); }
+const LONGEST_PART = 512u;
 const HALF_PIXEL = 0.5;
 
 // Where a point is in pixels, counted from the middle of the axis. `large.jl` draws all points if the camera turns the line.
@@ -24,13 +26,14 @@ fn sides_of(p: vec2f) -> u32 {
   return dot(vec4u(vec4<bool>(low, high)), vec4u(1, 2, 4, 8));
 }
 
-var<private> chosen: array<u32, PART / 32>;
-fn choose(i: u32) { chosen[(i % PART) / 32] |= 1u << (i % 32); }
+var<private> chosen: array<u32, LONGEST_PART / 32>;
+fn choose(i: u32) { chosen[(i % points_in_part()) / 32] |= 1u << (i % 32); }
 
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let start = PART * (64 * group.x + local);
+  let part = points_in_part();
+  let start = part * (64 * group.x + local);
   if (start >= position_count()) { return; }
-  let end = min(start + PART, position_count()) - 1;
+  let end = min(start + part, position_count()) - 1;
   origin = 0.5 * scene.size * to_clip(vec3f(0)).xy;
   scale = 0.5 * scene.size * vec2f((scene.to_clip[u32(plot.space)] * plot.model[0]).x, (scene.to_clip[u32(plot.space)] * plot.model[1]).y);
   var first = start;
@@ -65,5 +68,5 @@ fn choose(i: u32) { chosen[(i % PART) / 32] |= 1u << (i % 32); }
     first = max(last, first + 1);
   }
   choose(end);
-  for (var k = 0u; k < PART / 32; k++) { bits[start / 32 + k] = chosen[k]; }
+  for (var k = 0u; k < part / 32; k++) { bits[start / 32 + k] = chosen[k]; }
 }

@@ -572,8 +572,10 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 
 # ## What the computations need
 
-# Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in groups of 64 parts of a line with 512 points each, as in `thinning.wgsl`.
-const TESTED, POINTS_CHOSEN = 1024, 64 * 512
+# Pieces are tested in groups of 1024, as in `lists.wgsl`.
+const TESTED = 1024
+# How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
+points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 8192, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -742,7 +744,7 @@ end
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
-        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, POINTS_CHOSEN))
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, 64points_in_part(selection.count)))
         dispatch_lists!(core, selection)
     end
     return nothing
