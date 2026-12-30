@@ -29,6 +29,9 @@ struct ArrayPart <: Record
     # For the points of a line, what `choose_copies!` in `large.jl` knows of its blocks.
     blocks::Items{Block}
     boxes::Items{Box}
+    # How many points these cover so far, and whether the host reads more of them from the graphics card: see `find_unread!` in `large.jl`.
+    measured::Int
+    is_asked::Bool
     buffer::UInt32
     source::Source
     size::NTuple{2, Int}
@@ -53,7 +56,7 @@ struct ArrayPart <: Record
     has_copies::Bool
 end
 ArrayPart(region::At{Region}, buffer, source, size, dims, bytes, made, is_between = false) =
-    ArrayPart(Items{Block}(region), Items{Box}(region), buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false, false)
+    ArrayPart(Items{Block}(region), Items{Box}(region), 0, false, buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false, false)
 ArrayPart(region::At{Region}) = ArrayPart(region, 0, ONE_VALUE, (0, 0), 0, 0, 0)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
@@ -757,8 +760,7 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     end
     array.is_first = array.made == 0
     array.given += 1
-    empty!(array.blocks)
-    empty!(array.boxes)
+    forget_points!(array)
     if array.buffer == 0 || array.bytes != bytes || array.is_kept || array.is_shared
         leave_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
@@ -787,9 +789,22 @@ function share_array!(core::At{Core}, state::Int, number::Int, from::Int, other:
     array.buffer, array.bytes, array.made = source.buffer, source.bytes, 1
     array.is_first = array.is_shared = array.is_waiting = true
     array.has_copies = source.has_copies
+    share_blocks!(array, source)
+    return true
+end
+function share_blocks!(array::At{ArrayPart}, source::At{ArrayPart})
+    forget_points!(array)
     foreach(block -> push!(array.blocks, block), source.blocks)
     foreach(box -> push!(array.boxes, box), source.boxes)
-    return true
+    array.measured = source.measured
+    return nothing
+end
+# The array has new values, so its blocks and boxes are wrong.
+function forget_points!(array::At{ArrayPart})
+    empty!(array.blocks)
+    empty!(array.boxes)
+    array.measured, array.is_asked = 0, false
+    return nothing
 end
 
 # The array gets another buffer. The old one stays if others use it. When only one of them is left, the buffer belongs to that one.

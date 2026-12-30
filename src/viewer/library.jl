@@ -64,6 +64,20 @@ viewer_wants_points(core::Address, state::UInt32, number::UInt32) = wants_points
 viewer_read_points(core::Address, state::UInt32, number::UInt32, from::UInt32, count::UInt32) =
     read_points!(At{Core}(core), state % Int, number % Int, place_of(At{Core}(core).message, 1), from % Int, count % Int)
 
+"""
+Find an array whose points the core needs and only the graphics card has: see `find_unread!` in `large.jl`. Returns an answer without commands. The upper 32 bits of its third
+number are the number of the figure, and the lower ones that of the array, or all are 0. The second number is how many of the points the core has already.
+"""
+function viewer_find_unread(core::Address)
+    core = At{Core}(core)
+    state, number, from = find_unread!(core)
+    store!(address(core.answer), Answer(Address(0), from, state << 32 | number))
+    return address(core.answer)
+end
+"Read the next `count` points of that array, which the program wrote to the address from `viewer_reserve_memory`."
+viewer_read_unread(core::Address, state::UInt32, number::UInt32, count::UInt32) =
+    read_unread!(At{Core}(core), state % Int, number % Int, place_of(At{Core}(core).message, 1), count % Int)
+
 "The host has compiled a shader, so the next frame draws again what had to wait for it."
 viewer_ready(core::Address) = shader_ready!(At{Core}(core))
 
@@ -153,7 +167,7 @@ viewer_parts(core::Address, state::UInt32) = find_parts!(At{Core}(core), state %
 
 # The functions with the types of their arguments, for the compiler. These are for every figure:
 const SAVED_LIBRARY = [
-    (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_wants_points, (Address, UInt32, UInt32)), (viewer_read_points, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_drop_frame, (Address, UInt32)),
+    (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_wants_points, (Address, UInt32, UInt32)), (viewer_read_points, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_find_unread, (Address,)), (viewer_read_unread, (Address, UInt32, UInt32, UInt32)), (viewer_drop_frame, (Address, UInt32)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
 ]

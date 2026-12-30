@@ -110,6 +110,28 @@ function read_points!(figure::At{Figure}, state::Int, array::GivenArray, width::
     return nothing
 end
 
+# Show the core the points that only the graphics card has, before it draws the next frame. This waits for the graphics card, once for each time an animation starts.
+# TODO: The window stands still meanwhile. The browser reads the points while the figure goes on.
+function read_unread!(figure::At{Figure})
+    core, region, most = figure.core, figure.region, 16 * ViewerCore.POINTS_AT_ONCE
+    state, number, from = ViewerCore.find_unread!(core)
+    while state > 0
+        array = core.states[state].arrays[number]
+        width = array.bytes ÷ length(array)
+        count = min(most, length(array) - from)
+        place = piece!(region, width * count)
+        works = read_buffer!(figure.card, buffer(figure.runner, array.buffer), width * count, place, width * from)
+        works && ViewerCore.read_unread!(core, state, number, place, count)
+        give_back!(region, place, width * count)
+        if !works
+            take_faults!(figure)
+            return nothing
+        end
+        state, number, from = ViewerCore.find_unread!(core)
+    end
+    return nothing
+end
+
 "Give back the textures of the figure. The next frame makes them again."
 function rest!(figure::At{Figure})
     lock_for!(figure)
@@ -123,6 +145,7 @@ end
 "Draw a moment between two states of the figure, as `draw_between!` of the core does."
 function draw!(figure::At{Figure}, screen::At{Screen}, first::Int, second::Int, moment::Float32, px::Float32)
     lock_for!(figure)
+    read_unread!(figure)
     works = run!(figure, screen, draw_between!(figure.core, first, second, moment, screen.width, screen.height, px).items)
     unlock_for!(figure)
     return works
@@ -131,6 +154,7 @@ end
 "Draw the figure at the time `now`, in seconds from any start: see `draw_now!` of the core."
 function ViewerCore.draw_now!(figure::At{Figure}, screen::At{Screen}, now::Float64, px::Float32)
     lock_for!(figure)
+    read_unread!(figure)
     works = run!(figure, screen, ViewerCore.draw_now!(figure.core, now, screen.width, screen.height, px).items)
     unlock_for!(figure)
     return works

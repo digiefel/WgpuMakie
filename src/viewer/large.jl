@@ -567,6 +567,7 @@ function has_boxes(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     roles = kind.roles
     has_array(plot, roles.position) || return false
     array = array_of(core, plot, roles.position)
+    array.measured == length(array) || return false
     if kind.pieces == EACH_POINT
         !isempty(array.boxes) && is_part(core, plot) || return false
         ## The core sees no other arrays, so it can't tell how far these markers reach.
@@ -757,8 +758,9 @@ function wants_points(core::At{Core}, state::Int, number::Int)
         kind = KINDS[plot.kind]
         k = kind.roles.position
         plot.exists && kind.pieces in (EACH_SEGMENT, EACH_POINT) && has_array(plot, k) && plot.arrays[k] == number || continue
-        needs_blocks = kind.pieces == EACH_SEGMENT
-        (needs_blocks ? isempty(array.blocks) : isempty(array.boxes) && is_many(core, length(array))) && return 4array.source.width
+        is_line = kind.pieces == EACH_SEGMENT
+        is_line || is_many(core, length(array)) || continue
+        (array.measured < length(array) || is_line && isempty(array.blocks)) && return 4array.source.width
     end
     return 0
 end
@@ -777,12 +779,61 @@ const POINTS_AT_ONCE = 2^16
 @noinline function read_points!(core::At{Core}, state::Int, number::Int, place::Address, from::Int, count::Int)
     array = core.states[state].arrays[number]
     if from == 0
+        forget_points!(array)
         all = first_block(length(array), LEVELS + 1)
         set_length!(array.blocks, is_in_line(core, state, number) ? all : 0)
         set_length!(array.boxes, all - first_block(length(array), FIRST_WITH_BOX))
     end
     for i in 0:(cld(count, points_in_block(LEVELS)) - 1)
         measure_block!(array, place, from, LEVELS, from ÷ points_in_block(LEVELS) + i)
+    end
+    array.measured = from + count
+    return nothing
+end
+
+# #### Points that the graphics card computes
+#
+# The programs of `start` of an animation compute points that only the graphics card has. If no later step changes them, the host reads them back once:
+#
+#     core                                                            host
+#       │  find_unread!: the array 3 of the figure 1, from point 0 on ──▶ │
+#       │                                                                 │ copy the next points from the graphics card, which can take some frames
+#       │ ◀────────────────────────────────── read_unread!: these points  │
+#       │  measure their blocks                                           │
+#       ⋮  and so on, until all points are measured                       ⋮
+#
+# Until then, the plot is drawn with all its points. If the points change while the host waits for them, the core refuses what it brings, and asks again from the
+# first point on.
+
+"Find an array whose points the core needs and only the graphics card has. Returns the number of its figure, that of the array, and how many of its points the core has already, or zeros. The host then reads the next points and calls `read_unread!`."
+@noinline function find_unread!(core::At{Core})
+    has_part(core, LARGE_PART) || return (0, 0, 0)
+    for state in 1:length(core.states), animation in core.states[state].animations
+        ## Before the first round, each frame computes the points anew.
+        animation.exists && animation.rounds > 0 || continue
+        changing = written_by_steps(animation)
+        for (k, array) in enumerate(animation.arrays)
+            part = core.states[state].arrays[array.number]
+            part.buffer != 0 && !is_in(changing, k) && wants_points(core, state, array.number) > 0 || continue
+            part.is_asked = true
+            return (state, array.number, points_read(part))
+        end
+    end
+    return (0, 0, 0)
+end
+# An array with boxes for markers can need blocks as well, once a line uses it. That begins anew.
+points_read(array::At{ArrayPart}) = array.measured == length(array) ? 0 : array.measured
+"Measure the next `count` points of the array, at the address `place`, which the host has read after `find_unread!`. It can bring them in several calls."
+@noinline function read_unread!(core::At{Core}, state::Int, number::Int, place::Address, count::Int)
+    figure = core.states[state]
+    array = figure.arrays[number]
+    array.is_asked || return nothing
+    read_points!(core, state, number, place, points_read(array), count)
+    array.is_asked = array.measured < length(array)
+    (array.is_asked || !array.is_shared) && return nothing
+    ## The line and the markers of a `scatterlines!` can have the same points.
+    for other in figure.arrays
+        other.buffer == array.buffer && other.measured == 0 && share_blocks!(other, array)
     end
     return nothing
 end

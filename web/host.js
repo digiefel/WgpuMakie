@@ -133,10 +133,10 @@ export class Host {
     this.hidden = hides ? borrow(this.device, { size: [width, height], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT }) : undefined
   }
 
-  /** The first `count` words of a buffer, as the commands so far leave them. The graphics card gives them some time later. */
-  async read(id, count) {
+  /** The `count` words of a buffer after the first `from`, as the commands so far leave them. The graphics card gives them some time later. */
+  async read(id, count, from = 0) {
     const copy = this.device.createBuffer({ size: 4 * count, usage: U.MAP_READ | U.COPY_DST }), encoder = this.device.createCommandEncoder()
-    encoder.copyBufferToBuffer(this.buffer(id), 0, copy, 0, 4 * count)
+    encoder.copyBufferToBuffer(this.buffer(id), 4 * from, copy, 0, 4 * count)
     this.device.queue.submit([encoder.finish()])
     await copy.mapAsync(GPUMapMode.READ)
     const words = new Uint32Array(copy.getMappedRange().slice(0))

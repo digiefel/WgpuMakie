@@ -96,6 +96,29 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     if (!isNear && canvas.isConnected) shrink()
     hint(0, 2 ** 24)
   }
+  // Show the core the points that only the graphics card has, a few megabytes at a time, while the figure goes on: see `find_unread!` in `large.jl`.
+  let isReading = false
+  const unread = () => {
+    const [, , from, , number, state] = new Uint32Array(core.memory.buffer, core.viewer_find_unread(id) >>> 0, 6)
+    return state && { state, number, from }
+  }
+  const readPoints = async () => {
+    if (isReading) return
+    isReading = true
+    const own = id
+    try {
+      for (let next; own === id && (next = unread());) {
+        const { state, number, from } = next, width = core.viewer_wants_points(id, state, number)
+        const [buffer, bytes] = new Uint32Array(core.memory.buffer, core.viewer_array(id, state, number) >>> 0, 6).slice(4)
+        const count = Math.min(16 * POINTS_AT_ONCE, bytes / width - from), points = await host.read(buffer, count * width / 4, from * width / 4)
+        for (let at = 0; own === id && at < count; at += POINTS_AT_ONCE) {
+          const part = points.subarray(at * width / 4, (at + POINTS_AT_ONCE) * width / 4), place = core.viewer_reserve_memory(id, part.byteLength) >>> 0
+          new Uint32Array(core.memory.buffer, place, part.length).set(part)
+          core.viewer_read_unread(id, state, number, part.byteLength / width)
+        }
+      }
+    } catch (error) { if (own === id && !card.isLost) fail(error.message) } finally { isReading = false }
+  }
   // A canvas has three images of its size, which the browser shows in turn. Safari gives them back only once the canvas has drawn a frame of another size. So out of sight, a canvas
   // has a single pixel. If the webpage would look different then, because its style doesn't give the canvas a size, it keeps its own.
   let full
@@ -138,6 +161,7 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
       size = `${canvas.width} ${canvas.height}`
       unfinished++
       shown = ask.moment, moves = next > 0
+      readPoints()
       card.queue.onSubmittedWorkDone().finally(() => { unfinished--; if (late !== undefined) show(late) })
     }
     return waits || next > 0

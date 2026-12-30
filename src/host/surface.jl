@@ -194,12 +194,12 @@ function read_pixels!(card::At{Card}, texture::C.WGPUTexture, bytes::Int, left::
     give_back!(region, target)
     return !has_fault(card)
 end
-"Copy the first `bytes` bytes of a buffer on the graphics card to the address `to`. Returns whether that worked."
-function read_buffer!(card::At{Card}, from::C.WGPUBuffer, bytes::Int, to::Address)
+"Copy `bytes` bytes of a buffer on the graphics card, after the first `offset`, to the address `to`. Returns whether that worked."
+function read_buffer!(card::At{Card}, from::C.WGPUBuffer, bytes::Int, to::Address, offset::Int = 0)
     description = given!(card.region, make(C.WGPUBufferDescriptor; usage = COPY_TARGET | MAP_READ, size = bytes))
     buffer = C.wgpuDeviceCreateBuffer(card.device, description)
     encoder = C.wgpuDeviceCreateCommandEncoder(card.device, C_NULL)
-    C.wgpuCommandEncoderCopyBufferToBuffer(encoder, from, UInt64(0), buffer, UInt64(0), bytes % UInt64)
+    C.wgpuCommandEncoderCopyBufferToBuffer(encoder, from, offset % UInt64, buffer, UInt64(0), bytes % UInt64)
     read_copy!(card, encoder, buffer, bytes, bytes, 1, to)
     give_back!(card.region, description)
     return !has_fault(card)
