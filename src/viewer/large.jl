@@ -748,7 +748,8 @@ end
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
-        chooses_points(plot) && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
+        ## TRIAL, never merge: the points are chosen only when the plot changes, to time a frame without the computation.
+        chooses_points(plot) && plot.changed && is_drawn(core, scene, plot) || continue
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
