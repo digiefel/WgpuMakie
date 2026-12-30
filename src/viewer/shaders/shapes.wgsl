@@ -227,16 +227,17 @@ fn is_beside(low: vec3f, high: vec3f, reach: f32, first: u32) -> bool {
   if (!is_same_space && deep > 0) { return false; }
   // The stroke and the glow, and two pixels for the soft edge and the rounding.
   let room = 2 * (2 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth)) / scene.size;
-  var is_beyond = vec4<bool>(true);
+  // How far the nearest corner of the box lies beyond the right, the upper, the left and the lower edge.
+  var beyond = vec4f(1e38);
   for (var i = 0u; i < 8; i++) {
     let at = to_clip(select(low, high, vec3<bool>((i & 1) != 0, (i & 2) != 0, (i & 4) != 0)));
     // Part of the box is behind the camera.
     if (!(at.w > 1e-5)) { return false; }
     // `corner_of` divides the place of a marker by w before it adds the size, if that is in other units.
     let edge = (at.w + deep) * (1 + room) + side * select(at.w, 1, is_same_space);
-    is_beyond &= vec4<bool>(at.xy > edge, at.xy < -edge);
+    beyond = min(beyond, vec4f(at.xy - edge, -at.xy - edge));
   }
-  return any(is_beyond);
+  return any(beyond > vec4f(0));
 }
 //#else
 //#if SOLID
