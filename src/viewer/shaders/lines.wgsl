@@ -134,8 +134,20 @@ fn piece_reach(piece: u32) -> f32 {
 }
 //#else
 @vertex fn vs(given: Given) -> Corner {
+  //#if COUNTS
+  // After every two segments comes the inside of the first one, which counts and has no color: see "Where a marker counts" in `shapes.wgsl`.
+  let k = given.instance;
+  let place = k % (INSIDE_AFTER + 1);
+  is_inside = place == INSIDE_AFTER;
+  return corner_of(drawn(given, INSIDE_AFTER * (k / (INSIDE_AFTER + 1)) + place % INSIDE_AFTER, piece_count()), given.corner);
+  //#else
   return corner_of(drawn(given, given.instance, piece_count()), given.corner);
+  //#end
 }
+//#if COUNTS
+const INSIDE_AFTER = 2u;
+var<private> is_inside: bool;
+//#end
 
 // The corner `i` of a polygon with `count` corners, an even number, around a circle with the radius 1. They come in pairs from left to right, one
 // below and one above, so that they make a strip of triangles.
@@ -163,8 +175,13 @@ fn direction_at(point: u32, both: f32) -> vec2f {
 }
 //#end
 
-fn corner_of(piece: u32, corner: u32) -> Corner {
+fn corner_of(piece: u32, number: u32) -> Corner {
   var out: Corner;
+  var corner = number;
+  var beyond = 0.5;
+  //#if COUNTS
+  if (is_inside) { corner ^= 1u; beyond = 0; }
+  //#end
   out.at = NOWHERE;
   let segments = plot.segments > 0;
   let i = select(piece, 2 * piece, segments);
@@ -245,7 +262,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let past = select(vec2f(0), half * plot.cap, is_straight);
   for (var e = 0u; e < 2; e++) {
     let joint = ends[e];
-    let wide = half[e] + 0.5;
+    let wide = half[e] + beyond;
     let away = select(-1.0, 1.0, e == 1);
     if (select(has_before && a_shows, has_after && b_shows, e == 1)) {
       let other = to_clip(point_at(select(i - 1, i + 2, e == 1)));
@@ -265,7 +282,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
         is_sharp[e] = true;
       }
     }
-    ends[e] += across * side * wide + along * away * select(wide, 0.5 + past[e], is_straight[e]);
+    ends[e] += across * side * wide + along * away * select(wide, beyond + past[e], is_straight[e]);
   }
   if (any(directions[0] != vec2f(0)) && any(directions[1] != vec2f(0))) {
     along = normalize(directions[0] + directions[1]);
@@ -298,6 +315,9 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#if SOLID
   //#else
   out.length = length + past.x + past.y;
+  //#if COUNTS
+  if (is_inside) { out.length = -1; }
+  //#end
   let place = dot(pixel - from_px, along);
   out.within = vec3f(place + past.x, dot(pixel - from_px, across), mix(half.x, half.y, clamp(place / max(length, 1e-4), 0, 1)));
   out.stops = vec4f(-1);
@@ -364,12 +384,7 @@ fn share_of(in: Corner) -> f32 {
     //#end
     return select(1.0, 0.0, outside);
   }
-  //#if UNDER
-  // A pixel at the corner of the segment, or on the side of the next one, keeps a trace of the color: see "Plots from the newest piece on" in `large.jl`.
-  var share = max(covered * shown.x * shown.y, 1.0 / 256);
-  //#else
   var share = max(covered * shown.x * shown.y, 0);
-  //#end
   //#if DASHES
   share *= clamp(0.5 - distance_to_dash(in.periods, 2 * half), 0, 1);
   //#end
@@ -389,6 +404,9 @@ fn edges_of_dashes(in: Corner) -> f32 {
 
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
+  //#if COUNTS
+  if (in.length < 0) { return out; }
+  //#end
   //#if EDGES
   //#if SOLID
   let edges = edges_across(in.across, dpdx(in.across), dpdy(in.across));

@@ -400,7 +400,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     way == IN_PARTS && (features |= LISTED)
     way == FARTHEST_FIRST && (features |= ORDERED)
     (way == WITH_FEWER_POINTS || way == NEWEST_FIRST && plot.has_fewer_points) && (features |= THINNED)
-    goes_under && (features |= kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
+    goes_under && (features |= kind.pieces in (EACH_POINT, EACH_SEGMENT) && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     features & UNDER == 0 && (features |= sampled(core))
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? Features(0) : look(value_of(plot, kind, roles.algorithm))))

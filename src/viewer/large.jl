@@ -402,7 +402,7 @@ end
             way = plot.ordering > 0 ? FARTHEST_FIRST : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) && !thinned ? IN_PARTS :
                 layers && can_go_under(core, plot) ? NEWEST_FIRST : thinned ? WITH_FEWER_POINTS : ALL_PIECES
             ## The two ways work together: the chosen points say which segments there are, and the newest of them comes first.
-            fewer = thinned && way == NEWEST_FIRST
+            fewer = false
             plot.changed |= fewer != plot.has_fewer_points
             fewer != plot.has_fewer_points && (plot.selection.is_outdated = true)
             plot.has_fewer_points = fewer
@@ -812,6 +812,8 @@ function most_layers(core::At{Core}, plot::At{Plot})
         ## If n markers with the opacity a cover a pixel, they leave (1 - a)ⁿ of what is behind them. `darkness` is a little less than -log(1 - a), so with this
         ## n, not more than exp(-OPACITIES) is left, which is 1 of 400.
         opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence)
+        ## At its edge, a line covers half of a pixel, and in a sharp turn only one of two segments does.
+        kind.pieces == EACH_SEGMENT && (opacity *= 0.25f0 * min(width, 1.0f0))
         darkness = opacity + opacity^2 / 2 + opacity^3 / 3
         return SQUARE_AFTER * darkness * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / (SQUARE_AFTER * darkness)) : typemax(Int)
     end
@@ -953,7 +955,6 @@ end
             end
             first, pieces = false, pieces + count
         end
-        counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
         scene.is_outdated = false
     end
     return nothing
