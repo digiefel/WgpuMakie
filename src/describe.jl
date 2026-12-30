@@ -456,7 +456,7 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     by_name = Dict(attributes)
     field!(batch, "opaque", hides_background(plot, by_name))
     ## The cells of a heatmap and the pixels of an image have to stay sharp.
-    field!(batch, "fxaa", description.fxaa && !(plot isa Union{Heatmap, Image}) && (kind in ("lines", "shapes") || Bool(value_or(attr, :fxaa, true))))
+    field!(batch, "fxaa", description.fxaa && !(plot isa Union{Heatmap, Image}) && takes_fxaa(kind, plot))
     field!(batch, "msaa", description.msaa)
     field!(batch, "gbaa", description.gbaa || plot isa Makie.Text)
     field!(batch, "transparency", Bool(attr[:transparency][]))
@@ -467,6 +467,16 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     close!(batch, list)
     close!(batch, message)
     return
+end
+
+# Whether the user lets `fxaa` smooth a plot. In Makie, lines and markers have `fxaa = false` unless the user sets it, because GLMakie smooths them in another
+# way. So for them only an `fxaa = false` counts that the user gave to the plot, or to the plot that it is a part of, as the line of a `scatterlines!` is.
+function takes_fxaa(kind, @nospecialize(plot))
+    kind in ("lines", "shapes") || return Bool(value_or(plot.attributes, :fxaa, true))
+    while plot.parent isa Plot && !(plot.parent isa Makie.PlotList)
+        plot = plot.parent
+    end
+    return !haskey(plot.kw, :fxaa) || Bool(value_or(plot.attributes, :fxaa, true))
 end
 
 # What says which plot of another figure this one turns into, and how.
