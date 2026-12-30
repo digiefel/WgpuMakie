@@ -84,6 +84,7 @@ struct Roles <: Record
     number::Small{UInt8}
     overdraw::Small{UInt8}
     hard_edges::Small{UInt8}
+    before::Small{UInt8}
     normal::Small{UInt8}
     shading::Small{UInt8}
     algorithm::Small{UInt8}
@@ -225,6 +226,8 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("faintest", 1, 0),
     # 1 if the shader makes no soft edges, because the user has turned them off.
     Attribute("hard_edges", 1, 0),
+    # How many markers `FastPixel()` the plots before this one have that share its pixels, and how many this plot has, each as two numbers: see `share_pixels!`.
+    Attribute("before", 4, 0),
 ], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
@@ -503,7 +506,7 @@ function added_buffers(features::Features)
     ## `FINDS`, `SORTS`, `DROPS` and `MEASURES` need where the pieces are, as `TESTS` do, but other buffers.
     tests, lengths = features & (FINDS | SORTS | MEASURES) == 0 ? TESTS : Features(0), features & (SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)
     return (
-        features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, FRAGMENT),
+        features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, VERTEX | FRAGMENT),
         reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED | ORDERED, VERTEX),
         reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
     )
@@ -514,7 +517,7 @@ function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == LIST_BUFFER && return text!(bytes, t"list: array<u32>")
     name == FARTHEST_BUFFER && features & FINDS != 0 && return text!(bytes, t"farthest: array<atomic<u32>>")
     name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")
-    name == PIXELS_BUFFER && features & FIRST != 0 && return text!(bytes, t"pixels: array<atomic<u32>>")
+    name == PIXELS_BUFFER && features & (FIRST | THIRD) != 0 && return text!(bytes, t"pixels: array<atomic<u32>>")
     name == PIXELS_BUFFER && return text!(bytes, t"pixels: array<u32>")
     name == BITS_BUFFER && features & SOME_LARGE != 0 && return text!(bytes, t"bits: array<atomic<u32>>")
     name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
