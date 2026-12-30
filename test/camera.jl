@@ -41,7 +41,7 @@ include("core.jl")
     at_once = scenes()
     @test all(at_once .!= before)
     WgpuMakie.confirm!(screen, count[])
-    WgpuMakie.receive!(screen, collect(reinterpret(UInt8, Float64[2, 0, x, 400 - y, 11, number, 30, 20, 12, number, 0.5, 0.8, 13, 2, 0, 0])))
+    WgpuMakie.receive!(screen, collect(reinterpret(UInt8, Float64[2, 0, x, 400 - y, 11, number, 30, 20, 12, number, 0.5, 0.8, WgpuMakie.STEPS, 2, 0, 0])))
     wait_for(() -> isempty(viewer.core.steps))
     @test all(isapprox.(collect.(scenes()), collect.(at_once); rtol = 1.0e-4))
     close(screen)
@@ -89,7 +89,7 @@ end
     at_once = first.(places())
     @test at_once[1][2] == 0
     WgpuMakie.confirm!(screen, count[])
-    WgpuMakie.receive!(screen, collect(reinterpret(UInt8, Float64[2, 0, 200, 100, 11, number, 5, -50, 11, number, 0, 100, 11, number, 0, -500, 13, 3, 0, 0])))
+    WgpuMakie.receive!(screen, collect(reinterpret(UInt8, Float64[2, 0, 200, 100, 11, number, 5, -50, 11, number, 0, 100, 11, number, 0, -500, WgpuMakie.STEPS, 3, 0, 0])))
     wait_for(() -> isempty(viewer.core.steps))
     @test first.(places()) == at_once
     close(screen)

@@ -12,8 +12,9 @@ import { COMPOSE, KEY, TEXT, isShortcut } from './gestures.js'
 
 // The keys that Makie knows, by what the browser would do to the text.
 const BACKSPACE = 259, ENTER = 257
-// Copy, cut and paste belong to the browser, because the clipboard of Julia is that of another computer if Julia runs there.
-const CLIPBOARD = /^(key)?[cxv]$/i
+// Cut and paste belong to the browser, because the clipboard of Julia is that of another computer if Julia runs there. Both of them copy, because a figure can
+// copy a text in a form of its own.
+const CLIPBOARD = /^(key)?[xv]$/i
 // These shortcuts would change the text field of the browser, which is not the text that the user sees.
 const EDITING = /^key[ayz]$/i
 
