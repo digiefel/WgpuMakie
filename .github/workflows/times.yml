@@ -1,0 +1,42 @@
+# A trial, never merged: frame times of see-through markers on GitHub's Macs.
+name: times
+concurrency: { group: faint-markers-times, cancel-in-progress: true }
+on: { push: { branches: [claude/faint-markers-times] } }
+env: { JULIA_CPU_TARGET: apple-m1, JULIA_PKG_PRECOMPILE_AUTO: 0 }
+jobs:
+  times:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { versions: "old new new old", runs: "2D,18,1,1000,0.01 2D,18,1,1000000,0.01 2D,18,1,1000000,0.3 2D,18,1,1000000,0.002" }
+          - { versions: "old new new old", runs: "2D,18,1,10000000,0.01" }
+          - { versions: "old new new old", runs: "2D,18,10,1000000,0.01" }
+          - { versions: "old new new old", runs: "3D,18,1,1000,0.01 3D,18,1,1000000,0.01 3D,18,1,1000000,0.3 3D,18,1,1000000,0.002" }
+          - { versions: "old new new old", runs: "3D,18,1,10000000,0.01" }
+          - { versions: "old new new old", runs: "3D,18,10,1000000,0.01" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new, fetch-depth: 0 }
+      - uses: julia-actions/setup-julia@v2
+        with: { version: "1.13" }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: apple-m1-test-macos-latest-none
+          restore-keys: apple-m1-test-macos-latest-
+      - run: |
+          system_profiler SPDisplaysDataType SPHardwareDataType | grep -v Serial
+          mkdir runs
+          for v in $(echo ${{ matrix.versions }} | tr ' ' '\n' | sort -u); do
+            if [ $v = old ]; then git -C new worktree add ../old 932a9fb; elif [ $v != new ]; then cp -R new $v; fi
+            cd $v; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; cd ..
+          done
+      - run: for v in ${{ matrix.versions }}; do rm -rf "$(getconf DARWIN_USER_CACHE_DIR)"/*/com.apple.metal*; julia --heap-size-hint=3G --project=$v new/trial/times.jl $v "${{ matrix.runs }}"; done
