@@ -29,7 +29,7 @@ function open_figure(n, k, coloring, width, height, px; fewest = 0, shape = wave
     return ax, target, show!
 end
 
-const SIZES = haskey(ENV, "MANY") ? ((1000, 1000),) : haskey(ENV, "QUICK") ? ((1, 1000),) : ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000))
+const SIZES = haskey(ENV, "MID") ? ((1, 20_000), (1, 50_000), (1, 90_000), (10, 50_000), (100, 50_000)) : haskey(ENV, "MANY") ? ((1000, 1000),) : haskey(ENV, "QUICK") ? ((1, 1000),) : ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000))
 median(x) = sort(x)[cld(length(x), 2)]
 if ARGS[1] == "pictures"
     folder = ARGS[2]; mkpath(folder)
@@ -44,7 +44,7 @@ else
     version, results, ftbc = ARGS[2], ARGS[3], get(ARGS, 4, "") == "ftbc"
     ftbc && (version *= " with ftbc")
     open(results, "a") do io
-        for shape in (wave, walk), coloring in (haskey(ENV, "MANY") ? (:one,) : (:one, :along, :see_through, :markers)), (k, n) in SIZES
+        for shape in (wave, walk), coloring in (haskey(ENV, "MANY") || haskey(ENV, "MID") ? (:one,) : (:one, :along, :see_through, :markers)), (k, n) in SIZES
             ax, target, show! = open_figure(n, k, coloring, 1512, 860, 2; shape, ftbc)
             first = @elapsed (show!(); Desktop.pixels(target))
             step!(i) = limits!(ax, 0.0005i, 0.95 + 0.0005i, 0.0005i, 0.95 + 0.0005i)
