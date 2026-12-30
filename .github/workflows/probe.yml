@@ -1,0 +1,13 @@
+name: Probe composing on Windows
+on:
+  push:
+    branches: [claude/trial-windows-composing]
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with: { version: '1.13' }
+      - run: julia -t 3 probe.jl
