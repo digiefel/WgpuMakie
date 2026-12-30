@@ -19,11 +19,11 @@
     say(`ready ${stage.classList.contains('ready')}, window ${innerWidth} x ${innerHeight} x ${devicePixelRatio}, section ${Math.round(section.offsetHeight / innerHeight * 100)} % of the window`)
     const way = section.offsetHeight - innerHeight
     // One frame after another, each only when the graphics card has nothing left to do. Of the lists of commands of a step, the longest one draws the frame.
-    for (const share of (window.STOPS ?? [0.02, 0.2, 0.5, 0.66, 0.7, 0.72, 0.74, 0.76, 0.78, 0.8, 0.82])) {
+    for (const share of (window.STOPS ?? [0.02, 0.2, 0.5, 0.66, 0.74, 0.78, 0.82])) {
       scrollTo(0, top + share * way)
       await wait(1500)
       const times = [], sums = []
-      for (let k = 0; k < (window.STEPS ?? 40); k++) {
+      for (let k = 0; k < (window.STEPS ?? 24); k++) {
         gpu = []
         scrollTo(0, top + share * way + (k % 2 ? 6 : -6))
         for (let still = 0, seen = 0; still < 6; still = gpu.length === seen && open === 0 ? still + 1 : 0) { seen = gpu.length; await frame() }
