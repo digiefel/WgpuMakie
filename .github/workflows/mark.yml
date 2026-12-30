@@ -1,4 +1,4 @@
-# Never merged: which version hangs with a random walk of ten million points in one color.
+# Never merged: which plots with very many triangles does main leave out.
 name: mark
 on: { push: { branches: [claude/walk-hang-mark] } }
 concurrency: { group: mark, cancel-in-progress: true }
@@ -22,6 +22,8 @@ jobs:
             ~/.julia/scratchspaces
           key: apple-m1-test-macos-latest-none
           restore-keys: apple-m1-test-macos-latest-
-      - run: cd trial; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; julia --project=. -e 'using Pkg; Pkg.precompile()' 2>&1 | tail -1
       - run: |
-          for m in false true; do for size in 1000x1000 3024x1720; do perl -e 'alarm shift; exec @ARGV' 90 julia --project=trial trial/trial/mark.jl $m $size || echo "== $m $size ended with $?"; done; done
+          git -C trial worktree add --detach ../fix 0f8719d0fae065d9d895b630480a6986fe07eecc
+          for v in fix trial; do cd $v; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; julia --project=. -e 'using Pkg; Pkg.precompile()' 2>&1 | tail -1; cd ..; done
+      - run: |
+          for k in "mesh 1000000" "mesh 10000000" "surface 20000000" "scatter 10000000" "segments 10000000" "lines 10000000"; do for v in fix trial; do for m in false true; do echo "== $v $k msaa $m"; perl -e 'alarm shift; exec @ARGV' 60 julia --project=$v trial/trial/many.jl $k $m || echo "== ended with $?"; done; done; done
