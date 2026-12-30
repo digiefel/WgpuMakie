@@ -575,7 +575,7 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 # Pieces are tested in groups of 1024, as in `lists.wgsl`.
 const TESTED = 1024
 # How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
-points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 8192, 1))), 64, 512)
+points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 2048, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
