@@ -734,8 +734,9 @@ end
 # A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
 covers_others(core::At{Core}, plot::At{Plot}, features::Features) = !core.newest_first && features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
-# Whether each pixel counts the layers of a line that is drawn from the newest segment on.
-counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = KINDS[plot.kind].pieces != EACH_FACE && features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 127
+# Whether each pixel counts the layers of a line that is drawn from the newest segment on. A plot with fewer pieces than a pixel needs can fill none, and so it doesn't count.
+counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = KINDS[plot.kind].pieces != EACH_FACE && features & (UNDER | ORDERED) == UNDER &&
+    most_layers(core, plot) <= (core.newest_first ? min(127, count_pieces(core, plot)) : 127)
 
 # Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
 function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
@@ -774,10 +775,9 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     elseif features & NUMBERS != 0
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, depth, has_runs, coverage, needed)
     elseif core.newest_first
-        is_filled = kind.pieces in (EACH_FACE, EACH_PLACE)
-        is_smoothed = is_filled && core.smooths && plot.fxaa
-        test = plot.way == NEWEST_FIRST && counts_layers(core, plot, features) ? (features & COUNTS != 0 ? FRONTS_DOWN : COUNTS_DOWN) : is_smoothed ? (can_hide(core, plot) ? FILLS : MARKS) : NOT_FULL
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, test == FILLS ? UNDERLIE_COLORS : UNDERLIE),), topology, depth = Depth(STENCIL8, test, false), coverage, needed)
+        is_smoothed = core.smooths && plot.fxaa && kind.pieces != EACH_STRING
+        test = plot.way == NEWEST_FIRST && counts_layers(core, plot, features) ? (features & COUNTS != 0 ? FRONTS_DOWN : COUNTS_DOWN) : plot.way != NEWEST_FIRST && can_hide(core, plot) ? FILLS : is_smoothed && plot.way != NEWEST_FIRST ? MARKS : NOT_FULL
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, test == FILLS && is_smoothed ? UNDERLIE_COLORS : UNDERLIE),), topology, depth = Depth(STENCIL8, test, false), coverage, needed)
     elseif features & UNDER != 0
         fronts = features & COUNTS != 0
         depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
@@ -878,7 +878,7 @@ end
     most = 1
     for i in figure.order, k in figure.scenes[i].plots
         plot = figure.plots[k]
-        is_drawn(core, figure.scenes[i], plot) && plot.way == NEWEST_FIRST && (layers = most_layers(core, plot)) <= 127 && (most = max(most, layers))
+        is_drawn(core, figure.scenes[i], plot) && counts_layers(core, plot, features_of(core, plot)) && (layers = most_layers(core, plot)) <= 127 && (most = max(most, layers))
     end
     render!(list, Attachment(frame_colors(core), true, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = PICTURE_DEPTHS, far = most)
     for n in length(figure.groups):-1:1
@@ -1067,11 +1067,20 @@ function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rec
         end
     end
     are_flat && sort_list!(ranked, core.spare_ranked)
-    before = 0
+    before = pieces = 0
     for one in ranked
         plot = figure.plots[one.number]
         plot.scene == before || viewport!(core, figure.scenes[plot.scene], area)
         before = plot.scene
+        ## The card collects all triangles of a pass before it draws them, and is faster with fewer.
+        if core.newest_first && pass == OPAQUE_PASS
+            pieces += count_pieces(core, plot)
+            if pieces > MOST_AT_ONCE && pieces > count_pieces(core, plot)
+                go_on!(core)
+                viewport!(core, figure.scenes[plot.scene], area)
+                pieces = count_pieces(core, plot)
+            end
+        end
         draw!(core, plot, area, pass)
     end
     return nothing

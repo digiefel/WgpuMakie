@@ -331,6 +331,19 @@ end
 
 # Decide for each plot how it is drawn.
 function choose_ways!(core::At{Core}, figure::At{Figure})
+    if core.newest_first
+        for plot in figure.plots
+            plot.exists || continue
+            way = can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
+            plot.changed |= way != plot.way || plot.has_layers
+            way != plot.way && (plot.selection.is_outdated = true)
+            plot.way, plot.has_layers, plot.has_fewer_points = way, false, false
+            roles = KINDS[plot.kind].roles
+            roles.last_first > 0 && set_value!(plot, roles.last_first, 1, 1.0f0)
+            roles.layers > 0 && set_value!(plot, roles.layers, 1, -1.0f0)
+        end
+        return nothing
+    end
     if !has_part(core, LARGE_PART)
         for plot in figure.plots
             way = plot.ordering > 0 ? FARTHEST_FIRST : ALL_PIECES
@@ -775,7 +788,7 @@ end
 
 # Whether the user asked for it with `ftbc`, and the plot is a line, or has markers that something shows through. The nearer one of two pieces has to be the
 # newer one, so its scene can have no depth: see `choose_ways!`. The number of pieces plays no part.
-can_go_under(core::At{Core}, plot::At{Plot}) = (core.newest_first || plot.ftbc) && has_shader_for_under(plot) && plot.shows_edges
+can_go_under(core::At{Core}, plot::At{Plot}) = (core.newest_first ? !(plot.opaque && !plot.saves_edges) : plot.ftbc) && has_shader_for_under(plot) && plot.shows_edges
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
