@@ -561,8 +561,25 @@ function finish!(host::At{Runner})
     end_pass!(host)
     encoder = encoder!(host)
     host.encoder = C_NULL
+    ## Trial: a mark that the graphics card writes after the frame.
+    card = host.card
+    description = given!(host.region, make(C.WGPUBufferDescriptor; usage = COPY_SOURCE | COPY_TARGET, size = 4))
+    mark = C.wgpuDeviceCreateBuffer(card.device, description)
+    word = given!(host.region, UInt32(1))
+    C.wgpuQueueWriteBuffer(card.queue, mark, UInt64(0), Ptr{Cvoid}(word), Csize_t(4))
+    C.wgpuCommandEncoderClearBuffer(encoder, mark, UInt64(0), UInt64(4))
     take_turn!(host)
     submit!(host, encoder)
+    if address(host.screen) != 0
+        read_buffer!(card, mark, 4, Address(word))
+        value = unsafe_load(word)
+        letter = given!(host.region, value == 0 ? 0x0a4b4f20 : 0x0a4f4e20)
+        @ccall libc.write(Cint(2)::Cint, letter::Ptr{Cvoid}, Csize_t(4)::Csize_t)::Int
+        give_back!(host.region, letter)
+    end
+    free(mark)
+    give_back!(host.region, word)
+    give_back!(host.region, description)
     (has_fault(host.card) || address(host.screen) == 0) || show!(host.screen)
     return nothing
 end

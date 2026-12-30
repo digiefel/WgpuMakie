@@ -1,0 +1,27 @@
+# Never merged: which version hangs with a random walk of ten million points in one color.
+name: mark
+on: { push: { branches: [claude/walk-hang-mark] } }
+concurrency: { group: mark, cancel-in-progress: true }
+env: { JULIA_CPU_TARGET: apple-m1, JULIA_PKG_PRECOMPILE_AUTO: 0 }
+jobs:
+  walk:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: trial, fetch-depth: 0 }
+      - uses: julia-actions/setup-julia@v2
+        with: { version: "1.13" }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: apple-m1-test-macos-latest-none
+          restore-keys: apple-m1-test-macos-latest-
+      - run: cd trial; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; julia --project=. -e 'using Pkg; Pkg.precompile()' 2>&1 | tail -1
+      - run: |
+          for m in false true; do for size in 1000x1000 3024x1720; do perl -e 'alarm shift; exec @ARGV' 90 julia --project=trial trial/trial/mark.jl $m $size || echo "== $m $size ended with $?"; done; done
