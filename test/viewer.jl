@@ -1387,6 +1387,38 @@ end
     end
 end
 
+@testset "A large line all over the plane looks the same, whether a frame needs all of its points or a tenth" begin
+    count = 20_000
+    random = Makie.Random.Xoshiro(1)
+    fig = Figure(size = (300, 200))
+    ax = Axis(fig[1, 1])
+    lines!(ax, [Point2f(mod(i / 100, 1) + 0.05rand(random), i / count + 0.02rand(random)) for i in 1:count]; linewidth = 0.5)
+    one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+    for (top, needs_few) in ((1, false), (0.1, true), (1, false))
+        limits!(ax, 0, 1, 0, top)
+        @test draw!(other, fig) == draw!(one, fig)
+        @test (only(count_drawn(other))[1] < count / 2) == needs_few
+    end
+end
+
+@testset "The list of a line with two million points has every point that a frame needs, in order" begin
+    count, width = 2_099_200, 2050
+    fig, scene = pixels_scene()
+    ## The line goes up and down by three pixels from point to point, so the frame needs all of them.
+    lines!(scene, [Point2f(i % 100, i ÷ 100 % 97 + 3(i % 2)) for i in 0:(count - 1)]; linewidth = 1)
+    viewer = OpenViewer(fig, 0)
+    draw!(viewer, fig)
+    ## Each pixel is white if its 1024 numbers of the list are right.
+    correct = show_buffer(viewer, plot -> plot.selection.lists[1], width, """
+        fn color(x: u32) -> vec4f {
+          var is_right = numbers[0] == $(count)u;
+          for (var i = 1024 * x; i < 1024 * x + 1024; i++) { is_right = is_right && numbers[1 + i] == i; }
+          return vec4f(f32(is_right));
+        }
+        """)
+    @test all(==(0xffffffff), only(correct))
+end
+
 @testset "A figure that rests has no textures of the size of the frame, and draws the same frame again" begin
     fig = Figure(size = (400, 200))
     lines!(Axis(fig[1, 1]), cumsum(randn(Makie.Random.Xoshiro(1), 5000)))
