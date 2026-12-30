@@ -135,7 +135,7 @@ end
         field = Figure(size = (400, 300))
         box = Textbox(field[1, 1]; width = 200)
         display(screen, field)
-        @test eventually(() -> (post(mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
+        @test eventually(() -> (post(to_axis(window), mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
         view = send(Object, window.native, "contentView")
         ## AppKit asks this for the place of its list.
         list() = ccall(:objc_msgSend, Desktop.NativeRect, (Object, Object, Desktop.NativeRange, Object), view, selector("firstRectForCharacterRange:actualRange:"), Desktop.NativeRange(0, 0), C_NULL)
