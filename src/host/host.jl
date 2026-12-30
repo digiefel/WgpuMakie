@@ -180,6 +180,9 @@ function run_next!(host::At{Runner})
     elseif operation == ViewerCore.CLEAR
         end_pass!(host)
         C.wgpuCommandEncoderClearBuffer(encoder!(host), buffer(host, id!(host)), UInt64(0), C.WGPU_WHOLE_SIZE)
+    elseif operation == ViewerCore.COPY
+        end_pass!(host)
+        C.wgpuCommandEncoderCopyBufferToBuffer(encoder!(host), buffer(host, id!(host)), number!(host) % UInt64, buffer(host, id!(host)), UInt64(0), number!(host) % UInt64)
     elseif operation == ViewerCore.DROP_BUFFER
         drop_buffer!(host, id!(host))
     elseif operation == ViewerCore.TEXTURE
@@ -198,10 +201,14 @@ function run_next!(host::At{Runner})
     elseif operation == ViewerCore.COMPUTE
         end_pass!(host)
         host.computing = C.wgpuCommandEncoderBeginComputePass(encoder!(host), C_NULL)
-    elseif operation == ViewerCore.DISPATCH
+    elseif operation == ViewerCore.DISPATCH || operation == ViewerCore.DISPATCH_INDIRECT
         C.wgpuComputePassEncoderSetPipeline(host.computing, C.WGPUComputePipeline(pipeline(host, id!(host)).handle))
         C.wgpuComputePassEncoderSetBindGroup(host.computing, 0x00000000, group(host, id!(host)), Csize_t(0), C_NULL)
-        C.wgpuComputePassEncoderDispatchWorkgroups(host.computing, id!(host), id!(host), id!(host))
+        if operation == ViewerCore.DISPATCH
+            C.wgpuComputePassEncoderDispatchWorkgroups(host.computing, id!(host), id!(host), id!(host))
+        else
+            C.wgpuComputePassEncoderDispatchWorkgroupsIndirect(host.computing, buffer(host, id!(host)), UInt64(0))
+        end
     elseif operation == ViewerCore.RENDER
         start_drawing!(host)
     elseif operation == ViewerCore.VIEWPORT
