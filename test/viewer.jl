@@ -1360,6 +1360,24 @@ end
     end
 end
 
+@testset "The list of a line with two million points has every point that a frame needs, in order" begin
+    count, width = 2_099_200, 2050
+    fig, scene = pixels_scene()
+    ## The line goes up and down by three pixels from point to point, so the frame needs all of them.
+    lines!(scene, [Point2f(i % 100, i ÷ 100 % 97 + 3(i % 2)) for i in 0:(count - 1)]; linewidth = 1)
+    viewer = OpenViewer(fig, 0)
+    draw!(viewer, fig)
+    ## Each pixel is white if its 1024 numbers of the list are right.
+    correct = show_buffer(viewer, plot -> plot.selection.lists[1], width, """
+        fn color(x: u32) -> vec4f {
+          var is_right = numbers[0] == $(count)u;
+          for (var i = 1024 * x; i < 1024 * x + 1024; i++) { is_right = is_right && numbers[1 + i] == i; }
+          return vec4f(f32(is_right));
+        }
+        """)
+    @test all(==(0xffffffff), only(correct))
+end
+
 @testset "The core works without a graphics card and never gets a large array" begin
     function described(count)
         fig, scene = pixels_scene()
