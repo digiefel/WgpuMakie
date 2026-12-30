@@ -14,7 +14,7 @@
 # A piece is a marker, a letter, a segment of a line, a triangle, one of the meshes of a mesh scatter plot, or a volume. Its middle says how far away it is.
 # So two large triangles that cross each other are still drawn one after the other. Each mesh of a mesh scatter plot is drawn
 # twice, first the sides that face away from the user and then the others. A small sphere is drawn once, with both sides: see `meshes.wgsl`. These pieces don't write their depth,
-# because they hide nothing. Large plots are drawn in the opposite order: see "From the nearest piece on" below.
+# because they hide nothing. With the setting `ftbc`, they are drawn in the opposite order: see "From the nearest piece on" below.
 #
 # Each kind of plot has its own shader, and the graphics card can only draw the pieces of one plot at a time. So if a scene has several such plots, the space
 # between their nearest and their farthest piece is cut into slices:
@@ -242,7 +242,7 @@ end
 
 # ## From the nearest piece on
 #
-# In a dense plot, hundreds of pieces can lie on a pixel, but behind the nearest ones nothing shows through any more. So a large plot is drawn in the
+# In a dense plot, hundreds of pieces can lie on a pixel, but behind the nearest ones nothing shows through any more. So with the setting `ftbc`, such a plot is drawn in the
 # opposite order, the nearest piece first and each other one under it. Every pixel has a counter, and once it is at 0, the graphics card skips the pixel.
 # "Plots from the newest piece on" in `large.jl` explains this for 2D plots, whose newest piece is the nearest.
 #
@@ -263,10 +263,8 @@ end
 #     1,000,000 of 3 pixels                    26                   10.4
 #     1,000,000 of 9 pixels                    74                   11.8
 #
-# The texture takes 12 bytes for each pixel, so small plots stay in the other order.
+# The texture takes 12 bytes for each pixel, so this happens only if the user asks for it with `ftbc`.
 
-# The fewest markers, segments and small spheres that are drawn in this way.
-const FEWEST_NEAREST_FIRST = 20_000
 # How many pieces of a mesh or a surface with an unknown opacity a pixel shows at most.
 const MOST_SIDES = 64
 
@@ -294,11 +292,12 @@ goes_nearest_first(core::At{Core}, plot::At{Plot}) = plot.ordering > 0 && core.o
     end
     return nothing
 end
-# After how many pieces a pixel needs no more of them, or 0 if the plots are small or their opacity isn't known.
+# After how many pieces a pixel needs no more of them, or 0 without the setting `ftbc`, or if their opacity isn't known.
 function layers_from_nearest(core::At{Core}, figure::At{Figure}, ordering::At{Ordering})
-    most, others, large = 0, 0, 0
+    most, others, is_asked = 0, 0, false
     for k in ordering.plots
         plot = figure.plots[k]
+        is_asked |= plot.ftbc
         kind, count = KINDS[plot.kind], count_pieces(core, plot)
         if kind.pieces in (EACH_FACE, ONE_BOX)
             others = min(others + count, MOST_SIDES)
@@ -308,9 +307,8 @@ function layers_from_nearest(core::At{Core}, figure::At{Figure}, ordering::At{Or
         layers > 255 && (layers = count)
         layers > 255 && return 0
         most = max(most, layers)
-        (kind.pieces != EACH_PLACE || plot.are_small_balls) && (large += count)
     end
-    return large >= (core.fewest_pieces > 0 ? core.fewest_pieces : FEWEST_NEAREST_FIRST) && most + others <= 255 ? most + others : 0
+    return is_asked && most > 0 && most + others <= 255 ? most + others : 0
 end
 
 # Draw the pieces on their texture. With `takes_depths`, they stay behind what the frame has already.

@@ -42,7 +42,7 @@ function find_parts!(core::At{Core}, state::Int)
         kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) && (pieces += count_pieces(core, plot) + 1)
     end
     ## The lowest number of pieces that anything in `large.jl` or `order.jl` begins with. Some of it counts the pieces of several plots.
-    pieces >= min(LARGE_REVERSED, MANY_BALLS, FEWEST_NEAREST_FIRST) && (parts |= LARGE_PART)
+    pieces >= min(LARGE_REVERSED, MANY_BALLS) && (parts |= LARGE_PART)
     for animation in figure.animations
         animation.exists && (parts |= ANIMATION_PART)
     end
