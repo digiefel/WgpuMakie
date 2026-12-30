@@ -4,11 +4,13 @@ using WgpuMakie: Description, describe!, Desktop
 const DEVICE = Desktop.device()
 const NAME, RUNS = ARGS[1], ARGS[2]
 flat(n, j) = rand(Xoshiro(j), Point2f, n)
+# crowded in the middle, as a normal distribution is
+heap(n, j) = (r = Xoshiro(j); [Point2f((0.5f0 .+ 0.1f0 .* randn(r, Vec2f))...) for _ in 1:n])
 cloud(n, j) = (r = Xoshiro(j); [Point3f(randn(r, Vec3f) ./ 3) for _ in 1:n])
-function measure(A, side, n, k, opacity)
+function measure(A, side, n, k, opacity; points = A == Axis ? flat : cloud)
     fig = Figure(size = (1512, 860)); ax = A(fig[1, 1])
     colors = rand(Xoshiro(9), Float32, n)
-    foreach(j -> scatter!(ax, (A == Axis ? flat : cloud)(n, j); markersize = side / 2, color = colors, alpha = opacity), 1:k)
+    foreach(j -> scatter!(ax, points(n, j); markersize = side / 2, color = colors, alpha = opacity), 1:k)
     if A == Axis
         limits!(ax, 0, 1, 0, 1); step! = i -> (s = 0.0001 * (i % 100); limits!(ax, s, 0.95 + s, s, 0.95 + s))
     else
@@ -30,6 +32,6 @@ end
 measure(Axis, 9, 10, 1, 1.0); measure(LScene, 9, 10, 1, 1.0)
 for run in split(RUNS)
     dims, side, k, n, opacity = split(run, ',')
-    r = try measure(dims == "2D" ? Axis : LScene, parse(Int, side), parse(Int, n), parse(Int, k), parse(Float64, opacity)) catch e; (sprint(showerror, e)[1:min(end, 200)],) end
+    r = try measure(dims != "3D" ? Axis : LScene, parse(Int, side), parse(Int, n), parse(Int, k), parse(Float64, opacity); points = Dict("2D" => flat, "2Dheap" => heap, "3D" => cloud)[dims]) catch e; (sprint(showerror, e)[1:min(end, 200)],) end
     println("TIME | ", join((NAME, dims, "$side px", "$k x $n", "opacity $opacity", r...), " | ")); flush(stdout); GC.gc()
 end
