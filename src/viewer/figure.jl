@@ -174,6 +174,8 @@ struct Plot <: Record
     is_level::Bool
     # Whether the frame has four colors in each pixel.
     msaa::Bool
+    # Whether the user wants the plot drawn from its newest piece on: see "Plots from the newest piece on" in `large.jl`.
+    ftbc::Bool
     # Whether something shows through it in a scene with depth, and the number of the ordering of its pieces in the core, or 0: see `order.jl`.
     see_through::Bool
     ordering::Int
@@ -805,7 +807,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, false, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
@@ -885,6 +887,8 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             plot.fxaa = is_true!(r)
         elseif field == name"msaa"
             plot.msaa = is_true!(r)
+        elseif field == name"ftbc"
+            plot.ftbc = is_true!(r)
         elseif field == name"gbaa"
             plot.saves_edges = is_true!(r)
         elseif field == name"transparency"

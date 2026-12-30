@@ -114,13 +114,13 @@ end
             scatter!(ax, points[1:200:end]; markersize = 20, color = :orange)
             plot!(ax, points; options...)
             scatter!(ax, points[100:200:end]; markersize = 15, color = :green)
-            small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
+            small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000; ftbc = true)
             far_off(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 70, zip(a, b))
             seen = draw!(large, fig)
             @test far_off(draw!(small, fig), seen) <= 100
             limits!(ax, extrema(first, points) ./ 2, extrema(last, points) ./ 2)
             @test far_off(draw!(small, fig), draw!(large, fig)) <= 100
-            @test draw!(large, fig) == draw!(OpenViewer(fig, 1000), fig) != seen
+            @test draw!(large, fig) == draw!(OpenViewer(fig, 1000; ftbc = true), fig) != seen
         end
     end
 
@@ -143,8 +143,8 @@ end
         inset = Axis(fig[1, 1], width = 60, height = 50, halign = 0.9, valign = 0.9)
         lines!(inset, curve(4); color = (:purple, 0.4))
         translate!(inset.blockscene, 0, 0, 200)
-        small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
-        looks_right() = (drawn = draw!(large, fig); @test far_off(draw!(small, fig), drawn) <= 200; @test drawn == draw!(OpenViewer(fig, 1000), fig); drawn)
+        small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000; ftbc = true)
+        looks_right() = (drawn = draw!(large, fig); @test far_off(draw!(small, fig), drawn) <= 200; @test drawn == draw!(OpenViewer(fig, 1000; ftbc = true), fig); drawn)
         looks_right()
         ## With one texture for all, a change of one axis leaves the others as they are.
         for plot in (between, ax.scene.plots[4:end]..., inset.scene.plots[1])
@@ -184,7 +184,7 @@ end
         @test row(draw!(viewer, fig).picture)[12:100] == before[2:90]
         ## A gap stays empty too where many segments of a large line lie on a pixel.
         points[] = vcat(Point2f[(0, 50)], [Point2f(35.5 + 0.0005 * (-1)^i, 50) for i in 1:2000])
-        @test !any(row(draw!(OpenViewer(fig, 1000), fig))[32:40])
+        @test !any(row(draw!(OpenViewer(fig, 1000; ftbc = true), fig))[32:40])
     end
 
     @testset "A figure stays at the upper left of a picture with another size" begin
@@ -514,14 +514,14 @@ end
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])
         plot = plot!(ax, [Point2f(sin(2t), cos(3t)) for t in range(0, 12; length = 2000)]; color = :blue)
-        viewer = OpenViewer(fig, 1000)
+        viewer = OpenViewer(fig, 1000; ftbc = true)
         first = draw!(viewer, fig)
         plot.visible = false
         @test draw!(viewer, fig) != first
         limits!(ax, -0.5, 0.5, -0.5, 0.5)
         draw!(viewer, fig)
         plot.visible = true
-        @test draw!(viewer, fig) == draw!(OpenViewer(fig, 1000), fig) != first
+        @test draw!(viewer, fig) == draw!(OpenViewer(fig, 1000; ftbc = true), fig) != first
     end
 end
 
@@ -959,11 +959,10 @@ end
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             hidedecorations!(ax)
-            ## A width for each point keeps the second line from being drawn with fewer points, which may move its edge by half a pixel.
-            lines!(ax, points; color, linewidth = color isa Tuple ? linewidth : fill(linewidth, count))
+            lines!(ax, points; color, linewidth)
             ## The segments of the first line have round ends, so the ends of the two lines differ. They lie outside.
             xlims!(ax, 0.05, 0.95)
-            viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
+            viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000; ftbc = true)
             copy(draw!(viewer, fig))
         end
         @testset "$name, $linewidth wide" begin
@@ -1328,11 +1327,11 @@ end
     x = range(0, 1; length = count)
     wave = Float32.(sin.(20 .* x))
     wave[count ÷ 3], wave[count ÷ 2] = NaN, 3
-    for (name, y, color) in (("noise", randn(Float32, count), :black), ("a wave with a gap and a peak", wave, :black), ("a color for each half", wave, x .> 0.5))
+    for (name, y) in ("noise" => randn(Float32, count), "a wave with a gap and a peak" => wave)
         @testset "$name" begin
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
-            lines!(ax, x, y; color)
+            lines!(ax, x, y)
             one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
             for limits in ((0, 1, -3, 3), (0.3, 0.35, -2, 2), (0.499, 0.501, -1, 4))
                 limits!(ax, limits...)
@@ -1347,8 +1346,8 @@ end
     end
 end
 
-@testset "A line keeps the colors of its points when it is drawn with fewer points" begin
-    ## Both lines are straight, so they are narrower than half a pixel from the bottom to the top.
+@testset "A straight line shows the color of each of its points" begin
+    ## Both lines are narrower than half a pixel from the bottom to the top, and four points of such a line would not show how its color changes.
     for (name, x, color) in (("three points", [0, 100, 200], [:red, :blue, :red]), ("a color that goes up and down", range(0, 200; length = 3000), sin.(range(0, 40; length = 3000))))
         @testset "$name" begin
             fig = Figure(size = (300, 200))
@@ -1356,6 +1355,25 @@ end
             lines!(ax, x, zeros(length(x)); color, linewidth = 5)
             seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
             @test count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 60, zip(seen, expected)) == 0
+        end
+    end
+end
+
+@testset "With `ftbc`, plots are drawn from their newest piece on, however few pieces they have" begin
+    random = Makie.Random.Xoshiro(1)
+    walk = cumsum(randn(random, Point2f, 500))
+    for (name, plot!) in ("an opaque line" => ax -> lines!(ax, walk; linewidth = 3), "a line with a color for each point" => ax -> lines!(ax, walk; color = 1:500, linewidth = 3),
+            "markers that others show through" => ax -> scatter!(ax, walk; color = (:red, 0.5), markersize = 12))
+        @testset "$name" begin
+            fig = Figure(size = (300, 200))
+            ax = Axis(fig[1, 1])
+            plot!(ax)
+            off, on = OpenViewer(fig, 0), OpenViewer(fig, 0; ftbc = true)
+            expected, seen = draw!(off, fig), draw!(on, fig)
+            ## A pixel takes only so many pieces, so where many lie on each other the color can differ a little.
+            @test count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 40, zip(seen, expected)) < 0.002 * length(seen)
+            rounds(viewer) = GC.@preserve viewer ViewerCore.core_of(viewer.core).rounds
+            @test (rounds(off), rounds(on)) == (0, 1)
         end
     end
 end

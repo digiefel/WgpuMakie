@@ -192,8 +192,6 @@ const LARGE_IN_SPACE, LARGE_TRIANGLES = 1_000_000, 19_200_000
 #     100,000      54              5.1 *     14.9         121   *    315
 #     1,000,000    5             183         20   *       560         44   *
 const MANY_BALLS, LARGEST_BALL = 10_000, 20
-# The fewest points of a line that is drawn from its newest segment on (`can_go_under`). A line that is drawn with fewer points (`is_thinned`) has no such number.
-const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
@@ -349,10 +347,10 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
         end
         return nothing
     end
-    fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
+    fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_REVERSED
     is_needed = false
     for plot in figure.plots
-        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE || is_thinned(core, figure.scenes[plot.scene], plot))
+        is_needed |= plot.exists && (plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE || can_go_under(core, plot) || is_thinned(core, figure.scenes[plot.scene], plot))
     end
     is_needed || return nothing
     for group in figure.groups
@@ -439,8 +437,10 @@ end
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (plot.transparency || can_hide(core, plot))
 
-# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
-is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && !has_array(plot, KINDS[plot.kind].roles.pattern) && can_hide(core, plot)
+# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers. A line with soft edges is left out: the edge of a
+# newer segment would keep the older ones from its pixels, and leave them half empty.
+is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && !has_array(plot, KINDS[plot.kind].roles.pattern) && can_hide(core, plot) &&
+    !(KINDS[plot.kind].pieces == EACH_SEGMENT && plot.saves_edges && plot.is_level)
 
 # Change number `i` of an attribute that has one value for the whole plot.
 function set_value!(plot::At{Plot}, attribute, i::Int, value::Float32)
@@ -534,13 +534,14 @@ function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
     count_pieces(core, plot) + 1 in max(core.fewest_pieces, 2):MOST_PIECES || return false
-    has_one_width(plot) && can_hide(core, plot) || return false
+    has_one_look(plot) && can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
 end
 
-# Whether all points of a line have the same width, and no dashes. Each point that is drawn keeps its color.
-has_one_width(plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)))
+# Whether all points of a line have the same color and width, and no dashes. The color between two of the points that are drawn would be wrong
+# if those that are left out had other colors.
+has_one_look(plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)))
 
 # ## What the computations need
 
@@ -722,10 +723,9 @@ end
 
 # ### Plots from the newest piece on
 
-# Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
-# can have no depth: see `choose_ways!`.
-can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
-    (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
+# Whether the user asked for it with `ftbc`, and the plot is a line, or has markers that something shows through. The nearer one of two pieces has to be the
+# newer one, so its scene can have no depth: see `choose_ways!`. The number of pieces plays no part.
+can_go_under(core::At{Core}, plot::At{Plot}) = plot.ftbc && has_shader_for_under(plot) && (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw && !plot.transparency
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.

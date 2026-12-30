@@ -33,6 +33,7 @@ const _DEFAULT_CONFIG = Makie.Attributes(
     gbaa = true,
     fxaa = true,
     msaa = false,
+    ftbc = false,
 )
 
 """

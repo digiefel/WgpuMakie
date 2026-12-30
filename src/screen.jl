@@ -17,7 +17,7 @@
 # window belongs to the main thread and waits too.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, gbaa, fxaa, msaa)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, gbaa, fxaa, msaa, ftbc)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -47,7 +47,13 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 - `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all plots. `fxaa` then does nothing. This gives the most even edges, also where
   something transparent covers them, and takes several times the graphics memory for a frame.
 
-With all three off, every edge is hard except those of `text!`. The number of points never changes which of them is used.
+- `ftbc::Bool = false`: Draw each 2D `lines!`, and each 2D `scatter!` that something shows through, from its newest piece on, each piece under those
+  that are there, and skip every pixel that is full. This is *front-to-back compositing* with early termination. It makes a plot fast that covers itself
+  many times: a long line that wanders over the plane or goes up and down within a pixel, a line with transparency or dashes, markers with transparency.
+  A plot that covers itself little gains nothing. The figure needs one more texture of its size, with 9 bytes for each pixel, which is 46 MB for
+  3024 x 1720 pixels. The own parts of an `Axis` or a `Legend`, such as the frame, the ticks and the grid, are always drawn in the usual way.
+
+With `gbaa`, `fxaa` and `msaa` off, every edge is hard except those of `text!`. The number of points never changes which of these settings is used.
 """
 mutable struct ScreenConfig
     title::String
@@ -62,6 +68,7 @@ mutable struct ScreenConfig
     gbaa::Bool
     fxaa::Bool
     msaa::Bool
+    ftbc::Bool
 
     function ScreenConfig(
         title::AbstractString,
@@ -76,6 +83,7 @@ mutable struct ScreenConfig
         gbaa::Bool = true,
         fxaa::Bool = true,
         msaa::Bool = false,
+        ftbc::Bool = false,
     )
         scroll in (:zoom, :pan) || throw(ArgumentError("scroll must be :zoom or :pan, not :$scroll"))
         transition >= 0 || throw(ArgumentError("A transition can't take $transition seconds."))
@@ -92,6 +100,7 @@ mutable struct ScreenConfig
             gbaa,
             fxaa,
             msaa,
+            ftbc,
         )
     end
 end
@@ -216,8 +225,8 @@ end
 Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing)
 Screen(send::Function; screen_config...) =
     Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; page = Page(send))
-# How to smooth the edges.
-smoothing(settings::Union{ScreenConfig, Description}) = (; settings.gbaa, settings.fxaa, settings.msaa)
+# How to smooth the edges, and whether plots are drawn from their newest piece on.
+smoothing(settings::Union{ScreenConfig, Description}) = (; settings.gbaa, settings.fxaa, settings.msaa, settings.ftbc)
 new_description(screen::Screen) = Description(; smoothing(screen.config)..., tell = () -> end_rest!(screen))
 # A `Page` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing

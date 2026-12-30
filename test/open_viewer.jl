@@ -7,10 +7,10 @@ struct OpenViewer
     figure::Desktop.Figure
     picture::Desktop.Picture
 end
-# `fewest` is the number of pieces from which on a plot is drawn in parts.
-function OpenViewer(fig, fewest; smoothing...)
+# `fewest` is the number of pieces from which on a plot is drawn in parts. `settings` are those of `Description`, such as `ftbc = true`.
+function OpenViewer(fig, fewest; settings...)
     picture = Desktop.Picture(DEVICE, size(fig.scene)...)
-    viewer = OpenViewer(Description(; smoothing...), ViewerCore.Viewer(), Desktop.Figure(DEVICE, picture), picture)
+    viewer = OpenViewer(Description(; settings...), ViewerCore.Viewer(), Desktop.Figure(DEVICE, picture), picture)
     ViewerCore.set_fewest_pieces!(viewer.core, fewest)
     return viewer
 end

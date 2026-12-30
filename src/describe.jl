@@ -85,17 +85,21 @@ mutable struct Description
     gbaa::Bool
     # Whether each pixel gets four colors.
     msaa::Bool
+    # Whether lines and markers in 2D are drawn from their newest piece on.
+    ftbc::Bool
     # The transition that the next messages start: see `play!`.
     play::Any
     @atomic changed::Bool
     const tell::Any
     # What listens to each scene, by the id of the scene.
     const listeners::Dict{UInt64, Vector{Any}}
+    # The scenes in which the blocks of the figure draw their own parts, such as the frame, the ticks and the grid of an axis, by the id of the scene.
+    const decorations::Set{UInt64}
 end
 
-Description(; transitions = false, fxaa = true, gbaa = true, msaa = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
+Description(; transitions = false, fxaa = true, gbaa = true, msaa = false, ftbc = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
     Dict{UInt32, Many}(),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), Dict{UInt64, NTuple{4, UInt32}}(), Dict{UInt64, Vector{Float32}}(), 0, 0, transitions, fxaa, gbaa, msaa, nothing, true, tell, Dict{UInt64, Vector{Any}}())
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), Dict{UInt64, NTuple{4, UInt32}}(), Dict{UInt64, Vector{Float32}}(), 0, 0, transitions, fxaa, gbaa, msaa, ftbc, nothing, true, tell, Dict{UInt64, Vector{Any}}(), Set{UInt64}())
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -161,6 +165,8 @@ function describe!(description::Description, figure::Union{Makie.Figure, Makie.F
     figure = Makie.get_figure(figure)
     Makie.update_state_before_display!(figure)
     root = Makie.get_scene(figure)
+    empty!(description.decorations)
+    foreach(block -> push!(description.decorations, objectid(block.blockscene)), figure.content)
     return describe!(description, root; figure)
 end
 # `figure` gives the parts better names than the scene alone.
@@ -458,6 +464,8 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     ## The cells of a heatmap and the pixels of an image have to stay sharp.
     field!(batch, "fxaa", description.fxaa && !(plot isa Union{Heatmap, Image}) && (kind in ("lines", "shapes") || Bool(value_or(attr, :fxaa, true))))
     field!(batch, "msaa", description.msaa)
+    ## The own parts of an axis or a legend are small and gain nothing.
+    field!(batch, "ftbc", description.ftbc && !(objectid(Makie.parent_scene(plot)) in description.decorations))
     field!(batch, "gbaa", description.gbaa || plot isa Makie.Text)
     field!(batch, "transparency", Bool(attr[:transparency][]))
     plane = plane_of(kind, by_name)
