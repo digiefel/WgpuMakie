@@ -529,7 +529,7 @@ function update!(core::At{Core}, plot::At{Plot})
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
-    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(!plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
+    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(is_fast_pixel(plot) || !plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)
@@ -614,7 +614,7 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     name == BITS_BUFFER && return plot.selection.bits
     name == LIMITS_BUFFER && return LIMITS_FOUND
     ## The buffer `blocks` of a line has the pixels of markers.
-    return plot.selection.blocks
+    return is_as_pixels(plot) ? core.figure.plots[plot.holder].selection.blocks : plot.selection.blocks
 end
 
 # The fewest pieces of an opaque plot whose colors replace those behind them, so that the graphics card can skip its hidden layers. The other plots share their shader with
@@ -1042,7 +1042,7 @@ end
 # Draw the markers that `pixels.wgsl` wrote into the pixels, and those that are too large for it. `NUMBERS` as `what` draws their numbers.
 @noinline function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
     list, selection = core.commands, plot.selection
-    draw!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, pixel_features(core, plot) | DEPTH | what), plot.group, 4)
+    draw!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, pixel_features(core, plot) | DEPTH | what), plot.group, 4, prod(pixel_tiles(core, core.figure.scenes[plot.scene])))
     plot.way == SMALL_AS_PIXELS && draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | what), selection.rest, selection.draws, 0)
     return nothing
 end
@@ -1132,8 +1132,9 @@ function blend_of(core::At{Core}, plot::At{Plot}, features::Features, covers::Bo
     covers && return REPLACE
     return can_hide(core, plot) ? COVER : COVER_COLORS
 end
-# Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture that has to stay sharp.
+# Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture or markers `FastPixel()`, which have to stay sharp.
 function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
+    is_fast_pixel(plot) && return true
     has_edges = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING)
     return has_edges && plot.saves_edges && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
 end
