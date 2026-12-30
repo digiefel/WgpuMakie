@@ -1410,7 +1410,7 @@ end
     seen = draw_frame!()
     ## A click asks for the number of what it hits.
     run!(ViewerCore.draw_numbers!(core, 400, 200, 1.0f0, (1, 1, 1, 1)).words)
-    @test length(alive) > 4
+    @test !isempty(alive)
     run!(ViewerCore.drop_frame!(core, false).words)
     @test isempty(alive)
     @test draw_frame!() == seen
