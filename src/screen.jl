@@ -512,8 +512,17 @@ function may_rest(screen)
     is_busy = time() - screen.changed < 1 || time() < screen.next_try
     return !is_busy && !needs_ticks(Makie.events(screen.scene))
 end
-# Another thread can change the figure before the window rests.
-start_rest!(screen) = (@atomic screen.window.rests = true; (@atomic screen.description.changed) && Desktop.end_rest!(screen.window))
+# While a window rests, its figure has no textures, and the last picture of `colorbuffer` is gone. Whatever draws makes them again and ends
+# the rest, so that they go when the window rests again.
+function start_rest!(screen)
+    Desktop.rest!(screen.drawing)
+    isnothing(screen.picture) || close(screen.picture)
+    screen.picture = nothing
+    @atomic screen.window.rests = true
+    ## Another thread can change the figure before the window rests.
+    (@atomic screen.description.changed) && Desktop.end_rest!(screen.window)
+    return
+end
 # Makie's 3D camera listens to the ticks too, but moves only while the user holds a key.
 needs_ticks(events) = any(((_, listener),) -> !(listener isa Makie.CameraLift) || !isempty(events.keyboardstate), events.tick.listeners)
 # Start again after a failure. Until then the window keeps its last frame.
@@ -812,6 +821,7 @@ function Makie.colorbuffer(screen::Screen; update = true, px_per_unit = nothing,
             tell_library!(screen)
             Desktop.draw!(screen.drawing, picture, px)
         end
+        end_rest!(screen)
         colors = reinterpret(Colors.RGBA{FixedPointNumbers.N0f8}, Desktop.pixels(picture))
         return Colors.RGB{FixedPointNumbers.N0f8}.(permutedims(colors))
     end
@@ -833,6 +843,7 @@ function pieces_near(screen::Screen, xy, range)
         area = (left, top, min(x + reach + 1, width) - left, min(y + reach + 1, height) - top)
         min(area[3], area[4]) > 0 || return pieces
         numbers = Desktop.piece_numbers(screen.drawing, width, height, px, area)
+        end_rest!(screen)
         distances = Dict{NTuple{2, UInt32}, Int}()
         for (place, number) in pairs(numbers)
             distance = (left + place[1] - 1 - x)^2 + (top + place[2] - 1 - y)^2

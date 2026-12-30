@@ -992,7 +992,11 @@ end
         "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = 1:count, colormap = :hsv, linewidth = 12)),
         "markers that others with `transparency = true` show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
-            scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
+            scatter!(ax, -spots[1:(count ÷ 2)]; color = (:red, 0.3), markersize = 10, transparency = true)
+        end,
+        "meshes that others with `transparency = true` show through" => () -> space() do ax
+            meshscatter!(ax, ball; color = colors, markersize = 0.1)
+            meshscatter!(ax, -ball; color = (:red, 0.3), markersize = 0.1, transparency = true)
         end,
         "markers that others show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
@@ -1301,6 +1305,29 @@ end
     end
 end
 
+@testset "A block hides the blocks before it, however near their plots are" for msaa in (false, true)
+    fig = Figure(size = (100, 100))
+    for (z, color) in ((0.9, :red), (-0.9, :blue))
+        mesh!(LScene(fig[1, 1]; show_axis = false), [Point3f(-1, -1, z), Point3f(1, -1, z), Point3f(1, 1, z), Point3f(-1, 1, z)], [1 2 3; 1 3 4]; color, shading = NoShading)
+        cam3d!(contents(fig[1, 1])[end].scene; eyeposition = Vec3f(0, 0, 4), lookat = Vec3f(0), upvector = Vec3f(0, 1, 0))
+    end
+    @test picture(fig; msaa)[50, 50][1:3] == (0x00, 0x00, 0xff)
+end
+
+@testset "In space, a line with `transparency = true` shows what is nearer on top, in any order of the plots" begin
+    function middle(heights)
+        fig = Figure(size = (100, 100))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        for z in heights
+            lines!(ax, [Point3f(-1, 0, z), Point3f(1, 0, z)]; color = z > 0 ? (:red, 0.5) : (:blue, 0.5), linewidth = 60, transparency = true)
+        end
+        cam3d!(ax.scene; eyeposition = Vec3f(0, 0, 4), lookat = Vec3f(0), upvector = Vec3f(0, 1, 0))
+        return picture(fig)[50, 50]
+    end
+    red, _, blue = middle((-0.5, 0.5))
+    @test red > blue && middle((0.5, -0.5)) == middle((-0.5, 0.5))
+end
+
 @testset "A plot with overdraw is in front of all others" begin
     for transparency in (false, true)
         fig, scene = pixels_scene()
@@ -1405,6 +1432,35 @@ end
     drawn, _ = only(drawn_of(20_000))
     @test 0 < drawn < 200
     @test isempty(drawn_of(1000))
+end
+
+@testset "A figure that rests has no textures of the size of the frame, and draws the same frame again" begin
+    fig = Figure(size = (400, 200))
+    lines!(Axis(fig[1, 1]), cumsum(randn(Makie.Random.Xoshiro(1), 5000)))
+    scatter!(LScene(fig[1, 2]), rand(Makie.Random.Xoshiro(1), Point3f, 100); color = (:blue, 0.5), transparency = true)
+    viewer = OpenViewer(fig, 1000)
+    (; core, figure, picture) = viewer
+    alive = Set{UInt32}()
+    function run!(words, arrays...)
+        at = 1
+        while at < length(words)
+            words[at] == UInt32(ViewerCore.TEXTURE) && push!(alive, words[at + 2])
+            words[at] == UInt32(ViewerCore.DROP_TEXTURE) && delete!(alive, words[at + 2])
+            at += 2 + words[at + 1]
+        end
+        Desktop.run!(figure, picture, words, arrays...)
+    end
+    run!(ViewerCore.read!(core, copy(describe!(viewer.description, fig))).words, viewer.description.new_arrays)
+    draw_frame!() = (run!(ViewerCore.draw!(core, 400, 200, 1.0f0).words); copy(Desktop.pixels(picture)))
+    ## The first frame tells which pieces are hidden.
+    draw_frame!()
+    seen = draw_frame!()
+    ## A click asks for the number of what it hits.
+    run!(ViewerCore.draw_numbers!(core, 400, 200, 1.0f0, (1, 1, 1, 1)).words)
+    @test !isempty(alive)
+    run!(ViewerCore.drop_frame!(core, false).words)
+    @test isempty(alive)
+    @test draw_frame!() == seen
 end
 
 @testset "The core works without a graphics card and never gets a large array" begin

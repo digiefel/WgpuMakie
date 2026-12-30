@@ -34,7 +34,7 @@
 # that is a sphere: see `meshes.wgsl`. `LIMITS` is the computation of `limits.wgsl`. `UNDER` is a plot whose last or nearest piece is drawn first, and each
 # other one under those before it. `ORDERED` is a plot whose pieces are drawn in the order of their distance, and `MEASURES` the computation that finds how
 # far away they are: see `order.jl`. `COUNTS` is a marker drawn under others that counts only where it surely covers the pixel: see `shapes.wgsl`.
-# `TRANSPARENCY` is a plot with Makie's `transparency = true`: see `draw_transparent!`. `EDGES` is an opaque line or marker
+# `TRANSPARENCY` is a plot whose colors are mixed without an order: see `draw_transparent!`. `EDGES` is an opaque line or marker
 # that saves for each pixel where its edges are, so that `smooth.wgsl` can mix the pixel with its neighbors. `SHARP` is a plot with `fxaa = false` beside
 # others whose edges `smooth.wgsl` smooths. `SAMPLES` is a figure with `msaa = true`, whose frame has four colors in each pixel.
 # A bit for each feature of a plot.

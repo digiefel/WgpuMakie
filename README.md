@@ -4,13 +4,17 @@
 `WgpuMakie` is a GPU rendering backend for [Makie](https://makie.org/), Julia's plotting library. It can open interactive figures in desktop windows, save them as PNG or JPEG images, and even render them in web browsers—using `wgpu` on desktop and WebGPU in the browser.
 
 <p align="center">
-  <img src="docs/pictures/hero-morph.gif" alt="80,000 points morphing smoothly on the GPU between a 3D torus knot and a 2D phase projection while the title writes itself in" width="760">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/hero-morph-dark.gif">
+    <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-morph-light.gif">
+    <img src="docs/pictures/hero-morph-light.gif" alt="80,000 points morphing smoothly on the GPU between a 3D torus knot and a 2D phase projection while the title writes itself in" width="760">
+  </picture>
 </p>
 <p align="center"><sub>80,000 points morphing on the GPU from a 3D torus knot into a 2D phase projection via a custom Julia <code>Transition</code> shader and <code>Shaders.Write</code>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
-- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~50–95 kB gzipped renderer), or connect a browser to a running Julia process.
+- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~50–97 kB gzipped renderer), or connect a browser to a running Julia process.
 - **Drop-in Makie workflow:** Build plots with standard `Figure`, `Axis`, and `LScene` APIs—loading `WgpuMakie` activates it automatically.
 
 ## Install
@@ -77,23 +81,49 @@ on(xlimits) do (left, right)
 end
 ```
 
-<img src="docs/pictures/large-scale.png" alt="A 10-million-point waveform showing all four single-sample spikes alongside 125x and 2,500x zooms whose y axes auto-scale via Makie.data_limits." width="820">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/large-scale-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/large-scale-light.png">
+  <img src="docs/pictures/large-scale-light.png" alt="A 10-million-point waveform showing all four single-sample spikes alongside 125x and 2,500x zooms whose y axes auto-scale via Makie.data_limits." width="820">
+</picture>
 
 ### GPU depth-sorted 3D transparency
 
-Transparent 3D plots are depth-sorted on the GPU so inner structures shine cleanly through outer translucent clouds and surfaces without sorting artifacts—even with hundreds of thousands of overlapping markers:
+Semi-transparent 3D surfaces, meshes, and markers with `alpha < 1` are depth-sorted on the GPU—including across nested and interleaved plots—so overlapping layers blend cleanly by default:
 
 ```julia
 using WgpuMakie
 
-# Inner glowing core enclosed by a translucent outer shell (300,000 points)
-fig = Figure(size = (920, 480), backgroundcolor = RGBf(0.043, 0.043, 0.055))
-sc = LScene(fig[1, 1]; show_axis = false, scenekw = (; backgroundcolor = RGBf(0.043, 0.043, 0.055)))
-scatter!(sc, points; color = rgba_colors, markersize = sizes, marker = Circle, transparency = true)
+function ring(a, b, rt; perm = (1, 2, 3), nu = 140, nv = 40)
+    u = range(0, 2π; length = nu)
+    v = range(0, 2π; length = nv)
+    tx, ty = -a .* sin.(u), b .* cos.(u)
+    len = hypot.(tx, ty)
+    nx, ny = ty ./ len, -tx ./ len
+    coords = (
+        a .* cos.(u) .+ rt .* nx .* cos.(v)',
+        b .* sin.(u) .+ rt .* ny .* cos.(v)',
+        fill(0.0, nu) .+ rt .* sin.(v)',
+    )
+    return coords[perm[1]], coords[perm[2]], coords[perm[3]]
+end
+
+# Three interlocking translucent Borromean rings (depth-sorted across separate plots)
+fig = Figure(size = (520, 460))
+sc = LScene(fig[1, 1]; show_axis = false)
+colors = (RGBAf(0.12, 0.42, 0.90, 0.58), RGBAf(0.90, 0.34, 0.14, 0.58), RGBAf(0.06, 0.64, 0.52, 0.58))
+for (perm, col) in zip(((1, 2, 3), (3, 1, 2), (2, 3, 1)), colors)
+    X, Y, Z = ring(1.65, 0.78, 0.21; perm)
+    surface!(sc, X, Y, Z; color = fill(col, size(X)), shading = true, specular = Vec3f(0.45), shininess = 36f0)
+end
 display(fig)
 ```
 
-<img src="docs/pictures/transparency-3d.png" alt="300,000 translucent 3D points: a warm amber trefoil knot glowing cleanly through a cool cyan-and-cobalt toroidal shell rendered with GPU depth-sorted transparency." width="820">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/transparency-3d-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/transparency-3d-light.png">
+  <img src="docs/pictures/transparency-3d-light.png" alt="Left: a translucent shaded trefoil knot nested inside a crystal-clear toroidal glass shell. Right: three interlocking translucent shaded Borromean rings in blue, coral, and teal, all depth-sorted on the GPU." width="820">
+</picture>
 
 ## GPU transitions and simulations in Julia
 
@@ -149,7 +179,11 @@ end
 ```
 
 <p align="center">
-  <img src="docs/pictures/transition.gif" alt="A golden wavefront sweeps left to right across noisy slategray points, gliding them into a royalblue sine curve while the title melts from Measured into Fitted." width="520">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/transition-dark.gif">
+    <source media="(prefers-color-scheme: light)" srcset="docs/pictures/transition-light.gif">
+    <img src="docs/pictures/transition-light.gif" alt="A golden wavefront sweeps left to right across noisy slategray points, gliding them into a royalblue sine curve while the title melts from Measured into Fitted." width="520">
+  </picture>
 </p>
 
 You can also transition automatically whenever a window or webpage displays a new figure (without this setting, the new figure appears immediately):
@@ -211,7 +245,7 @@ save("sky.html", sky; folder = "figures")
 save("diagram.html", diagram; folder = "figures")
 ```
 
-`save` writes `viewer.js` and the large arrays into `figures/`. The viewer includes only the code those figures need—about 50 kB for lines and text, up to 95 kB for figures that use every feature—and saving another figure into the same folder adds whatever else it needs so all figures keep sharing one viewer. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
+`save` writes `viewer.js` and the large arrays into `figures/`. The viewer includes only the code those figures need—about 50 kB for lines and text, up to 97 kB for figures that use every feature—and saving another figure into the same folder adds whatever else it needs so all figures keep sharing one viewer. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
 
 Your webpage can draw both figures onto a single canvas:
 

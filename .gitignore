@@ -2,4 +2,3 @@ Manifest.toml
 web/*.wasm
 web/*.json
 native/
-website/figures/

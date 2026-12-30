@@ -125,6 +125,9 @@ const COPIED, TEXTURE_BINDING, STORAGE_BINDING, ATTACHMENT = 0x0001, 0x0004, 0x0
 # Not in WebGPU either: each frame clears the texture before it draws on it. So figures of the same size can use one texture, because the graphics card draws their
 # frames one after the other. The host of a webpage does that.
 const ONE_FRAME = 0x00010000
+# The texture is only for one `render!`, and what is on it is lost at the end. So a graphics card that shares its memory with the processor, as in a Mac, needs no memory
+# for it: it draws the frame one small tile after the other, and keeps the pixels of a tile inside the chip. This is the number of wgpu.
+const ONE_PASS = 0x00020000
 
 "Make a buffer of `size` bytes on the graphics card."
 buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)
@@ -332,9 +335,10 @@ attachment(texture, clear) = Attachment(texture, true, clear)
 """
 Start to draw on `attachments`, with the depths or counters in the texture `depth` if there is one. They start at
 `far`, or stay if it is `nothing`. With depths and counters, the depths start at 1 and the counters at `far`, and both are lost at the end.
+If the texture has several colors for each pixel and is `shown`, the screen gets their mean at the end, and the colors themselves are lost.
 """
-function render!(list, attachments...; depth = NOTHING, far = nothing)
-    return command!(list, RENDER, (depth, far !== nothing, far === nothing ? 0.0f0 : Float32(far), length(attachments))) do
+function render!(list, attachments...; depth = NOTHING, far = nothing, shown = false)
+    return command!(list, RENDER, (depth, far !== nothing, far === nothing ? 0.0f0 : Float32(far), shown, length(attachments))) do
         for a in attachments
             word!(list, (a.texture, a.clears, a.clear))
         end
