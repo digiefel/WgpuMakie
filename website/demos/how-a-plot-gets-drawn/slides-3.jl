@@ -81,37 +81,41 @@ picture!()
 const ZOOM = 36
 const CLOSE = ((130, 115), (SIDE * ZOOM, SIDE * ZOOM))
 at_zoom(p) = Point2f(CLOSE[1]) + ZOOM * Point2f(p)
-# The four places in a pixel that `shapes.wgsl` tests, from its lower left corner: `SAMPLES_X` and `SAMPLES_Y` in `common.wgsl`, where y goes down.
-const TESTED = [Point2f(0.5 + x, 0.5 - y) for (x, y) in ((-0.125, -0.375), (0.375, -0.125), (-0.375, 0.125), (0.125, 0.375))]
-is_inside(p) = norm(p - MARKER_PLACE) < MARKER_SIZE / 2
+# How far a place lies inside of the marker, in pixels. It is negative outside.
+inside_by(p) = MARKER_SIZE / 2 - norm(p - MARKER_PLACE)
+const CENTER = Point2f(0.5)
 # The pixels that are also shown larger, at the right.
-const SAMPLES = [Point2f(i, 7) for i in (7, 10, 11, 12, 13)]
+const SAMPLES = [Point2f(i, 3) for i in (6, 9, 5, 10, 11)]
 color_of(pixel) = DRAWN["marker"][SIDE * Int(pixel[2]) + Int(pixel[1]) + 1]
-# The colors come from the finished picture, so this fails if the shader begins to test other places.
+share_of(pixel) = (red(color_of(pixel)) - red(rgba(BACK))) / (red(rgba(YELLOW)) - red(rgba(BACK)))
+# The colors come from the finished picture, so this fails if the shaders begin to smooth the edge in another way.
 for p in SAMPLES
-    share = (red(color_of(p)) - red(rgba(BACK))) / (red(rgba(YELLOW)) - red(rgba(BACK)))
-    @assert isapprox(share, count(q -> is_inside(p + q), TESTED) / 4; atol = 0.02)
+    @assert isapprox(share_of(p), clamp(0.5 + inside_by(p + CENTER), 0, 1); atol = 0.05)
 end
 function places!(f, sentence; filled)
     pixels!(f, "marker", Point2f(CLOSE[1]), ZOOM; filled)
     triangles!(f, "marker", Point2f(CLOSE[1]), ZOOM; alpha = 0.35)
-    line!(f, [at_zoom(MARKER_PLACE + MARKER_SIZE / 2 * Point2f(cos(a), sin(a))) for a in range(0, 2pi; length = 90)], "circle"; color = ORANGE, width = 2.5)
-    tested = [p + q for p in PIXELS for q in TESTED]
-    ink(p) = is_inside(p) ? (filled > 0 ? rgba(GROUND) : rgba(INK)) : rgba(DIM, 0.45)
-    dots!(f, at_zoom.(tested), "places"; color = ink.(tested), size = 4)
+    circle = [MARKER_PLACE + MARKER_SIZE / 2 * Point2f(cos(a), sin(a)) for a in range(0, 2pi; length = 721)]
+    line!(f, at_zoom.(circle[1:8:end]), "circle"; color = ORANGE, width = 2.5)
+    ink(p) = inside_by(p) > 0 ? (filled > 0 ? rgba(GROUND) : rgba(INK)) : rgba(DIM, 0.45)
+    centers = PIXELS .+ CENTER
+    dots!(f, at_zoom.(centers), "places"; color = ink.(centers), size = 5)
     for (n, p) in enumerate(SAMPLES)
-        low, large = Point2f(780, 560 - 100 * (n - 1)), 76
+        low, large = Point2f(720, 560 - 100 * (n - 1)), 76
         dots!(f, [low .+ large / 2], "sample $n"; marker = Rect, size = large, color = mix_colors(BACK, color_of(p), filled), strokewidth = 1, strokecolor = rgba(LINE))
-        dots!(f, [low + large * q for q in TESTED], "places of sample $n"; color = ink.(Ref(p) .+ TESTED), size = 9)
-        code!(f, "$(count(q -> is_inside(p + q), TESTED)) of 4", (990, low[2] + large / 2); size = 24, align = (:right, :center), name = "inside $n", change = :fade)
-        filled > 0 && code!(f, "$(25 * count(q -> is_inside(p + q), TESTED)) %", (1130, low[2] + large / 2); size = 24, align = (:right, :center), color = YELLOW, name = "share $n", change = :fade)
+        edge = [low + large * (q - p) for q in circle if all(0 .<= q - p .<= 1)]
+        isempty(edge) || line!(f, edge, "edge in sample $n"; color = ORANGE, width = 2.5)
+        dots!(f, [low + large * CENTER], "center of sample $n"; color = ink.([p + CENTER]), size = 9)
+        far = inside_by(p + CENTER)
+        code!(f, "$(round(abs(far); digits = 1)) px $(far > 0 ? "inside" : "outside")", (1010, low[2] + large / 2); size = 22, align = (:right, :center), name = "inside $n", change = :fade)
+        filled > 0 && code!(f, "$(round(Int, 100 * share_of(p))) %", (1130, low[2] + large / 2); size = 24, align = (:right, :center), color = YELLOW, name = "share $n", change = :fade)
     end
-    txt!(f, "inside", (990, 662); size = 17, color = DIM, align = (:right, :center))
+    txt!(f, "center", (1010, 662); size = 17, color = DIM, align = (:right, :center))
     filled > 0 && txt!(f, "color", (1130, 662); size = 17, color = DIM, align = (:right, :center))
     say!(f, sentence)
 end
-step!(f -> places!(f, "For this marker, the shader tests whether four places in each pixel lie inside the circle."; filled = 0); seconds = 1.4, hold = 3)
-step!(f -> places!(f, "Each place inside the circle adds a quarter of the color. This makes the edge smooth."; filled = 1); seconds = 1, hold = 3.4)
+step!(f -> places!(f, "For this marker, the shader computes how far the center of each pixel lies from the edge."; filled = 0); seconds = 1.4, hold = 3)
+step!(f -> places!(f, "Each pixel gets the share of the color that the marker covers. This makes the edge smooth."; filled = 1); seconds = 1, hold = 3.4)
 
 """
 The axis on the way to one marker, for `share` from 0 to 1: its place goes from `RIGHT` to `CLOSE`, its limits to the 15 x 15 pixels around the

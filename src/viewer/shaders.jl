@@ -18,13 +18,13 @@
 # `pipeline_for_several!` in `frame.jl` makes these shaders.
 
 # The features, one bit each: clip planes, colors from a colormap, colors from a picture, dashes, a plot without transparency
-# whose shader finds what it covers of a pixel, shapes from curves, a stroke or a glow around shapes, the three computations of `lengths.wgsl`, a plot
-# that appears or disappears, what `mix.wgsl` mixes (places of points or colors), a text that is written, and the numbers of
+# whose shader finds what it covers of a pixel, shapes from curves, a stroke or a glow around shapes, the parts of a computation with several, such as `lengths.wgsl`, a plot
+# that appears or disappears, a text that is written, and the numbers of
 # the pieces in place of their colors: see `draw_numbers!`. The next row has light on surfaces, places in the scene for light
-# or clip planes, plots that hide nothing behind them and leave the depths as they are (`order.jl`), depths that the shader finds itself, voxels, and
+# or clip planes, plots that hide nothing behind them and leave the depths as they are (`order.jl`), depths that the shader finds itself, four colors in each pixel, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
 # are places in the colormap, and surfaces inside each other. The last row is mostly for large plots (`large.jl`): a list of the pieces to draw, a list of the points of a line, three computations: which pieces are hidden, the blocks of a
-# line, and the choice of its points; `SOLID`, a line or a marker whose triangles are all drawn whole, because nothing shows through them; and at last a plot of which only the nearest
+# line, and the choice of its points; `SOLID`, a line or a marker that the graphics card fills as plain triangles; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
 # `sorted.wgsl`, the one that drops markers of the last frame that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
@@ -34,15 +34,17 @@
 # that is a sphere: see `meshes.wgsl`. `LIMITS` is the computation of `limits.wgsl`. `UNDER` is a plot whose last or nearest piece is drawn first, and each
 # other one under those before it. `ORDERED` is a plot whose pieces are drawn in the order of their distance, and `MEASURES` the computation that finds how
 # far away they are: see `order.jl`. `COUNTS` is a marker drawn under others that counts only where it surely covers the pixel: see `shapes.wgsl`.
-# `TRANSPARENCY` is a plot with Makie's `transparency = true`: see `draw_transparent!`.
+# `TRANSPARENCY` is a plot with Makie's `transparency = true`: see `draw_transparent!`. `EDGES` is an opaque line or marker
+# that saves for each pixel where its edges are, so that `smooth.wgsl` can mix the pixel with its neighbors. `SHARP` is a plot with `fxaa = false` beside
+# others whose edges `smooth.wgsl` smooths. `SAMPLES` is a figure with `msaa = true`, whose frame has four colors in each pixel.
 # A bit for each feature of a plot.
 const Features = UInt64
-const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "POINTS", "COLORS", "WRITTEN", "NUMBERS",
-    "LIT", "WORLD", "LISTED", "THINNED", "SEE_THROUGH", "DEPTH", "VOXELS", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY")
-const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, POINTS, COLORS, WRITTEN, NUMBERS,
-    LIT, WORLD, LISTED, THINNED, SEE_THROUGH, DEPTH, VOXELS_FEATURE, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "WRITTEN", "NUMBERS",
+    "LIT", "WORLD", "LISTED", "THINNED", "SEE_THROUGH", "DEPTH", "SAMPLES", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
+    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "EDGES", "SHARP")
+const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, WRITTEN, NUMBERS,
+    LIT, WORLD, LISTED, THINNED, SEE_THROUGH, DEPTH, SAMPLES, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
+    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, EDGES, SHARP = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # The core has the text of each file once, and leaves out what a plot doesn't need when it writes a shader. In place of a line `//#if`, `//#else` or
 # `//#end`, the text has *marks*, characters that a shader never has. `with` begins lines for plots that have a feature, `without` lines for those that
@@ -72,8 +74,10 @@ function marked_text(name)
     path = joinpath(@__DIR__, "shaders", name)
     include_dependency(path)
     text, open = IOBuffer(), Int[]
-    for line in eachline(path)
-        line = strip(line)
+    ## Where the function that is being read begins in `text`, or 0. Only the first and the last line of a function are not indented.
+    begins = 0
+    for given in eachline(path)
+        line, is_outside = strip(given), !startswith(given, " ")
         if startswith(line, "//#if ")
             push!(open, findfirst(==(line[7:end]), FEATURES)::Int - 1)
             print(text, mark(WITH_MARK + open[end]))
@@ -84,10 +88,19 @@ function marked_text(name)
             print(text, mark(END_MARK))
         else
             line = replace(strip(first(split(line, "//"))), r"\b(uses|lacks)\((\w+)\)" => asks_for_feature)
-            isempty(line) || println(text, line)
+            isempty(line) && continue
+            is_header = is_outside && contains(line, r"\bfn ")
+            is_header && begins == 0 && (begins = position(text) + 1)
+            println(text, line)
+            if is_outside && begins > 0 && (is_header ? endswith(line, "}") : line == "}")
+                all = take!(text)
+                write(text, all[1:(begins - 1)], shorten_locals(String(all[begins:end])))
+                begins = 0
+            end
         end
     end
     isempty(open) || error("$name has an open //#if")
+    begins == 0 || error("$name has a function without an end")
     return String(take!(text))
 end
 
@@ -97,15 +110,29 @@ end
 # spaces that a shader doesn't need:
 #
 #     in `common.wgsl`    fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
-#     in the core         fn by(az:vec4f)->vec2f{return(0.5*az.xy/az.w+0.5)*J.size;}
+#     in the core         fn bW(a:vec4f)->vec2f{return(0.5*a.xy/a.w+0.5)*aj.size;}
 #
+# The variables of each function are called `a`, `b`, `c` and so on, in the order in which they come. So functions look alike, and compress better.
 # A name keeps its letters if something outside of these files uses it too: the language of shaders, or the lines that the core writes. To
 # find out what a name in a message of the graphics card stands for, look it up in `SHORT_NAMES`.
 
 const NAME = r"\b[A-Za-z_]\w*"
-# The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. `painted` is the function of a painter. The last three are the functions that the
-# graphics card starts.
+# The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. All those lines are outside of the
+# functions in the files. `painted` is the function of a painter. The last three are the functions that the graphics card starts.
 const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "given_color", "COVERS", "uses", "lacks", "lengths", "list", "farthest", "bits", "blocks", "Block", "pixels", "limits", "distances", "painted", "values", "mixer", "vs", "fs", "main"]
+
+# A name that stands for itself, unlike the `x` in `at.x` and the `position` in `@builtin(position)`.
+const OWN_NAME = r"(?<![\w.@]|@builtin\()[A-Za-z_]\w*"
+const LOCAL_NAMES = setdiff([string.(['a':'z'; 'A':'Z']); vec([string(a, b) for b in 'a':'z', a in 'a':'z'])], ["if", "fn", "do", "as", "or", "of"])
+# Give the arguments and the variables of a function short names. Two functions can use the same ones for different things. The function can have several first lines, for
+# plots with different features.
+function shorten_locals(text)
+    headers = join(m.match for m in eachmatch(r"\bfn [^{]*\{", text))
+    declared = Set(String(only(m.captures)) for (pattern, place) in ((r"\b(?:let|const|var(?:<[^>]*>)?)\s+(\w+)", text), (r"\b(\w+)\s*:", headers)) for m in eachmatch(pattern, place))
+    names = unique(m.match for m in eachmatch(OWN_NAME, text))
+    short = Dict(zip(filter(in(declared), names), setdiff(LOCAL_NAMES, setdiff(names, declared))))
+    return replace(text, OWN_NAME => name -> get(short, name, name))
+end
 
 # Give each name that `texts` declare a short one, the shortest to those that come most often. `kept` keep theirs.
 function short_names(texts::Vector{String}, kept)

@@ -14,9 +14,9 @@ struct TestViewer
     figure::Desktop.Figure
     picture::Desktop.Picture
 end
-function TestViewer(fig; px = 1)
+function TestViewer(fig; px = 1, smoothing...)
     picture = Desktop.Picture(DEVICE, (px .* size(fig.scene))...)
-    return TestViewer(Description(), Desktop.Figure(DEVICE, picture), picture)
+    return TestViewer(Description(; smoothing...), Desktop.Figure(DEVICE, picture), picture)
 end
 
 # The picture of `fig`, and how many bytes the viewer got for it. `picture[x, y]` counts from the left and the top.
@@ -24,9 +24,11 @@ function draw!(viewer::TestViewer, fig; px = 1)
     bytes = copy(describe!(viewer.description, fig))
     Desktop.tell!(viewer.figure, bytes, viewer.description.new_arrays)
     Desktop.draw!(viewer.figure, viewer.picture, px)
-    return (; picture = Desktop.pixels(viewer.picture), bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
+    ## The opacity of a frame shows nowhere, and only tells `smooth.wgsl` which edges are soft already.
+    colors = map(((r, g, b, _),) -> (r, g, b, 0xff), Desktop.pixels(viewer.picture))
+    return (; picture = colors, bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
-picture(fig; px = 1) = draw!(TestViewer(fig; px), fig; px).picture
+picture(fig; px = 1, smoothing...) = draw!(TestViewer(fig; px, smoothing...), fig; px).picture
 
 rgb(color) = round.(Int, 255 .* (Makie.red(color), Makie.green(color), Makie.blue(color)))
 is_color(pixel, color) = maximum(abs.(Int.(pixel[1:3]) .- rgb(Makie.to_color(color)))) <= 3
@@ -351,8 +353,8 @@ end
         fig, scene = pixels_scene()
         values = Observable([Float32(sin(i) * cos(j) + k / 4) for i in 1:6, j in 1:5, k in 1:4])
         volume!(scene, 0 .. 100, 0 .. 100, 0 .. 100, values; algorithm = :mip, colorrange = (0, 2))
-        ## The library lets the graphics card mix them if it can, and a core in this session doesn't.
-        by_card, by_shader = TestViewer(fig), OpenViewer(fig, 0)
+        ## The library lets the graphics card mix them if it can, and a core in this session doesn't. FXAA is off, because a rounded value can decide whether it finds an edge.
+        by_card, by_shader = TestViewer(fig; fxaa = false), OpenViewer(fig, 0; fxaa = false)
         ## Each of these changes the values, and the last one also the sides.
         for change in (identity, reverse, v -> permutedims(v, (3, 1, 2)))
             values[] = change(values[])
@@ -952,15 +954,15 @@ end
     t = range(0, 1; length = count)
     walk = cumsum(randn(Makie.Random.Xoshiro(1), count))
     for (name, points) in ("a smooth curve" => Point2f.(t, sin.(20t)), "a random walk" => Point2f.(t, walk)), linewidth in (1.5, 6)
-        ## A line in one color, drawn whole, shows which pixels it covers.
-        frames = map((:black, fill(RGBAf(0, 0, 0, 1), count))) do color
+        ## A line in one color, drawn whole, shows which pixels it covers. It is not quite opaque, so that it has soft edges as the other one does.
+        frames = map(((:black, 0.99), fill(RGBAf(0, 0, 0, 1), count))) do color
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             hidedecorations!(ax)
             lines!(ax, points; color, linewidth)
             ## The segments of the first line have round ends, so the ends of the two lines differ. They lie outside.
             xlims!(ax, 0.05, 0.95)
-            viewer = color == :black ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
+            viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
             copy(draw!(viewer, fig))
         end
         @testset "$name, $linewidth wide" begin
@@ -1034,10 +1036,10 @@ end
             @test own + sum(i -> !(i in shared) && ViewerCore.is_read(attributes[i], step), 1:length(attributes)) <= 8
         end
         kind = only(Iterators.filter(kind -> kind.pieces == ViewerCore.EACH_POINT, ViewerCore.KINDS))
-        step = ViewerCore.DOTS | ViewerCore.SOME_LARGE | ViewerCore.SECOND
+        step = ViewerCore.DOTS | ViewerCore.SOME_LARGE | ViewerCore.SECOND | ViewerCore.CUT
         own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
-        ## It runs only if the markers are not turned and not cut by a plane.
-        @test own + sum(i -> !(i in (kind.roles.rotation, kind.roles.clip_planes)) && ViewerCore.is_read(kind.attributes[i], step), 1:length(kind.attributes)) <= 8
+        ## The markers `FastPixel()` are never turned, and have their centers at their points.
+        @test own + sum(i -> !(ViewerCore.key(kind.attributes[i]) in (ViewerCore.@name_str("rotation"), ViewerCore.@name_str("offset"))) && ViewerCore.is_read(kind.attributes[i], step), 1:length(kind.attributes)) <= 8
     end
 
     @testset "a segment that shows only in the last half pixel of the scene is drawn" begin
@@ -1066,11 +1068,11 @@ end
             "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
             "on a ball" => space((; markersize = 8)),
         )
-        one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, count)
+        one, other = (OpenViewer(fig, fewest; msaa = true) for fewest in (typemax(Int), count))
         for k in 0:2
             k > 0 && move!(k)
             seen, expected = draw!(other, fig), draw!(one, fig)
-            ## A marker that is left out sticks out by at most half a pixel to each side.
+            ## A marker that is left out sticks out by at most half a pixel to each side, which four samples can show.
             differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
             @test differ < 0.001 * length(seen)
             visible, missing = first(count_drawn(other))
@@ -1140,74 +1142,88 @@ end
     end
 end
 
-@testset "The markers `FastPixel()` look the same as pixels and as rectangles" begin
-    count = 3000
+@testset "The markers `FastPixel()` look the same whether they are drawn as pixels or as rectangles" begin
     random = Makie.Random.Xoshiro(1)
-    spots, colors = rand(random, Point2f, count), rand(random, Makie.RGBf, count)
-    cloud = randn(random, Point3f, count)
-    options = (; marker = Makie.FastPixel(), markersize = 2)
+    marker = Makie.FastPixel()
     axis(draw!) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); draw!(ax); (fig, () -> limits!(ax, 0.2, 0.7, 0.3, 0.8)))
     space(draw!) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]); draw!(ax); (fig, () -> Makie.rotate_cam!(ax.scene, 0.0, 0.7, 0.0)))
-    figures = [
-        "in 2D, between a line and a text" => () -> axis() do ax
-            lines!(ax, 0:1, 0:1; color = :red, linewidth = 5)
-            scatter!(ax, spots; color = colors, options...)
-            text!(ax, 0.3, 0.4; text = "over", fontsize = 60)
-        end,
-        "in 3D, through a mesh" => () -> space() do ax
-            scatter!(ax, cloud; color = last.(cloud), colormap = [:blue, :orange], options...)
-            mesh!(ax, Rect3f(Vec3f(-1), Vec3f(2)); color = :green)
-        end,
-        "values without a color" => () -> space(ax -> scatter!(ax, cloud; color = last.(cloud), colorrange = (0, 1), lowclip = :transparent, options...)),
-        "markers of 7 pixels in 2D" => () -> axis(ax -> scatter!(ax, spots; color = colors, marker = Makie.FastPixel(), markersize = 7)),
-        "markers of 7 pixels in 3D" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 7)),
-        "two plots" => () -> axis(ax -> foreach(c -> scatter!(ax, reverse.(spots) .* c; color = colors, options...), (0.9, 1))),
-        "sizes in the units of the data" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 0.5, markerspace = :data)),
-    ]
-    ## The places of the rectangles are not whole pixels, so their edges are mixed colors. This is the share of pixels that differ clearly.
-    differ(one, other) = Base.count(((a, b),) -> maximum(abs.(Int.(a[1:3]) .- Int.(b[1:3]))) > 130, zip(one, other)) / length(one)
-    ## A viewer draws markers in another way if it has many of them, so one that counts 180 as many draws these 3000 like a very large plot.
-    for (name, make) in figures, fewest in (count, 180)
-        fewest == count && contains(name, "7 pixels") && continue
-        @testset "$name, $fewest" begin
-            (rectangles, move_one), (pixels, move_other) = make(), make()
-            one, other = OpenViewer(rectangles, typemax(Int)), OpenViewer(pixels, fewest)
-            seen = draw!(other, pixels)
-            @test differ(draw!(one, rectangles), seen) < 0.03
-            @test any(plot -> ViewerCore.is_as_pixels(plot), ViewerCore.core_of(other.core).states[1].plots)
-            ## Near the camera some markers are too large for pixels.
-            name == "sizes in the units of the data" && @test 0 < first(only(count_drawn(other))) < count
-            @test draw!(other, pixels) == seen
-            move_one()
-            move_other()
-            moved = draw!(other, pixels)
-            @test differ(draw!(one, rectangles), moved) < 0.03
-            @test moved == draw!(OpenViewer(pixels, fewest), pixels) != seen
+    ## Now and then, the two ways round the place of a marker between two pixels in another direction.
+    are_alike(one, other) = Base.count(one .!= other) < length(one) / 5000
+    ways(viewer) = [plot.way for plot in ViewerCore.core_of(viewer.core).states[1].plots if plot.exists && ViewerCore.is_as_pixels(plot)]
+    ## Few markers write all of their pixels, and many write one each.
+    for count in (3, 3000, 100_000)
+        spots, cloud, colors = rand(random, Point2f, count), randn(random, Point3f, count), rand(random, Makie.RGBf, count)
+        figures = [
+            "2 pixels in 2D, between a line and a text" => () -> axis() do ax
+                lines!(ax, 0:1, 0:1; color = :red, linewidth = 5)
+                scatter!(ax, spots; color = colors, marker, markersize = 2)
+                text!(ax, 0.3, 0.4; text = "over", fontsize = 60)
+            end,
+            "2 pixels in 3D, through a mesh" => () -> space() do ax
+                scatter!(ax, cloud; color = last.(cloud), colormap = [:blue, :orange], marker, markersize = 2)
+                mesh!(ax, Rect3f(Vec3f(-1), Vec3f(2)); color = :green)
+            end,
+            "values without a color" => () -> space(ax -> scatter!(ax, cloud; color = last.(cloud), colorrange = (0, 1), lowclip = :transparent, marker, markersize = 2)),
+            "7 pixels in 2D, two plots" => () -> axis(ax -> foreach(c -> scatter!(ax, reverse.(spots) .* c; color = colors, marker, markersize = 7), (0.9, 1))),
+            "7 pixels in 3D, cut by a plane" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker, markersize = 7, clip_planes = [Makie.Plane3f(Vec3f(1, 0, 0), 0.0)])),
+            "different sizes in 2D" => () -> axis(ax -> scatter!(ax, spots; color = colors, marker, markersize = 1 .+ 19 .* first.(spots))),
+            "sizes in the units of the data" => () -> space(ax -> scatter!(ax, cloud; color = colors, marker, markersize = 0.2, markerspace = :data)),
+        ]
+        @testset "$count markers, $name" for (name, make) in figures
+            (fig, move) = make()
+            pixels, rectangles = OpenViewer(fig, 0), OpenViewer(fig, typemax(Int))
+            seen = draw!(pixels, fig)
+            @test !isempty(ways(pixels)) && isempty((draw!(rectangles, fig); ways(rectangles)))
+            @test are_alike(seen, draw!(rectangles, fig))
+            move()
+            moved = draw!(pixels, fig)
+            @test are_alike(moved, draw!(rectangles, fig))
+            @test moved == draw!(OpenViewer(fig, 0), fig) != seen
+        end
+    end
+
+    @testset "plots of $sides pixels that share an axis change on their own" for sides in ((7, 7, 7), (2, 2, 2), (3, 7, 2))
+        fig = Figure(size = (297, 203))
+        ax = LScene(fig[1, 1])
+        clouds = [Observable(randn(random, Point3f, 10_000)) for _ in sides]
+        plots = [scatter!(ax, cloud; color, marker, markersize) for (cloud, color, markersize) in zip(clouds, (:red, :lime, :blue), sides)]
+        pixels, rectangles = OpenViewer(fig, 0), OpenViewer(fig, typemax(Int))
+        changes = [() -> nothing, () -> (clouds[2][] = randn(random, Point3f, 20_000)), () -> (plots[1].visible = false), () -> (plots[3].visible = false),
+            () -> (plots[1].visible = true), () -> delete!(ax.scene, plots[1]), () -> (plots[2].color = :black)]
+        for change! in changes
+            change!()
+            @test are_alike(draw!(pixels, fig), draw!(rectangles, fig))
         end
     end
 
     @testset "a camera without perspective changes the picture as a new viewer draws it" begin
-        fig, _ = space(ax -> scatter!(ax, cloud; color = colors, marker = Makie.FastPixel(), markersize = 0.1, markerspace = :data))
-        viewer = OpenViewer(fig, count)
+        fig, _ = space(ax -> scatter!(ax, randn(random, Point3f, 3000); marker, markersize = 0.1, markerspace = :data))
+        viewer = OpenViewer(fig, 0)
         controls = cameracontrols(only(fig.content).scene)
         for projection in (Makie.Orthographic, Makie.Perspective)
             before = draw!(viewer, fig)
             controls.settings.projectiontype[] = projection
             update_cam!(only(fig.content).scene)
-            @test before != draw!(viewer, fig) == draw!(OpenViewer(fig, count), fig)
+            @test before != draw!(viewer, fig) == draw!(OpenViewer(fig, 0), fig)
         end
     end
 
-    @testset "each marker covers as many pixels as its size, and the later one is on top" begin
+    @testset "$copies times, $side pixels: each marker covers as many pixels as its size, and the later one is on top" for side in (1, 2, 3, 16, 16.4995, 25), copies in (1, 20_000)
+        fig, scene = pixels_scene()
         points, names = [Point2f(20.3, 50.3), Point2f(60.7, 50.7), Point2f(61.7, 50.7)], [:red, :lime, :blue]
-        for (side, fewest) in ((2, 48), (2, 3), (3, 3), (16, 3))
-            fig, scene = pixels_scene()
-            scatter!(scene, repeat(points, 16); color = repeat(names, 16), marker = Makie.FastPixel(), markersize = side)
-            viewer = OpenViewer(fig, fewest)
-            seen = draw!(viewer, fig)
-            @test ViewerCore.is_as_pixels(only(ViewerCore.core_of(viewer.core).states[1].plots))
-            @test [count_color(seen, color) for color in names] == [side^2, side, side^2]
-        end
+        ## A rotation changes nothing.
+        scatter!(scene, repeat(points, copies); color = repeat(names, copies), marker, markersize = side, rotation = 0.5)
+        seen = draw!(OpenViewer(fig, 0), fig)
+        whole = floor(Int, side + 0.501)
+        @test [count_color(seen, color) for color in names] == [whole^2, whole, whole^2]
+    end
+
+    @testset "a see-through marker has hard edges and mixes with what lies behind it" begin
+        fig, scene = pixels_scene()
+        scatter!(scene, [Point2f(20.3, 50.3), Point2f(22.3, 50.3)]; color = (:black, 0.5), marker, markersize = 4)
+        colors = map(pixel -> pixel[1], picture(fig))
+        ## Each covers 16 pixels, and 8 of them belong to both.
+        @test sort([count(==(color), colors) for color in unique(colors)]) == [8, 16, 100^2 - 24]
     end
 end
 
@@ -1218,6 +1234,13 @@ end
         darkness = sum(pixel -> 1 - pixel[1] / 255, picture(fig))
         @test darkness ≈ pi / 4 * prod(Vec2f(size)) rtol = 0.02
     end
+end
+
+@testset "A line in 3D is as wide with hard edges as with soft ones" begin
+    fig = Figure(size = (300, 200))
+    lines!(LScene(fig[1, 1]; show_axis = false), [Point3f(t, 0.3t, 0.2t) for t in range(0, 1; length = 2000)]; color = :black, linewidth = 7)
+    soft, hard = (sum(pixel -> 1 - pixel[1] / 255, draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000))
+    @test soft ≈ hard rtol = 0.02
 end
 
 @testset "Many circles in one plot look the same as in several plots" begin
@@ -1296,11 +1319,11 @@ end
     @test darkness ≈ 0.5 * 7 atol = 0.05
 end
 
-@testset "Six axes need no more shaders than two" begin
+@testset "Six axes need no more shaders than two: $Kind" for Kind in (Axis, LScene)
     count_shaders(axes) = begin
         fig = Figure(size = (900, 600))
         for i in 1:axes
-            ax = Axis(fig[fldmod1(i, 3)...])
+            ax = Kind(fig[fldmod1(i, 3)...])
             lines!(ax, 1:20, rand(20); color = isodd(i) ? :red : (:blue, 0.5))
             lines!(ax, 1:20, rand(20); color = isodd(i) ? (:red, 0.5) : :blue)
             scatter!(ax, 1:20, rand(20); color = isodd(i) ? (1:20) : :green, marker = isodd(i) ? :circle : :star5)
@@ -1351,4 +1374,120 @@ end
     (small, few), (large, many) = described(10), described(1_000_000)
     @test large == small
     @test many - few == 999_990 * sizeof(Point2f)
+end
+
+@testset "The user chooses what smooths the edges of a $name" for (name, plot!) in (
+        "line" => (ax, z, options) -> lines!(ax, [Point3f(-0.9, -0.5, 0), Point3f(0.2, 0.8, z), Point3f(0.9, -0.7, 0)]; linewidth = 5, options...),
+        "marker" => (ax, z, options) -> scatter!(ax, [Point3f(-0.5, 0, 0), Point3f(0.5, 0.1, z)]; markersize = 40, options...),
+        "mesh" => (ax, z, options) -> mesh!(ax, [Point3f(-0.9, -0.5, 0), Point3f(0.2, 0.8, z), Point3f(0.9, -0.7, 0)], [1 2 3]; shading = NoShading, options...),
+    )
+    for (space, z) in ((:plane, 0), (:space, 0.5)), color in (:black, (:black, 0.5))
+        fig = Figure(size = (100, 100))
+        ax = space == :plane ? Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = Makie.campixel!) : LScene(fig[1, 1]; show_axis = false)
+        space == :plane && Makie.scale!(ax, 1, 1)
+        plot = plot!(ax, z, (; color))
+        space == :plane && (Makie.translate!(plot, 50, 50, 0); Makie.scale!(plot, 40, 40, 1))
+        ## Smooth edges have more colors than that of the plot and that of the background.
+        mixed(; smoothing...) = length(unique(pixel -> (Int(pixel[1]) + 4) ÷ 8, picture(fig; (; gbaa = false, fxaa = false, msaa = false, smoothing...)...))) > 2
+        @test !mixed()
+        @test mixed(gbaa = true) == (name != "mesh")
+        @test mixed(fxaa = true)
+        @test mixed(msaa = true)
+    end
+end
+
+@testset "A line of a quarter of a pixel has no gaps" begin
+    for space in (:plane, :space), color in (:black, (:black, 0.5)), smoothing in ((; gbaa = true), (; gbaa = false), (; gbaa = false, fxaa = false))
+        fig, scene = pixels_scene()
+        lines!(scene, [Point3f(5, 40.2, 0), Point3f(95, 60.4, space == :plane ? 0 : 1)]; linewidth = 0.25, color)
+        seen = picture(fig; smoothing...)
+        @test all(column -> any(pixel -> pixel[1] < 250, column), (view(seen, i, :) for i in 10:90))
+        ## With `gbaa`, the line gives each column a quarter of its color, a bit more because it is slanted.
+        ink = sum(pixel -> 1 - pixel[1] / 255, view(seen, 10:90, :)) / 81
+        smoothing.gbaa && @test ink ≈ 0.25 * hypot(90, 20.2) / 90 * (color == :black ? 1 : 0.5) rtol = 0.15
+    end
+end
+
+@testset "The edges of a mesh are smooth unless `fxaa` is off" begin
+    draw(; everywhere = true, options...) = begin
+        fig, scene = pixels_scene()
+        mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = :black, options...)
+        return picture(fig; fxaa = everywhere)
+    end
+    count_mixed(seen) = count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), seen)
+    @test count_mixed(draw()) > 100
+    @test count_mixed(draw(; fxaa = false)) == count_mixed(draw(; everywhere = false)) == 0
+    ## Half of the pixels at an edge get darker, and the others get lighter.
+    ink(seen) = sum(pixel -> 1 - pixel[1] / 255, seen)
+    @test ink(draw()) ≈ ink(draw(; fxaa = false)) rtol = 0.01
+    ## The edge shows by its color alone, because this red and this green are equally bright.
+    fig, scene = pixels_scene()
+    poly!(scene, Rect2f(0, 0, 100, 100); color = RGBf(0, 0.5, 0))
+    mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = RGBf(1, 0, 0))
+    @test count(pixel -> 10 < pixel[1] < 245, picture(fig)) > 100
+end
+
+@testset "A line without a width leaves the edges of a mesh smooth, and the cells of a heatmap stay sharp" begin
+    slope = [Point2f(10, 10), Point2f(90, 23)]
+    count_mixed(plot!) = (fig_scene = pixels_scene(); plot!(fig_scene[2]); count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), picture(fig_scene[1])))
+    alone = count_mixed(scene -> mesh!(scene, [slope..., Point2f(90, 80)], [1 2 3]; color = :black))
+    @test count_mixed(scene -> (mesh!(scene, [slope..., Point2f(90, 80)], [1 2 3]; color = :black); lines!(scene, slope; linewidth = 0))) == alone > 50
+    @test count_mixed(scene -> band!(scene, [10, 90], [10, 23], [60, 73]; color = :black)) > 50
+    @test count_mixed(scene -> heatmap!(scene, 10:20:90, 10:20:90, [Float32(isodd(i + j)) for i in 1:4, j in 1:4]; colormap = [:black, :white])) == 0
+end
+
+@testset "The edge of a mesh is smooth at every angle" begin
+    ## At exactly 45 degrees, the frame has the same steps wherever the edge cuts the pixels, so nothing there tells how much it covers.
+    for angle in 2:5:177
+        ## A rectangle around the center covers half of the scene.
+        fig, scene = pixels_scene()
+        along, across = 200 .* reverse(sincosd(angle)), 200 .* (-sind(angle), cosd(angle))
+        mesh!(scene, [Point2f(50.2, 50.3) .+ p for p in (along, .-along, .-along .+ across, along .+ across)], [1 2 3; 1 3 4]; color = :black)
+        ## The exact picture: the mean of 8 x 8 pixels.
+        large = picture(fig; px = 8, fxaa = false)
+        exact = [sum(pixel -> pixel[1] / 255, @view large[8i-7:8i, 8j-7:8j]) / 64 for i in 1:100, j in 1:100]
+        at_edge = [p for p in CartesianIndices((3:98, 3:98)) if 0.01 < exact[p] < 0.99]
+        differs(seen) = sqrt(sum(p -> (seen[p][1] / 255 - exact[p])^2, at_edge) / length(at_edge))
+        @test differs(picture(fig)) < differs(picture(fig; fxaa = false)) / 2
+    end
+end
+
+@testset "A bar keeps its sharp corners" begin
+    fig, scene = pixels_scene()
+    poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)
+    seen = picture(fig)
+    @test count_color(seen, :blue) == 40 * 50
+    @test count_color(seen, :white) == 100 * 100 - 40 * 50
+end
+
+@testset "No background shows between the contents of an axis and its frame" begin
+    fig = Figure(size = (200, 200))
+    ax = Axis(fig[1, 1]; spinewidth = 2.5)
+    heatmap!(ax, zeros(2, 2); colormap = [:black, :black], colorrange = (0, 1))
+    seen = picture(fig)
+    middle = [pixel[1] for pixel in seen[:, 100]]
+    dark = findall(<(20), middle)
+    @test length(dark) > 100
+    @test all(<(20), middle[first(dark):last(dark)])
+end
+
+@testset "The pixels of a heatmap are not smoothed" begin
+    ## The background of the axis is a polygon, whose edges are smoothed.
+    fig = Figure(size = (200, 200))
+    heatmap!(Axis(fig[1, 1]), [isodd(i * j) for i in 1:50, j in 1:50])
+    @test picture(fig) == picture(fig; fxaa = false)
+end
+
+@testset "In 3D, a line in front of a surface looks the same whichever is drawn first" begin
+    draws = (ax -> lines!(ax, [Point3f(1, -1, -1), Point3f(1, 1, 0.7)]; color = :black, linewidth = 6),
+        ax -> mesh!(ax, Rect3f(Point3f(-1), Vec3f(1.5)); color = :red))
+    pictures = map((draws, reverse(draws))) do draws
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        foreach(draw! -> draw!(ax), draws)
+        cam3d!(ax.scene; eyeposition = Vec3f(5, 1, 2), lookat = Vec3f(0), center = false)
+        picture(fig)
+    end
+    ## A pixel that the line covers to 99 % counts as full, which leaves out up to 3 of 255 of what is behind.
+    @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(pictures...)) <= 3
 end

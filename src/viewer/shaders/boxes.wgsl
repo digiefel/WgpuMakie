@@ -8,12 +8,7 @@
 
 struct Corner {
   @builtin(position) at: vec4f,
-  //#if VOXELS
-  // The edges of voxels lie inside of the box, so a ray for each of the four samples of a pixel makes them smooth.
-  @location(0) @interpolate(perspective, sample) place: vec3f,
-  //#else
   @location(0) place: vec3f,
-  //#end
 }
 
 //#if TESTS

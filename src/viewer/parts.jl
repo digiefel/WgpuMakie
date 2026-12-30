@@ -13,10 +13,10 @@
 #   - A core knows its parts, and `has_part` stops it before it calls a function that it lacks.
 
 # Each part has a bit. The first ones are the kinds of plots, in the order of `KINDS`. A text melts only in a transition, so that kind is a part of `moments`.
-const PART_NAMES = [:lines, :shapes, :triangles, :meshes, :volume, :voxels, :dashes, :large, :order, :transparency, :animation, :moments, :requests]
+const PART_NAMES = [:lines, :shapes, :triangles, :meshes, :volume, :voxels, :dashes, :large, :order, :transparency, :animation, :moments, :requests, :smoothing]
 bit_of(part::Symbol) = UInt32(1) << (findfirst(==(part), PART_NAMES)::Int - 1)
-const VOLUME_PART, DASHES_PART, LARGE_PART, ORDER_PART, TRANSPARENCY_PART, ANIMATION_PART, MOMENTS_PART =
-    bit_of.((:volume, :dashes, :large, :order, :transparency, :animation, :moments))
+const VOLUME_PART, DASHES_PART, LARGE_PART, ORDER_PART, TRANSPARENCY_PART, ANIMATION_PART, MOMENTS_PART, SMOOTHING_PART =
+    bit_of.((:volume, :dashes, :large, :order, :transparency, :animation, :moments, :smoothing))
 const ALL_PARTS = typemax(UInt32)
 @inline has_part(core::At{Core}, part::UInt32) = core.parts & part != 0
 
@@ -30,6 +30,7 @@ function find_parts!(core::At{Core}, state::Int)
     finish!(core.commands)
     core.finished = true
     isempty(core.orderings) || (parts |= ORDER_PART)
+    frame_colors(core) == PICTURE_COLORS && (parts |= SMOOTHING_PART)
     for plot in figure.plots
         plot.exists && plot.visible || continue
         kind = KINDS[plot.kind]
@@ -37,7 +38,7 @@ function find_parts!(core::At{Core}, state::Int)
         plot.transparency && (parts |= TRANSPARENCY_PART)
         has_array(plot, kind.roles.pattern) && (parts |= DASHES_PART)
         (has_painter(plot) || plot.passing.key != 0) && (parts |= ANIMATION_PART)
-        is_large(core, plot) && (parts |= LARGE_PART)
+        (is_large(core, plot) || is_fast_pixel(plot)) && (parts |= LARGE_PART)
         kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) && (pieces += count_pieces(core, plot) + 1)
     end
     ## The lowest number of pieces that anything in `large.jl` or `order.jl` begins with. Some of it counts the pieces of several plots.
@@ -65,4 +66,5 @@ const CODE_OF_PARTS = [
     (name = :animation, functions = [read_animation!, read_parameters!, remove_animation!, advance!, start_animations!, read_painter!, send_painter!], shaders = []),
     (name = :moments, functions = [read_ticks!, read_step!, find_moment!], shaders = [MIX, KINDS[MELTING_KIND].shader]),
     (name = :requests, functions = [viewer_limits, viewer_array, viewer_share, viewer_close], shaders = [FINDS_LIMITS]),
+    (name = :smoothing, functions = [smooth_pipeline!], shaders = [SMOOTH]),
 ]
