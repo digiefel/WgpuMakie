@@ -61,9 +61,9 @@
 # The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
 # the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
 # soft edges, and at last, in space, those that something shows through (`order.jl`),
-# and those with `transparency = true`:
+# and those whose colors are mixed without an order (`draw_transparent!`):
 #
-#     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots with transparency
+#     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots without an order
 #
 # ## Layers
 #
@@ -379,10 +379,10 @@ end
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
     layers &= in_parts || as_pixels || reverses || goes_under
     if layers
-        ## From the back to the front. A plot with `transparency = true` comes last, so it lies above the others at its depth.
+        ## From the back to the front. A plot whose colors `draw_transparent!` mixes comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
         for i in plots
-            push!(ranked, Ranked(-figure.plots[i].depth, figure.plots[i].transparency, i))
+            push!(ranked, Ranked(-figure.plots[i].depth, sums(figure.plots[i]), i))
         end
         take_sorted!(plots, core)
     end
@@ -469,7 +469,7 @@ shares_with(core::At{Core}, scene::At{Scene}, plot::At{Plot}, holder::Int) = is_
 writes_alike(core::At{Core}, scene::At{Scene}, plot::At{Plot}, other::At{Plot}) =
     plot.way == other.way && (plot.way == SMALL_AS_PIXELS || sides_of(core, scene, plot) == sides_of(core, scene, other))
 
-is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (plot.transparency || can_hide(core, plot))
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (sums(plot) || can_hide(core, plot))
 
 # Whether the last piece of a plot that is drawn whole comes first, once the markers have layers. A line with soft edges is left out: the edge of a
 # newer segment would keep the older ones from its pixels, and leave them half empty.
@@ -509,7 +509,7 @@ function keeps_order(core::At{Core}, figure::At{Figure}, plots::List{Int}, layer
         in_line && is_large(core, plot) && return false
         for i in 1:(n - 1)
             before = figure.plots[plots[i]]
-            (can_hide(core, before) || before.see_through || before.transparency) && continue
+            (can_hide(core, before) || before.see_through || sums(before)) && continue
             in_line && looks_along_axis(figure.scenes[before.scene], before) && return false
         end
     end
@@ -600,11 +600,15 @@ function drop_farthest!(core::At{Core})
     core.farthest_size == (0, 0) && return nothing
     drop_buffer!(core.commands, core.farthest)
     drop_group!(core.commands, core.farthest_group)
-    core.farthest_size, core.has_places, core.nearest_of = (0, 0), false, NOTHING
+    core.farthest_size, core.has_farthest_group, core.has_places, core.nearest_of = (0, 0), false, false, NOTHING
     return nothing
 end
 
-group_farthest!(core::At{Core}) = group!(core.commands, core.farthest_group, farthest_pipeline!(core), Level(PICTURE_DEPTHS, 0), core.farthest)
+function group_farthest!(core::At{Core})
+    core.has_farthest_group || group!(core.commands, core.farthest_group, farthest_pipeline!(core), Level(PICTURE_DEPTHS, 0), core.farthest)
+    core.has_farthest_group = true
+    return nothing
+end
 
 # Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
 function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
@@ -613,10 +617,9 @@ function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
         has_places |= figure.plots[k].keeps_nearest
     end
     core.farthest_size == core.size && core.has_places == has_places && return nothing
-    core.farthest_size, core.has_places, core.nearest_of = core.size, has_places, NOTHING
+    core.farthest_size, core.has_farthest_group, core.has_places, core.nearest_of = core.size, false, has_places, NOTHING
     list = core.commands
     buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
-    group_farthest!(core)
     for state in core.states, plot in state.plots
         plot.changed |= plot.way == IN_PARTS
     end
@@ -883,7 +886,7 @@ end
 # Whether the user asked for it with `ftbc`, and the plot is a line, or has markers that something shows through. The nearer one of two pieces has to be the
 # newer one, so its scene can have no depth: see `choose_ways!`. The number of pieces plays no part.
 can_go_under(core::At{Core}, plot::At{Plot}) = plot.ftbc && has_shader_for_under(plot) && (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
-has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw && !plot.transparency
+has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
 function find_between!(core::At{Core}, group::Group)

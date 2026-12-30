@@ -330,15 +330,17 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth")])
+const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")])
 const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
 const TABLE = UInt8[]
-const KINDS = pack!(TABLE, ALL_KINDS)
+# The build reads the kinds from here, because in a build for browsers an address has too few bits for the memory of the build itself.
+const PACKED_KINDS = [pack!(TABLE, kind) for kind in ALL_KINDS]
+const KINDS = pack!(TABLE, PACKED_KINDS)
 const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
+const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 

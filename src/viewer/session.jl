@@ -55,5 +55,6 @@ draw_now!(viewer::Viewer, now::Float64, width::Int, height::Int, px::Float32) =
 is_moving(viewer::Viewer) = GC.@preserve viewer is_moving(core_of(viewer))
 is_playing(viewer::Viewer) = GC.@preserve viewer is_playing(core_of(viewer))
 set_fewest_pieces!(viewer::Viewer, pieces::Int) = GC.@preserve viewer set_fewest_pieces!(core_of(viewer), pieces)
+drop_frame!(viewer::Viewer, out_of_sight::Bool) = GC.@preserve viewer copy_commands!(viewer, drop_frame!(core_of(viewer), out_of_sight))
 draw_numbers!(viewer::Viewer, width::Int, height::Int, px::Float32, area::Rectangle, state::Int = 1) =
     GC.@preserve viewer copy_commands!(viewer, draw_numbers!(core_of(viewer), width, height, px, area, state))

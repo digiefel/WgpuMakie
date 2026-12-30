@@ -116,3 +116,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$TAG" files/*.tar.gz --verify-tag --title "WgpuMakie $TAG" --notes "The viewer of WgpuMakie $TAG." --generate-notes
+
+  website:
+    needs: [version, release]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: website
+      - name: Open pull request to update website pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(tr -d '[:space:]' < wgpumakie.ref)
+          if [ "$current" = "$TAG" ]; then
+            echo "website already pinned to $TAG"
+            exit 0
+          fi
+          branch="website-release-$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          printf '%s\n' "$TAG" > wgpumakie.ref
+          git add wgpumakie.ref
+          git commit -m "Update website to WgpuMakie $TAG"
+          git fetch origin "$branch" 2>/dev/null || true
+          git push --force-with-lease origin "$branch"
+          if [ "$(gh pr list --base website --head "$branch" --state open --json number --jq 'length')" -eq 0 ]; then
+            gh pr create --base website --head "$branch" \
+              --title "Update website to WgpuMakie $TAG" \
+              --body "Bumps \`wgpumakie.ref\` to \`$TAG\` after the release was published."
+          fi
