@@ -108,7 +108,6 @@ const FARTHEST = 16;
   let place = vec2i(at.xy);
   let own = at_pixel(place);
   let plain = vec4f(own.rgb, 1);
-  if (own.a == 0) { return plain; }
   let n = at_pixel(place + vec2i(0, -1));
   let s = at_pixel(place + vec2i(0, 1));
   let w = at_pixel(place + vec2i(-1, 0));

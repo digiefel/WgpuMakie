@@ -225,8 +225,8 @@ fn packed_edges(is_flat: bool, before: f32, after: f32) -> f32 {
   let is_first = away.x <= away.y;
   let one = u32(min(17 * min(away.x, away.y), 19));
   var code = select(select(101u, 82u, is_first) + one, 120u, one == 19);
-  if (max(away.x, away.y) < 1) {
-    let both = vec2u(9 * away);
+  if (max(away.x, away.y) < 1.001) {
+    let both = min(vec2u(9 * away), vec2u(8));
     code = 1 + 9 * both.x + both.y;
   }
   return f32(select(121u, 0u, is_flat) + code) / 255;
