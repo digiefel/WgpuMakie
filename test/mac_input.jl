@@ -69,7 +69,7 @@ function key(window, kind, code, letters = ""; holds = 0)
         kind, Place(0, 0), holds, seconds(), window_number(window), C_NULL, text, text, false, code)
 end
 
-# An event of the touchpad, which only Core Graphics can make.
+# An event with numbers of its own, such as one of the touchpad, which only Core Graphics can make.
 function touch(window, event, numbers...)
     for (field, number) in (WINDOW => window_number(window), numbers...)
         number isa Integer ? (@ccall CORE_GRAPHICS.CGEventSetIntegerValueField(event::Object, field::UInt32, number::Int64)::Cvoid) :
@@ -78,6 +78,12 @@ function touch(window, event, numbers...)
     made = send(Object, class("NSEvent"), "eventWithCGEvent:", event)
     @ccall CORE_GRAPHICS.CFRelease(event::Object)::Cvoid
     return made
+end
+# The user presses a key and lets go. macOS adds the letters, for example `é` if the key before was an accent.
+press(window, code; holds = 0) = foreach((true, false)) do is_down
+    event = @ccall CORE_GRAPHICS.CGEventCreateKeyboardEvent(C_NULL::Object, code::UInt16, is_down::Bool)::Object
+    @ccall CORE_GRAPHICS.CGEventSetFlags(event::Object, holds::UInt64)::Cvoid
+    post(touch(window, event))
 end
 scroll(window, points, fingers, movement) =
     touch(window, @ccall(CORE_GRAPHICS.CGEventCreateScrollWheelEvent2(C_NULL::Object, 0::UInt32, 1::UInt32, points::Int32, 0::Int32, 0::Int32)::Object),
@@ -141,14 +147,16 @@ end
         ## AppKit asks this for the place of its list.
         list() = ccall(:objc_msgSend, Desktop.NativeRect, (Object, Object, Desktop.NativeRange, Object), view, selector("firstRectForCharacterRange:actualRange:"), Desktop.NativeRange(0, 0), C_NULL)
         before = list()
-        post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION))
-        @test eventually(() -> !isnothing(screen.composition) && screen.composition.text == "´")
-        ## macOS gives the event of the second key the finished letter.
-        post(key(window, KEY_DOWN, E_KEY, "é"), key(window, KEY_UP, E_KEY, "é"))
+        press(window, E_KEY; holds = HOLDS_OPTION)
+        shows_accent() = !isnothing(screen.composition) && screen.composition.text == "´"
+        @test eventually(shows_accent)
+        press(window, E_KEY)
         @test eventually(() -> box.displayed_string[] == "é" && isempty(screen.composition.text))
         @test list().x > before.x > 0
         ## Enter takes the word that the user composes, and leaves the text field open.
-        post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION), key(window, KEY_DOWN, ENTER_KEY, "\r"), key(window, KEY_UP, ENTER_KEY, "\r"))
+        press(window, E_KEY; holds = HOLDS_OPTION)
+        @test eventually(shows_accent)
+        press(window, ENTER_KEY)
         @test eventually(() -> startswith(box.displayed_string[], "é´") && isempty(screen.composition.text))
         @test box.focused[]
         display(screen, fig)

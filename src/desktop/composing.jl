@@ -37,6 +37,24 @@
         end
         return NativeRect(0, 0, 0, 0)
     end
+
+    # AppKit inserts the finished text here, which ends the text that the user composes. The method of GLFW passes the finished text on, but keeps the other one.
+    function insert_text(view::Ptr{Cvoid}, method::Ptr{Cvoid}, text::Ptr{Cvoid}, range::NativeRange)::Cvoid
+        send(Cvoid, view, "unmarkText")
+        ccall(INSERT_OF_GLFW[], Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, NativeRange), view, method, text, range)
+        return
+    end
+    const INSERT_OF_GLFW = Ref(C_NULL)
+
+    # Put the two functions above in place of the methods of GLFW, for all its windows.
+    function replace_methods!(view)
+        kind = ccall(:object_getClass, Ptr{Cvoid}, (Ptr{Cvoid},), view)
+        replace!(name, found, types) = ccall(:class_replaceMethod, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Cstring), kind, selector(name), found, types)
+        replace!("firstRectForCharacterRange:actualRange:", @cfunction(place_of_text, NativeRect, (Ptr{Cvoid}, Ptr{Cvoid}, NativeRange, Ptr{Cvoid})),
+            "{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^{_NSRange=QQ}")
+        INSERT_OF_GLFW[] = replace!("insertText:replacementRange:", @cfunction(insert_text, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, NativeRange)), "v@:@{_NSRange=QQ}")
+        return
+    end
     function set_cursor!(window::Window, cursor)
         view, had_cursor = view_of(window), !isnothing(window.cursor)
         window.cursor = cursor
@@ -45,10 +63,7 @@
             send(Cvoid, send(Ptr{Cvoid}, view, "inputContext"), "discardMarkedText")
             send(Cvoid, view, "unmarkText")
         elseif !had_cursor
-            kind = ccall(:object_getClass, Ptr{Cvoid}, (Ptr{Cvoid},), view)
-            found = @cfunction(place_of_text, NativeRect, (Ptr{Cvoid}, Ptr{Cvoid}, NativeRange, Ptr{Cvoid}))
-            ccall(:class_replaceMethod, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Cstring), kind, selector("firstRectForCharacterRange:actualRange:"), found,
-                "{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^{_NSRange=QQ}")
+            INSERT_OF_GLFW[] == C_NULL && replace_methods!(view)
         else
             send(Cvoid, send(Ptr{Cvoid}, view, "inputContext"), "invalidateCharacterCoordinates")
         end
