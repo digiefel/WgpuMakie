@@ -1,0 +1,13 @@
+const { chromium } = require('playwright')
+;(async () => {
+  const b = await chromium.launch({ args: '--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --ignore-gpu-blocklist --enable-unsafe-swiftshader --no-sandbox'.split(' ') })
+  const p = await b.newPage({ viewport: { width: +(process.argv[4] ?? 1512), height: +(process.argv[5] ?? 860) } })
+  let done; const end = new Promise(r => done = r)
+  p.on('console', m => { console.log(m.text()); if (m.text().startsWith('END')) done() })
+  p.on('pageerror', e => console.log('ERR', e.message))
+  if (process.argv[6]) await p.addInitScript(process.argv[6])
+  await p.addInitScript({ path: process.argv[3] })
+  await p.goto(process.argv[2]); await Promise.race([end, new Promise(r => setTimeout(r, 400000))])
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT })
+  await b.close()
+})()

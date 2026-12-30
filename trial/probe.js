@@ -9,7 +9,7 @@
   const wait = ms => new Promise(done => setTimeout(done, ms)), frame = () => new Promise(requestAnimationFrame)
   const at = (list, share) => list.length ? [...list].sort((a, b) => a - b)[Math.floor(share * (list.length - 1))].toFixed(1) : '-'
   addEventListener('load', async () => {
-    await wait(8000)
+    await wait(window.FIRST ?? 1000)
     const section = document.querySelector('#line'), stage = section.querySelector('.stage'), count = section.querySelector('output')
     document.documentElement.style.scrollSnapType = 'none'
     document.documentElement.style.scrollBehavior = 'auto'
