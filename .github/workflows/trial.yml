@@ -14,7 +14,23 @@ env:
     ~/.julia/compiled
     ~/.julia/scratchspaces
 jobs:
+  web:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.update(); Pkg.instantiate()'
+      - run: julia --project=gen/core gen/core/build.jl web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: |
+            web/*.wasm
+            web/*.json
   windows:
+    needs: web
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +44,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.13"
@@ -45,7 +65,7 @@ jobs:
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
         env:
           JULIA_PKG_PRECOMPILE_AUTO: 0
-      - run: julia --project=gen/core gen/core/build.jl web && julia --project=gen/core gen/core/build.jl library
+      - run: julia --project=gen/core gen/core/build.jl library
       - name: Viewer tests
         timeout-minutes: 11
         run: julia --project=. -e 'using Pkg; Pkg.test()'
