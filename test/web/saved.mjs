@@ -359,11 +359,6 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     await viewer.compile(before, after)
     await drawn(before)
     const compiled = textures.size
-    // Nothing to draw while the canvas has no pixels. A wrong command would count as an error below.
-    canvas.width = 0
-    viewer.draw(before)
-    canvas.width = 400
-    viewer.draw(before)
     const pause = () => new Promise(done => setTimeout(done, 3500))
     await pause()
     const resting = textures.size
@@ -387,7 +382,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const moved = Object.assign(document.createElement('canvas'), { width: 400, height: 300, style: 'position: fixed; left: 0; top: 0; width: 400px; height: 300px' }), mover = await open(moved), figure = await mover.load('before.html')
     // This one is as large as its pixels, so the webpage would move if it had fewer.
     const unsized = Object.assign(document.createElement('canvas'), { width: 400, height: 300, style: 'position: fixed; left: 0; top: -9000px' }), last = await open(unsized)
-    // This one has no pixels, as a canvas that the webpage doesn't display. A wrong command for it counts as an error, too.
+    // This one has no pixels, as a canvas that the webpage doesn't display. A wrong command for it counts as an error below.
     const empty = Object.assign(moved.cloneNode(), { width: 400 }), emptied = await open(empty), nothing = await emptied.load('before.html')
     document.body.append(moved, unsized, empty)
     await emptied.compile(nothing)
