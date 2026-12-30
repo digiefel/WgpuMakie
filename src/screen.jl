@@ -46,7 +46,6 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   colors of the finished frame. With `gbaa = false`, it does the same for opaque lines and markers. As in GLMakie, `fxaa = false` in one plot leaves out that plot.
 - `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all plots. `fxaa` then does nothing. This gives the most even edges, also where
   something transparent covers them, and takes several times the graphics memory for a frame.
-
 - `ftbc::Bool = false`: Draw each 2D `lines!`, and each 2D `scatter!` that something shows through, from its newest piece on, each piece under those
   that are there, and skip every pixel that is full. This is *front-to-back compositing* with early termination. It makes a plot fast that covers itself
   many times: a long line that wanders over the plane or goes up and down within a pixel, a line with transparency or dashes, markers with transparency.
