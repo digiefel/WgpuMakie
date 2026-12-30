@@ -1,6 +1,6 @@
-# What the scripts share that make the figures of the website. Each script saves its figures in `website/figures`, one page for each figure:
+# What the scripts share that make the figures of the website. Each script saves its figures in `figures`, one page for each figure:
 #
-#     julia --project=website/scripts website/scripts/stars.jl
+#     julia --project=scripts scripts/stars.jl
 #
 # `play!` gives a figure the way from the one before it, and the page draws the moments between the two.
 using WgpuMakie, WebGPU, LinearAlgebra
@@ -14,7 +14,9 @@ const PAGE = Theme(backgroundcolor = GROUND, textcolor = INK, Axis = (; backgrou
     topspinevisible = false, rightspinevisible = false, leftspinecolor = DIM, bottomspinecolor = DIM, xtickcolor = DIM, ytickcolor = DIM, xticklabelcolor = DIM, yticklabelcolor = DIM))
 set_theme!(PAGE)
 
-const FIGURES, EXAMPLES = joinpath(dirname(@__DIR__), "figures"), joinpath(dirname(dirname(@__DIR__)), "examples")
+const WEBSITE = dirname(@__DIR__)
+const PKG = abspath(get(ENV, "WGPUMakie_DIR", joinpath(dirname(WEBSITE), "wgpumakie")))
+const FIGURES, EXAMPLES = joinpath(WEBSITE, "figures"), joinpath(PKG, "examples")
 # `MARKERS=20000` makes demos with fewer points, for tests on a computer without a graphics card.
 few(count) = min(count, parse(Int, get(ENV, "MARKERS", "$count")))
 """

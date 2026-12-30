@@ -1,6 +1,6 @@
 # Make the figures of parts of the website in one Julia, so that it loads the packages and compiles Makie once. `parts.jl` says what a part is:
 #
-#     julia --project=website/scripts website/scripts/figures.jl home wind-tunnel
+#     julia --project=scripts scripts/figures.jl home wind-tunnel
 #
 # Each script gets a module of its own, because two scripts can use the same name for different things. It also begins with Makie's own theme.
 using WgpuMakie

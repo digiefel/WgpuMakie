@@ -1,5 +1,5 @@
 # From the heatmap to a scatter plot, whose markers become a blob: the second part of the section.
-# julia --project=website/scripts website/scripts/heatmap-to-blob.jl
+# julia --project=scripts scripts/heatmap-to-blob.jl
 #
 #     moment     5             5.2                6                7
 #     plot       heatmap       markers cover it   scatter plot     blob
@@ -12,7 +12,7 @@ using WgpuMakie: Add, Each
 
 # The functions of the example, without its figure. Here its markers begin as a scatter plot. That plot has two still pictures, a heatmap and clouds,
 # and `scattered` goes from the places of one to those of the other.
-const BLOB = readuntil(joinpath(dirname(dirname(@__DIR__)), "examples", "12_blob.jl"), "# ## The figure")
+const BLOB = readuntil(joinpath(EXAMPLES, "12_blob.jl"), "# ## The figure")
 still(now, i) = (ends = now.places[i]; Point3f(ends[1] + now.scattered * (ends[3] - ends[1]), ends[2] + now.scattered * (ends[4] - ends[2]), 0))
 
 # The reader chooses how many markers there are. The others are far away and don't act on the rest. Neighbors in the scatter plot follow each other in
