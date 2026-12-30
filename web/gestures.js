@@ -18,7 +18,7 @@
 // the bar waits for a drag, for example to select points, an axis counts as anything else.
 
 // What `tell` gets, with the numbers of `MEANINGS` in `window.jl`.
-export const MOVE = 2, BUTTON = 3, KEY = 4, TEXT = 5, INSIDE = 6, FOCUS = 7, SCROLL = 9, PINCH = 10, COMPOSE = 13
+export const MOVE = 2, BUTTON = 3, KEY = 4, TEXT = 5, INSIDE = 6, FOCUS = 7, SCROLL = 9, PINCH = 10
 export const LEFT = 0, RIGHT = 1
 /** How many pixels of a touchpad count as one step of a mouse wheel. */
 const STEP = 40
@@ -233,5 +233,5 @@ const KEYS = {
 for (let i = 0; i < 26; i++) KEYS['Key' + String.fromCharCode(65 + i)] = 65 + i
 for (let i = 0; i < 10; i++) { KEYS['Digit' + i] = 48 + i; KEYS['Numpad' + i] = 320 + i }
 for (let i = 1; i < 25; i++) KEYS['F' + i] = 289 + i
-// The keyboard on the screen of a phone gives its keys no place, only a name, which is the same for keys such as Backspace.
+// The keyboard on the screen gives its keys no place, only a name, which is the same for keys such as Backspace.
 const keyOf = event => KEYS[event.code || event.key]

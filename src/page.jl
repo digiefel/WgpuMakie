@@ -92,28 +92,25 @@ end
 "The figure in a browser. An empty description makes the browser forget the one before."
 mutable struct PageFigure
     const page::Page
-    # The last message about where the user types.
-    cursor::Vector{UInt8}
+    # The text that is selected where the user types, as the browser knows it, or nothing if the user doesn't type.
+    selected::Union{Nothing, String}
 end
 function new_drawing(page::Page)
     page.sent > 0 && send!(page, UInt8[0, 0, 0, 0])
-    return PageFigure(page, UInt8[])
+    return PageFigure(page, nothing)
 end
 Base.close(::PageFigure) = nothing
 Desktop.show!(::Page, figure) = nothing
 wake(::Page) = nothing
 wake(::Desktop.Window) = Desktop.wake()
 Desktop.tell!(figure::PageFigure, bytes, arrays; last) = send!(figure.page, with_arrays(view(bytes, 1:last), arrays))
-# Four zeros in place of the messages, then the place of the cursor, its height and the selected text, as `typing.js` reads them. A cursor without a height says
-# that the user types nowhere.
-function tell_cursor!(page::Page, figure::PageFigure, cursor)
-    isnothing(cursor) && isempty(figure.cursor) && return
-    numbers, selected = isnothing(cursor) ? (zeros(Float32, 3), "") : (Float32[cursor.place..., cursor.height], cursor.selected)
-    message = [zeros(UInt8, 4); reinterpret(UInt8, htol.(numbers)); codeunits(selected)]
-    message == figure.cursor && return
-    figure.cursor = message
-    return send!(page, message)
+# Four zeros in place of the messages, then 1 if the user types and 0 otherwise, and the selected text, as `typing.js` reads them.
+function tell_typing!(page::Page, figure::PageFigure, selected)
+    figure.selected == selected && return
+    figure.selected = selected
+    return send!(page, [zeros(UInt8, 4); !isnothing(selected); codeunits(something(selected, ""))])
 end
+tell_typing!(::Union{Nothing, Desktop.Window}, _, _) = nothing
 # If `send` fails, for example because the connection is gone, the `Page` is closed. The figures in other browsers and windows go on.
 function send!(page::Page, bytes)
     isopen(page) || return
@@ -135,9 +132,9 @@ end
 
 # An event has 4 numbers of 64 bits: its kind, a code, x and y. The kinds are those of a window (`MEANINGS` in `window.jl`), except for
 # files, and 0, which gives the pixels of a point, and whether the user wants less motion.
-const PAGE_EVENTS = (1:7..., 9:13...)
+const PAGE_EVENTS = (1:7..., 9:12...)
 # The kind of the entry after the steps of the fingers, whose code is the number of the last one: see `move.jl` of the core.
-const STEPS = 14
+const STEPS = 13
 function receive!(page::Page, bytes::AbstractVector{UInt8})
     numbers = reinterpret(Float64, collect(bytes))
     @lock page.lock for i in 1:4:(length(numbers) - 3)

@@ -883,31 +883,18 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
-    @testset "The user composes a text at the cursor of a text field" begin
+    @testset "A text field takes accents, and characters that no font has" begin
         fig = Figure(size = (400, 100))
-        box = Textbox(fig[1, 1]; width = 300, stored_string = "ab")
+        box = Textbox(fig[1, 1]; width = 300)
         screen = display(WgpuMakie.Screen(; toolbar = false), fig)
         Makie.focus!(box)
-        @test eventually(() -> !isnothing(screen.window.cursor))
-        cursor = screen.window.cursor
-        user!(screen, Desktop.Composed.(collect("\0e"))..., Desktop.Composed.(collect("\0é"))...)
-        @test eventually(() -> !isnothing(screen.composition) && screen.composition.scene.visible[])
-        @test screen.composition.text == "é"
-        @test box.displayed_string[] == "ab"
-        user!(screen, Desktop.Composed('\0'), Desktop.Typed('é'), Desktop.Typed('👍'))
-        @test eventually(() -> box.displayed_string[] == "éab" && !screen.composition.scene.visible[])
-        ## The next list of the system opens after the new letter.
-        @test eventually(() -> screen.window.cursor.x > cursor.x)
-        @static if Sys.iswindows()
-            function place()
-                form = Ref(Desktop.CompositionForm(0, 0, 0, (0, 0, 0, 0)))
-                input = @ccall "imm32".ImmGetContext(screen.window.native::Ptr{Cvoid})::Ptr{Cvoid}
-                @ccall "imm32".ImmGetCompositionWindow(input::Ptr{Cvoid}, form::Ptr{Desktop.CompositionForm})::Cint
-                @ccall "imm32".ImmReleaseContext(screen.window.native::Ptr{Cvoid}, input::Ptr{Cvoid})::Cint
-                return form[].x
-            end
-            @test eventually(() -> place() == round(Int, screen.window.cursor.x * screen.window.scale))
-        end
+        user!(screen, Desktop.Typed.(collect("é日b"))...)
+        @test eventually(() -> box.displayed_string[] == "é日b")
+        whole = Makie.colorbuffer(screen)
+        user!(screen, Desktop.KeyPressed.(Int(Keyboard.backspace), (1, 0))...)
+        @test eventually(() -> box.displayed_string[] == "é日")
+        ## The figure still shows each change.
+        @test Makie.colorbuffer(screen) != whole
         close(screen)
     end
 

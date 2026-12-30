@@ -12,7 +12,7 @@ import { isAboutTyping, openTextField } from './typing.js'
 
 // What happened, as numbers: see `MEANINGS` in `window.jl`. Each event has 4 numbers of 64 bits: its kind, a code, x and y.
 // `gestures.js` has those of the mouse and the keyboard.
-const SCALE = 0, SIZE = 1, SHIFT = 11, ZOOM = 12, STEPS = 14
+const SCALE = 0, SIZE = 1, SHIFT = 11, ZOOM = 12, STEPS = 13
 
 /**
  * Show a figure in `element`, in place of what it holds, at the size of `element`.

@@ -21,7 +21,7 @@ end
 # The numbers of AppKit for the kinds of events, and for a key that the user holds.
 const LEFT_DOWN, LEFT_UP, MOVED, LEFT_DRAGGED, KEY_DOWN, KEY_UP, MODIFIER = 1, 2, 5, 6, 10, 11, 12
 const HOLDS_CMD, HOLDS_OPTION = 1 << 20, 1 << 19
-const CMD_KEY, A_KEY, E_KEY, ENTER_KEY = 55, 0, 14, 36
+const CMD_KEY, A_KEY, E_KEY = 55, 0, 14
 # A number that an event has for each of these: its window, whether a scroll counts points, the phase of the fingers and of the movement
 # after them, and for a pinch its kind, how much it grows, and its phase.
 const WINDOW, IN_POINTS, FINGERS, MOVEMENT, GESTURE, GROWTH, GESTURE_PHASE = 51, 88, 99, 123, 110, 113, 132
@@ -137,29 +137,14 @@ end
         off(watch)
     end
 
-    @testset "a text field takes a letter of two keys, and the list of the system opens at its cursor" begin
-        field = Figure(size = (400, 300))
-        box = Textbox(field[1, 1]; width = 200)
-        display(screen, field)
-        ## GLFW tells of a move only if the place changes, and the pointer is in the middle already.
-        @test eventually(() -> (post(mouse(window, MOVED, 150, 150), to_axis(window), mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
-        view = send(Object, window.native, "contentView")
-        ## AppKit asks this for the place of its list.
-        list() = ccall(:objc_msgSend, Desktop.NativeRect, (Object, Object, Desktop.NativeRange, Object), view, selector("firstRectForCharacterRange:actualRange:"), Desktop.NativeRange(0, 0), C_NULL)
-        before = list()
+    @testset "two keys type a letter with an accent" begin
+        typed = Char[]
+        watch = on(letter -> push!(typed, letter), events(fig).unicode_input)
         press(window, E_KEY; holds = HOLDS_OPTION)
-        shows_accent() = !isnothing(screen.composition) && screen.composition.text == "´"
-        @test eventually(shows_accent)
         press(window, E_KEY)
-        @test eventually(() -> box.displayed_string[] == "é" && isempty(screen.composition.text))
-        @test list().x > before.x > 0
-        ## Enter takes the word that the user composes, and leaves the text field open.
-        press(window, E_KEY; holds = HOLDS_OPTION)
-        @test eventually(shows_accent)
-        press(window, ENTER_KEY)
-        @test eventually(() -> startswith(box.displayed_string[], "é´") && isempty(screen.composition.text))
-        @test box.focused[]
-        display(screen, fig)
+        press(window, A_KEY)
+        @test eventually(() -> typed == ['é', 'a'])
+        off(watch)
     end
 
     @testset "the figure follows the edge of the window while the user drags it" begin
