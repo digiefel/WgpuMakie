@@ -561,17 +561,22 @@ function flat_depth(scene::At{Scene}, plot::At{Plot})
     return abs(depth - shown) <= 1.0e-6 ? shown : -1.0
 end
 
-# Whether the plot is a line that the shader draws with fewer points: a line without transparency in an axis whose sides follow x and y, however
-# many points it has.
+# Whether the plot is a line that the shader draws with fewer points: a line without transparency in an axis whose sides follow x and y, with
+# enough points to gain from it.
 function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
-    count_pieces(core, plot) + 1 in max(core.fewest_pieces, 2):MOST_PIECES || return false
+    count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : fewest_thinned(core, scene)):MOST_PIECES || return false
     has_one_look(plot) && can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
 end
+
+# The fewest points of a line that is drawn with fewer. `thinning.wgsl` leaves out points of a block of 16 that is narrower than half a pixel. If
+# the points of a line are spread evenly over the longer side of its scene, that takes more than 32 points for each pixel of that side. A line
+# with fewer points pays for the computation in each frame, 4 dispatches and 7 kB, and nearly all its points are drawn anyway.
+fewest_thinned(core::At{Core}, scene::At{Scene}) = max(2, unsafe_trunc(Int, 32 * core.px * max(scene.area[3], scene.area[4])) + 2)
 
 # Whether all points of a line have the same color and width, and no dashes. The color between two of the points that are drawn would be wrong
 # if those that are left out had other colors.

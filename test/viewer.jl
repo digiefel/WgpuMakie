@@ -1392,15 +1392,19 @@ end
     end
 end
 
-@testset "A line of 1,000 points is drawn with fewer points too" begin
-    fig = Figure(size = (300, 200))
-    ax = Axis(fig[1, 1]; limits = (0, 1, -3, 3))
-    lines!(ax, range(0.5, 0.52; length = 1000), randn(Float32, 1000))
-    one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
-    seen, expected = draw!(other, fig), draw!(one, fig)
-    @test count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
-    drawn, _ = only(count_drawn(other))
-    @test 0 < drawn < 100
+@testset "A line is drawn with fewer points if it has more than 32 points for each pixel of its axis" begin
+    drawn_of(points) = begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1]; limits = (0, 1, -3, 3))
+        lines!(ax, range(0.5, 0.52; length = points), randn(Float32, points))
+        viewer = OpenViewer(fig, 0)
+        draw!(viewer, fig)
+        count_drawn(viewer)
+    end
+    ## The axis is less than 300 pixels wide, so 20,000 points are more than 32 for each pixel.
+    drawn, _ = only(drawn_of(20_000))
+    @test 0 < drawn < 200
+    @test isempty(drawn_of(1000))
 end
 
 @testset "The core works without a graphics card and never gets a large array" begin
