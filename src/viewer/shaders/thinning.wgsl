@@ -91,18 +91,19 @@ fn is_within(first: u32, size: u32) -> bool { return first >= own_slots().x && f
     storageBarrier();
     let leaves = 1u << (2 * level);
     let first = from_slot + 16 * leaves * local;
-    if (local >= 256 / leaves || first >= own_slots().y || first + 16 * leaves <= start) { continue; }
-    // A block that other lines share has a gap and is as large as can be.
-    box = Box(vec2f(-1e38), vec2f(1e38), vec4u(0), true);
-    if (is_within(first, 16 * leaves)) {
-      box = NO_POINTS;
-      for (var k = 0u; k < 4; k++) {
-        var part = box_of(blocks[block_at(first / 16 + k * leaves / 4, level - 1)]);
-        part.ends = k * leaves / 4 + select(part.ends, vec4u(0), level == 1);
-        box = joined(box, part);
+    if (local < 256 / leaves && first < own_slots().y && first + 16 * leaves > start) {
+      // A block that other lines share has a gap and is as large as can be.
+      box = Box(vec2f(-1e38), vec2f(1e38), vec4u(0), true);
+      if (is_within(first, 16 * leaves)) {
+        box = NO_POINTS;
+        for (var k = 0u; k < 4; k++) {
+          var part = box_of(blocks[block_at(first / 16 + k * leaves / 4, level - 1)]);
+          part.ends = k * leaves / 4 + select(part.ends, vec4u(0), level == 1);
+          box = joined(box, part);
+        }
       }
+      blocks[block_at(first / 16, level)] = block_of(box);
     }
-    blocks[block_at(first / 16, level)] = block_of(box);
   }
 }
 //#end
