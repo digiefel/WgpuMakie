@@ -6,9 +6,9 @@ using WgpuMakie, Random; const Makie = WgpuMakie.Makie; using .Makie
 using WgpuMakie: Description, describe!, Desktop
 const DEVICE = Desktop.device()
 
-# A sine with noise, which has many points in each column of pixels, and a random walk in the plane, of which no point can be left out.
+# A sine with noise, which has many points in each column of pixels (each one shifted, so that all are in view), and a random walk in the plane, of which no point can be left out.
 walk(n, j) = (r = Xoshiro(j); x = cumsum(randn(r, n)); y = cumsum(randn(r, n)); scale(v) = (v .- minimum(v)) ./ (maximum(v) - minimum(v)); Point2f.(scale(x), scale(y)))
-wave(n, j) = (r = Xoshiro(j); [Point2f(x, 0.5 + 0.03j + 0.3sin(20x) + 0.05randn(r)) for x in range(0, 1; length = n)])
+wave(n, j) = (r = Xoshiro(j); [Point2f(x, 0.5 + 0.03mod1(j, 10) + 0.3sin(20x + j ÷ 10) + 0.05randn(r)) for x in range(0, 1; length = n)])
 # The color of each point: by its place along the line, by its height, or random.
 colorings(points, j) = (along = Float32.(eachindex(points)), height = Float32[p[2] for p in points], random = rand(Xoshiro(100 + j), Float32, length(points)))
 
