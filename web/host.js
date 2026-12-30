@@ -6,10 +6,6 @@ const U = GPUBufferUsage, FORMATS = [null, 'rgba8unorm', 'depth32float', 'r32flo
 const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, sum = { srcFactor: 'one', dstFactor: 'one' }, under = { srcFactor: 'one-minus-dst-alpha', dstFactor: 'one' }, keep = { srcFactor: 'zero', dstFactor: 'one' }, empty = { srcFactor: 'zero', dstFactor: 'zero' }, through = { srcFactor: 'zero', dstFactor: 'one-minus-src' }
 // `TAKES_TURNS`, `ONE_FRAME` and `ONE_PASS` of `commands.jl`.
 const TAKES_TURNS = 0x10000, ONE_FRAME = 0x10000, ONE_PASS = 0x20000
-// What asks for a texture without memory, for `ONE_PASS`. Safari 27.1 and 27.2 lose the graphics card with it (https://github.com/pixijs/pixijs/issues/12344), and
-// an app that shows webpages with Safari's engine doesn't say its version. There, and in browsers that don't have it, such a texture takes memory.
-const LOSES_CARD = /AppleWebKit(?!.*(Chrome|Version\/(?!27\.[12]\b)))/
-const WITHOUT_MEMORY = LOSES_CARD.test(globalThis.navigator?.userAgent) ? 0 : GPUTextureUsage.TRANSIENT_ATTACHMENT ?? 0
 const BLENDS = [undefined, { color: over, alpha: over }, { color: sum, alpha: sum }, { color: under, alpha: under }, { color: empty, alpha: empty }, { color: through, alpha: through }, { color: over, alpha: empty }, { color: over, alpha: keep }]
 // How a pixel compares 0 with its counter, for the last five tests of `DepthTest`. With the last two, only the front of a triangle counts.
 const COUNTS_DOWN = { compare: 'less', passOp: 'decrement-clamp' }
@@ -247,7 +243,7 @@ const OPERATIONS = [
   DROP_BUFFER,
   function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
     DROP_TEXTURE.call(this, [id])
-    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff | (usage & ONE_PASS ? WITHOUT_MEMORY : 0), mipLevelCount }
+    const settings = { size: [width, height, depth || 1], dimension: depth ? '3d' : '2d', format: FORMATS[format] ?? this.format, sampleCount, usage: usage & 0xffff, mipLevelCount }
     const texture = usage & (ONE_FRAME | ONE_PASS) ? borrow(this.device, settings) : this.device.createTexture(settings)
     this.textures.set(id, { texture, isLost: !!(usage & ONE_PASS), view: texture.createView(), levels: Array.from({ length: mipLevelCount }, (_, baseMipLevel) => texture.createView({ baseMipLevel, mipLevelCount: 1 })) })
   },
