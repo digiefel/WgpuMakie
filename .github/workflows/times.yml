@@ -1,0 +1,31 @@
+# Never merged: frame times of large `scatter!` on main and with markers out of view skipped.
+name: times of scatter
+on: { push: { branches: [claude/line-zoom-times], paths: [trial/times.jl, .github/workflows/times.yml] } }
+env: { JULIA_CPU_TARGET: apple-m1, JULIA_PKG_PRECOMPILE_AUTO: 0 }
+jobs:
+  times:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: trial, fetch-depth: 0 }
+      - run: |
+          git -C trial worktree add --detach ../before $(git -C trial merge-base origin/main origin/claude/skip-markers-out-of-view)
+          git -C trial worktree add --detach ../after origin/claude/skip-markers-out-of-view
+      - uses: julia-actions/setup-julia@v2
+        with: { version: "1.13" }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: apple-m1-test-macos-latest-none
+          restore-keys: apple-m1-test-macos-latest-
+      - run: |
+          for v in before after; do cd $v; for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.instantiate()'; done; julia --project=gen/core gen/core/build.jl library | tail -1; cd ..; done
+      - run: for v in before after after before; do julia --heap-size-hint=3G --project=$v trial/trial/times.jl $v $PWD/times.txt; done
+      - if: always()
+        run: sort times.txt
