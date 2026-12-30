@@ -772,7 +772,7 @@ end
 
 # Whether the user asked for it with `ftbc`, and the plot is a line, or has markers that something shows through. The nearer one of two pieces has to be the
 # newer one, so its scene can have no depth: see `choose_ways!`. The number of pieces plays no part.
-can_go_under(core::At{Core}, plot::At{Plot}) = plot.ftbc && has_shader_for_under(plot) && (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
+can_go_under(core::At{Core}, plot::At{Plot}) = plot.ftbc && has_shader_for_under(plot) && plot.shows_edges
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
@@ -865,7 +865,7 @@ end
         drop_group!(list, NEWEST_GROUP)
         return nothing
     end
-    texture!(list, NEWEST_COLORS, size..., RGBA16; usage = ATTACHMENT | TEXTURE_BINDING)
+    texture!(list, NEWEST_COLORS, size..., RGBA8; usage = ATTACHMENT | TEXTURE_BINDING)
     texture!(list, NEWEST_COUNTERS, size..., STENCIL8)
     group!(list, NEWEST_GROUP, newest_pipeline!(core), Level(NEWEST_COLORS, 0))
     return nothing
@@ -980,7 +980,7 @@ function marking_pipeline!(core::At{Core}, empties::Bool, format::Format = STENC
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
     text!(empty!(core.shader), NEWEST, FIRST)
-    pipeline!(core.commands, id, core.shader, (); targets = (Target(RGBA16, empties ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(format, empties ? ALWAYS : COUNTED, false))
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(format == STENCIL8 ? RGBA8 : RGBA16, empties ? EMPTY : ADD),), topology = TRIANGLES, depth = Depth(format, empties ? ALWAYS : COUNTED, false))
     group!(core.commands, NO_GROUP, id)
     return id
 end

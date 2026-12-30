@@ -774,7 +774,7 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     elseif features & UNDER != 0
         fronts = features & COUNTS != 0
         depth = features & ORDERED != 0 ? Depth(DEPTH24_STENCIL8, fronts ? FRONTS_NEAR : COUNTS_NEAR, false) : counts_layers(core, plot, features) ? Depth(STENCIL8, fronts ? FRONTS_DOWN : COUNTS_DOWN, false) : NO_DEPTH
-        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RGBA16, UNDERLIE),), topology, depth, has_runs)
+        pipeline!(core.commands, id, core.shader, bindings; targets = (Target(features & ORDERED != 0 ? RGBA16 : RGBA8, UNDERLIE),), topology, depth, has_runs)
     else
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, blend_of(core, plot, features, covers)),), topology, samples = core.samples, depth, has_runs, coverage, needed)
     end
