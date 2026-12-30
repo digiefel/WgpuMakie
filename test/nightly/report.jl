@@ -27,13 +27,14 @@ function run_of(version, number)
 end
 const RUNS = Dict(version => [run_of(version, number) for number in 1:2] for version in ("before", "now"))
 
-# The plots of Makie's own tests are small: a frame takes 1 to 3 ms, and on GitHub's Macs, which are virtual, that differs by a fifth between two runs of the same commit.
-# The median of all of them differs by about one percent, so the report has only that, as if it were one more plot.
-const MEDIAN = "Makie's own tests, median of all plots"
-let runs = [run for runs in values(RUNS) for run in runs], names = filter(name -> startswith(name, "Makie: "), intersect(keys.(runs)...))
+# The hard plots and those of Makie's own tests are small: most frames take 1 to 20 ms, and on GitHub's Macs, which are virtual, that differs by a fifth and more between two runs
+# of the same commit. The median of a group differs less, so the report has only that, as if it were one more plot.
+for (prefix, median_name) in ("hard: " => "Hard plots, median of all", "Makie: " => "Makie's own tests, median of all plots")
+    runs = [run for runs in values(RUNS) for run in runs]
+    names = filter(startswith(prefix), intersect(keys.(runs)...))
     for run in runs
-        isempty(names) || (run[MEDIAN] = Dict("ms" => median(run[name]["ms"] for name in names), "mb" => median(run[name]["mb"] for name in names)))
-        foreach(((name, plot),) -> startswith(name, "Makie: ") && delete!(plot, "ms"), run)
+        isempty(names) || (run[median_name] = Dict(key => median(run[name][key] for name in names) for key in ("ms", "mb")))
+        foreach(((name, plot),) -> startswith(name, prefix) && delete!(plot, "ms"), run)
     end
 end
 
