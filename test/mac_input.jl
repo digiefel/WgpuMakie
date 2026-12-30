@@ -135,7 +135,7 @@ end
         field = Figure(size = (400, 300))
         box = Textbox(field[1, 1]; width = 200)
         display(screen, field)
-        @test eventually(() -> (post(to_axis(window), mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
+        @test eventually(() -> (post(mouse(window, MOVED, 150, 150), to_axis(window), mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
         view = send(Object, window.native, "contentView")
         app = send(Object, class("NSApplication"), "sharedApplication")
         text_of(object) = object == C_NULL ? "null" : unsafe_string(Ptr{UInt8}(send(Object, send(Object, object, "description"), "UTF8String")))
