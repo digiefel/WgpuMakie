@@ -1,0 +1,21 @@
+main { max-width: 1200px; margin: 0 auto; padding: 56px var(--side) 120px; }
+main h1 { font-size: 46px; }
+main h2 { font-size: 26px; margin: 56px 0 14px; }
+main > p { margin-top: 18px; max-width: 46em; color: var(--dim); }
+form { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 24px 0; }
+:is(select, form input) { font: inherit; color: var(--ink); background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
+input[type=number] { width: 5em; }
+#report ul { padding-left: 1.2em; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+th { font-weight: 400; color: var(--dim); text-align: left; }
+:is(th, td) { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); }
+:is(th, td).number { text-align: right; white-space: nowrap; }
+.scrolls { overflow-x: auto; }
+svg.graph { display: block; width: 220px; height: 34px; overflow: visible; }
+.graph polyline { fill: none; stroke: #338ced; stroke-width: 2; stroke-linejoin: round; }
+.graph circle { fill: #338ced; }
+.pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin: 0 0 36px; }
+.pictures h3 { grid-column: 1 / -1; font-size: 16px; font-weight: 500; }
+.pictures img { width: 100%; height: auto; display: block; border-radius: 6px; }
+.pictures figcaption { color: var(--dim); font-size: 14px; margin-top: 4px; }
+@media (max-width: 799px) { table { min-width: 760px; } }
