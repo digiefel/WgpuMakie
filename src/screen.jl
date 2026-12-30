@@ -52,7 +52,7 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   A plot that covers itself little gains nothing. The figure needs one more texture of its size, with 9 bytes for each pixel, which is 46 MB for
   3024 x 1720 pixels. The own parts of an `Axis` or a `Legend`, such as the frame, the ticks and the grid, are always drawn in the usual way.
 
-With `gbaa`, `fxaa` and `msaa` off, every edge is hard except those of `text!`. The number of points never changes which of these settings is used.
+With `gbaa`, `fxaa` and `msaa` off, every edge is aliased except those of `text!`. The number of points never changes which of these settings is used.
 """
 mutable struct ScreenConfig
     title::String

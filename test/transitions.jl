@@ -78,7 +78,7 @@ looks_like(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 60, zi
         first, _ = dots(points, ends[1]; markersize = fill(8, 40), color = fill(:lime, 40), marker = :rect)
         second, other = dots(points, ends[2]; markersize = fill(20, 40), color = [isodd(i) ? :red : :blue for i in 1:40], marker = :rect)
         moves_by(second, other, swap)
-        ## The step can return colors that are see-through, so its markers have the soft edges of such markers.
+        ## The step can return colors that are see-through, so its markers have the antialiased edges of such markers.
         expected, _ = dots(points, ends[1]; markersize = 8, color = [(isodd(i) ? :blue : :red, 0.999) for i in 1:40], marker = :rect)
         @test looks_like(copy(transition(first, second)(0.5)), picture(expected))
     end

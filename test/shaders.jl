@@ -70,7 +70,7 @@ end
 end
 
 @testset "A function gives the pixels their colors" begin
-    ## Each kind of plot that has a shader of its own. Opaque markers and lines have hard edges, and soft ones with a function, whose colors can
+    ## Each kind of plot that has a shader of its own. Opaque markers and lines have aliased edges, and antialiased ones with a function, whose colors can
     ## be see-through. So those here are a little see-through from the start.
     flat(add!) = (fig = Figure(size = (200, 200)); (fig, add!(Scene(fig.scene; viewport = Rect2i(0, 0, 200, 200), camera = campixel!))))
     deep(add!) = (fig = Figure(size = (200, 200)); (fig, add!(LScene(fig[1, 1]; show_axis = false))))

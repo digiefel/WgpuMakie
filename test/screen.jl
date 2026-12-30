@@ -24,7 +24,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
 @testset "The screen" begin
     WgpuMakie.activate!()
 
-    @testset "A figure can be saved with smooth and with hard edges" begin
+    @testset "A figure can be saved with smooth and with aliased edges" begin
         fig = Figure(size = (100, 100))
         mesh!(Scene(fig.scene; viewport = Rect2i(0, 0, 100, 100), camera = campixel!), [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = :black)
         colors(; options...) = (save(file, fig; options...); length(unique(Makie.FileIO.load(file))))

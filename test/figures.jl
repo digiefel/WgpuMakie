@@ -86,7 +86,7 @@ count_parts(screen::WgpuMakie.Screen) = (length(screen.description.scenes), leng
         @test occursin("<title>Three points</title>", read(page, String))
     end
 
-    @testset "A webpage whose figures have hard edges does without the code that smooths" begin
+    @testset "A webpage whose figures have aliased edges does without the code that smooths" begin
         renderer(; settings...) = mktempdir(folder -> (save(joinpath(folder, "a.html"), lines(1:3); folder, settings...); filesize(joinpath(folder, "viewer.js"))))
         @test renderer(; fxaa = false, gbaa = false) < renderer()
     end

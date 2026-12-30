@@ -92,7 +92,7 @@ fn drawn(given: Given, i: u32, count: u32) -> u32 {
   if (uses(LISTED)) { return list[1 + i]; }
   //#end
   //#if SEE_THROUGH
-  // Soft edges mix with what is behind them, so those of the nearest piece come last.
+  // Antialiased edges mix with what is behind them, so those of the nearest piece come last.
   return i;
   //#else
   return select(i, count - 1 - i, plot.last_first > 0);
@@ -200,7 +200,7 @@ fn paint(out: ptr<function, Painted>, color: vec4f, depth: f32) {
 
 //#if PAINTED
 // The color of a pixel after the painter of the plot: see `paint.jl`. `shown` is the share of the opacity of `color` that the painter doesn't see and that
-// stays as it is, such as the soft edge of the piece. `within` goes from -1 to 1 along and across the piece, and `at` is the pixel in the picture.
+// stays as it is, such as the antialiased edge of the piece. `within` goes from -1 to 1 along and across the piece, and `at` is the pixel in the picture.
 fn repaint(color: vec4f, shown: f32, at: vec4f, within: vec2f, piece: u32) -> vec4f {
   let share = 2 * (at.xy - scene.corner) / scene.size - 1;
   let next = painted(vec4f(color.rgb, color.a / max(shown, 1e-6)), vec2f(share.x, -share.y), within, piece);

@@ -36,7 +36,7 @@ fn to_segment(p: vec2f, a: vec2f, b: vec2f) -> f32 { let d = b - a; return dista
 @fragment fn fs(in: Out) -> @location(0) vec4f {
   let p = in.at.xy; let a = in.start.zw; let b = in.end.xy;
   let near = to_segment(p, a, b);
-  // Where two joined segments overlap, only the nearer one draws, or their soft edges would add up.
+  // Where two joined segments overlap, only the nearer one draws, or their antialiased edges would add up.
   if ((in.joined.x != 0 && to_segment(p, in.start.xy, a) <= near) || (in.joined.y != 0 && to_segment(p, b, in.end.zw) < near)) { discard; }
   var away = near;
   let long = distance(a, b); let dir = select(vec2f(1, 0), (b - a) / long, long > 1e-4);
