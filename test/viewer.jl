@@ -461,6 +461,14 @@ end
         @test differ <= (name == "circles" ? 0 : 0.02) * length(nearest_first)
     end
 
+    @testset "Enough markers with the opacity 0.01 hide what is behind them, $name" for (name, add_axis, point) in (
+            ("in a plane", Axis, (x, y, z) -> Point2f(x, y)), ("in space", at -> LScene(at; show_axis = false), Point3f))
+        fig = Figure(size = (200, 200))
+        random = Makie.Random.Xoshiro(1)
+        scatter!(add_axis(fig[1, 1]), [point((0.1f0 .* randn(random, Float32, 3))...) for _ in 1:40_000]; color = fill(RGBAf(0, 0, 1, 0.01), 40_000), markersize = 60)
+        @test count_color(draw!(OpenViewer(fig, 1000), fig), :blue) > 1000
+    end
+
     @testset "A dense curve of circles has no holes, $name" for (name, add_axis, point) in (
             ("in a plane", Axis, (t, noise) -> Point2f(t, sin(6t) + noise)),
             ("in space", place -> LScene(place; show_axis = false), (t, noise) -> Point3f(t, sin(6t) + noise, t)),

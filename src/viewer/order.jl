@@ -210,7 +210,7 @@ function describe_order!(core::At{Core}, ordering::At{Ordering})
     for k in ordering.plots
         plot = figure.plots[k]
         kind = KINDS[plot.kind]
-        push!(words, kind.pieces == EACH_FACE ? UInt32(0) : has_triangles(core, plot, kind) ? UInt32(16) : features_of(core, plot) & COUNTS != 0 ? UInt32(8 + 8 ÷ SQUARE_AFTER) : UInt32(8))
+        push!(words, kind.pieces == EACH_FACE ? UInt32(0) : has_triangles(core, plot, kind) ? UInt32(1) : features_of(core, plot) & COUNTS != 0 ? square_after(plot) % UInt32 : typemax(UInt32))
     end
     while length(words) < 4 + 2 * MOST_ORDERED_PLOTS
         push!(words, UInt32(0))

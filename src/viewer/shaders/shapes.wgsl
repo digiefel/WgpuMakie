@@ -48,9 +48,13 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 @vertex fn vs(given: Given) -> Corner {
   //#if COUNTS
   let i = given.instance;
-  let place = i % (SQUARE_AFTER + 1);
-  is_square = place == SQUARE_AFTER;
-  return corner_of(drawn(given, SQUARE_AFTER * (i / (SQUARE_AFTER + 1)) + place % SQUARE_AFTER, position_count()), given.corner);
+  let together = u32(plot.square_after);
+  let before = i / (together + 1);
+  var place = i % (together + 1);
+  is_square = place == together;
+  // The marker of the square is a random one of them. Always the first one would count nothing where markers repeat in the same steps.
+  if (is_square) { place = ((before * 2654435769u) >> 16) % together; }
+  return corner_of(drawn(given, together * before + place, position_count()), given.corner);
   //#else
   return corner_of(drawn(given, given.instance, position_count()), given.corner);
   //#end
@@ -61,7 +65,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 //
 // If each marker is drawn under those before it, a pixel has a counter and takes no more markers once that is at 0: see "Plots from the newest piece on" in
 // `large.jl`. But around a circle, its rectangle has pixels that show nothing or little of it, and these can't count. So after every two markers, the graphics
-// card draws a square inside of the first one. It has no color, and only squares count:
+// card draws a square inside of one of them. It has no color, and only squares count:
 //
 //     instance     0          1          2                  3          4          5
 //     draws        marker 0   marker 1   square in 0        marker 2   marker 3   square in 2
@@ -76,7 +80,8 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
 //     100,000 in a cloud, with an axis and an opaque box           2.4                    2.8         3.7         4.6
 //     1,000,000 along a noisy curve in a plane                    10.3                    7.6         7.1         6.8
 //     1,000,000 at random places in a plane                       17.8                   17.5        17.1        16.3
-const SQUARE_AFTER = 2u;
+//
+// A counter goes only to 255. So the fainter the markers are, the more of them come before each square: see `square_after` in `large.jl`.
 var<private> is_square: bool;
 //#end
 

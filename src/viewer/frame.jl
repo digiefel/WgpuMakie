@@ -400,13 +400,16 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     way == IN_PARTS && (features |= LISTED)
     way == FARTHEST_FIRST && (features |= ORDERED)
     way == WITH_FEWER_POINTS && (features |= THINNED)
-    goes_under && (features |= kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
+    goes_under && (features |= can_have_squares(kind, features) ? UNDER | COUNTS : UNDER)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     features & UNDER == 0 && (features |= sampled(core))
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? Features(0) : look(value_of(plot, kind, roles.algorithm))))
     reads_texture(core, plot) && (features |= FROM_TEXTURE)
     return features
 end
+
+# Whether some markers can be followed by a square inside of one of them, which counts: see `COUNTS` in `shapes.wgsl`.
+can_have_squares(kind::At{<:Kind}, features::Features) = kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0
 
 # Whether the graphics card can draw the pieces of a plot as plain triangles. A browser allows 8 arrays for the corners of a plot, and one of
 # them can be the list of the pieces to draw.
@@ -528,6 +531,7 @@ function update!(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
     kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(is_fast_pixel(plot) || !plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
+    kind.roles.square_after > 0 && set_value!(plot, kind.roles.square_after, 1, Float32(square_after(plot)))
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)

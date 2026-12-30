@@ -196,8 +196,8 @@ const LARGE_LINE = 20_000
 # How many segments a pixel takes of a line without transparency, and how many more of a fainter one, divided by its opacity. With these numbers, 3
 # pixels in 1,000 of a noisy line of a million points with the opacity 0.3 differ by more than 2 % from the line with all segments, and 10 with 0.1.
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
-# After how many markers without an outline a square follows that counts, as in `shapes.wgsl`: one of 1, 2, 4 and 8.
-const SQUARE_AFTER = 2
+# After how many markers a square follows that counts, or more if they are faint: see `shapes.wgsl`.
+const FEWEST_BEFORE_SQUARE = 2
 # The most pieces of several plots that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
 # an M1 Pro, and 24 ms with a pass for each.
 const MOST_AT_ONCE = 1_000_000
@@ -793,16 +793,22 @@ function most_layers(core::At{Core}, plot::At{Plot})
     has_array(plot, roles.presence) || has_painter(plot) ? (return typemax(Int)) : nothing
     width = kind.pieces == EACH_SEGMENT ? core.px * value_of(plot, kind, roles.largest) * value_of(plot, kind, roles.share_of_width) :
         kind.pieces == EACH_PLACE || has_array(plot, roles.size) ? 1.0f0 : minimum(Float32, sides_of(core, core.figure.scenes[plot.scene], plot))
-    if features_of(core, plot) & COUNTS != 0
-        ## If n markers with the opacity a cover a pixel, they leave (1 - a)ⁿ of what is behind them. `darkness` is a little less than -log(1 - a), so with this
-        ## n, not more than exp(-OPACITIES) is left, which is 1 of 400.
-        opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence)
-        darkness = opacity + opacity^2 / 2 + opacity^3 / 3
-        return SQUARE_AFTER * darkness * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / (SQUARE_AFTER * darkness)) : typemax(Int)
+    if can_have_squares(kind, features_of(core, plot))
+        return 2 + unsafe_trunc(Int, OPACITIES / (square_after(plot) * darkness_of(plot)))
     end
     opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * (kind.pieces == EACH_PLACE ? 1 : width / (width + 1))
     return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
 end
+
+# If n markers with the opacity a cover a pixel, they leave (1 - a)ⁿ of what is behind them. This is a little less than -log(1 - a), so with
+# n = OPACITIES / darkness, not more than exp(-OPACITIES) is left, which is 1 of 400.
+function darkness_of(plot::At{Plot})
+    kind = KINDS[plot.kind]
+    opacity = value_of(plot, kind, kind.roles.faintest) * value_of(plot, kind, kind.roles.presence)
+    return max(opacity + opacity^2 / 2 + opacity^3 / 3, 1.0f-6)
+end
+# After how many markers a square follows that counts. A counter goes to 255, so it is enough for markers of any opacity.
+square_after(plot::At{Plot}) = max(FEWEST_BEFORE_SQUARE, 1 + unsafe_trunc(Int, OPACITIES / (252 * darkness_of(plot))))
 
 # Find the round in which each such plot is drawn: see "Plots from the newest piece on".
 @noinline function plan_rounds!(core::At{Core})
@@ -931,7 +937,7 @@ end
             end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
             ## Some markers have a square that counts: see `shapes.wgsl`.
-            draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
+            draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ square_after(plot) : count)
             first, pieces = false, pieces + count
         end
         counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)

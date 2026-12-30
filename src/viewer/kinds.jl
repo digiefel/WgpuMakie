@@ -85,6 +85,7 @@ struct Roles <: Record
     overdraw::Small{UInt8}
     hard_edges::Small{UInt8}
     before::Small{UInt8}
+    square_after::Small{UInt8}
     normal::Small{UInt8}
     shading::Small{UInt8}
     algorithm::Small{UInt8}
@@ -228,6 +229,8 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("hard_edges", 1, 0),
     # How many markers `FastPixel()` the plots before this one have that share its pixels, and how many this plot has, each as two numbers: see `share_pixels!`.
     Attribute("before", 4, 0),
+    # After how many markers a square follows that counts: see `COUNTS` in `shapes.wgsl`.
+    Attribute("square_after", 1, 2),
 ], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
