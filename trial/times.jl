@@ -18,7 +18,7 @@ function open_figure(n, k, shape, coloring, ftbc)
 end
 median(x) = sort(x)[cld(length(x), 2)]
 const SIZES = haskey(ENV, "QUICK") ? ((1, 1000),) : ((1, 1000), (1, 100_000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000), (1000, 1000))
-haskey(ENV, "FAINT") || haskey(ENV, "ORDER") || open(ARGS[2], "a") do io
+any(key -> haskey(ENV, key), ("FAINT", "ORDER", "SPACE")) || open(ARGS[2], "a") do io
     for ftbc in (false, true), shape in (wave, cloud), coloring in (:one, :each), (k, n) in SIZES
         coloring == :each && !(k == 1 && n >= 1_000_000 && shape == cloud) && !haskey(ENV, "QUICK") && continue
         ax, target, show! = open_figure(n, k, shape, coloring, ftbc)
@@ -76,6 +76,30 @@ haskey(ENV, "ORDER") && open(ARGS[2], "a") do io
             push!(times, (@elapsed((for _ in 1:3; step!(i); show!(); i += 1; end; Desktop.pixels(target))) - empty) / 3)
         end
         line = join((ARGS[1], ftbc ? "newest first" : "oldest first", "$what 2D, color each", "$k x $n", round(1000median(times); digits = 1), round(1000minimum(times); digits = 1)), " | ")
+        println(line); println(io, line); flush(io); GC.gc()
+    end
+end
+
+# With SPACE=1: opaque markers and lines in 3D while the camera turns, as today, and sorted: an opacity of 0.998 looks opaque and takes the way of see-through plots.
+haskey(ENV, "SPACE") && open(ARGS[2], "a") do io
+    for what in (:markers, :lines), (k, n) in (haskey(ENV, "QUICK") ? ((1, 1000),) : ((1, 1000), (1, 100_000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000))), sorted in (false, true)
+        fig = Figure(size = (1512, 860)); ax = LScene(fig[1, 1]; show_axis = false)
+        for j in 1:k
+            r = Xoshiro(j); looks = (; color = rand(r, Float32, n), colormap = (:viridis, sorted ? 0.998 : 1.0))
+            what == :markers ? scatter!(ax, [0.3f0 .* randn(r, Point3f) for _ in 1:n]; looks..., markersize = 9) :
+                lines!(ax, [Point3f(cos(0.02i / k), sin(0.02i / k), 2i / n - 1) .* (0.8f0 + 0.05f0 * randn(r, Float32)) for i in 1:n]; looks...)
+        end
+        Makie.update_state_before_display!(fig)
+        description, target = Description(; ftbc = sorted), Desktop.Picture(DEVICE, 3024, 1720); drawing = Desktop.Figure(DEVICE, target)
+        show!() = (rotate_cam!(ax.scene, Vec3f(0, 0.01, 0)); bytes = copy(describe!(description, fig)); Desktop.tell!(drawing, bytes, description.new_arrays); Desktop.draw!(drawing, target, 2))
+        foreach(_ -> (show!(); Desktop.pixels(target)), 1:4)
+        colored = count(c -> minimum(Int.((c[1], c[2], c[3]))) < 200, Desktop.pixels(target))
+        empty = median([@elapsed(Desktop.pixels(target)) for _ in 1:5])
+        times, start = Float64[], time()
+        while length(times) < 3 || time() - start < 0.7 && length(times) < 40
+            push!(times, (@elapsed((for _ in 1:3; show!(); end; Desktop.pixels(target))) - empty) / 3)
+        end
+        line = join((ARGS[1], sorted ? "sorted, nearest first" : "as today", "$what 3D, color each", "$k x $n", round(1000median(times); digits = 1), round(1000minimum(times); digits = 1), "colored pixels $colored"), " | ")
         println(line); println(io, line); flush(io); GC.gc()
     end
 end
