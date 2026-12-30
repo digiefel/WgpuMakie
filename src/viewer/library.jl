@@ -55,6 +55,15 @@ function viewer_read(core::Address, bytes::UInt32, state::UInt32)
     return answer!(At{Core}(core), read!(At{Core}(core), place_of(message, 1), bytes % Int, state % Int))
 end
 
+"""
+How many bytes a point in the array `number` of the figure `state` has, if the core needs the points: see `choose_copies!` in `large.jl`. Otherwise 0. If it does, call
+`viewer_read_points` for the whole array, at most `POINTS_AT_ONCE` points at a time.
+"""
+viewer_wants_points(core::Address, state::UInt32, number::UInt32) = wants_points(At{Core}(core), state % Int, number % Int) % UInt32
+"Read `count` points that the program wrote to the address from `viewer_reserve_memory`. They follow the first `from` points of the array."
+viewer_read_points(core::Address, state::UInt32, number::UInt32, from::UInt32, count::UInt32) =
+    read_points!(At{Core}(core), state % Int, number % Int, place_of(At{Core}(core).message, 1), from % Int, count % Int)
+
 "The host has compiled a shader, so the next frame draws again what had to wait for it."
 viewer_ready(core::Address) = shader_ready!(At{Core}(core))
 
@@ -144,7 +153,7 @@ viewer_parts(core::Address, state::UInt32) = find_parts!(At{Core}(core), state %
 
 # The functions with the types of their arguments, for the compiler. These are for every figure:
 const SAVED_LIBRARY = [
-    (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_drop_frame, (Address, UInt32)),
+    (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_wants_points, (Address, UInt32, UInt32)), (viewer_read_points, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_drop_frame, (Address, UInt32)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
 ]

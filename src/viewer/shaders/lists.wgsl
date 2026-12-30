@@ -1,6 +1,6 @@
 // Turn the bits for the pieces of a large plot into two lists for the graphics card: the pieces that are visible, and those that are
 // missing (`hidden.wgsl`). A list has the number of pieces and then the pieces, in the order of the plot, because of two at the same depth
-// the later one is on top. A large line uses the first list for its points (`thinning.wgsl`).
+// the later one is on top.
 //
 // Three steps follow each other, because the graphics card works on many pieces at once. For *groups* of 1024 pieces each:
 //

@@ -43,6 +43,18 @@ function read!(viewer::Viewer, bytes::Vector{UInt8}, state::Int = 1, first::Int 
     return GC.@preserve viewer bytes copy_commands!(viewer, read!(core_of(viewer), Address(pointer(bytes, first)), last - first + 1, state))
 end
 
+# Show the core all points of the array `number` of a figure, if it needs them for a line: see `choose_copies!`.
+function read_points!(viewer::Viewer, bytes::Vector{UInt8}, number::Int, state::Int = 1)
+    GC.@preserve viewer bytes begin
+        width = wants_points(core_of(viewer), state, number)
+        width == 0 && return nothing
+        for from in 0:(width * POINTS_AT_ONCE):(length(bytes) - 1)
+            read_points!(core_of(viewer), state, number, Address(pointer(bytes, from + 1)), from ÷ width, min(POINTS_AT_ONCE, (length(bytes) - from) ÷ width))
+        end
+    end
+    return nothing
+end
+
 # These return the commands as `Commands`, and so does `read!`. The next call with this viewer writes over them.
 draw!(viewer::Viewer, width::Int, height::Int, px::Float32, state::Int = 1) =
     GC.@preserve viewer copy_commands!(viewer, draw!(core_of(viewer), width, height, px, state))

@@ -17,7 +17,7 @@
 // A flat end of the line can move by less than half the line's width: with all its points, the round joints of the last short segments
 // reach past the end, and with fewer points the end is where `cap` puts it.
 //
-// The blocks stay as long as the points do (`BLOCKS`). The choice is new for each zoom or pan (`CHOOSES`).
+// The blocks stay as long as the points do. `choose_copies!` in `large.jl` chooses which of them are drawn, for each zoom or pan.
 
 // A block in the buffer. The box around ten million points would take much memory, so there are only the numbers of the points at its ends, counted from the start of
 // the 4096 points: the left and the right one, and the lower and the upper one, each in 12 bits.
@@ -81,58 +81,5 @@ fn block_of(box: Box) -> Block {
     }
     first = next;
   }
-}
-//#end
-
-//#if CHOOSES
-const NARROW = 0.5;
-// The part of the line that shows, with room for the width of the line, and the pixels of a unit of the data. `large.jl` draws all points
-// if the camera turns the line.
-struct Shown {
-  low: vec2f,
-  high: vec2f,
-  scale: vec2f,
-}
-fn shown_part() -> Shown {
-  let origin = to_clip(vec3f(0)).xy;
-  let unit = vec2f((scene.to_clip[u32(plot.space)] * plot.model[0]).x, (scene.to_clip[u32(plot.space)] * plot.model[1]).y);
-  let edge = 1 + 2 * (2 + scene.px * plot.width) / scene.size;
-  let a = (-edge - origin) / unit;
-  let b = (edge - origin) / unit;
-  return Shown(min(a, b), max(a, b), 0.5 * scene.size * abs(unit));
-}
-
-// The bits of the 32 points from `start` on, if the point `i` is one of them.
-fn bit_of(i: u32, start: u32) -> u32 { return select(0u, 1u << (i - start), i >= start && i < start + 32); }
-
-// The bits of the 16 points in the smallest block `leaf`, for the word of 32 points that begins at `start`.
-fn chosen(leaf: u32, start: u32, shown: Shown) -> u32 {
-  let own = BLOCKS_EACH * (leaf / 256);
-  let place = leaf % 256;
-  let last_point = position_count() - 1;
-  for (var level = 4i; level >= 0; level--) {
-    let box = box_of(blocks[own + level_start(u32(level)) + (place >> (2 * u32(level)))], POINTS * (leaf / 256));
-    let size = 16u << (2 * u32(level));
-    let first = (16 * leaf) & ~(size - 1);
-    let ends = bit_of(first, start) | bit_of(min(first + size - 1, last_point), start);
-    // The line between two points of a block stays inside its box.
-    if (any(box.low > shown.high) || any(box.high < shown.low)) { return ends; }
-    let narrow = (box.high - box.low) * shown.scale < vec2f(NARROW);
-    if (!box.has_gap && narrow.x) { return ends | bit_of(box.ends.z, start) | bit_of(box.ends.w, start); }
-    if (!box.has_gap && narrow.y) { return ends | bit_of(box.ends.x, start) | bit_of(box.ends.y, start); }
-  }
-  // All points of the block.
-  let points = min(16u, last_point + 1 - 16 * leaf);
-  return ((1u << points) - 1) << (16 * leaf - start);
-}
-
-@compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let word = 32 * group.x + local;
-  let start = 32 * word;
-  let shown = shown_part();
-  var chosen_points = 0u;
-  if (start < position_count()) { chosen_points = chosen(2 * word, start, shown); }
-  if (start + 16 < position_count()) { chosen_points |= chosen(2 * word + 1, start, shown); }
-  bits[word] = chosen_points;
 }
 //#end

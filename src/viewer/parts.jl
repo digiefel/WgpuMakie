@@ -38,7 +38,7 @@ function find_parts!(core::At{Core}, state::Int)
         sums(plot) && (parts |= TRANSPARENCY_PART)
         has_array(plot, kind.roles.pattern) && (parts |= DASHES_PART)
         (has_painter(plot) || plot.passing.key != 0) && (parts |= ANIMATION_PART)
-        (is_large(core, plot) || is_fast_pixel(plot)) && (parts |= LARGE_PART)
+        (is_large(core, plot) || is_fast_pixel(plot) || is_thinned(plot)) && (parts |= LARGE_PART)
         kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) && (pieces += count_pieces(core, plot) + 1)
     end
     ## The lowest number of pieces that anything in `large.jl` or `order.jl` begins with. Some of it counts the pieces of several plots.
@@ -59,7 +59,7 @@ const CODE_OF_PARTS = [
     (name = :volume, functions = [fill_texture!], shaders = [PACKED_KINDS[5].shader, FILLING]),
     (name = :voxels, functions = [], shaders = [PACKED_KINDS[6].shader]),
     (name = :dashes, functions = [measure_dashes!], shaders = [LENGTHS]),
-    (name = :large, functions = [choose_group_ways!, update_selection!, make_lists!, drop_selection!, choose_points!, write_pixels!, plan_rounds!, draw_round!, drop_covered!, test_pieces!,
+    (name = :large, functions = [choose_copies!, read_points!, choose_group_ways!, update_selection!, make_lists!, drop_selection!, choose_points!, write_pixels!, plan_rounds!, draw_round!, drop_covered!, test_pieces!,
         draw_pixels!, draw_selected!, draw_nearest_first!], shaders = [HIDDEN, LISTS, FARTHEST, SORTED, THINNING, PIXELS_SHADER, NEWEST]),
     (name = :order, functions = [set_order!, sort_pieces!, choose_nearest_first!, draw_runs!, draw_nearest_first!], shaders = [ORDER, DISTANCES, NEWEST]),
     (name = :transparency, functions = [draw_transparent!], shaders = [TOGETHER]),

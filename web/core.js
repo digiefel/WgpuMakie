@@ -4,6 +4,8 @@ import { Host, device, hint } from './host.js'
 
 // The buffer with the numbers that `limits.wgsl` finds: see `limits.jl`.
 const LIMITS_FOUND = 5
+// The most points of a line that the core takes at once: see `large.jl`.
+const POINTS_AT_ONCE = 65536
 // The decimal number with this place in the `order` of `limits.wgsl`.
 const numberOf = order => new Float32Array(Uint32Array.of(order >>> 31 ? order & 0x7fffffff : ~order).buffer)[0]
 
@@ -163,6 +165,14 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
       new Uint8Array(core.memory.buffer, place, messages.length).set(messages)
       host.arrays = arrays
       run(core.viewer_read(id, messages.length, state))
+      for (const [number, bytes] of arrays) {
+        const most = POINTS_AT_ONCE * core.viewer_wants_points(id, state, number)
+        for (let from = 0; most && from < bytes.length; from += most) {
+          const part = bytes.subarray(from, from + most), width = most / POINTS_AT_ONCE
+          new Uint8Array(core.memory.buffer, core.viewer_reserve_memory(id, part.length) >>> 0, part.length).set(part)
+          core.viewer_read_points(id, state, number, from / width, part.length / width)
+        }
+      }
       shown = undefined
       // The arrays are on the graphics card now.
       host.arrays = undefined

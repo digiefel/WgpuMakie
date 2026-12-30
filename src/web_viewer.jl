@@ -32,7 +32,7 @@ end
 # With `can_change`, JavaScript of another webpage can change the plots. So the core also reads what it could do: show all hidden plots, and give those of the user a color that something
 # shows through.
 function parts_of(description::Description, messages, scene::Scene, figure; can_change)
-    bits = can_change ? Desktop.parts(messages, possible_changes(description, scene, figure)) : Desktop.parts(messages)
+    bits = can_change ? Desktop.parts(description.new_arrays, messages, possible_changes(description, scene, figure)) : Desktop.parts(description.new_arrays, messages)
     parts = [part.name for (i, part) in enumerate(web_parts("saved").parts) if bits >> (i - 1) & 1 == 1]
     foreach(part -> part.visible[] && append!(parts, parts_of_camera(part, Makie.cameracontrols(part))), all_scenes(scene))
     ## A plot without points gets them from JavaScript, and nobody knows how many.

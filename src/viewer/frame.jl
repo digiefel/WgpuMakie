@@ -1066,7 +1066,8 @@ end
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last frame, or those that are missing.
 @noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
-    is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
+    plot.way == WITH_FEWER_POINTS && return (draw!(core.commands, plot.pipeline, plot.group, corners_of(core, plot, kind), plot.chosen[1] % Int - 1); nothing)
+    is_first = pass == HIDING_PASS
     pipeline, group = plot.pipeline, plot.group
     offset = is_first ? 0 : 20
     is_first || (group = selection.rest)
