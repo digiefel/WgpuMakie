@@ -375,8 +375,6 @@ Julia owns the figure description, layout, and Makie events; the viewer only dra
 
 On Linux and Windows, windows run on a dedicated thread inside the native library, so they keep resizing, redrawing, and closing even while the REPL is busy or collecting garbage (Makie event handling like zooming still runs on Julia's main thread). On macOS, window events belong to the main thread, and the library thread only draws.
 
-3D transparency is depth-sorted per primitive by midpoint across up to 256 semi-transparent plots per scene; set `transparency = true` to switch to order-independent blending (useful when large triangles intersect).
-
 ## Developing, building, and testing
 
 To modify the viewer itself (`src/viewer` or `src/host`), clone this repository, use `Pkg.develop` on the clone, and build the viewer locally. WgpuMakie automatically loads your local build instead of the prebuilt artifact:
