@@ -85,9 +85,28 @@ Read a message of `bytes` bytes about the figure `state`. `arrays` is the addres
 function tell!(figure::At{Figure}, state::Int, message::Address, bytes::Int, arrays::Address, count::Int)
     lock_for!(figure)
     works = run!(figure, At{Screen}(0), read!(figure.core, message, bytes, state).items, arrays, count)
+    for i in 0:(count - 1)
+        array = load(GivenArray, after(arrays, i * sizeof(GivenArray)))
+        ViewerCore.wants_points(figure.core, state, array.number % Int) && read_points!(figure, state, array)
+    end
     figure.drawn = false
     unlock_for!(figure)
     return works
+end
+
+# Show the core the points of a line, a piece at a time.
+function read_points!(figure::At{Figure}, state::Int, array::GivenArray)
+    step = 4 * ViewerCore.width_of(figure.core, state, array.number % Int)
+    spare = array.place == 0 ? piece!(figure.region, PIECE) : Address(0)
+    from = 0
+    while from < array.count
+        size = min(PIECE, array.count - from)
+        spare == 0 || copy_piece!(spare, array, from, size)
+        ViewerCore.read_points!(figure.core, state, array.number % Int, spare == 0 ? after(array.place, from) : spare, from ÷ step, size ÷ step)
+        from += size
+    end
+    spare == 0 || give_back!(figure.region, spare, PIECE)
+    return nothing
 end
 
 "Give back the textures of the figure. The next frame makes them again."

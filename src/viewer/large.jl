@@ -91,7 +91,7 @@
 # ## Lines with fewer points
 #
 # A line without transparency that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses,
-# if it has enough points to gain from it: see `fewest_thinned`. For that, the color and the width have to be the same all along the line,
+# if they are fewer than it has: see "The coarser copies of a line". For that, the color and the width have to be the same all along the line,
 # because the points that are left out would take theirs with them. It also can't have dashes, because they follow the length through all points.
 
 # ## Plots from the newest piece on
@@ -335,6 +335,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
         end
         return nothing
     end
+    foreach(plot -> plot.exists && choose_copies!(core, figure.scenes[plot.scene], plot), figure.plots)
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_REVERSED
     is_needed = false
     for plot in figure.plots
@@ -563,20 +564,176 @@ end
 
 # Whether the plot is a line that the shader draws with fewer points: a line without transparency in an axis whose sides follow x and y, with
 # enough points to gain from it.
-function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot}) = !isempty(plot.chosen)
+function can_be_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
-    count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : fewest_thinned(core, scene)):MOST_PIECES || return false
     has_one_look(plot) && can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
 end
 
-# The fewest points of a line that is drawn with fewer. `thinning.wgsl` leaves out points of a block of 16 that is narrower than half a pixel. If
-# the points of a line are spread evenly over the longer side of its scene, that takes more than 32 points for each pixel of that side. A line
-# with fewer points pays for the computation in each frame, 4 dispatches and 7 kB, and nearly all its points are drawn anyway.
-fewest_thinned(core::At{Core}, scene::At{Scene}) = max(2, unsafe_trunc(Int, 32 * core.px * max(scene.area[3], scene.area[4])) + 2)
+# ### The coarser copies of a line
+#
+# A block of 16 points that is narrower than half a pixel is drawn with four of them, and so is a block of 64, 256, 1024 or 4096: see `thinning.wgsl`. The
+# processor knows a box for every 16 blocks of a size, a *node*, and how wide its widest block is. So it can pick the largest blocks that are narrow enough:
+#
+#     node of 16 blocks of 4096 points    all narrow, or outside of the axis: draw them
+#     └─ 4 nodes of 16 blocks of 1024     otherwise look at its four parts, and so on
+#        └─ ...
+#           └─ 256 points                 as they are
+#
+# Each piece of the line on the graphics card has 64 points, and `chosen` has a number for each piece: the size of its blocks, and which they are.
+const LEVELS = 5
+points_of_node(level::Int) = 64 << 2level
+# Where the nodes of a level begin in the list.
+function first_node(count::Int, level::Int)
+    first = 0
+    for l in 1:(level - 1)
+        first += cld(count, points_of_node(l))
+    end
+    return first
+end
+
+@noinline function choose_copies!(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    roles = KINDS[plot.kind].roles
+    KINDS[plot.kind].pieces == EACH_SEGMENT && has_array(plot, roles.position) || return nothing
+    array = array_of(core, plot, roles.position)
+    if isempty(array.nodes) || !can_be_thinned(core, scene, plot)
+        empty!(plot.chosen)
+        return nothing
+    end
+    scene.changed || plot.changed || plot.chosen_from != array.given || return nothing
+    plot.chosen_from = array.given
+    empty!(plot.chosen)
+    push!(plot.chosen, 0x00000000)
+    m = plot_to_picture(scene, plot)
+    sides = (Float64(scene.area[3]), Float64(scene.area[4])) .* core.px
+    scale, origin = (m[1], m[6]), (m[13], m[14])
+    ## Two pixels more than the width of the line, on each side.
+    edge = 1 .+ 2 .* (2 + core.px * Float64(value_of(plot, KINDS[plot.kind], roles.width))) ./ sides
+    a, b = (.-edge .- origin) ./ scale, (edge .- origin) ./ scale
+    shown = (map(Float32, min.(a, b)), map(Float32, max.(a, b)))
+    narrow = map(Float32, 1 ./ (sides .* abs.(scale)))
+    count, is_coarse = length(array), false
+    for i in 0:(cld(count, points_of_node(LEVELS)) - 1)
+        is_coarse |= choose_node!(plot, array.nodes, count, LEVELS, i, shown, narrow)
+    end
+    ## With all its points, the line needs no list.
+    is_coarse || empty!(plot.chosen)
+    return nothing
+end
+function choose_node!(plot::At{Plot}, nodes::List{Node}, count::Int, level::Int, i::Int, shown::NTuple{2, NTuple{2, Float32}}, narrow::NTuple{2, Float32})
+    node = nodes[first_node(count, level) + i + 1]
+    is_outside = node.low[1] > shown[2][1] || node.low[2] > shown[2][2] || node.high[1] < shown[1][1] || node.high[2] < shown[1][2]
+    if is_outside || node.size[1] < narrow[1] || node.size[2] < narrow[2]
+        ## The highest bit says that the blocks are narrow from the bottom to the top.
+        is_flat = !is_outside && node.size[1] >= narrow[1]
+        push!(plot.chosen, (level << 28 | is_flat << 31 | i) % UInt32)
+        blocks = cld(min(points_of_node(level), count - i * points_of_node(level)), points_of_node(level) >> 4)
+        plot.chosen[1] += (4blocks) % UInt32
+        return true
+    end
+    if level == 1
+        for k in 4i:min(4i + 3, cld(count, 64) - 1)
+            push!(plot.chosen, k % UInt32)
+        end
+        plot.chosen[1] += min(256, count - 256i) % UInt32
+        return false
+    end
+    is_coarse = false
+    for k in 4i:min(4i + 3, cld(count, points_of_node(level - 1)) - 1)
+        is_coarse |= choose_node!(plot, nodes, count, level - 1, k, shown, narrow)
+    end
+    return is_coarse
+end
+
+"Whether the core needs the points in the array `number` of a figure, for the coarser copies of a line."
+function wants_points(core::At{Core}, state::Int, number::Int)
+    figure = core.states[state]
+    number <= length(figure.arrays) || return false
+    array = figure.arrays[number]
+    array.source.element == DECIMAL && array.source.width in 2:3 && isempty(array.nodes) || return false
+    for plot in figure.plots
+        plot.exists && KINDS[plot.kind].pieces == EACH_SEGMENT || continue
+        k = KINDS[plot.kind].roles.position
+        has_array(plot, k) && plot.arrays[k] == number && return SMALLEST_BLOCK < length(array) <= MOST_PIECES
+    end
+    return false
+end
+const SMALLEST_BLOCK = 16
+width_of(core::At{Core}, state::Int, number::Int) = core.states[state].arrays[number].source.width
+"Take `count` points at the address `place`, from the point `from` of the array on, counted from 0. They come in their order, whole nodes of 256 at a time."
+@noinline function read_points!(core::At{Core}, state::Int, number::Int, place::Address, from::Int, count::Int)
+    array = core.states[state].arrays[number]
+    nodes, total, step = array.nodes, length(array), 4array.source.width
+    if from == 0
+        set_length!(nodes, first_node(total, LEVELS + 1))
+        for i in 1:length(nodes)
+            nodes[i] = Node(NO_BOX[1], NO_BOX[2], (0.0f0, 0.0f0))
+        end
+    end
+    second = first_node(total, 2)
+    for i in 0:(cld(count, 256) - 1)
+        own, sizes, larger = NO_BOX, (0.0f0, 0.0f0), (0.0f0, 0.0f0)
+        for part in 0:3
+            wide = NO_BOX
+            for block in 0:3
+                first = 256i + 64part + 16block
+                stop = min(first + 16, count)
+                first < stop || break
+                box, has_gap = box_around(place, step, first, stop)
+                ## Its four points have to be different ones.
+                has_gap |= stop - first < 4
+                sizes = largest(sizes, has_gap ? (Inf32, Inf32) : sides_of(box))
+                has_gap && (larger = (Inf32, Inf32))
+                wide = around(wide, box)
+            end
+            wide[2][1] >= wide[1][1] && (larger = largest(larger, sides_of(wide)))
+            own = around(own, wide)
+        end
+        at = from ÷ 256 + i
+        nodes[at + 1] = Node(own[1], own[2], sizes)
+        above = nodes[second + at ÷ 4 + 1]
+        nodes[second + at ÷ 4 + 1] = Node(above.low, above.high, largest(above.size, larger))
+    end
+    from + count == total || return nothing
+    ## A block of a level has as many points as a node two levels below.
+    for level in 2:LEVELS
+        below, own = first_node(total, level - 1), first_node(total, level)
+        for i in 0:(cld(total, points_of_node(level - 1)) - 1)
+            node, above = nodes[below + i + 1], nodes[own + i ÷ 4 + 1]
+            box = around((above.low, above.high), (node.low, node.high))
+            nodes[own + i ÷ 4 + 1] = Node(box[1], box[2], above.size)
+        end
+        level > 2 || continue
+        blocks = first_node(total, level - 2)
+        for i in 0:(cld(total, points_of_node(level - 2)) - 1)
+            node, above = nodes[blocks + i + 1], nodes[own + i ÷ 16 + 1]
+            size = node.size[1] == Inf32 ? node.size : sides_of((node.low, node.high))
+            nodes[own + i ÷ 16 + 1] = Node(above.low, above.high, largest(above.size, size))
+        end
+    end
+    return nothing
+end
+const NO_BOX = ((Inf32, Inf32), (-Inf32, -Inf32))
+const Sides = NTuple{2, Float32}
+@inline largest(a::Sides, b::Sides) = (max(a[1], b[1]), max(a[2], b[2]))
+@inline smallest(a::Sides, b::Sides) = (min(a[1], b[1]), min(a[2], b[2]))
+@inline around(a::NTuple{2, Sides}, b::NTuple{2, Sides}) = (smallest(a[1], b[1]), largest(a[2], b[2]))
+@inline sides_of(box::NTuple{2, Sides}) = (box[2][1] - box[1][1], box[2][2] - box[1][2])
+@inline function box_around(place::Address, step::Int, first::Int, stop::Int)
+    low, high = NO_BOX
+    has_gap = false
+    for i in first:(stop - 1)
+        p = load(NTuple{2, Float32}, after(place, step * i))
+        has_gap |= !(abs(p[1]) < Inf32 && abs(p[2]) < Inf32)
+        low = (ifelse(p[1] < low[1], p[1], low[1]), ifelse(p[2] < low[2], p[2], low[2]))
+        high = (ifelse(p[1] > high[1], p[1], high[1]), ifelse(p[2] > high[2], p[2], high[2]))
+    end
+    return (low, high), has_gap
+end
 
 # Whether all points of a line have the same color and width, and no dashes. The color between two of the points that are drawn would be wrong
 # if those that are left out had other colors.
@@ -586,7 +743,6 @@ has_one_look(plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plot
 
 # Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
 const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 8 * 341
-const MOST_LISTED = 2^20             # as in `lists.wgsl`
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -662,16 +818,19 @@ chooses_points(plot::At{Plot}) = plot.way == WITH_FEWER_POINTS || plot.way == NE
     count == selection.count && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated && return false
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
+    if is_line
+        buffer!(list, selection.lists[1], 4 * (1 + cld(count, 64)), STORAGE | TAKES_TURNS)
+        buffer!(list, selection.blocks, BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK), STORAGE)
+        return true
+    end
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
-    ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
-    listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
-    buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
+    buffer!(list, selection.lists[1], has_list ? 4 * (1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE | READ_BACK)
+    buffer!(list, selection.blocks, 4 * numbers, STORAGE | READ_BACK)
     has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
     return true
 end
@@ -679,6 +838,10 @@ end
 # Bring the groups up to date that decide which of its pieces are drawn.
 @noinline function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
+    if chooses_points(plot)
+        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
+        return nothing
+    end
     corners = corners_of(core, plot, kind)
     write_whole!(list, selection.draws, 0, (corners,))
     write_whole!(list, selection.draws, 20, (corners,))
@@ -688,9 +851,6 @@ end
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
-    elseif chooses_points(plot)
-        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
-        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
         tests = test_features(plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
@@ -758,11 +918,11 @@ end
         scene, plot = figure.scenes[i], figure.plots[k]
         chooses_points(plot) && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
         kind, selection = KINDS[plot.kind], plot.selection
+        write_words!(list, selection.lists[1], plot.chosen)
+        plot.changed || continue
         started || compute!(list)
         started = true
-        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
-        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
-        dispatch_lists!(core, selection)
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
     end
     return nothing
 end
@@ -946,7 +1106,7 @@ end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
             ## Some markers have a square that counts: see `shapes.wgsl`.
             if plot.has_fewer_points
-                draw_indirect!(list, plot.pipeline, plot.group, plot.selection.draws, 0)
+                draw!(list, plot.pipeline, plot.group, corners_of(core, plot, KINDS[plot.kind]), plot.chosen[1] % Int - 1)
             else
                 draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
             end

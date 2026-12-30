@@ -1,0 +1,55 @@
+# Never merged: frame times of 2D `lines!` in one color, to compare two versions of WgpuMakie.
+#
+#     julia --project=<checkout> trial/times.jl <name> <results>    ms per frame at 3024 x 1720 while the axis pans
+using WgpuMakie, Random; const Makie = WgpuMakie.Makie; using .Makie
+using WgpuMakie: Description, describe!, Desktop
+const DEVICE = Desktop.device()
+fit(v) = (v .- minimum(v)) ./ (maximum(v) - minimum(v))
+# A random walk in the plane, of which few points can be left out, and a sine with noise, which has many points in each column of pixels.
+walk(n, j) = (r = Xoshiro(j); Point2f.(fit(cumsum(randn(r, n))), fit(cumsum(randn(r, n)))))
+wave(n, j) = (r = Xoshiro(j); [Point2f(x, 0.5 + 0.03mod1(j, 10) + 0.3sin(20x + j ÷ 10) + 0.05randn(r)) for x in range(0, 1; length = n)])
+# A sine without noise, as from a simulation: where it is flat, many points in a row lie within half a pixel.
+smooth(n, j) = [Point2f(x, 0.5 + 0.03mod1(j, 10) + 0.3sin(20x + j ÷ 10)) for x in range(0, 1; length = n)]
+median(x) = sort(x)[cld(length(x), 2)]
+
+function open_figure(n, k, axes, shape)
+    fig = Figure(size = (1512, 860)); side = isqrt(axes)
+    all = [Axis(fig[1 + (i - 1) ÷ side, 1 + (i - 1) % side]; limits = (0, 1, 0, 1)) for i in 1:axes]
+    lines = [lines!(all[1 + j % axes], shape(n, j); color = :royalblue) for j in 1:k]
+    Makie.update_state_before_display!(fig)
+    description, target = Description(), Desktop.Picture(DEVICE, 3024, 1720); drawing = Desktop.Figure(DEVICE, target)
+    show!() = (bytes = copy(describe!(description, fig)); Desktop.tell!(drawing, bytes, description.new_arrays); Desktop.draw!(drawing, target, 2))
+    return all, lines, target, show!
+end
+# The same, zoomed out until the lines take a fifth of the axis from left to right.
+pan_far!(all, i) = foreach(ax -> limits!(ax, -2 + 0.0005i, 3 + 0.0005i, 0.0005i, 0.95 + 0.0005i), all)
+pan!(all, i) = foreach(ax -> limits!(ax, 0.0005i, 0.95 + 0.0005i, 0.0005i, 0.95 + 0.0005i), all)
+
+version, results = ARGS
+function measure(name, step!, target, show!)
+    foreach(i -> (step!(i); show!(); Desktop.pixels(target)), 1:4)
+    times, i, start = Float64[], 5, time()
+    while length(times) < 8 || time() - start < 1.0 && length(times) < 60
+        push!(times, @elapsed((for _ in 1:2; step!(i); show!(); i += 1; end; Desktop.pixels(target))) / 2)
+        time() - start > 20 && break
+    end
+    line = join((version, name, round.(1000 .* (median(times), minimum(times)); digits = 1)...), " | ")
+    println(line); open(io -> println(io, line), results, "a")
+end
+for (shape, move!, view) in ((wave, pan!, "pan"), (walk, pan!, "pan"), (smooth, pan!, "pan"), (wave, pan_far!, "pan zoomed out"), (walk, pan_far!, "pan zoomed out")), (k, n) in ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000), (100, 50_000))
+    all, lines, target, show! = open_figure(n, k, 1, shape)
+    move!(all, 0)
+    first = @elapsed (show!(); Desktop.pixels(target))
+    measure("$k x $n, $shape, $view, first frame $(round(1000first; digits = 1))", i -> move!(all, i), target, show!)
+    GC.gc()
+end
+let (all, lines, target, show!) = open_figure(1000, 1000, 100, wave)
+    show!(); measure("1000 x 1000, wave, in 100 axes, one pans", i -> pan!(all[1:1], i), target, show!)
+end
+let (all, lines, target, show!) = open_figure(1_000_000, 10, 1, wave), short = [wave(1000 + i, 3) for i in 1:300]
+    lines[1][1] = short[1]; show!()
+    measure("9 x 1000000 and one that grows from 1000 by a point per frame, wave", i -> (lines[1][1] = short[mod1(i, 300)]), target, show!)
+end
+let (all, lines, target, show!) = open_figure(1000, 1000, 1, wave), data = [wave(1000, j) for j in 1:1001]
+    show!(); measure("1000 x 1000, wave, all get new points", i -> foreach(j -> (lines[j][1] = data[j + i % 2]), 1:1000), target, show!)
+end

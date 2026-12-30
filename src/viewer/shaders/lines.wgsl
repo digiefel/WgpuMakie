@@ -62,7 +62,7 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a line needs only some of its points, `list` has them: their count, and then their numbers.
+// The points to draw. If a line needs only some of its points, `list` has their count, and a number for each piece of 64: see `choose_copies!` in `large.jl`.
 fn point_count() -> u32 {
   //#if THINNED
   if (uses(THINNED)) { return list[0]; }
@@ -72,37 +72,30 @@ fn point_count() -> u32 {
 fn point_number(i: u32) -> u32 {
   //#if THINNED
   if (uses(THINNED)) {
-    if (i >= MOST_LISTED && position_count() > 2 * MOST_LISTED) { return unlisted_point(i); }
-    return list[1 + i];
+    let piece = list[1 + i / 64];
+    let level = (piece >> 28) & 7;
+    let number = piece & 0xfffffff;
+    if (level == 0) { return 64 * number + i % 64; }
+    // Four points of a block: its first and last, and between them the two at its ends in the direction in which it is longer.
+    let block = 16 * number + (i % 64) / 4;
+    let size = 4u << (2 * level);
+    let first = size * block;
+    let last = min(first + size, position_count()) - 1;
+    if (i % 4 == 0) { return first; }
+    if (i % 4 == 3) { return last; }
+    let inside = blocks[341 * (first / 4096) + (1024u - (1024u >> (2 * (level - 1)))) / 3 + block % (1024u >> (2 * level))];
+    let ends = select(vec2u(inside.y & 4095, inside.y >> 12), vec2u(inside.x & 4095, (inside.x >> 12) & 4095), piece >= 0x80000000u) + (first & ~4095u);
+    var low = min(ends.x, ends.y);
+    var high = max(ends.x, ends.y);
+    // If the first or the last point is at such an end, another point takes its place. No point may come twice, or its joint would be missing.
+    if (high >= last) { high = select((low + last) / 2, first + 2 * (last - first) / 3, low <= first); }
+    if (low <= first) { low = (first + high) / 2; }
+    low = clamp(low, first + 1, last - 2);
+    return select(clamp(high, low + 1, last - 1), low, i % 4 == 1);
   }
   //#end
   return i;
 }
-//#if THINNED
-// The list of a line with more than twice as many points has room for these, as in `lists.wgsl`.
-const MOST_LISTED = 1048576u;
-// The point `i` of those to draw, by the bits of all points.
-fn unlisted_point(i: u32) -> u32 {
-  let starts = 1 + MOST_LISTED;
-  let groups = (position_count() + 1023) / 1024;
-  // The last group that starts at `i` or before it.
-  var group = 0u;
-  var end = groups;
-  while (end - group > 1) {
-    let middle = (group + end) / 2;
-    if (list[starts + middle] <= i) { group = middle; } else { end = middle; }
-  }
-  var left = i - list[starts + group];
-  for (var word = 32 * group; word < 32 * group + 32; word++) {
-    var bits = list[starts + groups + word];
-    let count = countOneBits(bits);
-    if (left >= count) { left -= count; continue; }
-    for (; left > 0; left--) { bits &= bits - 1; }
-    return 32 * word + firstTrailingBit(bits);
-  }
-  return 0;
-}
-//#end
 fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));

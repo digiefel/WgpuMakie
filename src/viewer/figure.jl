@@ -12,10 +12,19 @@
 # The parts of a figure are its scenes, each a rectangle with a camera, its plots and its arrays. The bytes of an array go
 # straight from the message to the graphics card, and the core keeps only what it says here:
 
+# 16 blocks of a line: the box around them, and the width of the widest one and the height of the highest one.
+struct Node
+    low::NTuple{2, Float32}
+    high::NTuple{2, Float32}
+    size::NTuple{2, Float32}
+end
+
 # An array on the graphics card. `size` is the number of its values, the two sides of a picture, or one side of a volume and
 # the product of the two others. `made` counts how often
 # its buffer was made anew, because the plots that use it then need the new one, and `given` how often it got new values. A `buffer` of 0 means that there is none.
 struct ArrayPart <: Record
+    # For the points of a line, what `choose_copies!` in `large.jl` knows of its coarser copies.
+    nodes::Items{Node}
     buffer::UInt32
     source::Source
     size::NTuple{2, Int}
@@ -39,9 +48,9 @@ struct ArrayPart <: Record
     # Whether the host has two copies of its buffer: see `TAKES_TURNS`.
     has_copies::Bool
 end
-ArrayPart(buffer, source, size, dims, bytes, made, is_between = false) =
-    ArrayPart(buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false, false)
-ArrayPart() = ArrayPart(0, ONE_VALUE, (0, 0), 0, 0, 0)
+ArrayPart(region::At{Region}, buffer, source, size, dims, bytes, made, is_between = false) =
+    ArrayPart(Items{Node}(region), buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false, false)
+ArrayPart(region::At{Region}) = ArrayPart(region, 0, ONE_VALUE, (0, 0), 0, 0, 0)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
 # The distances along a dashed line, and the three computations that find them: see `lengths.wgsl`. `count` is the number of
@@ -200,6 +209,9 @@ struct Plot <: Record
     holder::Int
     sharing::UInt64
     selection::Selection
+    # How many points of a line are drawn, if they are fewer than it has, and then their pieces, and the values of its array that they were chosen for: see `choose_copies!`.
+    chosen::Items{UInt32}
+    chosen_from::Int
     # A number that changes with the letters or markers of the plot, and its ticks: see `between.jl`.
     letters::Int
     # How many strings a text has.
@@ -712,7 +724,7 @@ function array_part!(figure::At{Figure}, r::At{Reader}, number::Int)
 end
 function array_part!(figure::At{Figure}, number::Int)
     while length(figure.arrays) < number
-        push!(figure.arrays, new!(figure.region, ArrayPart()))
+        push!(figure.arrays, new!(figure.region, ArrayPart(figure.region)))
     end
     return figure.arrays[number]
 end
@@ -743,6 +755,7 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     end
     array.is_first = array.made == 0
     array.given += 1
+    empty!(array.nodes)
     if array.buffer == 0 || array.bytes != bytes || array.is_kept || array.is_shared
         leave_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
@@ -813,7 +826,7 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
     selection = Selection(0, 0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, false, 0, 0, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
+    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, false, 0, 0, selection, Items{UInt32}(region), 0, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))

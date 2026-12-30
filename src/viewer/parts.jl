@@ -38,7 +38,7 @@ function find_parts!(core::At{Core}, state::Int)
         sums(plot) && (parts |= TRANSPARENCY_PART)
         has_array(plot, kind.roles.pattern) && (parts |= DASHES_PART)
         (has_painter(plot) || plot.passing.key != 0) && (parts |= ANIMATION_PART)
-        (is_large(core, plot) || is_fast_pixel(plot) || plot.ftbc || is_thinned(core, figure.scenes[plot.scene], plot)) && (parts |= LARGE_PART)
+        (is_large(core, plot) || is_fast_pixel(plot) || plot.ftbc || can_be_thinned(core, figure.scenes[plot.scene], plot)) && (parts |= LARGE_PART)
         kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) && (pieces += count_pieces(core, plot) + 1)
     end
     ## The lowest number of pieces that anything in `large.jl` or `order.jl` begins with. Some of it counts the pieces of several plots.
