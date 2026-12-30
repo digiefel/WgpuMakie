@@ -135,7 +135,7 @@ fn piece_reach(piece: u32) -> f32 {
 //#else
 @vertex fn vs(given: Given) -> Corner {
   //#if COUNTS
-  // After every two segments comes the inside of the first one, which counts and has no color: see "Where a marker counts" in `shapes.wgsl`.
+  // After every eight segments comes the inside of the first one, which counts and has no color: see "Where a marker counts" in `shapes.wgsl`.
   let k = given.instance;
   let place = k % (INSIDE_AFTER + 1);
   is_inside = place == INSIDE_AFTER;
@@ -145,7 +145,7 @@ fn piece_reach(piece: u32) -> f32 {
   //#end
 }
 //#if COUNTS
-const INSIDE_AFTER = 2u;
+const INSIDE_AFTER = 8u;
 var<private> is_inside: bool;
 //#end
 

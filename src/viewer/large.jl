@@ -196,6 +196,9 @@ const MANY_BALLS, LARGEST_BALL = 10_000, 20
 const FEWEST_LAYERS, OPACITIES = 12, 6.0f0
 # After how many markers without an outline a square follows that counts, as in `shapes.wgsl`: one of 1, 2, 4 and 8.
 const SQUARE_AFTER = 2
+# The same for the insides of segments, as in `lines.wgsl`.
+const INSIDE_AFTER = 8
+counted_after(plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_SEGMENT ? INSIDE_AFTER : SQUARE_AFTER
 # The most pieces of several plots that are drawn on that texture in one pass. Six axes with a line of a million points each take 32 ms in one pass on
 # an M1 Pro, and 24 ms with a pass for each.
 const MOST_AT_ONCE = 1_000_000
@@ -815,7 +818,7 @@ function most_layers(core::At{Core}, plot::At{Plot})
         ## At its edge, a line covers half of a pixel, and in a sharp turn only one of two segments does.
         kind.pieces == EACH_SEGMENT && (opacity *= 0.25f0 * min(width, 1.0f0))
         darkness = opacity + opacity^2 / 2 + opacity^3 / 3
-        return SQUARE_AFTER * darkness * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / (SQUARE_AFTER * darkness)) : typemax(Int)
+        return counted_after(plot) * darkness * 253 > OPACITIES ? 2 + unsafe_trunc(Int, OPACITIES / (counted_after(plot) * darkness)) : typemax(Int)
     end
     opacity = value_of(plot, kind, roles.faintest) * value_of(plot, kind, roles.presence) * (kind.pieces == EACH_PLACE ? 1 : width / (width + 1))
     return opacity * (255 - FEWEST_LAYERS) > OPACITIES ? FEWEST_LAYERS + unsafe_trunc(Int, OPACITIES / opacity) : typemax(Int)
@@ -951,7 +954,7 @@ end
             if plot.has_fewer_points
                 draw_indirect!(list, plot.pipeline, plot.group, plot.selection.draws, 0)
             else
-                draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
+                draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ counted_after(plot) : count)
             end
             first, pieces = false, pieces + count
         end
