@@ -1328,7 +1328,7 @@ end
     x = range(0, 1; length = count)
     wave = Float32.(sin.(20 .* x))
     wave[count ÷ 3], wave[count ÷ 2] = NaN, 3
-    for (name, y, color) in (("noise", randn(Float32, count), :black), ("a wave with a gap and a peak", wave, :black), ("a color for each point", wave, x))
+    for (name, y, color) in (("noise", randn(Float32, count), :black), ("a wave with a gap and a peak", wave, :black), ("a color for each half", wave, x .> 0.5))
         @testset "$name" begin
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
@@ -1343,6 +1343,19 @@ end
                 drawn, _ = only(count_drawn(other))
                 @test 0 < drawn < count / 10
             end
+        end
+    end
+end
+
+@testset "A line keeps the colors of its points when it is drawn with fewer points" begin
+    ## Both lines are straight, so they are narrower than half a pixel from the bottom to the top.
+    for (name, x, color) in (("three points", [0, 100, 200], [:red, :blue, :red]), ("a color that goes up and down", range(0, 200; length = 3000), sin.(range(0, 40; length = 3000))))
+        @testset "$name" begin
+            fig = Figure(size = (300, 200))
+            ax = Axis(fig[1, 1]; limits = (-10, 210, -1, 1))
+            lines!(ax, x, zeros(length(x)); color, linewidth = 5)
+            seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
+            @test count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 60, zip(seen, expected)) == 0
         end
     end
 end

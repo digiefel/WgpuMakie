@@ -475,6 +475,8 @@ function stages_of(attribute::At{Attribute}, features::Features)
 end
 function is_read(attribute::At{Attribute}, features::Features)
     features & LIMITS != 0 && return key(attribute) in (name"position", name"faces")
+    ## A block of points is drawn with four of them only if all have the same color: see `thinning.wgsl`.
+    features & BLOCKS != 0 && key(attribute) == name"color" && return true
     ## A marker is left out only if all in its place have the same color. One without a color leaves its pixels to others.
     features & (FINDS | DOTS) != 0 && key(attribute) in (name"color", name"colormap") && return true
     features & ORDERED != 0 && key(attribute) == name"faces" && return attribute.stages != 0
