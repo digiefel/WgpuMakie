@@ -1452,6 +1452,18 @@ end
     end
 end
 
+@testset "`fxaa = false` in one plot leaves out that plot: $name" for (name, plot!) in (
+        "lines!" => lines!, "scatter!" => (ax, points; options...) -> scatter!(ax, points; markersize = 40, options...), "scatterlines!" => scatterlines!)
+    function colors(; options...)
+        fig, scene = pixels_scene()
+        plot!(scene, [Point2f(10, 25), Point2f(80, 60)]; color = :black, options...)
+        ## Another plot that `fxaa` smooths, in the color of the background.
+        mesh!(scene, Rect2f(90, 90, 5, 5); color = :white, shading = NoShading)
+        return length(unique(picture(fig; gbaa = false, fxaa = true, msaa = false)))
+    end
+    @test colors(fxaa = false) == 2 < colors()
+end
+
 @testset "A line of a quarter of a pixel has no gaps" begin
     for space in (:plane, :space), color in (:black, (:black, 0.5)), smoothing in ((; gbaa = true), (; gbaa = false), (; gbaa = false, fxaa = false))
         fig, scene = pixels_scene()

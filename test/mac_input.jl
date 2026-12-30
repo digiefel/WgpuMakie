@@ -69,7 +69,7 @@ function key(window, kind, code, letters = ""; holds = 0)
         kind, Place(0, 0), holds, seconds(), window_number(window), C_NULL, text, text, false, code)
 end
 
-# An event of the touchpad, which only Core Graphics can make.
+# An event with numbers of its own, such as one of the touchpad, which only Core Graphics can make.
 function touch(window, event, numbers...)
     for (field, number) in (WINDOW => window_number(window), numbers...)
         number isa Integer ? (@ccall CORE_GRAPHICS.CGEventSetIntegerValueField(event::Object, field::UInt32, number::Int64)::Cvoid) :
@@ -78,6 +78,12 @@ function touch(window, event, numbers...)
     made = send(Object, class("NSEvent"), "eventWithCGEvent:", event)
     @ccall CORE_GRAPHICS.CFRelease(event::Object)::Cvoid
     return made
+end
+# The user presses a key and lets go. macOS adds the letters, for example `é` if the key before was an accent.
+press(window, code; holds = 0) = foreach((true, false)) do is_down
+    event = @ccall CORE_GRAPHICS.CGEventCreateKeyboardEvent(C_NULL::Object, code::UInt16, is_down::Bool)::Object
+    @ccall CORE_GRAPHICS.CGEventSetFlags(event::Object, holds::UInt64)::Cvoid
+    post(touch(window, event))
 end
 scroll(window, points, fingers, movement) =
     touch(window, @ccall(CORE_GRAPHICS.CGEventCreateScrollWheelEvent2(C_NULL::Object, 0::UInt32, 1::UInt32, points::Int32, 0::Int32, 0::Int32)::Object),
@@ -135,49 +141,22 @@ end
         field = Figure(size = (400, 300))
         box = Textbox(field[1, 1]; width = 200)
         display(screen, field)
+        ## GLFW tells of a move only if the place changes, and the pointer is in the middle already.
         @test eventually(() -> (post(mouse(window, MOVED, 150, 150), to_axis(window), mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
         view = send(Object, window.native, "contentView")
-        app = send(Object, class("NSApplication"), "sharedApplication")
-        text_of(object) = object == C_NULL ? "null" : unsafe_string(Ptr{UInt8}(send(Object, send(Object, object, "description"), "UTF8String")))
-        function state(label)
-            context = send(Object, view, "inputContext")
-            println("STATE ", label, ": active ", send(Bool, app, "isActive"), " key ", send(Bool, window.native, "isKeyWindow"), " first responder is view ", send(Object, window.native, "firstResponder") == view,
-                " context ", context != C_NULL, " source ", text_of(context == C_NULL ? C_NULL : send(Object, context, "selectedKeyboardInputSource")), " marked ", send(Bool, view, "hasMarkedText"),
-                " cursor ", window.cursor, " composed ", repr(window.composed), " shown ", isnothing(screen.composition) ? nothing : repr(screen.composition.text),
-                " typed ", repr(box.displayed_string[]), " focused ", box.focused[], " mouse ", events(field).mouseposition[], " list ", list())
-        end
         ## AppKit asks this for the place of its list.
         list() = ccall(:objc_msgSend, Desktop.NativeRect, (Object, Object, Desktop.NativeRange, Object), view, selector("firstRectForCharacterRange:actualRange:"), Desktop.NativeRange(0, 0), C_NULL)
-        state("clicked")
-        letters_of(event) = text_of(send(Object, event, "characters"))
-        ## Events that macOS makes from the key alone, with the letters of the layout.
-        function made(kind, code, flags)
-            event = @ccall CORE_GRAPHICS.CGEventCreateKeyboardEvent(C_NULL::Object, code::UInt16, (kind == KEY_DOWN)::Bool)::Object
-            @ccall CORE_GRAPHICS.CGEventSetFlags(event::Object, flags::UInt64)::Cvoid
-            return touch(window, event)
-        end
-        empty() = (for _ in 1:6; post(key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f")); end; sleep(1))
-        for name in ("made by macOS", "with letters")
-            press(code, letters; holds = 0) = for kind in (KEY_DOWN, KEY_UP)
-                event = name == "with letters" ? key(window, kind, code, letters; holds) : made(kind, code, holds)
-                kind == KEY_DOWN && println("STATE   key ", code, " has letters ", repr(letters_of(event)))
-                post(event)
-                sleep(0.5)
-            end
-            press(E_KEY, ""; holds = HOLDS_OPTION); state("$name: option+e")
-            press(E_KEY, "é"); state("$name: e")
-            press(E_KEY, ""; holds = HOLDS_OPTION); state("$name: option+e again")
-            press(ENTER_KEY, "\r"); state("$name: enter")
-            box.focused[] || (Makie.focus!(box); sleep(0.5)); empty(); state("$name: deleted")
-        end
         before = list()
-        post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION))
-        @test eventually(() -> !isnothing(screen.composition) && screen.composition.text == "´")
-        post(key(window, KEY_DOWN, E_KEY, "é"), key(window, KEY_UP, E_KEY, "é"))
+        press(window, E_KEY; holds = HOLDS_OPTION)
+        shows_accent() = !isnothing(screen.composition) && screen.composition.text == "´"
+        @test eventually(shows_accent)
+        press(window, E_KEY)
         @test eventually(() -> box.displayed_string[] == "é" && isempty(screen.composition.text))
         @test list().x > before.x > 0
         ## Enter takes the word that the user composes, and leaves the text field open.
-        post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION), key(window, KEY_DOWN, ENTER_KEY, "\r"), key(window, KEY_UP, ENTER_KEY, "\r"))
+        press(window, E_KEY; holds = HOLDS_OPTION)
+        @test eventually(shows_accent)
+        press(window, ENTER_KEY)
         @test eventually(() -> startswith(box.displayed_string[], "é´") && isempty(screen.composition.text))
         @test box.focused[]
         display(screen, fig)
