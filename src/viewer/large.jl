@@ -568,7 +568,7 @@ function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
     ## A line that is shorter than the smallest block has no point to leave out.
-    max(core.fewest_pieces, SMALLEST_BLOCK) <= count_pieces(core, plot) + 1 < most_slots(core) || return false
+    max(core.fewest_pieces, SMALLEST_BLOCK) <= count_pieces(core, plot) + 1 && 64needed_slots(core, plot) <= most_slots(core) || return false
     has_one_look(plot) && can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
@@ -751,11 +751,11 @@ const SMALLEST_BLOCK, SLOTS_IN_BLOCK, BLOCK_BYTES = 16, 4096, 16 * 341
 const LINE_WORDS = 12
 const SEARCH_BINDINGS = (Binding(READS_BUFFER, COMPUTING), Binding(READS_BUFFER, COMPUTING), ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 3)...)
 search_pipeline!(core::At{Core}) = shared_pipeline!(core, THINNING, CHOOSES, SEARCH_BINDINGS)
-# The list has 4 bytes for each slot, and a computation at most 65535 groups.
-most_slots(core::At{Core}) = min(core.largest_buffer ÷ 4, 65535TESTED) & ~(SLOTS_IN_BLOCK - 1)
+# The blocks are the largest buffer, and a computation has at most 65535 groups.
+most_slots(core::At{Core}) = min(core.largest_buffer ÷ BLOCK_BYTES * SLOTS_IN_BLOCK, 65535TESTED & ~(SLOTS_IN_BLOCK - 1))
 is_searched(scene::At{Scene}, plot::At{Plot}) = scene.visible && plot.visible && chooses_points(plot)
-# How many times 64 slots a line needs: one for each point, and one for the number of those that are chosen.
-needed_slots(core::At{Core}, plot::At{Plot}) = cld(count_pieces(core, plot) + 2, 64)
+# How many times 64 slots a line needs: one for each point, and 32 for the number of those that are chosen.
+needed_slots(core::At{Core}, plot::At{Plot}) = cld(count_pieces(core, plot) + 1 + 32, 64)
 # In how many blocks of 4096 slots the line is.
 parts_of(plot::At{Plot}) = ((first, count) = 64 .* plot.slots; cld(first + count, SLOTS_IN_BLOCK) - first ÷ SLOTS_IN_BLOCK)
 
@@ -804,8 +804,8 @@ function place_anew!(core::At{Core}, figure::At{Figure})
         groups = cld(64 * search.slots, TESTED)
         buffer!(list, search.table, 4LINE_WORDS * search.lines, STORAGE)
         buffer!(list, search.blocks, BLOCK_BYTES * cld(groups * TESTED, SLOTS_IN_BLOCK), STORAGE)
-        buffer!(list, search.bits, 4 * 33 * groups, STORAGE)
-        buffer!(list, search.list, 4 * 64 * search.slots, STORAGE)
+        buffer!(list, search.bits, 4 * 34 * groups, STORAGE)
+        buffer!(list, search.list, 4 * 8 * search.slots, STORAGE)
         buffer!(list, search.draws, 16 * search.lines, STORAGE | INDIRECT | READ_BACK)
         group!(list, search.group, search_pipeline!(core), search.table, search.blocks, search.bits, search.list, search.draws)
     end

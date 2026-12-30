@@ -62,19 +62,51 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a line needs only some of its points, `list` has them from its first slot on: their count, and then their numbers. See `thinning.wgsl`.
+// The points to draw. If a line needs only some of its points, `list` says which: see `thinning.wgsl`.
+//#if THINNED
+// The entry of `list` that was read last: the number of its first point, its bits, and how many chosen points come before it.
+var<private> entry: vec3u;
+//#end
 fn point_count() -> u32 {
   //#if THINNED
-  if (uses(THINNED)) { return list[64 * u32(plot.slots.x)]; }
+  if (uses(THINNED)) { return list[u32(8 * plot.slots.x + 2 * plot.slots.y) - 1]; }
   //#end
   return position_count();
 }
 fn point_number(i: u32) -> u32 {
   //#if THINNED
-  if (uses(THINNED)) { return list[64 * u32(plot.slots.x) + 1 + i]; }
+  if (uses(THINNED)) {
+    let start = u32(8 * plot.slots.x);
+    // A point next to the last one is mostly in the same entry. If `i` comes before the entry, the difference is a very large number.
+    if (i - entry.z >= countOneBits(entry.y)) {
+      var at = start + u32(2 * plot.slots.y) + 3 * list[start + i / 32];
+      // Each entry has at least one point.
+      for (var k = 0u; k < 32; k++) {
+        entry = vec3u(list[at], list[at + 1], list[at + 2]);
+        if (i - entry.z < countOneBits(entry.y)) { break; }
+        at += 3;
+      }
+    }
+    return entry.x + place_of_bit(entry.y, i - entry.z);
+  }
   //#end
   return i;
 }
+//#if THINNED
+// The place of the bit that has `count` bits below it.
+fn place_of_bit(bits: u32, count: u32) -> u32 {
+  var place = 0u;
+  var left = count;
+  for (var size = 16u; size > 0; size /= 2) {
+    let below = countOneBits(extractBits(bits, place, size));
+    if (left >= below) {
+      left -= below;
+      place += size;
+    }
+  }
+  return place;
+}
+//#end
 fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
