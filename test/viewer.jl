@@ -1118,7 +1118,7 @@ end
         ## The size of a 5K screen needs more memory for the nearest markers than some graphics cards allow.
         @testset "a figure of $width x $height" for (width, height) in ((400, 260), (300, 200), (5120, 2880), (320, 200))
             resize!(fig, width, height)
-            viewer = OpenViewer(viewer.description, viewer.core, viewer.figure, Desktop.Picture(DEVICE, width, height))
+            viewer = OpenViewer(viewer.description, viewer.core, viewer.figure, Desktop.Picture(DEVICE, width, height), true)
             first_picture, expected = draw!(viewer, fig), OpenViewer(fig, count)
             @test first_picture == draw!(viewer, fig) == settled(expected)
             Desktop.close(expected.figure)

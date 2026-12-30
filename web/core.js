@@ -168,8 +168,9 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
       for (const [number, bytes] of arrays) {
         const most = POINTS_AT_ONCE * core.viewer_wants_points(id, state, number)
         for (let from = 0; most && from < bytes.length; from += most) {
-          const part = bytes.subarray(from, from + most), width = most / POINTS_AT_ONCE
-          new Uint8Array(core.memory.buffer, core.viewer_reserve_memory(id, part.length) >>> 0, part.length).set(part)
+          // The place first, as above.
+          const part = bytes.subarray(from, from + most), width = most / POINTS_AT_ONCE, place = core.viewer_reserve_memory(id, part.length) >>> 0
+          new Uint8Array(core.memory.buffer, place, part.length).set(part)
           core.viewer_read_points(id, state, number, from / width, part.length / width)
         }
       }
