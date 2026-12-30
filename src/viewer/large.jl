@@ -325,6 +325,55 @@ function can_hide(core::At{Core}, plot::At{Plot})
     return features & SOLID != 0 || features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
 
+# ## What decides how a line and a marker are drawn
+#
+# `choose_ways!` gives each plot its `Way`. The tables say, for `lines!` and `scatter!`, which way a plot takes and what decides it. *Setting* stands for a choice
+# of the user: an attribute of the plot, or a setting of `activate!`, `save` and `display`. *Number* stands for a count of points at which the viewer switches by
+# itself; the constant holds it. A plot takes the first row whose condition holds, from the top.
+#
+# `lines!` in a 2D axis, where a later plot lies on top of an earlier one:
+#
+#     way                  taken when                                                                 decided by
+#     NEWEST_FIRST         `ftbc = true` and `overdraw = false`                                       setting
+#     WITH_FEWER_POINTS    opaque, one color and one width, no dashes, `transparency = false`,        number: `fewest_thinned`, more than 32 points
+#                          `overdraw = false`, and more points than the number                        for each pixel of the longer side of the axis
+#     ALL_PIECES           every other line: all segments, the oldest first
+#
+# With `ftbc = true`, a line that also meets the conditions of WITH_FEWER_POINTS is drawn from its newest piece on with the chosen points only
+# (`plot.has_fewer_points`). A small plot between two plots that are drawn NEWEST_FIRST goes with them (`find_between!`). NEWEST_FIRST needs layers, so no line
+# takes it in an axis with a plot that has depths of its own, such as a mesh scatter plot: see `find_depths!`. Two more numbers apply to these lines:
+#
+#     what switches                                                          number
+#     the line gets a shader of its own, and no longer shares one            `MANY_LAYERS`, 1,000 segments: see `can_share`
+#     an opaque line starts with its newest segment, on the frame itself     `LARGE_REVERSED`, 20,000 segments, only with `gbaa = false`: see `is_reversible`
+#
+# `lines!` in space, where the depth decides what lies on top:
+#
+#     way                  taken when                                                                 decided by
+#     FARTHEST_FIRST       something shows through the line (an opacity below 1, or                   the colors of the plots; from `FEWEST_NEAREST_FIRST`,
+#                          `transparency = true`), and the plots that something shows through         20,000 pieces, the nearest piece comes first
+#                          do not all have one color: see `order.jl`
+#     IN_PARTS             opaque, no dashes, `transparency = false`, `overdraw = false`, and as      number: `LARGE_IN_SPACE`, 1,000,000 points
+#                          many points as the number
+#     ALL_PIECES           every other line
+#
+# `scatter!` in a 2D axis:
+#
+#     way                  taken when                                                                 decided by
+#     as pixels            the markers are `FastPixel()` and none is longer than `LONGEST_SIDE`       setting: the marker; see `way_as_pixels`
+#     NEWEST_FIRST         `ftbc = true`, `overdraw = false`, and something shows through the         setting
+#                          markers
+#     IN_PARTS             opaque, `transparency = false`, `overdraw = false`, and as many markers    number: `LARGE`, 250,000 markers, or `LARGE_SHORT`,
+#                          as the number                                                              1,000,000 for circles and plain shapes without a stroke
+#     ALL_PIECES           every other plot of markers; an opaque one starts with its newest marker   number: `LARGE_REVERSED`, 20,000 markers
+#                          from the number on
+#
+# A plot takes IN_PARTS only if the frame stays the same when the plots that hide something are drawn first: see `keeps_order`. Within IN_PARTS, only the nearest
+# marker of each place is drawn if the markers differ in nothing but their colors: see `can_keep_nearest`. `scatter!` in space
+# takes FARTHEST_FIRST and IN_PARTS as a line in space does, with the numbers of markers above.
+#
+# A pull request that changes how a plot is drawn changes a row here.
+
 # Decide for each plot how it is drawn.
 function choose_ways!(core::At{Core}, figure::At{Figure})
     if !has_part(core, LARGE_PART)
