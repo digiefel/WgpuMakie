@@ -887,8 +887,8 @@ end
     ## The shader draws a triangle with one color, which the background's number gives it.
     color = round_to_byte(clear[1]) | round_to_byte(clear[2]) << 8 | round_to_byte(clear[3]) << 16
     if core.smooths
-        draw!(list, background_pipeline!(core, UNMARKED), NO_GROUP, 3, 1, color)
-        draw!(list, background_pipeline!(core, MARKED), NO_GROUP, 3, 1, color)
+        draw!(list, background_pipeline!(core, NOT_FULL), NO_GROUP, 3, 1, color)
+        draw!(list, background_pipeline!(core, MARKED), NO_GROUP, 3)
     else
         draw!(list, background_pipeline!(core, ALWAYS), NO_GROUP, 3, 1, color)
     end
@@ -903,7 +903,7 @@ function background_pipeline!(core::At{Core}, test::DepthTest)
     id = new_id!(core)
     put!(core.pipelines, key, Int(id))
     text!(empty!(core.shader), AGAIN, FIRST)
-    pipeline!(core.commands, id, core.shader, (); targets = (Target(SCREEN_FORMAT, test == UNMARKED ? UNDERLIE_COLORS : test == MARKED ? UNDERLIE_ALONE : UNDERLIE),), topology = TRIANGLES, depth = Depth(STENCIL8, test, false))
+    pipeline!(core.commands, id, core.shader, (); targets = (Target(SCREEN_FORMAT, test == NOT_FULL ? UNDERLIE_COLORS : test == MARKED ? UNDERLIE_ALONE : UNDERLIE),), topology = TRIANGLES, depth = Depth(STENCIL8, test, false))
     group!(core.commands, NO_GROUP, id)
     return id
 end

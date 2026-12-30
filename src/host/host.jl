@@ -436,10 +436,9 @@ function make_render_pipeline(host::At{Runner})
     ## Each pixel compares 0 with its counter.
     is_near = depth.test in (ViewerCore.COUNTS_NEAR, ViewerCore.FRONTS_NEAR)
     counts = is_near || depth.test in (ViewerCore.COUNTS_DOWN, ViewerCore.FRONTS_DOWN)
-    marks, reads_mark = depth.test in (ViewerCore.FILLS, ViewerCore.MARKS), depth.test in (ViewerCore.MARKED, ViewerCore.UNMARKED)
+    marks, reads_mark = depth.test in (ViewerCore.FILLS, ViewerCore.MARKS), depth.test == ViewerCore.MARKED
     face(is_counted) = make(C.WGPUStencilFaceState; failOp = C.WGPUStencilOperation_Keep, depthFailOp = C.WGPUStencilOperation_Keep,
-        compare = counts || marks || depth.test == ViewerCore.NOT_FULL ? C.WGPUCompareFunction_Less : depth.test in (ViewerCore.COUNTED, ViewerCore.MARKED) ? C.WGPUCompareFunction_Equal :
-            depth.test == ViewerCore.UNMARKED ? C.WGPUCompareFunction_NotEqual : C.WGPUCompareFunction_Always,
+        compare = counts || marks || depth.test == ViewerCore.NOT_FULL ? C.WGPUCompareFunction_Less : depth.test in (ViewerCore.COUNTED, ViewerCore.MARKED) ? C.WGPUCompareFunction_Equal : C.WGPUCompareFunction_Always,
         passOp = is_counted ? C.WGPUStencilOperation_DecrementClamp : marks ? C.WGPUStencilOperation_Replace : C.WGPUStencilOperation_Keep)
     compare = depth.test == ViewerCore.NEARER ? C.WGPUCompareFunction_Less : is_near || depth.test == ViewerCore.AS_NEAR ? C.WGPUCompareFunction_LessEqual : C.WGPUCompareFunction_Always
     depths = make(C.WGPUDepthStencilState; format = format(host, depth.format), depthWriteEnabled = depth.writes ? C.WGPUOptionalBool_True : C.WGPUOptionalBool_False,

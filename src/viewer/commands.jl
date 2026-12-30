@@ -229,8 +229,8 @@ end
 # `COUNTS_NEAR` counts down too, but only where it is as near as the depth. `FRONTS_DOWN` and `FRONTS_NEAR` are the same, but only triangles whose corners go
 # counterclockwise count. The others are drawn until the counter is at 0 and leave it as it is.
 # The highest bit of a counter is a mark, so it counts from 127 at most. `NOT_FULL` draws until the counter is at 0, `FILLS` also sets it to 0,
-# and `MARKS` only marks it. `MARKED` and `UNMARKED` draw where a pixel has a mark or none.
-@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_NEAR FRONTS_DOWN FRONTS_NEAR NOT_FULL FILLS MARKS MARKED UNMARKED
+# and `MARKS` only marks it. `MARKED` draws where a pixel has a mark.
+@enum DepthTest::UInt32 ALWAYS NEARER AS_NEAR COUNTS_DOWN COUNTED COUNTS_NEAR FRONTS_DOWN FRONTS_NEAR NOT_FULL FILLS MARKS MARKED
 # A `format` of `SCREEN_FORMAT` means that there is no such texture.
 struct Depth
     format::Format
