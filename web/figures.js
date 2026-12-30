@@ -92,7 +92,6 @@ export async function open(canvas) {
      * the figure. The viewer calls it after each change, which can be often before the next frame.
      *
      * One finger on the figure moves the scene in all directions, and beside the figure it scrolls the webpage. So on a phone, leave some space beside a figure.
-     * If a figure has no scene that can move, the finger scrolls the webpage there too.
      *
      * The movements call `rotate`, `translate` and `zoom` of the scene, so a function of your own in their place changes what they do. With this one, the scene never zooms out:
      *

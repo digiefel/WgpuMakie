@@ -119,6 +119,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
     unshrink()
     // A canvas that the webpage doesn't display can have no pixels.
     if (!canvas.width || !canvas.height) return false
+    // The canvas may be transparent: see `shrink`.
+    if (!size) host.configure()
     // A new size has cleared the canvas, so it needs a frame at once.
     late = unfinished > 1 && size === `${canvas.width} ${canvas.height}` ? now : undefined
     // The frame that waits is drawn below. If it only shows the same moment again, nobody needs to ask for another one.

@@ -130,7 +130,7 @@ export function controlScenes({ size, scene: whole }, canvas, signal, later) {
     [SCROLL]: (_, x, y) => zoom(({ limits, controls }) => limits ? (1 - controls.zoomspeed) ** (y / 2.5) : (1 + 0.1 * controls.mouse_zoomspeed) ** (-y / 2.5)),
     [PINCH]: (_, more) => zoom(() => 1 / (1 + more)),
   }
-  // A finger on the figure always moves the figure, in all directions, and scrolls the webpage beside it. If nothing here can move, it scrolls the webpage here too.
+  // A finger on the figure always moves it, and scrolls the webpage only beside it, or if nothing here can move.
   if (!scenes.length) return
   canvas.style.touchAction = 'none'
   listen(canvas, signal, {
