@@ -1,0 +1,17 @@
+# A trial, never merged: frame times of 2D lines and markers, all of them against those that are on top somewhere along their middle.
+name: on top somewhere
+on: { push: { branches: [claude/on-top-somewhere-trial] } }
+jobs:
+  times:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cases: ["line:1000:3:3,line:1000000:0.3:3,line:1000000:3:3,line:1000000:30:3,markers:1000000:0:4,markers:1000000:0:18", "line:10000000:0.3:3,line:10000000:3:3", "line:10000000:30:3", "markers:10000000:0:4,markers:10000000:0:18"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cd trial && npm init -y > /dev/null && npm install webgpu && node on-top.mjs
+        env: { CASES: "${{ matrix.cases }}" }
