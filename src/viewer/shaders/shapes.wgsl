@@ -221,7 +221,7 @@ fn is_out_of_view(piece: u32) -> bool {
   let deep = reach * length(rows[3].xyz);
   let is_same_space = plot.markerspace == plot.space;
   // Part of it may be behind the camera, or the camera of its own space changes its size.
-  if (!(at.w > 1e-5) || !is_same_space && deep > 0) { return false; }
+  if (!(at.w > 1e-5) || (!is_same_space && deep > 0)) { return false; }
   // The stroke and the glow, and two pixels for the soft edge and the rounding.
   let room = 2 * (2 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth)) / scene.size;
   // `corner_of` divides the place of a marker by w before it adds the size, if that is in other units.
