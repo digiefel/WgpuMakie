@@ -83,7 +83,11 @@ const app = Base.OncePerProcess{App}() do
     card, glfw = device().card, GLFW()
     app = @viewer viewer_app(card::Address, glfw::Ptr{Cvoid}, cglobal(:uv_async_send)::Ptr{Cvoid}, signal.handle::Ptr{Cvoid}, resized::Ptr{Cvoid}, layer::Ptr{Cvoid})::Address
     app == C_NULL && check(device(), false)
-    atexit(() -> @viewer viewer_stop(app::Address)::Cvoid)
+    ## Other threads call Julia until they are stopped, also when Julia has ended and the program closes the rest of its libraries.
+    atexit() do
+        foreach(window -> release_link!(window.clock), values(WINDOWS))
+        @viewer viewer_stop(app::Address)::Cvoid
+    end
     return App(app, signal)
 end
 
@@ -171,8 +175,11 @@ end
 # Look at the window anew. A closed one keeps its last state.
 function look_up!(window::Window)
     getfield(window, :window) == C_NULL && return window
+    frames = window.frames
     state = window.state[] = look(window.window)
     state.has_new_size == 0 || (window.refreshed = true)
+    ## The library also draws by itself, for example when another window no longer covers this one.
+    state.is_drawn != 0 && state.frames != frames && end_rest!(window)
     state.is_open != 0 && state.has_events == 0 && state.has_new_size == 0 && state.has_failed == 0 || end_rest!(window)
     (state.is_open == 0 || state.waits == 0) && notify_clock(window.clock)
     return window
@@ -223,6 +230,7 @@ function Base.close(window::Window)
     window.window, window.figure = C_NULL, nothing
     notify_clock(window.clock)
     end_rest!(window)
+    release_link!(window.clock)
     app = Desktop.app().app
     @viewer viewer_close_window(app::Address, address::Address)::Cvoid
     return

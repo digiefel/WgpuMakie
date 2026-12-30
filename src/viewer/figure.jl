@@ -164,7 +164,7 @@ struct Plot <: Record
     visible::Bool
     overdraw::Bool
     opaque::Bool
-    # Whether its colors are mixed without an order, as Makie's `transparency = true` asks: see `draw_transparent!`.
+    # Whether it hides nothing, as Makie's `transparency = true` asks: see `draw_transparent!`.
     transparency::Bool
     # Whether `smooth.wgsl` smooths its edges.
     fxaa::Bool
@@ -482,7 +482,7 @@ struct Core <: Record
     px::Float32
     # Where the lower left corner of the figure is in the picture, in pixels.
     corner::NTuple{2, Float32}
-    # The size of the textures for plots with `transparency = true`, which exist once a figure has one.
+    # The size of the textures for plots that `draw_transparent!` draws, which exist once a figure has one.
     sum_size::NTuple{2, Int}
     # The size of the texture for large plots that are drawn from their newest piece on, or (0, 0), the number of rounds of this frame, and the round
     # that the texture has. `newest_figure` is the figure of that round if the next frame can use it again.
@@ -500,6 +500,7 @@ struct Core <: Record
     farthest::UInt32
     farthest_group::UInt32
     farthest_size::NTuple{2, Int}
+    has_farthest_group::Bool
     # Whether that buffer has room for the nearest marker at each place, which `find_nearest!` needs.
     has_places::Bool
     # The plot whose nearest markers it has, by the buffer of its bits, or 0. They stay right until the plot or its camera changes.
@@ -540,6 +541,8 @@ struct Core <: Record
     answered::Int
     # The size of the textures on which each frame is drawn, or (0, 0) while the core has given them back: see `drop_frame!`.
     frame_size::NTuple{2, Int}
+    # Whether the whole frame is drawn with one `render!`: see `draw_groups!`.
+    is_in_one_pass::Bool
     # Whether the frame has edges for `smooth.wgsl`: see `choose_smoothing!`.
     smooths::Bool
     # How many colors each pixel of the frame has, 1 or 4.
@@ -560,9 +563,9 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), false, 1))
+        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), true, false, 1))
     push!(core.states, figure)
     return core
 end

@@ -78,6 +78,8 @@ sees(clock, window) = !window.is_minimized && is_seen(clock)
 rest(clock, window) = wait(window.woken)
 # For a clock that waits for something else.
 wake!(clock) = nothing
+# For a clock that the system doesn't call on a thread of its own.
+release_link!(clock) = nothing
 "Follow the screen again, because something happened. Any thread can call it, at each change."
 function end_rest!(window)
     (@atomicswap window.rests = false) || return
@@ -205,7 +207,7 @@ InputWatch(send, signal, functions, rate) = InputWatch(send, signal, functions..
         clock.link == C_NULL || @ccall gc_safe = true CORE_VIDEO.CVDisplayLinkStop(clock.link::Ptr{Cvoid})::Cint
         return
     end
-    function release_link!(clock)
+    function release_link!(clock::ScreenClock)
         clock.link == C_NULL && return
         pause!(clock)
         @ccall CORE_VIDEO.CVDisplayLinkRelease(clock.link::Ptr{Cvoid})::Cvoid

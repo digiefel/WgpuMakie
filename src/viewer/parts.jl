@@ -35,7 +35,7 @@ function find_parts!(core::At{Core}, state::Int)
         plot.exists && plot.visible || continue
         kind = KINDS[plot.kind]
         parts |= UInt32(1) << (plot.kind - 1)
-        plot.transparency && (parts |= TRANSPARENCY_PART)
+        sums(plot) && (parts |= TRANSPARENCY_PART)
         has_array(plot, kind.roles.pattern) && (parts |= DASHES_PART)
         (has_painter(plot) || plot.passing.key != 0) && (parts |= ANIMATION_PART)
         (is_large(core, plot) || is_fast_pixel(plot) || plot.ftbc || is_thinned(core, figure.scenes[plot.scene], plot)) && (parts |= LARGE_PART)
@@ -52,19 +52,19 @@ end
 # The functions and the shaders of each part, in the order of `PART_NAMES`. The core never calls these functions without the part, and what only they call goes
 # with them. What belongs to several parts stays for each of them. A function of `requests` answers JavaScript.
 const CODE_OF_PARTS = [
-    (name = :lines, functions = [], shaders = [KINDS[1].shader]),
-    (name = :shapes, functions = [], shaders = [KINDS[2].shader]),
-    (name = :triangles, functions = [], shaders = [KINDS[3].shader]),
-    (name = :meshes, functions = [], shaders = [KINDS[4].shader]),
-    (name = :volume, functions = [fill_texture!], shaders = [KINDS[5].shader, FILLING]),
-    (name = :voxels, functions = [], shaders = [KINDS[6].shader]),
+    (name = :lines, functions = [], shaders = [PACKED_KINDS[1].shader]),
+    (name = :shapes, functions = [], shaders = [PACKED_KINDS[2].shader]),
+    (name = :triangles, functions = [], shaders = [PACKED_KINDS[3].shader]),
+    (name = :meshes, functions = [], shaders = [PACKED_KINDS[4].shader]),
+    (name = :volume, functions = [fill_texture!], shaders = [PACKED_KINDS[5].shader, FILLING]),
+    (name = :voxels, functions = [], shaders = [PACKED_KINDS[6].shader]),
     (name = :dashes, functions = [measure_dashes!], shaders = [LENGTHS]),
     (name = :large, functions = [choose_group_ways!, update_selection!, make_lists!, drop_selection!, choose_points!, write_pixels!, plan_rounds!, draw_round!, drop_covered!, test_pieces!,
         draw_pixels!, draw_selected!, draw_nearest_first!], shaders = [HIDDEN, LISTS, FARTHEST, SORTED, THINNING, PIXELS_SHADER, NEWEST]),
     (name = :order, functions = [set_order!, sort_pieces!, choose_nearest_first!, draw_runs!, draw_nearest_first!], shaders = [ORDER, DISTANCES, NEWEST]),
     (name = :transparency, functions = [draw_transparent!], shaders = [TOGETHER]),
     (name = :animation, functions = [read_animation!, read_parameters!, remove_animation!, advance!, start_animations!, read_painter!, send_painter!], shaders = []),
-    (name = :moments, functions = [read_ticks!, read_step!, find_moment!], shaders = [MIX, KINDS[MELTING_KIND].shader]),
+    (name = :moments, functions = [read_ticks!, read_step!, find_moment!], shaders = [MIX, PACKED_KINDS[MELTING_KIND].shader]),
     (name = :requests, functions = [viewer_limits, viewer_array, viewer_share, viewer_close], shaders = [FINDS_LIMITS]),
     (name = :smoothing, functions = [smooth_pipeline!], shaders = [SMOOTH]),
 ]
