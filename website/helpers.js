@@ -287,7 +287,8 @@ export function way(section) {
  */
 export function present(section, draw) {
   const stage = section.querySelector('.stage'), cards = [...stage.querySelectorAll('.card')], steps = spans(stage), momentOf = way(section), codes = [...stage.querySelectorAll('.code')]
-  const show = (el, seen, away) => { el.style.opacity = between(seen, 0, 1); el.style.translate = `0 calc(${-away} * var(--travel, 40px))`; el.inert = seen < 0.5 }
+  // An invisible text over the canvas would still take the memory of a layer in Safari.
+  const show = (el, seen, away) => { el.style.opacity = between(seen, 0, 1); el.style.visibility = seen > 0 ? '' : 'hidden'; el.style.translate = `0 calc(${-away} * var(--travel, 40px))`; el.inert = seen < 0.5 }
   const follow = 'lock' in section.dataset ? scrolling.follow : scrolling.followFreely
   let shown
   const wake = loop(stage, (now, passed) => {

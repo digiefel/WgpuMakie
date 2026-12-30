@@ -382,20 +382,29 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const moved = Object.assign(document.createElement('canvas'), { width: 400, height: 300, style: 'position: fixed; left: 0; top: 0; width: 400px; height: 300px' }), mover = await open(moved), figure = await mover.load('before.html')
     // This one is as large as its pixels, so the webpage would move if it had fewer.
     const unsized = Object.assign(document.createElement('canvas'), { width: 400, height: 300, style: 'position: fixed; left: 0; top: -9000px' }), last = await open(unsized)
-    document.body.append(moved, unsized)
+    // This one has no pixels, as a canvas that the webpage doesn't display. A wrong command for it counts as an error below.
+    const empty = Object.assign(moved.cloneNode(), { width: 400 }), emptied = await open(empty), nothing = await emptied.load('before.html')
+    document.body.append(moved, unsized, empty)
+    await emptied.compile(nothing)
+    emptied.draw(nothing)
+    empty.width = 0
+    emptied.draw(nothing)
     await mover.compile(figure)
     await queue.onSubmittedWorkDone()
     mover.draw(figure)
     const shown = moved.toDataURL()
-    moved.style.top = '-9000px'
+    moved.style.top = empty.style.top = '-9000px'
     await pause()
     const states = countCopies(8000), staysThere = [...await walker.positions].every((value, k) => value === reached[k])
     stepper.close()
     const hidden = countCopies(), left = moved.width * moved.height, layout = unsized.offsetWidth, point = [...await once.content[0].scene.plots[0].plots[0].positions].at(-2)
-    moved.style.top = '0'
+    moved.style.top = empty.style.top = '0'
     for (let k = 0; k < 30 && moved.toDataURL() !== shown; k++) await new Promise(requestAnimationFrame)
+    const comesBack = [empty.width, empty.height]
     last.close()
+    emptied.close()
     unsized.remove()
+    empty.remove()
     const returns = moved.toDataURL() === shown
     mover.close()
     moved.remove()
@@ -413,8 +422,9 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     const kept = [...buffers.keys()].every(buffer => had.has(buffer))
     viewer.close()
     Object.assign(prototype, { createTexture, createBuffer })
-    return { needed, compiled, resting, alone, together, copies, hidden, isSame, kept, picture, left, layout, returns, point, states, staysThere }
+    return { needed, compiled, resting, alone, together, copies, hidden, isSame, kept, picture, left, layout, returns, point, states, staysThere, comesBack }
   })
+  check('a canvas without pixels comes back into sight without a frame', memory.comesBack.join() === '0,300', ...memory.comesBack)
   check('compiling leaves no textures behind', memory.compiled === memory.needed, memory.needed, memory.compiled)
   check('after a pause, a figure has no textures', memory.resting === 0, memory.resting)
   check('two canvases of one size draw on the same textures', memory.together === memory.alone, memory.alone, memory.together)
