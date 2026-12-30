@@ -1,0 +1,133 @@
+# Find the plots that became slower, take more memory or look different since the last night. The webpage https://digiefel.github.io/WgpuMakie/regressions/ shows the
+# result: see `test/nightly/report.jl`.
+#
+# A run compares the newest commit of `main` with the one that the last run measured, and ends at once if the package has not changed since. Each job draws its plots
+# with both commits on the same Mac, in the order before, now, now, before, so that a Mac that gets slower does so for both.
+#
+# It never runs for a pull request, because GitHub gives a user only a few Macs at a time.
+name: nightly
+
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+
+env:
+  JULIA_CPU_TARGET: apple-m1
+
+jobs:
+  commits:
+    runs-on: ubuntu-latest
+    outputs:
+      before: ${{ steps.commits.outputs.before }}
+      now: ${{ steps.commits.outputs.now }}
+      changed: ${{ steps.commits.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      # The first run has no commit to compare with, and measures the newest one against itself.
+      - id: commits
+        run: |
+          now=$(git rev-parse HEAD)
+          before=$(git show origin/nightly:history.json 2>/dev/null | jq -r '.nights[-1].now' || true)
+          if [ -n "$before" ] && git diff --quiet "$before" "$now" -- src gen Project.toml test/nightly test/stress/plots.jl; then changed=false; else changed=true; fi
+          echo "before=${before:-$now}" >> "$GITHUB_OUTPUT"
+          echo "now=$now" >> "$GITHUB_OUTPUT"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: commits
+    if: needs.commits.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      # Leave the other Macs to the tests of pull requests.
+      max-parallel: 2
+      matrix:
+        group: [lines, other-lines, markers, markers-in-space, hard, makie]
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.commits.outputs.before }}
+          path: before
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.commits.outputs.now }}
+          path: now
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      # The packages that the tests of `main` compiled.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: apple-m1-test-macos-latest-nightly
+          restore-keys: apple-m1-test-macos-latest-
+      # Each commit gets an environment of its own, with the same versions of all other packages.
+      - run: |
+          for commit in before now; do
+            julia --project=$commit/gen/core -e 'using Pkg; Pkg.instantiate()'
+            julia --project=$commit/gen/core $commit/gen/core/build.jl library
+          done
+          cp -r now/test/nightly environment-now
+          julia --project=environment-now -e 'using Pkg; Pkg.develop(path = "now"); Pkg.update()'
+          if [ ${{ matrix.group }} = makie ]; then
+            version=$(julia --project=environment-now -e 'using Pkg; print(only(p.version for p in values(Pkg.dependencies()) if p.name == "Makie"))')
+            git clone --quiet --depth 1 --branch "v$version" https://github.com/MakieOrg/Makie.jl makie
+            julia --project=environment-now -e 'using Pkg; Pkg.develop(path = "makie/ReferenceTests")'
+          fi
+          cp -r environment-now environment-before
+          julia --project=environment-before -e 'using Pkg; Pkg.develop(path = "before")'
+          for commit in before now; do julia --project=environment-$commit -e 'using Pkg; Pkg.precompile()'; done
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: 0
+      - run: |
+          for run in before-1 now-1 now-2 before-2; do
+            julia --heap-size-hint=3G --project=environment-${run%-*} now/test/nightly/measure.jl ${{ matrix.group }} "$PWD/measurements/$run" || echo "::warning::$run of ${{ matrix.group }} ended early"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.group }}
+          path: measurements
+
+  # Put the result on the branch `nightly`. It has a single commit, so that git doesn't keep the pictures of older nights.
+  report:
+    needs: [commits, measure]
+    if: ${{ !cancelled() && needs.commits.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      JULIA_CPU_TARGET: x86-64-v3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.commits.outputs.now }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/measurements
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          history=${{ runner.temp }}/history
+          git worktree add --detach "$history" origin/nightly 2>/dev/null || git worktree add --orphan -b nightly "$history"
+          julia --project="$RUNNER_TEMP/report" -e 'using Pkg; Pkg.add(["JSON", "PNGFiles"])'
+          julia --project="$RUNNER_TEMP/report" test/nightly/report.jl "$RUNNER_TEMP/measurements" "$history" ${{ needs.commits.outputs.before }} ${{ needs.commits.outputs.now }} "$(date -u +%F)"
+          cd "$history"
+          git checkout --quiet --orphan result
+          git add --all
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "Measurements up to $(date -u +%F)"
+          git push --force origin HEAD:nightly
