@@ -40,6 +40,8 @@ main { position: relative; }
 .held { cursor: grabbing; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1.2s; }
 .ready > canvas { opacity: 1; }
+/* The picture under the canvas, once nobody sees it any more. */
+.ready > picture { visibility: hidden; transition: visibility 0s 1.2s; }
 
 /* Pictures, where the browser cannot draw. */
 .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }

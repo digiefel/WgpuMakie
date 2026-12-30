@@ -112,6 +112,8 @@ function Base.close(figure::Figure)
     figure.figure = C_NULL
     return
 end
+"Give back the textures of the figure, which are as large as the window. The next frame makes them again."
+rest!(figure::Figure) = @viewer viewer_rest(figure.figure::Address)::Cvoid
 "Draw plots of `pieces` pieces or more without the hidden ones. This is for tests, which use small plots."
 set_fewest_pieces!(figure::Figure, pieces) = @viewer viewer_fewest_pieces(figure.figure::Address, pieces::UInt32)::Cvoid
 check(figure::Figure, works) = works == 1 ? nothing : check(figure.device, false, figure.figure)
