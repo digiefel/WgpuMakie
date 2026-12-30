@@ -33,11 +33,10 @@ fn is_short() -> bool { return arrayLength(&visible) <= 1024 * (group_count() - 
 
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
   if (id.y > 0) { return; }
-  switch (workgroups.y) {
-    case COUNT: { count_bits(32 * id.x + local); }
-    case ADD: { add_counts(local); }
-    default: { write_pieces(id.x, local); }
-  }
+  // Not a `switch`: with the barrier of `add_counts` inside of one, the driver with which Windows draws on the processor (WARP) crashes.
+  if (workgroups.y == COUNT) { count_bits(32 * id.x + local); }
+  else if (workgroups.y == ADD) { add_counts(local); }
+  else { write_pieces(id.x, local); }
 }
 
 fn count_bits(group: u32) {
@@ -69,12 +68,13 @@ fn add_counts(local: u32) {
     bits[sums_at(group) + 1] += before.y;
     if (is_short()) { visible[1 + MOST_LISTED + group] = bits[sums_at(group)]; }
   }
-  if (local < 31) { return; }
-  let all = before + sum;
-  visible[0] = all.x;
-  missing[0] = all.y;
-  draws[1] = all.x;
-  draws[6] = all.y;
+  if (local == 31) {
+    let all = before + sum;
+    visible[0] = all.x;
+    missing[0] = all.y;
+    draws[1] = all.x;
+    draws[6] = all.y;
+  }
 }
 
 fn write_pieces(group: u32, local: u32) {
