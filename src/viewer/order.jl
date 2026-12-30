@@ -26,9 +26,9 @@
 # Up to 4 plots have 64 slices, and more plots have fewer. The core writes a draw command for each plot in each slice, and the graphics card fills in how many
 # pieces it has.
 #
-# A plot with Makie's `transparency = true` is not sorted: see `draw_transparent!` in `frame.jl`.
+# Meshes, surfaces, volumes and polygons with Makie's `transparency = true` are not sorted: see `draw_transparent!` in `frame.jl`.
 #
-# If all plots have one and the same color, each order gives the same frame, so they are drawn as they come. An example are the grid lines of an `Axis3`.
+# If all plots have one and the same color, each order gives the same frame, so they are drawn as they come. An example are lines of one color.
 #
 # Sorting takes 8 bytes for each piece, and happens only after the camera or one of the plots has changed.
 
@@ -75,7 +75,7 @@ function find_see_through!(core::At{Core}, figure::At{Figure}, group::Group, plo
             is_in(group, scene, plot) || continue
             depth = flat_depth(scene, plot)
             are_flat &= depth >= 0 || !is_drawn(core, scene, plot)
-            if !is_drawn(core, scene, plot) || plot.opaque || plot.transparency || KINDS[plot.kind].pieces == EACH_STRING
+            if !is_drawn(core, scene, plot) || plot.opaque && !plot.transparency || sums(plot) || KINDS[plot.kind].pieces == EACH_STRING
                 leave_order!(plot)
                 continue
             end
