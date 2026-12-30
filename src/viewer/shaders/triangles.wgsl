@@ -32,7 +32,11 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   //#if ORDERED
   let i = faces[3 * drawn(given, given.corner / 3, 0) + given.corner % 3];
   //#else
+  //#if UNDER
+  let i = faces[arrayLength(&faces) - 3 - 3 * (given.corner / 3) + given.corner % 3];
+  //#else
   let i = given.corner;
+  //#end
   //#end
   var out: Corner;
   var p = position_at(i);

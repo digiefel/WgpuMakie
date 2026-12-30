@@ -402,6 +402,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     way == FARTHEST_FIRST && (features |= ORDERED)
     (way == WITH_FEWER_POINTS || way == NEWEST_FIRST && plot.has_fewer_points) && (features |= THINNED)
     goes_under && (features |= kind.pieces in (EACH_POINT, EACH_SEGMENT) && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
+    core.newest_first && kind.pieces == EACH_FACE && (features |= UNDER)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     features & UNDER == 0 && (features |= sampled(core))
     kind.pieces == ONE_BOX && (features |= DEPTH | (roles.algorithm == 0 ? Features(0) : look(value_of(plot, kind, roles.algorithm))))
@@ -734,7 +735,7 @@ end
 covers_others(core::At{Core}, plot::At{Plot}, features::Features) = !core.newest_first && features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on.
-counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 127
+counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = KINDS[plot.kind].pieces != EACH_FACE && features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 127
 
 # Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
 function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
@@ -775,7 +776,7 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
     elseif core.newest_first
         is_filled = kind.pieces in (EACH_FACE, EACH_PLACE)
         is_smoothed = is_filled && core.smooths && plot.fxaa
-        test = features & UNDER != 0 && counts_layers(core, plot, features) ? (features & COUNTS != 0 ? FRONTS_DOWN : COUNTS_DOWN) : is_smoothed ? (can_hide(core, plot) ? FILLS : MARKS) : NOT_FULL
+        test = plot.way == NEWEST_FIRST && counts_layers(core, plot, features) ? (features & COUNTS != 0 ? FRONTS_DOWN : COUNTS_DOWN) : is_smoothed ? (can_hide(core, plot) ? FILLS : MARKS) : NOT_FULL
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, test == FILLS ? UNDERLIE_COLORS : UNDERLIE),), topology, depth = Depth(STENCIL8, test, false), coverage, needed)
     elseif features & UNDER != 0
         fronts = features & COUNTS != 0
@@ -1113,7 +1114,10 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
         own_group = plot.numbers_group
         group!(core, plot, kind, own_group, pipeline, features)
     end
-    if kind.pieces == EACH_FACE
+    if kind.pieces == EACH_FACE && core.newest_first && pass != NUMBERS_PASS
+        ## The shader reads the faces, from the last one on.
+        draw!(core.commands, pipeline, own_group, 3pieces)
+    elseif kind.pieces == EACH_FACE
         draw_indexed!(core.commands, pipeline, own_group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
     elseif has_triangles(core, plot, kind)
         faces = array_of(core, plot, kind.roles.faces)
