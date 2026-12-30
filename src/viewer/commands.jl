@@ -129,8 +129,8 @@ const ONE_FRAME = 0x00010000
 #
 # The texture still takes memory. An Apple chip draws a frame one small tile after the other, keeps the pixels of a tile inside the chip, and offers textures without memory
 # for them. But it first collects the triangles of the whole `render!`, and has limited room for them. When a plot has more, such as a line of ten million points that
-# crosses itself everywhere, the chip draws those that it has, and has to save its tiles in memory before it goes on. Without that memory, the frame fails: wgpu
-# then waits for it forever, or the window shows a broken frame. How many triangles fit depends on the chip and the figure, and Metal doesn't tell.
+# crosses itself everywhere, the chip draws those that it has, and has to save its tiles in memory before it goes on. Without that memory, the frame fails: it is
+# empty or has holes, or wgpu waits for it forever. How many triangles fit depends on the chip and the figure, and Metal doesn't tell.
 const ONE_PASS = 0x00020000
 
 "Make a buffer of `size` bytes on the graphics card."

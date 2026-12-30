@@ -1314,7 +1314,7 @@ end
     @test picture(fig; msaa)[50, 50][1:3] == (0x00, 0x00, 0xff)
 end
 
-# An Apple chip has limited room for the triangles of a frame, and saves the pixels in memory when it is full: see `ONE_PASS` in `commands.jl`. Without that memory, the test never ends.
+# An Apple chip has limited room for the triangles of a frame, and saves the pixels in memory when it is full: see `ONE_PASS` in `commands.jl`. Without that memory, the frame is empty, or never finished.
 Sys.isapple() && @testset "A frame shows a line of ten million points that crosses itself everywhere" begin
     random = Makie.Random.Xoshiro(1)
     scaled(v) = (v .- minimum(v)) ./ (maximum(v) - minimum(v))
