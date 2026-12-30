@@ -894,6 +894,7 @@ end
 # Whether `draw_groups!` draws the whole frame with one `render!`. The others are for figures where something has to read the frame before the rest is drawn: for the test of
 # large plots, for meshes and the like with `transparency = true`, and for see-through plots that are drawn from the nearest piece on.
 function fits_one_pass(core::At{Core})
+    return false
     core.rounds > 1 && return false
     drawn = 0
     for group in core.figure.groups
