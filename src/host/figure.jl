@@ -90,6 +90,16 @@ function tell!(figure::At{Figure}, state::Int, message::Address, bytes::Int, arr
     return works
 end
 
+"Give back the textures of the figure. The next frame makes them again."
+function rest!(figure::At{Figure})
+    lock_for!(figure)
+    run!(figure, At{Screen}(0), drop_frame!(figure.core, false).items)
+    ## wgpu frees the memory of a texture when it looks at what the graphics card has finished, and without a next frame it wouldn't look.
+    C.wgpuDevicePoll(figure.card.device, 0x00000000, C_NULL)
+    unlock_for!(figure)
+    return nothing
+end
+
 "Draw a moment between two states of the figure, as `draw_between!` of the core does."
 function draw!(figure::At{Figure}, screen::At{Screen}, first::Int, second::Int, moment::Float32, px::Float32)
     lock_for!(figure)

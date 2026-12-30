@@ -171,8 +171,11 @@ end
 # Look at the window anew. A closed one keeps its last state.
 function look_up!(window::Window)
     getfield(window, :window) == C_NULL && return window
+    frames = window.frames
     state = window.state[] = look(window.window)
     state.has_new_size == 0 || (window.refreshed = true)
+    ## The library also draws by itself, for example when another window no longer covers this one.
+    state.is_drawn != 0 && state.frames != frames && end_rest!(window)
     state.is_open != 0 && state.has_events == 0 && state.has_new_size == 0 && state.has_failed == 0 || end_rest!(window)
     (state.is_open == 0 || state.waits == 0) && notify_clock(window.clock)
     return window
