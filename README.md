@@ -10,7 +10,7 @@
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
-- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~50–90 kB gzipped renderer), or connect a browser to a running Julia process.
+- **Three modes on the web:** Export a self-contained HTML file (no server or Julia needed), embed scriptable figures in your own webpage (~50–95 kB gzipped renderer), or connect a browser to a running Julia process.
 - **Drop-in Makie workflow:** Build plots with standard `Figure`, `Axis`, and `LScene` APIs—loading `WgpuMakie` activates it automatically.
 
 ## Install
@@ -211,7 +211,7 @@ save("sky.html", sky; folder = "figures")
 save("diagram.html", diagram; folder = "figures")
 ```
 
-`save` writes `viewer.js` and the large arrays into `figures/`. The viewer includes only the code those figures need—about 50 kB for lines and text, up to 90 kB for figures that use every feature—and saving another figure into the same folder adds whatever else it needs so all figures keep sharing one viewer. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
+`save` writes `viewer.js` and the large arrays into `figures/`. The viewer includes only the code those figures need—about 50 kB for lines and text, up to 95 kB for figures that use every feature—and saving another figure into the same folder adds whatever else it needs so all figures keep sharing one viewer. Figures with identical arrays share the same files on disk and the same memory on the GPU. Each `.html` file still opens on its own, though it now needs a web server because browsers block local file fetches.
 
 Your webpage can draw both figures onto a single canvas:
 
