@@ -10,8 +10,8 @@
 #     pictures/       the old and the new picture of each plot that changed in the last 30 nights, at half their size
 #
 # The entries of a plot follow the nights. In `ms` and `mb`, the first value belongs to the older commit and the second one to the newer commit, and `ms` has the time of
-# both runs. If a commit didn't draw the plot, its value is `null`. `pixels`, the number of pixels that changed, and `pictures` are there only if the picture changed.
-using JSON, PNGFiles
+# both runs, or is empty. If a commit didn't draw the plot, its value in `mb` is `null`. `pixels`, the number of pixels that changed, and `pictures` are there only if the picture changed.
+using JSON, PNGFiles, Statistics
 using PNGFiles.ImageCore: RGB, N0f8
 
 const MEASUREMENTS, HISTORY, BEFORE, NOW, DATE = ARGS
@@ -27,7 +27,17 @@ function run_of(version, number)
 end
 const RUNS = Dict(version => [run_of(version, number) for number in 1:2] for version in ("before", "now"))
 
-values_of(version, name, key) = [run[name][key] for run in RUNS[version] if haskey(run, name)]
+# The plots of Makie's own tests are small: a frame takes 1 to 3 ms, and on GitHub's Macs, which are virtual, that differs by a fifth between two runs of the same commit.
+# The median of all of them differs by about one percent, so the report has only that, as if it were one more plot.
+const MEDIAN = "Makie's own tests, median of all plots"
+let runs = [run for runs in values(RUNS) for run in runs], names = filter(name -> startswith(name, "Makie: "), intersect(keys.(runs)...))
+    for run in runs
+        isempty(names) || (run[MEDIAN] = Dict("ms" => median(run[name]["ms"] for name in names), "mb" => median(run[name]["mb"] for name in names)))
+        foreach(((name, plot),) -> startswith(name, "Makie: ") && delete!(plot, "ms"), run)
+    end
+end
+
+values_of(version, name, key) = [run[name][key] for run in RUNS[version] if haskey(run, name) && haskey(run[name], key)]
 smallest(values) = isempty(values) ? nothing : minimum(values)
 
 "The saved picture with this name, from any run."

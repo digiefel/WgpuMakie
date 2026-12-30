@@ -20,8 +20,8 @@ function graphics_memory()
     return Int(@ccall "/usr/lib/libobjc.dylib".objc_msgSend(card::Ptr{Cvoid}, name::Ptr{Cvoid})::UInt)
 end
 
-"Measure `figure`. `step!(i)` changes it before frame `i`."
-function measure(name, figure, step! = i -> nothing)
+"Measure `figure` for about `seconds`. `step!(i)` changes it before frame `i`."
+function measure(name, figure, step! = i -> nothing; seconds = 1.5)
     GC.gc()
     before = graphics_memory()
     frames = Frames(figure, 2)
@@ -32,11 +32,11 @@ function measure(name, figure, step! = i -> nothing)
     draw_next!()
     colors = colors_of(frames)
     memory = graphics_memory() - before
-    # A graphics card that waits between frames runs slower. So a small plot is drawn many times before Julia waits for the card, for about 0.1 s together.
+    # A graphics card that waits between frames runs slower. So a small plot is drawn many times before Julia waits for the card, for about 0.05 s together.
     draw_times!(count) = @elapsed((foreach(_ -> draw_next!(), 1:count); colors_of(frames)))
-    count = clamp(round(Int, 0.1 / draw_times!(1)), 1, 100)
+    count = clamp(round(Int, 0.05 / draw_times!(1)), 1, 100)
     times, start = Float64[], time()
-    while length(times) < 5 || (length(times) < 20 && time() - start < 1.5)
+    while length(times) < 5 || (length(times) < 20 && time() - start < seconds)
         push!(times, draw_times!(count) / count)
     end
     picture = bytes2hex(sha256(reinterpret(UInt8, vec(colors))))[1:12]
