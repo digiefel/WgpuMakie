@@ -49,6 +49,7 @@ function drop_frame!(core::At{Core}, out_of_sight::Bool)
     for figure in core.states, plot in figure.plots
         forget_selection!(core, plot)
     end
+    has_part(core, LARGE_PART) && drop_searches!(core)
     for ordering in core.orderings
         drop_order!(core, ordering)
         ordering.key = 0
@@ -80,6 +81,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     find_level_lines!(core, figure)
     choose_order!(core, figure)
     choose_ways!(core, figure)
+    has_part(core, LARGE_PART) && place_lines!(core, figure)
     has_part(core, ORDER_PART) && choose_nearest_first!(core, figure)
     for i in figure.order
         scene = figure.scenes[i]
@@ -522,6 +524,7 @@ function update!(core::At{Core}, plot::At{Plot})
         made += core.figure.arrays[number].made
         given += core.figure.arrays[number].given
     end
+    chooses_points(plot) && (made += core.placings << 32)
     plot.way == FARTHEST_FIRST && (made += Int(core.orderings[plot.ordering].list) << 32)
     ## An animation can have moved the pieces.
     plot.changed |= made != plot.drawn_with || given != plot.given
@@ -608,13 +611,14 @@ end
 function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     name == LENGTHS_BUFFER && return plot.lengths.buffer
     name == LIST_BUFFER && plot.way == FARTHEST_FIRST && return core.orderings[plot.ordering].list
+    name == LIST_BUFFER && chooses_points(plot) && return core.searches[plot.search].list
+    name == BLOCKS_BUFFER && return core.searches[plot.search].blocks
     name == DISTANCES_BUFFER && return core.orderings[plot.ordering].distances
     name == LIST_BUFFER && return which == 1 || plot.selection.is_sorted ? plot.selection.lists[1] : plot.selection.lists[2]
     name == FARTHEST_BUFFER && return core.farthest
     name == BITS_BUFFER && return plot.selection.bits
     name == LIMITS_BUFFER && return LIMITS_FOUND
-    ## The buffer `blocks` of a line has the pixels of markers.
-    return is_as_pixels(plot) ? core.figure.plots[plot.holder].selection.blocks : plot.selection.blocks
+    return core.figure.plots[plot.holder].selection.pixels_buffer
 end
 
 # The fewest pieces of an opaque plot whose colors replace those behind them, so that the graphics card can skip its hidden layers. The other plots share their shader with
@@ -1050,7 +1054,8 @@ end
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last frame, or those that are missing.
 @noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
-    is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
+    chooses_points(plot) && return draw_fewer!(core, plot)
+    is_first = pass == HIDING_PASS
     pipeline, group = plot.pipeline, plot.group
     offset = is_first ? 0 : 20
     is_first || (group = selection.rest)

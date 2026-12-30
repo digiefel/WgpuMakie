@@ -91,7 +91,7 @@
 # ## Lines with fewer points
 #
 # A line without transparency that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses,
-# if it has enough points to gain from it: see `fewest_thinned`. For that, the color and the width have to be the same all along the line,
+# however many points it has: see "Lines with fewer points" below for how one computation chooses those of all lines. For that, the color and the width have to be the same all along the line,
 # because the points that are left out would take theirs with them. It also can't have dashes, because they follow the length through all points.
 
 # ## Plots from the newest piece on
@@ -567,16 +567,12 @@ function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
-    count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : fewest_thinned(core, scene)):MOST_PIECES || return false
+    ## A line that is shorter than the smallest block has no point to leave out.
+    max(core.fewest_pieces, SMALLEST_BLOCK) <= count_pieces(core, plot) + 1 < most_slots(core) || return false
     has_one_look(plot) && can_hide(core, plot) || return false
     m = plot_to_picture(scene, plot)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
 end
-
-# The fewest points of a line that is drawn with fewer. `thinning.wgsl` leaves out points of a block of 16 that is narrower than half a pixel. If
-# the points of a line are spread evenly over the longer side of its scene, that takes more than 32 points for each pixel of that side. A line
-# with fewer points pays for the computation in each frame, 4 dispatches and 7 kB, and nearly all its points are drawn anyway.
-fewest_thinned(core::At{Core}, scene::At{Scene}) = max(2, unsafe_trunc(Int, 32 * core.px * max(scene.area[3], scene.area[4])) + 2)
 
 # Whether all points of a line have the same color and width, and no dashes. The color between two of the points that are drawn would be wrong
 # if those that are left out had other colors.
@@ -584,9 +580,8 @@ has_one_look(plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plot
 
 # ## What the computations need
 
-# Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
-const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 8 * 341
-const MOST_LISTED = 2^20             # as in `lists.wgsl`
+# Pieces are tested in groups of 1024, as in `lists.wgsl`.
+const TESTED = 1024
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -647,12 +642,11 @@ list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST
 farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, sampled(core), (Binding(core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
-has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST || chooses_points(plot)
+has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST && plot.way != WITH_FEWER_POINTS
 # Whether the plot is a line that is drawn with the points that `thinning.wgsl` chooses.
 chooses_points(plot::At{Plot}) = plot.way == WITH_FEWER_POINTS || plot.way == NEWEST_FIRST && plot.has_fewer_points
 @noinline function make_lists!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
-    list, is_line = core.commands, chooses_points(plot)
-    count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
+    list, count = core.commands, count_pieces(core, plot)
     scene = core.figure.scenes[plot.scene]
     pixels = is_as_pixels(plot) ? shape_of(pixels_of(core, scene)) : 0
     is_sorted_now = plot.way == IN_PARTS && is_sorted(plot)
@@ -660,16 +654,14 @@ chooses_points(plot::At{Plot}) = plot.way == WITH_FEWER_POINTS || plot.way == NE
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
-    has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
+    has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.pixels_buffer == selection.pixels_buffer
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
-    ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
-    listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
-    buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
+    buffer!(list, selection.lists[1], has_list ? 4 * (1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE | READ_BACK)
-    has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
+    buffer!(list, selection.pixels_buffer, 4 * numbers, STORAGE | READ_BACK)
+    has_pixels && write_whole!(list, selection.pixels_buffer, 4 * (numbers - 2), (1, 1))
     return true
 end
 
@@ -685,9 +677,6 @@ end
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
-    elseif chooses_points(plot)
-        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
-        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
         tests = test_features(plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
@@ -719,14 +708,14 @@ end
 const PIXELS = 1   # as in `Scene` in `common.wgsl`
 
 @noinline function drop_selection!(list, selection::At{Selection})
-    foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
+    foreach(id -> drop_buffer!(list, id), (selection.bits, selection.pixels_buffer, selection.lists..., selection.draws))
     foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.rest))
     selection.count = 0
     return nothing
 end
 
 # The buffers of a large plot that is hidden would take as much memory as its points. The graphics card fills them anew when the plot shows again.
-is_hidden_and_large(plot::At{Plot}) = !plot.visible && has_selection(plot)
+is_hidden_and_large(plot::At{Plot}) = !plot.visible && (has_selection(plot) || chooses_points(plot))
 function forget_selection!(core::At{Core}, plot::At{Plot})
     plot.selection.count == 0 && return nothing
     drop_selection!(core.commands, plot.selection)
@@ -748,19 +737,144 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
     return nothing
 end
 
-# Choose the points of each line that is drawn with fewer, if it changed or moved on the screen.
+# ### Lines with fewer points
+#
+# All lines that are drawn with fewer points share the buffers of a *search*, in which each line has a row of slots: see `thinning.wgsl`. So three
+# computations choose the points of all of them, however many lines the figure has. A line stays at its place until a line comes, goes or outgrows its
+# slots. Then all lines get new places. A figure has a second search only if its lines have more slots than fit into a buffer.
+
+# The blocks of 16 slots, and how many bytes the blocks of 4096 slots take, as in `thinning.wgsl`.
+const SMALLEST_BLOCK, SLOTS_IN_BLOCK, BLOCK_BYTES = 16, 4096, 16 * 341
+const LINE_WORDS = 12
+const SEARCH_BINDINGS = (Binding(READS_BUFFER, COMPUTING), Binding(READS_BUFFER, COMPUTING), ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 3)...)
+search_pipeline!(core::At{Core}) = shared_pipeline!(core, THINNING, CHOOSES, SEARCH_BINDINGS)
+# The list has 4 bytes for each slot, and a computation at most 65535 groups.
+most_slots(core::At{Core}) = min(core.largest_buffer ÷ 4, 65535TESTED) & ~(SLOTS_IN_BLOCK - 1)
+is_searched(scene::At{Scene}, plot::At{Plot}) = scene.visible && plot.visible && chooses_points(plot)
+# How many times 64 slots a line needs: one for each point, and one for the number of those that are chosen.
+needed_slots(core::At{Core}, plot::At{Plot}) = cld(count_pieces(core, plot) + 2, 64)
+# In how many blocks of 4096 slots the line is.
+parts_of(plot::At{Plot}) = ((first, count) = 64 .* plot.slots; cld(first + count, SLOTS_IN_BLOCK) - first ÷ SLOTS_IN_BLOCK)
+
+# Give each line its slots, unless all have them already.
+@noinline function place_lines!(core::At{Core}, figure::At{Figure})
+    count, is_placed = 0, core.searched == figure
+    for i in figure.order, k in figure.scenes[i].plots
+        plot = figure.plots[k]
+        is_searched(figure.scenes[i], plot) || continue
+        count += 1
+        is_placed &= plot.line == count && needed_slots(core, plot) <= plot.slots[2] <= 2needed_slots(core, plot)
+    end
+    is_placed && count == core.searched_lines || place_anew!(core, figure)
+    ## The figure between two others gets all values anew for each moment.
+    for i in figure.order, k in figure.scenes[i].plots
+        plot = figure.plots[k]
+        is_searched(figure.scenes[i], plot) || continue
+        foreach(n -> set_value!(plot, KINDS[plot.kind].roles.slots, n, Float32(plot.slots[n])), 1:2)
+    end
+    return nothing
+end
+function place_anew!(core::At{Core}, figure::At{Figure})
+    drop_searches!(core)
+    foreach(plot -> (plot.line = 0), figure.plots)
+    core.searched = figure
+    core.placings += 1
+    for i in figure.order, k in figure.scenes[i].plots
+        plot = figure.plots[k]
+        is_searched(figure.scenes[i], plot) || continue
+        needed, count = needed_slots(core, plot), plot.slots[2]
+        ## A line that has changed its length may do so again, so it gets some room.
+        fits = needed <= count <= 2needed
+        count = count == 0 ? needed : fits ? count : min(needed + needed ÷ 4, most_slots(core) ÷ 64)
+        if isempty(core.searches) || 64 * (core.searches[length(core.searches)].slots + count) > most_slots(core)
+            push!(core.searches, new!(core.region, Search(core.searched_lines, 0, 0, Items{UInt32}(core.region), false, ntuple(_ -> new_id!(core), Val(6))...)))
+        end
+        search = core.searches[length(core.searches)]
+        core.searched_lines += 1
+        plot.search, plot.line, plot.slots = length(core.searches), core.searched_lines, (search.slots, count)
+        search.slots += count
+        search.lines += 1
+        plot.changed = true
+    end
+    list = core.commands
+    for search in core.searches
+        groups = cld(64 * search.slots, TESTED)
+        buffer!(list, search.table, 4LINE_WORDS * search.lines, STORAGE)
+        buffer!(list, search.blocks, BLOCK_BYTES * cld(groups * TESTED, SLOTS_IN_BLOCK), STORAGE)
+        buffer!(list, search.bits, 4 * 33 * groups, STORAGE)
+        buffer!(list, search.list, 4 * 64 * search.slots, STORAGE)
+        buffer!(list, search.draws, 16 * search.lines, STORAGE | INDIRECT | READ_BACK)
+        group!(list, search.group, search_pipeline!(core), search.table, search.blocks, search.bits, search.list, search.draws)
+    end
+    return nothing
+end
+@noinline function drop_searches!(core::At{Core})
+    for search in core.searches
+        foreach(id -> drop_buffer!(core.commands, id), (search.table, search.blocks, search.bits, search.list, search.draws))
+        drop_group!(core.commands, search.group)
+        give_back!(search.words)
+        give_back!(core.region, search)
+    end
+    empty!(core.searches)
+    core.searched, core.searched_lines = At{Figure}(0), 0
+    return nothing
+end
+
+# Choose the points of the lines that changed or moved on the screen.
 @noinline function choose_points!(core::At{Core})
-    figure, list, started = core.figure, core.commands, false
+    figure, list, has_changed = core.figure, core.commands, false
+    for search in core.searches
+        empty!(search.words)
+        search.has_changed = false
+    end
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
-        chooses_points(plot) && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
-        kind, selection = KINDS[plot.kind], plot.selection
-        started || compute!(list)
-        started = true
-        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
-        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
-        dispatch_lists!(core, selection)
+        is_searched(scene, plot) || continue
+        search = core.searches[plot.search]
+        changed = (scene.changed || plot.changed) && is_drawn(core, scene, plot)
+        add!(search.words, line_words(core, scene, plot, changed))
+        search.has_changed |= changed
+        has_changed |= changed
     end
+    has_changed || return nothing
+    foreach(search -> search.has_changed && write_words!(list, search.table, search.words), core.searches)
+    compute!(list)
+    for i in figure.order, k in figure.scenes[i].plots
+        scene, plot = figure.scenes[i], figure.plots[k]
+        is_searched(scene, plot) && plot.changed && is_drawn(core, scene, plot) || continue
+        kind, group = KINDS[plot.kind], new_id!(core)
+        pipeline = pipeline_for!(core, plot, kind, THINNING, BLOCKS)
+        group!(list, group, pipeline, resources!(core, plot, kind, BLOCKS))
+        dispatch!(list, pipeline, group, parts_of(plot))
+        drop_group!(list, group)
+    end
+    for search in core.searches
+        search.has_changed || continue
+        groups = cld(64 * search.slots, TESTED)
+        for (step, count) in enumerate((groups, 1, groups))
+            dispatch!(list, search_pipeline!(core), search.group, count, step)
+        end
+    end
+    return nothing
+end
+# What `thinning.wgsl` knows of a line: its slots, and which part of it shows.
+function line_words(core::At{Core}, scene::At{Scene}, plot::At{Plot}, changed::Bool)
+    kind = KINDS[plot.kind]
+    area = place(core, scene.area)
+    seen = on_screen(core, area)
+    m = times(cut(camera(scene, space_of(plot, kind.roles.space)), area, seen), model_of(plot))
+    sides, scale, origin = (seen[3], seen[4]), (m[1], m[6]), (m[13], m[14])
+    ## Two pixels more than the width of the line, on each side.
+    edge = 1 .+ 2 .* (2 + core.px * Float64(value_of(plot, kind, kind.roles.width))) ./ sides
+    a, b = (.-edge .- origin) ./ scale, (edge .- origin) ./ scale
+    shown = (min.(a, b)..., max.(a, b)..., (0.5 .* sides .* abs.(scale))...)
+    first, count = 64 .* plot.slots
+    return words((first, count_pieces(core, plot) + 1, corners_of(core, plot, kind), changed, map(Float32, shown), count, 0))
+end
+# Draw a line with the points that were chosen.
+function draw_fewer!(core::At{Core}, plot::At{Plot})
+    search = core.searches[plot.search]
+    draw_indirect!(core.commands, plot.pipeline, plot.group, search.draws, 16 * (plot.line - search.before - 1))
     return nothing
 end
 
@@ -943,7 +1057,7 @@ end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
             ## Some markers have a square that counts: see `shapes.wgsl`.
             if plot.has_fewer_points
-                draw_indirect!(list, plot.pipeline, plot.group, plot.selection.draws, 0)
+                draw_fewer!(core, plot)
             else
                 draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
             end
@@ -991,7 +1105,7 @@ end
 
 # Start to compute for each tile in the list of `pixels.wgsl`.
 function count_tiles!(core::At{Core}, scene::At{Scene}, holder::At{Plot})
-    copy!(core.commands, holder.selection.blocks, 4 * (numbers_as_pixels(core, scene, holder) - 3), holder.selection.lists[2], 12)
+    copy!(core.commands, holder.selection.pixels_buffer, 4 * (numbers_as_pixels(core, scene, holder) - 3), holder.selection.lists[2], 12)
     compute!(core.commands)
 end
 # Write the markers `FastPixel()` into their pixels, if one of the plots that share them changed or moved on the screen.

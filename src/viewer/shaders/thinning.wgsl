@@ -17,34 +17,48 @@
 // A flat end of the line can move by less than half the line's width: with all its points, the round joints of the last short segments
 // reach past the end, and with fewer points the end is where `cap` puts it.
 //
+// A figure can have a thousand lines, and each start of a computation takes time. So all lines share their buffers, and one computation chooses the points
+// of all of them. Each line has a row of *slots*, one for each of its points and at least one more. The blocks are cut from the slots:
+//
+//     slots       0            1024         2048                      6144
+//     lines       │ line 1     │ line 2     │ line 3                  │
+//     blocks      │ 16 slots each: every one belongs to a single line │
+//                 │ 4096 slots: three lines  │ 4096: line 3 and none  │     a block that several lines share is always cut
+//
 // The blocks stay as long as the points do (`BLOCKS`). The choice is new for each zoom or pan (`CHOOSES`).
 
-// A block in the buffer. The box around ten million points would take much memory, so there are only the numbers of the points at its ends, counted from the start of
-// the 4096 points: the left and the right one, and the lower and the upper one, each in 12 bits.
-struct Block { x: u32, y: u32 }
-// The highest bit of `x` says that a point of the block is missing, which cuts the line, and the next one that all are.
+// A block in the buffer.
+struct Block {
+  // The left and lower side of the box around its points.
+  low: vec2f,
+  // Its width and height, each in the upper 16 bits of a decimal number, rounded up. `GAP` is the sign of the height.
+  size: u32,
+  // Which of its smallest blocks has the point at the left, the right, the lower and the upper end, 8 bits for each. A smallest block has the points themselves.
+  ends: u32,
+}
+// A point of the block is missing, which cuts the line.
 const GAP = 0x80000000u;
-const EMPTY = 0x40000000u;
 struct Box {
   // The box around the points, without those that are missing.
   low: vec2f,
   high: vec2f,
-  // The numbers of the points at the left, the right, the lower and the upper end.
   ends: vec4u,
   has_gap: bool,
 }
-// `block` is one of the 4096 points from `start` on.
-fn box_of(block: Block, start: u32) -> Box {
-  let has_gap = (block.x & GAP) != 0;
-  let ends = start + vec4u(block.x & 4095, (block.x >> 12) & 4095, block.y & 4095, block.y >> 12);
-  if ((block.x & EMPTY) != 0) { return Box(vec2f(1e38), vec2f(-1e38), ends, has_gap); }
-  return Box(vec2f(position_at(ends.x).x, position_at(ends.z).y), vec2f(position_at(ends.y).x, position_at(ends.w).y), ends, has_gap);
+// The box around no points.
+const NO_POINTS = Box(vec2f(1e38), vec2f(-1e38), vec4u(0), false);
+fn box_of(block: Block) -> Box {
+  let size = bitcast<vec2f>(vec2u(block.size << 16, block.size) & vec2u(0x7fff0000));
+  let high = select(block.low + size, NO_POINTS.high, block.low.x == NO_POINTS.low.x);
+  return Box(block.low, high, (vec4u(block.ends) >> vec4u(0, 8, 16, 24)) & vec4u(255), (block.size & GAP) != 0);
 }
-// Of 4096 points: 256 blocks of 16, then 64 of 64, 16 of 256, 4 of 1024 and one of all.
-const POINTS = 4096u;
+// Of 4096 slots: 256 blocks of 16, then 64 of 64, 16 of 256, 4 of 1024 and one of all.
+const SLOTS = 4096u;
 const BLOCKS_EACH = 341u;
-// Where the blocks of 16 * 4^level points begin.
+// Where the blocks of 16 * 4^level slots begin.
 fn level_start(level: u32) -> u32 { return (1024u - (1024u >> (2 * level))) / 3; }
+// The place of the block of this level that has the slots from 16 * `leaf` on.
+fn block_at(leaf: u32, level: u32) -> u32 { return BLOCKS_EACH * (leaf / 256) + level_start(level) + ((leaf % 256) >> (2 * level)); }
 
 //#if BLOCKS
 fn joined(a: Box, b: Box) -> Box {
@@ -54,85 +68,163 @@ fn joined(a: Box, b: Box) -> Box {
   return Box(select(a.low, b.low, lower), select(a.high, b.high, higher), ends, a.has_gap || b.has_gap);
 }
 fn block_of(box: Box) -> Block {
-  let ends = box.ends & vec4u(4095);
-  return Block(ends.x | (ends.y << 12) | select(0u, GAP, box.has_gap) | select(0u, EMPTY, box.low.x > box.high.x), ends.z | (ends.w << 12));
+  let size = min((bitcast<vec2u>(max(box.high - box.low, vec2f(0))) + 0xffff) >> vec2u(16), vec2u(0x7f7f));
+  return Block(box.low, size.x | (size.y << 16) | select(0u, GAP, box.has_gap), box.ends.x | (box.ends.y << 8) | (box.ends.z << 16) | (box.ends.w << 24));
 }
+// The first slot of the line, and the one after its last.
+fn own_slots() -> vec2u { return 64 * vec2u(u32(plot.slots.x), u32(plot.slots.x + plot.slots.y)); }
+fn is_within(first: u32, size: u32) -> bool { return first >= own_slots().x && first + size <= own_slots().y; }
 
 @compute @workgroup_size(256) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let start = POINTS * group.x;
-  let own = BLOCKS_EACH * group.x;
-  var box = Box(vec2f(1e38), vec2f(-1e38), vec4u(0), false);
-  for (var i = start + 16 * local; i < min(start + 16 * local + 16, position_count()); i++) {
-    let p = position_at(i);
-    if (is_point(p)) { box = joined(box, Box(p.xy, p.xy, vec4u(i), false)); } else { box.has_gap = true; }
-  }
-  blocks[own + local] = block_of(box);
-  var count = 256u;
-  var first = own;
-  while (count > 1) {
-    storageBarrier();
-    let next = first + count;
-    count = count / 4;
-    if (local < count) {
-      let from_block = first + 4 * local;
-      box = box_of(blocks[from_block], start);
-      for (var i = 1u; i < 4; i++) { box = joined(box, box_of(blocks[from_block + i], start)); }
-      blocks[next + local] = block_of(box);
+  let start = own_slots().x;
+  let from_slot = SLOTS * (start / SLOTS + group.x);
+  var box = NO_POINTS;
+  if (is_within(from_slot + 16 * local, 16)) {
+    let first = from_slot + 16 * local - start;
+    for (var i = first; i < min(first + 16, position_count()); i++) {
+      let p = position_at(i);
+      if (is_point(p)) { box = joined(box, Box(p.xy, p.xy, vec4u(i - first), false)); } else { box.has_gap = true; }
     }
-    first = next;
+    blocks[block_at(from_slot / 16 + local, 0)] = block_of(box);
+  }
+  for (var level = 1u; level < 5; level++) {
+    storageBarrier();
+    let leaves = 1u << (2 * level);
+    let first = from_slot + 16 * leaves * local;
+    if (local >= 256 / leaves || first >= own_slots().y || first + 16 * leaves <= start) { continue; }
+    // A block that other lines share has a gap and is as large as can be.
+    box = Box(vec2f(-1e38), vec2f(1e38), vec4u(0), true);
+    if (is_within(first, 16 * leaves)) {
+      box = NO_POINTS;
+      for (var k = 0u; k < 4; k++) {
+        var part = box_of(blocks[block_at(first / 16 + k * leaves / 4, level - 1)]);
+        part.ends = k * leaves / 4 + select(part.ends, vec4u(0), level == 1);
+        box = joined(box, part);
+      }
+    }
+    blocks[block_at(first / 16, level)] = block_of(box);
   }
 }
 //#end
 
 //#if CHOOSES
-const NARROW = 0.5;
-// The part of the line that shows, with room for the width of the line, and the pixels of a unit of the data. `large.jl` draws all points
-// if the camera turns the line.
-struct Shown {
+// Three steps follow each other. Each works on *groups* of 1024 slots:
+//
+//     CHOOSE    choose the points, a bit for each slot, and count them    slots 0 to 1023: 9     1024 to 2047: 5     2048 to 3071: 4
+//     ADD       add up the counts of the groups before in the same line                    0                   9                   0     line 2 begins at 2048
+//     WRITE     each group writes the points of its slots from there on
+//
+// One shader does all three, and the number of rows of workgroups tells it the step.
+const CHOOSE = 1u;
+const ADD = 2u;
+
+struct Line {
+  // Its first slot, its number of points, and the corners of a segment.
+  start: u32,
+  count: u32,
+  corners: u32,
+  // Whether the line or its scene changed since the last frame. Otherwise the choice stays.
+  has_changed: u32,
+  // The part of the line that shows, with room for its width, in the units of the data, and the pixels of such a unit.
   low: vec2f,
   high: vec2f,
   scale: vec2f,
+  // The number of its slots.
+  slots: u32,
 }
-fn shown_part() -> Shown {
-  let origin = to_clip(vec3f(0)).xy;
-  let unit = vec2f((scene.to_clip[u32(plot.space)] * plot.model[0]).x, (scene.to_clip[u32(plot.space)] * plot.model[1]).y);
-  let edge = 1 + 2 * (2 + scene.px * plot.width) / scene.size;
-  let a = (-edge - origin) / unit;
-  let b = (edge - origin) / unit;
-  return Shown(min(a, b), max(a, b), 0.5 * scene.size * abs(unit));
+@group(0) @binding(0) var<storage, read> lines: array<Line>;
+@group(0) @binding(1) var<storage, read> blocks: array<Block>;
+// 32 words of bits for each group, then one sum for each.
+@group(0) @binding(2) var<storage, read_write> bits: array<u32>;
+// From the first slot of each line on: how many of its points are chosen, and then their numbers.
+@group(0) @binding(3) var<storage, read_write> list: array<u32>;
+// The arguments of the draw command of each line.
+@group(0) @binding(4) var<storage, read_write> draws: array<vec4u>;
+
+fn sum_at(group: u32) -> u32 { return 32 * (arrayLength(&bits) / 33) + group; }
+
+// The line that has this slot. The slots after the last line count as its own.
+fn line_at(slot: u32) -> u32 {
+  var first = 0u;
+  var end = arrayLength(&lines);
+  while (end - first > 1) {
+    let middle = (first + end) / 2;
+    if (lines[middle].start <= slot) { first = middle; } else { end = middle; }
+  }
+  return first;
 }
 
-// The bits of the 32 points from `start` on, if the point `i` is one of them.
-fn bit_of(i: u32, start: u32) -> u32 { return select(0u, 1u << (i - start), i >= start && i < start + 32); }
+const NARROW = 0.5;
+// The bit of `slot` in the word for the 32 slots from `start` on, if it is one of them.
+fn bit_of(slot: u32, start: u32) -> u32 { return select(0u, 1u << (slot - start), slot >= start && slot < start + 32); }
 
-// The bits of the 16 points in the smallest block `leaf`, for the word of 32 points that begins at `start`.
-fn chosen(leaf: u32, start: u32, shown: Shown) -> u32 {
-  let own = BLOCKS_EACH * (leaf / 256);
-  let place = leaf % 256;
-  let last_point = position_count() - 1;
+// The bits of the 16 slots from 16 * `leaf` on, in the word for the 32 slots that begins at `start`.
+fn chosen(leaf: u32, start: u32, line: Line) -> u32 {
+  let last_slot = line.start + line.count - 1;
+  if (16 * leaf > last_slot) { return 0; }
+  let own = box_of(blocks[block_at(leaf, 0)]);
   for (var level = 4i; level >= 0; level--) {
-    let box = box_of(blocks[own + level_start(u32(level)) + (place >> (2 * u32(level)))], POINTS * (leaf / 256));
-    let size = 16u << (2 * u32(level));
-    let first = (16 * leaf) & ~(size - 1);
-    let ends = bit_of(first, start) | bit_of(min(first + size - 1, last_point), start);
+    let box = box_of(blocks[block_at(leaf, u32(level))]);
+    let leaves = 1u << (2 * u32(level));
+    let first = 16 * (leaf & ~(leaves - 1));
+    let sides = bit_of(first, start) | bit_of(min(first + 16 * leaves - 1, last_slot), start);
     // The line between two points of a block stays inside its box.
-    if (any(box.low > shown.high) || any(box.high < shown.low)) { return ends; }
-    let narrow = (box.high - box.low) * shown.scale < vec2f(NARROW);
-    if (!box.has_gap && narrow.x) { return ends | bit_of(box.ends.z, start) | bit_of(box.ends.w, start); }
-    if (!box.has_gap && narrow.y) { return ends | bit_of(box.ends.x, start) | bit_of(box.ends.y, start); }
+    if (any(box.low > line.high) || any(box.high < line.low)) { return sides; }
+    let narrow = (box.high - box.low) * line.scale < vec2f(NARROW);
+    if (box.has_gap || !any(narrow)) { continue; }
+    // The two points at its ends in the other direction, if they are among these 16.
+    let points = 16 * leaf + select(own.ends.xy, own.ends.zw, narrow.x);
+    let is_here = select(box.ends.xy, box.ends.zw, narrow.x) == vec2u(leaf % leaves);
+    return sides | select(0u, bit_of(points.x, start), level == 0 || is_here.x) | select(0u, bit_of(points.y, start), level == 0 || is_here.y);
   }
   // All points of the block.
-  let points = min(16u, last_point + 1 - 16 * leaf);
-  return ((1u << points) - 1) << (16 * leaf - start);
+  return ((1u << min(16u, last_slot + 1 - 16 * leaf)) - 1) << (16 * leaf - start);
 }
 
-@compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let word = 32 * group.x + local;
-  let start = 32 * word;
-  let shown = shown_part();
-  var chosen_points = 0u;
-  if (start < position_count()) { chosen_points = chosen(2 * word, start, shown); }
-  if (start + 16 < position_count()) { chosen_points |= chosen(2 * word + 1, start, shown); }
-  bits[word] = chosen_points;
+// How many points each word of the group has. The highest bit says that a line begins there, or somewhere in the group in case of its sum.
+var<workgroup> counts: array<u32, 32>;
+const BEGINS = 0x80000000u;
+
+@compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
+  if (id.y > 0) { return; }
+  let word = 32 * id.x + local;
+  if (workgroups.y == CHOOSE) {
+    let line = lines[line_at(32 * word)];
+    if (line.has_changed > 0) { bits[word] = chosen(2 * word, 32 * word, line) | chosen(2 * word + 1, 32 * word, line); }
+    counts[local] = countOneBits(bits[word]) | select(0u, BEGINS, line.start == 32 * word);
+    workgroupBarrier();
+    if (local == 0) {
+      var sum = 0u;
+      for (var k = 0u; k < 32; k++) { sum = select(sum + counts[k], counts[k], counts[k] >= BEGINS); }
+      bits[sum_at(id.x)] = sum;
+    }
+  } else if (workgroups.y == ADD) {
+    if (local > 0) { return; }
+    var before = 0u;
+    for (var group = 0u; group < arrayLength(&bits) / 33; group++) {
+      let own = bits[sum_at(group)];
+      bits[sum_at(group)] = before;
+      before = select(before + own, own & ~BEGINS, own >= BEGINS);
+    }
+  } else {
+    write_points(id.x, word);
+  }
+}
+
+fn write_points(group: u32, word: u32) {
+  let number = line_at(32 * word);
+  let line = lines[number];
+  if (line.has_changed == 0 || 32 * word >= line.start + line.slots) { return; }
+  var before = select(bits[sum_at(group)], 0, line.start >= 1024 * group);
+  for (var k = max(32 * group, line.start / 32); k < word; k++) { before += countOneBits(bits[k]); }
+  for (var rest = bits[word]; rest != 0; rest &= rest - 1) {
+    list[line.start + 1 + before] = 32 * word + firstTrailingBit(rest) - line.start;
+    before++;
+  }
+  // The last word knows how many there are.
+  if (32 * word + 32 == line.start + line.slots) {
+    list[line.start] = before;
+    draws[number] = vec4u(line.corners, max(before, 1) - 1, 0, 0);
+  }
 }
 //#end

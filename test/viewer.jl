@@ -1392,19 +1392,40 @@ end
     end
 end
 
-@testset "A line is drawn with fewer points if it has more than 32 points for each pixel of its axis" begin
-    drawn_of(points) = begin
+@testset "Lines keep their shape while others come, go and change" begin
+    random = Makie.Random.Xoshiro(1)
+    noise(count, height) = Point2f.(range(0, 1; length = count), height .+ 0.3f0 .* randn(random, Float32, count))
+    fig = Figure(size = (400, 300))
+    axes = [Axis(fig[1, i]; limits = (0, 1, 0, 10)) for i in 1:2]
+    ## Lines of all lengths around the sizes of the blocks.
+    lengths = (2, 15, 16, 17, 62, 63, 64, 1000, 4095, 4096, 4097, 20_000)
+    lines = [lines!(axes[1 + i % 2], noise(count, 0.8i)) for (i, count) in enumerate(lengths)]
+    fewer, all_points = OpenViewer(fig, 0), OpenViewer(fig, typemax(Int))
+    changes = ["the first frame" => () -> nothing, "a zoom of one axis" => () -> limits!(axes[1], 0.3, 0.32, 0, 10), "a line comes" => () -> push!(lines, lines!(axes[1], noise(3000, 5))),
+        "a line grows" => () -> (lines[8][1] = noise(9000, 6)), "a line gets shorter" => () -> (lines[12][1] = noise(100, 9)), "a line moves" => () -> translate!(lines[10], 0.1, -1, 0),
+        "a line hides" => () -> (lines[11].visible = false), "a line goes" => () -> delete!(axes[2], lines[9]), "a line shows again" => () -> (lines[11].visible = true),
+        "new points" => () -> (lines[7][1] = noise(64, 2)), "a gap" => () -> (points = noise(4096, 3); points[2000] = Point2f(NaN); lines[10][1] = points)]
+    for (name, change!) in changes
+        @testset "$name" begin
+            change!()
+            seen, expected = draw!(fewer, fig), draw!(all_points, fig)
+            @test count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
+        end
+    end
+end
+
+@testset "The number of computations for a frame does not grow with the number of lines" begin
+    function count_computations(lines)
         fig = Figure(size = (300, 200))
-        ax = Axis(fig[1, 1]; limits = (0, 1, -3, 3))
-        lines!(ax, range(0.5, 0.52; length = points), randn(Float32, points))
+        ax = Axis(fig[1, 1])
+        foreach(i -> lines!(ax, 1:1000, i .+ rand(1000)), 1:lines)
         viewer = OpenViewer(fig, 0)
         draw!(viewer, fig)
-        count_drawn(viewer)
+        limits!(ax, 100, 900, 0, 5)
+        ViewerCore.read!(viewer.core, copy(describe!(viewer.description, fig)))
+        return count("DISPATCH", repr("text/plain", ViewerCore.draw!(viewer.core, 300, 200, 1.0f0)))
     end
-    ## The axis is less than 300 pixels wide, so 20,000 points are more than 32 for each pixel.
-    drawn, _ = only(drawn_of(20_000))
-    @test 0 < drawn < 200
-    @test isempty(drawn_of(1000))
+    @test count_computations(1) == count_computations(50) > 0
 end
 
 @testset "The core works without a graphics card and never gets a large array" begin

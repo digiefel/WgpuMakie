@@ -22,9 +22,12 @@ function draw!(viewer::OpenViewer, fig)
 end
 
 # How many pieces the graphics card drew of each plot that leaves out some: the visible ones, and those that were missing. The card has
-# these numbers in a buffer, so a shader shows each of the ten numbers as the color of a pixel.
+# these numbers in a buffer, so a shader shows each number as the color of a pixel.
 function count_drawn(viewer::OpenViewer)
-    id, shown = 0x00ffff00, Desktop.Picture(DEVICE, 10, 1)
+    id = 0x00ffff00
+    core = ViewerCore.core_of(viewer.core)
+    lines = sum(search -> search.lines, core.searches; init = 0)
+    shown = Desktop.Picture(DEVICE, max(10, 4lines), 1)
     list = ViewerCore.Commands()
     ViewerCore.pipeline!(list, id, """
         @group(0) @binding(0) var<storage, read> numbers: array<u32>;
@@ -32,14 +35,25 @@ function count_drawn(viewer::OpenViewer)
         @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f { return unpack4x8unorm(numbers[u32(at.x)]); }
         """, (ViewerCore.Binding(ViewerCore.READS_BUFFER, ViewerCore.FRAGMENT),); targets = (ViewerCore.Target(ViewerCore.SCREEN_FORMAT, ViewerCore.REPLACE),))
     Desktop.run!(viewer.figure, shown, list.words)
-    return map(filter(plot -> plot.exists && plot.selection.count > 0, collect(ViewerCore.core_of(viewer.core).states[1].plots))) do plot
+    function read_numbers(buffer)
         list = ViewerCore.Commands()
-        ViewerCore.group!(list, id, id, plot.selection.draws)
+        ViewerCore.group!(list, id, id, buffer)
         ViewerCore.render!(list, ViewerCore.Attachment(ViewerCore.SCREEN; clear = (0.0f0, 0.0f0, 0.0f0, 0.0f0)))
         ViewerCore.draw!(list, id, id, 4)
         ViewerCore.finish!(list)
         Desktop.run!(viewer.figure, shown, list.words)
-        numbers = reinterpret(UInt32, vec(Desktop.pixels(shown)))
-        return Int.((numbers[2], numbers[7]))
+        return Int.(reinterpret(UInt32, vec(Desktop.pixels(shown))))
     end
+    drawn = Tuple{Int, Int}[]
+    for plot in core.states[1].plots
+        plot.exists || continue
+        if plot.selection.count > 0
+            numbers = read_numbers(plot.selection.draws)
+            push!(drawn, (numbers[2], numbers[7]))
+        elseif plot.line > 0
+            search = core.searches[plot.search]
+            push!(drawn, (read_numbers(search.draws)[4 * (plot.line - search.before) - 2], 0))
+        end
+    end
+    return drawn
 end
