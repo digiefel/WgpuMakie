@@ -8,6 +8,8 @@ fit(v) = (v .- minimum(v)) ./ (maximum(v) - minimum(v))
 # A random walk in the plane, of which few points can be left out, and a sine with noise, which has many points in each column of pixels.
 walk(n, j) = (r = Xoshiro(j); Point2f.(fit(cumsum(randn(r, n))), fit(cumsum(randn(r, n)))))
 wave(n, j) = (r = Xoshiro(j); [Point2f(x, 0.5 + 0.03mod1(j, 10) + 0.3sin(20x + j ÷ 10) + 0.05randn(r)) for x in range(0, 1; length = n)])
+# A sine without noise, as from a simulation: where it is flat, many points in a row lie within half a pixel.
+smooth(n, j) = [Point2f(x, 0.5 + 0.03mod1(j, 10) + 0.3sin(20x + j ÷ 10)) for x in range(0, 1; length = n)]
 median(x) = sort(x)[cld(length(x), 2)]
 
 function open_figure(n, k, axes, shape)
@@ -19,6 +21,8 @@ function open_figure(n, k, axes, shape)
     show!() = (bytes = copy(describe!(description, fig)); Desktop.tell!(drawing, bytes, description.new_arrays); Desktop.draw!(drawing, target, 2))
     return all, lines, target, show!
 end
+# The same, zoomed out until the lines take a fifth of the axis from left to right.
+pan_far!(all, i) = foreach(ax -> limits!(ax, -2 + 0.0005i, 3 + 0.0005i, 0.0005i, 0.95 + 0.0005i), all)
 pan!(all, i) = foreach(ax -> limits!(ax, 0.0005i, 0.95 + 0.0005i, 0.0005i, 0.95 + 0.0005i), all)
 
 version, results = ARGS
@@ -32,10 +36,11 @@ function measure(name, step!, target, show!)
     line = join((version, name, round.(1000 .* (median(times), minimum(times)); digits = 1)...), " | ")
     println(line); open(io -> println(io, line), results, "a")
 end
-for shape in (wave, walk), (k, n) in ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000), (100, 50_000), (10_000, 100))
+for (shape, move!, view) in ((wave, pan!, "pan"), (walk, pan!, "pan"), (smooth, pan!, "pan"), (wave, pan_far!, "pan zoomed out")), (k, n) in ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000), (100, 50_000))
     all, lines, target, show! = open_figure(n, k, 1, shape)
+    move!(all, 0)
     first = @elapsed (show!(); Desktop.pixels(target))
-    measure("$k x $n, $shape, pan, first frame $(round(1000first; digits = 1))", i -> pan!(all, i), target, show!)
+    measure("$k x $n, $shape, $view, first frame $(round(1000first; digits = 1))", i -> move!(all, i), target, show!)
     GC.gc()
 end
 let (all, lines, target, show!) = open_figure(1000, 1000, 100, wave)
