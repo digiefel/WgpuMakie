@@ -298,7 +298,7 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
         for (k, array) in enumerate(arrays)
             is_in(program.adds, k) || continue
             push!(resources, figure.arrays[array.number].buffer)
-            empty!(figure.arrays[array.number].nodes)
+            empty!(figure.arrays[array.number].blocks)
         end
         program.over == 0 || (pieces = length(figure.arrays[arrays[program.over].number]))
         pieces == 0 && continue
@@ -309,7 +309,7 @@ function run!(core::At{Core}, figure::At{Figure}, animation::At{Animation}, orde
             is_in(program.writes, k) || continue
             array, part = arrays[k], figure.arrays[arrays[k].number]
             ## Only the graphics card knows the new values.
-            empty!(part.nodes)
+            empty!(part.blocks)
             if is_in(in_place, k)
                 part.given += 1
                 part.is_first = part.is_copied = false

@@ -62,7 +62,7 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a line needs only some of its points, `list` has their count, and a number for each piece of 64: see `choose_copies!` in `large.jl`.
+// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
 fn point_count() -> u32 {
   //#if THINNED
   if (uses(THINNED)) { return list[0]; }
@@ -71,28 +71,7 @@ fn point_count() -> u32 {
 }
 fn point_number(i: u32) -> u32 {
   //#if THINNED
-  if (uses(THINNED)) {
-    let piece = list[1 + i / 64];
-    let level = (piece >> 28) & 7;
-    let number = piece & 0xfffffff;
-    if (level == 0) { return 64 * number + i % 64; }
-    // Four points of a block: its first and last, and between them the two at its ends in the direction in which it is longer.
-    let block = 16 * number + (i % 64) / 4;
-    let size = 4u << (2 * level);
-    let first = size * block;
-    let last = min(first + size, position_count()) - 1;
-    if (i % 4 == 0) { return first; }
-    if (i % 4 == 3) { return last; }
-    let inside = blocks[341 * (first / 4096) + (1024u - (1024u >> (2 * (level - 1)))) / 3 + block % (1024u >> (2 * level))];
-    let ends = select(vec2u(inside.y & 4095, inside.y >> 12), vec2u(inside.x & 4095, (inside.x >> 12) & 4095), piece >= 0x80000000u) + (first & ~4095u);
-    var low = min(ends.x, ends.y);
-    var high = max(ends.x, ends.y);
-    // If the first or the last point is at such an end, another point takes its place. No point may come twice, or its joint would be missing.
-    if (high >= last) { high = select((low + last) / 2, first + 2 * (last - first) / 3, low <= first); }
-    if (low <= first) { low = (first + high) / 2; }
-    low = clamp(low, first + 1, last - 2);
-    return select(clamp(high, low + 1, last - 1), low, i % 4 == 1);
-  }
+  if (uses(THINNED)) { return list[1 + i]; }
   //#end
   return i;
 }

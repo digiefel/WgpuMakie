@@ -327,7 +327,7 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")])
+const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")])
 const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
@@ -337,7 +337,7 @@ const PACKED_KINDS = [pack!(TABLE, kind) for kind in ALL_KINDS]
 const KINDS = pack!(TABLE, PACKED_KINDS)
 const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
+const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
 
 @eval @noinline table() = $(table_code(TABLE))
 
@@ -459,12 +459,11 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
     text!(bytes, COMMON, features)
     text!(bytes, body, features)
     ## The blocks of a line as they are, without the shader that makes them.
-    features & LIMITS != 0 && features & BLOCKS != 0 && text!(bytes, THINNING, LIMITS)
     features & TESTS != 0 && text!(bytes, features & MEASURES != 0 ? DISTANCES : features & SORTS != 0 ? SORTED : HIDDEN, features)
     return nothing
 end
 
-const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | LIMITS
+const COMPUTES = FIRST | SECOND | THIRD | TESTS | LIMITS
 # The parts of a shader that read an attribute, for a plot with these features. A shape that is drawn as plain triangles,
 # a circle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
@@ -496,7 +495,7 @@ end
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
-@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER
+@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER
 struct AddedBuffer
     name::BufferName
     access::Access
@@ -510,7 +509,7 @@ function added_buffers(features::Features)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, VERTEX | FRAGMENT),
         reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED | ORDERED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, THINNED, VERTEX), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
+        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)
@@ -524,9 +523,7 @@ function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == BITS_BUFFER && features & SOME_LARGE != 0 && return text!(bytes, t"bits: array<atomic<u32>>")
     name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
     name == DISTANCES_BUFFER && return text!(bytes, t"distances: array<atomic<u32>>")
-    name == LIMITS_BUFFER && return text!(bytes, t"limits: array<atomic<u32>>")
-    features & THINNED != 0 && return text!(bytes, t"blocks: array<vec2u>")
-    return text!(bytes, t"blocks: array<Block>")
+    return text!(bytes, t"limits: array<atomic<u32>>")
 end
 
 # Write the function that reads an attribute. If only some plots with the shader have it as an array, `bit` is its bit in `plot.has.y`. If only some give their

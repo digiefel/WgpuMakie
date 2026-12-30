@@ -12,19 +12,23 @@
 # The parts of a figure are its scenes, each a rectangle with a camera, its plots and its arrays. The bytes of an array go
 # straight from the message to the graphics card, and the core keeps only what it says here:
 
-# 16 blocks of a line: the box around them, and the width of the widest one and the height of the highest one.
-struct Node
+# A block of a line: its width and its height, and the numbers of the points at its left, right, lower and upper end. See "The coarser copies of a line" in `large.jl`.
+struct Block
+    sides::NTuple{2, UInt16}
+    ends::NTuple{4, UInt16}
+end
+struct Box
     low::NTuple{2, Float32}
     high::NTuple{2, Float32}
-    size::NTuple{2, Float32}
 end
 
 # An array on the graphics card. `size` is the number of its values, the two sides of a picture, or one side of a volume and
 # the product of the two others. `made` counts how often
 # its buffer was made anew, because the plots that use it then need the new one, and `given` how often it got new values. A `buffer` of 0 means that there is none.
 struct ArrayPart <: Record
-    # For the points of a line, what `choose_copies!` in `large.jl` knows of its coarser copies.
-    nodes::Items{Node}
+    # For the points of a line, what `choose_copies!` in `large.jl` knows of its blocks.
+    blocks::Items{Block}
+    boxes::Items{Box}
     buffer::UInt32
     source::Source
     size::NTuple{2, Int}
@@ -49,7 +53,7 @@ struct ArrayPart <: Record
     has_copies::Bool
 end
 ArrayPart(region::At{Region}, buffer, source, size, dims, bytes, made, is_between = false) =
-    ArrayPart(Items{Node}(region), buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false, false)
+    ArrayPart(Items{Block}(region), Items{Box}(region), buffer, source, size, dims, bytes, made, 0, false, 0, (0, 0, 0), false, is_between, false, false, false, false)
 ArrayPart(region::At{Region}) = ArrayPart(region, 0, ONE_VALUE, (0, 0), 0, 0, 0)
 Base.length(array::At{ArrayPart}) = array.size[1] * array.size[2]
 
@@ -73,6 +77,8 @@ struct Selection <: Record
     is_outdated::Bool
     # Whether the first list has the visible pieces by their places on the screen, and those that are missing first: see `sorted.wgsl`. Then there is no second list.
     is_sorted::Bool
+    # How many numbers the list of a line has room for.
+    room::Int
     bits::UInt32
     blocks::UInt32
     lists::NTuple{2, UInt32}
@@ -751,7 +757,7 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     end
     array.is_first = array.made == 0
     array.given += 1
-    empty!(array.nodes)
+    empty!(array.blocks)
     if array.buffer == 0 || array.bytes != bytes || array.is_kept || array.is_shared
         leave_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
@@ -780,7 +786,8 @@ function share_array!(core::At{Core}, state::Int, number::Int, from::Int, other:
     array.buffer, array.bytes, array.made = source.buffer, source.bytes, 1
     array.is_first = array.is_shared = array.is_waiting = true
     array.has_copies = source.has_copies
-    foreach(node -> push!(array.nodes, node), source.nodes)
+    foreach(block -> push!(array.blocks, block), source.blocks)
+    foreach(box -> push!(array.boxes, box), source.boxes)
     return true
 end
 
@@ -821,7 +828,7 @@ end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    selection = Selection(0, 0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+    selection = Selection(0, 0, false, false, 0, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
         new_id!(core))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, 0, 0, selection, Items{UInt32}(region), 0, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
