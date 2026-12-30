@@ -94,11 +94,14 @@ export class Host {
     Object.assign(this, { device, canvas, ready, fail, arrays: new Map(), buffers: new Map(), textures: new Map(), pipelines: new Map(), groups: new Map(), turn: 0, newest: new Map() })
     this.context = canvas.getContext('webgpu')
     this.format = navigator.gpu.getPreferredCanvasFormat()
-    this.context.configure({ device, format: this.format })
+    this.configure()
   }
 
-  // Draw an empty frame.
+  configure(alphaMode = 'opaque') { this.context.configure({ device: this.device, format: this.format, alphaMode }) }
+
+  // Draw an empty frame, through which the webpage shows, until `configure` ends that.
   clear() {
+    this.configure('premultiplied')
     const encoder = this.device.createCommandEncoder()
     encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
     this.device.queue.submit([encoder.finish()])

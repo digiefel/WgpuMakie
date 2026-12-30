@@ -91,7 +91,7 @@ export async function open(canvas) {
      * Let the user turn, move and zoom the scenes of a figure that have a camera of Makie, with the mouse, fingers and keys. `control.js` has a table of what does what. `later` has to draw
      * the figure. The viewer calls it after each change, which can be often before the next frame.
      *
-     * One finger that moves up or down still scrolls the webpage. After a start to the side, it moves the scene in all directions.
+     * One finger on the figure moves the scene in all directions, and beside the figure it scrolls the webpage. So on a phone, leave some space beside a figure.
      *
      * The movements call `rotate`, `translate` and `zoom` of the scene, so a function of your own in their place changes what they do. With this one, the scene never zooms out:
      *
