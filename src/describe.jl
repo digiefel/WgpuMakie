@@ -462,7 +462,9 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     by_name = Dict(attributes)
     field!(batch, "opaque", hides_background(plot, by_name))
     ## The cells of a heatmap and the pixels of an image have to stay sharp.
-    field!(batch, "fxaa", description.fxaa && !(plot isa Union{Heatmap, Image}) && (kind in ("lines", "shapes") || Bool(value_or(attr, :fxaa, true))))
+    is_own = objectid(Makie.parent_scene(plot)) in description.decorations
+    ## The own parts of an axis or a legend are rectangles along the edges of the screen.
+    field!(batch, "fxaa", description.fxaa && !(is_own && kind == "triangles") && !(plot isa Union{Heatmap, Image}) && (kind in ("lines", "shapes") || Bool(value_or(attr, :fxaa, true))))
     field!(batch, "msaa", description.msaa)
     ## The own parts of an axis or a legend are small and gain nothing.
     field!(batch, "ftbc", description.ftbc && !(objectid(Makie.parent_scene(plot)) in description.decorations))

@@ -70,13 +70,13 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
             end
         end
     end
-    choose_smoothing!(core, figure)
     figure.sorted || sort_parts!(core, figure)
     for i in figure.order
         update!(core, figure.scenes[i])
     end
     find_level_lines!(core, figure)
     core.newest_first = is_in_plane(core, figure)
+    choose_smoothing!(core, figure)
     choose_order!(core, figure)
     choose_ways!(core, figure)
     has_part(core, ORDER_PART) && choose_nearest_first!(core, figure)
@@ -1183,6 +1183,8 @@ function choose_smoothing!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
         plot.exists && plot.visible || continue
         ## Text and other plots that something shows through have soft edges already.
+        ## Drawn from the newest piece on, lines and markers mix their edges in every case.
+        core.newest_first && plot.saves_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING) && continue
         smooths |= plot.fxaa || plot.saves_edges && plot.opaque && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
         plot.msaa && (samples = 4)
     end
