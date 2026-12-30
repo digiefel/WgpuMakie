@@ -18,7 +18,7 @@
 // reach past the end, and with fewer points the end is where `cap` puts it.
 //
 // A figure can have a thousand lines, and each start of a computation takes time. So all lines share their buffers, and one computation chooses the points
-// of all of them. Each line has a row of *slots*, one for each of its points and at least 32 more. The blocks are cut from the slots:
+// of all of them. Each line has a row of *slots*, one for each of its points and at least one more. The blocks are cut from the slots:
 //
 //     slots       0            1024         2048                      6144
 //     lines       │ line 1     │ line 2     │ line 3                  │
@@ -115,12 +115,6 @@ fn is_within(first: u32, size: u32) -> bool { return first >= own_slots().x && f
 //     ADD       add up the counts of the groups before in the same line                    0                   9                   0     line 2 begins at 2048
 //     WRITE     each group writes the points of its slots from there on
 //
-// The list of the chosen points has an *entry* for every 32 slots with at least one chosen point, so it takes an eighth of the room that the number
-// of each point would. An index says in which entry the points 0, 32, 64, ... are. If the points 5, 9, 40 and 41 are chosen:
-//
-//     index      0
-//     entries    first slot 0,  bits of 5 and 9,  0 chosen before    │    first slot 32,  bits of 8 and 9,  2 chosen before
-//
 // One shader does all three, and the number of rows of workgroups tells it the step.
 const CHOOSE = 1u;
 const ADD = 2u;
@@ -141,21 +135,14 @@ struct Line {
 }
 @group(0) @binding(0) var<storage, read> lines: array<Line>;
 @group(0) @binding(1) var<storage, read> blocks: array<Block>;
-// 32 words of bits for each group, then two sums for each: its chosen points, and its words with any.
+// 32 words of bits for each group, then one sum for each.
 @group(0) @binding(2) var<storage, read_write> bits: array<u32>;
-// 8 words for every 64 slots. Each line has its index there, with the number of its chosen points as the last word, and then its entries.
+// From the first slot of each line on: how many of its points are chosen, and then their numbers.
 @group(0) @binding(3) var<storage, read_write> list: array<u32>;
 // The arguments of the draw command of each line.
 @group(0) @binding(4) var<storage, read_write> draws: array<vec4u>;
 
-fn group_count() -> u32 { return arrayLength(&bits) / 34; }
-fn sums_at(group: u32) -> vec2u { return vec2u(bits[32 * group_count() + 2 * group], bits[32 * group_count() + 2 * group + 1]); }
-fn save_sums(group: u32, sums: vec2u) {
-  bits[32 * group_count() + 2 * group] = sums.x;
-  bits[32 * group_count() + 2 * group + 1] = sums.y;
-}
-// How many points a word has, and whether it has any.
-fn count_of(word: u32) -> vec2u { return vec2u(countOneBits(word), u32(word != 0)); }
+fn sum_at(group: u32) -> u32 { return 32 * (arrayLength(&bits) / 33) + group; }
 
 // The line that has this slot. The slots after the last line count as its own.
 fn line_at(slot: u32) -> u32 {
@@ -195,9 +182,8 @@ fn chosen(leaf: u32, start: u32, line: Line) -> u32 {
   return ((1u << min(16u, last_slot + 1 - 16 * leaf)) - 1) << (16 * leaf - start);
 }
 
-// How many points each word of the group has, and whether it has any. The highest bit says that a line begins there, or somewhere in the group in
-// case of its sums.
-var<workgroup> counts: array<vec2u, 32>;
+// How many points each word of the group has. The highest bit says that a line begins there, or somewhere in the group in case of its sum.
+var<workgroup> counts: array<u32, 32>;
 const BEGINS = 0x80000000u;
 
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
@@ -206,20 +192,20 @@ const BEGINS = 0x80000000u;
   if (workgroups.y == CHOOSE) {
     let line = lines[line_at(32 * word)];
     if (line.has_changed > 0) { bits[word] = chosen(2 * word, 32 * word, line) | chosen(2 * word + 1, 32 * word, line); }
-    counts[local] = count_of(bits[word]) | vec2u(select(0u, BEGINS, line.start == 32 * word), 0);
+    counts[local] = countOneBits(bits[word]) | select(0u, BEGINS, line.start == 32 * word);
     workgroupBarrier();
     if (local == 0) {
-      var sums = vec2u(0);
-      for (var k = 0u; k < 32; k++) { sums = select(sums + counts[k], counts[k], counts[k].x >= BEGINS); }
-      save_sums(id.x, sums);
+      var sum = 0u;
+      for (var k = 0u; k < 32; k++) { sum = select(sum + counts[k], counts[k], counts[k] >= BEGINS); }
+      bits[sum_at(id.x)] = sum;
     }
   } else if (workgroups.y == ADD) {
     if (local > 0) { return; }
-    var before = vec2u(0);
-    for (var group = 0u; group < group_count(); group++) {
-      let own = sums_at(group);
-      save_sums(group, before);
-      before = select(before + own, own & vec2u(~BEGINS, ~0u), own.x >= BEGINS);
+    var before = 0u;
+    for (var group = 0u; group < arrayLength(&bits) / 33; group++) {
+      let own = bits[sum_at(group)];
+      bits[sum_at(group)] = before;
+      before = select(before + own, own & ~BEGINS, own >= BEGINS);
     }
   } else {
     write_points(id.x, word);
@@ -230,25 +216,16 @@ fn write_points(group: u32, word: u32) {
   let number = line_at(32 * word);
   let line = lines[number];
   if (line.has_changed == 0 || 32 * word >= line.start + line.slots) { return; }
-  // How many points of the line are chosen before this word, and how many entries there are.
-  var before = select(sums_at(group), vec2u(0), line.start >= 1024 * group);
-  for (var k = max(32 * group, line.start / 32); k < word; k++) { before += count_of(bits[k]); }
-  let index = line.start / 8;
-  let entries = index + line.slots / 32;
-  let own = bits[word];
-  if (own != 0) {
-    let at = entries + 3 * before.y;
-    list[at] = 32 * word - line.start;
-    list[at + 1] = own;
-    list[at + 2] = before.x;
-    let next = (before.x + 31) / 32;
-    if (32 * next < before.x + countOneBits(own)) { list[index + next] = before.y; }
+  var before = select(bits[sum_at(group)], 0, line.start >= 1024 * group);
+  for (var k = max(32 * group, line.start / 32); k < word; k++) { before += countOneBits(bits[k]); }
+  for (var rest = bits[word]; rest != 0; rest &= rest - 1) {
+    list[line.start + 1 + before] = 32 * word + firstTrailingBit(rest) - line.start;
+    before++;
   }
   // The last word knows how many there are.
   if (32 * word + 32 == line.start + line.slots) {
-    let count = before.x + countOneBits(own);
-    list[entries - 1] = count;
-    draws[number] = vec4u(line.corners, max(count, 1) - 1, 0, 0);
+    list[line.start] = before;
+    draws[number] = vec4u(line.corners, max(before, 1) - 1, 0, 0);
   }
 }
 //#end
