@@ -735,7 +735,7 @@ end
 covers_others(core::At{Core}, plot::At{Plot}, features::Features) = !core.newest_first && features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on. A plot with fewer pieces than a pixel needs can fill none, and so it doesn't count.
-counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = KINDS[plot.kind].pieces != EACH_FACE && features & (UNDER | ORDERED) == UNDER &&
+counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = KINDS[plot.kind].pieces != EACH_FACE && !(core.newest_first && core.smooths && plot.fxaa && !plot.saves_edges) && features & (UNDER | ORDERED) == UNDER &&
     most_layers(core, plot) <= (core.newest_first ? min(127, count_pieces(core, plot)) : 127)
 
 # Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
@@ -776,7 +776,7 @@ function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id:
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(RG32U, REPLACE),), topology, depth, has_runs, coverage, needed)
     elseif core.newest_first
         is_smoothed = core.smooths && plot.fxaa && kind.pieces != EACH_STRING
-        test = plot.way == NEWEST_FIRST && counts_layers(core, plot, features) ? (features & COUNTS != 0 ? FRONTS_DOWN : COUNTS_DOWN) : plot.way != NEWEST_FIRST && can_hide(core, plot) ? FILLS : is_smoothed && plot.way != NEWEST_FIRST ? MARKS : NOT_FULL
+        test = plot.way == NEWEST_FIRST && counts_layers(core, plot, features) ? (features & COUNTS != 0 ? FRONTS_DOWN : COUNTS_DOWN) : plot.way != NEWEST_FIRST && can_hide(core, plot) ? FILLS : is_smoothed && (plot.way != NEWEST_FIRST || !plot.saves_edges) ? MARKS : NOT_FULL
         pipeline!(core.commands, id, core.shader, bindings; targets = (Target(SCREEN_FORMAT, test == FILLS && is_smoothed ? UNDERLIE_COLORS : UNDERLIE),), topology, depth = Depth(STENCIL8, test, false), coverage, needed)
     elseif features & UNDER != 0
         fronts = features & COUNTS != 0
