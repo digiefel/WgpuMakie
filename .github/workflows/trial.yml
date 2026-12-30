@@ -1,0 +1,51 @@
+name: trial
+on:
+  push:
+    branches: [claude/trial-windows-markers]
+concurrency:
+  group: trial-windows-markers
+  cancel-in-progress: true
+env:
+  JULIA_CPU_TARGET: x86-64-v3
+  DEPOT: |
+    ~/.julia/artifacts
+    ~/.julia/packages
+    ~/.julia/registries
+    ~/.julia/compiled
+    ~/.julia/scratchspaces
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        old: ["none", "hidden.wgsl", "lists.wgsl", "sorted.wgsl", "lists.wgsl sorted.wgsl"]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - run: |
+          for f in ${{ matrix.old }}; do if [ $f != none ]; then git checkout origin/main -- src/viewer/shaders/$f; fi; done
+          git status --short
+          for environment in gen/core .; do julia --project=$environment -e 'using Pkg; Pkg.update()'; done
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: 0
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.DEPOT }}
+          key: ${{ env.JULIA_CPU_TARGET }}-test-windows-latest-${{ hashFiles('gen/core/Manifest.toml', 'Manifest.toml') }}
+          restore-keys: ${{ env.JULIA_CPU_TARGET }}-test-windows-latest-
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: 0
+      - run: julia --project=gen/core gen/core/build.jl web && julia --project=gen/core gen/core/build.jl library
+      - name: Viewer tests
+        timeout-minutes: 11
+        run: julia --project=. -e 'using Pkg; Pkg.test()'
