@@ -399,7 +399,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     plot.shares && count_pieces(core, plot) < MANY_LAYERS && (features &= ~ROUND)
     way == IN_PARTS && (features |= LISTED)
     way == FARTHEST_FIRST && (features |= ORDERED)
-    way == WITH_FEWER_POINTS && (features |= THINNED)
+    way == WITH_FEWER_POINTS && (features |= kind.pieces == EACH_POINT ? LISTED : THINNED)
     goes_under && (features |= kind.pieces == EACH_POINT && features & (CURVES | PICTURE | WRITTEN | PAINTED) == 0 ? UNDER | COUNTS : UNDER)
     features & (LIT | CUT) != 0 && (features |= WORLD)
     features & UNDER == 0 && (features |= sampled(core))
@@ -1066,7 +1066,7 @@ end
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last frame, or those that are missing.
 @noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
-    plot.way == WITH_FEWER_POINTS && return (draw!(core.commands, plot.pipeline, plot.group, corners_of(core, plot, kind), plot.chosen[1] % Int - 1); nothing)
+    plot.way == WITH_FEWER_POINTS && return (draw!(core.commands, plot.pipeline, plot.group, corners_of(core, plot, kind), plot.chosen[1] % Int - (kind.pieces == EACH_SEGMENT)); nothing)
     is_first = pass == HIDING_PASS
     pipeline, group = plot.pipeline, plot.group
     offset = is_first ? 0 : 20

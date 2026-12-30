@@ -370,7 +370,7 @@ end
         plot.are_small_balls = small
         if way_as_pixels(core, scene, plot) != ALL_PIECES
             as_pixels = true
-        elseif is_part(core, plot) && !has_boxes(core, scene, plot)
+        elseif needs_parts(core, scene, plot)
             in_parts = true
         elseif is_reversible(core, plot)
             reverses = true
@@ -400,7 +400,7 @@ end
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != shape_of(pixels_of(core, scene))
         else
-            way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) && !has_boxes(core, scene, plot) ? IN_PARTS :
+            way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && needs_parts(core, scene, plot) ? IN_PARTS :
                 layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
         end
         plot.changed |= way != plot.way || layers != plot.has_layers
@@ -556,17 +556,29 @@ function flat_depth(scene::At{Scene}, plot::At{Plot})
     return abs(depth - shown) <= 1.0e-6 ? shown : -1.0
 end
 
-# Whether the plot is a line that the shader draws with fewer points in this frame.
+# Whether the plot is a line that the shader draws with fewer points in this frame, or whether only the markers near the view are drawn.
 is_thinned(plot::At{Plot}) = !isempty(plot.chosen)
-# Whether the core can choose the points of the plot: it knows the boxes around them, and the line has no transparency and lies in an axis whose sides follow x and y.
-has_boxes(core::At{Core}, scene::At{Scene}, plot::At{Plot}) =
-    (k = KINDS[plot.kind].roles.position; has_array(plot, k) && !isempty(array_of(core, plot, k).blocks) && can_be_thinned(core, scene, plot))
-function can_be_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+# Whether the graphics card has to find the pieces to draw, because the core didn't choose them.
+needs_parts(core::At{Core}, scene::At{Scene}, plot::At{Plot}) =
+    is_part(core, plot) && !is_thinned(plot) && (KINDS[plot.kind].pieces != EACH_SEGMENT || !has_boxes(core, scene, plot))
+# Whether the core can choose the points of the plot: it knows the boxes around them, and the plot has no transparency and lies in an axis whose sides follow x and y.
+function has_boxes(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
-    kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
-    has_one_look(plot) && can_hide(core, plot) || return false
-    m = plot_to_picture(scene, plot)
+    has_array(plot, roles.position) || return false
+    array = array_of(core, plot, roles.position)
+    if kind.pieces == EACH_POINT
+        !isempty(array.boxes) && is_part(core, plot) || return false
+        ## The core sees no other arrays, so it can't tell how far these markers reach.
+        (has_array(plot, roles.size) || has_array(plot, roles.offset) || has_array(plot, roles.marker_offset)) && return false
+        follows_axis(camera(scene, space_of(plot, roles.markerspace))) || return false
+    else
+        kind.pieces == EACH_SEGMENT && !isempty(array.blocks) && value_of(plot, kind, roles.segments) == 0 && has_one_look(plot) && can_hide(core, plot) || return false
+    end
+    return follows_axis(plot_to_picture(scene, plot))
+end
+# Whether x and y of a place alone decide x and y in the picture, without perspective.
+function follows_axis(m)
     return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
 end
 
@@ -622,10 +634,36 @@ function sight_of(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     m = plot_to_picture(scene, plot)
     sides = (Float64(scene.area[3]), Float64(scene.area[4])) .* core.px
     scale, origin = (m[1], m[6]), (m[13], m[14])
-    ## Two pixels more than the width of the line, on each side.
-    edge = 1 .+ 2 .* (2 + core.px * Float64(value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.width))) ./ sides
+    ## Two pixels more than the width of the line or than a marker reaches, on each side.
+    kind = KINDS[plot.kind]
+    is_line = kind.pieces == EACH_SEGMENT
+    pixels = is_line ? value_of(plot, kind, kind.roles.width) : max(value_of(plot, kind, kind.roles.strokewidth), 0.0f0) + value_of(plot, kind, kind.roles.glowwidth)
+    edge = 1 .+ 2 .* (2 + core.px * Float64(pixels)) ./ sides
+    is_line || (edge = edge .+ reach_of_marker(scene, plot, kind))
     a, b = (.-edge .- origin) ./ scale, (edge .- origin) ./ scale
     return Sight(map(Float32, min.(a, b)), map(Float32, max.(a, b)), map(Float32, 1 ./ (sides .* abs.(scale))))
+end
+
+# How far a corner of a marker can lie from its point, whatever its rotation, as a share of half the width and of half the height of the axis.
+function reach_of_marker(scene::At{Scene}, plot::At{Plot}, kind::At{<:Kind})
+    roles = kind.roles
+    far = long(plot, kind, roles.marker_offset, 3) + long(plot, kind, roles.offset, 2) + long(plot, kind, roles.size, 2)
+    first = 4 * place(kind, roles.scale)
+    far *= Float64(max(abs(plot.values[first + 1]), abs(plot.values[first + 2]), abs(plot.values[first + 3])))
+    if value_of(plot, kind, roles.transform_marker) > 0
+        model = model_of(plot)
+        far *= sqrt(sum(abs2, (model[1], model[2], model[3], model[5], model[6], model[7], model[9], model[10], model[11])))
+    end
+    m = camera(scene, space_of(plot, roles.markerspace))
+    return (far * abs(m[1]), far * abs(m[6]))
+end
+# The length of an attribute with `numbers` numbers that has one value for the whole plot.
+function long(plot::At{Plot}, kind::At{<:Kind}, attribute, numbers::Int)
+    first, squares = 4 * place(kind, attribute), 0.0
+    for i in 1:numbers
+        squares += Float64(plot.values[first + i])^2
+    end
+    return sqrt(squares)
 end
 
 @noinline function choose_copies!(core::At{Core}, scene::At{Scene}, plot::At{Plot})
@@ -639,14 +677,16 @@ end
     plot.chosen_from = array.given
     sight = sight_of(core, scene, plot)
     ## The first time only counts the points. To list a point takes about as long as to draw one, so a list has to leave out more points than it has.
-    count = list_points!(Address(0), array, sight)
-    if 2count > length(array)
+    is_line = KINDS[plot.kind].pieces == EACH_SEGMENT
+    count = is_line ? list_points!(Address(0), array, sight) : list_markers!(Address(0), array, sight)
+    ## So few markers are drawn as those of a small plot. Of more, the graphics card looks for those that others hide.
+    if is_line ? 2count > length(array) : is_many(core, count)
         empty!(chosen)
         return nothing
     end
     set_length!(chosen, count + 1)
     chosen[1] = count % UInt32
-    list_points!(place_of(chosen, 2), array, sight)
+    is_line ? list_points!(place_of(chosen, 2), array, sight) : list_markers!(place_of(chosen, 2), array, sight)
     ## The buffer of the list grows with the list.
     plot.selection.room < length(chosen) && (plot.changed = plot.selection.is_outdated = true)
     return nothing
@@ -682,6 +722,18 @@ function list_block!(place::Address, n::Int, array::At{ArrayPart}, level::Int, i
     end
     return n
 end
+# The same for markers: all points of each block of 256 whose box reaches into the view.
+function list_markers!(place::Address, array::At{ArrayPart}, sight::Sight)
+    n, count, each = 0, length(array), points_in_block(FIRST_WITH_BOX)
+    for i in 0:(cld(count, each) - 1)
+        is_outside(array.boxes[i + 1], sight) && continue
+        for k in (each * i):(min(each * (i + 1), count) - 1)
+            n = list_point!(place, n, k)
+        end
+    end
+    return n
+end
+is_many(core::At{Core}, count::Int) = count >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE)
 is_outside(box::Box, sight::Sight) = box.low[1] > sight.high[1] || box.low[2] > sight.high[2] || box.high[1] < sight.low[1] || box.high[2] < sight.low[2]
 @inline list_point!(place::Address, n::Int, k::Int) = (place == 0 || store!(after(place, 4n), k % UInt32); n + 1)
 # Add the first and the last point of a block, and two others of it. Each point comes once, because a segment without a length has no joint.
@@ -694,19 +746,30 @@ function list_ends!(place::Address, n::Int, first::Int, a::Int, b::Int, last::In
     return n
 end
 
-"How many bytes a point in the array `number` of a figure has, if the core needs the points for the coarser copies of a line. Otherwise 0."
+"How many bytes a point in the array `number` of a figure has, if the core needs the points for the coarser copies of a line or for the boxes around markers. Otherwise 0."
 function wants_points(core::At{Core}, state::Int, number::Int)
     has_part(core, LARGE_PART) || return 0
     figure = core.states[state]
     number <= length(figure.arrays) || return 0
     array = figure.arrays[number]
-    array.source.element == DECIMAL && array.source.width in 2:3 && isempty(array.blocks) && points_in_block(1) < length(array) <= MOST_PIECES || return 0
+    array.source.element == DECIMAL && array.source.width in 2:3 && points_in_block(1) < length(array) <= MOST_PIECES || return 0
     for plot in figure.plots
-        plot.exists && KINDS[plot.kind].pieces == EACH_SEGMENT || continue
-        k = KINDS[plot.kind].roles.position
-        has_array(plot, k) && plot.arrays[k] == number && return 4array.source.width
+        kind = KINDS[plot.kind]
+        k = kind.roles.position
+        plot.exists && kind.pieces in (EACH_SEGMENT, EACH_POINT) && has_array(plot, k) && plot.arrays[k] == number || continue
+        needs_blocks = kind.pieces == EACH_SEGMENT
+        (needs_blocks ? isempty(array.blocks) : isempty(array.boxes) && is_many(core, length(array))) && return 4array.source.width
     end
     return 0
+end
+# Markers need only the boxes, and the blocks of a line take 1 byte for each point.
+function is_in_line(core::At{Core}, state::Int, number::Int)
+    for plot in core.states[state].plots
+        plot.exists && KINDS[plot.kind].pieces == EACH_SEGMENT || continue
+        k = KINDS[plot.kind].roles.position
+        has_array(plot, k) && plot.arrays[k] == number && return true
+    end
+    return false
 end
 # The most points that the core takes at once: 16 of the largest blocks.
 const POINTS_AT_ONCE = 2^16
@@ -715,7 +778,7 @@ const POINTS_AT_ONCE = 2^16
     array = core.states[state].arrays[number]
     if from == 0
         all = first_block(length(array), LEVELS + 1)
-        set_length!(array.blocks, all)
+        set_length!(array.blocks, is_in_line(core, state, number) ? all : 0)
         set_length!(array.boxes, all - first_block(length(array), FIRST_WITH_BOX))
     end
     for i in 0:(cld(count, points_in_block(LEVELS)) - 1)
@@ -753,7 +816,7 @@ function measure_block!(array::At{ArrayPart}, place::Address, from::Int, level::
     n = first_block(count, level) + i + 1
     ## A line with a gap needs the points beside it, so the block never counts as narrow.
     sides = all.has_gap ? (Inf32, Inf32) : (all.box.high[1] - all.box.low[1], all.box.high[2] - all.box.low[2])
-    array.blocks[n] = Block(map(shortened, sides), map(e -> (e & Int32(4095)) % UInt16, all.ends))
+    isempty(array.blocks) || (array.blocks[n] = Block(map(shortened, sides), map(e -> (e & Int32(4095)) % UInt16, all.ends)))
     level >= FIRST_WITH_BOX && (array.boxes[n - first_block(count, FIRST_WITH_BOX)] = all.box)
     return all
 end
@@ -834,15 +897,17 @@ farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, sampled(co
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
 @noinline function make_lists!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
-    list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
-    count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
+    list, has_chosen = core.commands, plot.way == WITH_FEWER_POINTS
+    count = has_chosen ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
     scene = core.figure.scenes[plot.scene]
     pixels = is_as_pixels(plot) ? shape_of(pixels_of(core, scene)) : 0
     is_sorted_now = plot.way == IN_PARTS && is_sorted(plot)
     count == selection.count && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated && return false
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
-    if is_line
+    if has_chosen
+        ## Markers may have had longer lists in the last frame.
+        KINDS[plot.kind].pieces == EACH_POINT && foreach(id -> buffer!(list, id, 4, STORAGE), (selection.bits, selection.lists[2]))
         selection.room = plot.chosen.items.room
         buffer!(list, selection.lists[1], 4 * selection.room, STORAGE | TAKES_TURNS)
         return true
@@ -932,7 +997,7 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
     return nothing
 end
 
-# Send the chosen points of each line that changed or moved on the screen.
+# Send the chosen points of each plot that changed or moved on the screen.
 @noinline function send_points!(core::At{Core})
     figure = core.figure
     for i in figure.order, k in figure.scenes[i].plots

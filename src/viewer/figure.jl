@@ -758,6 +758,7 @@ function read_array!(core::At{Core}, r::At{Reader}, has_values::Bool)
     array.is_first = array.made == 0
     array.given += 1
     empty!(array.blocks)
+    empty!(array.boxes)
     if array.buffer == 0 || array.bytes != bytes || array.is_kept || array.is_shared
         leave_buffer!(core, array)
         array.buffer == 0 && (array.buffer = new_id!(core))
