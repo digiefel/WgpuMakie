@@ -13,9 +13,9 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: trial, fetch-depth: 0 }
       - run: |
-          # The commit of main that the pull request contains, and the pull request.
-          git -C trial worktree add --detach ../before $(git -C trial merge-base origin/main origin/claude/thin-every-2d-line)
-          git -C trial worktree add --detach ../after origin/claude/thin-every-2d-line
+          # Pull request 156, and pull request 151 merged with it.
+          git -C trial worktree add --detach ../before origin/claude/line-over-the-plane
+          git -C trial worktree add --detach ../after origin/claude/thin-every-2d-line-with-156
       - uses: julia-actions/setup-julia@v2
         with: { version: "1.13" }
       - uses: actions/cache/restore@v6
