@@ -28,6 +28,10 @@ end
 struct Typed <: Event
     character::Char
 end
+# A character of the text that the user composes, or 0 before its first one: see `typing.jl`.
+struct Composed <: Event
+    character::Char
+end
 # The pointer came into the window or left it, and the window got the keyboard or lost it.
 struct Entered <: Event
     inside::Bool
@@ -124,6 +128,13 @@ struct WindowState
     frames::Int
 end
 
+"Where the user types in the window, in points from its upper left corner, and the height of the cursor there."
+struct WindowCursor
+    x::Float64
+    y::Float64
+    height::Float64
+end
+
 """
     Window(title, width, height; visible = true)
 
@@ -152,6 +163,9 @@ mutable struct Window
     const clock::ScreenClock
     # On macOS, what draws the window at a new size.
     resized::Any
+    # Where the user types, and on macOS the text that the user composes there: see `composing.jl`.
+    cursor::Union{Nothing, WindowCursor}
+    composed::String
 end
 
 const WINDOWS = Dict{Address, Window}()
@@ -162,7 +176,7 @@ function Window(title, width, height; visible = true)
     window == C_NULL && check(device(), false)
     state = Ref(look(window))
     rate = @viewer viewer_main_rate(app::Address)::UInt32
-    opened = WINDOWS[window] = Window(window, state, Event[], nothing, true, true, false, false, Base.Event(true), ScreenClock(state[].native, rate), Returns(nothing))
+    opened = WINDOWS[window] = Window(window, state, Event[], nothing, true, true, false, false, Base.Event(true), ScreenClock(state[].native, rate), Returns(nothing), nothing, "")
     listen_to_scrolls!()
     start_on_main_thread(() -> follow_screen(opened))
     return opened
@@ -252,7 +266,7 @@ const MEANINGS = (
     event -> Resized(event.x, event.y), event -> Moved(event.x, event.y), event -> ButtonPressed(event.code, event.x == 1), event -> KeyPressed(event.code, event.x),
     event -> Typed(Char(event.code)), event -> Entered(event.code == 1), event -> Focused(event.code == 1), event -> Dropped(paths(event)),
     event -> Scrolled(event.x, event.y, PHASES[event.code + 1]), event -> Pinched(event.x),
-    event -> Shifted(event.code, event.x, event.y), event -> Zoomed(event.code, event.x, event.y))
+    event -> Shifted(event.code, event.x, event.y), event -> Zoomed(event.code, event.x, event.y), event -> Composed(Char(event.code)))
 function paths(event)
     text = unsafe_string(event.text, event.code)
     @viewer viewer_let_go(event.text::Ptr{UInt8})::Cvoid
@@ -283,6 +297,7 @@ function take_input!()
         @ccall $(Libdl.dlsym(LIBRARY(), :viewer_poll))(app::Address)::Cvoid
     end
     read_scrolls!()
+    foreach(read_composed!, collect(values(WINDOWS)))
     foreach(look_up!, collect(values(WINDOWS)))
     return
 end

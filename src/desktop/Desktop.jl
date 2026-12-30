@@ -20,5 +20,6 @@ include("glfw.jl")
 include("refresh.jl")
 include("window.jl")
 include("scrolling.jl")
+include("composing.jl")
 
 end

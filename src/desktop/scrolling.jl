@@ -94,13 +94,14 @@
     const DESCRIPTION = Ref(BlockDescription(0, sizeof(Block)))
     # AppKit keeps the block as long as Julia runs.
     const MONITOR = Ref{Union{Nothing, Block}}(nothing)
-    const SCROLL_WHEEL, MAGNIFY = Culong(22), Culong(30)
+    const KEY_DOWN, SCROLL_WHEEL, MAGNIFY = Culong(10), Culong(22), Culong(30)
 
     # Returns the event for AppKit to pass on, or nothing if it goes no further.
     function watch_event(_, event::Ptr{Cvoid})::Ptr{Cvoid}
         native = send(Ptr{Cvoid}, event, "window")
         for window in values(WINDOWS)
             window.native == native || continue
+            send(Culong, event, "type") == KEY_DOWN && return takes_key(window, event) ? C_NULL : event
             note!(window, touch_event(event))
             return C_NULL
         end
@@ -125,7 +126,7 @@
         invoke = @cfunction(watch_event, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}))
         block = MONITOR[] = Block(isa, GLOBAL_BLOCK, 0, invoke, Base.unsafe_convert(Ptr{BlockDescription}, DESCRIPTION))
         ccall(:objc_msgSend, Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Culong, Ptr{Cvoid}), class("NSEvent"),
-            selector("addLocalMonitorForEventsMatchingMask:handler:"), 1 << SCROLL_WHEEL | 1 << MAGNIFY, pointer_from_objref(block))
+            selector("addLocalMonitorForEventsMatchingMask:handler:"), 1 << KEY_DOWN | 1 << SCROLL_WHEEL | 1 << MAGNIFY, pointer_from_objref(block))
         return
     end
 elseif Sys.islinux()

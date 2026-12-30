@@ -8,10 +8,11 @@
 import { openFigure } from './core.js'
 import { listen } from './gestures.js'
 import { onPixels } from './pixels.js'
+import { isAboutTyping, openTextField } from './typing.js'
 
 // What happened, as numbers: see `MEANINGS` in `window.jl`. Each event has 4 numbers of 64 bits: its kind, a code, x and y.
 // `gestures.js` has those of the mouse and the keyboard.
-const SCALE = 0, SIZE = 1, SHIFT = 11, ZOOM = 12, STEPS = 13
+const SCALE = 0, SIZE = 1, SHIFT = 11, ZOOM = 12, STEPS = 14
 
 /**
  * Show a figure in `element`, in place of what it holds, at the size of `element`.
@@ -61,13 +62,14 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     events = []
   }
   // Another figure has nothing of what the fingers hold.
-  const restart = () => { cancel(); figure.restart() }
+  const restart = () => { cancel(); text.follow(); figure.restart() }
   const receive = messages => {
     // A message can still be under way when the figure closes.
     if (signal.aborted) return
     for (const message of messages) {
       // An empty description comes before one that starts anew.
       if (message.length === 4) restart()
+      else if (isAboutTyping(message)) text.follow(message)
       else figure.read(message)
       count++
     }
@@ -85,6 +87,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
   //     500 ms             503 ms                                  17
   //
   // Julia sends the next changes before the browser has confirmed the ones before, so a delay doesn't lower the rate.
+  const text = openTextField(canvas, signal, tell)
   const { coast, cancel } = listen(canvas, signal, {
     tell,
     movable: figure.movable,
@@ -92,10 +95,10 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
     // The core shows each step at once, and Julia takes the same one later.
     shift(scene, by) { figure.shift(++step, scene, by); tell(SHIFT, scene, ...by); changed = true },
     zoom(scene, steps, at) { figure.zoom(++step, scene, steps, at); tell(ZOOM, scene, ...steps); changed = true },
-  })
+  }, text)
   // After a flick, contents coast.
   canvas.addEventListener('pointerup', later)
-  element.replaceChildren(canvas)
+  element.replaceChildren(canvas, text.element)
   fit()
   receive(first)
   const stop = onPixels(element, later)
@@ -115,6 +118,7 @@ export async function openViewer(element, first, send, { applied = () => {}, fai
       cancelAnimationFrame(frame)
       figure.close()
       canvas.remove()
+      text.element.remove()
       // WebKit keeps the memory of a canvas for long after JavaScript let go of it, unless it has no pixels.
       canvas.width = canvas.height = 0
     },

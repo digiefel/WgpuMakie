@@ -185,6 +185,8 @@ mutable struct Screen <: Makie.MakieScreen
     selection_listener::Any
     # How many frames the window draws in a second, if the user wants to see it.
     rate::Union{Nothing, FrameRate}
+    # The text that the user composes, once there was one.
+    composition::Union{Nothing, Composition}
     # The elevation and the azimuth of each 3D axis before the user turned it.
     views::IdDict{Makie.Axis3, NTuple{2, Float64}}
     # The Cmd keys that the user holds during a click, while Makie takes them for Ctrl.
@@ -209,7 +211,7 @@ end
 # Makie calls this for pictures, and tells their format.
 function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, format, args...; page = nothing)
     updated = Observable(nothing)
-    screen = Screen(config, scene, nothing, Description(), nothing, nothing, page, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, 0.0, true, Base.Event(), updated, window_services(updated), nothing, nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    screen = Screen(config, scene, nothing, Description(), nothing, nothing, page, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, 0.0, true, Base.Event(), updated, window_services(updated), nothing, nothing, nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
     screen.description = new_description(screen)
     return screen
 end
@@ -346,7 +348,7 @@ function leave!(screen::Screen)
     unfollow!(screen.tools)
     isnothing(screen.selection_listener) || Makie.off(screen.selection_listener)
     isnothing(screen.unseen) || empty!(screen.unseen)
-    screen.scene = screen.figure = screen.tools = screen.rate = screen.unseen = screen.selection_listener = nothing
+    screen.scene = screen.figure = screen.tools = screen.rate = screen.composition = screen.unseen = screen.selection_listener = nothing
     empty!(screen.views)
     isnothing(scene) && return
     filter!(other -> other !== screen, scene.current_screens)
@@ -548,13 +550,16 @@ function find_movable!(screen::Screen)
 end
 
 # What the viewer draws over the figure.
-over(screen::Screen) = filter(!isnothing, (screen.tools, screen.rate))
+over(screen::Screen) = filter(!isnothing, (screen.tools, screen.rate, screen.composition))
 
 # Tell the library what changed in the figure. The library's thread then draws it.
 function tell_library!(screen::Screen)
     try
         batch, has_changed = screen.description.batch, @atomic screen.description.changed
         find_movable!(screen)
+        cursor = find_cursor(screen.scene, screen.tools)
+        isnothing(screen.composition) || show_at!(screen.composition, cursor, screen.scene)
+        isnothing(screen.window) || tell_cursor!(screen.window, screen.drawing, cursor)
         describe!(screen.description, screen.scene; over = over(screen), screen.figure)
         ## Names and ticks cost time, and only a transition needs them.
         screen.description.transitions = time() < screen.plays_until
@@ -672,6 +677,9 @@ function take_events!(screen::Screen)
             ## Their scenes are new, so nothing else tells the description about them.
             mark!(screen.description)
         end
+        if event isa Union{Desktop.Typed, Desktop.Composed} && !takes(find_cursor(screen.scene, screen.tools), event.character)
+            continue
+        end
         ## An event that fails must not stop those after it. If Makie doesn't hear that the user released a button, a drag never ends.
         is_used = try
             !isnothing(screen.tools) && use!(screen.tools, screen, event)
@@ -685,6 +693,12 @@ function take_events!(screen::Screen)
             @error "A listener of the figure's events failed" exception = (error, catch_backtrace())
         end
     end
+    return
+end
+
+function tell_cursor!(window::Desktop.Window, _, cursor)
+    place = isnothing(cursor) ? nothing : Desktop.WindowCursor(cursor.place..., cursor.height)
+    window.cursor == place || Desktop.set_cursor!(window, place)
     return
 end
 
@@ -737,6 +751,13 @@ end
 take_event!(screen, events, event::Desktop.KeyPressed) = press!(events, Makie.Keyboard.Button(event.key), Makie.Keyboard.Action(Int(event.action)))
 press!(events, key, action) = (events.keyboardbutton[] = Makie.KeyEvent(key, action); nothing)
 take_event!(screen, events, event::Desktop.Typed) = (events.unicode_input[] = event.character; nothing)
+# The text comes character by character, and a 0 starts it anew.
+function take_event!(screen, events, (; character)::Desktop.Composed)
+    isnothing(screen.composition) && (screen.composition = Composition(size(screen.scene)))
+    screen.composition.text = character == '\0' ? "" : screen.composition.text * character
+    mark!(screen.description)
+    return
+end
 take_event!(screen, events, event::Desktop.Entered) = (events.entered_window[] = event.inside; nothing)
 take_event!(screen, events, event::Desktop.Focused) = (events.hasfocus[] = event.focused; nothing)
 take_event!(screen, events, event::Desktop.Dropped) = (events.dropped_files[] = event.files; nothing)

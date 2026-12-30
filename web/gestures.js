@@ -18,7 +18,7 @@
 // the bar waits for a drag, for example to select points, an axis counts as anything else.
 
 // What `tell` gets, with the numbers of `MEANINGS` in `window.jl`.
-export const MOVE = 2, BUTTON = 3, KEY = 4, TEXT = 5, INSIDE = 6, FOCUS = 7, SCROLL = 9, PINCH = 10
+export const MOVE = 2, BUTTON = 3, KEY = 4, TEXT = 5, INSIDE = 6, FOCUS = 7, SCROLL = 9, PINCH = 10, COMPOSE = 13
 export const LEFT = 0, RIGHT = 1
 /** How many pixels of a touchpad count as one step of a mouse wheel. */
 const STEP = 40
@@ -36,9 +36,11 @@ const HOLD = 500, SECOND_TAP = 350
  *     zoom(scene, [x, y], place)        show so many times its width and height, around a place that stays where it is
  *     coastTime(scene)                  how long the contents of a scene coast, in seconds, or 0
  *
+ * While `text` is there, the user can also type in its `element`, a text field of the browser: see `typing.js`.
+ *
  * Returns `coast(now)`, which moves contents that coast and says whether they go on, for each frame, and `cancel()`, which forgets the fingers.
  */
-export function listen(canvas, signal, { tell, movable, shift, zoom, coastTime: coastTimeOf }) {
+export function listen(canvas, signal, { tell, movable, shift, zoom, coastTime: coastTimeOf }, text) {
   const on = (name, f, target = canvas, capture = false) => target.addEventListener(name, f, { signal, capture, passive: false })
   const sharpness = () => canvas.width / canvas.clientWidth
   const place = event => {
@@ -171,13 +173,11 @@ export function listen(canvas, signal, { tell, movable, shift, zoom, coastTime: 
   const held = new Set()
   const release = () => { for (const key of held) tell(KEY, key, 0); held.clear() }
   const pressKey = event => {
-    const key = KEYS[event.code]
+    const key = keyOf(event)
     if (key) { held.add(key); return tell(KEY, key, event.repeat ? 2 : 1) }
   }
   on('keydown', event => {
-    const follows = pressKey(event)
-    // On Windows, AltGr counts as Ctrl and Alt, and types characters such as @.
-    const shortcut = (event.ctrlKey || event.metaKey) && !event.getModifierState('AltGraph')
+    const follows = pressKey(event), shortcut = isShortcut(event)
     if (event.key.length === 1 && !shortcut) tell(TEXT, event.key.codePointAt(0))
     // The browser keeps its own shortcuts, such as F5, and Tab still leaves the figure.
     if (follows && !shortcut && event.key !== 'Tab' && !/^F\d+$/.test(event.key)) event.preventDefault()
@@ -187,14 +187,22 @@ export function listen(canvas, signal, { tell, movable, shift, zoom, coastTime: 
   on('keydown', event => { if (inside && !event.target?.closest?.('canvas, input, textarea, select, [contenteditable]')) pressKey(event) }, window)
   // With `capture`, the rest of the webpage can't stop the event before it comes here, which would leave the key down.
   on('keyup', event => {
-    const key = KEYS[event.code]
+    const key = keyOf(event)
     if (!key || !held.delete(key)) return
     tell(KEY, key, 0)
     // macOS doesn't tell when a key goes up while Cmd is down.
     if (key === KEYS.MetaLeft || key === KEYS.MetaRight) release()
   }, window, true)
-  on('focus', () => tell(FOCUS, 1))
-  on('blur', () => { release(); tell(FOCUS, 0) })
+  if (text) on('keydown', event => {
+    if (text.keeps(event)) return
+    if (pressKey(event) && !text.allows(event) && event.key !== 'Tab' && !/^F\d+$/.test(event.key)) event.preventDefault()
+  }, text.element)
+  // When the text field takes the keyboard from the canvas or gives it back, the figure still has it.
+  const takers = [canvas, ...text ? [text.element] : []]
+  for (const taker of takers) {
+    on('focus', event => takers.includes(event.relatedTarget) || tell(FOCUS, 1), taker)
+    on('blur', event => { if (!takers.includes(event.relatedTarget)) { release(); tell(FOCUS, 0) } }, taker)
+  }
   // The browser doesn't tell us of a key that goes up in another window.
   on('blur', release, window)
   signal.addEventListener('abort', () => clearTimeout(timer))
@@ -215,6 +223,9 @@ export function listen(canvas, signal, { tell, movable, shift, zoom, coastTime: 
   }
 }
 
+/** Whether a key is part of a shortcut, such as Ctrl + C. On Windows, AltGr counts as Ctrl and Alt, and types characters such as @. */
+export const isShortcut = event => (event.ctrlKey || event.metaKey) && !event.getModifierState('AltGraph')
+
 // The number that GLFW, and with it Makie, gives a key, by the browser's name for its place on the keyboard.
 const KEYS = {
   Space: 32, Quote: 39, Comma: 44, Minus: 45, Period: 46, Slash: 47, Semicolon: 59, Equal: 61, BracketLeft: 91, Backslash: 92, BracketRight: 93, Backquote: 96,
@@ -226,3 +237,5 @@ const KEYS = {
 for (let i = 0; i < 26; i++) KEYS['Key' + String.fromCharCode(65 + i)] = 65 + i
 for (let i = 0; i < 10; i++) { KEYS['Digit' + i] = 48 + i; KEYS['Numpad' + i] = 320 + i }
 for (let i = 1; i < 25; i++) KEYS['F' + i] = 289 + i
+// The keyboard on the screen of a phone gives its keys no place, only a name, which is the same for keys such as Backspace.
+const keyOf = event => KEYS[event.code || event.key]

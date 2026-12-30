@@ -20,8 +20,8 @@ end
 
 # The numbers of AppKit for the kinds of events, and for a key that the user holds.
 const LEFT_DOWN, LEFT_UP, MOVED, LEFT_DRAGGED, KEY_DOWN, KEY_UP, MODIFIER = 1, 2, 5, 6, 10, 11, 12
-const HOLDS_CMD = 1 << 20
-const CMD_KEY, A_KEY = 55, 0
+const HOLDS_CMD, HOLDS_OPTION = 1 << 20, 1 << 19
+const CMD_KEY, A_KEY, E_KEY, ENTER_KEY = 55, 0, 14, 36
 # A number that an event has for each of these: its window, whether a scroll counts points, the phase of the fingers and of the movement
 # after them, and for a pinch its kind, how much it grows, and its phase.
 const WINDOW, IN_POINTS, FINGERS, MOVEMENT, GESTURE, GROWTH, GESTURE_PHASE = 51, 88, 99, 123, 110, 113, 132
@@ -129,6 +129,27 @@ end
         post(key(window, KEY_DOWN, A_KEY, "a"), key(window, KEY_UP, A_KEY, "a"))
         @test eventually(() -> typed == ['a'])
         off(watch)
+    end
+
+    @testset "a text field takes a letter of two keys, and the list of the system opens at its cursor" begin
+        field = Figure(size = (400, 300))
+        box = Textbox(field[1, 1]; width = 200)
+        display(screen, field)
+        @test eventually(() -> (post(mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
+        view = send(Object, window.native, "contentView")
+        ## AppKit asks this for the place of its list.
+        list() = ccall(:objc_msgSend, Desktop.NativeRect, (Object, Object, Desktop.NativeRange, Object), view, selector("firstRectForCharacterRange:actualRange:"), Desktop.NativeRange(0, 0), C_NULL)
+        before = list()
+        post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION))
+        @test eventually(() -> !isnothing(screen.composition) && screen.composition.text == "´")
+        post(key(window, KEY_DOWN, E_KEY, "e"), key(window, KEY_UP, E_KEY, "e"))
+        @test eventually(() -> box.displayed_string[] == "é" && isempty(screen.composition.text))
+        @test list().x > before.x > 0
+        ## Enter takes the word that the user composes, and leaves the text field open.
+        post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION), key(window, KEY_DOWN, ENTER_KEY, "\r"), key(window, KEY_UP, ENTER_KEY, "\r"))
+        @test eventually(() -> startswith(box.displayed_string[], "é´") && isempty(screen.composition.text))
+        @test box.focused[]
+        display(screen, fig)
     end
 
     @testset "the figure follows the edge of the window while the user drags it" begin

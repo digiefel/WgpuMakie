@@ -883,6 +883,30 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "The user composes a text at the cursor of a text field" begin
+        fig = Figure(size = (400, 100))
+        box = Textbox(fig[1, 1]; width = 300, stored_string = "ab")
+        screen = display(WgpuMakie.Screen(; toolbar = false), fig)
+        Makie.focus!(box)
+        @test eventually(() -> !isnothing(screen.window.cursor))
+        cursor = screen.window.cursor
+        user!(screen, Desktop.Composed.(collect("\0e"))..., Desktop.Composed.(collect("\0é"))...)
+        @test eventually(() -> !isnothing(screen.composition) && screen.composition.scene.visible[])
+        @test screen.composition.text == "é"
+        @test box.displayed_string[] == "ab"
+        user!(screen, Desktop.Composed('\0'), Desktop.Typed('é'), Desktop.Typed('👍'))
+        @test eventually(() -> box.displayed_string[] == "éab" && !screen.composition.scene.visible[])
+        ## The next list of the system opens after the new letter.
+        @test eventually(() -> screen.window.cursor.x > cursor.x)
+        @static if Sys.iswindows()
+            form = Ref(Desktop.CompositionForm(0, 0, 0, (0, 0, 0, 0)))
+            composer = @ccall "imm32".ImmGetDefaultIMEWnd(screen.window.native::Ptr{Cvoid})::Ptr{Cvoid}
+            @ccall "user32".SendMessageW(composer::Ptr{Cvoid}, Desktop.IME_CONTROL::UInt32, 0x000b::UInt, form::Ptr{Desktop.CompositionForm})::Int
+            @test form[].x == round(Int, screen.window.cursor.x * screen.window.scale)
+        end
+        close(screen)
+    end
+
     @testset "`fps = true` shows how many frames the window drew in the last second" begin
         fig = scatter(1:3; figure = (; size = (300, 200)))
         points, scene = fig.plot, Makie.get_scene(fig)
