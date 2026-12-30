@@ -1133,7 +1133,7 @@ function make_frame!(core::At{Core})
     if (core.size, is_in_one_pass) != (core.frame_size, core.is_in_one_pass)
         core.frame_size, core.is_in_one_pass = core.size, is_in_one_pass
         is_read = ATTACHMENT | TEXTURE_BINDING | ONE_FRAME
-        texture!(list, PICTURE_DEPTHS, core.size..., DEPTH32; samples, usage = is_in_one_pass ? ATTACHMENT : is_read)
+        texture!(list, PICTURE_DEPTHS, core.size..., DEPTH32; samples, usage = is_in_one_pass ? UInt32(ATTACHMENT) : is_read)
         if frame_colors(core) == PICTURE_COLORS
             texture!(list, PICTURE_COLORS, core.size..., SCREEN_FORMAT; samples, usage = shows_at_end(core) ? ATTACHMENT | ONE_PASS : is_read)
         else
