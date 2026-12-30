@@ -1,42 +1,48 @@
 // A trial outside of WgpuMakie: draw only the segments of a 2D line that are on top somewhere along their middle.
 //   all     every segment as two triangles, the oldest first
-//   chosen  WRITE: each segment writes its number into the places along its middle (half a pixel each), the largest number stays
-//           TEST: a segment that finds its own number in a place gets a bit; COUNT, ADD, WRITE_LIST: turn the bits into a list, in the order of the line
+//   chosen  WRITE: each piece no longer than a pixel writes its number into the place of its middle (half a pixel), the largest number stays
+//           TEST: a piece gets a bit if it is longer than a pixel or the newest of its place; COUNT, ADD, WRITE_LIST: turn the bits into a list, in the order of the line
 //           then the segments of the list are drawn as in `all`
 //   choose  the same without the drawing
 import { create, globals } from 'webgpu'
 Object.assign(globalThis, globals)
 const gpu = create([]), W = +(process.env.W ?? 3024), H = +(process.env.H ?? 1720), FRAMES = +(process.env.FRAMES ?? 30), PER = 2
 const COMMON = `
-struct Scene { size: vec2f, shift: vec2f, count: u32, width: f32, markers: u32, pad: u32 }
+struct Scene { size: vec2f, shift: vec2f, count: u32, width: f32, markers: u32, entries: u32, crowded: u32 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<storage, read> points: array<vec2f>;
 fn at(i: u32) -> vec2f { return points[i] + scene.shift; }
 fn first_place(i: u32) -> vec2f { return ${PER}f * at(i); }
 fn last_place(i: u32) -> vec2f { return ${PER}f * at(select(i + 1, i, scene.markers == 1)); }
 fn grid() -> vec2f { return ${PER}f * scene.size; }`
+// A piece no longer than a pixel has one place, that of its middle. The table may have fewer entries than there are places: then several places share an
+// entry, and a piece is left out only if the newest one of its entry lies in the same place. So a small table leaves out fewer, but never a wrong one.
 const PLACES = write => `${COMMON}
 @group(0) @binding(2) var<storage, read_write> places: array<${write ? 'atomic<u32>' : 'u32'}>;
 ${write ? '' : '@group(0) @binding(3) var<storage, read_write> bits: array<u32>;'}
-fn is_on_top(i: u32) -> bool {
-  let a = first_place(i); let b = last_place(i); let d = b - a;
-  if (any(max(a, b) < vec2f(0)) || any(min(a, b) >= grid())) { return false; }
-  let steps = max(1, ceil(max(abs(d.x), abs(d.y))));
-  let columns = u32(grid().x);
-  for (var k = 0.5; k < steps; k += 1) {
-    let p = a + d * (k / steps);
-    if (any(p < vec2f(0)) || any(p >= grid())) { continue; }
-    let place = u32(p.y) * columns + u32(p.x);
-    ${write ? 'if (atomicLoad(&places[place]) < i + 1) { atomicMax(&places[place], i + 1); }' : 'if (places[place] == i + 1) { return true; }'}
-  }
-  return false;
+const LONG = 0xffffffffu; const OUTSIDE = 0xfffffffeu;
+fn place_of(i: u32) -> u32 {
+  let a = first_place(i); let b = last_place(i); let d = abs(b - a);
+  if (any(max(a, b) < vec2f(0)) || any(min(a, b) >= grid())) { return OUTSIDE; }
+  let p = 0.5 * (a + b);
+  if (max(d.x, d.y) > ${PER}f || any(p < vec2f(0)) || any(p >= grid())) { return LONG; }
+  return u32(p.y) * u32(grid().x) + u32(p.x);
 }
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   ${write ? `let first = 16 * (64 * (group.y * 4096 + group.x) + local);
-  for (var i = first; i < min(first + 16, scene.count); i++) { _ = is_on_top(i); }` : `let word = 64 * (group.y * 4096 + group.x) + local;
+  for (var i = first; i < min(first + 16, scene.count); i++) {
+    let place = place_of(i); if (place >= OUTSIDE) { continue; }
+    let entry = place % scene.entries;
+    if (atomicLoad(&places[entry]) < i + 1) { atomicMax(&places[entry], i + 1); }
+  }` : `let word = 64 * (group.y * 4096 + group.x) + local;
   if (32 * word >= scene.count) { return; }
   var own = 0u;
-  for (var i = 32 * word; i < min(32 * word + 32, scene.count); i++) { if (is_on_top(i)) { own |= 1u << (i % 32); } }
+  for (var i = 32 * word; i < min(32 * word + 32, scene.count); i++) {
+    let place = place_of(i); if (place == OUTSIDE) { continue; }
+    var drawn = place == LONG;
+    if (!drawn) { let newest = places[place % scene.entries] - 1; drawn = newest == i || (scene.crowded == 1 && place_of(newest) != place); }
+    if (drawn) { own |= 1u << (i % 32); }
+  }
   bits[word] = own;`}
 }`
 const LIST = `
@@ -79,6 +85,7 @@ struct Corner { @builtin(position) at: vec4f, @location(0) within: vec2f, @locat
 }`
 const adapter = await gpu.requestAdapter(), { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
 const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
+device.lost.then(l => console.log('lost: ' + l.message))
 device.addEventListener('uncapturederror', e => { console.log(e.error.message); process.exit(1) })
 const S = GPUBufferUsage, buffer = (size, usage) => device.createBuffer({ size: Math.ceil(size / 4) * 4, usage: usage | S.COPY_DST | S.COPY_SRC })
 const compute = (code, entryPoint = 'main') => device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint } })
@@ -87,7 +94,7 @@ const render = code => { const module = device.createShaderModule({ code }); ret
 const pipes = { put: compute(PLACES(true)), test: compute(PLACES(false)), count: compute(LIST, 'count'), add: compute(LIST, 'add'), write: compute(LIST, 'write'), all: render(DRAW(false)), chosen: render(DRAW(true)) }
 const group = (p, ...entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: entries.map(([binding, b]) => ({ binding, resource: { buffer: b } })) })
 const frame = device.createTexture({ size: [W, H], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT }).createView()
-const scene = buffer(32, S.UNIFORM), places = buffer(4 * PER * PER * W * H, S.STORAGE), draw = buffer(16, S.STORAGE | S.INDIRECT)
+const scene = buffer(48, S.UNIFORM), draw = buffer(16, S.STORAGE | S.INDIRECT)
 // A walk that turns at each step, by about `step` pixels, over the whole frame. Steps of 0 are points at random places.
 function points(n, step) { const p = new Float32Array(2 * n); let x = W / 2, y = H / 2
   for (let i = 0; i < n; i++) { if (step === 0) { x = Math.random() * W; y = Math.random() * H } else { const a = 6.2832 * Math.random(), l = step * (0.5 + Math.random()); x = Math.min(W - 1, Math.max(1, x + l * Math.cos(a))); y = Math.min(H - 1, Math.max(1, y + l * Math.sin(a))) } p[2 * i] = x; p[2 * i + 1] = y } return p }
@@ -95,9 +102,11 @@ function points(n, step) { const p = new Float32Array(2 * n); let x = W / 2, y =
 for (const c of (process.env.CASES ?? 'line:1000:3:3,line:1000000:0.3:3,line:1000000:3:3,line:1000000:30:3,line:10000000:0.3:3,line:10000000:3:3,line:10000000:30:3,markers:1000000:0:4,markers:10000000:0:4,markers:10000000:0:18').split(',')) {
   const [kind, n, step, width] = c.split(':').map((x, i) => i ? +x : x), markers = kind === 'markers' ? 1 : 0, count = n - 1 + markers
   const data = buffer(8 * n, S.STORAGE); device.queue.writeBuffer(data, 0, points(n, step))
-  const words = 32 * Math.ceil(count / 1024), bits = buffer(4 * words, S.STORAGE), sums = buffer(4 * words / 32, S.STORAGE), list = buffer(4 * Math.min(count, PER * PER * W * H), S.STORAGE)
+  // An entry for each piece, but not more than there are places.
+  const all = PER * PER * W * H, entries = process.env.FULL ? all : Math.min(count, all), places = buffer(4 * entries, S.STORAGE)
+  const words = 32 * Math.ceil(count / 1024), bits = buffer(4 * words, S.STORAGE), sums = buffer(4 * words / 32, S.STORAGE), list = buffer(4 * count, S.STORAGE)
   const g = { put: group(pipes.put, [0, scene], [1, data], [2, places]), test: group(pipes.test, [0, scene], [1, data], [2, places], [3, bits]), count: group(pipes.count, [0, bits], [1, sums]), add: group(pipes.add, [0, bits], [1, sums], [3, draw]), write: group(pipes.write, [0, bits], [1, sums], [2, list]), all: group(pipes.all, [0, scene], [1, data]), chosen: group(pipes.chosen, [0, scene], [1, data], [2, list]) }
-  const ask = k => { device.queue.writeBuffer(scene, 0, new Float32Array([W, H, k % 7, k % 5])); device.queue.writeBuffer(scene, 16, new Uint32Array([count])); device.queue.writeBuffer(scene, 20, new Float32Array([width])); device.queue.writeBuffer(scene, 24, new Uint32Array([markers])) }
+  const ask = k => { device.queue.writeBuffer(scene, 0, new Float32Array([W, H, k % 7, k % 5])); device.queue.writeBuffer(scene, 16, new Uint32Array([count])); device.queue.writeBuffer(scene, 20, new Float32Array([width])); device.queue.writeBuffer(scene, 24, new Uint32Array([markers, entries, entries < all ? 1 : 0])) }
   const run = way => { const e = device.createCommandEncoder()
     if (way !== 'all') { e.clearBuffer(places); const p = e.beginComputePass(), go = (k, x, y = 1) => { p.setPipeline(pipes[k]); p.setBindGroup(0, g[k]); p.dispatchWorkgroups(x, y) }, wide = m => [Math.min(m, 4096), Math.ceil(m / 4096)]
       go('put', ...wide(Math.ceil(count / 1024))); go('test', ...wide(Math.ceil(count / 2048))); go('count', Math.ceil(words / 1024)); go('add', 1); go('write', words / 32); p.end() }
@@ -105,12 +114,12 @@ for (const c of (process.env.CASES ?? 'line:1000:3:3,line:1000000:0.3:3,line:100
     if (way === 'all') { r.setPipeline(pipes.all); r.setBindGroup(0, g.all); r.draw(6 * count) }
     if (way === 'chosen') { r.setPipeline(pipes.chosen); r.setBindGroup(0, g.chosen); r.drawIndirect(draw, 0) }
     r.end(); device.queue.submit([e.finish()]) }
-  const out = { case: c }
+  const out = { case: c, tableMB: +(4 * entries / 1e6).toFixed(2) }
   for (const round of [1, 2]) for (const way of ['all', 'choose', 'chosen']) { const t = []
     for (let k = -3; k < FRAMES; k++) { ask(k + 3); const s = performance.now(); run(way); await device.queue.onSubmittedWorkDone(); if (k >= 0) t.push(performance.now() - s) }
     t.sort((a, b) => a - b); (out[way] ??= []).push(+t[t.length >> 1].toFixed(1)) }
   const read = device.createBuffer({ size: 16, usage: S.MAP_READ | S.COPY_DST }), e = device.createCommandEncoder(); e.copyBufferToBuffer(draw, 0, read, 0, 16); device.queue.submit([e.finish()])
-  await read.mapAsync(GPUMapMode.READ); out.kept = new Uint32Array(read.getMappedRange())[0] / 6; out.keptShare = +(out.kept / count).toFixed(3)
-  console.log(JSON.stringify(out)); for (const b of [data, bits, sums, list]) b.destroy()
+  await read.mapAsync(GPUMapMode.READ); out.kept = new Uint32Array(read.getMappedRange())[0] / 6; out.keptPerPixel = +(out.kept / W / H).toFixed(2); out.keptShare = +(out.kept / count).toFixed(3)
+  console.log(JSON.stringify(out)); for (const b of [data, places, bits, sums, list]) b.destroy()
 }
 process.exit(0)
