@@ -8,9 +8,9 @@
 // A run also goes on for as long as all its points are beyond the same side of the axis, where nothing shows. Then the first and the last point are enough.
 //
 // The graphics card follows many parts of the line at once. A run ends where its part does, so each part adds a few points. But a part takes time for each of its
-// points in turn, and the next line waits for it. So a line has about 8192 parts, and each has 64 to 512 points: see `points_in_part` in `large.jl`.
+// points in turn, and the next line waits for it. So a line has about 4000 parts, and each has 64 to 512 points: see `points_in_part` in `large.jl`.
 
-fn points_in_part() -> u32 { return clamp(1u << firstLeadingBit(max(position_count() / 8192, 1)), 64, LONGEST_PART); }
+fn points_in_part() -> u32 { return clamp(1u << firstLeadingBit(max(position_count() / 2048, 1)), 64, LONGEST_PART); }
 const LONGEST_PART = 512u;
 const HALF_PIXEL = 0.5;
 
