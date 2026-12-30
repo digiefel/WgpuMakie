@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>WgpuMakie</title>
+<style>
+body { margin: 0; height: 100vh; height: 100dvh; display: grid; place-items: center; overflow: hidden; background: #0B0B0E }
+#figure { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; position: relative; width: min(100vw, 100vh * 390 / 700); width: min(100vw, 100dvh * 390 / 700); aspect-ratio: 390 / 700 }
+#figure > * { position: absolute; width: 100%; height: 100% }
+</style>
+<div id="figure"><img alt="WgpuMakie" src="arrays/486cca372cba10ba.png"></div>
+<script type="application/json" id="structure">{"content":[{"blockscene":1,"scene":2,"type":"LScene"}],"files":{},"free_array":11,"parts":["animation","camera_flat","camera_numbers","dashes","large","lines","requests","shapes","smoothing","translate_flat","transparency","triangles","zoom_flat"],"scene":{"area":[0.0,0.0,390.0,700.0],"children":[{"area":[0.0,0.0,390.0,700.0],"children":[{"area":[-600.0,-600.0,1590.0,1900.0],"camera":{"lens":[],"number":3,"settings":"camera_flat"},"children":[{"area":[-600.0,-600.0,1590.0,1900.0],"children":[],"plots":[{"attributes":{"color":{"name":"color","takes":{"u8":4},"value":[0.0,0.0,0.0,0.4]},"linewidth":{"name":"width","takes":{"f32":1},"value":2.0},"positions":{"array":6,"is_computed":false,"name":"position","size":[5],"takes":{"f32":2},"type":"f32"}},"number":3,"plots":[],"shader":null,"type":"Lines","visible":false}]},{"area":[-600.0,-600.0,1590.0,1900.0],"children":[],"plots":[{"attributes":{"color":{"name":"color","takes":{"u8":4},"value":[0.0,0.0,0.0,0.2]},"positions":{"array":8,"is_computed":false,"name":"position","size":[8],"takes":{"f32":2},"type":"f32"}},"number":4,"plots":[],"shader":null,"type":"Mesh","visible":false}]}],"controls":{"panbutton":1,"zoombutton":true,"zoomspeed":0.1},"limits":[0.0,15.9,0.0,19.0],"plots":[{"plots":[{"attributes":{"color":{"name":"color","takes":{"u8":4},"value":[0.5568628,0.6431373,1.0,1.0]},"linewidth":{"name":"width","takes":{"f32":1},"value":1.8},"positions":{"array":2,"is_computed":false,"name":"position","size":[2000000],"takes":{"f32":2},"type":"f32"}},"number":1,"plots":[],"shader":{"number":1,"parameters":{"many":{"place":0,"types":"i"}},"words":[2000000,2000000,1]},"type":"Lines","visible":true},{"attributes":{"color":{"name":"color","takes":{"u8":4},"value":[0.92941177,0.92941177,0.9411765,1.0]},"markersize":{"each":{"size":[1.0229412,1.0229412],"offset":[-0.5114706,-0.5114706]},"value":8.0},"positions":{"array":4,"is_computed":false,"name":"position","size":[2000000],"takes":{"f32":2},"type":"f32"}},"number":2,"plots":[],"shader":{"number":2,"parameters":{"many":{"place":0,"types":"i"}},"words":[2000000,2000000,1]},"type":"Scatter","visible":true}],"type":"ScatterLines","visible":true}]}],"plots":[]}],"plots":[]},"size":[390,700]}</script>
+<script type="text/plain" id="description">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</script>
+<script type="importmap">{ "imports": { "viewer": "./arrays/viewer.js" } }</script>
+<script type="module">
+// This webpage shows the figure as large as the window allows. Change it as you like: `viewer.draw` draws, and `change` changes a scene or a plot, for
+// example `figure.content[0].scene.plots[0].change({ visible: false })`.
+import { open } from 'viewer'
+
+const box = document.getElementById('figure'), canvas = document.createElement('canvas')
+const viewer = await open(canvas), figure = await viewer.load(document)
+
+function draw() {
+  waits = false
+  // More than two pixels for each unit of the webpage cost time and show nothing.
+  const sharpness = Math.min(devicePixelRatio, 2), size = [box.clientWidth, box.clientHeight].map(length => Math.max(Math.round(length * sharpness), 1))
+  // A new size clears the canvas.
+  if (canvas.width !== size[0] || canvas.height !== size[1]) [canvas.width, canvas.height] = size
+  // An animation needs a new drawing for each frame. An observer doesn't see a change that it makes itself, so the change comes right after it.
+  if (viewer.draw(figure)) setTimeout(later)
+}
+
+// `later` asks for one drawing before the browser shows its next frame, however often it is called until then. The usual way is `requestAnimationFrame`, but
+// in an `iframe` from another address, Safari calls it only 30 times per second until the first tap. A `ResizeObserver` runs before every frame in which its
+// element has another size, so `later` changes the width of an invisible one.
+const clock = document.createElement('div')
+clock.style.cssText = 'position: absolute; visibility: hidden; width: 1px'
+let waits = false, isSeen = true
+function later() {
+  if (waits || !isSeen) return
+  waits = true
+  clock.style.width = clock.style.width === '1px' ? '2px' : '1px'
+}
+
+// The picture of the figure stays until the viewer can draw it.
+await viewer.compile(figure)
+draw()
+box.replaceChildren(canvas, clock)
+new ResizeObserver(draw).observe(clock)
+new ResizeObserver(later).observe(box)
+new IntersectionObserver(([{ isIntersecting }]) => { isSeen = isIntersecting; later() }).observe(box)
+
+// The mouse, fingers and keys turn, move and zoom the scenes: see `control` of the viewer.
+viewer.control(figure, later)
+</script>
+</html>
