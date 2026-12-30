@@ -149,15 +149,31 @@ end
         ## AppKit asks this for the place of its list.
         list() = ccall(:objc_msgSend, Desktop.NativeRect, (Object, Object, Desktop.NativeRange, Object), view, selector("firstRectForCharacterRange:actualRange:"), Desktop.NativeRange(0, 0), C_NULL)
         state("clicked")
-        for code in (E_KEY,), letters in ("", "´")
-            post(key(window, KEY_DOWN, code, letters; holds = HOLDS_OPTION), key(window, KEY_UP, code, letters; holds = HOLDS_OPTION)); sleep(1); state("option+e with letters $(repr(letters))")
-            post(key(window, KEY_DOWN, code, "e"), key(window, KEY_UP, code, "e")); sleep(1); state("then e")
+        letters_of(event) = text_of(send(Object, event, "characters"))
+        ## Events that macOS makes from the key alone, with the letters of the layout.
+        function made(kind, code, flags)
+            event = @ccall CORE_GRAPHICS.CGEventCreateKeyboardEvent(C_NULL::Object, code::UInt16, (kind == KEY_DOWN)::Bool)::Object
+            @ccall CORE_GRAPHICS.CGEventSetFlags(event::Object, flags::UInt64)::Cvoid
+            return touch(window, event)
         end
-        post(key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f"), key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f"), key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f"), key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f")); sleep(1); state("deleted")
+        empty() = (for _ in 1:6; post(key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f")); end; sleep(1))
+        for name in ("made by macOS", "with letters")
+            press(code, letters; holds = 0) = for kind in (KEY_DOWN, KEY_UP)
+                event = name == "with letters" ? key(window, kind, code, letters; holds) : made(kind, code, holds)
+                kind == KEY_DOWN && println("STATE   key ", code, " has letters ", repr(letters_of(event)))
+                post(event)
+                sleep(0.5)
+            end
+            press(E_KEY, ""; holds = HOLDS_OPTION); state("$name: option+e")
+            press(E_KEY, "é"); state("$name: e")
+            press(E_KEY, ""; holds = HOLDS_OPTION); state("$name: option+e again")
+            press(ENTER_KEY, "\r"); state("$name: enter")
+            box.focused[] || (Makie.focus!(box); sleep(0.5)); empty(); state("$name: deleted")
+        end
         before = list()
         post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION))
         @test eventually(() -> !isnothing(screen.composition) && screen.composition.text == "´")
-        post(key(window, KEY_DOWN, E_KEY, "e"), key(window, KEY_UP, E_KEY, "e"))
+        post(key(window, KEY_DOWN, E_KEY, "é"), key(window, KEY_UP, E_KEY, "é"))
         @test eventually(() -> box.displayed_string[] == "é" && isempty(screen.composition.text))
         @test list().x > before.x > 0
         ## Enter takes the word that the user composes, and leaves the text field open.
