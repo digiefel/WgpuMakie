@@ -15,6 +15,7 @@ const signed = share => `${share > 0 ? '+' : '−'}${Math.abs(100 * share).toFix
 // A line through the time of a plot in each night. A title shows the numbers of a night under the pointer.
 function graph(entries, nights) {
   const points = entries.map((entry, i) => [i, entry && least(entry.ms[1])]).filter(([, ms]) => ms !== null)
+  if (!points.length) return ''
   const most = Math.max(...points.map(([, ms]) => ms)), x = i => 220 * (nights.length > 1 ? i / (nights.length - 1) : 1), y = ms => 32 - 30 * ms / most
   const spots = points.map(([i, ms]) => `<circle cx="${x(i)}" cy="${y(ms)}" r="2"/><rect x="${x(i) - 110 / nights.length}" y="0" width="${220 / nights.length}" height="34" fill="transparent"><title>${nights[i].date}: ${ms} ms</title></rect>`)
   const holder = element('div')
@@ -43,7 +44,7 @@ function report(history) {
   const times = changed(entries.filter(({ entry }) => apart(entry.ms)).map(({ name, entry }) => ({ name, before: least(entry.ms[0]), now: least(entry.ms[1]) })))
   const memory = changed(entries.map(({ name, entry }) => ({ name, before: entry.mb[0], now: entry.mb[1] })))
   const looks = entries.filter(({ entry }) => entry.pictures)
-  const lost = entries.filter(({ entry }) => entry.ms[0].length && !entry.ms[1].length)
+  const lost = entries.filter(({ entry }) => entry.mb[0] !== null && entry.mb[1] === null)
 
   const link = title => { const number = title.match(/\(#(\d+)\)$/)?.[1]; return element('li', {}, number ? element('a', { href: `${SOURCE}/pull/${number}` }, title) : title) }
   const parts = [element('p', {}, `${entries.length} plots drawn. `, element('a', { href: `${SOURCE}/compare/${night.before}...${night.now}` }, 'Merged since the measurement before'), ':'), element('ul', {}, ...night.changes.map(link))]
@@ -61,9 +62,9 @@ function report(history) {
 function all({ nights, plots }) {
   const words = get('find').value.toLowerCase().split(/\s+/)
   const names = Object.keys(plots).filter(name => words.every(word => name.toLowerCase().includes(word))).sort()
-  const last = name => plots[name].findLast(entry => entry?.ms[1].length)
+  const last = name => plots[name].findLast(entry => entry && entry.mb[1] !== null)
   document.getElementById('all').replaceChildren(element('tr', {}, element('th', {}, 'Plot'), element('th', { class: 'number' }, 'time'), element('th', { class: 'number' }, 'graphics memory'), element('th', {}, 'time in each night')),
-    ...names.filter(last).map(name => element('tr', {}, element('td', {}, name), element('td', { class: 'number' }, `${least(last(name).ms[1])} ms`), element('td', { class: 'number' }, `${last(name).mb[1]} MB`), element('td', {}, graph(plots[name], nights)))))
+    ...names.filter(last).map(name => element('tr', {}, element('td', {}, name), element('td', { class: 'number' }, last(name).ms[1].length ? `${least(last(name).ms[1])} ms` : ''), element('td', { class: 'number' }, `${last(name).mb[1]} MB`), element('td', {}, graph(plots[name], nights)))))
 }
 
 const answer = await fetch(new URL('history.json', DATA)).catch(() => null)
