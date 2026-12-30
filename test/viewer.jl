@@ -992,7 +992,11 @@ end
         "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = 1:count, colormap = :hsv, linewidth = 12)),
         "markers that others with `transparency = true` show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
-            scatter!(ax, -spots; color = (:red, 0.3), markersize = 10, transparency = true)
+            scatter!(ax, -spots[1:(count ÷ 2)]; color = (:red, 0.3), markersize = 10, transparency = true)
+        end,
+        "meshes that others with `transparency = true` show through" => () -> space() do ax
+            meshscatter!(ax, ball; color = colors, markersize = 0.1)
+            meshscatter!(ax, -ball; color = (:red, 0.3), markersize = 0.1, transparency = true)
         end,
         "markers that others show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
@@ -1299,6 +1303,29 @@ end
             @test together[place, :] == draw((i,))[place, :]
         end
     end
+end
+
+@testset "A block hides the blocks before it, however near their plots are" for msaa in (false, true)
+    fig = Figure(size = (100, 100))
+    for (z, color) in ((0.9, :red), (-0.9, :blue))
+        mesh!(LScene(fig[1, 1]; show_axis = false), [Point3f(-1, -1, z), Point3f(1, -1, z), Point3f(1, 1, z), Point3f(-1, 1, z)], [1 2 3; 1 3 4]; color, shading = NoShading)
+        cam3d!(contents(fig[1, 1])[end].scene; eyeposition = Vec3f(0, 0, 4), lookat = Vec3f(0), upvector = Vec3f(0, 1, 0))
+    end
+    @test picture(fig; msaa)[50, 50][1:3] == (0x00, 0x00, 0xff)
+end
+
+@testset "In space, a line with `transparency = true` shows what is nearer on top, in any order of the plots" begin
+    function middle(heights)
+        fig = Figure(size = (100, 100))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        for z in heights
+            lines!(ax, [Point3f(-1, 0, z), Point3f(1, 0, z)]; color = z > 0 ? (:red, 0.5) : (:blue, 0.5), linewidth = 60, transparency = true)
+        end
+        cam3d!(ax.scene; eyeposition = Vec3f(0, 0, 4), lookat = Vec3f(0), upvector = Vec3f(0, 1, 0))
+        return picture(fig)[50, 50]
+    end
+    red, _, blue = middle((-0.5, 0.5))
+    @test red > blue && middle((0.5, -0.5)) == middle((-0.5, 0.5))
 end
 
 @testset "A plot with overdraw is in front of all others" begin
