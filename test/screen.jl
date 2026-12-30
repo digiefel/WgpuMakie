@@ -310,6 +310,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             @test rested()
             ## The figure has no textures now, and makes them for the answer.
             @test Makie.pick(fig, place(ax, 1, 3))[1] === plot
+            @test Makie.colorbuffer(fig) == Makie.colorbuffer(fig)
             @test screen.window.rests
             plot.color = :green
             @test !screen.window.rests

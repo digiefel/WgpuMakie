@@ -505,7 +505,7 @@ function may_rest(screen)
     return !is_busy && !needs_ticks(Makie.events(screen.scene))
 end
 function start_rest!(screen)
-    Desktop.rest!(screen.drawing)
+    give_back!(screen)
     @atomic screen.window.rests = true
     ## Another thread can change the figure before the window rests.
     (@atomic screen.description.changed) && Desktop.end_rest!(screen.window)
@@ -513,7 +513,14 @@ function start_rest!(screen)
 end
 # A picture and `pick` make the textures of the figure again. Give them back, unless a window needs them for its next frame.
 rest_again!(screen, _) = Desktop.rest!(screen.drawing)
-rest_again!(screen, window::Desktop.Window) = (@atomic window.rests) && Desktop.rest!(screen.drawing)
+rest_again!(screen, window::Desktop.Window) = (@atomic window.rests) && give_back!(screen)
+# Give back the textures of the figure in a window, and the last picture that `colorbuffer` made of it.
+function give_back!(screen)
+    Desktop.rest!(screen.drawing)
+    isnothing(screen.picture) || close(screen.picture)
+    screen.picture = nothing
+    return
+end
 # Makie's 3D camera listens to the ticks too, but moves only while the user holds a key.
 needs_ticks(events) = any(((_, listener),) -> !(listener isa Makie.CameraLift) || !isempty(events.keyboardstate), events.tick.listeners)
 # Start again after a failure. Until then the window keeps its last frame.
@@ -812,8 +819,8 @@ function Makie.colorbuffer(screen::Screen; update = true, px_per_unit = nothing,
             tell_library!(screen)
             Desktop.draw!(screen.drawing, picture, px)
         end
-        rest_again!(screen, screen.window)
         colors = reinterpret(Colors.RGBA{FixedPointNumbers.N0f8}, Desktop.pixels(picture))
+        rest_again!(screen, screen.window)
         return Colors.RGB{FixedPointNumbers.N0f8}.(permutedims(colors))
     end
 end
