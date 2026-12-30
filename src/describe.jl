@@ -745,11 +745,25 @@ function markers(attr, markerspace, rotation)
     ]
 end
 
+# The markers `FastPixel()` always face the camera, as in GLMakie: a rotation, a stroke and a glow don't change them.
+fast_pixels(attr) = Attribute[
+    "shape" => 6,
+    "position" => each(attr, :positions_transformed_f32c, 3),
+    "size" => each(attr, :quad_scale, 2),
+    "marker_offset" => each(attr, :marker_offset, 3),
+    "rotation" => Makie.Quaternionf(0, 0, 0, 1),
+    "markerspace" => facing_camera(attr),
+    "scale" => Vec3f(attr[:f32c_scale][]),
+]
+# A marker in the space of the data that faces the camera leaves out how the camera turned the data.
+facing_camera(attr) = (number = space_number(attr[:markerspace][]); number == 0 ? 4.0f0 : number)
+
 function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
-    markerspace = space_number(attr[:markerspace][])
-    ## A marker in the space of the data that faces the camera leaves out how the camera turned the data.
-    attr[:billboard][] && markerspace == 0 && (markerspace = 4.0f0)
-    attributes = markers(attr, markerspace, rotation_name(attr))
+    if attr[:marker][] isa Makie.FastPixel
+        attributes = append!(fast_pixels(attr), plot_colors(attr))
+        return "shapes", push!(attributes, "faintest" => faintest(Dict(attributes)))
+    end
+    attributes = markers(attr, attr[:billboard][] ? facing_camera(attr) : space_number(attr[:markerspace][]), rotation_name(attr))
     push!(attributes, "position" => each(attr, :positions_transformed_f32c, 3))
     push!(attributes, "strokecolor" => colors(attr, :strokecolor, attr[:strokecolor][]))
     image = attr[:image][]
@@ -768,7 +782,7 @@ function plot_attributes(description, scene, @nospecialize(plot::Scatter), attr)
         corners = marker isa AbstractVector ? Vec3f[] : triangles_of(attr[:atlas][], marker, attr[:font][])
         isempty(corners) || push!(attributes, "triangles" => Many{Float32}(corners, 3, version(attr, marker_name(attr), :font)))
     else
-        push!(attributes, "shape" => attr[:marker][] isa Makie.FastPixel ? 6 : shape)
+        push!(attributes, "shape" => shape)
     end
     push!(attributes, "faintest" => faintest_marker(Dict(attributes)))
     return "shapes", attributes

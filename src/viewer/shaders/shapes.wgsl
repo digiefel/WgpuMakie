@@ -112,7 +112,8 @@ fn corner_of(i: u32, number: u32) -> Corner {
   let q = normalize(rotation_at(i));
   let right = markerspace * vec4f(turned(q, vec3f(1, 0, 0)), 0);
   let up = markerspace * vec4f(turned(q, vec3f(0, 1, 0)), 0);
-  let middle = plot.scale.xy * (offset_at(i) + 0.5 * size_at(i));
+  // A marker `FastPixel()` always has its center at its point.
+  let middle = select(plot.scale.xy * (offset_at(i) + 0.5 * size_at(i)), vec2f(0), plot.shape == 6);
   let center = base + right * middle.x + up * middle.y;
 
   //#if COUNTS
@@ -149,6 +150,7 @@ fn corner_of(i: u32, number: u32) -> Corner {
   //#else
   // The room around the shape for its soft edge, which ends at 0.7071 pixels (see `soft_step`), its stroke and its glow.
   var room = vec2f(0.7072 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
+  if (plot.shape == 6) { room = vec2f(0); }
   //#if WRITTEN
   // The line of the pen: see `written`.
   room += 0.02 * out.pixels.y;
@@ -189,6 +191,12 @@ fn corner_of(i: u32, number: u32) -> Corner {
   //#end
   //#end
   out.at = center + right * local.x * size.x + up * local.y * size.y;
+  if (plot.shape == 6) {
+    // The same pixels as in `pixels.wgsl`.
+    let sides = whole_sides(pixels);
+    let to = first_pixel(center, sides) + sides * vec2f(side.x, 1 - side.y);
+    out.at = vec4f((2 * to / scene.size - 1) * vec2f(1, -1) * center.w, center.zw);
+  }
   out.at.z = piece_depth(i, out.at.z, out.at.w, plot.depth_shift);
   return out;
 }

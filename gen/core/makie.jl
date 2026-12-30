@@ -22,14 +22,14 @@ using Makie
 using Makie: Camera2D, Camera3D, Mat4d, Rect, Rect2d, Rect3d, Vec2d, Vec3d, VecTypes, Sphere
 include(joinpath(ROOT, "src", "camera.jl"))
 
-# One value in the shared memory. It is read and written like an `Observable`. `Address` is a number of 64 bits, because the compiler would
-# give a pointer the 32 bits of WebAssembly, and Julia's types have 64 for it.
+# One value in the shared memory. It is read and written like an `Observable`. An `Address` is a number and not a pointer, because pointers have 32 bits in
+# WebAssembly, while Julia compiles this code for pointers of 64.
 struct Place{T}
     address::Address
 end
 Place{T}(numbers::Address, at) where {T} = Place{T}(numbers + (8at) % Address)
-Base.getindex(place::Place{T}) where {T} = unsafe_load(Ptr{T}(place.address))
-Base.setindex!(place::Place{T}, value) where {T} = (unsafe_store!(Ptr{T}(place.address), convert(T, value)); value)
+Base.getindex(place::Place{T}) where {T} = unsafe_load(Ptr{T}(place.address % UInt))
+Base.setindex!(place::Place{T}, value) where {T} = (unsafe_store!(Ptr{T}(place.address % UInt), convert(T, value)); value)
 Makie.to_value(place::Place) = place[]
 
 # A setting that is known when the function is compiled, so that only the code for it stays.

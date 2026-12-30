@@ -24,6 +24,7 @@
     WRITE
     FILL
     CLEAR
+    COPY
     DROP_BUFFER
     TEXTURE
     DROP_TEXTURE
@@ -33,6 +34,7 @@
     DROP_GROUP
     COMPUTE
     DISPATCH
+    DISPATCH_INDIRECT
     RENDER
     VIEWPORT
     START_RUN
@@ -174,6 +176,9 @@ fill!(list, buffer, array, count) = command!(list, FILL, buffer, array, count)
 "Fill a buffer with zeros."
 clear!(list, buffer) = command!(list, CLEAR, buffer)
 
+"Copy `size` bytes from the byte `offset` of one buffer to the start of another. The first one needs the usage `READ_BACK`."
+copy!(list, from, offset, to, size) = command!(list, COPY, from, offset, to, size)
+
 drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 
 # ## Textures
@@ -310,6 +315,9 @@ compute!(list) = command!(list, COMPUTE)
 
 "Run a computation `x` times `y` times `z` times, each time for as many values as its shader says."
 dispatch!(list, pipeline, group, x, y = 1, z = 1) = command!(list, DISPATCH, pipeline, group, x, y, z)
+
+"The same with `x`, `y` and `z` as the three whole numbers in the buffer `counts`, so that the graphics card decides how much it computes."
+dispatch_indirect!(list, pipeline, group, counts) = command!(list, DISPATCH_INDIRECT, pipeline, group, counts)
 
 # A texture to draw on. The colors that it has stay, or the picture starts with the color `clear`.
 struct Attachment

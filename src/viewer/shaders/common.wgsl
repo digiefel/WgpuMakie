@@ -40,6 +40,11 @@ fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * sce
 // A missing point is NaN or infinite.
 fn is_point(p: vec3f) -> bool { return all(p == p) && all(abs(p) < vec3f(1e30)); }
 
+// How many whole pixels a side of a marker `FastPixel()` covers, at least one, and the first pixel of each side, for a marker with its center at `center`. The
+// small number decides for all shaders alike when the side of a marker lies in the middle of a pixel, where each would round in its own way.
+fn whole_sides(pixels: vec2f) -> vec2f { return max(floor(pixels + 0.501), vec2f(1)); }
+fn first_pixel(center: vec4f, sides: vec2f) -> vec2f { return floor((vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size - 0.5 * sides + 0.501); }
+
 // The depth in the picture, from 0 to `w`. `z` is the depth of Makie's cameras, from -w to w. A point at the very edge of
 // what the camera shows stays in the picture, whichever way the numbers are rounded: Makie puts labels there. A plot with `overdraw` is in front of all others.
 fn picture_depth(z: f32, w: f32, shift: f32) -> f32 {

@@ -236,6 +236,7 @@ const OPERATIONS = [
     if (whole < count) { const rest = new Uint8Array(4); rest.set(bytes.subarray(whole, count)); this.device.queue.writeBuffer(buffer, whole, rest) }
   },
   function CLEAR([id]) { this.end(); this.encoder.clearBuffer(this.buffer(id)) },
+  function COPY([from, offset, to, size]) { this.end(); this.encoder.copyBufferToBuffer(this.buffer(from), offset, this.buffer(to), 0, size) },
   DROP_BUFFER,
   function TEXTURE([id, width, height, depth, format, sampleCount, usage, mipLevelCount]) {
     DROP_TEXTURE.call(this, [id])
@@ -278,6 +279,11 @@ const OPERATIONS = [
     if (!made) return
     this.computing.setPipeline(made); this.computing.setBindGroup(0, this.group(group)); this.computing.dispatchWorkgroups(x, y, z)
   },
+  function DISPATCH_INDIRECT([pipeline, group, counts]) {
+    const { made } = this.pipelines.get(pipeline)
+    if (!made) return
+    this.computing.setPipeline(made); this.computing.setBindGroup(0, this.group(group)); this.computing.dispatchWorkgroupsIndirect(this.buffer(counts), 0)
+  },
   function RENDER([depth, clears, , count], floats) {
     this.end()
     const words = new Uint32Array(floats.buffer, floats.byteOffset, floats.length), NONE = 0xffffffff
@@ -308,7 +314,7 @@ const OPERATIONS = [
 ]
 const PIPELINES = new Set(OPERATIONS.filter(operation => operation?.name.endsWith('PIPELINE')))
 // Those that run a pipeline, whose number comes first.
-const USES = new Set(OPERATIONS.filter(operation => operation?.name.startsWith('DRAW') || operation?.name === 'DISPATCH'))
+const USES = new Set(OPERATIONS.filter(operation => operation?.name.startsWith('DRAW') || operation?.name.startsWith('DISPATCH')))
 
 // Start to draw with a pipeline, if its shader is compiled.
 Host.prototype.use = function (pipeline, group) {
