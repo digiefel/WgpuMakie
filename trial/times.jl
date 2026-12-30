@@ -29,7 +29,7 @@ function open_figure(n, k, coloring, width, height, px; fewest = 0, shape = wave
     return ax, target, show!
 end
 
-const SIZES = haskey(ENV, "QUICK") ? ((1, 1000),) : ((1, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000))
+const SIZES = haskey(ENV, "QUICK") ? ((1, 1000),) : ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000))
 median(x) = sort(x)[cld(length(x), 2)]
 if ARGS[1] == "pictures"
     folder = ARGS[2]; mkpath(folder)

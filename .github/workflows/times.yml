@@ -1,6 +1,6 @@
 # Never merged: frame times of 2D lines on the branch claude/thin-every-2d-line and on the branch that it starts from.
 name: times of 2D lines
-on: { push: { branches: [claude/thin-every-2d-line-times] } }
+on: workflow_dispatch
 env: { JULIA_CPU_TARGET: apple-m1, JULIA_PKG_PRECOMPILE_AUTO: 0 }
 concurrency: { group: times, cancel-in-progress: true }
 jobs:
