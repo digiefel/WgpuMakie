@@ -5,7 +5,7 @@
 #
 #     points of the plot ──▶ `limits.wgsl` ──▶ buffer `LIMITS_FOUND` ──▶ host
 #     10,000,000                               28 bytes
-#
+
 const LIMITS_WORDS = 7
 
 """

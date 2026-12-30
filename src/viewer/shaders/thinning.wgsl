@@ -9,6 +9,11 @@
 //
 // The graphics card follows many parts of the line at once. A run ends where its part does, so each part adds a few points. But a part takes time for each of its
 // points in turn, and the next line waits for it. So a line has about 4000 parts, and each has 64 to 512 points: see `points_in_part` in `large.jl`.
+//
+// When the points are new, each part also saves the box around them (`SAVES`). In the next frames, a part whose box is out of view or smaller than half a pixel
+// needs only its first and its last point, and reads none of the others.
+
+struct Box { low: vec2f, high: vec2f, has_gap: u32 }
 
 fn points_in_part() -> u32 { return clamp(1u << firstLeadingBit(max(position_count() / 2048, 1)), 64, LONGEST_PART); }
 const LONGEST_PART = 512u;
@@ -17,7 +22,7 @@ const HALF_PIXEL = 0.5;
 // Where a point is in pixels, counted from the middle of the axis. `large.jl` draws all points if the camera turns the line.
 var<private> scale: vec2f;
 var<private> origin: vec2f;
-fn pixel_of(i: u32) -> vec2f { return origin + scale * position_at(i).xy; }
+fn pixel_of(p: vec2f) -> vec2f { return origin + scale * p; }
 // The sides of the axis that the point is beyond, a bit for each, with room for the width of the line. A missing point is beyond none.
 fn sides_of(p: vec2f) -> u32 {
   let edge = 0.5 * scene.size + 2 + scene.px * plot.width;
@@ -36,9 +41,22 @@ fn choose(i: u32) { chosen[(i % points_in_part()) / 32] |= 1u << (i % 32); }
   let end = min(start + part, position_count()) - 1;
   origin = 0.5 * scene.size * to_clip(vec3f(0)).xy;
   scale = 0.5 * scene.size * vec2f((scene.to_clip[u32(plot.space)] * plot.model[0]).x, (scene.to_clip[u32(plot.space)] * plot.model[1]).y);
-  var first = start;
+  //#if SAVES
+  var box = Box(vec2f(1e38), vec2f(-1e38), 0);
+  for (var i = start; i <= end; i++) {
+    let p = position_at(i);
+    if (is_point(p)) { box.low = min(box.low, p.xy); box.high = max(box.high, p.xy); } else { box.has_gap = 1; }
+  }
+  boxes[start / part] = box;
+  //#else
+  let box = boxes[start / part];
+  //#end
+  let is_tiny = box.has_gap == 0 && all(abs(scale) * (box.high - box.low) < vec2f(HALF_PIXEL));
+  let is_needed = !is_tiny && (sides_of(pixel_of(box.low)) & sides_of(pixel_of(box.high))) == 0;
+  var first = select(end, start, is_needed);
+  choose(start);
   while (first < end) {
-    let from_place = pixel_of(first);
+    let from_place = pixel_of(position_at(first).xy);
     var sides = sides_of(from_place);
     // The direction of the straight line, which has the length 1, once a point is far enough from the first one to give it.
     var direction = vec2f(0);
@@ -49,7 +67,7 @@ fn choose(i: u32) { chosen[(i % points_in_part()) / 32] |= 1u << (i % 32); }
     var most = 0f;
     var least = 0f;
     for (var i = first + 1; i <= end; i++) {
-      let place = pixel_of(i);
+      let place = pixel_of(position_at(i).xy);
       sides &= sides_of(place);
       if (is_straight) {
         let step = place - from_place;

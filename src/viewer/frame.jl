@@ -611,7 +611,7 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     name == FARTHEST_BUFFER && return core.farthest
     name == BITS_BUFFER && return plot.selection.bits
     name == LIMITS_BUFFER && return LIMITS_FOUND
-    ## The buffer `blocks` of a line has the pixels of markers.
+    ## The buffer `blocks` has the boxes of a line or the pixels of markers.
     return is_as_pixels(plot) ? core.figure.plots[plot.holder].selection.blocks : plot.selection.blocks
 end
 
