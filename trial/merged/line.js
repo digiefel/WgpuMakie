@@ -54,7 +54,7 @@ export async function line(section, calm) {
     showPart(canvas, figure, data, [x - half, x + half, low - below * tall, high + above * tall])
     // The points themselves show when there is room for them.
     const size = between((width / across - ROOM) / 1.6, 0, 8), ratio = canvas.width / width
-    markers.change({ visible: size > 0, markersize: size * ratio / unitOf(canvas, figure) })
+    markers.change({ visible: size > 0 && !location.search.includes('plain'), markersize: size * ratio / unitOf(canvas, figure) })
     viewer.draw(figure)
 
     const from = Math.max(0, Math.floor(x - half) + middle), to = Math.min(many - 1, Math.ceil(x + half) + middle)
