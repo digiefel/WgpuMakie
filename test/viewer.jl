@@ -1363,6 +1363,8 @@ end
     @test 0 < count_shaders(6) <= count_shaders(2)
 end
 
+include("hierarchy.jl")
+
 @testset "A large line looks the same with fewer points" begin
     count = 100_000
     x = range(0, 1; length = count)

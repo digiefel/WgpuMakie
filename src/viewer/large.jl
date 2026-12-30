@@ -647,6 +647,7 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     count == selection.count && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated && return false
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
+    selection.block_source = (0, 0, 0)
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
@@ -736,6 +737,17 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
     return nothing
 end
 
+# Bounds live in data coordinates. Zoom, style and plot order only affect the query.
+# A transition can rewrite its interpolated positions without replacing the array.
+function refresh_blocks!(core::At{Core}, plot::At{Plot})
+    number = Int(plot.arrays[KINDS[plot.kind].roles.position])
+    positions = core.figure.arrays[number]
+    source = (number, positions.made, positions.given)
+    positions.is_between || plot.selection.block_source != source || return false
+    plot.selection.block_source = source
+    return true
+end
+
 # Choose the points of each large line that changed or moved on the screen.
 @noinline function choose_points!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
@@ -745,7 +757,7 @@ end
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
-        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
+        refresh_blocks!(core, plot) && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
         dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
         dispatch_lists!(core, selection)
     end
