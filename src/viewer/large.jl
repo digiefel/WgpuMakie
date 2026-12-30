@@ -90,10 +90,9 @@
 #
 # ## Lines with fewer points
 #
-# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses: it merges points in a row that lie
-# within half a pixel of a straight line. For that, the
-# color and the width have to be the same all along the line, and it can't have dashes, because they follow the
-# length through all points.
+# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses: it merges
+# points in a row that lie within half a pixel of a straight line. For that, the color and the width have to be the same all along the
+# line, and it can't have dashes, because they follow the length through all points.
 
 # ## Plots from the newest piece on
 #
