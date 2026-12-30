@@ -69,8 +69,6 @@ export function listen(canvas, signal, { tell, movable, shift, zoom, coastTime: 
   on('pointerdown', event => { if (inside && isTouch(event) && event.target !== canvas) enter(false) }, window, true)
 
   // ## Fingers
-  // Where one finger that moves up or down scrolls the webpage, only a movement to the side counts for the figure.
-  const scrollsPage = canvas.style.touchAction === 'pan-y'
   const fingers = new Map()
   // The button that the fingers hold down, where the first finger started if it hasn't moved yet, the scene under it that moves, and what two fingers stretch.
   let down, started, scene, stretches, timer, tapped = 0
@@ -116,7 +114,7 @@ export function listen(canvas, signal, { tell, movable, shift, zoom, coastTime: 
     if (started) {
       const [right, down] = [at[0] - started[0], at[1] - started[1]]
       // A finger is never quite still.
-      if ((scrollsPage ? Math.abs(right) : Math.hypot(right, down)) < 6 * sharpness()) return
+      if (Math.hypot(right, down) < 6 * sharpness()) return
       clearTimeout(timer)
       if (coastTime && Math.abs(right) > Math.abs(down)) { scene = undefined; coastTime = 0 }
       started = undefined
@@ -160,8 +158,6 @@ export function listen(canvas, signal, { tell, movable, shift, zoom, coastTime: 
     isTouch(event) ? touch(event) : press(event, true)
   })
   on('pointermove', event => isTouch(event) ? drag(event) : tell(MOVE, 0, ...place(event)))
-  // The webpage doesn't scroll while two fingers zoom, or a finger drags.
-  on('touchmove', event => { if (event.touches.length > 1 || down !== undefined) event.preventDefault() })
   for (const name of ['pointerup', 'pointercancel']) on(name, event => isTouch(event) ? lift(event) : press(event, false))
 
   // ## The keyboard

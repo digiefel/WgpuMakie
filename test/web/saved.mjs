@@ -57,11 +57,6 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   const { page, errors, settle } = await open('space', 600, 300, { hasTouch: true })
   await matches('the webpage shows scenes in space', await page.screenshot(), 'space')
   const touch = await page.context().newCDPSession(page), finger = (type, ...at) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: at.length ? [{ x: at[0], y: at[1] }] : [] })
-  await finger('touchStart', 450, 100)
-  for (const y of [110, 130, 160]) await finger('touchMove', 450, y)
-  await finger('touchEnd')
-  await settle()
-  await matches('a finger that moves down leaves the scene to scroll the webpage', await page.screenshot(), 'space')
   await page.mouse.move(100, 100)
   await page.mouse.down()
   await page.mouse.move(200, 140, { steps: 5 })
@@ -71,7 +66,32 @@ async function open(name, width, height, { using = browser, isDrawn = true, ...o
   await finger('touchEnd')
   await settle()
   await matches('the mouse and a finger turn a scene each, as in Makie', await page.screenshot(), 'space-turned')
+  // A webpage that can scroll.
+  await page.evaluate(() => { document.body.style.cssText = 'display: block; height: 3000px; overflow: auto' })
+  await settle()
+  const before = await page.screenshot()
+  await finger('touchStart', 450, 200)
+  for (const y of [180, 150, 100]) await finger('touchMove', 450, y)
+  await finger('touchEnd')
+  await settle()
+  check('a finger that moves up turns the scene, and the webpage stays', await page.evaluate(() => scrollY) === 0 && await difference(before, await page.screenshot()) > 0.005)
   check('no errors', !errors.length, ...errors)
+}
+// A figure out of sight gives back its memory. When it comes back into sight, a phone can show the canvas before the figure is drawn. Here the browser says that a figure
+// is out of sight although it isn't, so that the canvas shows.
+{
+  const context = await browser.newContext({ viewport: { width: 400, height: 300 } })
+  await context.addInitScript(() => {
+    globalThis.IntersectionObserver = class { constructor(tell) { this.tell = tell } observe() { this.tell([{ isIntersecting: false }]) } disconnect() {} }
+  })
+  const { page } = await open('flat', 400, 300, { using: context })
+  await page.waitForFunction(() => document.querySelector('canvas').width === 1, null, { timeout: 15000 })
+  const darkest = await compare.evaluate(async file => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${file}`)).blob()), pen = new OffscreenCanvas(picture.width, picture.height).getContext('2d')
+    pen.drawImage(picture, 0, 0)
+    return pen.getImageData(0, 0, picture.width, picture.height).data.reduce((a, b) => Math.min(a, b))
+  }, (await page.screenshot()).toString('base64'))
+  check('a figure out of sight keeps its background, here linen', darkest === 230, darkest)
 }
 // The user moves and zooms the scene at the point `x`, `y` of the webpage.
 for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60, 230]]) {

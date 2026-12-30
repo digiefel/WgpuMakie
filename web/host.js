@@ -93,10 +93,10 @@ export class Host {
     this.context.configure({ device, format: this.format })
   }
 
-  // Draw an empty frame.
+  // Draw a frame that shows only the background of the figure.
   clear() {
     const encoder = this.device.createCommandEncoder()
-    encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] }).end()
+    encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), clearValue: this.background, loadOp: 'clear', storeOp: 'store' }] }).end()
     this.device.queue.submit([encoder.finish()])
   }
 
@@ -113,7 +113,11 @@ export class Host {
     const hides = isHidden([...used])
     this.hide(hides)
     this.list = this.pass = this.computing = null
+    const before = this.background
+    this.background = undefined
     each((operation, from, to) => PIPELINES.has(operation) || operation.call(this, words.subarray(from, to), floats.subarray(from, to)))
+    // Not all commands draw a frame.
+    this.background ??= before
     return hides
   }
 
@@ -288,8 +292,10 @@ const OPERATIONS = [
     this.end()
     const words = new Uint32Array(floats.buffer, floats.byteOffset, floats.length), NONE = 0xffffffff
     const colorAttachments = Array.from({ length: count }, (_, i) => {
-      const at = 5 + 6 * i, [texture, cleared] = words.subarray(at)
-      return { view: this.view(texture), clearValue: [...floats.subarray(at + 2, at + 6)], loadOp: cleared ? 'clear' : 'load', ...isShown ? { storeOp: 'discard', resolveTarget: this.view(0) } : { storeOp: 'store' } }
+      const at = 5 + 6 * i, [texture, cleared] = words.subarray(at), clearValue = [...floats.subarray(at + 2, at + 6)]
+      // The first color of a frame is the background, on the canvas or in the texture 1, `PICTURE_COLORS`.
+      if (cleared && texture < 2) this.background ??= clearValue
+      return { view: this.view(texture), clearValue, loadOp: cleared ? 'clear' : 'load', ...isShown ? { storeOp: 'discard', resolveTarget: this.view(0) } : { storeOp: 'store' } }
     })
     const format = this.textures.get(depth)?.texture.format
     const depthStencilAttachment = depth === NONE ? undefined : format === 'depth24plus-stencil8' ? { view: this.view(depth), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard', stencilClearValue: floats[2], stencilLoadOp: 'clear', stencilStoreOp: 'discard' } : format === 'stencil8' ? { view: this.view(depth), stencilClearValue: floats[2], stencilLoadOp: clears ? 'clear' : 'load', stencilStoreOp: 'store' } : { view: this.view(depth), depthClearValue: floats[2], depthLoadOp: clears ? 'clear' : 'load', depthStoreOp: this.textures.get(depth).isLost ? 'discard' : 'store' }
