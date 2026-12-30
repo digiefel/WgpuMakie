@@ -135,14 +135,16 @@ end
         field = Figure(size = (400, 300))
         box = Textbox(field[1, 1]; width = 200)
         display(screen, field)
-        @test eventually(() -> (post(to_axis(window), mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
+        ## GLFW tells of a move only if the place changes, and the pointer is in the middle already.
+        @test eventually(() -> (post(mouse(window, MOVED, 150, 150), to_axis(window), mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
         view = send(Object, window.native, "contentView")
         ## AppKit asks this for the place of its list.
         list() = ccall(:objc_msgSend, Desktop.NativeRect, (Object, Object, Desktop.NativeRange, Object), view, selector("firstRectForCharacterRange:actualRange:"), Desktop.NativeRange(0, 0), C_NULL)
         before = list()
         post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION))
         @test eventually(() -> !isnothing(screen.composition) && screen.composition.text == "´")
-        post(key(window, KEY_DOWN, E_KEY, "e"), key(window, KEY_UP, E_KEY, "e"))
+        ## macOS gives the event of the second key the finished letter.
+        post(key(window, KEY_DOWN, E_KEY, "é"), key(window, KEY_UP, E_KEY, "é"))
         @test eventually(() -> box.displayed_string[] == "é" && isempty(screen.composition.text))
         @test list().x > before.x > 0
         ## Enter takes the word that the user composes, and leaves the text field open.
