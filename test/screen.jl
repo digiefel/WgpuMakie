@@ -899,10 +899,14 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         ## The next list of the system opens after the new letter.
         @test eventually(() -> screen.window.cursor.x > cursor.x)
         @static if Sys.iswindows()
-            form = Ref(Desktop.CompositionForm(0, 0, 0, (0, 0, 0, 0)))
-            composer = @ccall "imm32".ImmGetDefaultIMEWnd(screen.window.native::Ptr{Cvoid})::Ptr{Cvoid}
-            @ccall "user32".SendMessageW(composer::Ptr{Cvoid}, Desktop.IME_CONTROL::UInt32, 0x000b::UInt, form::Ptr{Desktop.CompositionForm})::Int
-            @test form[].x == round(Int, screen.window.cursor.x * screen.window.scale)
+            function place()
+                form = Ref(Desktop.CompositionForm(0, 0, 0, (0, 0, 0, 0)))
+                input = @ccall "imm32".ImmGetContext(screen.window.native::Ptr{Cvoid})::Ptr{Cvoid}
+                @ccall "imm32".ImmGetCompositionWindow(input::Ptr{Cvoid}, form::Ptr{Desktop.CompositionForm})::Cint
+                @ccall "imm32".ImmReleaseContext(screen.window.native::Ptr{Cvoid}, input::Ptr{Cvoid})::Cint
+                return form[].x
+            end
+            @test eventually(() -> place() == round(Int, screen.window.cursor.x * screen.window.scale))
         end
         close(screen)
     end
