@@ -137,8 +137,23 @@ end
         display(screen, field)
         @test eventually(() -> (post(to_axis(window), mouse(window, LEFT_DOWN, 200, 150), mouse(window, LEFT_UP, 200, 150)); sleep(0.1); !isnothing(window.cursor)))
         view = send(Object, window.native, "contentView")
+        app = send(Object, class("NSApplication"), "sharedApplication")
+        text_of(object) = object == C_NULL ? "null" : unsafe_string(Ptr{UInt8}(send(Object, send(Object, object, "description"), "UTF8String")))
+        function state(label)
+            context = send(Object, view, "inputContext")
+            println("STATE ", label, ": active ", send(Bool, app, "isActive"), " key ", send(Bool, window.native, "isKeyWindow"), " first responder is view ", send(Object, window.native, "firstResponder") == view,
+                " context ", context != C_NULL, " source ", text_of(context == C_NULL ? C_NULL : send(Object, context, "selectedKeyboardInputSource")), " marked ", send(Bool, view, "hasMarkedText"),
+                " cursor ", window.cursor, " composed ", repr(window.composed), " shown ", isnothing(screen.composition) ? nothing : repr(screen.composition.text),
+                " typed ", repr(box.displayed_string[]), " focused ", box.focused[], " mouse ", events(field).mouseposition[], " list ", list())
+        end
         ## AppKit asks this for the place of its list.
         list() = ccall(:objc_msgSend, Desktop.NativeRect, (Object, Object, Desktop.NativeRange, Object), view, selector("firstRectForCharacterRange:actualRange:"), Desktop.NativeRange(0, 0), C_NULL)
+        state("clicked")
+        for code in (E_KEY,), letters in ("", "´")
+            post(key(window, KEY_DOWN, code, letters; holds = HOLDS_OPTION), key(window, KEY_UP, code, letters; holds = HOLDS_OPTION)); sleep(1); state("option+e with letters $(repr(letters))")
+            post(key(window, KEY_DOWN, code, "e"), key(window, KEY_UP, code, "e")); sleep(1); state("then e")
+        end
+        post(key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f"), key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f"), key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f"), key(window, KEY_DOWN, 51, "\x7f"), key(window, KEY_UP, 51, "\x7f")); sleep(1); state("deleted")
         before = list()
         post(key(window, KEY_DOWN, E_KEY; holds = HOLDS_OPTION), key(window, KEY_UP, E_KEY; holds = HOLDS_OPTION))
         @test eventually(() -> !isnothing(screen.composition) && screen.composition.text == "´")

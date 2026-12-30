@@ -1,0 +1,30 @@
+name: Probe composing on macOS
+on:
+  push:
+    branches: [claude/trial-mac-composing]
+env:
+  JULIA_CPU_TARGET: apple-m1
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with: { version: '1.13' }
+      - run: for e in gen/core .; do julia --project=$e -e 'using Pkg; Pkg.update()'; done
+        env: { JULIA_PKG_PRECOMPILE_AUTO: 0 }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: apple-m1-test-macos-latest-${{ hashFiles('gen/core/Manifest.toml', 'Manifest.toml') }}
+          restore-keys: apple-m1-test-macos-latest-
+      - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
+        env: { JULIA_PKG_PRECOMPILE_AUTO: 0 }
+      - run: julia --project=gen/core gen/core/build.jl library
+      - run: julia --project=. -e 'using Pkg; Pkg.test()'
