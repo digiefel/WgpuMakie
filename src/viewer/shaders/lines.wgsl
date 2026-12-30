@@ -114,6 +114,8 @@ fn piece_count() -> u32 { return select(point_count() - 1, point_count() / 2, pl
 // Where the pieces are, for `hidden.wgsl`: around the two points of a segment. This reads each point once, which the corners of the
 // rectangle would do four times.
 const PIECE_CORNERS = 2u;
+// The groups of these pieces have no boxes.
+fn is_beside(low: vec3f, high: vec3f, reach: f32, first: u32) -> bool { return false; }
 fn piece_corner(piece: u32, corner: u32) -> vec4f {
   let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
   // Far outside of the picture, so that `piece_reach` doesn't bring it back.

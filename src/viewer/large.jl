@@ -46,6 +46,19 @@
 # When the markers move on the screen, others are the nearest. So the nearest ones are found before the first drawing, and of the markers
 # that were visible in the last frame, those that are covered now are dropped from the list.
 #
+# ## Markers out of view
+#
+# After a zoom into a time series of ten million markers, a few of them are in view, and to test each one of the others would take most of the frame. So the
+# graphics card saves a box around the points of each *group* of 1024 markers that follow each other in the plot. In each frame, it looks at the boxes first, and
+# at the markers of a group only if its box, with room for the size of the markers, reaches into the scene:
+#
+#     markers          1 to 1024      1025 to 2048     2049 to 3072     …
+#     box              out of view    in view          out of view
+#     tested markers   none           1024             none
+#
+# The boxes stay until the points move (`box_markers!`). Markers in no order gain nothing from them, because each box is as large as the plot. Lines have boxes of
+# their own: see "Lines with fewer points". A mesh scatter plot has none.
+#
 # ## Markers in order
 #
 # In a 2D axis the visible markers are drawn in the order of their places on the screen (`sorted.wgsl`), which a graphics card does faster.
@@ -572,6 +585,7 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 # ## What the computations need
 
 # Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
+const WORDS_EACH = 73                # for each group, as in `lists.wgsl`
 const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 8 * 341
 const MOST_LISTED = 2^20             # as in `lists.wgsl`
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
@@ -646,11 +660,11 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     is_sorted_now = plot.way == IN_PARTS && is_sorted(plot)
     count == selection.count && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated && return false
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
-    selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
+    selection.count, selection.pixels, selection.is_outdated, selection.is_sorted, selection.boxed = count, pixels, false, is_sorted_now, 0
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
-    buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
+    buffer!(list, selection.bits, has_list ? 4 * WORDS_EACH * cld(count, TESTED) : 4, STORAGE)
     ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
     listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
     buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
@@ -681,6 +695,7 @@ end
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
         plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
         plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
+        kind.pieces == EACH_POINT && group!(list, selection.box_group, pipeline_for!(core, plot, kind, kind.shader, TESTS | BLOCKS), resources!(core, plot, kind, TESTS | BLOCKS))
         is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS), resources!(core, plot, kind, tests | SORTS))
         group!(list, selection.rest, plot.pipeline, resources!(core, plot, kind, features, 2))
     end
@@ -708,7 +723,7 @@ const PIXELS = 1   # as in `Scene` in `common.wgsl`
 
 @noinline function drop_selection!(list, selection::At{Selection})
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
-    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.rest))
+    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.box_group, selection.rest))
     selection.count = 0
     return nothing
 end
@@ -748,6 +763,28 @@ end
         plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
         dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
         dispatch_lists!(core, selection)
+    end
+    return nothing
+end
+
+# Find the box around each group of markers, for each plot in parts whose points or sizes are new.
+@noinline function box_markers!(core::At{Core})
+    figure, list, started = core.figure, core.commands, false
+    for i in figure.order, k in figure.scenes[i].plots
+        scene, plot = figure.scenes[i], figure.plots[k]
+        kind, selection = KINDS[plot.kind], plot.selection
+        plot.way == IN_PARTS && kind.pieces == EACH_POINT && is_drawn(core, scene, plot) || continue
+        arrays = UInt64(1)
+        for n in 1:length(kind.attributes)
+            is_read(kind.attributes[n], TESTS) && has_array(plot, n) || continue
+            array = array_of(core, plot, n)
+            arrays = mixed(mixed(mixed(mixed(arrays, n % UInt64), UInt64(array.buffer)), array.made % UInt64), array.given % UInt64)
+        end
+        arrays == selection.boxed && continue
+        selection.boxed = arrays
+        started || compute!(list)
+        started = true
+        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, TESTS | BLOCKS), selection.box_group, cld(selection.count, TESTED))
     end
     return nothing
 end

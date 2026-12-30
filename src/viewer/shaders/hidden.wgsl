@@ -2,7 +2,27 @@
 // the corners of a piece are, and `piece_reach` how many pixels it goes beyond them. `large.jl` explains when this runs.
 //
 // `bits` has a bit for each piece that is visible, then a bit for each one that is *missing*, which is visible and was not drawn yet, and
-// then what `lists.wgsl` needs. `farthest` is that of `farthest.wgsl`.
+// then what `lists.wgsl` needs. At last, it has 7 words for the box around the points of each group of 1024 markers: the lower and the upper corner, and how far a
+// marker reaches from its point (`reach_of`). `farthest` is that of `farthest.wgsl`.
+
+const WORDS_EACH = 73u; // as in `lists.wgsl`
+//#if DROPS
+//#else
+struct Box { low: vec3f, high: vec3f, reach: f32 }
+fn box_place(group: u32) -> u32 { return 66 * (arrayLength(&bits) / WORDS_EACH) + 7 * group; }
+fn is_out_of_view(group: u32) -> bool {
+  let at = box_place(group);
+  var words: array<f32, 7>;
+  for (var i = 0u; i < 7; i++) { words[i] = bitcast<f32>(bits[at + i]); }
+  return is_beside(vec3f(words[0], words[1], words[2]), vec3f(words[3], words[4], words[5]), words[6], 1024 * group);
+}
+// One invocation of a workgroup looks at the box, and all others wait for its answer.
+var<workgroup> skips: bool;
+fn skips_group(group: u32, local: u32) -> bool {
+  if (local == 0) { skips = is_out_of_view(group); }
+  return workgroupUniformLoad(&skips);
+}
+//#end
 
 //#if NEAREST
 // Of the markers whose centers lie in one place, a quarter of a pixel, only the nearest one is drawn: see `large.jl`. After the squares,
@@ -27,12 +47,33 @@ fn center_of(piece: u32) -> Center {
 }
 //#end
 
+//#if BLOCKS
+var<workgroup> boxes: array<Box, 64>;
+
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  // Each invocation has 16 markers.
+  let first = 16 * (64 * group.x + local);
+  var box = Box(vec3f(1e38), vec3f(-1e38), 0);
+  for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
+    let point = position_at(piece);
+    if (is_point(point)) { box = Box(min(box.low, point), max(box.high, point), max(box.reach, reach_of(piece))); }
+  }
+  boxes[local] = box;
+  workgroupBarrier();
+  if (local > 0) { return; }
+  for (var i = 1; i < 64; i++) { box = Box(min(box.low, boxes[i].low), max(box.high, boxes[i].high), max(box.reach, boxes[i].reach)); }
+  let words = array<f32, 7>(box.low.x, box.low.y, box.low.z, box.high.x, box.high.y, box.high.z, box.reach);
+  let at = box_place(group.x);
+  for (var i = 0u; i < 7; i++) { bits[at + i] = bitcast<u32>(words[i]); }
+}
+//#else
 //#if FINDS
 // The bits of the number 2.
 const MIXED = 0x40000000u;
 fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
 
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  if (skips_group(group.x, local)) { return; }
   // Each invocation has 16 pieces.
   let first = 16 * (64 * group.x + local);
   //#if MIXES
@@ -124,9 +165,10 @@ fn is_visible(piece: u32) -> bool {
 // Each invocation tests 32 pieces.
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let word = 32 * group.x + local;
-  let words = 32 * (arrayLength(&bits) / 66);
+  let words = 32 * (arrayLength(&bits) / WORDS_EACH);
   var now = 0u;
-  for (var piece = 32 * word; piece < min(32 * word + 32, piece_count()); piece++) {
+  let end = select(min(32 * word + 32, piece_count()), 0, skips_group(group.x, local));
+  for (var piece = 32 * word; piece < end; piece++) {
     now |= select(0u, 1u, is_visible(piece)) << (piece % 32);
   }
   //#if TRANSPARENCY
@@ -137,5 +179,6 @@ fn is_visible(piece: u32) -> bool {
   //#end
   bits[word] = now;
 }
+//#end
 //#end
 //#end

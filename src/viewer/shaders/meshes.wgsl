@@ -61,6 +61,8 @@ fn to_picture(place: vec3f) -> vec4f {
 //#if TESTS
 // Where the pieces are, for `hidden.wgsl`: inside the box around the mesh.
 const PIECE_CORNERS = 8u;
+// The groups of these pieces have no boxes.
+fn is_beside(low: vec3f, high: vec3f, reach: f32, first: u32) -> bool { return false; }
 fn piece_reach(piece: u32) -> f32 { return 0; }
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f {

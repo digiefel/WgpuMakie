@@ -89,7 +89,10 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
     end
     has_part(core, LARGE_PART) && core.farthest_size != (0, 0) && !needs_farthest(core, figure) && drop_farthest!(core)
     has_part(core, DASHES_PART) && measure_dashes!(core)
-    has_part(core, LARGE_PART) && choose_points!(core)
+    if has_part(core, LARGE_PART)
+        choose_points!(core)
+        box_markers!(core)
+    end
     has_part(core, ORDER_PART) && sort_pieces!(core)
     if has_part(core, LARGE_PART)
         write_pixels!(core)

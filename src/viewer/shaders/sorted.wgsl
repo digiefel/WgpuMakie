@@ -13,6 +13,7 @@
 // `bits` has a bit for each visible piece, as in `hidden.wgsl`. `list` is that of the visible pieces, as in `lists.wgsl`, and after
 // it come the counts of all cells, and then their starts. They share a buffer because a browser allows only 8 of them.
 
+const WORDS_EACH = 73u; // as in `lists.wgsl`
 const CELLS = 64u;
 const COUNTS = 2 * CELLS * CELLS;
 const COUNT = 1u;
@@ -43,7 +44,7 @@ fn cell_of(piece: u32) -> u32 {
     return;
   }
   let word = 32 * group.x + local;
-  let missing = bits[32 * (arrayLength(&bits) / 66) + word];
+  let missing = bits[32 * (arrayLength(&bits) / WORDS_EACH) + word];
   for (var rest = bits[word]; rest != 0; rest &= rest - 1) {
     let bit = firstTrailingBit(rest);
     let piece = 32 * word + bit;

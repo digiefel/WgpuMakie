@@ -17,14 +17,16 @@ const ADD = 2u;
 const WRITE = 3u;
 const MOST_LISTED = 1048576u;
 
-// 32 words for the bits of each group that are visible, then as many for those that are missing, then two sums for each group.
+// 32 words for the bits of each group that are visible, then as many for those that are missing, then two sums for each group, and then a box for each: see
+// `hidden.wgsl`.
+const WORDS_EACH = 73u;
 @group(0) @binding(0) var<storage, read_write> bits: array<u32>;
 @group(0) @binding(1) var<storage, read_write> visible: array<u32>;
 @group(0) @binding(2) var<storage, read_write> missing: array<u32>;
 // The arguments of the draw command for each list, five numbers each. The second one is the number of pieces.
 @group(0) @binding(3) var<storage, read_write> draws: array<u32, 10>;
 
-fn group_count() -> u32 { return arrayLength(&bits) / 66; }
+fn group_count() -> u32 { return arrayLength(&bits) / WORDS_EACH; }
 fn bits_of(word: u32) -> vec2u { return vec2u(bits[word], bits[32 * group_count() + word]); }
 fn sums_at(group: u32) -> u32 { return 64 * group_count() + 2 * group; }
 fn is_short() -> bool { return arrayLength(&visible) <= 1024 * (group_count() - 1); }

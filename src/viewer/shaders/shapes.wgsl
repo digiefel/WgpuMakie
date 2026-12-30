@@ -207,6 +207,37 @@ const PIECE_CORNERS = 4u;
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
 fn piece_reach(piece: u32) -> f32 { return 0; }
+
+// How far a corner of the marker can lie from its point, before `scale` and `model` change it.
+fn reach_of(piece: u32) -> f32 { return length(marker_offset_at(piece)) + length(offset_at(piece)) + length(size_at(piece)); }
+// Whether the scene shows nothing of the markers from `first` on whose points lie between `low` and `high`, because the box around them lies whole beyond one of
+// its four edges. `reach` is the largest `reach_of` when the box was made. An attribute with one value for all markers may have changed since, so the first marker
+// counts again.
+fn is_beside(low: vec3f, high: vec3f, reach: f32, first: u32) -> bool {
+  // No marker of the group has a point.
+  if (low.x > high.x) { return true; }
+  let sizes = abs(plot.scale);
+  let model = vec3f(length(plot.model[0].xyz), length(plot.model[1].xyz), length(plot.model[2].xyz));
+  let far = max(reach, reach_of(first)) * max(sizes.x, max(sizes.y, sizes.z)) * select(1, length(model), plot.transform_marker > 0);
+  // How much a step of this length can change x, y and w in the picture.
+  let rows = transpose(scene.to_clip[u32(plot.markerspace)]);
+  let side = far * vec2f(length(rows[0].xyz), length(rows[1].xyz));
+  let deep = far * length(rows[3].xyz);
+  let is_same_space = plot.markerspace == plot.space;
+  if (!is_same_space && deep > 0) { return false; }
+  // The stroke and the glow, and two pixels for the soft edge and the rounding.
+  let room = 2 * (2 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth)) / scene.size;
+  var is_beyond = vec4<bool>(true);
+  for (var i = 0u; i < 8; i++) {
+    let at = to_clip(select(low, high, vec3<bool>((i & 1) != 0, (i & 2) != 0, (i & 4) != 0)));
+    // Part of the box is behind the camera.
+    if (!(at.w > 1e-5)) { return false; }
+    // `corner_of` divides the place of a marker by w before it adds the size, if that is in other units.
+    let edge = (at.w + deep) * (1 + room) + side * select(at.w, 1, is_same_space);
+    is_beyond &= vec4<bool>(at.xy > edge, at.xy < -edge);
+  }
+  return any(is_beyond);
+}
 //#else
 //#if SOLID
 @fragment fn fs(in: Corner) -> Painted {
