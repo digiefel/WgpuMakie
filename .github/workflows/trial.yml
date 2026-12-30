@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        old: ["none", "hidden.wgsl", "lists.wgsl", "sorted.wgsl", "lists.wgsl sorted.wgsl"]
+        old: ["both", "return", "switch"]
     runs-on: windows-latest
     timeout-minutes: 25
     defaults:
@@ -52,7 +52,7 @@ jobs:
         with:
           version: "1.13"
       - run: |
-          for f in ${{ matrix.old }}; do if [ $f != none ]; then git checkout origin/main -- src/viewer/shaders/$f; fi; done
+          cp trial/${{ matrix.old }}.wgsl src/viewer/shaders/lists.wgsl
           git status --short
           for environment in gen/core .; do julia --project=$environment -e 'using Pkg; Pkg.update()'; done
         env:
