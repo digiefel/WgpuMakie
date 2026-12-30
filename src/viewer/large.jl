@@ -235,24 +235,26 @@ function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
         return count <= MOST_PIECES ? SMALL_AS_PIXELS : ALL_PIECES
     end
     sides = sides_of(core, scene, plot)
-    max(sides[1], sides[2]) < LONGEST_SIDE + 0.5 || return ALL_PIECES
-    return max(sides[1], sides[2]) < 2.5 ? GATHERED_AS_PIXELS : SPREAD_AS_PIXELS
+    ## The shader rounds the sides in the same way: see `whole_sides` in `common.wgsl`.
+    longest = floor(max(sides[1], sides[2]) + 0.501)
+    longest <= LONGEST_SIDE || return ALL_PIECES
+    return longest <= 2 ? GATHERED_AS_PIXELS : SPREAD_AS_PIXELS
 end
 is_as_pixels(plot::At{Plot}) = plot.way in (GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS)
-# How many pixels of the scene are in the picture, with the margin for markers that begin outside: see `pixels.wgsl`.
+# How many pixels of the scene are in the picture, with the margin for markers that begin outside, in whole tiles: see `pixels.wgsl`.
 function pixels_of(core::At{Core}, scene::At{Scene})
     _, _, width, height = on_screen(core, place(core, scene.area))
-    return (width + LONGEST_SIDE, height + LONGEST_SIDE)
+    return (TILE_SIDE * cld(width + LONGEST_SIDE, TILE_SIDE), TILE_SIDE * cld(height + LONGEST_SIDE, TILE_SIDE))
 end
 # How many numbers `pixels.wgsl` needs: two for each pixel, a byte for each if the markers are spread, two for each tile, and three to compute for each tile.
 function numbers_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     pixels = prod(pixels_of(core, scene))
-    return 2 * pixels + (plot.way == SPREAD_AS_PIXELS ? cld(pixels, 4) : 0) + 2 * prod(pixel_tiles(core, scene)) + 3
+    return 2 * pixels + (plot.way == SPREAD_AS_PIXELS ? pixels ÷ 4 : 0) + 2 * prod(pixel_tiles(core, scene)) + 3
 end
 # One number for both. If it changes, the pixels need a new buffer.
 shape_of((width, height)) = width << 24 + height
 # How many tiles these have along each side, and how many pixels a tile has there, as in `pixels.wgsl`.
-pixel_tiles(core::At{Core}, scene::At{Scene}) = ((width, height) = pixels_of(core, scene); (cld(width, TILE_SIDE), cld(height, TILE_SIDE)))
+pixel_tiles(core::At{Core}, scene::At{Scene}) = ((width, height) = pixels_of(core, scene); (width ÷ TILE_SIDE, height ÷ TILE_SIDE))
 const TILE_SIDE = 16
 # The sides in pixels of the markers of a plot in which all have the same size, before `pixels.wgsl` rounds them.
 function sides_of(core::At{Core}, scene::At{Scene}, plot::At{Plot})

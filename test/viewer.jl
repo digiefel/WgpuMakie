@@ -1183,7 +1183,7 @@ end
     end
 
     @testset "plots of $sides pixels that share an axis change on their own" for sides in ((7, 7, 7), (2, 2, 2), (3, 7, 2))
-        fig = Figure(size = (300, 200))
+        fig = Figure(size = (297, 203))
         ax = LScene(fig[1, 1])
         clouds = [Observable(randn(random, Point3f, 10_000)) for _ in sides]
         plots = [scatter!(ax, cloud; color, marker, markersize) for (cloud, color, markersize) in zip(clouds, (:red, :lime, :blue), sides)]
@@ -1208,13 +1208,14 @@ end
         end
     end
 
-    @testset "$copies times, $side pixels: each marker covers as many pixels as its size, and the later one is on top" for side in (1, 2, 3, 16, 25), copies in (1, 20_000)
+    @testset "$copies times, $side pixels: each marker covers as many pixels as its size, and the later one is on top" for side in (1, 2, 3, 16, 16.4995, 25), copies in (1, 20_000)
         fig, scene = pixels_scene()
         points, names = [Point2f(20.3, 50.3), Point2f(60.7, 50.7), Point2f(61.7, 50.7)], [:red, :lime, :blue]
         ## A rotation changes nothing.
         scatter!(scene, repeat(points, copies); color = repeat(names, copies), marker, markersize = side, rotation = 0.5)
         seen = draw!(OpenViewer(fig, 0), fig)
-        @test [count_color(seen, color) for color in names] == [side^2, side, side^2]
+        whole = floor(Int, side + 0.501)
+        @test [count_color(seen, color) for color in names] == [whole^2, whole, whole^2]
     end
 
     @testset "a see-through marker has hard edges and mixes with what lies behind it" begin

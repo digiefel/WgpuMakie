@@ -25,7 +25,7 @@
 //
 // `pixels` starts as zeros, which stand for a pixel without a marker. It has the depth of each pixel, row by row, and then the number of its
 // marker plus 1. The bits of the depths are inverted, so that the nearest marker has the largest number. `MARGIN` more columns at the left and
-// rows at the top are for the markers that begin outside of the scene. With `SPREADS`, the results of the two computations follow, a byte for each
+// rows at the top are for the markers that begin outside of the scene, and some at the right and at the bottom fill the last tiles. With `SPREADS`, the results of the two computations follow, a byte for each
 // pixel: how many pixels to the left and above the nearest marker begins. With `SOME_LARGE`, the markers that cover too many pixels get a bit in `bits`, and are drawn as
 // rectangles: see `lists.wgsl`.
 //
@@ -38,7 +38,7 @@ const MOST_PIXELS = 4f;
 const MARGIN = LONGEST_SIDE;
 // The plots of a scene can share `pixels`. Then the markers of this plot come after those of the plots before it.
 fn markers_before() -> u32 { return 65536u * u32(plot.before.x) + u32(plot.before.y); }
-fn grid_size() -> vec2u { return vec2u(scene.size) + MARGIN; }
+fn grid_size() -> vec2u { return TILE * tile_grid(); }
 fn pixel_count() -> u32 { return grid_size().x * grid_size().y; }
 fn index_of(pixel: vec2i) -> u32 {
   let place = vec2u(pixel + i32(MARGIN));
@@ -51,11 +51,11 @@ fn index_of(pixel: vec2i) -> u32 {
 // marker covers a part of it. Then comes a list of these tiles, and then how many it has, with two ones, which is how the graphics card is told to compute for each tile
 // of the list. All other tiles are left out, because their pixels are zero.
 const TILE = 16u;
-fn tile_grid() -> vec2u { return (grid_size() + TILE - 1) / TILE; }
+fn tile_grid() -> vec2u { return (vec2u(scene.size) + MARGIN + TILE - 1) / TILE; }
 fn tile_count() -> u32 { return tile_grid().x * tile_grid().y; }
 fn number_of(tile: vec2u) -> u32 {
   //#if SPREADS
-  return 2 * pixel_count() + (pixel_count() + 3) / 4 + tile.y * tile_grid().x + tile.x;
+  return 2 * pixel_count() + pixel_count() / 4 + tile.y * tile_grid().x + tile.x;
   //#else
   return 2 * pixel_count() + tile.y * tile_grid().x + tile.x;
   //#end
@@ -132,23 +132,20 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
 }
 //#else
 //#if SECOND
-// Empty the tiles of the last frame, and their list. Each invocation empties a row of a tile.
+// Empty the tiles of the last frame, and their list. Each invocation empties a row of a tile, and no other one writes there.
 @compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let list = number_of(vec2u(0)) + tile_count();
   let tile = vec2u(pixels[list + group.x] % tile_grid().x, pixels[list + group.x] / tile_grid().x);
-  let row = TILE * tile.y + local;
-  if (row < grid_size().y) {
-    let start = row * grid_size().x;
-    for (var i = start + TILE * tile.x; i < start + min(TILE * tile.x + TILE, grid_size().x); i++) {
-      pixels[i] = 0;
-      pixels[pixel_count() + i] = 0;
-      //#if SPREADS
-      pixels[2 * pixel_count() + i / 4] = 0;
-      //#end
-    }
+  let start = (TILE * tile.y + local) * grid_size().x + TILE * tile.x;
+  for (var i = start; i < start + TILE; i++) {
+    pixels[i] = 0;
+    pixels[pixel_count() + i] = 0;
+    //#if SPREADS
+    if (i % 4 == 0) { pixels[2 * pixel_count() + i / 4] = 0; }
+    //#end
   }
-  pixels[number_of(tile)] = 0;
-  pixels[list + tile_count()] = 0;
+  if (local == 0) { pixels[number_of(tile)] = 0; }
+  if (local == 0 && group.x == 0) { pixels[list + tile_count()] = 0; }
 }
 //#else
 fn number_at(i: u32) -> u32 {
@@ -199,16 +196,13 @@ var<private> before: array<vec2u, LONGEST_SIDE + 1>;
 @compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let number = number_at(number_of(vec2u(0)) + tile_count() + group.x);
   var corner = TILE * vec2u(number % tile_grid().x, number / tile_grid().x);
-  var ends = grid_size();
   var side = sides_of_all().x;
   //#if DOWN
   corner = corner.yx;
-  ends = ends.yx;
   side = sides_of_all().y;
   //#end
   let line = corner.y + local;
-  if (line >= ends.y) { return; }
-  let end = min(corner.x + TILE, ends.x);
+  let end = corner.x + TILE;
   for (var k = 0u; k < side && corner.x > 0; k++) { before[k] = nearest_at(corner.x - side + k, line); }
   for (var start = corner.x; start < end; start += side) {
     for (var k = side - 1; k > 0; k--) { before[k - 1] = nearer(before[k - 1], before[k]); }
