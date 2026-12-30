@@ -297,10 +297,11 @@ end
 
 # Whether nothing shows through a piece of the plot, not even at its edges.
 hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_soft(core, plot) && can_hide(core, plot)
-# Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
-# where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
+# Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only lines and markers in a plane do it,
+# where the order of drawing says what lies behind. In space, lines and markers are drawn once with hard edges, because of those that they hide. Their
 # shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
-is_soft(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && plot.way != NEWEST_FIRST
+is_soft(core::At{Core}, plot::At{Plot}) = mixes_in_plane(core, plot) && plot.way != NEWEST_FIRST
+mixes_in_plane(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && plot.shows_edges && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
 # Find the lines that lie in a plane across the view, all at one depth.
 function find_level_lines!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
@@ -469,12 +470,12 @@ shares_with(core::At{Core}, scene::At{Scene}, plot::At{Plot}, holder::Int) = is_
 writes_alike(core::At{Core}, scene::At{Scene}, plot::At{Plot}, other::At{Plot}) =
     plot.way == other.way && (plot.way == SMALL_AS_PIXELS || sides_of(core, scene, plot) == sides_of(core, scene, other))
 
-is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (sums(plot) || can_hide(core, plot))
+is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (sums(plot) || can_hide(core, plot) && !mixes_in_plane(core, plot))
 
 # Whether the last piece of a plot that is drawn whole comes first, once the markers have layers. A line with soft edges is left out: the edge of a
 # newer segment would keep the older ones from its pixels, and leave them half empty.
 is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && !has_array(plot, KINDS[plot.kind].roles.pattern) && can_hide(core, plot) &&
-    !(KINDS[plot.kind].pieces == EACH_SEGMENT && plot.saves_edges && plot.is_level)
+    !mixes_in_plane(core, plot)
 
 # Change number `i` of an attribute that has one value for the whole plot.
 function set_value!(plot::At{Plot}, attribute, i::Int, value::Float32)
