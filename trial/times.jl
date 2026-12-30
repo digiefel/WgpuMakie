@@ -51,6 +51,7 @@ const SKIPS_WALK = get(ENV, "SKIPS_WALK", "") != ""
 for (shape, sizes) in (wave => ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000), (100, 50_000)), walk => ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_000_000), (10, 1_000_000)),
         (s => ((1, 1_000_000), (10, 1_000_000)) for s in (upward, gaps, turns, sweeps, place, spikes, smooth))...), (k, n) in sizes
     n > 1_000_000 && shape == walk && SKIPS_WALK && continue
+    occursin(Regex(get(ENV, "ONLY", "")), "$k x $n, $shape") || continue
     all, lines, target, show! = open_figure(n, k, 1, shape)
     show!()
     for (move!, view) in ((pan!, "pan"), (pan_far!, "zoomed out"), (pan_near!, "zoomed in"))
@@ -58,10 +59,11 @@ for (shape, sizes) in (wave => ((1, 1000), (1000, 1000), (1, 1_000_000), (1, 10_
     end
     GC.gc()
 end
-let (all, lines, target, show!) = open_figure(1000, 1000, 100, wave)
+haskey(ENV, "ONLY") || let (all, lines, target, show!) = open_figure(1000, 1000, 100, wave)
     show!(); measure("1000 x 1000, wave, in 100 axes, one pans", i -> pan!(all[1:1], i), target, show!)
 end
 for (k, n) in ((1, 1000), (1000, 1000), (1, 1_000_000))
+    haskey(ENV, "ONLY") && break
     all, lines, target, show! = open_figure(n, k, 1, wave); data = [wave(n, j) for j in 1:(k + 1)]
     show!(); measure("$k x $n, wave, all get new points", i -> foreach(j -> (lines[j][1] = data[j + i % 2]), 1:k), target, show!)
 end
