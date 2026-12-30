@@ -85,7 +85,7 @@ end
 
 ### GPU depth-sorted 3D transparency
 
-Semi-transparent 3D surfaces, meshes, and markers are automatically depth-sorted on the GPU whenever their color or colormap has `alpha < 1`—including nested and interleaved plots—so back faces blend accurately behind front faces (leave `transparency = false`, the default, since `transparency = true` disables sorting):
+Semi-transparent 3D surfaces, meshes, and markers with `alpha < 1` are depth-sorted on the GPU—including across nested and interleaved plots—so overlapping layers blend cleanly by default:
 
 ```julia
 using WgpuMakie
@@ -358,6 +358,8 @@ Pass `fps = true` to `WgpuMakie.activate!` or `display` to show the live frame r
 Julia owns the figure description, layout, and Makie events; the viewer only draws what Julia describes. [StaticCompiler](https://github.com/tshort/StaticCompiler.jl) compiles the viewer (written in Julia) to a single native library backed by [wgpu-native](https://github.com/gfx-rs/wgpu-native) on desktop, and to WebAssembly backed by WebGPU in browsers. Neither binary contains the Julia runtime or garbage collector.
 
 On Linux and Windows, windows run on a dedicated thread inside the native library, so they keep resizing, redrawing, and closing even while the REPL is busy or collecting garbage (Makie event handling like zooming still runs on Julia's main thread). On macOS, window events belong to the main thread, and the library thread only draws.
+
+3D transparency is depth-sorted per primitive by midpoint across up to 256 semi-transparent plots per scene; set `transparency = true` to switch to order-independent blending (useful when large triangles intersect).
 
 ## Developing, building, and testing
 
