@@ -662,7 +662,7 @@ class_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, c
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS) && features & (PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
     features & SOLID != 0 && has_array(plot, kind.roles.triangles) && return false
-    kind.pieces == EACH_SEGMENT && count_pieces(core, plot) >= MANY_LAYERS && return false
+    kind.pieces == EACH_SEGMENT && return false
     for i in 1:length(kind.attributes)
         attribute = kind.attributes[i]
         is_shared_array(kind, attribute, features) && has_array(plot, i) && i != kind.roles.position || continue
