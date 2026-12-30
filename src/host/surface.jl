@@ -5,14 +5,16 @@ struct Texture <: Record
     handle::C.WGPUTexture
     format::C.WGPUTextureFormat
     views::Items{C.WGPUTextureView}
+    # Whether what is on it is lost at the end of a `render!`: see `ViewerCore.ONE_PASS`.
+    is_lost::Bool
 end
 
-function open_texture!(region::At{Region}, card::At{Card}, width, height, format; depth = 0, samples = 1, usage = ViewerCore.ATTACHMENT, levels = 1)
+function open_texture!(region::At{Region}, card::At{Card}, width, height, format; depth = 0, samples = 1, usage = ViewerCore.ATTACHMENT, levels = 1, is_lost = false)
     ## A texture with a depth is a box.
     description = make(C.WGPUTextureDescriptor; usage, dimension = depth == 0 ? C.WGPUTextureDimension_2D : C.WGPUTextureDimension_3D, size = C.WGPUExtent3D(width % UInt32, height % UInt32, max(depth, 1) % UInt32),
         format, mipLevelCount = levels, sampleCount = samples)
     given = given!(region, description)
-    texture = new!(region, Texture(C.wgpuDeviceCreateTexture(card.device, given), format, Items{C.WGPUTextureView}(region)))
+    texture = new!(region, Texture(C.wgpuDeviceCreateTexture(card.device, given), format, Items{C.WGPUTextureView}(region), is_lost))
     give_back!(region, given)
     for level in 0:(levels - 1)
         push!(texture.views, view_level(region, texture.handle, level, depth == 0 ? C.WGPUTextureViewDimension_2D : C.WGPUTextureViewDimension_3D))
