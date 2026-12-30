@@ -91,13 +91,13 @@
 # ## Lines with fewer points
 #
 # A line without transparency that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses,
-# however many points it has. Each point that is drawn keeps its color. For that, the width has to be the same all along the line, and it
-# can't have dashes, because they follow the length through all points.
+# if it has enough points to gain from it: see `fewest_thinned`. For that, the color and the width have to be the same all along the line,
+# because the points that are left out would take theirs with them. It also can't have dashes, because they follow the length through all points.
 
 # ## Plots from the newest piece on
 #
 # A line with transparency gets darker where it crosses itself, and in a dense one, thousands of segments can lie on a pixel. But after the newest
-# ones, nothing shows through any more. So such a line is drawn on an empty texture, the newest segment first and each other one under it. Every
+# ones, nothing shows through any more. So with the setting `ftbc`, such a line is drawn on an empty texture, the newest segment first and each other one under it. Every
 # pixel has a counter, and once it is at 0, the graphics card skips the pixel:
 #
 #     opacity 0.5, a counter from 3     segment 9     segment 8     segment 7     segments 1 to 6
