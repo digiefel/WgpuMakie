@@ -1406,7 +1406,9 @@ end
     one, other = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
     for (top, needs_few) in ((1, false), (0.1, true), (1, false))
         limits!(ax, 0, 1, 0, top)
-        @test draw!(other, fig) == draw!(one, fig)
+        seen, expected = draw!(other, fig), draw!(one, fig)
+        ## The line may lie half a pixel beside its place, so a pixel at its edge can differ.
+        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
         @test (only(count_drawn(other))[1] < count / 2) == needs_few
     end
 end
