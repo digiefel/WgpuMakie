@@ -504,21 +504,15 @@ function may_rest(screen)
     is_busy = time() - screen.changed < 1 || time() < screen.next_try
     return !is_busy && !needs_ticks(Makie.events(screen.scene))
 end
+# While a window rests, its figure has no textures, and the last picture of `colorbuffer` is gone. Whatever draws makes them again and ends
+# the rest, so that they go when the window rests again.
 function start_rest!(screen)
-    give_back!(screen)
-    @atomic screen.window.rests = true
-    ## Another thread can change the figure before the window rests.
-    (@atomic screen.description.changed) && Desktop.end_rest!(screen.window)
-    return
-end
-# A picture and `pick` make the textures of the figure again. Give them back, unless a window needs them for its next frame.
-rest_again!(screen, _) = Desktop.rest!(screen.drawing)
-rest_again!(screen, window::Desktop.Window) = (@atomic window.rests) && give_back!(screen)
-# Give back the textures of the figure in a window, and the last picture that `colorbuffer` made of it.
-function give_back!(screen)
     Desktop.rest!(screen.drawing)
     isnothing(screen.picture) || close(screen.picture)
     screen.picture = nothing
+    @atomic screen.window.rests = true
+    ## Another thread can change the figure before the window rests.
+    (@atomic screen.description.changed) && Desktop.end_rest!(screen.window)
     return
 end
 # Makie's 3D camera listens to the ticks too, but moves only while the user holds a key.
@@ -819,8 +813,8 @@ function Makie.colorbuffer(screen::Screen; update = true, px_per_unit = nothing,
             tell_library!(screen)
             Desktop.draw!(screen.drawing, picture, px)
         end
+        end_rest!(screen)
         colors = reinterpret(Colors.RGBA{FixedPointNumbers.N0f8}, Desktop.pixels(picture))
-        rest_again!(screen, screen.window)
         return Colors.RGB{FixedPointNumbers.N0f8}.(permutedims(colors))
     end
 end
@@ -841,7 +835,7 @@ function pieces_near(screen::Screen, xy, range)
         area = (left, top, min(x + reach + 1, width) - left, min(y + reach + 1, height) - top)
         min(area[3], area[4]) > 0 || return pieces
         numbers = Desktop.piece_numbers(screen.drawing, width, height, px, area)
-        rest_again!(screen, screen.window)
+        end_rest!(screen)
         distances = Dict{NTuple{2, UInt32}, Int}()
         for (place, number) in pairs(numbers)
             distance = (left + place[1] - 1 - x)^2 + (top + place[2] - 1 - y)^2

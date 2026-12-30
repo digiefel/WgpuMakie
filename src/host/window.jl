@@ -248,7 +248,6 @@ function draw_window!(window::At{Window})
         ## While a transition or an animation runs, the next frame is another one.
         figure.drawn, window.uncovered = !is_moving(figure.core), false
         window.frames += 1
-        figure.rests && figure.drawn && drop_textures!(figure)
         ## The program may wait until the window shows the figure, and no longer look at the window: a frame can take longer than the second
         ## after which a window rests, for example if the graphics card first compiles shaders.
         (figure.failed || figure.drawn) && tell_program(window.app)

@@ -110,7 +110,7 @@ of the figure that the message mentions: see [`GivenArray`](@ref). `state` is 1,
 viewer_tell(figure::Address, state::UInt32, message::Address, bytes::UInt32, arrays::Address, count::UInt32) =
     tell!(At{Figure}(figure), state % Int, message, bytes % Int, arrays, count % Int) % UInt32
 
-"Give back the textures of the figure, because nothing changes in it for now. The next frame makes them again."
+"Give back the textures of the figure, because nothing changes in it for now."
 viewer_rest(figure::Address) = rest!(At{Figure}(figure))
 
 """

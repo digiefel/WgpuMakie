@@ -308,10 +308,12 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             waits() = screen.description.plots[objectid(plot)].changed
             rested() = eventually(() -> screen.window.rests && screen.window.is_drawn)
             @test rested()
-            ## The figure has no textures now, and makes them for the answer.
+            ## The figure has no textures now. `pick` and a picture make them again, so the window has to rest once more.
             @test Makie.pick(fig, place(ax, 1, 3))[1] === plot
+            @test !screen.window.rests
+            @test rested()
             @test Makie.colorbuffer(fig) == Makie.colorbuffer(fig)
-            ## A picture leaves out the tools of the window, and showing them again ends the rest.
+            @test !screen.window.rests
             @test rested()
             plot.color = :green
             @test !screen.window.rests
