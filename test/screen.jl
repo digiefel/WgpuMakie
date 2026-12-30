@@ -308,6 +308,9 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
             waits() = screen.description.plots[objectid(plot)].changed
             rested() = eventually(() -> screen.window.rests && screen.window.is_drawn)
             @test rested()
+            ## The figure has no textures now, and makes them for the answer.
+            @test Makie.pick(fig, place(ax, 1, 3))[1] === plot
+            @test screen.window.rests
             plot.color = :green
             @test !screen.window.rests
             @test eventually(() -> !waits() && screen.window.is_drawn)

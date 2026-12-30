@@ -511,6 +511,9 @@ function start_rest!(screen)
     (@atomic screen.description.changed) && Desktop.end_rest!(screen.window)
     return
 end
+# A picture and `pick` make the textures of the figure again. Give them back, unless a window needs them for its next frame.
+rest_again!(screen, _) = Desktop.rest!(screen.drawing)
+rest_again!(screen, window::Desktop.Window) = (@atomic window.rests) && Desktop.rest!(screen.drawing)
 # Makie's 3D camera listens to the ticks too, but moves only while the user holds a key.
 needs_ticks(events) = any(((_, listener),) -> !(listener isa Makie.CameraLift) || !isempty(events.keyboardstate), events.tick.listeners)
 # Start again after a failure. Until then the window keeps its last frame.
@@ -809,6 +812,7 @@ function Makie.colorbuffer(screen::Screen; update = true, px_per_unit = nothing,
             tell_library!(screen)
             Desktop.draw!(screen.drawing, picture, px)
         end
+        rest_again!(screen, screen.window)
         colors = reinterpret(Colors.RGBA{FixedPointNumbers.N0f8}, Desktop.pixels(picture))
         return Colors.RGB{FixedPointNumbers.N0f8}.(permutedims(colors))
     end
@@ -830,6 +834,7 @@ function pieces_near(screen::Screen, xy, range)
         area = (left, top, min(x + reach + 1, width) - left, min(y + reach + 1, height) - top)
         min(area[3], area[4]) > 0 || return pieces
         numbers = Desktop.piece_numbers(screen.drawing, width, height, px, area)
+        rest_again!(screen, screen.window)
         distances = Dict{NTuple{2, UInt32}, Int}()
         for (place, number) in pairs(numbers)
             distance = (left + place[1] - 1 - x)^2 + (top + place[2] - 1 - y)^2
