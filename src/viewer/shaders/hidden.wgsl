@@ -1,5 +1,5 @@
 // Find the pieces of a large plot that something nearer hides whole. This follows the shader of the plot, whose `piece_corner` says where
-// the corners of a piece are, and `piece_reach` how many pixels it goes beyond them. `large.jl` explains when this runs.
+// the corners of a piece are, `piece_reach` how many pixels it goes beyond them, and `is_out_of_view` whether it surely lies outside of the scene. `large.jl` explains when this runs.
 //
 // `bits` has a bit for each piece that is visible, then a bit for each one that is *missing*, which is visible and was not drawn yet, and
 // then what `lists.wgsl` needs. `farthest` is that of `farthest.wgsl`.
@@ -39,6 +39,7 @@ fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
   if (atomicLoad(&farthest[arrayLength(&farthest) - 1]) == MIXED) { return; }
   //#end
   for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
+    if (is_out_of_view(piece)) { continue; }
     let center = center_of(piece);
     if (center.at == 0 || shows_nothing(color_at(piece))) { continue; }
     //#if MIXES
@@ -82,6 +83,7 @@ fn is_covered(piece: u32) -> bool {
 }
 //#else
 fn is_visible(piece: u32) -> bool {
+  if (is_out_of_view(piece)) { return false; }
   //#if NEAREST
   if (is_covered(piece)) { return false; }
   //#end
