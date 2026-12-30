@@ -8,9 +8,8 @@
 name: nightly
 
 on:
-  schedule:
-    - cron: "23 1 * * *"
-  workflow_dispatch:
+  push:
+    branches: [claude/nightly-report-trial]
 
 concurrency:
   group: nightly
@@ -28,13 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
           fetch-depth: 0
       # The first run has no commit to compare with, and measures the newest one against itself.
       - id: commits
         run: |
           now=$(git rev-parse HEAD)
-          before=$(git show origin/nightly:history.json 2>/dev/null | jq -r '.nights[-1].now' || true)
+          before=
           if [ -n "$before" ] && git diff --quiet "$before" "$now" -- src gen Project.toml test/nightly test/stress/plots.jl; then changed=false; else changed=true; fi
           echo "before=${before:-$now}" >> "$GITHUB_OUTPUT"
           echo "now=$now" >> "$GITHUB_OUTPUT"
@@ -123,11 +121,11 @@ jobs:
           version: "1.13"
       - run: |
           history=${{ runner.temp }}/history
-          git worktree add --detach "$history" origin/nightly 2>/dev/null || git worktree add --orphan -b nightly "$history"
+          git worktree add --orphan -b nightly "$history"
           julia --project="$RUNNER_TEMP/report" -e 'using Pkg; Pkg.add(["JSON", "PNGFiles"])'
           julia --project="$RUNNER_TEMP/report" test/nightly/report.jl "$RUNNER_TEMP/measurements" "$history" ${{ needs.commits.outputs.before }} ${{ needs.commits.outputs.now }} "$(date -u +%F)"
           cd "$history"
           git checkout --quiet --orphan result
           git add --all
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --quiet -m "Measurements up to $(date -u +%F)"
-          git push --force origin HEAD:nightly
+          git push --force origin HEAD:nightly-trial
