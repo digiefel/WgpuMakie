@@ -297,7 +297,6 @@ export function present(section, draw) {
     shown += (goal - shown) * (still ? 1 : 1 - Math.exp(-passed / (momentOf.played === undefined ? follow : 0.05)))
     if (Math.abs(goal - shown) < 0.001) shown = goal
     momentOf.shown = shown
-    if (section.id === 'show') stage.classList.toggle('blob-step', shown >= 7)
     // The first text also stays when the stars go back to their beginning to play its transition.
     const plays = section.classList.contains('plays')
     const pictures = stage.querySelectorAll('.still')

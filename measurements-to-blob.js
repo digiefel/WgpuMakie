@@ -21,7 +21,14 @@ const plotsIn = ({ plots, children = [] }) => [...plots, ...[...plots, ...childr
 
 export async function show(section, calm) {
   const stage = section.querySelector('.stage'), canvas = stage.querySelector('canvas')
-  if (!canDraw) { showPictures(stage, ...PICTURES); return present(section, () => false) }
+  const showHint = t => stage.classList.toggle('blob-step', t >= 7)
+  if (!canDraw) {
+    showPictures(stage, ...PICTURES)
+    return present(section, t => {
+      showHint(t)
+      return false
+    })
+  }
   const viewer = await openViewer(canvas, calm)
   let screen, figures, cameras, blob, markers, scene, heatmap, axis, top, most, count, size
 
@@ -121,6 +128,7 @@ export async function show(section, calm) {
   }
 
   const wake = present(section, (t, now) => {
+    showHint(t)
     if (!figures || !stage.classList.contains('ready')) return false
     if (screen !== screenOf(canvas)) load().then(wake)
     const resized = fitCanvas(canvas), held = stage.classList.contains('held'), sways = !still && !held && ((t > 2.2 && t < 4.6) || t > 6)
