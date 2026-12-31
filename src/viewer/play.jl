@@ -15,23 +15,17 @@
 #
 # To keep the figure costs almost nothing: the kept one has the same buffers, and only an array that changes gets a new one.
 
-"""
-Whether a running Julia can change the figure. The core for the webpages of `save` has another method, which returns `false`: see `gen/core/build.jl`. The
-compiler then leaves out what only those messages of Julia need, so that readers don't download it.
-"""
-is_live() = true
-
 # The number of the kept figure, for `draw_between!`.
 const KEPT = 0
-state_of(core::At{Core}, number::Int) = is_live() && number == KEPT ? core.play.first : core.states[number]
+state_of(core::At{Core}, number::Int) = number == KEPT ? core.play.first : core.states[number]
 
 "Whether a transition plays, so that the next frame is another one although no message came."
-is_playing(core::At{Core}) = is_live() && address(core.play) != 0
+is_playing(core::At{Core}) = address(core.play) != 0
 "Whether the figure moves by itself: a transition plays, or the figure has an animation."
 is_moving(core::At{Core}) = is_playing(core) || is_animated(core)
 
 # The fields of `play`: the `seconds` that it takes, and `ease`, which says how much of the change has happened after equal parts of that time.
-function read_play!(core::At{Core}, r::At{Reader}, count::Int)
+@noinline function read_play!(core::At{Core}, r::At{Reader}, count::Int)
     play = keep_shown!(core)
     empty!(play.ease)
     for _ in 1:count

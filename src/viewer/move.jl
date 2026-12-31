@@ -85,7 +85,7 @@ groups(scene::At{Scene}, kind::Int) = kind == SHIFTS ? (scene.moves[1], scene.mo
 end
 
 # Makie's figure has the steps up to `answered`. Forget those, and do the others again from the cameras that Makie gave.
-function repeat_steps!(core::At{Core}, answered::Int)
+@noinline function repeat_steps!(core::At{Core}, answered::Int)
     figure, steps = core.states[1], core.steps
     isempty(steps) && return nothing
     for i in figure.order

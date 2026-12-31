@@ -1,18 +1,18 @@
 # # Where the parts are
 #
-# `save` leaves out of a WebAssembly file what the figures of a webpage don't need. For that, it has to know where each function of the file is, and which others it
+# `save` leaves out of `core.wasm` what the figures of a webpage don't need. For that, it has to know where each function of the file is, and which others it
 # calls. This writes the list:
 #
 #     {
 #       "functions": [[1021, 1388], [1390, 2204, 0, 7], …],                      the first and the last byte of each function, and the functions of the file that it calls
 #       "exports": { "viewer_open": 12, … },                                     the functions that JavaScript calls
 #       "parts": [
-#         { "name": "order", "functions": [40, 41], "shaders": [[150200, 153707], …] },     the functions that nobody calls without this part, and its shaders
+#         { "name": "order", "bit": 256, "functions": [40, 41], "shaders": [[150200, 153707], …] },     the functions that nobody calls without this part, and its shaders
 #         …
 #       ]
 #     }
 #
-# Bytes and functions count from 0. If `save` leaves out `order`, it also leaves out all functions that only 40 and 41 call.
+# Bytes and functions count from 0. `bit` tells the core that it has the part, and is 0 for a function of Makie, which only JavaScript calls. If `save` leaves out `order`, it also leaves out all functions that only 40 and 41 call.
 import JSON
 
 # The beginning of the name that Julia gives a compiled function. A number follows.
@@ -39,7 +39,7 @@ function write_parts(path, text, bytes, parts)
         return [first, first + length(shader) - 1]
     end
     write(path, JSON.json((; functions = [[place; own] for (place, own) in zip(places, calls)], exports,
-        parts = [(; part.name, functions = reduce(vcat, numbers_of.(part.functions); init = Int[]), shaders = place_of.(part.shaders)) for part in parts])))
+        parts = [(; part.name, bit = part.name in ViewerCore.PART_NAMES ? ViewerCore.bit_of(part.name) : 0, functions = reduce(vcat, numbers_of.(part.functions); init = Int[]), shaders = place_of.(part.shaders)) for part in parts])))
     return path
 end
 

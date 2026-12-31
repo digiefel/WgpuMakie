@@ -142,18 +142,16 @@ viewer_zoom(core::Address, step::UInt32, number::UInt32, x_step::Float64, y_step
 "The parts of the code that the figure `state` needs, each as a bit: see `find_parts!`."
 viewer_parts(core::Address, state::UInt32) = find_parts!(At{Core}(core), state % Int)
 
-# The functions with the types of their arguments, for the compiler. These are for every figure:
-const SAVED_LIBRARY = [
+# The functions with the types of their arguments, for the compiler. A browser has these. The last five are only for a figure that a running Julia keeps up to date, so
+# they belong to the part `live`: see `parts.jl`.
+const WEB_LIBRARY = [
     (viewer_open, (UInt32, UInt32, UInt32, UInt32)), (viewer_close, (Address,)), (viewer_reserve_memory, (Address, UInt32)), (viewer_read, (Address, UInt32, UInt32)), (viewer_ready, (Address,)), (viewer_drop_frame, (Address, UInt32)),
     (viewer_draw, (Address, Float64, UInt32, UInt32, Float32, UInt32, UInt32)), (viewer_array, (Address, UInt32, UInt32)),
     (viewer_share, (Address, UInt32, UInt32, UInt32, UInt32)), (viewer_limits, (Address, UInt32, UInt32, Float32, Float32, UInt32, UInt32)),
-]
-# These are only for a figure that a running Julia keeps up to date:
-const LIVE_LIBRARY = [
     (viewer_draw_now, (Address, Float64, UInt32, UInt32, Float32)),
     (viewer_movable, (Address, Float64, Float64)), (viewer_shift, (Address, UInt32, UInt32, Float64, Float64)),
     (viewer_coast_time, (Address, UInt32)),
     (viewer_zoom, (Address, UInt32, UInt32, Float64, Float64, Float64, Float64)),
 ]
-# A browser never asks for the numbers of the pieces or for the parts of a figure, so its cores lack these functions.
-const LIBRARY = [SAVED_LIBRARY; LIVE_LIBRARY; (viewer_parts, (Address, UInt32)); (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32))]
+# A browser never asks for the numbers of the pieces or for the parts of a figure, so its core lacks these functions.
+const LIBRARY = [WEB_LIBRARY; (viewer_parts, (Address, UInt32)); (viewer_draw_numbers, (Address, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32))]
