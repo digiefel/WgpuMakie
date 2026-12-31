@@ -92,8 +92,11 @@ function empty_between!(core::At{Core}, between::At{Between})
     foreach(id -> drop_buffer!(core.commands, id), between.buffers)
     foreach(id -> drop_group!(core.commands, id), between.groups)
     region = empty!(between.region)
-    figure = new!(region, Figure(region))
-    store!(address(between), Between(load(Region, address(region)), region, figure, between.first, between.second, between.versions))
+    first, second, versions = between.first, between.second, between.versions
+    zero_bytes!(after(address(between), sizeof(Region)), sizeof(Between) - sizeof(Region))
+    between.first, between.second, between.versions = first, second, versions
+    figure = new_figure!(region)
+    init_between!(between, figure)
     return figure
 end
 
@@ -569,7 +572,7 @@ const STEP_WORDS = 2 * 16 + 2 + 4 * STEP_ATTRIBUTES
     skip!(r)
     read_words!(step.parameters, r)
     skip!(r)
-    key = mixed(mixed(mixed(~NO_LETTERS, UInt64(step.first)), UInt64(step.second)), UInt64(step.writes))
+    key = mixed(mixed(mixed(~TEXT_SEED, UInt64(step.first)), UInt64(step.second)), UInt64(step.writes))
     step.pipeline = read_shader!(core, r, key, count_ones(step.first) + count_ones(step.second), count_ones(step.writes))
     return nothing
 end

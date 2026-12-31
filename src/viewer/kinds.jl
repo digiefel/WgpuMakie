@@ -29,22 +29,22 @@ struct Attribute <: Record
     place::Small{UInt8}
     # Whether it only has whole numbers, which can't be mixed between two figures.
     steps::Bool
-    value::NTuple{4, Float32}
+    default::Small{UInt8}
 end
+const ALL_DEFAULTS = NTuple{4, Float32}[]
+place_of_default(value::NTuple{4, Float32}) = @something findfirst(==(value), ALL_DEFAULTS) length(push!(ALL_DEFAULTS, value))
 Attribute(name::String, width, value::Tuple, stages = 0x0) =
     Attribute(place_of_name(name), startswith(name, "next_") ? place_of_name(name[6:end]) : 0, width, UInt8(stages), 0, name in STEPS,
-        ntuple(i -> i <= length(value) ? Float32(value[i]) : 0.0f0, 4))
+        place_of_default(ntuple(i -> i <= length(value) ? Float32(value[i]) : 0.0f0, 4)))
 Attribute(name::String, width, value::Real, stages = 0x0) = Attribute(name, width, (value,), stages)
 
 # The names of the attributes, each one once: many kinds have the same.
 const ALL_NAMES = String[]
 place_of_name(name) = @something findfirst(==(name), ALL_NAMES) length(push!(ALL_NAMES, name))
-struct AttributeName{Text} <: Record
-    key::UInt64
-    text::Text
+@noinline function key(attribute::At{Attribute})
+    a, len = name_slice(attribute.name)
+    return name_of(place_of(NAME_BYTES, a + 1), len)
 end
-pack!(table::Vector{UInt8}, name::AttributeName{String}) = AttributeName(name.key, pack!(table, name.text))
-key(attribute::At{Attribute}) = NAMES[attribute.name].key
 
 pack_shader!(table::Vector{UInt8}, text::String) = pack!(table, as_bytes(shorten(text, SHORT_NAMES)))
 
@@ -110,7 +110,7 @@ end
 # A kind of plot. All pieces of a plot share `rows` rows of 4 values. Two of its fields are vectors while
 # Julia compiles the core, and then their places in the table.
 struct Kind{Attributes, Shader} <: Record
-    key::UInt64
+    key::UInt32
     pieces::Pieces
     attributes::Attributes
     rows::Small{UInt8}
@@ -127,7 +127,7 @@ function Kind(name::String, pieces, attributes, shader, shares = Features(0))
     own(a) = something(findfirst(b -> b.name == a.name, attributes), 0)
     shared = [own(a) == 0 ? a : attributes[own(a)] for a in EVERY_PLOT]
     for a in [shared; filter(a -> all_differ(a, EVERY_PLOT), attributes)]
-        push!(all, Attribute(a.name, a.next_of, a.width, a.stages, row, a.steps, a.value))
+        push!(all, Attribute(a.name, a.next_of, a.width, a.stages, row, a.steps, a.default))
         row += rows(a.width.value)
     end
     roles = Roles((something(findfirst(attribute -> ALL_NAMES[attribute.name.value] == string(role), all), 0) for role in fieldnames(Roles))...)
@@ -230,7 +230,7 @@ const SHAPES = Kind("shapes", EACH_POINT, [
     Attribute("hard_edges", 1, 0),
     # How many markers `FastPixel()` the plots before this one have that share its pixels, and how many this plot has, each as two numbers: see `share_pixels!`.
     Attribute("before", 4, 0),
-], marked_text("curves.wgsl") * marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
+], marked_text("shapes.wgsl"), VALUES | PICTURE | HARD | CURVES | RIM | LISTED)
 
 # How a surface looks in the light, as Makie's attributes with these names say. `shading` is 1 if light falls on it. `normal`
 # points away from the surface at each corner of a triangle.
@@ -251,7 +251,7 @@ const TRIANGLES_BETWEEN = Kind("triangles", EACH_FACE, [
     Attribute("uv_transform", 16, 0),
     Attribute("normal", 3, 0, VERTEX),
     IN_LIGHT...,
-], marked_text("lights.wgsl") * marked_text("triangles.wgsl"), CUT | VALUES | PICTURE | LIT | WORLD)
+], marked_text("triangles.wgsl"), CUT | VALUES | PICTURE | LIT | WORLD)
 
 # One mesh at many places. `corner` are the points of the mesh, which `faces`, `uv` and `normal` belong to, and all else has
 # a value for each place. Only the shader for the pixels uses the clip planes, because a browser may allow no more than 8 arrays in each shader.
@@ -276,7 +276,7 @@ const MESHES = Kind("meshes", EACH_PLACE, [
     # The least opacity that a mesh has, 0 if it isn't known.
     Attribute("faintest", 1, 0),
     IN_LIGHT...,
-], marked_text("lights.wgsl") * marked_text("meshes.wgsl"), CUT | VALUES | PICTURE | LIT | WORLD | LISTED)
+], marked_text("meshes.wgsl"), CUT | VALUES | PICTURE | LIT | WORLD | LISTED)
 
 # Values or colors in the box from `low` to `high`, `counts` of them along each side. `algorithm` is the number that Makie
 # gives the way to look at them: see `look` in `frame.jl`.
@@ -291,7 +291,7 @@ const VOLUMES = Kind("volume", ONE_BOX, [
     Attribute("isovalue", 1, 0),
     Attribute("isorange", 1, 0),
     IN_LIGHT...,
-], marked_text("lights.wgsl") * marked_text("boxes.wgsl") * marked_text("volume.wgsl"))
+], marked_text("volume.wgsl"))
 
 # Voxels in the box from `low` to `high`. `gap` is the room between two of them, as a share of a voxel.
 const VOXELS = Kind("voxels", ONE_BOX, [
@@ -304,7 +304,7 @@ const VOXELS = Kind("voxels", ONE_BOX, [
     Attribute("color", 4, 0, FRAGMENT),
     Attribute("sides", 2, 0, FRAGMENT),
     IN_LIGHT...,
-], marked_text("lights.wgsl") * marked_text("boxes.wgsl") * marked_text("voxels.wgsl"))
+], marked_text("voxels.wgsl"))
 
 # A text that turns into another one, between two figures: `next_` stands before what belongs to the second text. The strings
 # are in the arrays `strings`: see `melting.wgsl`.
@@ -325,11 +325,11 @@ const MELTING = Kind("melting", EACH_STRING, [
     # whose points are places in the picture already.
     Attribute("first_space", 1, 0),
     Attribute("first_model", 16, 0),
-], marked_text("curves.wgsl") * marked_text("melting.wgsl"))
+], marked_text("melting.wgsl"))
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")])
+const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "curves", "lights", "boxes", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")])
 const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]],
     [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
 
@@ -337,9 +337,32 @@ const TABLE = UInt8[]
 # The build reads the kinds from here, because in a build for browsers an address has too few bits for the memory of the build itself.
 const PACKED_KINDS = [pack!(TABLE, kind) for kind in ALL_KINDS]
 const KINDS = pack!(TABLE, PACKED_KINDS)
-const NAMES = pack!(TABLE, [AttributeName(name_of(name), name) for name in ALL_NAMES])
+const DEFAULTS = pack!(TABLE, ALL_DEFAULTS)
+const NAME_BYTES = pack!(TABLE, join(ALL_NAMES))
+const NAME_OFFSETS = pack!(TABLE, UInt16[0; cumsum(ncodeunits.(ALL_NAMES))])
+const ALL_BUFFERS = ["lengths", "list", "wave1", "farthest", "bits", "blocks", "pixels", "limits", "distances", "draws_buf"]
+const BUFFER_BYTES = pack!(TABLE, join(ALL_BUFFERS))
+const BUFFER_OFFSETS = pack!(TABLE, UInt8[0; cumsum(ncodeunits.(ALL_BUFFERS))])
+@inline name_slice(i::Int) = (a = NAME_OFFSETS[i] % Int; (a, (NAME_OFFSETS[i + 1] % Int) - a))
+@noinline function text_name!(bytes::List{UInt8}, i::Int)
+    a, len = name_slice(i)
+    return add_bytes!(bytes, place_of(NAME_BYTES, a + 1), len)
+end
+struct AttrName
+    id::Int
+end
+text!(bytes::List{UInt8}, name::AttrName) = text_name!(bytes, name.id)
+macro attr_str(name)
+    i = findfirst(==(name), ALL_NAMES)
+    i === nothing && error("Unknown attribute: $name")
+    return i
+end
 const MELTING_KIND = length(KINDS)
-const COMMON, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
+const COMMON, CURVES_SHADER, LIGHTS_SHADER, BOXES_SHADER, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
+
+every_plot_at(name::String) = 4 * sum(rows(a.width.value) for a in EVERY_PLOT[1:(findfirst(a -> ALL_NAMES[a.name.value] == name, EVERY_PLOT)::Int - 1)]; init = 0)
+const LOWCLIP_AT = every_plot_at("lowclip")
+const HIGHCLIP_AT = every_plot_at("highclip")
 
 @eval @noinline table() = $(table_code(TABLE))
 
@@ -373,15 +396,15 @@ end
 const FIRST_ARRAY_BIT = length(FEATURES)
 # Whether the attribute can be an array in a shader for several plots with these features. The first such attribute of the kind has the lowest bit. A shader for
 # circles alone lacks what they don't have, and so does one for plain shapes.
-is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && key(attribute) != name"triangles" &&
-    (kind.shares & CUT != 0 || key(attribute) != name"clip_planes") &&
-    !(features & ROUND != 0 && key(attribute) == name"rotation") &&
-    !(features & (ROUND | SOLID) != 0 && key(attribute) in (name"outline", name"outlines", name"region", name"strokecolor"))
+is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && attribute.name != attr"triangles" &&
+    (kind.shares & CUT != 0 || attribute.name != attr"clip_planes") &&
+    !(features & ROUND != 0 && attribute.name == attr"rotation") &&
+    !(features & (ROUND | SOLID) != 0 && attribute.name in (attr"outline", attr"outlines", attr"region", attr"strokecolor"))
 # The type of its values there. All plots with the shader have the same one. A color is one of 4 bytes, or a value for the colormap.
 function shared_source(attribute::At{Attribute}, gives_values::Bool)
-    key(attribute) == name"color" && gives_values && return Source(DECIMAL, 1)
-    key(attribute) in (name"color", name"colormap", name"strokecolor") && return Source(BYTES, 4)
-    key(attribute) == name"outline" && return Source(WHOLE, 1)
+    attribute.name == attr"color" && gives_values && return Source(DECIMAL, 1)
+    attribute.name in (attr"color", attr"colormap", attr"strokecolor") && return Source(BYTES, 4)
+    attribute.name == attr"outline" && return Source(WHOLE, 1)
     return Source(DECIMAL, attribute.width)
 end
 
@@ -390,14 +413,15 @@ Write the text of a shader for several plots of `kind`. Some of them have the fe
 the kind can have are bound, and the list of pieces, so that each such shader can take the place of another one.
 """
 function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, without::UInt64, covers::Bool)
-    covers ? text!(bytes, t"const COVERS = true;\n") : text!(bytes, t"const COVERS = false;\n")
+    text!(bytes, t"const COVERS=")
+    covers ? text!(bytes, t"true;\n") : text!(bytes, t"false;\n")
     plot_text!(bytes, kind)
-    text!(bytes, t"fn uses(feature: u32) -> bool { return (u32(plot.has.x) & feature) != 0; }\nfn lacks(feature: u32) -> bool { return !uses(feature); }\n")
+    text!(bytes, t"fn uses(f:u32)->bool{return(u32(plot.has.x)&f)!=0;}\nfn lacks(f:u32)->bool{return!uses(f);}\n")
     binding = 2
     for attribute in kind.attributes
         if !is_shared_array(kind, attribute, with)
             ## Circles and plain shapes have one value for it.
-            (is_shared_array(kind, attribute, Features(0)) || with & SOLID != 0 && key(attribute) == name"triangles") && read_attribute!(bytes, attribute, ONE_VALUE, 0)
+            (is_shared_array(kind, attribute, Features(0)) || with & SOLID != 0 && attribute.name == attr"triangles") && read_attribute!(bytes, attribute, ONE_VALUE, 0)
             continue
         end
         bit = UInt64(1) << (FIRST_ARRAY_BIT + binding - 2)
@@ -408,20 +432,22 @@ function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, withou
         end
         binding += 1
     end
-    with & LISTED != 0 && text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> list: array<u32>;\n")
+    with & LISTED != 0 && text!(bytes, t"@group(0)@binding(", binding, t")var<storage,read>list:array<u32>;\n")
     with & PICTURE != 0 && text!(bytes, PICTURE_SIZE)
     text!(bytes, COMMON, with, without)
+    with & CURVES != 0 && text!(bytes, CURVES_SHADER, with, without)
+    with & LIT != 0 && text!(bytes, LIGHTS_SHADER, with, without)
     text!(bytes, kind.shader, with, without)
     return nothing
 end
 # A picture has no single color, so its size is there instead.
-const PICTURE_SIZE = t"fn picture_size() -> vec2u { return vec2u(plot.color.xy); }\n"
+const PICTURE_SIZE = t"fn picture_size()->vec2u{return vec2u(plot.color.xy);}\n"
 function plot_text!(bytes::List{UInt8}, kind::At{<:Kind})
-    text!(bytes, t"struct Plot {\n")
+    text!(bytes, t"struct Plot{\n")
     for attribute in kind.attributes
-        text!(bytes, t"@align(16) ", NAMES[attribute.name].text, t": ", VectorType(attribute.width), t",\n")
+        text!(bytes, t"@align(16) ", AttrName(attribute.name), t":", VectorType(attribute.width), t",\n")
     end
-    text!(bytes, t"}\n@group(0) @binding(1) var<uniform> plot: Plot;\n")
+    text!(bytes, t"}\n@group(0)@binding(1)var<uniform>plot:Plot;\n")
     return nothing
 end
 
@@ -431,193 +457,184 @@ in the order of the attributes, but a computation has only those that say where 
 core makes: see `added_buffers`, and the numbers of the `painter`, whose text follows. `covers` says that the colors of the plot replace what is behind them.
 """
 function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt8}, sources::List{Source}, features::Features, covers::Bool, painter::List{UInt8})
-    covers ? text!(bytes, t"const COVERS = true;\n") : text!(bytes, t"const COVERS = false;\n")
+    text!(bytes, t"const COVERS=")
+    covers ? text!(bytes, t"true;\n") : text!(bytes, t"false;\n")
     plot_text!(bytes, kind)
-    text!(bytes, t"fn uses(feature: u32) -> bool { return true; }\nfn lacks(feature: u32) -> bool { return true; }\n")
+    text!(bytes, t"fn uses(f:u32)->bool{return true;}\nfn lacks(f:u32)->bool{return true;}\n")
     binding = 2
-    cull = is_cull_blocks(features) || is_dense_gate(features)
+    gate = is_dense_gate(features)
     for i in 1:length(kind.attributes)
         read = is_read(kind.attributes[i], features)
-        read || cull || continue
+        read || gate || continue
         source = read ? sources[i] : ONE_VALUE
         read_attribute!(bytes, kind.attributes[i], source, binding)
         is_many(source) && (binding += 1)
     end
-    for added in added_buffers(features)
+    for i in 1:ADDED_BUFFER_COUNT
+        added = added_buffer(features, i)
         added.access == NO_ACCESS && continue
-        text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read")
+        text!(bytes, t"@group(0)@binding(", binding, t")var<storage,read")
         added.access == WRITES_BUFFER && text!(bytes, t"_write")
-        text!(bytes, t"> ")
+        text!(bytes, t">")
         name!(bytes, added.name, features)
         text!(bytes, t";\n")
         binding += 1
     end
     if features & PAINTED != 0
-        text!(bytes, t"@group(0) @binding(", binding, t") var<uniform> ")
+        text!(bytes, t"@group(0)@binding(", binding, t")var<uniform>")
         add_bytes!(bytes, place_of(painter, 1), length(painter))
         binding += 1
     end
     if features & FROM_TEXTURE != 0
-        text!(bytes, t"@group(0) @binding(", binding, t") var values: texture_3d<f32>;\n@group(0) @binding(", binding + 1, t") var mixer: sampler;\n")
+        text!(bytes, t"@group(0)@binding(", binding, t")var values:texture_3d<f32>;\n@group(0)@binding(", binding + 1, t")var mixer:sampler;\n")
     end
     features & PICTURE != 0 && text!(bytes, PICTURE_SIZE)
     text!(bytes, COMMON, features)
+    if reinterpret(UInt64, body) == reinterpret(UInt64, kind.shader)
+        features & CURVES != 0 && text!(bytes, CURVES_SHADER, features)
+        features & LIT != 0 && text!(bytes, LIGHTS_SHADER, features)
+        kind.pieces == ONE_BOX && text!(bytes, BOXES_SHADER, features)
+    end
     text!(bytes, body, features)
     features & TESTS != 0 && text!(bytes, features & MEASURES != 0 ? DISTANCES : features & SORTS != 0 ? SORTED : HIDDEN, features)
     return nothing
 end
 
 const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
-is_dense_gate(features::Features) = (features & (TESTS | BLOCKS | DROPS | FIRST | UNDER)) == (TESTS | BLOCKS | DROPS | FIRST | UNDER)
-is_cull_blocks(features::Features) = (features & (TESTS | BLOCKS | DROPS | FIRST)) == (TESTS | BLOCKS | DROPS | FIRST) && (features & UNDER) == 0
-is_dense_finds(features::Features) = (features & (TESTS | BLOCKS | FINDS | FIRST)) == (TESTS | BLOCKS | FINDS | FIRST)
+is_dense_gate(features::Features) = (features & (TESTS | DROPS | FIRST)) == (TESTS | DROPS | FIRST)
 is_dense_tests(features::Features) = (features & (TESTS | BLOCKS | THINNED | FIRST)) == (TESTS | BLOCKS | THINNED | FIRST) && (features & (FINDS | DROPS)) == 0
-is_thinning(features::Features) = (features & (BLOCKS | CHOOSES)) != 0 && (features & TESTS) == 0
-has_dispatch_buf(features::Features) = (features & (TESTS | BLOCKS | LISTED)) == (TESTS | BLOCKS | LISTED) && (features & (THINNED | DROPS)) == 0 && ((features & FIRST) == 0 || (features & SORTS) != 0)
 # The parts of a shader that read an attribute, for a plot with these features. A shape that is drawn as plain triangles,
 # a circle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
     if features & (SOLID | ROUND | BALL) != 0
-        key(attribute) == name"color" && return UInt8(VERTEX)
+        attribute.name == attr"color" && return UInt8(VERTEX)
         ## A line has several colors between its corners.
-        key(attribute) == name"colormap" && return UInt8(VERTEX | FRAGMENT)
+        attribute.name == attr"colormap" && return UInt8(VERTEX | FRAGMENT)
     end
     ## The triangles that are drawn in an order come from a list, so their shader looks up their corners.
-    key(attribute) == name"faces" && return UInt8(VERTEX)
+    attribute.name == attr"faces" && return UInt8(VERTEX)
     return attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
 function is_read(attribute::At{Attribute}, features::Features)
     is_dense_gate(features) && return false
-    features & LIMITS != 0 && return key(attribute) in (name"position", name"faces")
-    is_thinning(features) && return key(attribute) in (name"position", name"color") || (features & VALUES != 0 && key(attribute) == name"colormap")
-    is_cull_blocks(features) && return key(attribute) == name"position"
-    is_dense_finds(features) && return key(attribute) in (name"position", name"color", name"width") || (features & VALUES != 0 && key(attribute) == name"colormap")
-    is_dense_tests(features) && return key(attribute) in (name"position", name"width")
+    features & LIMITS != 0 && return attribute.name in (attr"position", attr"faces")
+    features & BLOCKS != 0 && features & TESTS == 0 && return attribute.name == attr"position"
+    features & CHOOSES != 0 && return attribute.name in (attr"position", attr"color") || (features & VALUES != 0 && attribute.name == attr"colormap")
+    is_dense_tests(features) && return attribute.name in (attr"position", attr"width")
     ## A marker is left out only if all in its place have the same color. One without a color leaves its pixels to others.
-    features & (FINDS | DOTS) != 0 && key(attribute) in (name"color", name"colormap") && return true
-    features & ORDERED != 0 && key(attribute) == name"faces" && return attribute.stages != 0
+    features & (FINDS | DOTS) != 0 && attribute.name in (attr"color", attr"colormap") && return true
+    features & ORDERED != 0 && attribute.name == attr"faces" && return attribute.stages != 0
     ## A sphere needs no triangles.
-    features & BALL != 0 && key(attribute) in (name"corner", name"normal") && return false
-    features & FROM_TEXTURE != 0 && key(attribute) == name"color" && return false
+    features & BALL != 0 && attribute.name in (attr"corner", attr"normal") && return false
+    features & FROM_TEXTURE != 0 && attribute.name == attr"color" && return false
     ## Only light needs to know where a triangle faces.
-    features & LIT == 0 && key(attribute) == name"normal" && return false
+    features & LIT == 0 && attribute.name == attr"normal" && return false
     ## A plain shape needs its triangles in place of its outline.
-    features & SOLID != 0 && key(attribute) in (name"outline", name"outlines") && return false
-    features & SOLID == 0 && key(attribute) == name"triangles" && return false
+    features & SOLID != 0 && attribute.name in (attr"outline", attr"outlines") && return false
+    features & SOLID == 0 && attribute.name == attr"triangles" && return false
     return attribute.stages & (features & COMPUTES != 0 ? COMPUTING : VERTEX | FRAGMENT) != 0
 end
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
-@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER WAVE1_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER DRAWS_BUFFER DISPATCH_BUFFER HIZ_BUFFER NEAR_BUFFER
+@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER WAVE1_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER DRAWS_BUFFER
 struct AddedBuffer
     name::BufferName
     access::Access
     stages::UInt8
 end
-function added_buffers(features::Features)
+const ADDED_BUFFER_COUNT = 10
+@noinline function added_buffer(features::Features, i::Int)::AddedBuffer
     reads(name, mask, stages) = AddedBuffer(name, features & mask != 0 ? READS_BUFFER : NO_ACCESS, UInt8(stages))
     writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
-    cull = is_cull_blocks(features)
     gate = is_dense_gate(features)
-    d_finds = is_dense_finds(features)
     d_tests = is_dense_tests(features)
-    ## `FINDS`, `SORTS`, `DROPS` and `MEASURES` need where the pieces are, as `TESTS` do, but other buffers.
-    tests = !cull && !gate && features & (FINDS | SORTS | MEASURES) == 0 ? TESTS : Features(0)
-    lengths = features & (TESTS | BLOCKS | CHOOSES | SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)
-    list_read = features & COMPUTES == 0 ? LISTED | THINNED | ORDERED : d_finds || d_tests ? THINNED : Features(0)
-    wave1_read = features & COMPUTES == 0 && (features & (THINNED | LISTED)) == (THINNED | LISTED) ? LISTED : Features(0)
-    boxes = gate || (features & SORTS != 0) ? AddedBuffer(BLOCKS_BUFFER, NO_ACCESS, UInt8(COMPUTING)) :
-        features & (LIMITS | DROPS | FINDS) != 0 || d_tests ? reads(BLOCKS_BUFFER, BLOCKS, COMPUTING) : writes(BLOCKS_BUFFER, BLOCKS)
-    cull_bit = cull ? BLOCKS : Features(0)
-    draws_access = cull || gate ? WRITES_BUFFER : d_finds || d_tests ? READS_BUFFER : NO_ACCESS
-    dispatch_access = cull || gate ? WRITES_BUFFER : has_dispatch_buf(features) ? READS_BUFFER : NO_ACCESS
-    farthest_read = cull || gate ? AddedBuffer(FARTHEST_BUFFER, READS_BUFFER, UInt8(COMPUTING)) : reads(FARTHEST_BUFFER, tests, COMPUTING)
-    return (
-        features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, VERTEX | FRAGMENT),
-        reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, list_read, features & COMPUTES != 0 ? COMPUTING : VERTEX),
-        reads(WAVE1_BUFFER, wave1_read, VERTEX),
-        farthest_read, writes(FARTHEST_BUFFER, FINDS), boxes, reads(BLOCKS_BUFFER, CHOOSES, COMPUTING),
-        writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
-        AddedBuffer(DRAWS_BUFFER, draws_access, UInt8(COMPUTING)), AddedBuffer(DISPATCH_BUFFER, dispatch_access, UInt8(COMPUTING)),
-        writes(HIZ_BUFFER, cull_bit), writes(NEAR_BUFFER, cull && features & NEAREST != 0 ? BLOCKS : Features(0)),
-    )
+    tests = !gate && features & (FINDS | SORTS | MEASURES) == 0 ? TESTS : Features(0)
+    i == 1 && return features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, VERTEX | FRAGMENT)
+    i == 2 && return features & COMPUTES != 0 ? writes(LENGTHS_BUFFER, features & (TESTS | BLOCKS | CHOOSES | SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)) : reads(LENGTHS_BUFFER, DASHES, VERTEX)
+    i == 3 && return features & (SORTS | DROPS | MEASURES) != 0 && !gate ? AddedBuffer(LIST_BUFFER, WRITES_BUFFER, UInt8(COMPUTING)) : reads(LIST_BUFFER, features & COMPUTES == 0 ? LISTED | THINNED | ORDERED : d_tests ? THINNED : Features(0), features & COMPUTES != 0 ? COMPUTING : VERTEX)
+    i == 4 && return reads(WAVE1_BUFFER, features & COMPUTES == 0 && (features & (THINNED | LISTED)) == (THINNED | LISTED) ? LISTED : Features(0), VERTEX)
+    i == 5 && return features & FINDS != 0 ? AddedBuffer(FARTHEST_BUFFER, WRITES_BUFFER, UInt8(COMPUTING)) : gate ? AddedBuffer(FARTHEST_BUFFER, READS_BUFFER, UInt8(COMPUTING)) : reads(FARTHEST_BUFFER, tests, COMPUTING)
+    i == 6 && return gate || (features & SORTS != 0) ? AddedBuffer(BLOCKS_BUFFER, NO_ACCESS, UInt8(COMPUTING)) :
+        features & (LIMITS | DROPS | FINDS | CHOOSES) != 0 || d_tests ? reads(BLOCKS_BUFFER, BLOCKS | CHOOSES, COMPUTING) : writes(BLOCKS_BUFFER, BLOCKS)
+    i == 7 && return writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE)
+    i == 8 && return writes(LIMITS_BUFFER, LIMITS)
+    i == 9 && return writes(DISTANCES_BUFFER, MEASURES)
+    return AddedBuffer(DRAWS_BUFFER, gate ? WRITES_BUFFER : d_tests ? READS_BUFFER : NO_ACCESS, UInt8(COMPUTING))
 end
-function name!(bytes::List{UInt8}, name::BufferName, features::Features)
-    name == LENGTHS_BUFFER && return text!(bytes, t"lengths: array<f32>")
-    name == LIST_BUFFER && features & SORTS != 0 && return text!(bytes, t"list: array<atomic<u32>>")
-    name == LIST_BUFFER && return text!(bytes, t"list: array<u32>")
-    name == WAVE1_BUFFER && return text!(bytes, t"wave1: array<u32>")
-    name == FARTHEST_BUFFER && features & FINDS != 0 && return text!(bytes, t"farthest: array<atomic<u32>>")
-    name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")
-    name == PIXELS_BUFFER && features & (FIRST | THIRD) != 0 && return text!(bytes, t"pixels: array<atomic<u32>>")
-    name == PIXELS_BUFFER && return text!(bytes, t"pixels: array<u32>")
-    name == BITS_BUFFER && features & SOME_LARGE != 0 && return text!(bytes, t"bits: array<atomic<u32>>")
-    name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
-    name == DISTANCES_BUFFER && return text!(bytes, t"distances: array<atomic<u32>>")
-    name == LIMITS_BUFFER && return text!(bytes, t"limits: array<atomic<u32>>")
-    name == DRAWS_BUFFER && return text!(bytes, t"draws_buf: array<u32>")
-    name == DISPATCH_BUFFER && return text!(bytes, t"dispatch_buf: array<u32>")
-    name == HIZ_BUFFER && return text!(bytes, t"hiz_buf: array<u32>")
-    name == NEAR_BUFFER && return text!(bytes, t"near_buf: array<u32>")
-    return text!(bytes, t"blocks: array<Block>")
+@noinline function name!(bytes::List{UInt8}, name::BufferName, features::Features)
+    i = Int(name) + 1
+    a = BUFFER_OFFSETS[i] % Int
+    add_bytes!(bytes, place_of(BUFFER_BYTES, a + 1), (BUFFER_OFFSETS[i + 1] % Int) - a)
+    if name == LENGTHS_BUFFER || (name == FARTHEST_BUFFER && features & FINDS == 0)
+        return text!(bytes, t":array<f32>")
+    elseif name == BLOCKS_BUFFER
+        return text!(bytes, t":array<Block>")
+    elseif name in (LIMITS_BUFFER, DISTANCES_BUFFER) ||
+           (name == LIST_BUFFER && features & SORTS != 0) ||
+           (name == FARTHEST_BUFFER && features & FINDS != 0) ||
+           (name == PIXELS_BUFFER && features & (FIRST | THIRD) != 0) ||
+           (name == BITS_BUFFER && features & SOME_LARGE != 0)
+        return text!(bytes, t":array<atomic<u32>>")
+    end
+    return text!(bytes, t":array<u32>")
 end
 
 # Write the function that reads an attribute. If only some plots with the shader have it as an array, `bit` is its bit in `plot.has.y`. If only some give their
 # colors as values, `mixes_values` is true.
 function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::Source, binding::Int, bit::Int = 0, mixes_values::Bool = false)
-    name, type = NAMES[attribute.name].text, VectorType(attribute.width)
+    name, type = AttrName(attribute.name), VectorType(attribute.width)
     if !is_many(source)
-        text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return plot.", name, t"; }\n")
-        key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = false;\n")
-        key(attribute) == name"color" && text!(bytes, t"const EACH_COLOR = false;\n")
-        key(attribute) == name"color" && text!(bytes, t"fn given_color(own: vec4f) -> vec4f { return plot.color; }\n")
-        key(attribute) == name"position" && text!(bytes, t"fn position_count() -> u32 { return 1; }\n")
+        text!(bytes, t"fn ", name, t"_at(i:u32)->", type, t"{return plot.", name, t";}\n")
+        attribute.name == attr"width" && text!(bytes, t"const EACH_WIDTH=", t"false;\n")
+        attribute.name == attr"color" && text!(bytes, t"const EACH_COLOR=", t"false;\n")
+        attribute.name == attr"color" && text!(bytes, t"fn given_color(o:vec4f)->vec4f{return ", t"plot.color;}\n")
+        attribute.name == attr"position" && text!(bytes, t"fn position_count()->u32{return 1;}\n")
         return nothing
     end
-    key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = true;\n")
-    key(attribute) == name"color" && text!(bytes, t"const EACH_COLOR = true;\n")
+    attribute.name == attr"width" && text!(bytes, t"const EACH_WIDTH=", t"true;\n")
+    attribute.name == attr"color" && text!(bytes, t"const EACH_COLOR=", t"true;\n")
     ## The color of a pixel. If the plot has one color, a pixel needs none from its corners, which would take time.
-    key(attribute) == name"color" && text!(bytes, t"fn given_color(own: vec4f) -> vec4f { return own; }\n")
-    text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> ", name, t": array<")
+    attribute.name == attr"color" && text!(bytes, t"fn given_color(o:vec4f)->vec4f{return ", t"o;}\n")
+    text!(bytes, t"@group(0)@binding(", binding, t")var<storage,read>", name, t":array<")
     source.element == DECIMAL ? text!(bytes, t"f32") : text!(bytes, t"u32")
     text!(bytes, t">;\n")
-    if key(attribute) == name"position"
+    if attribute.name == attr"position"
         ## The number of coordinates is in the place of the single value, so that plots in 2D and 3D have the same shader.
-        text!(bytes, t"fn position_count() -> u32 { return select(arrayLength(&position) / 2, arrayLength(&position) / 3, plot.position.x > 2); }\n")
-        text!(bytes, t"fn position_at(i: u32) -> vec3f { let first = select(2 * i, 3 * i, plot.position.x > 2); return vec3f(")
+        text!(bytes, t"fn position_count()->u32{return select(arrayLength(&position)/2,arrayLength(&position)/3,plot.position.x>2);}\n")
+        text!(bytes, t"fn position_at(i:u32)->vec3f{let f=select(2*i,3*i,plot.position.x>2);return vec3f(")
         for k in 0:2
-            k == 2 && text!(bytes, t"select(0, ")
+            k == 2 && text!(bytes, t"select(0,")
             source.element == WHOLE && text!(bytes, t"f32")
-            text!(bytes, t"(position[first + ", k, t"]), ")
+            text!(bytes, t"(position[f+", k, t"]),")
         end
-        text!(bytes, t"plot.position.x > 2)); }\n")
+        text!(bytes, t"plot.position.x>2));}\n")
         return nothing
     end
     width = source.element == BYTES ? 1 : source.width
-    text!(bytes, t"fn ", name, t"_count() -> u32 { ")
-    bit == 0 || text!(bytes, t"if ((u32(plot.has.y) & ", bit, t") == 0) { return 0; } ")
-    text!(bytes, t"return arrayLength(&", name, t") / ", width, t"u; }\n")
-    text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { ")
-    bit == 0 || text!(bytes, t"if ((u32(plot.has.y) & ", bit, t") == 0) { return plot.", name, t"; } ")
-    mixes_values && key(attribute) == name"color" && text!(bytes, t"if ((u32(plot.has.x) & ", VALUES % Int, t") != 0) { return vec4f(bitcast<f32>(color[i]), 0, 0, 1); } ")
+    text!(bytes, t"fn ", name, t"_count()->u32{")
+    bit == 0 || text!(bytes, t"if((u32(plot.has.y)&", bit, t")==0){return 0;}")
+    text!(bytes, t"return arrayLength(&", name, t")/", width, t"u;}\n")
+    text!(bytes, t"fn ", name, t"_at(i:u32)->", type, t"{")
+    bit == 0 || text!(bytes, t"if((u32(plot.has.y)&", bit, t")==0){return plot.", name, t";}")
+    mixes_values && attribute.name == attr"color" && text!(bytes, t"if((u32(plot.has.x)&", VALUES % Int, t")!=0){return vec4f(bitcast<f32>(color[i]),0,0,1);}")
     text!(bytes, t"return ")
     if source.element == BYTES
-        text!(bytes, t"unpack4x8unorm(", name, t"[i]); }\n")
+        text!(bytes, t"unpack4x8unorm(", name, t"[i]);}\n")
         return nothing
     end
     attribute.width == 1 || text!(bytes, type, t"(")
     for k in 1:attribute.width
-        k == 1 || text!(bytes, t", ")
+        k == 1 || text!(bytes, t",")
         if k > width
             text!(bytes, k == 4 ? 1 : 0)
         else
             source.element == WHOLE && text!(bytes, t"f32")
-            text!(bytes, t"(", name, t"[", width, t" * i + ", k - 1, t"])")
+            text!(bytes, t"(", name, t"[", width, t"*i+", k - 1, t"])")
         end
     end
     attribute.width == 1 || text!(bytes, t")")
-    text!(bytes, t"; }\n")
+    text!(bytes, t";}\n")
     return nothing
 end

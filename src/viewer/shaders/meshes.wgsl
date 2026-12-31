@@ -1,7 +1,5 @@
 // One mesh at many places, each with its own size, rotation and color.
 
-fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
-
 struct Corner {
   @builtin(position) @invariant at: vec4f,
   //#if PICTURE
@@ -63,7 +61,6 @@ fn to_picture(place: vec3f) -> vec4f {
 const PIECE_CORNERS = 8u;
 fn piece_reach(piece: u32) -> f32 { return 0; }
 fn is_out_of_view(piece: u32) -> bool { return false; }
-fn center_at(piece: u32) -> vec4f { return vec4f(0); }
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f {
   if (!is_point(position_at(piece))) { return NOWHERE; }

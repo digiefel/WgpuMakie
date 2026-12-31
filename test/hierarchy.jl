@@ -164,7 +164,7 @@ end
         expected = draw!(direct, fig)
         @test draw!(parts, fig) == expected
         @test draw!(parts, fig) == expected
-        @test only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists).selection.block_source[1] > 0
+        @test only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists).selection.block_key != 0
     end
     ## A transformed marker falls back to individual tests. Positions can change during that time.
     plot.transform_marker = true

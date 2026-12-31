@@ -50,10 +50,12 @@ function keep_shown!(core::At{Core})
     is_playing(core) && old.frames == 0 && return old
     play = At{Play}(take(sizeof(Play)))
     address(play) == 0 && fault()
-    store!(address(play.region), Region())
+    zero_bytes!(address(play), sizeof(Play))
     region = play.region
-    figure = new!(region, Figure(region))
-    store!(address(play), Play(load(Region, address(region)), figure, Items{UInt32}(region), Items{Float32}(region), 0, 0, 0, 0))
+    figure = new_figure!(region)
+    play.first = figure
+    set_region!(play.buffers, region)
+    set_region!(play.ease, region)
     core.plays += 1
     figure.version = core.plays
     live, used = core.states[1], new!(region, Index(region))

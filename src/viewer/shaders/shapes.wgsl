@@ -38,7 +38,6 @@ struct Corner {
 }
 //#end
 
-fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 // From the directions of the marker to those of its space.
 fn turned(q: vec4f, v: vec3f) -> vec3f {
   let own = select(v, (plot.model * vec4f(v, 0)).xyz, plot.transform_marker > 0);
@@ -145,7 +144,7 @@ fn corner_of(i: u32, number: u32) -> Corner {
   // All pixels of the circle have one color, and it has no soft edge, so its rectangle needs no room around it.
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
-  out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * pixels));
+  out.circle = vec4f(scene.corner + to_screen(center), 2 / (plot.filled * pixels));
   let room = vec2f(0);
   //#else
   // The room around the shape for its soft edge, which ends at 0.7071 pixels (see `soft_step`), its stroke and its glow.
@@ -204,22 +203,18 @@ fn corner_of(i: u32, number: u32) -> Corner {
 //#if TESTS
 // Where the pieces are, for `hidden.wgsl`.
 const PIECE_CORNERS = 4u;
+fn marker_room() -> f32 { return 2.0 * (2.0 + scene.px * (max(plot.strokewidth, 0.0) + max(plot.glowwidth, 0.0))); }
+// A rotation can turn any corner towards the edge of the view. Works for both pixel-space and orthographic data-space markers.
+fn piece_extent(i: u32) -> f32 {
+  return length(plot.scale) * (length(marker_offset_at(i)) + length(offset_at(i)) + length(size_at(i)));
+}
 //#if BLOCKS
 fn has_next_point() -> bool { return false; }
 fn group_points(first: u32, end: u32) -> vec2u { return vec2u(first, end); }
-// A rotation can turn any corner towards the edge of the view. Works for both pixel-space and orthographic data-space markers.
-fn group_reach() -> vec2f {
-  let shift = length(plot.scale * plot.marker_offset);
-  let size = length(plot.scale.xy * plot.offset) + length(plot.scale.xy * plot.size);
-  let room = 2 + scene.px * (max(plot.strokewidth, 0) + max(plot.glowwidth, 0));
+fn group_reach() -> vec3f {
   let cam = transpose(scene.to_clip[u32(plot.markerspace)]);
-  return 0.5 * scene.size * (shift + size) * vec2f(length(cam[0].xyz), length(cam[1].xyz)) + 2 * room;
-}
-fn group_depth_reach() -> f32 {
-  let shift = length(plot.scale * plot.marker_offset);
-  let size = length(plot.scale.xy * plot.offset) + length(plot.scale.xy * plot.size);
-  let cam = transpose(scene.to_clip[u32(plot.markerspace)]);
-  return 0.5 * (shift + size) * length(cam[2].xyz);
+  let e = piece_extent(0);
+  return vec3f(0.5 * scene.size * e * vec2f(length(cam[0].xyz), length(cam[1].xyz)) + marker_room(), 0.5 * e * length(cam[2].xyz));
 }
 //#end
 fn piece_count() -> u32 { return position_count(); }
@@ -229,23 +224,12 @@ fn piece_reach(piece: u32) -> f32 { return 0; }
 fn is_out_of_view(piece: u32) -> bool {
   let at = to_clip(position_at(piece));
   let camera = transpose(scene.to_clip[u32(plot.markerspace)]);
-  let reach = length(plot.scale) * (length(marker_offset_at(piece)) + length(offset_at(piece)) + length(size_at(piece)));
+  let reach = piece_extent(piece);
   // The stroke, the glow and the soft edge.
-  let room = 2 * (2 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth)) / scene.size;
+  let room = marker_room() / scene.size;
   let edge = at.w * (1 + room + reach * vec2f(length(camera[0].xyz), length(camera[1].xyz)));
   // In perspective, the size of a marker in the units of the data depends on its corners.
   return plot.transform_marker == 0 && all(camera[3].xyz == vec3f(0)) && at.w > 1e-5 && any(abs(at.xy) > edge);
-}
-fn center_at(piece: u32) -> vec4f {
-  if (is_out_of_view(piece)) { return vec4f(0); }
-  let corner = corner_of(piece, 0);
-  let a = corner.at;
-  let b = piece_corner(piece, 3);
-  if (!(a.w > 1e-5)) { return vec4f(0); }
-  // Many markers in one pixel, each smaller than a pixel, cover more of it together than a few of them do.
-  if (min(corner.pixels.x, corner.pixels.y) * plot.filled < 2) { return vec4f(0); }
-  let place = (vec2f(0.25, -0.25) * (a.xy + b.xy) / a.w + 0.5) * scene.size;
-  return vec4f(place, a.z / a.w, 1);
 }
 //#else
 //#if SOLID

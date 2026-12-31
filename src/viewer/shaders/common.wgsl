@@ -36,14 +36,19 @@ struct Light {
 
 fn to_clip(p: vec3f) -> vec4f { return scene.to_clip[u32(plot.space)] * (plot.model * vec4f(p, 1)); }
 fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * scene.size; }
+fn to_screen(clip: vec4f) -> vec2f { return (vec2f(0.5, -0.5) * clip.xy / clip.w + 0.5) * scene.size; }
+fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
 // A missing point is NaN or infinite.
 fn is_point(p: vec3f) -> bool { return all(p == p) && all(abs(p) < vec3f(1e30)); }
+struct Block { low: vec3f, flags: u32, high: vec3f, extra: u32 }
+const BLOCK_READY = 1u;
+const BLOCK_GAP = 2u;
 
 // How many whole pixels a side of a marker `FastPixel()` covers, at least one, and the first pixel of each side, for a marker with its center at `center`. The
 // small number decides for all shaders alike when the side of a marker lies in the middle of a pixel, where each would round in its own way.
 fn whole_sides(pixels: vec2f) -> vec2f { return max(floor(pixels + 0.501), vec2f(1)); }
-fn first_pixel(center: vec4f, sides: vec2f) -> vec2f { return floor((vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size - 0.5 * sides + 0.501); }
+fn first_pixel(center: vec4f, sides: vec2f) -> vec2f { return floor(to_screen(center) - 0.5 * sides + 0.501); }
 
 // The depth in the picture, from 0 to `w`. `z` is the depth of Makie's cameras, from -w to w. A point at the very edge of
 // what the camera shows stays in the picture, whichever way the numbers are rounded: Makie puts labels there. A plot with `overdraw` is in front of all others.
@@ -95,11 +100,6 @@ fn drawn(given: Given, i: u32, count: u32) -> u32 {
     //#if THINNED
     return wave1[1u + i];
     //#else
-    // High bit marks direct block-index mode (list[0] = 0x80000000 | K, list[1..K] = block indices).
-    if ((list[0] & 0x80000000u) != 0u) {
-      let piece = 1024u * list[1u + i / 1024u] + (i % 1024u);
-      return select(DROPPED, piece, piece < count);
-    }
     return list[1 + i];
     //#end
   }

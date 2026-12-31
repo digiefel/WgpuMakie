@@ -150,7 +150,8 @@ function Base.empty!(region::At{Region})
         block = next
     end
     spare = region.spare
-    store!(address(region), Region(0, spare, 0, 0, ntuple(_ -> Address(0), Val(48))))
+    zero_bytes!(address(region), sizeof(Region))
+    region.spare = spare
     return region
 end
 
@@ -164,6 +165,22 @@ function let_go!(region::At{Region})
         block = next
     end
     return nothing
+end
+
+@noinline function zero_bytes!(to::Address, count::Int)
+    whole = count & ~7
+    for k in 0:8:(whole - 1)
+        store!(after(to, k), UInt64(0))
+    end
+    for k in whole:(count - 1)
+        store!(after(to, k), UInt8(0))
+    end
+    return nothing
+end
+@inline function zero_new!(region::At{Region}, ::Type{T}) where {T <: Record}
+    at = piece!(region, sizeof(T))
+    zero_bytes!(at, sizeof(T))
+    return At{T}(at)
 end
 
 "Put a record into a piece of the region."
@@ -198,6 +215,7 @@ primitive type List{T} 8sizeof(Address) end
 @inline List{T}(items::At{Items{T}}) where {T} = reinterpret(List{T}, address(items))
 @inline Base.getproperty(list::List{T}, name::Symbol) where {T} = name === :items ? At{Items{T}}(reinterpret(Address, list)) : getfield(list, name)
 @inline entry(::Type{Items{T}}, address::Address) where {T} = List{T}(At{Items{T}}(address))
+@inline set_region!(list::List, region::At{Region}) = (list.items.region = region; nothing)
 
 "An empty list in a piece of its own."
 new_list!(::Type{T}, region::At{Region}) where {T} = List{T}(new!(region, Items{T}(region)))
@@ -398,9 +416,18 @@ mixed(a::UInt64, b::UInt64) = (h = (a ⊻ b) * 0x9e3779b97f4a7c15; h ⊻ h >> 29
 # The core never compares texts. It makes a number from each name that it reads, which other names practically never give, and
 # compares it with the number that Julia made from the same name when it compiled the core: `name!(reader) == name"scene"`.
 
-const NO_LETTERS = 0xcbf29ce484222325
-add_letter(name::UInt64, letter::UInt8) = (name ⊻ letter) * 0x00000100000001b3
+const NO_LETTERS = 0x811c9dc5
+add_letter(name::UInt32, letter::UInt8) = (name ⊻ letter) * 0x01000193
 name_of(text::String) = foldl(add_letter, codeunits(text); init = NO_LETTERS)
+@noinline function name_of(from::Address, count::Int)
+    name = NO_LETTERS
+    for k in 0:(count - 1)
+        name = add_letter(name, load(UInt8, after(from, k)))
+    end
+    return name
+end
 macro name_str(text)
     return name_of(text)
 end
+const TEXT_SEED = 0xcbf29ce484222325
+add_letter(name::UInt64, letter::UInt8) = (name ⊻ letter) * 0x00000100000001b3

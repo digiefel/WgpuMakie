@@ -119,7 +119,7 @@ end
 const NAME = r"\b[A-Za-z_]\w*"
 # The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. All those lines are outside of the
 # functions in the files. `painted` is the function of a painter. The last three are the functions that the graphics card starts.
-const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "EACH_COLOR", "given_color", "COVERS", "uses", "lacks", "lengths", "list", "wave1", "farthest", "bits", "blocks", "Block", "pixels", "limits", "distances", "draws_buf", "dispatch_buf", "hiz_buf", "near_buf", "painted", "values", "mixer", "vs", "fs", "main"]
+const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "EACH_COLOR", "given_color", "COVERS", "uses", "lacks", "lengths", "list", "wave1", "farthest", "bits", "blocks", "Block", "pixels", "limits", "distances", "draws_buf", "painted", "values", "mixer", "vs", "fs", "main"]
 
 # A name that stands for itself, unlike the `x` in `at.x` and the `position` in `@builtin(position)`.
 const OWN_NAME = r"(?<![\w.@]|@builtin\()[A-Za-z_]\w*"
@@ -139,10 +139,11 @@ function short_names(texts::Vector{String}, kept)
     text = join(texts)
     found(pattern) = Set(String(only(m.captures)) for m in eachmatch(pattern, text))
     functions = found(r"\bfn\s+(\w+)")
+    structs = found(r"\bstruct\s+(\w+)")
     declared = functions ∪ found(r"\b(?:let|const|struct|var(?:<[^>]*>)?)\s+(\w+)") ∪ found(r"\b([A-Za-z_]\w*)\s*:")
     ## A function that is called and not declared belongs to the language, as do the words of `@builtin(position)`, and `.xyz`, the first three
     ## numbers of a vector.
-    language = setdiff(found(r"\b(\w+)\("), functions) ∪ found(r"@(\w+)") ∪ Set(m.match for given in found(r"@\w+\(([^)]*)") for m in eachmatch(NAME, given)) ∪ filter(contains(r"^([xyzw]+|[rgba]+)$"), declared) ∪ ["default"]
+    language = setdiff(found(r"\b(\w+)\("), functions ∪ structs) ∪ found(r"@(\w+)") ∪ Set(m.match for given in found(r"@\w+\(([^)]*)") for m in eachmatch(NAME, given)) ∪ filter(contains(r"^([xyzw]+|[rgba]+)$"), declared) ∪ ["default"]
     counts = Dict{String, Int}()
     for m in eachmatch(NAME, text)
         counts[m.match] = get(counts, m.match, 0) + 1
@@ -155,7 +156,7 @@ function short_names(texts::Vector{String}, kept)
     return Dict(zip(sort!(collect(long); by = name -> (-counts[name], name)), short))
 end
 # Two signs next to each other can mean something else, such as `--`, so the space beside those stays.
-shorten(text::String, names) = replace(replace(text, NAME => name -> get(names, name, name)), r" *([(){}\[\],;:=+*/<>]) *" => s"\1")
+shorten(text::String, names) = replace(replace(replace(text, NAME => name -> get(names, name, name)), r" *([(){}\[\],;:=+*/<>]) *" => s"\1"), r" *(&&|\|\||!=|\|=|&=|%=|%|&|\|) *" => s"\1")
 
 # ## Text as bytes
 
@@ -166,7 +167,7 @@ macro t_str(text)
     return Letters(unescape_string(text))
 end
 @inline Base.length(::Letters{Bytes}) where {Bytes} = length(Bytes)
-@inline @generated place_of(::Letters{Bytes}) where {Bytes} = table_code(UInt8[Bytes...])
+@inline @generated place_of(::Letters{Bytes}) where {Bytes} = table_code(UInt8[Bytes...], 1)
 
 text!(bytes::List{UInt8}, text::Letters) = add_bytes!(bytes, place_of(text), length(text))
 text!(bytes::List{UInt8}, text::Constants{UInt8}) = add_bytes!(bytes, place_of(text, 1), length(text))

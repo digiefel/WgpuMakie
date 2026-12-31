@@ -105,3 +105,10 @@ function name!(r::At{Reader})
     end
     return name
 end
+function long_name!(r::At{Reader})
+    name = TEXT_SEED
+    for _ in 1:bytes!(r)
+        name = add_letter(name, next!(r))
+    end
+    return name
+end

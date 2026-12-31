@@ -103,12 +103,12 @@ function read_program!(core::At{Core}, animation::At{Animation}, r::At{Reader})
     skip!(r)
     over = whole!(r)
     skip!(r)
-    pipeline = read_shader!(core, r, mixed(mixed(mixed(NO_LETTERS, UInt64(reads)), UInt64(writes)), UInt64(adds)), count_ones(reads), count_ones(writes) + count_ones(adds))
+    pipeline = read_shader!(core, r, mixed(mixed(mixed(TEXT_SEED, UInt64(reads)), UInt64(writes)), UInt64(adds)), count_ones(reads), count_ones(writes) + count_ones(adds))
     push!(animation.programs, Program(pipeline, reads, writes, adds, over))
     return nothing
 end
 # Read a text into `letters`, and return a number made from `key` and the text.
-function read_text!(letters::List{UInt8}, r::At{Reader}, key::UInt64 = NO_LETTERS)
+function read_text!(letters::List{UInt8}, r::At{Reader}, key::UInt64 = TEXT_SEED)
     count = bytes!(r)
     text = r.at
     pass!(r, count)

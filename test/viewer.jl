@@ -1033,7 +1033,7 @@ end
         for step in (ViewerCore.TESTS, ViewerCore.TESTS | ViewerCore.FINDS, ViewerCore.TESTS | ViewerCore.SORTS), kind in ViewerCore.KINDS
             ## Only markers have the last two.
             step == ViewerCore.TESTS || kind.pieces == ViewerCore.EACH_POINT || continue
-            own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
+            own = sum(i -> ViewerCore.added_buffer(step, i).access != ViewerCore.NO_ACCESS, 1:ViewerCore.ADDED_BUFFER_COUNT)
             attributes = kind.attributes
             ## `FINDS` runs only if all markers have the same size and rotation.
             shared = step & ViewerCore.FINDS != 0 ? (kind.roles.size, kind.roles.rotation) : ()
@@ -1041,7 +1041,7 @@ end
         end
         kind = only(Iterators.filter(kind -> kind.pieces == ViewerCore.EACH_POINT, ViewerCore.KINDS))
         step = ViewerCore.DOTS | ViewerCore.SOME_LARGE | ViewerCore.SECOND | ViewerCore.CUT
-        own = sum(buffer -> buffer.access != ViewerCore.NO_ACCESS, ViewerCore.added_buffers(step))
+        own = sum(i -> ViewerCore.added_buffer(step, i).access != ViewerCore.NO_ACCESS, 1:ViewerCore.ADDED_BUFFER_COUNT)
         ## The markers `FastPixel()` are never turned, and have their centers at their points.
         @test own + sum(i -> !(ViewerCore.key(kind.attributes[i]) in (ViewerCore.@name_str("rotation"), ViewerCore.@name_str("offset"))) && ViewerCore.is_read(kind.attributes[i], step), 1:length(kind.attributes)) <= 8
     end
@@ -1088,10 +1088,18 @@ end
     ball = [Point3f((sqrt(1 - z^2) .* sincos(2.399963 * i))..., z) for (i, z) in enumerate(range(-1, 1; length = count))]
     shades = range(0, 1; length = count)
     plane(options) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); scatter!(ax, wave; options...); (fig, k -> limits!(ax, 0.01k, 1 - 0.02k, -1.5, 1.5)))
+    ## The small markers on top hide only a part of the large ones that have their centers in the same places.
+    function several()
+        fig, move! = plane((; color = :blue, markersize = 12))
+        for (color, markersize) in ((shades, 8), (:red, 4))
+            scatter!(content(fig[1, 1]), wave; color, markersize)
+        end
+        return fig, move!
+    end
     space(options) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]; show_axis = false); scatter!(ax, ball; options...); (fig, k -> Makie.rotate_cam!(ax.scene, 0.0, 0.1, 0.0)))
     @testset "$name" for (name, (fig, move!)) in (
             "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
-            "on a ball" => space((; markersize = 8)),
+            "on a ball" => space((; markersize = 8)), "several plots" => several(),
         )
         one, other = (OpenViewer(fig, fewest; msaa = true) for fewest in (typemax(Int), count))
         for k in 0:2

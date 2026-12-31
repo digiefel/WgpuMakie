@@ -62,24 +62,16 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a large line needs only some of its points, `list` has them: their count (with optional high-bit raw flag in Wave 1), and then their numbers.
+// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
 fn point_count() -> u32 {
   //#if THINNED
-  //#if LISTED
-  if (uses(THINNED)) { return select(list[0], position_count(), (list[0] & 0x80000000u) != 0u); }
-  //#else
-  if (uses(THINNED)) { return list[0] & 0x7fffffffu; }
-  //#end
+  if (uses(THINNED)) { return list[0]; }
   //#end
   return position_count();
 }
 fn point_number(i: u32) -> u32 {
   //#if THINNED
-  //#if LISTED
-  if (uses(THINNED)) { return select(list[1u + i], i, (list[0] & 0x80000000u) != 0u); }
-  //#else
   if (uses(THINNED)) { return list[1u + i]; }
-  //#end
   //#end
   return i;
 }
@@ -101,8 +93,7 @@ fn group_points(first: u32, end: u32) -> vec2u {
   if (plot.segments > 0) { return 2 * vec2u(first, end); }
   return vec2u(first, end + 1);
 }
-fn group_reach() -> vec2f { return vec2f(1 + piece_reach(0)); }
-fn group_depth_reach() -> f32 { return 0; }
+fn group_reach() -> vec3f { return vec3f(vec2f(1 + piece_reach(0)), 0); }
 //#end
 fn piece_corner(piece: u32, corner: u32) -> vec4f {
   let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
@@ -128,16 +119,6 @@ fn piece_reach(piece: u32) -> f32 {
   return 1.4143 * (0.5 * max(width, 0.8) + 1);
 }
 fn is_out_of_view(piece: u32) -> bool { return false; }
-// For dense lines, only short segments (<= 2 px) participate in pixel-cell deduplication.
-fn center_at(piece: u32) -> vec4f {
-  let a = piece_corner(piece, 0);
-  let b = piece_corner(piece, 1);
-  if (!(a.w > 1e-5) || !(b.w > 1e-5)) { return vec4f(0); }
-  let pa = (vec2f(0.5, -0.5) * a.xy / a.w + 0.5) * scene.size;
-  let pb = (vec2f(0.5, -0.5) * b.xy / b.w + 0.5) * scene.size;
-  if (max(abs(pa.x - pb.x), abs(pa.y - pb.y)) > 2.0) { return vec4f(0); }
-  return vec4f(0.5 * (pa + pb), min(a.z / a.w, b.z / b.w), 1);
-}
 //#else
 @vertex fn vs(given: Given) -> Corner {
   return corner_of(drawn(given, given.instance, piece_count()), given.corner);
@@ -177,12 +158,13 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   if (!has_point(i32(i)) || !has_point(i32(i) + 1)) { return out; }
   let p0 = point_number(i);
   let p1 = point_number(i + 1u);
-  out.point = p0;
   let has_before = !segments && has_point(i32(i) - 1);
   let has_after = !segments && has_point(i32(i) + 2);
+  out.point = p0;
 
   let first = position_at(p0);
   let second = position_at(p1);
+  if (!is_point(first) || !is_point(second)) { return out; }
   // First come the corners at the first point and then those at the second one, each pair on both sides.
   //#if SOLID
   let at_second = 2 * corner >= u32(plot.corners);

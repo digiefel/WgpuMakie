@@ -63,8 +63,6 @@ fn add(i: u32) {
 //#if BLOCKS
 // The unified 32-byte box covers 1024 points. The last segment goes to
 // the next box and may cross the interval even if neither box touches it.
-struct Block { low: vec3f, flags: u32, high: vec3f, extra: u32 }
-const BLOCK_GAP = 2u;
 //#end
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   // Some graphics cards begin with what another computation has left here.
