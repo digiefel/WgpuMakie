@@ -24,7 +24,7 @@
 # or clip planes, plots that hide nothing behind them and leave the depths as they are (`order.jl`), depths that the shader finds itself, four colors in each pixel, and
 # the ways to look at a volume: the surface at a value, the highest value, colors that add up, smoke, smoke whose values
 # are places in the colormap, and surfaces inside each other. The last row is mostly for large plots (`large.jl`): a list of the pieces to draw, a list of the points of a line, two computations: which pieces are hidden, and which points of a
-# line are drawn; `SAVES`, that choice when the points are new, which also saves the box around each part of the line; `BOXED`, a computation that uses these boxes; `SOLID`, a line or a marker that the graphics card fills as plain triangles; and at last a plot of which only the nearest
+# line are drawn; `BOXED`, a computation that uses the box around each part of a line, or saves it if it is the `FIRST` one with these points; `SOLID`, a line or a marker that the graphics card fills as plain triangles; and at last a plot of which only the nearest
 # marker at each place is drawn, the two computations that find those (the second one looks for places with several colors), the three of
 # `sorted.wgsl`, the one that drops markers of the last frame that are no longer the nearest, and `pixels.wgsl`:
 # whether it leaves out markers that are too large for it, whether each marker writes only one pixel, whether two more computations spread those,
@@ -41,10 +41,10 @@
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "WRITTEN", "NUMBERS",
     "LIT", "WORLD", "LISTED", "THINNED", "SEE_THROUGH", "DEPTH", "SAMPLES", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "TESTS", "CHOOSES", "SAVES", "BOXED", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "EDGES", "SHARP")
+    "TESTS", "CHOOSES", "BOXED", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "EDGES", "SHARP")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, WRITTEN, NUMBERS,
     LIT, WORLD, LISTED, THINNED, SEE_THROUGH, DEPTH, SAMPLES, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    TESTS, CHOOSES, SAVES, BOXED, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, EDGES, SHARP = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    TESTS, CHOOSES, BOXED, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, EDGES, SHARP = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # The core has the text of each file once, and leaves out what a plot doesn't need when it writes a shader. In place of a line `//#if`, `//#else` or
 # `//#end`, the text has *marks*, characters that a shader never has. `with` begins lines for plots that have a feature, `without` lines for those that

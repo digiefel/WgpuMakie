@@ -675,7 +675,7 @@ end
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
     elseif plot.way == WITH_FEWER_POINTS
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES | BOXED), resources!(core, plot, kind, CHOOSES | BOXED))
-        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, CHOOSES | BOXED | SAVES), resources!(core, plot, kind, CHOOSES | BOXED | SAVES))
+        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, CHOOSES | BOXED | FIRST), resources!(core, plot, kind, CHOOSES | BOXED | FIRST))
     else
         tests = test_features(plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
@@ -745,7 +745,7 @@ end
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
-        features, group = plot.changed ? (CHOOSES | BOXED | SAVES, selection.block_group) : (CHOOSES | BOXED, selection.test)
+        features, group = plot.changed ? (CHOOSES | BOXED | FIRST, selection.block_group) : (CHOOSES | BOXED, selection.test)
         dispatch!(list, pipeline_for!(core, plot, kind, THINNING, features), group, cld(selection.count, 64points_in_part(selection.count)))
         dispatch_lists!(core, selection)
     end

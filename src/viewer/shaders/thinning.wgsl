@@ -10,7 +10,7 @@
 // The graphics card follows many parts of the line at once. A run ends where its part does, so each part adds a few points. But a part takes time for each of its
 // points in turn, and the next line waits for it. So a line has about 4000 parts, and each has 64 to 512 points: see `points_in_part` in `large.jl`.
 //
-// When the points are new, each part also saves the box around them (`SAVES`). In the next frames, a part whose box is out of view or smaller than half a pixel
+// When the points are new, each part also saves the box around them (`FIRST`). In the next frames, a part whose box is out of view or smaller than half a pixel
 // needs only its first and its last point, and reads none of the others.
 
 const HALF_PIXEL = 0.5;
@@ -37,7 +37,7 @@ fn choose(i: u32) { chosen[(i % points_in_part()) / 32] |= 1u << (i % 32); }
   let end = min(start + part, position_count()) - 1;
   origin = 0.5 * scene.size * to_clip(vec3f(0)).xy;
   scale = 0.5 * scene.size * vec2f((scene.to_clip[u32(plot.space)] * plot.model[0]).x, (scene.to_clip[u32(plot.space)] * plot.model[1]).y);
-  //#if SAVES
+  //#if FIRST
   var box = Box(vec2f(1e38), vec2f(-1e38), 0);
   for (var i = start; i <= end; i++) {
     let p = position_at(i);
