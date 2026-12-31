@@ -1070,9 +1070,11 @@ end
 
 # Find the nearest marker for each place, and whether a place has several colors.
 function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
+    ## TRIAL, wrong pictures: the table is cleared only once, to see what clearing it for each plot costs.
+    is_new = core.nearest_of == NOTHING
     core.nearest_of = plot.selection.bits
     list, (columns, rows) = core.commands, tiles(core)
-    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows, 2)
+    is_new && dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows, 2)
     dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
     has_array(plot, kind.roles.color) &&
         dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
