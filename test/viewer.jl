@@ -1373,6 +1373,75 @@ end
     @test 0 < count_shaders(6) <= count_shaders(2)
 end
 
+@testset "The limits of a part of a large line count the segments between its blocks" begin
+    fig, scene = pixels_scene()
+    points = [Point2f(i, i) for i in 1:30_000]
+    line = lines!(scene, points)
+    viewer = TestViewer(fig)
+    draw!(viewer, fig)
+    limits(a, b) = Desktop.find_limits(viewer.figure, 1, a, b)
+    @test limits(1, 30_000) == (1, 1, 30_000, 30_000)
+    @test limits(1024.25, 1024.75) == (1024.25, 1024.25, 1024.75, 1024.75)
+    @test limits(-20, -1) == (Inf, Inf, -Inf, -Inf)
+    ## A point between two gaps belongs to no segment.
+    points[1025:1027] = [Point2f(NaN), Point2f(1026, -50), Point2f(NaN)]
+    line[1] = points
+    draw!(viewer, fig)
+    @test limits(1024.25, 1027.75) == (Inf, Inf, -Inf, -Inf)
+    @test limits(-Inf, Inf) == (1, 1, 30_000, 30_000)
+end
+
+@testset "A large line looks the same after many small moves of the axis" begin
+    fig = Figure(size = (400, 200))
+    ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+    hidedecorations!(ax)
+    lines!(ax, [Point2f(x, 0.5 + 0.3sin(20x)) for x in range(-1, 2; length = 30_000)]; linewidth = 2)
+    viewer = OpenViewer(fig, 0)
+    draw!(viewer, fig)
+    for step in 1:16
+        xlims!(ax, step / 40, 1 + step / 40)
+        @test draw!(viewer, fig) == draw!(OpenViewer(fig, 0), fig)
+    end
+end
+
+@testset "A large line leaves out only blocks that lie out of view" begin
+    fig = Figure(size = (400, 400))
+    scene = Scene(fig.scene; viewport = Rect2i(0, 0, 400, 400), camera = campixel!)
+    group(x, y, n = 1024) = fill(Point2f(x, y), n)
+    left, right = group(-80, 200), group(480, 200)
+    corner, top = group(-80, 480), group(200, 480)
+    line = lines!(scene, [left; right]; color = :red, linewidth = 3)
+    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 16)
+    function check(points)
+        line[1] = points
+        expected = draw!(direct, fig)
+        @test draw!(parts, fig) == expected
+        return only(count_drawn(parts))[1]
+    end
+    ## A segment with both endpoints outside may still cross the entire picture.
+    @test check([left; left; right; right]) == 4
+    ## A line around a corner of the picture must not become a diagonal through it.
+    check([left; corner; corner; top])
+    ## Blocks beyond one side need no points, and neither does a shorter one at the end.
+    @test check([left; left; left; group(-80, 200, 17)]) == 0
+    @test check([left; left; left; group(480, 200, 17)]) == 4
+    ## A gap out of view stays a gap.
+    check([left; group(-80, NaN); right; right])
+    check([left; left; group(NaN, NaN); right])
+    ## The line leaves the picture and comes back.
+    line[1] = [left; left; right; right]
+    for (shift, n) in ((0, 4), (600, 0), (-600, 0), (0, 4))
+        translate!(line, shift, 0, 0)
+        @test draw!(parts, fig) == draw!(direct, fig)
+        @test only(count_drawn(parts))[1] == n
+    end
+    ## The edge of a wider line can be in view.
+    @test check([group(-80, 470); group(480, 470)]) == 0
+    line.linewidth = 150
+    @test draw!(parts, fig) == draw!(direct, fig)
+    @test only(count_drawn(parts))[1] > 0
+end
+
 @testset "A large line looks the same with fewer points" begin
     count = 100_000
     x = range(0, 1; length = count)

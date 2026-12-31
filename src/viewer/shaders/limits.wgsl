@@ -65,7 +65,19 @@ fn add(i: u32) {
   if (local == 0) { for (var k = 0u; k < 4; k++) { atomicStore(&found[k], 0u); } }
   workgroupBarrier();
   let first = PARTS * (64 * group.x + local);
-  for (var i = first; i < min(first + PARTS, count_of_parts()); i++) { add(i); }
+  var next = first;
+  let end = min(first + PARTS, count_of_parts());
+  //#if BLOCKS
+  // A large line has a box for each block of 1024 points: see `thinning.wgsl`. Its points are read only if it crosses `left` or `right`. The box lacks
+  // the segment to the next block.
+  let box = blocks[group.x];
+  let is_inside = box.x > -1e38 && box.x >= left() && box.z <= right();
+  if (is_inside || box.z < left() || box.x > right()) {
+    if (is_inside && local == 0) { add_box(box.xy, box.zw); }
+    next = select(end, max(next, end - 1), local == 63);
+  }
+  //#end
+  for (; next < end; next++) { add(next); }
   if (low.x <= high.x) {
     atomicMax(&found[0], order(-low.x));
     atomicMax(&found[1], order(-low.y));

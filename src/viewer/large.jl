@@ -651,6 +651,8 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
+    ## The box of a block has two corners with two numbers each: see `thinning.wgsl`.
+    is_line && (numbers = 4 * cld(count, TESTED))
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
     buffer!(list, selection.lists[1], has_list ? 4 * (1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
@@ -673,6 +675,7 @@ end
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
     elseif plot.way == WITH_FEWER_POINTS
+        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
         tests = test_features(plot, features)
@@ -734,15 +737,30 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
     return nothing
 end
 
+# Whether the axis moved so little since the points of a large line were chosen that they are still right: by less than half of the `MARGIN` of `thinning.wgsl`. A move
+# doesn't change which points lie on a straight line, but a zoom does.
+function is_near_choice!(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    whole = place(core, scene.area)
+    seen = on_screen(core, whole)
+    m, width, height = cut(plot_to_picture(scene, plot), whole, seen), Float64(seen[3]), Float64(seen[4])
+    zoom, (x, y) = (m[1], m[6], width, height, Float64(core.px)), (width * m[13] / 2, height * m[14] / 2)
+    old_zoom, (old_x, old_y) = plot.selection.chosen_at
+    !plot.changed && zoom == old_zoom && abs(x - old_x) < 32 && abs(y - old_y) < 32 && return true
+    plot.selection.chosen_at = (zoom, (x, y))
+    return false
+end
+
 # Choose the points of each large line that changed or moved on the screen.
 @noinline function choose_points!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
         plot.way == WITH_FEWER_POINTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
+        is_near_choice!(core, scene, plot) && continue
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
+        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, TESTED))
         dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, 64points_in_part(selection.count)))
         dispatch_lists!(core, selection)
     end
