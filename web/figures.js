@@ -14,7 +14,7 @@
 //
 // The viewer draws only when your JavaScript calls `draw`. If the shaders for this frame are not ready, or the graphics card is still busy with the last two
 // frames, the canvas keeps the frame before, and the viewer draws the new one by itself as soon as it can. So scrolling, sliders and motion are
-// up to your JavaScript. `web_viewer.jl` puts this file, `core.js`, `host.js` and the two WebAssembly files into one, `viewer.js`.
+// up to your JavaScript. `web_viewer.jl` puts this file, `core.js`, `host.js` and `core.wasm` into one, `viewer.js`.
 import { load, openFigure, unpackFigure } from './core.js'
 import { controlScenes } from './control.js'
 
@@ -24,9 +24,9 @@ import { controlScenes } from './control.js'
  * @param {HTMLCanvasElement} canvas
  */
 export async function open(canvas) {
-  // `web_viewer.jl` writes the constants: the core of the viewer, its parts, and the functions of Makie if a figure needs them.
+  // `web_viewer.jl` writes the constants: the core of the viewer and its parts.
   load(await unpack(CORE))
-  const camera = MAKIE && cameraOf((await WebAssembly.instantiate(await unpack(MAKIE), { env: Math })).instance.exports), core = await openFigure(canvas, { parts: PART_BITS })
+  const core = await openFigure(canvas, { parts: PART_BITS }), camera = cameraOf(core.functions)
   // For each file with an array, the figures that came with it, and the number of the array in each. A later figure with the same file uses the same
   // place on the graphics card, if one of them still has these values.
   const places = new Map(), ended = new AbortController()
@@ -102,7 +102,7 @@ export async function open(canvas) {
      * @param {() => void} later
      */
     control(figure, later) {
-      if (MAKIE) controlScenes(figure, canvas, ended.signal, later)
+      if (PARTS.includes('camera_numbers')) controlScenes(figure, canvas, ended.signal, later)
     },
     /** Give all memory back. */
     close() { ended.abort(); core.close() },
@@ -362,6 +362,7 @@ const wordsOf = ({ place, types }, { buffer }) => [...types].map((type, i) => [n
 
 // Makie's functions for a camera. They read and write the numbers in their memory: see `gen/core/makie.jl`.
 function cameraOf(makie) {
+  // The core also asks for new memory when it needs some, so this page of 65536 bytes stays free for the camera.
   const place = makie.memory.grow(1) * 65536
   return (name, camera, given) => {
     const numbers = new Float64Array(makie.memory.buffer, place, makie.camera_numbers())

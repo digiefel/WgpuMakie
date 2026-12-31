@@ -151,6 +151,8 @@ export async function openFigure(canvas, { fail = console.error, parts = 0xfffff
   start()
   observer.observe(canvas)
   return {
+    /** The functions and the memory of `core.wasm`. */
+    functions: core,
     /** Read a figure description, as `WgpuMakie.describe` gives it. With several saved figures, `state` is the number of this one, from 1 on. */
     read(file, state = 1) {
       const { messages, arrays } = unpackFigure(file)

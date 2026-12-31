@@ -93,7 +93,7 @@ count_parts(screen::WgpuMakie.Screen) = (length(screen.description.scenes), leng
 
     # The website says so. Each reader of a webpage with figures downloads the renderer.
     @testset "The renderer with all its parts fits in 100 kB" begin
-        parts = [part.name for file in ("saved", "makie") for part in WgpuMakie.web_parts(file).parts]
+        parts = [part.name for part in WgpuMakie.web_parts().parts]
         renderer = WgpuMakie.viewer_script(WgpuMakie.ViewerContents([], parts))
         @test length(read(pipeline(IOBuffer(renderer), `$(WgpuMakie.p7zip()) a -tgzip -si -so -bso0 -bsp0 renderer`))) < 100_000
     end

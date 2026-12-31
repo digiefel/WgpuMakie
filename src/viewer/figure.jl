@@ -607,7 +607,7 @@ function read!(core::At{Core}, bytes::Address, count::Int, state::Int)
         pass!(r, 4)
         read_message!(core, r)
     end
-    is_live() && state == 1 && repeat_steps!(core, core.answered)
+    has_part(core, LIVE_PART) && state == 1 && repeat_steps!(core, core.answered)
     core.finished = true
     return core.commands
 end
@@ -653,9 +653,9 @@ function read_message!(core::At{Core}, r::At{Reader})
         read_scene!(core, r, count)
     elseif op == name"put_figure"
         read_figure!(core, r, count)
-    elseif is_live() && op == name"play"
+    elseif has_part(core, LIVE_PART) && op == name"play"
         read_play!(core, r, count)
-    elseif is_live() && op == name"answer"
+    elseif has_part(core, LIVE_PART) && op == name"answer"
         skip!(r)
         core.answered = whole!(r)
     elseif op == name"remove_array"

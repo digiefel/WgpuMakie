@@ -2,10 +2,9 @@
 # collector, the compiler and the errors. So the build fails if the viewer needs one of them, and then says where.
 #
 #     julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
-#     julia --project=gen/core gen/core/build.jl web               for browsers: web/core.wasm, the core for figures that a running Julia keeps up to
-#                                                                  date, web/saved.wasm, the core for the webpages of `save`, and web/makie.wasm,
-#                                                                  functions of Makie for those webpages. The last two have a list of their parts: see
-#                                                                  `parts.jl`
+#     julia --project=gen/core gen/core/build.jl web               for browsers: web/core.wasm, with the core and functions of Makie for the cameras of saved
+#                                                                  figures, and web/core.json, the list of its parts, with which `save` leaves out what a
+#                                                                  figure doesn't need: see `parts.jl`
 #     julia --project=gen/core gen/core/build.jl library           the library in `native`, with which WgpuMakie draws on the desktop:
 #                                                                  the core and the host. It uses the library of wgpu
 #     julia --project=gen/core gen/core/build.jl library <folder>  the same library in another folder
@@ -81,33 +80,6 @@ if ARGS[1] == "web"
         merge_copies!(program)
     end
 
-    # Compile functions to a file in `web`. A browser has no functions of the system or of Julia, so the build fails if they call one that is not in `MATH`.
-    ## `parts` says what `save` can leave out of the file: see `write_parts`.
-    function compile_for_web(functions, name; link! = Returns(nothing), parts = [])
-        function finish!(program)
-            link!(program)
-            merge_copies!(program)
-            shorten!(program)
-            missing_functions = filter(name -> !startswith(name, "llvm.") && Symbol(name) ∉ MATH, [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
-            isempty(missing_functions) || error("A browser does not have these functions, which $name.wasm calls: ", join(missing_functions, ", "))
-        end
-        exports = ["--export=$(nameof(f))" for (f, _) in functions]
-        target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
-        ## StaticCompiler takes the first function for the start of a program, which has no arguments.
-        path = compile_executable([(start, ()); functions], mktempdir(), name; target, llvm_finalize = finish!)
-        ## Binaryen shortens the code that LLVM made. It repeats its steps until the code no longer gets shorter (`converge`), and first finds out what
-        ## each function can change (`generate-global-effects`), so that it can move and join more calls. The linker puts nothing into the first
-        ## 1024 bytes of the memory, and with `low-memory-unused` Binaryen can count on it. `memory-packing` would leave out the zeros between the tables, but gzip stores them in less space than the gaps.
-        ## The functions of parts stay functions of their own.
-        separate = ["--no-inline=$(compiled_name(f))_*" for part in parts for f in part.functions]
-        options = `$separate --generate-global-effects -O3 --converge --low-memory-unused --skip-pass=memory-packing --strip-producers`
-        named, small = joinpath(mktempdir(), "named.wasm"), joinpath(mktempdir(), "$name.wasm")
-        run(`$(Binaryen_jll.wasmopt()) $options $path -g -o $named`)
-        ## Only a debugger needs the names of the functions.
-        run(`$(Binaryen_jll.wasmopt()) --strip-debug --strip-target-features $named -o $small`)
-        install(small, joinpath(ROOT, "web"))
-        isempty(parts) || install(write_parts(joinpath(dirname(small), "$name.json"), read(`$(Binaryen_jll.wasmdis()) $named`, String), read(small), parts), joinpath(ROOT, "web"))
-    end
     start() = UInt32(0)
     # Each browser has these functions in `Math` of JavaScript, so nobody has to download Julia's code for them.
     const MATH = (:sin, :cos, :tan, :exp, :pow, :hypot)
@@ -133,14 +105,37 @@ if ARGS[1] == "web"
           %page = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %pages)
           ret i32 %page
         }"""))
-    compile_for_web([ViewerCore.SAVED_LIBRARY; ViewerCore.LIVE_LIBRARY], "core"; link! = link_memory!)
-    ## A new method in place of an `@override`, which would not reach the functions that are already compiled.
-    @eval ViewerCore is_live() = false
-    compile_for_web(ViewerCore.SAVED_LIBRARY, "saved"; link! = link_memory!, parts = ViewerCore.CODE_OF_PARTS)
-    ## The core knows nothing about Makie, so these functions have a file of their own.
+    # Makie's functions for the cameras of saved figures. JavaScript calls them, and never the core.
     include("makie.jl")
-    ## A webpage needs only the functions for the cameras that its figures have.
-    compile_for_web(MAKIE_FUNCTIONS, "makie"; parts = [(name = nameof(f), functions = [f], shaders = []) for (f, _) in MAKIE_FUNCTIONS])
+
+    # A browser has no functions of the system or of Julia, so the build fails if the program calls one that is not in `MATH`.
+    function finish!(program)
+        link_memory!(program)
+        merge_copies!(program)
+        shorten!(program)
+        missing_functions = filter(name -> !startswith(name, "llvm.") && Symbol(name) ∉ MATH, [LLVM.name(f) for f in LLVM.functions(program) if LLVM.isdeclaration(f)])
+        isempty(missing_functions) || error("A browser does not have these functions, which core.wasm calls: ", join(missing_functions, ", "))
+    end
+    functions = [ViewerCore.WEB_LIBRARY; MAKIE_FUNCTIONS]
+    ## What `save` can leave out of the file: see `write_parts`. A webpage needs only Makie's functions for the cameras that its figures have, so each is a part.
+    parts = [ViewerCore.CODE_OF_PARTS; [(name = nameof(f), functions = [f], shaders = []) for (f, _) in MAKIE_FUNCTIONS]]
+    exports = ["--export=$(nameof(f))" for (f, _) in functions]
+    target = StaticTarget("wasm32-unknown-unknown"; toolchain = LLDToolchain(:wasm; flags = `$exports`), retarget = true)
+    ## StaticCompiler takes the first function for the start of a program, which has no arguments.
+    path = compile_executable([(start, ()); functions], mktempdir(), "core"; target, llvm_finalize = finish!)
+    ## Binaryen shortens the code that LLVM made. It repeats its steps until the code no longer gets shorter (`converge`), and first finds out what
+    ## each function can change (`generate-global-effects`), so that it can move and join more calls. The linker puts nothing into the first
+    ## 1024 bytes of the memory, and with `low-memory-unused` Binaryen can count on it. `memory-packing` would leave out the zeros between the tables, but gzip stores them in less space than the gaps.
+    ## The functions of parts stay functions of their own.
+    separate = ["--no-inline=$(compiled_name(f))_*" for part in parts for f in part.functions]
+    options = `$separate --generate-global-effects -O3 --converge --low-memory-unused --skip-pass=memory-packing --strip-producers`
+    folder = mktempdir()
+    named, small = joinpath(folder, "named.wasm"), joinpath(folder, "core.wasm")
+    run(`$(Binaryen_jll.wasmopt()) $options $path -g -o $named`)
+    ## Only a debugger needs the names of the functions.
+    run(`$(Binaryen_jll.wasmopt()) --strip-debug --strip-target-features $named -o $small`)
+    install(small, joinpath(ROOT, "web"))
+    install(write_parts(joinpath(folder, "core.json"), read(`$(Binaryen_jll.wasmdis()) $named`, String), read(small), parts), joinpath(ROOT, "web"))
 else
     @override ViewerCore.take(bytes::Int) = Address(StaticTools.malloc(bytes))
     @override ViewerCore.let_go(block::Address) = (StaticTools.free(Ptr{Cvoid}(block)); nothing)
