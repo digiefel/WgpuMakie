@@ -9,6 +9,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2317171b'/%3E%3Cpath fill='none' stroke='%23ececee' stroke-width='2.6' d='M16 5c8 4 8 18 0 22c-8-4-8-18 0-22zM6 12c4 8 16 8 20 0M6 20c4-8 16-8 20 0'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="site.css">
+<script>history.scrollRestoration = 'manual'</script>
 </head>
 <body>
 <main>
@@ -25,7 +26,7 @@
     </div>
     <p class="opening" aria-hidden="true"><span>Scroll down</span></p>
     <div class="code" data-id="explore-large-datasets">
-      <h2>Explore large datasets, then present them<a class="section-link" href="#explore-large-datasets" aria-label="Link to Explore large datasets, then present them"></a></h2>
+      <h2>Explore large datasets, then present them<a class="section-link" href="#explore-large-datasets" aria-label="Link to Explore large datasets, then present them"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13.5l4-4M9 15l-1.5 1.5a3.5 3.5 0 0 1-5-5L7 7a3.5 3.5 0 0 1 5 0m3 2 1.5-1.5a3.5 3.5 0 0 1 5 5L17 17a3.5 3.5 0 0 1-5 0"/></svg></a></h2>
       <pre><i>radius</i> = <input class="number" name="radius" aria-label="radius" inputmode="decimal" autocomplete="off" value="260" data-least="60" data-most="900" data-step="5">  <b># of the sphere, in parsecs</b>
 
 <b>function</b> unroll(star, sky, t, <i>radius</i>)
@@ -43,7 +44,7 @@
 <b>end</b></pre>
     </div>
     <div class="code" data-id="animated-transitions">
-      <h2>With animated transitions<a class="section-link" href="#animated-transitions" aria-label="Link to With animated transitions"></a></h2>
+      <h2>With animated transitions<a class="section-link" href="#animated-transitions" aria-label="Link to With animated transitions"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13.5l4-4M9 15l-1.5 1.5a3.5 3.5 0 0 1-5-5L7 7a3.5 3.5 0 0 1 5 0m3 2 1.5-1.5a3.5 3.5 0 0 1 5 5L17 17a3.5 3.5 0 0 1-5 0"/></svg></a></h2>
       <pre>play!(fig) <b>do</b>
     update!(plot, colour, brightness; markersize)
     ax.xlabel = "Colour, from blue to red"
@@ -52,7 +53,7 @@
 <b>end</b></pre>
     </div>
     <div class="code" data-id="different-types-of-plots">
-      <h2>Even between different types of plots<a class="section-link" href="#different-types-of-plots" aria-label="Link to Even between different types of plots"></a></h2>
+      <h2>Even between different types of plots<a class="section-link" href="#different-types-of-plots" aria-label="Link to Even between different types of plots"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13.5l4-4M9 15l-1.5 1.5a3.5 3.5 0 0 1-5-5L7 7a3.5 3.5 0 0 1 5 0m3 2 1.5-1.5a3.5 3.5 0 0 1 5 5L17 17a3.5 3.5 0 0 1-5 0"/></svg></a></h2>
       <pre><i>curve</i> = <input class="number" name="curve" aria-label="curve" inputmode="decimal" autocomplete="off" value="0.20" data-least="-0.6" data-most="0.6" data-step="0.05">  <b># 0 is a straight line</b>
 
 <b>function</b> fly(from, to, t, <i>curve</i>)

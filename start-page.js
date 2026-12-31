@@ -17,8 +17,21 @@ start(demos, document.getElementById('demos'))
 for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(section)
 // The list of the loaded files also has a height.
 start(size, document.getElementById('size'))
-// Fragment targets for the transitions are created above. On Reload and Back, let the browser restore the scroll position.
-if (location.hash && performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+// Restore the section and its offset after the scroll stages have their heights.
+const sections = [...document.querySelectorAll('main > section[id]')]
+const positionKey = () => `homepage-position:${location.href}`
+addEventListener('pagehide', () => {
+  const section = sections.findLast(el => el.getBoundingClientRect().top <= 1)
+  if (section) sessionStorage.setItem(positionKey(), JSON.stringify([section.id, -section.getBoundingClientRect().top]))
+})
+const navigation = performance.getEntriesByType('navigation')[0]?.type
+const saved = navigation === 'reload' || navigation === 'back_forward' ? sessionStorage.getItem(positionKey()) : null
+const [id, offset] = JSON.parse(saved ?? '[]')
+const restored = id && document.getElementById(id)
+if (restored) {
+  scrollTo({ top: scrollY + restored.getBoundingClientRect().top + offset, behavior: 'instant' })
+} else if (location.hash) {
+  // The fragment targets for the transitions were created above.
   document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
 }
 
