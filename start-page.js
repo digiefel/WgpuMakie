@@ -19,21 +19,42 @@ for (const section of [...document.querySelectorAll('.scroll')].reverse()) way(s
 start(size, document.getElementById('size'))
 // Restore the section and its offset after the scroll stages have their heights.
 const sections = [...document.querySelectorAll('main > section[id]')]
+function readPosition() {
+  const section = sections.findLast(el => el.getBoundingClientRect().top <= 1)
+  if (section) return { section, offset: Math.max(0, -section.getBoundingClientRect().top) }
+}
+function goToPosition(section, offset) {
+  const { top, height } = section.getBoundingClientRect()
+  const distance = top + Math.min(offset, Math.max(0, height - 1))
+  if (Math.abs(distance) > 1) scrollTo({ top: scrollY + distance, behavior: 'instant' })
+}
 const positionKey = () => `homepage-position:${location.href}`
 addEventListener('pagehide', () => {
-  const section = sections.findLast(el => el.getBoundingClientRect().top <= 1)
-  if (section) sessionStorage.setItem(positionKey(), JSON.stringify([section.id, -section.getBoundingClientRect().top]))
+  const current = readPosition()
+  if (current) sessionStorage.setItem(positionKey(), JSON.stringify([current.section.id, current.offset]))
 })
 const navigation = performance.getEntriesByType('navigation')[0]?.type
 const saved = navigation === 'reload' || navigation === 'back_forward' ? sessionStorage.getItem(positionKey()) : null
 const [id, offset] = JSON.parse(saved ?? '[]')
 const restored = id && document.getElementById(id)
 if (restored) {
-  scrollTo({ top: scrollY + restored.getBoundingClientRect().top + offset, behavior: 'instant' })
+  goToPosition(restored, offset)
 } else if (location.hash) {
   // The fragment targets for the transitions were created above.
   document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
 }
+
+// Keep the same section in view when the mobile layout changes the height of earlier sections.
+const mobile = matchMedia('(max-width: 799px)')
+let wasMobile = mobile.matches, position = readPosition()
+addEventListener('scroll', () => {
+  if (mobile.matches === wasMobile) position = readPosition()
+}, { passive: true })
+mobile.addEventListener('change', event => {
+  wasMobile = event.matches
+  if (position) goToPosition(position.section, position.offset)
+  position = readPosition()
+})
 
 loaded.then(() => followArrowKeys())
 
