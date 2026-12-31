@@ -855,6 +855,7 @@ function draw_groups!(core::At{Core})
     core.rounds > 0 && draw_round!(core, 1)
     ## Whether the last `render!` still goes on, with colors and depths.
     drawn, goes_on = 0, false
+    core.last_found = 0
     for group in figure.groups
         has_plots(core, group) || continue
         drawn += 1

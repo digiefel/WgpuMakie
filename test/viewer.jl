@@ -1067,10 +1067,18 @@ end
     ball = [Point3f((sqrt(1 - z^2) .* sincos(2.399963 * i))..., z) for (i, z) in enumerate(range(-1, 1; length = count))]
     shades = range(0, 1; length = count)
     plane(options) = (fig = Figure(size = (300, 200)); ax = Axis(fig[1, 1]); scatter!(ax, wave; options...); (fig, k -> limits!(ax, 0.01k, 1 - 0.02k, -1.5, 1.5)))
+    ## The small markers on top hide only a part of the large ones that have their centers in the same places.
+    function several()
+        fig, move! = plane((; color = :blue, markersize = 12))
+        for (color, markersize) in ((shades, 8), (:red, 4))
+            scatter!(content(fig[1, 1]), wave; color, markersize)
+        end
+        return fig, move!
+    end
     space(options) = (fig = Figure(size = (300, 200)); ax = LScene(fig[1, 1]; show_axis = false); scatter!(ax, ball; options...); (fig, k -> Makie.rotate_cam!(ax.scene, 0.0, 0.1, 0.0)))
     @testset "$name" for (name, (fig, move!)) in (
             "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
-            "on a ball" => space((; markersize = 8)),
+            "on a ball" => space((; markersize = 8)), "several plots" => several(),
         )
         one, other = (OpenViewer(fig, fewest; msaa = true) for fewest in (typemax(Int), count))
         for k in 0:2

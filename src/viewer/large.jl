@@ -1016,14 +1016,20 @@ end
     return nothing
 end
 
-# Find the nearest marker for each place, and whether a place has several colors.
-function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
-    core.nearest_of = plot.selection.bits
-    list, (columns, rows) = core.commands, tiles(core)
-    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows, 2)
-    dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
-    has_array(plot, kind.roles.color) &&
-        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
+# Find the nearest marker for each place, and whether a place has several colors. The table of all places has to be empty before. It has
+# millions of places, so only the first plot of a frame empties all of it, and each later one only the places of the plot before.
+function find_nearest!(core::At{Core}, k::Int)
+    plot, before = core.figure.plots[k], core.last_found
+    core.last_found, core.nearest_of = k, plot.selection.bits
+    before == 0 ? dispatch!(core.commands, farthest_pipeline!(core), core.farthest_group, tiles(core)..., 2) : dispatch_places!(core, core.figure.plots[before], Features(0), 2)
+    dispatch_places!(core, plot)
+    has_array(plot, KINDS[plot.kind].roles.color) && dispatch_places!(core, plot, MIXES)
+    return nothing
+end
+# Go through the places of the markers of a plot. With a second layer of workgroups, `hidden.wgsl` empties them.
+function dispatch_places!(core::At{Core}, plot::At{Plot}, step::Features = Features(0), layers::Int = 1)
+    kind, features = KINDS[plot.kind], find_features(core, plot, test_features(plot, features_of(core, plot)))
+    dispatch!(core.commands, pipeline_for!(core, plot, kind, kind.shader, features | step), plot.selection.block_group, cld(plot.selection.count, TESTED), layers)
     return nothing
 end
 
@@ -1041,7 +1047,7 @@ end
             started = true
             kind = KINDS[plot.kind]
             tests = test_features(plot, features_of(core, plot))
-            find_nearest!(core, plot, kind, find_features(core, plot, tests))
+            find_nearest!(core, k)
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), plot.selection.drop_group, cld(plot.selection.count, TESTED))
         end
     end
@@ -1061,7 +1067,7 @@ end
             plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             kind = KINDS[plot.kind]
             tests = test_features(plot, features_of(core, plot))
-            plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, plot, kind, find_features(core, plot, tests))
+            plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, k)
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
             is_sorted(plot) && sort_visible!(core, plot, kind, tests)

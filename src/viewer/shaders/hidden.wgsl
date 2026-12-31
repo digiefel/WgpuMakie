@@ -28,11 +28,16 @@ fn center_of(piece: u32) -> Center {
 //#end
 
 //#if FINDS
-// The bits of the number 2.
-const MIXED = 0x40000000u;
+// The bits of the number 2, a depth beyond all others, for a place without a marker. The last number has it if a place has several colors.
+const EMPTY = 0x40000000u;
+const MIXED = EMPTY;
 fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
 
-@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
+  if (group.y > 0) { return; }
+  // The places of this plot are emptied for the next one. The same shader finds them, so that it rounds as before and misses none.
+  let empties = workgroups.y > 1;
+  if (empties && all(vec2u(group.x, local) == vec2u(0))) { atomicStore(&farthest[arrayLength(&farthest) - 1], 0); }
   // Each invocation has 16 pieces.
   let first = 16 * (64 * group.x + local);
   //#if MIXES
@@ -47,7 +52,7 @@ fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
     let color = color_at(piece + (center.depth - nearest + 2) / 4);
     if (any(abs(final_color(color_at(piece)) - final_color(color)) > vec4f(0.03))) { atomicStore(&farthest[arrayLength(&farthest) - 1], MIXED); }
     //#else
-    atomicMin(&farthest[center.at], center.depth);
+    if (empties) { atomicStore(&farthest[center.at], EMPTY); } else { atomicMin(&farthest[center.at], center.depth); }
     //#end
   }
 }
