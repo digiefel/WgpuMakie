@@ -1074,7 +1074,7 @@ end
         @test only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists).selection.block_source[1] > 0
     end
     fig = Figure(size = (200, 200))
-    ax = LScene(fig[1, 1]; show_axis = false)
+    ax = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; center = false)))
     ## The only visible segment is the last of the first group. Its second endpoint starts the next group.
     lines!(ax, [fill(Point3f(-30, 0, 0), 1024); [Point3f(30, 0, 0), Point3f(31, 0, 1)]]; color = :black, linewidth = 5)
     update_cam!(ax.scene, Vec3f(0, -2, 2), Vec3f(0))
