@@ -20,21 +20,21 @@ const ADD = 2u;
 const PLACE = 3u;
 fn counts() -> u32 { return arrayLength(&list) - 2 * COUNTS; }
 
-// As in `lists.wgsl`, each invocation adds up a run of cells, and then the runs before its own.
-var<workgroup> runs: array<u32, 32>;
+// In 32 shares, as in `lists.wgsl`.
+var<workgroup> shares: array<u32, 32>;
 fn add_counts(local: u32) {
   let first = counts() + COUNTS / 32 * local;
   var sum = 0u;
+  for (var i = first; i < first + COUNTS / 32; i++) { sum += atomicLoad(&list[i]); }
+  shares[local] = sum;
+  workgroupBarrier();
+  sum = 0;
+  for (var i = 0u; i < local; i++) { sum += shares[i]; }
   for (var i = first; i < first + COUNTS / 32; i++) {
     atomicStore(&list[COUNTS + i], sum);
     // The next frame counts from 0 again.
     sum += atomicExchange(&list[i], 0);
   }
-  runs[local] = sum;
-  workgroupBarrier();
-  var before = 0u;
-  for (var i = 0u; i < local; i++) { before += runs[i]; }
-  for (var i = first; i < first + COUNTS / 32; i++) { atomicAdd(&list[COUNTS + i], before); }
 }
 fn cell_of(piece: u32) -> u32 {
   let corner = piece_corner(piece, 0);

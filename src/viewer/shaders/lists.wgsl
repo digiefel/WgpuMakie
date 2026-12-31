@@ -11,8 +11,6 @@
 // A large line needs few of its points for a frame, so its list has room for `MOST_LISTED` of them. If the frame needs more, `lines.wgsl` finds the others by the
 // bits, which follow in the same buffer: the place of the first piece of each group, and then the bits of all groups.
 //
-// To add up, each of 32 invocations takes a run of groups that follow each other, and then the sums of all runs before its own.
-//
 // One shader does all three. The number of rows of workgroups tells it the step, and only the first row works.
 const COUNT = 1u;
 const ADD = 2u;
@@ -47,34 +45,30 @@ fn count_bits(group: u32) {
   bits[sums_at(group) + 1] = sum.y;
 }
 
-var<workgroup> runs: array<vec2u, 32>;
+// Each invocation adds up its share of the groups, and then goes through them once more, from the sum of all shares before its own.
+var<workgroup> shares: array<vec2u, 32>;
 fn add_counts(local: u32) {
   let each = (group_count() + 31) / 32;
   let end = min(each * (local + 1), group_count());
   var sum = vec2u(0);
+  for (var group = each * local; group < end; group++) { sum += vec2u(bits[sums_at(group)], bits[sums_at(group) + 1]); }
+  shares[local] = sum;
+  workgroupBarrier();
+  sum = vec2u(0);
+  for (var i = 0u; i < local; i++) { sum += shares[i]; }
   for (var group = each * local; group < end; group++) {
     let at = sums_at(group);
     let own = vec2u(bits[at], bits[at + 1]);
     bits[at] = sum.x;
     bits[at + 1] = sum.y;
+    if (is_short()) { visible[1 + MOST_LISTED + group] = sum.x; }
     sum += own;
   }
-  runs[local] = sum;
-  workgroupBarrier();
-  var before = vec2u(0);
-  for (var i = 0u; i < local; i++) { before += runs[i]; }
-  for (var group = each * local; group < end; group++) {
-    bits[sums_at(group)] += before.x;
-    bits[sums_at(group) + 1] += before.y;
-    if (is_short()) { visible[1 + MOST_LISTED + group] = bits[sums_at(group)]; }
-  }
-  if (local == 31) {
-    let all = before + sum;
-    visible[0] = all.x;
-    missing[0] = all.y;
-    draws[1] = all.x;
-    draws[6] = all.y;
-  }
+  if (local < 31) { return; }
+  visible[0] = sum.x;
+  missing[0] = sum.y;
+  draws[1] = sum.x;
+  draws[6] = sum.y;
 }
 
 fn write_pieces(group: u32, local: u32) {

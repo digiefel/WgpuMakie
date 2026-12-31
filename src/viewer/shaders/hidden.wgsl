@@ -10,6 +10,7 @@
 // 0 if the marker is drawn in any case. The last number of `farthest` is 2 if a place has several colors, and then all markers are drawn. The bits of depths have the same order as the depths, because none is negative.
 struct Center { at: u32, depth: u32 }
 fn center_of(piece: u32) -> Center {
+  if (is_out_of_view(piece)) { return Center(0, 0); }
   let corner = corner_of(piece, 0);
   let a = corner.at;
   let b = piece_corner(piece, 3);
@@ -39,7 +40,6 @@ fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
   if (atomicLoad(&farthest[arrayLength(&farthest) - 1]) == MIXED) { return; }
   //#end
   for (var piece = first; piece < min(first + 16, piece_count()); piece++) {
-    if (is_out_of_view(piece)) { continue; }
     let center = center_of(piece);
     if (center.at == 0 || shows_nothing(color_at(piece))) { continue; }
     //#if MIXES

@@ -207,26 +207,16 @@ const PIECE_CORNERS = 4u;
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
 fn piece_reach(piece: u32) -> f32 { return 0; }
-// Whether the marker surely lies whole outside of the scene. After a zoom that holds for most markers, and this looks only at the point and at how far a marker can
-// reach from it, which takes much less time than to find its corners.
+// Whether the marker surely lies outside of the scene, from its point and how far it can reach. After a zoom that holds for most markers, and is found faster than their corners.
 fn is_out_of_view(piece: u32) -> bool {
   let at = to_clip(position_at(piece));
-  let sizes = abs(plot.scale);
-  let model = vec3f(length(plot.model[0].xyz), length(plot.model[1].xyz), length(plot.model[2].xyz));
-  let reach = (length(marker_offset_at(piece)) + length(offset_at(piece)) + length(size_at(piece))) * max(sizes.x, max(sizes.y, sizes.z)) *
-    select(1, max(1, length(model)), plot.transform_marker > 0);
-  // How much a step of this length can change x, y and w in the picture.
-  let rows = transpose(scene.to_clip[u32(plot.markerspace)]);
-  let side = reach * vec2f(length(rows[0].xyz), length(rows[1].xyz));
-  let deep = reach * length(rows[3].xyz);
-  let is_same_space = plot.markerspace == plot.space;
-  // Part of it may be behind the camera, or the camera of its own space changes its size.
-  if (!(at.w > 1e-5) || (!is_same_space && deep > 0)) { return false; }
-  // The stroke and the glow, and two pixels for the soft edge and the rounding.
+  let camera = transpose(scene.to_clip[u32(plot.markerspace)]);
+  let reach = length(plot.scale) * (length(marker_offset_at(piece)) + length(offset_at(piece)) + length(size_at(piece)));
+  // The stroke, the glow and the soft edge.
   let room = 2 * (2 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth)) / scene.size;
-  // `corner_of` divides the place of a marker by w before it adds the size, if that is in other units.
-  let edge = (at.w + deep) * (1 + room) + side * select(at.w, 1, is_same_space);
-  return any(abs(at.xy) > edge);
+  let edge = at.w * (1 + room + reach * vec2f(length(camera[0].xyz), length(camera[1].xyz)));
+  // In perspective, the size of a marker in the units of the data depends on its corners.
+  return plot.transform_marker == 0 && all(camera[3].xyz == vec3f(0)) && at.w > 1e-5 && any(abs(at.xy) > edge);
 }
 //#else
 //#if SOLID

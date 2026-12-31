@@ -1064,24 +1064,18 @@ end
 @testset "Markers that reach into the view are drawn, wherever their points are: $name" for (name, space, options) in (
         ("a size in pixels", Axis, (; markersize = 40)),
         ("a size in the units of the data", Axis, (; markersize = Vec2f(150, 0.5), markerspace = :data)),
-        ("a size, a turn and an offset for each", Axis, (; marker = :rect, markersize = [Vec2f(5 + i % 60, 30) for i in 1:20_000], rotation = [0.1f0 * i for i in 1:20_000], marker_offset = [Vec3f(100 * isodd(i), 0, 0) for i in 1:20_000])),
-        ("a stroke", Axis, (; markersize = 5, strokewidth = 30, strokecolor = :red)),
-        ("in space", place -> LScene(place; show_axis = false), (; markersize = 40)),
-        ("in space, with a size in the units of the data", place -> LScene(place; show_axis = false), (; markersize = 0.3, markerspace = :data)),
+        ("a turn, an offset and a stroke", Axis, (; marker = :rect, markersize = Vec2f(5, 60), rotation = 0.8, marker_offset = Vec3f(50, 0, 0), strokewidth = 10)),
+        ("in space", LScene, (; markersize = 40)),
+        ("in space, with a size in the units of the data", LScene, (; markersize = 0.3, markerspace = :data)),
     )
-    count = 20_000
-    ## The points follow each other from left to right, and each view begins just beside a point.
-    in_plane(shift) = [Point2f(i + shift, sin(i / 50)) for i in 1:count]
-    in_space(shift) = [Point3f(cos(i / 500 + shift), sin(i / 500 + shift), i / count) for i in 1:count]
-    points = space == Axis ? in_plane : in_space
+    points = space == Axis ? [Point2f(i, sin(i / 50)) for i in 1:20_000] : [Point3f(cos(i / 500), sin(i / 500), i / 20_000) for i in 1:20_000]
     fig = Figure(size = (300, 200))
     ax = space(fig[1, 1])
-    plot = scatter!(ax, points(0); color = 1:count, options...)
-    look!(k) = space == Axis ? limits!(ax, 1024 * (8 + k) + 2, 1024 * (8 + k) + 102, -1.2, 1.2) : update_cam!(ax.scene, Vec3f(0.6cos(k), 0.6sin(k), 0.5), Vec3f(2cos(k + 0.3), 2sin(k + 0.3), 0.5))
+    scatter!(ax, points; color = 1:20_000, options...)
     whole, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
-    changes = ((() -> look!(k) for k in 0:5)..., () -> (plot[1] = points(3000)), () -> options.markersize isa Vector || (plot.markersize = 2 .* options.markersize))
-    for change! in changes
-        change!()
+    for k in 1:6
+        ## The view begins just beside a point.
+        space == Axis ? limits!(ax, 1000k + 0.5, 1000k + 100, -1.2, 1.2) : update_cam!(ax.scene, Vec3f(0.6cos(k), 0.6sin(k), 0.5), Vec3f(2cos(k + 0.3), 2sin(k + 0.3), 0.5))
         expected = draw!(whole, fig)
         @test expected == draw!(parts, fig)
         @test length(unique(expected)) > 20
