@@ -32,6 +32,7 @@ const shown = [...home.matchAll(/<div class="code"[^>]*>.*?<pre>(.*?)<\/pre>/gs)
 if (!shown.length) throw new Error('index.html has no functions beside the stars.')
 for (const code of shown) if (!String(read('scripts/stars.jl')).includes(`\n${code}\n`)) throw new Error(`scripts/stars.jl has another version of this code in index.html:\n${code}`)
 writeFileSync(new URL('index.html', site), [
+  [/The renderer bundle is \d+ kB compressed with gzip/, `The renderer bundle is ${kilobytes} kB compressed with gzip`],
   [/Unpacked, it is \d+ kB/, `Unpacked, it is ${unpacked} kB`],
   [/--kb:\d+"><dt>WgpuMakie<\/dt><dd>\d+ kB/, `--kb:${kilobytes}"><dt>WgpuMakie</dt><dd>${kilobytes} kB`],
 ].reduce(put, home))
