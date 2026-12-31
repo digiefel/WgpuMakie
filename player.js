@@ -3,6 +3,7 @@
 import { beginOf, between, still, way } from './helpers.js'
 
 const SECONDS = 3
+const CONTINUE_DISTANCE = 120 // CSS pixels scrolled against the first stop
 const KINDS = {
   before: ['The plot before', 'M15 5l-7 7 7 7'],
   play: ['Play the transition', 'M8 5v14l11-7z'],
@@ -71,7 +72,7 @@ export function addPlayer(section, peaks) {
 
   // Play moves the picture itself, and the page follows when it ends. If it moved the page, a scroll that still comes to rest would pull both back.
   // `goal` is the number of the stop where it ends.
-  let frame = 0, goal = 0, stopped = 0
+  let frame = 0, goal = 0, travel = 0
   const stop = () => {
     if (!frame) return
     cancelAnimationFrame(frame)
@@ -116,24 +117,34 @@ export function addPlayer(section, peaks) {
     middle.disabled = !frame && scrollY > placeAt(count) - near()
     // At a stop, the button says that the website goes on from here.
     const waits = !frame && locked && scrollY > end() - near()
-    if (waits && !row.classList.contains('waits')) stopped = performance.now()
+    if (!waits || !row.classList.contains('waits')) travel = 0
     row.classList.toggle('waits', waits)
   }
-  // At a stop, one more scroll or swipe down also plays. It has to be a new one, a moment later, because the last of a fast scroll still comes after the page has stopped.
-  // While the first stop holds the page, trailing downward momentum lets playback continue.
-  let last = 0, touched
-  const scrolls = (down, isNew) => {
-    if (!frame) { if (down && isNew && row.classList.contains('waits') && performance.now() - stopped > 400) play() }
-    else if (!down || !locked || goal <= 1) stop()
+  // Trackpad momentum can outlast finger contact. Count travel at the stop instead of waiting for a gap in wheel events.
+  let touched
+  const scrolls = (distance, atStop) => {
+    if (frame) {
+      if (distance < 0 || !locked || goal <= 1) stop()
+    } else if (atStop) {
+      travel = Math.max(0, travel + distance)
+      if (travel >= CONTINUE_DISTANCE) play()
+    }
   }
   const listen = (kind, act) => addEventListener(kind, act, { passive: true, capture: true })
-  listen('wheel', event => { if (event.ctrlKey || !event.deltaY) return; scrolls(event.deltaY > 0, event.timeStamp - last > 200); last = event.timeStamp })
-  listen('touchstart', event => { touched = event.touches.length === 1 && !row.contains(event.target) ? { y: event.touches[0].clientY, waits: row.classList.contains('waits') } : undefined })
+  listen('wheel', event => {
+    if (event.ctrlKey || !event.deltaY) return
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1
+    scrolls(event.deltaY * unit, row.classList.contains('waits'))
+  })
+  listen('touchstart', event => {
+    touched = event.touches.length === 1 && !row.contains(event.target) ? { y: event.touches[0].clientY, waits: row.classList.contains('waits') } : undefined
+  })
   listen('touchmove', event => {
-    const moved = touched && !stage.classList.contains('held') ? touched.y - event.touches[0].clientY : 0
-    if (Math.abs(moved) < 24) return
-    scrolls(moved > 0, touched.waits)
-    touched = undefined
+    if (!touched || event.touches.length !== 1 || stage.classList.contains('held')) return
+    const y = event.touches[0].clientY, distance = touched.y - y
+    if (Math.abs(distance) < 24 && !touched.waits) return
+    touched.y = y
+    scrolls(distance, touched.waits && row.classList.contains('waits'))
   })
   for (const kind of ['pointerdown', 'keydown']) listen(kind, event => { if (event.pointerType !== 'touch' && !row.contains(event.target)) stop() })
   addEventListener('scroll', update, { passive: true })
