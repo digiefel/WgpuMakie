@@ -236,7 +236,41 @@ end
 @inline Base.iterate(list::List{T}, i::Int = 1) where {T} = i <= length(list) ? (load(T, place_of(list, i)), i + 1) : nothing
 @inline Base.empty!(list::List) = (list.items.length = 0; list)
 
-@noinline function Base.push!(list::List{T}, value) where {T}
+@noinline function give_back_items!(items::At{Items{UInt8}}, size::Int)
+    items.room == 0 || give_back!(items.region, items.first, items.room * size)
+    items.first, items.length, items.room = 0, 0, 0
+    return nothing
+end
+@noinline function copy_items!(to::At{Items{UInt8}}, from::At{Items{UInt8}}, size::Int)
+    count = from.length
+    make_room!(to, count, size)
+    to.length = count
+    copy_bytes!(to.first, from.first, count * size)
+    return nothing
+end
+
+@noinline function push_u8!(items::At{Items{UInt8}}, value::UInt8)
+    count = items.length
+    count == items.room && make_room!(items, count + 1, 1)
+    store!(after(items.first, count), value)
+    items.length = count + 1
+    return nothing
+end
+@noinline function push_u32!(items::At{Items{UInt8}}, value::UInt32)
+    count = items.length
+    count == items.room && make_room!(items, count + 1, 4)
+    store!(after(items.first, 4 * count), value)
+    items.length = count + 1
+    return nothing
+end
+@noinline function push_u64!(items::At{Items{UInt8}}, value::UInt64)
+    count = items.length
+    count == items.room && make_room!(items, count + 1, 8)
+    store!(after(items.first, 8 * count), value)
+    items.length = count + 1
+    return nothing
+end
+@noinline function push_other!(list::List{T}, value) where {T}
     items = list.items
     count = items.length
     count == items.room && make_room!(list, count + 1)
@@ -244,6 +278,11 @@ end
     items.length = count + 1
     return nothing
 end
+@inline push_by_size!(list::List{T}, value, ::Val{1}) where {T} = push_u8!(At{Items{UInt8}}(address(list.items)), reinterpret(UInt8, as(T, value)))
+@inline push_by_size!(list::List{T}, value, ::Val{4}) where {T} = push_u32!(At{Items{UInt8}}(address(list.items)), reinterpret(UInt32, as(T, value)))
+@inline push_by_size!(list::List{T}, value, ::Val{8}) where {T} = push_u64!(At{Items{UInt8}}(address(list.items)), reinterpret(UInt64, as(T, value)))
+@inline push_by_size!(list::List{T}, value, ::Val) where {T} = push_other!(list, value)
+@inline Base.push!(list::List{T}, value) where {T} = isprimitivetype(T) ? push_by_size!(list, value, Val(sizeof(T))) : push_other!(list, value)
 
 "Add several entries at once."
 function add!(list::List{T}, values::NTuple{N, T}) where {T, N}
@@ -285,12 +324,7 @@ function copy_bytes!(to::Address, from::Address, count::Int)
 end
 
 "Give the memory of the list back, which is empty then."
-function give_back!(list::List{T}) where {T}
-    items = list.items
-    items.room == 0 || give_back!(items.region, items.first, items.room * sizeof(T))
-    items.first, items.length, items.room = 0, 0, 0
-    return nothing
-end
+@inline give_back!(list::List{T}) where {T} = give_back_items!(At{Items{UInt8}}(address(list.items)), sizeof(T))
 
 "A number to sort by its rank, which is `first`, and `second` for those with the same `first`."
 struct Ranked

@@ -224,17 +224,21 @@ is_empty(r::Rectangle) = r[3] <= 0 || r[4] <= 0
 # Whether anything of the scene is in the picture.
 is_shown(core::At{Core}, scene::At{Scene}) = scene.visible && scene.shown[3] > 0 && scene.shown[4] > 0 && !is_empty(on_screen(core, place(core, scene.shown)))
 
+@noinline function append_cameras!(numbers::List{Float32}, scene::At{Scene}, whole::Rectangle, seen::Rectangle, invert::Bool)
+    for i in 0:4
+        m = cut(camera(scene, i), whole, seen)
+        append_matrix!(numbers, invert ? inverse(m) : m)
+    end
+    return nothing
+end
+
 function update!(core::At{Core}, scene::At{Scene})
     scene.changed && is_shown(core, scene) || return nothing
     whole_place = place(core, scene.area)
     seen = on_screen(core, whole_place)
     numbers = empty!(core.numbers)
-    for i in 1:5
-        append_matrix!(numbers, cut(camera(scene, i - 1), whole_place, seen))
-    end
-    for i in 1:5
-        append_matrix!(numbers, inverse(cut(camera(scene, i - 1), whole_place, seen)))
-    end
+    append_cameras!(numbers, scene, whole_place, seen, false)
+    append_cameras!(numbers, scene, whole_place, seen, true)
     push!(numbers, seen[3], seen[4], seen[1], seen[2], core.px)
     append_lights!(numbers, scene)
     send!(core, scene.uniform, numbers, !scene.made, SCENE_BYTES)
@@ -286,7 +290,7 @@ const NO_CHANGE = ntuple(i -> i % 5 == 1 ? 1.0 : 0.0, 16)
 has_perspective(matrix) = (matrix[4], matrix[8], matrix[12]) != (0, 0, 0)
 
 # Send the shared values of a scene or a plot to its buffer, which is made before the first time.
-function send!(core::At{Core}, uniform::UInt32, numbers::List{Float32}, is_new::Bool, bytes::Int = 4 * length(numbers))
+@noinline function send!(core::At{Core}, uniform::UInt32, numbers::List{Float32}, is_new::Bool, bytes::Int = 4 * length(numbers))
     is_new && buffer!(core.commands, uniform, bytes, UNIFORM)
     write!(core.commands, uniform, 0, numbers)
     return nothing
@@ -749,7 +753,7 @@ covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & C
 counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 255
 
 # Put the types of the arrays that the shader reads into `sources`, and its buffers into `bindings`. Returns a number that is another one for each shader.
-function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
+@noinline function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, covers::Bool)
     computes = features & COMPUTES != 0
     key = mixed(mixed(plot.kind % UInt64, UInt64(features & ~PRESENCE)), UInt64(covers) | UInt64(counts_layers(core, plot, features)) << 1)
     features & PAINTED != 0 && (key = mixed(key, plot.painter.key))
@@ -777,7 +781,7 @@ function describe_shader!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, feat
 end
 
 # Make the pipeline that draws with `core.shader` and `core.bindings`.
-function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id::UInt32, features::Features, covers::Bool, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
+@noinline function drawing_pipeline!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id::UInt32, features::Features, covers::Bool, coverage::Coverage = ONE_PLOT, needed::Coverage = coverage)
     bindings, has_runs = core.bindings, features & ORDERED != 0
     depth = Depth(DEPTH32, AS_NEAR, features & SEE_THROUGH == 0)
     topology = kind.pieces in (EACH_FACE, EACH_PLACE) && features & BALL == 0 || features & SOLID != 0 && has_array(plot, kind.roles.triangles) ? TRIANGLES : STRIP

@@ -916,11 +916,9 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
 end
-function set_all!(list::List, value, count::Int)
+function set_all!(list::List{T}, value, count::Int) where {T}
     set_length!(list, count)
-    for i in 1:count
-        list[i] = value
-    end
+    zero_bytes!(list.items.first, count * sizeof(T))
     return nothing
 end
 function forget_plot!(region::At{Region}, plot::At{Plot})

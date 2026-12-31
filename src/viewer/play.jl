@@ -123,11 +123,8 @@ function copy_figure!(core::At{Core}, to::At{Figure}, from::At{Figure}, used::At
     end
     return nothing
 end
-function copy_list!(to::List{T}, from::List{T}) where {T}
-    set_length!(to, length(from))
-    copy_bytes!(to.items.first, from.items.first, length(from) * sizeof(T))
-    return nothing
-end
+@inline copy_list!(to::List{T}, from::List{T}) where {T} =
+    copy_items!(At{Items{UInt8}}(address(to.items)), At{Items{UInt8}}(address(from.items)), sizeof(T))
 function copy_step!(to::At{Step}, from::At{Step})
     to.pipeline, to.first, to.second, to.writes = from.pipeline, from.first, from.second, from.writes
     copy_list!(to.attributes, from.attributes)

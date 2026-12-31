@@ -41,10 +41,6 @@ Attribute(name::String, width, value::Real, stages = 0x0) = Attribute(name, widt
 # The names of the attributes, each one once: many kinds have the same.
 const ALL_NAMES = String[]
 place_of_name(name) = @something findfirst(==(name), ALL_NAMES) length(push!(ALL_NAMES, name))
-@noinline function key(attribute::At{Attribute})
-    a, len = name_slice(attribute.name)
-    return name_of(place_of(NAME_BYTES, a + 1), len)
-end
 
 pack_shader!(table::Vector{UInt8}, text::String) = pack!(table, as_bytes(shorten(text, SHORT_NAMES)))
 
@@ -330,28 +326,23 @@ const MELTING = Kind("melting", EACH_STRING, [
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
 const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "curves", "lights", "boxes", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")])
-const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]],
-    [WRITTEN_NAMES; [name * ending for name in ALL_NAMES for ending in ("", "_at", "_count")]])
+const ALL_BUFFERS = ["lengths", "list", "wave1", "farthest", "bits", "blocks", "pixels", "limits", "distances", "draws_buf"]
+const FIXED_NAMES = merge(
+    copy(FIXED_SHADER_NAMES),
+    Dict(name => "A$i" for (i, name) in enumerate(ALL_NAMES)),
+    Dict("$(name)_at" => "B$i" for (i, name) in enumerate(ALL_NAMES)),
+    Dict("$(name)_count" => "C$i" for (i, name) in enumerate(ALL_NAMES)),
+    Dict(name => "D$(i - 1)" for (i, name) in enumerate(ALL_BUFFERS)),
+)
+const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]], FIXED_NAMES)
 
 const TABLE = UInt8[]
 # The build reads the kinds from here, because in a build for browsers an address has too few bits for the memory of the build itself.
 const PACKED_KINDS = [pack!(TABLE, kind) for kind in ALL_KINDS]
 const KINDS = pack!(TABLE, PACKED_KINDS)
 const DEFAULTS = pack!(TABLE, ALL_DEFAULTS)
-const NAME_BYTES = pack!(TABLE, join(ALL_NAMES))
-const NAME_OFFSETS = pack!(TABLE, UInt16[0; cumsum(ncodeunits.(ALL_NAMES))])
-const ALL_BUFFERS = ["lengths", "list", "wave1", "farthest", "bits", "blocks", "pixels", "limits", "distances", "draws_buf"]
-const BUFFER_BYTES = pack!(TABLE, join(ALL_BUFFERS))
-const BUFFER_OFFSETS = pack!(TABLE, UInt8[0; cumsum(ncodeunits.(ALL_BUFFERS))])
-@inline name_slice(i::Int) = (a = NAME_OFFSETS[i] % Int; (a, (NAME_OFFSETS[i + 1] % Int) - a))
-@noinline function text_name!(bytes::List{UInt8}, i::Int)
-    a, len = name_slice(i)
-    return add_bytes!(bytes, place_of(NAME_BYTES, a + 1), len)
-end
-struct AttrName
-    id::Int
-end
-text!(bytes::List{UInt8}, name::AttrName) = text_name!(bytes, name.id)
+const NAME_KEYS = pack!(TABLE, UInt32[name_of(name) for name in ALL_NAMES])
+@inline key(attribute::At{Attribute}) = NAME_KEYS[attribute.name]
 macro attr_str(name)
     i = findfirst(==(name), ALL_NAMES)
     i === nothing && error("Unknown attribute: $name")
@@ -413,10 +404,10 @@ Write the text of a shader for several plots of `kind`. Some of them have the fe
 the kind can have are bound, and the list of pieces, so that each such shader can take the place of another one.
 """
 function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, without::UInt64, covers::Bool)
-    text!(bytes, t"const COVERS=")
-    covers ? text!(bytes, t"true;\n") : text!(bytes, t"false;\n")
+    text!(bytes, t"const S=")
+    covers ? text!(bytes, t"true;") : text!(bytes, t"false;")
     plot_text!(bytes, kind)
-    text!(bytes, t"fn uses(f:u32)->bool{return(u32(plot.has.x)&f)!=0;}\nfn lacks(f:u32)->bool{return!uses(f);}\n")
+    text!(bytes, SHARED_USES)
     binding = 2
     for attribute in kind.attributes
         if !is_shared_array(kind, attribute, with)
@@ -432,7 +423,7 @@ function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, withou
         end
         binding += 1
     end
-    with & LISTED != 0 && text!(bytes, t"@group(0)@binding(", binding, t")var<storage,read>list:array<u32>;\n")
+    with & LISTED != 0 && text!(bytes, t"@group(0)@binding(", binding, t")var<storage,read>D1:array<u32>;")
     with & PICTURE != 0 && text!(bytes, PICTURE_SIZE)
     text!(bytes, COMMON, with, without)
     with & CURVES != 0 && text!(bytes, CURVES_SHADER, with, without)
@@ -441,13 +432,14 @@ function shared_text!(bytes::List{UInt8}, kind::At{<:Kind}, with::UInt64, withou
     return nothing
 end
 # A picture has no single color, so its size is there instead.
-const PICTURE_SIZE = t"fn picture_size()->vec2u{return vec2u(plot.color.xy);}\n"
+const PICTURE_SIZE = Letters("fn W()->vec2u{return vec2u(P.A$(findfirst(==("color"), ALL_NAMES)).xy);}")
+const SHARED_USES = Letters("fn X(f:u32)->bool{return(u32(P.A$(findfirst(==("has"), ALL_NAMES)).x)&f)!=0;}fn Y(f:u32)->bool{return!X(f);}")
 function plot_text!(bytes::List{UInt8}, kind::At{<:Kind})
-    text!(bytes, t"struct Plot{\n")
+    text!(bytes, t"struct Q{")
     for attribute in kind.attributes
-        text!(bytes, t"@align(16) ", AttrName(attribute.name), t":", VectorType(attribute.width), t",\n")
+        text!(bytes, t"@align(16) A", attribute.name, t":", VectorType(attribute.width), t",")
     end
-    text!(bytes, t"}\n@group(0)@binding(1)var<uniform>plot:Plot;\n")
+    text!(bytes, t"}@group(0)@binding(1)var<uniform>P:Q;")
     return nothing
 end
 
@@ -457,10 +449,10 @@ in the order of the attributes, but a computation has only those that say where 
 core makes: see `added_buffers`, and the numbers of the `painter`, whose text follows. `covers` says that the colors of the plot replace what is behind them.
 """
 function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt8}, sources::List{Source}, features::Features, covers::Bool, painter::List{UInt8})
-    text!(bytes, t"const COVERS=")
-    covers ? text!(bytes, t"true;\n") : text!(bytes, t"false;\n")
+    text!(bytes, t"const S=")
+    covers ? text!(bytes, t"true;") : text!(bytes, t"false;")
     plot_text!(bytes, kind)
-    text!(bytes, t"fn uses(f:u32)->bool{return true;}\nfn lacks(f:u32)->bool{return true;}\n")
+    text!(bytes, t"fn X(f:u32)->bool{return true;}fn Y(f:u32)->bool{return true;}")
     binding = 2
     gate = is_dense_gate(features)
     for i in 1:length(kind.attributes)
@@ -477,7 +469,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
         added.access == WRITES_BUFFER && text!(bytes, t"_write")
         text!(bytes, t">")
         name!(bytes, added.name, features)
-        text!(bytes, t";\n")
+        text!(bytes, t";")
         binding += 1
     end
     if features & PAINTED != 0
@@ -486,7 +478,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
         binding += 1
     end
     if features & FROM_TEXTURE != 0
-        text!(bytes, t"@group(0)@binding(", binding, t")var values:texture_3d<f32>;\n@group(0)@binding(", binding + 1, t")var mixer:sampler;\n")
+        text!(bytes, t"@group(0)@binding(", binding, t")var Z:texture_3d<f32>;@group(0)@binding(", binding + 1, t")var M:sampler;")
     end
     features & PICTURE != 0 && text!(bytes, PICTURE_SIZE)
     text!(bytes, COMMON, features)
@@ -564,13 +556,11 @@ const ADDED_BUFFER_COUNT = 10
     return AddedBuffer(DRAWS_BUFFER, gate ? WRITES_BUFFER : d_tests ? READS_BUFFER : NO_ACCESS, UInt8(COMPUTING))
 end
 @noinline function name!(bytes::List{UInt8}, name::BufferName, features::Features)
-    i = Int(name) + 1
-    a = BUFFER_OFFSETS[i] % Int
-    add_bytes!(bytes, place_of(BUFFER_BYTES, a + 1), (BUFFER_OFFSETS[i + 1] % Int) - a)
+    text!(bytes, t"D", Int(name))
     if name == LENGTHS_BUFFER || (name == FARTHEST_BUFFER && features & FINDS == 0)
         return text!(bytes, t":array<f32>")
     elseif name == BLOCKS_BUFFER
-        return text!(bytes, t":array<Block>")
+        return text!(bytes, t":array<R>")
     elseif name in (LIMITS_BUFFER, DISTANCES_BUFFER) ||
            (name == LIST_BUFFER && features & SORTS != 0) ||
            (name == FARTHEST_BUFFER && features & FINDS != 0) ||
@@ -581,47 +571,47 @@ end
     return text!(bytes, t":array<u32>")
 end
 
-# Write the function that reads an attribute. If only some plots with the shader have it as an array, `bit` is its bit in `plot.has.y`. If only some give their
+# Write the function that reads an attribute. If only some plots with the shader have it as an array, `bit` is its bit in `P.A<has>.y`. If only some give their
 # colors as values, `mixes_values` is true.
 function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::Source, binding::Int, bit::Int = 0, mixes_values::Bool = false)
-    name, type = AttrName(attribute.name), VectorType(attribute.width)
+    id, type = attribute.name, VectorType(attribute.width)
     if !is_many(source)
-        text!(bytes, t"fn ", name, t"_at(i:u32)->", type, t"{return plot.", name, t";}\n")
-        attribute.name == attr"width" && text!(bytes, t"const EACH_WIDTH=", t"false;\n")
-        attribute.name == attr"color" && text!(bytes, t"const EACH_COLOR=", t"false;\n")
-        attribute.name == attr"color" && text!(bytes, t"fn given_color(o:vec4f)->vec4f{return ", t"plot.color;}\n")
-        attribute.name == attr"position" && text!(bytes, t"fn position_count()->u32{return 1;}\n")
+        text!(bytes, t"fn B", id, t"(i:u32)->", type, t"{return P.A", id, t";}")
+        id == attr"width" && text!(bytes, t"const T=", t"false;")
+        id == attr"color" && text!(bytes, t"const U=", t"false;")
+        id == attr"color" && text!(bytes, t"fn V(o:vec4f)->vec4f{return ", t"P.A", id, t";}")
+        id == attr"position" && text!(bytes, t"fn C", id, t"()->u32{return 1;}")
         return nothing
     end
-    attribute.name == attr"width" && text!(bytes, t"const EACH_WIDTH=", t"true;\n")
-    attribute.name == attr"color" && text!(bytes, t"const EACH_COLOR=", t"true;\n")
+    id == attr"width" && text!(bytes, t"const T=", t"true;")
+    id == attr"color" && text!(bytes, t"const U=", t"true;")
     ## The color of a pixel. If the plot has one color, a pixel needs none from its corners, which would take time.
-    attribute.name == attr"color" && text!(bytes, t"fn given_color(o:vec4f)->vec4f{return ", t"o;}\n")
-    text!(bytes, t"@group(0)@binding(", binding, t")var<storage,read>", name, t":array<")
+    id == attr"color" && text!(bytes, t"fn V(o:vec4f)->vec4f{return ", t"o;}")
+    text!(bytes, t"@group(0)@binding(", binding, t")var<storage,read>A", id, t":array<")
     source.element == DECIMAL ? text!(bytes, t"f32") : text!(bytes, t"u32")
-    text!(bytes, t">;\n")
-    if attribute.name == attr"position"
+    text!(bytes, t">;")
+    if id == attr"position"
         ## The number of coordinates is in the place of the single value, so that plots in 2D and 3D have the same shader.
-        text!(bytes, t"fn position_count()->u32{return select(arrayLength(&position)/2,arrayLength(&position)/3,plot.position.x>2);}\n")
-        text!(bytes, t"fn position_at(i:u32)->vec3f{let f=select(2*i,3*i,plot.position.x>2);return vec3f(")
+        text!(bytes, t"fn C", id, t"()->u32{return select(arrayLength(&A", id, t")/2,arrayLength(&A", id, t")/3,P.A", id, t".x>2);}")
+        text!(bytes, t"fn B", id, t"(i:u32)->vec3f{let f=select(2*i,3*i,P.A", id, t".x>2);return vec3f(")
         for k in 0:2
             k == 2 && text!(bytes, t"select(0,")
             source.element == WHOLE && text!(bytes, t"f32")
-            text!(bytes, t"(position[f+", k, t"]),")
+            text!(bytes, t"(A", id, t"[f+", k, t"]),")
         end
-        text!(bytes, t"plot.position.x>2));}\n")
+        text!(bytes, t"P.A", id, t".x>2));}")
         return nothing
     end
     width = source.element == BYTES ? 1 : source.width
-    text!(bytes, t"fn ", name, t"_count()->u32{")
-    bit == 0 || text!(bytes, t"if((u32(plot.has.y)&", bit, t")==0){return 0;}")
-    text!(bytes, t"return arrayLength(&", name, t")/", width, t"u;}\n")
-    text!(bytes, t"fn ", name, t"_at(i:u32)->", type, t"{")
-    bit == 0 || text!(bytes, t"if((u32(plot.has.y)&", bit, t")==0){return plot.", name, t";}")
-    mixes_values && attribute.name == attr"color" && text!(bytes, t"if((u32(plot.has.x)&", VALUES % Int, t")!=0){return vec4f(bitcast<f32>(color[i]),0,0,1);}")
+    text!(bytes, t"fn C", id, t"()->u32{")
+    bit == 0 || text!(bytes, t"if((u32(P.A", attr"has", t".y)&", bit, t")==0){return 0;}")
+    text!(bytes, t"return arrayLength(&A", id, t")/", width, t"u;}")
+    text!(bytes, t"fn B", id, t"(i:u32)->", type, t"{")
+    bit == 0 || text!(bytes, t"if((u32(P.A", attr"has", t".y)&", bit, t")==0){return P.A", id, t";}")
+    mixes_values && id == attr"color" && text!(bytes, t"if((u32(P.A", attr"has", t".x)&", VALUES % Int, t")!=0){return vec4f(bitcast<f32>(A", id, t"[i]),0,0,1);}")
     text!(bytes, t"return ")
     if source.element == BYTES
-        text!(bytes, t"unpack4x8unorm(", name, t"[i]);}\n")
+        text!(bytes, t"unpack4x8unorm(A", id, t"[i]);}")
         return nothing
     end
     attribute.width == 1 || text!(bytes, type, t"(")
@@ -631,10 +621,10 @@ function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::S
             text!(bytes, k == 4 ? 1 : 0)
         else
             source.element == WHOLE && text!(bytes, t"f32")
-            text!(bytes, t"(", name, t"[", width, t"*i+", k - 1, t"])")
+            text!(bytes, t"(A", id, t"[", width, t"*i+", k - 1, t"])")
         end
     end
     attribute.width == 1 || text!(bytes, t")")
-    text!(bytes, t";}\n")
+    text!(bytes, t";}")
     return nothing
 end
