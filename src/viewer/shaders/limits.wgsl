@@ -60,12 +60,30 @@ fn add(i: u32) {
 }
 //#end
 
+//#if BLOCKS
+// The box of thinning.wgsl covers 1024 points. The last segment goes to
+// the next box and may cross the interval even if neither box touches it.
+struct Block { low: vec2f, high: vec2f }
+//#end
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   // Some graphics cards begin with what another computation has left here.
   if (local == 0) { for (var k = 0u; k < 4; k++) { atomicStore(&found[k], 0u); } }
   workgroupBarrier();
   let first = PARTS * (64 * group.x + local);
-  for (var i = first; i < min(first + PARTS, count_of_parts()); i++) { add(i); }
+  //#if BLOCKS
+  let box = blocks[group.x];
+  let inside = box.low.x >= left() && box.high.x <= right();
+  if (box.low.x != -1e38 && (inside || box.high.x < left() || box.low.x > right())) {
+    if (local == 0) {
+      if (inside) { add_box(box.low, box.high); }
+      let last = 1024 * (group.x + 1) - 1;
+      if (last < count_of_parts()) { add(last); }
+    }
+  } else
+  //#end
+  {
+    for (var i = first; i < min(first + PARTS, count_of_parts()); i++) { add(i); }
+  }
   if (low.x <= high.x) {
     atomicMax(&found[0], order(-low.x));
     atomicMax(&found[1], order(-low.y));

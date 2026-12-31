@@ -40,6 +40,26 @@ end
     WgpuMakie.forget!(description)
 end
 
+@testset "Limits of a large line include the segments between boxes" begin
+    fig, scene = pixels_scene()
+    points = [Point2f(i, i) for i in 1:30_000]
+    line = lines!(scene, points)
+    viewer = TestViewer(fig)
+    draw!(viewer, fig)
+    limits(a, b) = Desktop.find_limits(viewer.figure, 1, a, b)
+    @test limits(1, 30_000) == (1, 1, 30_000, 30_000)
+    @test limits(1024.25, 1024.75) == (1024.25, 1024.25, 1024.75, 1024.75)
+    @test limits(29_999, 30_001) == (29_999, 29_999, 30_000, 30_000)
+    @test limits(-20, -1) == (Inf, Inf, -Inf, -Inf)
+    ## A gap at the boundary breaks that segment. An isolated point is not a segment either.
+    broken = copy(points)
+    broken[1025:1027] = [Point2f(NaN), Point2f(1026, -50), Point2f(NaN)]
+    line[1] = broken
+    draw!(viewer, fig)
+    @test limits(1024.25, 1027.75) == (Inf, Inf, -Inf, -Inf)
+    @test limits(1, 30_000) == (1, 1, 30_000, 30_000)
+end
+
 @testset "A transparent neighbour leaves the opaque line's selection intact" begin
     fig, scene = pixels_scene()
     lines!(scene, [Point2f(x, 25 + sin(x)) for x in range(0, 100; length = 30_000)])
@@ -52,6 +72,33 @@ end
     @test only(count_drawn(viewer)) == retained
     @test before[:, 51:end] == after[:, 51:end]
     @test before[:, 1:50] != after[:, 1:50]
+end
+
+@testset "Only nearby pans can reuse the last line selection" begin
+    fig = Figure(size = (400, 200))
+    ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+    hidedecorations!(ax)
+    points = [Point2f(x, 0.5 + 0.3sin(20x)) for x in range(-1, 2; length = 30_000)]
+    line = lines!(ax, points; linewidth = 2)
+    viewer = OpenViewer(fig, 0)
+    function selects(x, width = 1)
+        xlims!(ax, x, x + width)
+        draw!(viewer, fig)
+        plot = only(p for p in ViewerCore.core_of(viewer.core).states[1].plots if p.exists && p.way == ViewerCore.WITH_FEWER_POINTS)
+        return plot.selection.line_view
+    end
+    original = selects(0)
+    @test selects(1 / 128) == original
+    ## Each step fits, but the accumulated movement requires another selection.
+    for step in 2:16
+        selects(step / 128)
+    end
+    moved = selects(16 / 128)
+    @test moved != original
+    @test selects(16 / 128, 0.5) != moved
+    line[1] = reverse(points)
+    selects(0)
+    @test draw!(viewer, fig) == draw!(OpenViewer(fig, 0), fig)
 end
 
 @testset "A camera change brings a cached marker block into view" begin
@@ -70,10 +117,11 @@ end
 end
 
 @testset "Skip only stretches that cannot cross the viewport" begin
-    fig, scene = pixels_scene()
+    fig = Figure(size = (400, 400))
+    scene = Scene(fig.scene; viewport = Rect2i(0, 0, 400, 400), camera = campixel!)
     group(x, y, n = 1024) = fill(Point2f(x, y), n)
-    left, right = group(-20, 50), group(120, 50)
-    corner, top = group(-20, 120), group(50, 120)
+    left, right = group(-80, 200), group(480, 200)
+    corner, top = group(-80, 480), group(200, 480)
     line = lines!(scene, [left; right]; color = :red, linewidth = 3)
     direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 16)
     function check(points)
@@ -87,21 +135,55 @@ end
     ## Going around a corner must not introduce a diagonal across the view.
     check([left; corner; corner; top])
     ## A partial tail and many groups on one side contribute no points.
-    @test check([left; left; left; group(-20, 50, 17)]) == 0
-    @test check([left; left; left; group(120, 50, 17)]) == 4
+    @test check([left; left; left; group(-80, 200, 17)]) == 0
+    @test check([left; left; left; group(480, 200, 17)]) == 4
     ## A missing ordinate offscreen still breaks the stroke.
-    check([left; group(-20, NaN); right; right])
+    check([left; group(-80, NaN); right; right])
     check([left; left; group(NaN, NaN); right])
     ## Leave the padded view, then come back. Previously visible bits must be cleared.
     line[1] = [left; left; right; right]
-    for (shift, n) in ((0, 4), (150, 0), (-150, 0), (0, 4))
+    for (shift, n) in ((0, 4), (600, 0), (-600, 0), (0, 4))
         translate!(line, shift, 0, 0)
         @test draw!(parts, fig) == draw!(direct, fig)
         @test only(count_drawn(parts))[1] == n
     end
     ## Widening a line can bring its edge into view without changing any points.
-    @test check([group(-20, 106); group(120, 106)]) == 0
-    line.linewidth = 16
+    @test check([group(-80, 470); group(480, 470)]) == 0
+    line.linewidth = 150
     @test draw!(parts, fig) == draw!(direct, fig)
     @test only(count_drawn(parts))[1] > 0
+end
+
+@testset "Boxes contain every marker and both ends of a segment" begin
+    fig, scene = pixels_scene()
+    points(x) = [fill(Point2f(x, 50), 1024); fill(Point2f(150, 25), 1024); [Point2f(10, 90)]]
+    plot = scatter!(scene, points(-40); color = :red, markersize = 8)
+    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+    for change! in (nothing, () -> (plot.markersize = 100), () -> (plot[1] = points(50)), () -> (plot.markersize = 8), () -> (plot[1] = points(-40)))
+        isnothing(change!) || change!()
+        expected = draw!(direct, fig)
+        @test draw!(parts, fig) == expected
+        @test draw!(parts, fig) == expected
+        @test only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists).selection.block_source[1] > 0
+    end
+    ## A transformed marker falls back to individual tests. Positions can change during that time.
+    plot.transform_marker = true
+    plot[1] = points(50)
+    @test draw!(parts, fig) == draw!(direct, fig)
+    plot.transform_marker = false
+    @test draw!(parts, fig) == draw!(direct, fig)
+    @test draw!(parts, fig) == draw!(direct, fig)
+
+    fig = Figure(size = (200, 200))
+    ax = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; center = false)))
+    ## The only visible segment is the last of the first group. Its second endpoint starts the next group.
+    lines!(ax, [fill(Point3f(-30, 0, 0), 1024); [Point3f(30, 0, 0), Point3f(31, 0, 1)]]; color = :black, linewidth = 5)
+    update_cam!(ax.scene, Vec3f(0, -2, 2), Vec3f(0))
+    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+    expected = draw!(direct, fig)
+    @test is_color(expected[100, 100], :black)
+    for _ in 1:3
+        @test draw!(parts, fig) == expected
+        @test first(count_drawn(parts))[1] > 0
+    end
 end

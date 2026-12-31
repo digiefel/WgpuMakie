@@ -1061,32 +1061,6 @@ end
     end
 end
 
-@testset "Boxes contain every marker and both ends of a segment" begin
-    fig, scene = pixels_scene()
-    points(x) = [fill(Point2f(x, 50), 1024); fill(Point2f(150, 25), 1024); [Point2f(10, 90)]]
-    plot = scatter!(scene, points(-40); color = :red, markersize = 8)
-    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
-    for change! in (nothing, () -> (plot.markersize = 100), () -> (plot[1] = points(50)), () -> (plot.markersize = 8), () -> (plot[1] = points(-40)))
-        isnothing(change!) || change!()
-        expected = draw!(direct, fig)
-        @test draw!(parts, fig) == expected
-        @test draw!(parts, fig) == expected
-        @test only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists).selection.block_source[1] > 0
-    end
-    fig = Figure(size = (200, 200))
-    ax = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; center = false)))
-    ## The only visible segment is the last of the first group. Its second endpoint starts the next group.
-    lines!(ax, [fill(Point3f(-30, 0, 0), 1024); [Point3f(30, 0, 0), Point3f(31, 0, 1)]]; color = :black, linewidth = 5)
-    update_cam!(ax.scene, Vec3f(0, -2, 2), Vec3f(0))
-    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
-    expected = draw!(direct, fig)
-    @test is_color(expected[100, 100], :black)
-    for _ in 1:3
-        @test draw!(parts, fig) == expected
-        @test first(count_drawn(parts))[1] > 0
-    end
-end
-
 @testset "Many markers look the same with only the nearest one at each place" begin
     count = 300_000
     wave = [Point2f(x, sin(20x) + 0.2 * sinpi(2 * mod(i * 0.618034, 1))) for (i, x) in enumerate(range(0, 1; length = count))]

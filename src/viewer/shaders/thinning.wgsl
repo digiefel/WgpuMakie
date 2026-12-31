@@ -47,7 +47,8 @@ var<private> origin: vec2f;
 fn pixel_of(i: u32) -> vec2f { return origin + scale * position_at(i).xy; }
 // The sides of the axis that the point is beyond, a bit for each, with room for the width of the line. A missing point is beyond none.
 fn sides_of(p: vec2f) -> u32 {
-  let edge = 0.5 * scene.size + 2 + scene.px * plot.width;
+  // Include one extra tile on each side for panning (TILE and reuse_points! in large.jl).
+  let edge = 0.5 * scene.size + 2 + scene.px * plot.width + 64;
   let low = p < -edge;
   let high = p > edge;
   return dot(vec4u(vec4<bool>(low, high)), vec4u(1, 2, 4, 8));

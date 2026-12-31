@@ -682,7 +682,10 @@ end
     else
         tests = test_features(plot, features)
         visibility = with_boxes(plot, tests)
-        visibility & BLOCKS != 0 && refresh_blocks!(core, plot) && clear!(list, selection.blocks)
+        if visibility & BLOCKS != 0
+            had_boxes = selection.block_source[1] != 0
+            refresh_blocks!(core, plot) && had_boxes && clear!(list, selection.blocks)
+        end
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, visibility), resources!(core, plot, kind, visibility))
         plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
         plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
@@ -763,12 +766,34 @@ function refresh_blocks!(core::At{Core}, plot::At{Plot})
     return true
 end
 
+# A translation preserves distances to straight runs. Compare with the view that
+# chose the points, so that a series of small pans cannot go past its margin.
+function reuse_points!(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    whole = place(core, scene.area)
+    seen = on_screen(core, whole)
+    m = cut(plot_to_picture(scene, plot), whole, seen)
+    w, h = Float64(seen[3]), Float64(seen[4])
+    view = (m[1], m[6], w, h, m[13], m[14], Float64(core.px))
+    old = plot.selection.line_view
+    if !plot.changed && m[1] == old[1] && m[6] == old[2] && w == old[3] && h == old[4] && core.px == old[7]
+        ## sides_of in thinning.wgsl includes an extra tile on each side.
+        ## In clip coordinates a screen spans two units, so this allows half
+        ## a tile of movement and leaves room for rounding on the card.
+        shift = max(w * abs(m[13] - old[5]), h * abs(m[14] - old[6]))
+        rounding = eps(Float32) * max(w * abs(m[13]), h * abs(m[14]))
+        shift + rounding <= TILE && return true
+    end
+    plot.selection.line_view = view
+    return false
+end
+
 # Choose the points of each large line that changed or moved on the screen.
 @noinline function choose_points!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
         plot.way == WITH_FEWER_POINTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
+        reuse_points!(core, scene, plot) && continue
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
