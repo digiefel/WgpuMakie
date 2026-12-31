@@ -310,7 +310,7 @@ var<workgroup> unbuilt_flag: atomic<u32>;
       //#if NEAREST
       near_buf[0] = near_buf[3];
       //#end
-    } else if (found <= 16u) {
+    } else if (found <= 12u || (was_direct && found <= 16u)) {
       list[0] = 0x80000000u | found;
       for (var k = 0u; k < found; k++) { list[1u + k] = dispatch_buf[4u + k]; }
       draws_buf[1] = 1024u * found;
@@ -349,6 +349,72 @@ var<workgroup> unbuilt_flag: atomic<u32>;
 }
 //#end
 //#else
+fn segment_visible_tiles(a_in: vec2f, b_in: vec2f, reach: f32, nearest: f32) -> bool {
+  if (!scene_matches()) { return true; }
+  if (read_farthest(277u) < nearest) { return false; }
+  let lo_b = vec2f(-reach);
+  let hi_b = scene.size + vec2f(reach);
+  let d = b_in - a_in;
+  var t0 = 0.0;
+  var t1 = 1.0;
+  if (abs(d.x) > 1e-6) {
+    let tx0 = (lo_b.x - a_in.x) / d.x;
+    let tx1 = (hi_b.x - a_in.x) / d.x;
+    t0 = max(t0, min(tx0, tx1));
+    t1 = min(t1, max(tx0, tx1));
+  } else if (a_in.x < lo_b.x || a_in.x > hi_b.x) {
+    return false;
+  }
+  if (abs(d.y) > 1e-6) {
+    let ty0 = (lo_b.y - a_in.y) / d.y;
+    let ty1 = (hi_b.y - a_in.y) / d.y;
+    t0 = max(t0, min(ty0, ty1));
+    t1 = min(t1, max(ty0, ty1));
+  } else if (a_in.y < lo_b.y || a_in.y > hi_b.y) {
+    return false;
+  }
+  if (t0 > t1) { return false; }
+  let p0 = scene.corner + a_in + t0 * d;
+  let p1 = scene.corner + a_in + t1 * d;
+  let sc_min = scene.corner;
+  let sc_max = scene.corner + scene.size - vec2f(1.0);
+  let steep = abs(p1.y - p0.y) > abs(p1.x - p0.x);
+  var c0 = select(p0.x, p0.y, steep);
+  var c1 = select(p1.x, p1.y, steep);
+  var v0 = select(p0.y, p0.x, steep);
+  var v1 = select(p1.y, p1.x, steep);
+  if (c0 > c1) {
+    let tc = c0; c0 = c1; c1 = tc;
+    let tv = v0; v0 = v1; v1 = tv;
+  }
+  let b_min_c = select(sc_min.x, sc_min.y, steep);
+  let b_max_c = select(sc_max.x, sc_max.y, steep);
+  let b_min_v = select(sc_min.y, sc_min.x, steep);
+  let b_max_v = select(sc_max.y, sc_max.x, steep);
+  let dc = c1 - c0;
+  let dv = v1 - v0;
+  let slope = select(0.0, dv / dc, dc > 1e-6);
+  let tile_min = u32(max(floor((c0 - reach) / 64.0), floor(b_min_c / 64.0)));
+  let tile_max = u32(min(floor((c1 + reach) / 64.0), floor(b_max_c / 64.0)));
+  let v_tile_min_b = u32(max(floor(b_min_v / 64.0), 0.0));
+  let v_tile_max_b = u32(max(floor(b_max_v / 64.0), 0.0));
+  for (var ti = tile_min; ti <= tile_max; ti++) {
+    let xc0 = clamp(f32(ti * 64u) - reach, c0, c1);
+    let xc1 = clamp(f32((ti + 1u) * 64u) + reach, c0, c1);
+    let y_at0 = v0 + (xc0 - c0) * slope;
+    let y_at1 = v0 + (xc1 - c0) * slope;
+    let y_lo = clamp(min(y_at0, y_at1) - reach, b_min_v, b_max_v);
+    let y_hi = clamp(max(y_at0, y_at1) + reach, b_min_v, b_max_v);
+    let vj0 = max(u32(max(floor(y_lo / 64.0), 0.0)), v_tile_min_b);
+    let vj1 = min(u32(max(floor(y_hi / 64.0), 0.0)), v_tile_max_b);
+    for (var vj = vj0; vj <= vj1; vj++) {
+      let tile = select(vec2u(ti, vj), vec2u(vj, ti), steep);
+      if (farthest_at(tile << vec2u(6u), 6u) >= nearest) { return true; }
+    }
+  }
+  return false;
+}
+
 fn is_visible(piece: u32) -> bool {
   if (is_out_of_view(piece)) { return false; }
   //#if NEAREST
@@ -357,10 +423,13 @@ fn is_visible(piece: u32) -> bool {
   var low = vec2f(1e30);
   var high = vec2f(-1e30);
   var nearest = 1e30;
+  var p0_px = vec2f(0.0);
+  var p1_px = vec2f(0.0);
   for (var i = 0u; i < PIECE_CORNERS; i++) {
     let corner = piece_corner(piece, i);
     if (!(corner.w > 1e-5)) { return true; }
     let at = (vec2f(0.5, -0.5) * corner.xy / corner.w + 0.5) * scene.size;
+    if (i == 0u) { p0_px = at; } else { p1_px = at; }
     low = min(low, at);
     high = max(high, at);
     nearest = min(nearest, corner.z / corner.w);
@@ -388,6 +457,7 @@ fn is_visible(piece: u32) -> bool {
     }
     return false;
   }
+  if (PIECE_CORNERS == 2u) { return segment_visible_tiles(p0_px, p1_px, reach, nearest); }
   return !coarse_hidden(low, high, nearest);
 }
 

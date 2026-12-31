@@ -227,7 +227,7 @@ fn add_counts(local: u32) {
   let total = sum.x;
   let is_raw = total > MOST_LISTED;
   let segs = select(select(0u, total - 1u, total > 1u), draws[20] + 1u, is_raw);
-  let w0 = min(segs, clamp(segs / 16u, WAVE0_MIN, WAVE0_MAX));
+  let w0 = min(segs, clamp(segs / 8u, WAVE0_MIN, WAVE0_MAX));
   let rem = segs - w0;
   let rem_groups = (rem + 1023u) / 1024u;
   visible[0] = select(total, 0x80000000u | (w0 + 1u), is_raw);
