@@ -5,6 +5,8 @@
 #
 #     points of the plot ──▶ `limits.wgsl` ──▶ buffer `LIMITS_FOUND` ──▶ host
 #     10,000,000                               28 bytes
+#
+# A large line has a box around each of its parts, for its drawing: see `thinning.wgsl`. Then the shader reads only the parts that cross one of the two values of x.
 
 const LIMITS_WORDS = 7
 
@@ -24,11 +26,12 @@ function find_limits!(core::At{Core}, state::Int, number::Int, left::Float32, ri
     buffer!(list, LIMITS_FOUND, 4LIMITS_WORDS, STORAGE | READ_BACK)
     write_whole!(list, LIMITS_FOUND, 0, (reinterpret(UInt32, left), reinterpret(UInt32, right), 0, 0, 0, 0, works))
     if works
-        features = LIMITS | (kind.pieces == EACH_SEGMENT ? FIRST : kind.pieces == EACH_FACE ? SECOND : THIRD)
+        has_boxes = plot.way == WITH_FEWER_POINTS
+        features = LIMITS | (has_boxes ? BOXED : kind.pieces == EACH_SEGMENT ? FIRST : kind.pieces == EACH_FACE ? SECOND : THIRD)
         pipeline = pipeline_for!(core, plot, kind, FINDS_LIMITS, features)
         group!(list, LIMITS_GROUP, pipeline, resources!(core, plot, kind, features))
         compute!(list)
-        dispatch!(list, pipeline, LIMITS_GROUP, cld(count_pieces(core, plot), TESTED))
+        dispatch!(list, pipeline, LIMITS_GROUP, has_boxes ? cld(plot.selection.count, 64points_in_part(plot.selection.count)) : cld(count_pieces(core, plot), TESTED))
     end
     finish!(list)
     core.finished = true

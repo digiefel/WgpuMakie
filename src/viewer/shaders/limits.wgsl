@@ -31,7 +31,11 @@ fn add_segment(a: vec3f, b: vec3f) {
   add_box(min(p, q), max(p, q));
 }
 
+//#if BOXED
+const PARTS = 1u;
+//#else
 const PARTS = 16u;
+//#end
 // A part is a segment of a line, a triangle or a marker.
 //#if FIRST
 fn count_of_parts() -> u32 { return select(max(position_count(), 1) - 1, position_count() / 2, plot.segments > 0); }
@@ -57,6 +61,19 @@ fn count_of_parts() -> u32 { return position_count(); }
 fn add(i: u32) {
   let p = position_at(i);
   if (is_point(p) && p.x >= left() && p.x <= right()) { add_box(p.xy, p.xy); }
+}
+//#end
+//#if BOXED
+// The parts of a large line have boxes: see `thinning.wgsl`. Only a part that crosses `left` or `right` is read point by point. The box of a part lacks the
+// segment to the next one.
+fn count_of_parts() -> u32 { return (position_count() + points_in_part() - 1) / points_in_part(); }
+fn add(i: u32) {
+  let box = boxes[i];
+  let end = min((i + 1) * points_in_part(), position_count() - 1);
+  var k = i * points_in_part();
+  if (box.low.x >= left() && box.high.x <= right()) { add_box(box.low, box.high); k = end - 1; }
+  if (box.high.x < left() || box.low.x > right()) { k = end - 1; }
+  for (; k < end; k++) { add_segment(position_at(k), position_at(k + 1)); }
 }
 //#end
 

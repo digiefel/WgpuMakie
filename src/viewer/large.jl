@@ -573,7 +573,7 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 
 # Pieces are tested in groups of 1024, as in `lists.wgsl`.
 const TESTED = 1024
-# How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
+# How many points each part of a line has, and the bytes of its box, as in `common.wgsl`. A group chooses the points of 64 parts.
 const BOX_BYTES = 24
 points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 2048, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
@@ -674,8 +674,8 @@ end
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
     elseif plot.way == WITH_FEWER_POINTS
-        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
-        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, CHOOSES | SAVES), resources!(core, plot, kind, CHOOSES | SAVES))
+        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES | BOXED), resources!(core, plot, kind, CHOOSES | BOXED))
+        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, CHOOSES | BOXED | SAVES), resources!(core, plot, kind, CHOOSES | BOXED | SAVES))
     else
         tests = test_features(plot, features)
         group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
@@ -745,7 +745,7 @@ end
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
-        features, group = plot.changed ? (CHOOSES | SAVES, selection.block_group) : (CHOOSES, selection.test)
+        features, group = plot.changed ? (CHOOSES | BOXED | SAVES, selection.block_group) : (CHOOSES | BOXED, selection.test)
         dispatch!(list, pipeline_for!(core, plot, kind, THINNING, features), group, cld(selection.count, 64points_in_part(selection.count)))
         dispatch_lists!(core, selection)
     end

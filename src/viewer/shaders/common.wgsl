@@ -40,6 +40,13 @@ fn to_pixels(clip: vec4f) -> vec2f { return (0.5 * clip.xy / clip.w + 0.5) * sce
 // A missing point is NaN or infinite.
 fn is_point(p: vec3f) -> bool { return all(p == p) && all(abs(p) < vec3f(1e30)); }
 
+//#if BOXED
+// The box around each part of a large line, without the points that are missing: see `thinning.wgsl`.
+struct Box { low: vec2f, high: vec2f, has_gap: u32 }
+const LONGEST_PART = 512u;
+fn points_in_part() -> u32 { return clamp(1u << firstLeadingBit(max(position_count() / 2048, 1)), 64, LONGEST_PART); }
+//#end
+
 // How many whole pixels a side of a marker `FastPixel()` covers, at least one, and the first pixel of each side, for a marker with its center at `center`. The
 // small number decides for all shaders alike when the side of a marker lies in the middle of a pixel, where each would round in its own way.
 fn whole_sides(pixels: vec2f) -> vec2f { return max(floor(pixels + 0.501), vec2f(1)); }

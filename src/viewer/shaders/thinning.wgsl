@@ -13,10 +13,6 @@
 // When the points are new, each part also saves the box around them (`SAVES`). In the next frames, a part whose box is out of view or smaller than half a pixel
 // needs only its first and its last point, and reads none of the others.
 
-struct Box { low: vec2f, high: vec2f, has_gap: u32 }
-
-fn points_in_part() -> u32 { return clamp(1u << firstLeadingBit(max(position_count() / 2048, 1)), 64, LONGEST_PART); }
-const LONGEST_PART = 512u;
 const HALF_PIXEL = 0.5;
 
 // Where a point is in pixels, counted from the middle of the axis. `large.jl` draws all points if the camera turns the line.
