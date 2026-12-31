@@ -1,5 +1,5 @@
 // Find the pieces of a large plot that something nearer hides whole. This follows the shader of the plot, whose `piece_corner` says where
-// the corners of a piece are, and `piece_reach` how many pixels it goes beyond them. `large.jl` explains when this runs.
+// the corners of a piece are, `piece_reach` how many pixels it goes beyond them, and `is_out_of_view` whether it surely lies outside of the scene. `large.jl` explains when this runs.
 //
 // `bits` has a bit for each piece that is visible, then a bit for each one that is *missing*, which is visible and was not drawn yet, and
 // then what `lists.wgsl` needs. `farthest` is that of `farthest.wgsl`.
@@ -61,6 +61,7 @@ fn measure_group(group: u32, local: u32) {
 // 0 if the marker is drawn in any case. The last number of `farthest` is 2 if a place has several colors, and then all markers are drawn. The bits of depths have the same order as the depths, because none is negative.
 struct Center { at: u32, depth: u32 }
 fn center_of(piece: u32) -> Center {
+  if (is_out_of_view(piece)) { return Center(0, 0); }
   let corner = corner_of(piece, 0);
   let a = corner.at;
   let b = piece_corner(piece, 3);
@@ -136,6 +137,7 @@ fn is_covered(piece: u32) -> bool {
 }
 //#else
 fn is_visible(piece: u32) -> bool {
+  if (is_out_of_view(piece)) { return false; }
   //#if NEAREST
   if (is_covered(piece)) { return false; }
   //#end

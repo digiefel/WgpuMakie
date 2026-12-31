@@ -20,13 +20,20 @@ const ADD = 2u;
 const PLACE = 3u;
 fn counts() -> u32 { return arrayLength(&list) - 2 * COUNTS; }
 
-fn add_counts() {
-  let first = counts();
+// In 32 shares, as in `lists.wgsl`.
+var<workgroup> shares: array<u32, 32>;
+fn add_counts(local: u32) {
+  let first = counts() + COUNTS / 32 * local;
   var sum = 0u;
-  for (var i = 0u; i < COUNTS; i++) {
-    atomicStore(&list[first + COUNTS + i], sum);
+  for (var i = first; i < first + COUNTS / 32; i++) { sum += atomicLoad(&list[i]); }
+  shares[local] = sum;
+  workgroupBarrier();
+  sum = 0;
+  for (var i = 0u; i < local; i++) { sum += shares[i]; }
+  for (var i = first; i < first + COUNTS / 32; i++) {
+    atomicStore(&list[COUNTS + i], sum);
     // The next frame counts from 0 again.
-    sum += atomicExchange(&list[first + i], 0);
+    sum += atomicExchange(&list[i], 0);
   }
 }
 fn cell_of(piece: u32) -> u32 {
@@ -39,7 +46,7 @@ fn cell_of(piece: u32) -> u32 {
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
   if (group.y > 0) { return; }
   if (workgroups.y == ADD) {
-    if (local == 0) { add_counts(); }
+    add_counts(local);
     return;
   }
   let word = 32 * group.x + local;
