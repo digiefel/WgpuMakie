@@ -57,6 +57,10 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 /* The title and the code of a transition. The demos also have a `.code`, beside their stage: see `demos.css`. Its longest line has 43 letters, each 0.6 times as wide as the text is high, and always fits. */
 .stage .code { position: absolute; left: var(--side); top: 50%; transform: translateY(-50%); opacity: 0; }
 .stage .code h2 { width: min(440px, 34vw); margin-bottom: 28px; font-size: min(38px, 2.9vw); }
+.section-link { margin-inline-start: .4em; color: var(--dim); opacity: 0; text-decoration: none; font-size: .7em; }
+.section-link::before { content: '#'; }
+.code:hover .section-link, .section-link:focus-visible { opacity: 1; }
+@media (hover: none) { .section-link { opacity: 1; } }
 .stage .code pre { font-size: min(14px, 1.29vw); line-height: 1.7; color: #b4b4c0; overflow: visible; }
 /* The controls are below the axes of the figure, which is 1440 x 810 units in the middle of the window. */
 .player { --wide: min(100vw, 177.8svh); position: absolute; left: calc(50% - .11 * var(--wide)); width: calc(.56 * var(--wide)); top: calc(50% + .255 * var(--wide)); translate: 0 -50%; display: flex; align-items: center; gap: 16px; visibility: hidden; opacity: 0; transition: opacity .3s, visibility .3s; }

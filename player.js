@@ -27,7 +27,7 @@ const KINDS = {
  *     index.html#<data-id of code 2 to 3>      at stop 3
  *     index.html#<data-id of code 3 to 4>      where it always does, as with a link to a section farther down
  *
- * Play puts the transition into the address. So a reload, a bookmark and the way back from another page don't lock again what the reader has seen.
+ * A visit farther down also unlocks any transitions above the current scroll position.
  */
 export function addPlayer(section, peaks) {
   const stage = section.querySelector('.stage'), path = way(section), codes = [...stage.querySelectorAll('.code')], count = peaks.length, root = document.documentElement, main = section.parentElement
@@ -69,8 +69,6 @@ export function addPlayer(section, peaks) {
     const k = codes.findIndex(code => `#${code.dataset.id}` === name)
     return k >= 0 ? k + 1 : document.getElementById(name.slice(1)) ? count : 0
   }
-  /** Let the page scroll on from the transition `k`, and put it into the address. */
-  const pass = k => { if (unlock(k + 1)) history.replaceState(history.state, '', `#${codes[k].dataset.id}`) }
   function lock() {
     if (still) return
     played = playedAt(location.hash)
@@ -93,7 +91,7 @@ export function addPlayer(section, peaks) {
     frame = 0
     // The picture can still be on its way from farther down.
     const moment = between(path.shown, stops[goal - 1], stops[goal])
-    for (let k = played; k < count && moment > stops[k + 1] + 0.001; k++) pass(k)
+    for (let k = played; k < count && moment > stops[k + 1] + 0.001; k++) unlock(k + 1)
     layOut()
     go(placeAt(moment))
     path.played = undefined
@@ -163,7 +161,7 @@ export function addPlayer(section, peaks) {
     dot.ariaLabel = dot.title = titles[k]
     dot.addEventListener('click', () => {
       stop()
-      if (k > 1) pass(k - 2)
+      if (k > 1) unlock(k - 1)
       go(placeAt(moment))
     })
     return dot
