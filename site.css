@@ -205,6 +205,7 @@ small { display: block; margin-top: 22px; max-width: 46em; font-size: 14px; line
 
 /* A footnote that opens over the page. */
 .note { display: inline-block; position: relative; padding: 0 .3em; color: var(--dim); cursor: help; }
+#size .note { padding-inline: 0; }
 .note small { position: absolute; z-index: 2; top: 100%; left: 0; width: min(400px, 76vw); margin: 8px 0 0; padding: 16px 18px; border-radius: 14px; background: #1c1c23; color: var(--ink); font-weight: 400; letter-spacing: 0; text-wrap: wrap; visibility: hidden; opacity: 0; transition: opacity .2s, visibility .2s; }
 .note:hover small, .note:focus small,
 #size > div:has(.renderer-note:is(:hover, :focus)) #renderer-size-note { visibility: visible; opacity: 1; }
