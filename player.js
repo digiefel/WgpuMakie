@@ -3,7 +3,6 @@
 import { beginOf, between, still, way } from './helpers.js'
 
 const SECONDS = 3
-const CONTINUE_DISTANCE = 120 // CSS pixels scrolled against the first stop
 const KINDS = {
   before: ['The plot before', 'M15 5l-7 7 7 7'],
   play: ['Play the transition', 'M8 5v14l11-7z'],
@@ -20,7 +19,7 @@ const KINDS = {
  *     play          ├────────────────────────▶├─────────────────────────▶├─────────────▶
  *     before   ◀────┤◀────────────────────────┤◀─────────────────────────┤◀─────────────┤
  *
- * On a fresh visit, `lock()` limits scrolling to the first stop. Playing past it or following a section link releases the limit.
+ * On a fresh visit, `lock()` limits scrolling to the first stop. A new scroll from that stop, playing past it, or following a section link releases the limit.
  */
 export function addPlayer(section, peaks) {
   const stage = section.querySelector('.stage'), path = way(section), codes = [...stage.querySelectorAll('.code')], count = peaks.length, root = document.documentElement, main = section.parentElement
@@ -41,8 +40,24 @@ export function addPlayer(section, peaks) {
   const stops = [0, ...peaks.map((peak, k) => k + beginOf(k) + peak * (1 - beginOf(k))), count]
   const placeAt = moment => { const k = Math.min(Math.floor(moment), count - 1); return path.placeOf(k, (moment - k - beginOf(k)) / (1 - beginOf(k))) }
 
-  let locked = false
+  const debug = new URLSearchParams(location.search).has('debug-scroll')
+  const nativeScrollEnd = 'onscrollend' in document
+  let locked = false, settled = false, settleTimer, blockedWheels = 0
   const end = () => placeAt(stops[1])
+  const atLimit = () => locked && scrollY >= end() - 2
+  const trace = (event, details) => {
+    if (debug) console.info('[intro scroll]', event, { y: Math.round(scrollY), limit: end(), ...details })
+  }
+  function markSettled(source) {
+    if (!atLimit() || frame || settled) return
+    settled = true
+    trace('first stop settled', { source, blockedWheels })
+  }
+  function watchForSettle() {
+    if (!locked || nativeScrollEnd) return
+    clearTimeout(settleTimer)
+    settleTimer = setTimeout(() => markSettled('idle fallback'), 160)
+  }
   function layOut() {
     root.classList.toggle('stops', locked)
     main.style.height = locked ? `${end() + innerHeight}px` : ''
@@ -60,6 +75,8 @@ export function addPlayer(section, peaks) {
     if (still || hasDestination(location.hash) || scrollY > end() + near()) return
     locked = true
     layOut()
+    trace('first stop enabled', { nativeScrollEnd })
+    document.addEventListener('scrollend', () => markSettled('scrollend'))
     addEventListener('resize', layOut)
     // Links and keyboard focus can lead below the first stop.
     addEventListener('click', event => {
@@ -72,7 +89,7 @@ export function addPlayer(section, peaks) {
 
   // Play moves the picture itself, and the page follows when it ends. If it moved the page, a scroll that still comes to rest would pull both back.
   // `goal` is the number of the stop where it ends.
-  let frame = 0, goal = 0, travel = 0
+  let frame = 0, goal = 0
   const stop = () => {
     if (!frame) return
     cancelAnimationFrame(frame)
@@ -117,37 +134,47 @@ export function addPlayer(section, peaks) {
     middle.disabled = !frame && scrollY > placeAt(count) - near()
     // At a stop, the button says that the website goes on from here.
     const waits = !frame && locked && scrollY > end() - near()
-    if (!waits || !row.classList.contains('waits')) travel = 0
+    if (!atLimit()) {
+      settled = false
+      blockedWheels = 0
+    }
     row.classList.toggle('waits', waits)
   }
-  // Trackpad momentum can outlast finger contact. Count travel at the stop instead of waiting for a gap in wheel events.
-  let touched
-  const scrolls = (distance, atStop) => {
-    if (frame) {
-      if (distance < 0 || !locked || goal <= 1) stop()
-    } else if (atStop) {
-      travel = Math.max(0, travel + distance)
-      if (travel >= CONTINUE_DISTANCE) play()
-    }
+  function continueScrolling(source, delta) {
+    trace('first stop released', { source, delta })
+    unlock()
+    history.replaceState(history.state, '', `#${codes[0].dataset.id}`)
   }
   const listen = (kind, act) => addEventListener(kind, act, { passive: true, capture: true })
   listen('wheel', event => {
-    if (event.ctrlKey || !event.deltaY) return
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1
-    scrolls(event.deltaY * unit, row.classList.contains('waits'))
+    if (event.ctrlKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+    if (frame) {
+      if (event.deltaY < 0 || !locked || goal <= 1) stop()
+    } else if (atLimit() && event.deltaY > 0) {
+      if (settled) continueScrolling('wheel', event.deltaY)
+      else blockedWheels++
+    }
+    watchForSettle()
   })
+  let touched
   listen('touchstart', event => {
-    touched = event.touches.length === 1 && !row.contains(event.target) ? { y: event.touches[0].clientY, waits: row.classList.contains('waits') } : undefined
+    touched = event.touches.length === 1 && !row.contains(event.target) ? { y: event.touches[0].clientY, fromLimit: atLimit() } : undefined
   })
   listen('touchmove', event => {
     if (!touched || event.touches.length !== 1 || stage.classList.contains('held')) return
-    const y = event.touches[0].clientY, distance = touched.y - y
-    if (Math.abs(distance) < 24 && !touched.waits) return
-    touched.y = y
-    scrolls(distance, touched.waits && row.classList.contains('waits'))
+    const distance = touched.y - event.touches[0].clientY
+    if (!distance) return
+    if (frame) {
+      if (Math.abs(distance) >= 24 && (distance < 0 || !locked || goal <= 1)) stop()
+    } else if (distance > 0 && touched.fromLimit && atLimit()) {
+      continueScrolling('touch', distance)
+    }
   })
   for (const kind of ['pointerdown', 'keydown']) listen(kind, event => { if (event.pointerType !== 'touch' && !row.contains(event.target)) stop() })
-  addEventListener('scroll', update, { passive: true })
+  addEventListener('scroll', () => {
+    update()
+    watchForSettle()
+  }, { passive: true })
   stage.append(row)
 
   // A line with a dot for each stop, which fills with the moment that the picture shows. A click on a dot leads there. A phone has the button back instead.
