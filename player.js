@@ -1,5 +1,5 @@
 // The controls of a section with code: play, and a line with a dot for each stop. A phone has a button back in place of the line, and an arrow forward on the one that plays.
-// The page also ends at the stop of each transition until the reader has played it.
+// The page ends at the first stop until the reader starts the first transition or skips the intro.
 import { beginOf, between, still, way } from './helpers.js'
 
 const SECONDS = 3
@@ -19,15 +19,7 @@ const KINDS = {
  *     play          ├────────────────────────▶├─────────────────────────▶├─────────────▶
  *     before   ◀────┤◀────────────────────────┤◀─────────────────────────┤◀─────────────┤
  *
- * After `lock()`, the page ends at the stop of the first transition that the reader has not played:
- *
- *     address                                  the page ends
- *     index.html                               at stop 1
- *     index.html#<data-id of code 1 to 2>      at stop 2
- *     index.html#<data-id of code 2 to 3>      at stop 3
- *     index.html#<data-id of code 3 to 4>      where it always does, as with a link to a section farther down
- *
- * Play puts the transition into the address. So a reload, a bookmark and the way back from another page don't lock again what the reader has seen.
+ * On a fresh visit, `lock()` limits scrolling to the first stop. Playing past it or following a section link releases the limit.
  */
 export function addPlayer(section, peaks) {
   const stage = section.querySelector('.stage'), path = way(section), codes = [...stage.querySelectorAll('.code')], count = peaks.length, root = document.documentElement, main = section.parentElement
@@ -48,39 +40,33 @@ export function addPlayer(section, peaks) {
   const stops = [0, ...peaks.map((peak, k) => k + beginOf(k) + peak * (1 - beginOf(k))), count]
   const placeAt = moment => { const k = Math.min(Math.floor(moment), count - 1); return path.placeOf(k, (moment - k - beginOf(k)) / (1 - beginOf(k))) }
 
-  // How many transitions the reader has played, and where the page ends until they play the next one.
-  let played = count
-  const end = () => placeAt(stops[played + 1])
+  let locked = false
+  const end = () => placeAt(stops[1])
   function layOut() {
-    root.classList.toggle('stops', played < count)
-    main.style.height = played < count ? `${end() + innerHeight}px` : ''
-    path.last = played < count ? stops[played + 1] : Infinity
+    root.classList.toggle('stops', locked)
+    main.style.height = locked ? `${end() + innerHeight}px` : ''
+    path.last = locked ? stops[1] : Infinity
     update()
   }
-  function unlock(k) {
-    if (k <= played) return false
-    played = k
+  function unlock() {
+    if (!locked) return false
+    locked = false
     layOut()
     return true
   }
-  /** How many transitions the reader has played if they come to the place `#name`. */
-  function playedAt(name) {
-    const k = codes.findIndex(code => `#${code.dataset.id}` === name)
-    return k >= 0 ? k + 1 : document.getElementById(name.slice(1)) ? count : 0
-  }
-  /** Let the page scroll on from the transition `k`, and put it into the address. */
-  const pass = k => { if (unlock(k + 1)) history.replaceState(history.state, '', `#${codes[k].dataset.id}`) }
+  const hasDestination = hash => Boolean(document.getElementById(hash.slice(1)))
   function lock() {
-    if (still) return
-    played = playedAt(location.hash)
-    // The reader can already be farther down.
-    while (played < count && scrollY > end() + near()) played++
+    if (still || hasDestination(location.hash) || scrollY > end() + near()) return
+    locked = true
     layOut()
     addEventListener('resize', layOut)
-    // A link to a section, or the tab key, leads to what is below.
-    addEventListener('click', event => { const link = event.target.closest?.('a[href^="#"]'); if (link) unlock(playedAt(link.hash)) }, { capture: true })
-    addEventListener('hashchange', () => unlock(playedAt(location.hash)))
-    addEventListener('focusin', event => { if (!section.contains(event.target)) unlock(count) })
+    // Links and keyboard focus can lead below the first stop.
+    addEventListener('click', event => {
+      const link = event.target.closest?.('a[href^="#"]')
+      if (link && hasDestination(link.hash)) unlock()
+    }, { capture: true })
+    addEventListener('hashchange', () => { if (hasDestination(location.hash)) unlock() })
+    addEventListener('focusin', event => { if (!section.contains(event.target)) unlock() })
   }
 
   // Play moves the picture itself, and the page follows when it ends. If it moved the page, a scroll that still comes to rest would pull both back.
@@ -92,8 +78,8 @@ export function addPlayer(section, peaks) {
     frame = 0
     // The picture can still be on its way from farther down.
     const moment = between(path.shown, stops[goal - 1], stops[goal])
-    for (let k = played; k < count && moment > stops[k + 1] + 0.001; k++) pass(k)
-    layOut()
+    if (moment > stops[1] + 0.001 && unlock()) history.replaceState(history.state, '', `#${codes[0].dataset.id}`)
+    path.last = locked ? stops[1] : Infinity
     go(placeAt(moment))
     path.played = undefined
     section.classList.remove('plays')
@@ -129,16 +115,16 @@ export function addPlayer(section, peaks) {
   function update() {
     middle.disabled = !frame && scrollY > placeAt(count) - near()
     // At a stop, the button says that the website goes on from here.
-    const waits = !frame && played < count && scrollY > end() - near()
+    const waits = !frame && locked && scrollY > end() - near()
     if (waits && !row.classList.contains('waits')) stopped = performance.now()
     row.classList.toggle('waits', waits)
   }
   // At a stop, one more scroll or swipe down also plays. It has to be a new one, a moment later, because the last of a fast scroll still comes after the page has stopped.
-  // The page can't scroll past its end before the transition is played, so more of the same changes nothing. Any other act of the reader ends the play.
+  // While the first stop holds the page, trailing downward momentum lets playback continue.
   let last = 0, touched
   const scrolls = (down, isNew) => {
     if (!frame) { if (down && isNew && row.classList.contains('waits') && performance.now() - stopped > 400) play() }
-    else if (!down || goal <= played + 1) stop()
+    else if (!down || !locked || goal <= 1) stop()
   }
   const listen = (kind, act) => addEventListener(kind, act, { passive: true, capture: true })
   listen('wheel', event => { if (event.ctrlKey || !event.deltaY) return; scrolls(event.deltaY > 0, event.timeStamp - last > 200); last = event.timeStamp })
@@ -162,14 +148,19 @@ export function addPlayer(section, peaks) {
     dot.ariaLabel = dot.title = titles[k]
     dot.addEventListener('click', () => {
       stop()
-      if (k > 1) pass(k - 2)
+      if (k > 1) unlock()
       go(placeAt(moment))
     })
     return dot
   })
   line.className = 'line'
   line.append(...dots)
-  row.append(line)
+  const skip = document.createElement('a')
+  skip.className = 'skip-intro'
+  skip.href = '#line'
+  skip.textContent = 'Skip intro'
+  skip.addEventListener('click', stop)
+  row.append(line, skip)
   /** Fill the line up to the moment `shown`, for example 1.5 in the middle between the second and the third plot. */
   function show(shown) {
     const k = between(stops.findLastIndex(moment => moment <= shown), 0, count), share = (shown - stops[k]) / (stops[k + 1] - stops[k])
