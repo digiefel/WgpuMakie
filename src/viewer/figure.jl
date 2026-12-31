@@ -58,9 +58,9 @@ end
 # computations, and `rest` those to draw the pieces that are missing.
 struct Selection <: Record
     count::Int
-    # Position array, buffer revision and value revision used to build the bounds.
-    block_source::NTuple{3, Int}
-    # Screen scale, size and origin at the last selection of a connected line.
+    # Position array, buffer/value revisions, and optional color array/key used to build the bounds.
+    block_source::NTuple{7, Int}
+    # Screen scale, size and origin (or 3D camera hash) at the last selection of a connected line.
     line_view::NTuple{7, Float64}
     # How many pixels the scene has, for a plot that is drawn as pixels, and otherwise 0.
     pixels::Int
@@ -68,16 +68,24 @@ struct Selection <: Record
     is_outdated::Bool
     # Whether the first list has the visible pieces by their places on the screen, and those that are missing first: see `sorted.wgsl`. Then there is no second list.
     is_sorted::Bool
+    # Sticky streaming hysteresis: keep thinning/dense path active while plot remains visible/unhidden.
+    was_thinned::Bool
+    was_dense::Bool
     bits::UInt32
     blocks::UInt32
     lists::NTuple{2, UInt32}
     draws::UInt32
+    dispatch::UInt32
     test::UInt32
     block_group::UInt32
     list_group::UInt32
     sort_group::UInt32
     drop_group::UInt32
+    cull_group::UInt32
     rest::UInt32
+    overflow_group::UInt32
+    dense_pipeline::UInt32
+    overflow_pipeline::UInt32
 end
 
 # How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, from the farthest
@@ -496,11 +504,18 @@ struct Core <: Record
     has_deep_over_group::Bool
     # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
-    # The buffer and the group of `farthest.wgsl`, and the size of the picture that they are for.
+    # The buffer and the groups of `farthest.wgsl` (depth and `UNDER` transmittance), indirect dispatch buffers for optional Hi-Z / nearest clears, and the size of the picture that they are for.
     farthest::UInt32
     farthest_group::UInt32
+    farthest_coarse_group::UInt32
+    farthest_under_group::UInt32
+    farthest_under_coarse_group::UInt32
+    dispatch_hiz::UInt32
+    dispatch_nearest::UInt32
     farthest_size::NTuple{2, Int}
+    farthest_places::Int
     has_farthest_group::Bool
+    has_farthest_under_group::Bool
     # Whether that buffer has room for the nearest marker at each place, which `find_nearest!` needs.
     has_places::Bool
     # The plot whose nearest markers it has, by the buffer of its bits, or 0. They stay right until the plot or its camera changes.
@@ -563,7 +578,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     region = core.region
     figure = new!(region, Figure(region))
     store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(2), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), (0, 0), false, false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
+        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(7), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), FIRST_FREE + UInt32(2), FIRST_FREE + UInt32(3), FIRST_FREE + UInt32(4), FIRST_FREE + UInt32(5), FIRST_FREE + UInt32(6), (0, 0), 0, false, false, false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
         Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
         Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), true, false, 1))
     push!(core.states, figure)
@@ -811,8 +826,8 @@ end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    selection = Selection(0, (0, 0, 0), ntuple(_ -> 0.0, Val(7)), 0, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
-        new_id!(core))
+    selection = Selection(0, ntuple(_ -> 0, Val(7)), ntuple(_ -> 0.0, Val(7)), 0, false, false, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
+        new_id!(core), new_id!(core), UInt32(0), UInt32(0))
     plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, 0, 0, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
         true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)

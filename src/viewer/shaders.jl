@@ -119,7 +119,7 @@ end
 const NAME = r"\b[A-Za-z_]\w*"
 # The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. All those lines are outside of the
 # functions in the files. `painted` is the function of a painter. The last three are the functions that the graphics card starts.
-const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "given_color", "COVERS", "uses", "lacks", "lengths", "list", "farthest", "bits", "blocks", "Block", "pixels", "limits", "distances", "painted", "values", "mixer", "vs", "fs", "main"]
+const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "EACH_COLOR", "given_color", "COVERS", "uses", "lacks", "lengths", "list", "wave1", "farthest", "bits", "blocks", "Block", "pixels", "limits", "distances", "draws_buf", "dispatch_buf", "hiz_buf", "near_buf", "painted", "values", "mixer", "vs", "fs", "main"]
 
 # A name that stands for itself, unlike the `x` in `at.x` and the `position` in `@builtin(position)`.
 const OWN_NAME = r"(?<![\w.@]|@builtin\()[A-Za-z_]\w*"

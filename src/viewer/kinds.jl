@@ -435,10 +435,13 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
     plot_text!(bytes, kind)
     text!(bytes, t"fn uses(feature: u32) -> bool { return true; }\nfn lacks(feature: u32) -> bool { return true; }\n")
     binding = 2
+    cull = is_cull_blocks(features) || is_dense_gate(features)
     for i in 1:length(kind.attributes)
-        is_read(kind.attributes[i], features) || continue
-        read_attribute!(bytes, kind.attributes[i], sources[i], binding)
-        is_many(sources[i]) && (binding += 1)
+        read = is_read(kind.attributes[i], features)
+        read || cull || continue
+        source = read ? sources[i] : ONE_VALUE
+        read_attribute!(bytes, kind.attributes[i], source, binding)
+        is_many(source) && (binding += 1)
     end
     for added in added_buffers(features)
         added.access == NO_ACCESS && continue
@@ -465,6 +468,12 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
 end
 
 const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
+is_dense_gate(features::Features) = (features & (TESTS | BLOCKS | DROPS | FIRST | UNDER)) == (TESTS | BLOCKS | DROPS | FIRST | UNDER)
+is_cull_blocks(features::Features) = (features & (TESTS | BLOCKS | DROPS | FIRST)) == (TESTS | BLOCKS | DROPS | FIRST) && (features & UNDER) == 0
+is_dense_finds(features::Features) = (features & (TESTS | BLOCKS | FINDS | FIRST)) == (TESTS | BLOCKS | FINDS | FIRST)
+is_dense_tests(features::Features) = (features & (TESTS | BLOCKS | THINNED | FIRST)) == (TESTS | BLOCKS | THINNED | FIRST) && (features & (FINDS | DROPS)) == 0
+is_thinning(features::Features) = (features & (BLOCKS | CHOOSES)) != 0 && (features & TESTS) == 0
+has_dispatch_buf(features::Features) = (features & (TESTS | BLOCKS | LISTED)) == (TESTS | BLOCKS | LISTED) && (features & (THINNED | DROPS)) == 0 && ((features & FIRST) == 0 || (features & SORTS) != 0)
 # The parts of a shader that read an attribute, for a plot with these features. A shape that is drawn as plain triangles,
 # a circle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
@@ -479,7 +488,12 @@ function stages_of(attribute::At{Attribute}, features::Features)
     return attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
 function is_read(attribute::At{Attribute}, features::Features)
+    is_dense_gate(features) && return false
     features & LIMITS != 0 && return key(attribute) in (name"position", name"faces")
+    is_thinning(features) && return key(attribute) in (name"position", name"color") || (features & VALUES != 0 && key(attribute) == name"colormap")
+    is_cull_blocks(features) && return key(attribute) == name"position"
+    is_dense_finds(features) && return key(attribute) in (name"position", name"color", name"width") || (features & VALUES != 0 && key(attribute) == name"colormap")
+    is_dense_tests(features) && return key(attribute) in (name"position", name"width")
     ## A marker is left out only if all in its place have the same color. One without a color leaves its pixels to others.
     features & (FINDS | DOTS) != 0 && key(attribute) in (name"color", name"colormap") && return true
     features & ORDERED != 0 && key(attribute) == name"faces" && return attribute.stages != 0
@@ -496,7 +510,7 @@ end
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
-@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER
+@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER WAVE1_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER DRAWS_BUFFER DISPATCH_BUFFER HIZ_BUFFER NEAR_BUFFER
 struct AddedBuffer
     name::BufferName
     access::Access
@@ -505,20 +519,36 @@ end
 function added_buffers(features::Features)
     reads(name, mask, stages) = AddedBuffer(name, features & mask != 0 ? READS_BUFFER : NO_ACCESS, UInt8(stages))
     writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
+    cull = is_cull_blocks(features)
+    gate = is_dense_gate(features)
+    d_finds = is_dense_finds(features)
+    d_tests = is_dense_tests(features)
     ## `FINDS`, `SORTS`, `DROPS` and `MEASURES` need where the pieces are, as `TESTS` do, but other buffers.
-    tests, lengths = features & (FINDS | SORTS | MEASURES) == 0 ? TESTS : Features(0), features & (SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)
-    boxes = features & LIMITS != 0 ? reads(BLOCKS_BUFFER, BLOCKS, COMPUTING) : writes(BLOCKS_BUFFER, BLOCKS)
+    tests = !cull && !gate && features & (FINDS | SORTS | MEASURES) == 0 ? TESTS : Features(0)
+    lengths = features & (TESTS | BLOCKS | CHOOSES | SORTS | DOTS | LIMITS) == 0 ? FIRST | SECOND | THIRD : Features(0)
+    list_read = features & COMPUTES == 0 ? LISTED | THINNED | ORDERED : d_finds || d_tests ? THINNED : Features(0)
+    wave1_read = features & COMPUTES == 0 && (features & (THINNED | LISTED)) == (THINNED | LISTED) ? LISTED : Features(0)
+    boxes = gate || (features & SORTS != 0) ? AddedBuffer(BLOCKS_BUFFER, NO_ACCESS, UInt8(COMPUTING)) :
+        features & (LIMITS | DROPS | FINDS) != 0 || d_tests ? reads(BLOCKS_BUFFER, BLOCKS, COMPUTING) : writes(BLOCKS_BUFFER, BLOCKS)
+    cull_bit = cull ? BLOCKS : Features(0)
+    draws_access = cull || gate ? WRITES_BUFFER : d_finds || d_tests ? READS_BUFFER : NO_ACCESS
+    dispatch_access = cull || gate ? WRITES_BUFFER : has_dispatch_buf(features) ? READS_BUFFER : NO_ACCESS
+    farthest_read = cull || gate ? AddedBuffer(FARTHEST_BUFFER, READS_BUFFER, UInt8(COMPUTING)) : reads(FARTHEST_BUFFER, tests, COMPUTING)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, VERTEX | FRAGMENT),
-        reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED | ORDERED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), boxes, reads(BLOCKS_BUFFER, CHOOSES, COMPUTING),
+        reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, list_read, features & COMPUTES != 0 ? COMPUTING : VERTEX),
+        reads(WAVE1_BUFFER, wave1_read, VERTEX),
+        farthest_read, writes(FARTHEST_BUFFER, FINDS), boxes, reads(BLOCKS_BUFFER, CHOOSES, COMPUTING),
         writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
+        AddedBuffer(DRAWS_BUFFER, draws_access, UInt8(COMPUTING)), AddedBuffer(DISPATCH_BUFFER, dispatch_access, UInt8(COMPUTING)),
+        writes(HIZ_BUFFER, cull_bit), writes(NEAR_BUFFER, cull && features & NEAREST != 0 ? BLOCKS : Features(0)),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == LENGTHS_BUFFER && return text!(bytes, t"lengths: array<f32>")
     name == LIST_BUFFER && features & SORTS != 0 && return text!(bytes, t"list: array<atomic<u32>>")
     name == LIST_BUFFER && return text!(bytes, t"list: array<u32>")
+    name == WAVE1_BUFFER && return text!(bytes, t"wave1: array<u32>")
     name == FARTHEST_BUFFER && features & FINDS != 0 && return text!(bytes, t"farthest: array<atomic<u32>>")
     name == FARTHEST_BUFFER && return text!(bytes, t"farthest: array<f32>")
     name == PIXELS_BUFFER && features & (FIRST | THIRD) != 0 && return text!(bytes, t"pixels: array<atomic<u32>>")
@@ -527,6 +557,10 @@ function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
     name == DISTANCES_BUFFER && return text!(bytes, t"distances: array<atomic<u32>>")
     name == LIMITS_BUFFER && return text!(bytes, t"limits: array<atomic<u32>>")
+    name == DRAWS_BUFFER && return text!(bytes, t"draws_buf: array<u32>")
+    name == DISPATCH_BUFFER && return text!(bytes, t"dispatch_buf: array<u32>")
+    name == HIZ_BUFFER && return text!(bytes, t"hiz_buf: array<u32>")
+    name == NEAR_BUFFER && return text!(bytes, t"near_buf: array<u32>")
     return text!(bytes, t"blocks: array<Block>")
 end
 
@@ -537,11 +571,13 @@ function read_attribute!(bytes::List{UInt8}, attribute::At{Attribute}, source::S
     if !is_many(source)
         text!(bytes, t"fn ", name, t"_at(i: u32) -> ", type, t" { return plot.", name, t"; }\n")
         key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = false;\n")
+        key(attribute) == name"color" && text!(bytes, t"const EACH_COLOR = false;\n")
         key(attribute) == name"color" && text!(bytes, t"fn given_color(own: vec4f) -> vec4f { return plot.color; }\n")
         key(attribute) == name"position" && text!(bytes, t"fn position_count() -> u32 { return 1; }\n")
         return nothing
     end
     key(attribute) == name"width" && text!(bytes, t"const EACH_WIDTH = true;\n")
+    key(attribute) == name"color" && text!(bytes, t"const EACH_COLOR = true;\n")
     ## The color of a pixel. If the plot has one color, a pixel needs none from its corners, which would take time.
     key(attribute) == name"color" && text!(bytes, t"fn given_color(own: vec4f) -> vec4f { return own; }\n")
     text!(bytes, t"@group(0) @binding(", binding, t") var<storage, read> ", name, t": array<")

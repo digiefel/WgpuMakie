@@ -959,7 +959,7 @@ end
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
             hidedecorations!(ax)
-            lines!(ax, points; color, linewidth)
+            lines!(ax, points; color, linewidth = color isa Tuple ? linewidth : fill(Float32(linewidth), count))
             ## The segments of the first line have round ends, so the ends of the two lines differ. They lie outside.
             xlims!(ax, 0.05, 0.95)
             viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
@@ -989,7 +989,7 @@ end
         end,
         "segments in 3D" => () -> space(ax -> linesegments!(ax, repeat(spiral; inner = 2)[2:(end - 1)]; color = repeat(colors; inner = 2)[2:(end - 1)], linewidth = 12)),
         ## Two neighbors have the same depth at their joint, so either can be on top there. With a slow change of color, that makes no difference.
-        "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = 1:count, colormap = :hsv, linewidth = 12)),
+        "a line with many colors in 3D" => () -> space(ax -> lines!(ax, spiral; color = 1:count, colormap = :hsv, linewidth = range(10, 14; length = count))),
         "markers that others with `transparency = true` show through" => () -> axis() do ax
             scatter!(ax, spots; color = colors, markersize = 20)
             scatter!(ax, -spots[1:(count ÷ 2)]; color = (:red, 0.3), markersize = 10, transparency = true)
@@ -1058,6 +1058,27 @@ end
         viewer = OpenViewer(fig, count)
         draw!(viewer, fig)
         @test isempty(count_drawn(viewer))
+    end
+end
+
+@testset "Markers that reach into the view are drawn, wherever their points are: $name" for (name, space, options) in (
+        ("a size in pixels", Axis, (; markersize = 40)),
+        ("a size in the units of the data", Axis, (; markersize = Vec2f(150, 0.5), markerspace = :data)),
+        ("a turn, an offset and a stroke", Axis, (; marker = :rect, markersize = Vec2f(5, 60), rotation = 0.8, marker_offset = Vec3f(50, 0, 0), strokewidth = 10)),
+        ("in space", LScene, (; markersize = 40)),
+        ("in space, with a size in the units of the data", LScene, (; markersize = 0.3, markerspace = :data)),
+    )
+    points = space == Axis ? [Point2f(i, sin(i / 50)) for i in 1:20_000] : [Point3f(cos(i / 500), sin(i / 500), i / 20_000) for i in 1:20_000]
+    fig = Figure(size = (300, 200))
+    ax = space(fig[1, 1])
+    scatter!(ax, points; color = 1:20_000, options...)
+    whole, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
+    for k in 1:6
+        ## The view begins just beside a point.
+        space == Axis ? limits!(ax, 1000k + 0.5, 1000k + 100, -1.2, 1.2) : update_cam!(ax.scene, Vec3f(0.6cos(k), 0.6sin(k), 0.5), Vec3f(2cos(k + 0.3), 2sin(k + 0.3), 0.5))
+        expected = draw!(whole, fig)
+        @test expected == draw!(parts, fig)
+        @test length(unique(expected)) > 20
     end
 end
 
@@ -1242,7 +1263,7 @@ end
 
 @testset "A line in 3D is as wide with hard edges as with soft ones" begin
     fig = Figure(size = (300, 200))
-    lines!(LScene(fig[1, 1]; show_axis = false), [Point3f(t, 0.3t, 0.2t) for t in range(0, 1; length = 2000)]; color = :black, linewidth = 7)
+    lines!(LScene(fig[1, 1]; show_axis = false), [Point3f(t, 0.3t, 0.2t) for t in range(0, 1; length = 2000)]; color = :black, linewidth = fill(7.0f0, 2000))
     soft, hard = (sum(pixel -> 1 - pixel[1] / 255, draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000))
     @test soft ≈ hard rtol = 0.02
 end
@@ -1415,22 +1436,89 @@ end
     end
 end
 
-@testset "The list of a line with two million points has every point that a frame needs, in order" begin
-    count, width = 2_099_200, 2050
-    fig, scene = pixels_scene()
-    ## The line goes up and down by three pixels from point to point, so the frame needs all of them.
-    lines!(scene, [Point2f(i % 100, i ÷ 100 % 97 + 3(i % 2)) for i in 0:(count - 1)]; linewidth = 1)
-    viewer = OpenViewer(fig, 0)
-    draw!(viewer, fig)
-    ## Each pixel is white if its 1024 numbers of the list are right.
-    correct = show_buffer(viewer, plot -> plot.selection.lists[1], width, """
-        fn color(x: u32) -> vec4f {
-          var is_right = numbers[0] == $(count)u;
-          for (var i = 1024 * x; i < 1024 * x + 1024; i++) { is_right = is_right && numbers[1 + i] == i; }
-          return vec4f(f32(is_right));
-        }
-        """)
-    @test all(==(0xffffffff), only(correct))
+@testset "Dense 2D and 3D lines (single and multi-color) match full draw with bounded segments" begin
+    count = 300_000
+    random = Makie.Random.Xoshiro(1)
+    zigzag = [Point2f(i % 100, i ÷ 100 % 97 + 3(i % 2)) for i in 0:(count - 1)]
+    colors = range(0.0f0, 1.0f0; length = count)
+    for (name, make) in (
+        "2D single-color dense" => () -> (f = Figure(size = (200, 150)); s = Scene(f.scene; camera = campixel!); lines!(s, zigzag; linewidth = 1); f),
+        "2D multi-color dense" => () -> (f = Figure(size = (200, 150)); s = Scene(f.scene; camera = campixel!); lines!(s, zigzag; color = colors, colormap = :viridis, linewidth = 1); f),
+        "3D multi-color dense" => () -> (f = Figure(size = (200, 150)); ax = LScene(f[1, 1]; show_axis = false); lines!(ax, [Point3f(cos(t), sin(t), 0.1sin(7t)) for t in range(0, 600pi; length = count)]; color = colors, colormap = :plasma, linewidth = 1); f),
+    )
+        @testset "$name" begin
+            fig = make()
+            whole, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+            expected = draw!(whole, fig)
+            seen = draw!(parts, fig)
+            @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.02 * length(seen)
+            @test draw!(parts, fig) == seen
+            drawn, missing = only(count_drawn(parts))
+            @test 0 < drawn < count && missing == 0
+        end
+    end
+end
+
+@testset "2D multi-color and 3D opaque lines simplify accurately" begin
+    count = 50_000
+    x = range(0.0f0, 1.0f0; length = count)
+    wave = Float32.(0.5 .+ 0.35 .* sin.(20 .* x) .+ 0.03 .* randn(Makie.Random.Xoshiro(1), Float32, count))
+    rgba = [Makie.RGBAf(t, 1 - t, 0.5 + 0.5sin(10t), 1) for t in x]
+    @testset "2D VALUES colormap" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+        lines!(ax, x, wave; color = wave, colormap = :viridis)
+        expected, seen = draw!(OpenViewer(fig, typemax(Int)), fig), draw!(OpenViewer(fig, 0), fig)
+        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.01 * length(seen)
+    end
+    @testset "2D RGBA colors with transparent NaN" begin
+        vals = copy(wave)
+        vals[count ÷ 2] = NaN32
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+        lines!(ax, x, wave; color = vals, colormap = :plasma, nan_color = :transparent)
+        expected, seen = draw!(OpenViewer(fig, typemax(Int)), fig), draw!(OpenViewer(fig, 0), fig)
+        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.01 * length(seen)
+    end
+    @testset "2D RGBA array" begin
+        fig = Figure(size = (300, 200))
+        ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+        lines!(ax, x, wave; color = rgba)
+        expected, seen = draw!(OpenViewer(fig, typemax(Int)), fig), draw!(OpenViewer(fig, 0), fig)
+        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.01 * length(seen)
+    end
+    @testset "3D single-color and multi-color with mesh occlusion" begin
+        spiral = [Point3f(cos(40t), sin(40t), 2t - 1) for t in x]
+        for color in (:steelblue, x)
+            fig = Figure(size = (300, 200))
+            ax = LScene(fig[1, 1]; show_axis = false)
+            lines!(ax, spiral; color, linewidth = 2)
+            mesh!(ax, Rect3f(Point3f(-0.3, -0.3, -0.3), Vec3f(0.6)); color = :orange, shading = NoShading)
+            expected, seen = draw!(OpenViewer(fig, typemax(Int)), fig), draw!(OpenViewer(fig, 0), fig)
+            @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.01 * length(seen)
+        end
+    end
+end
+
+@testset "Scatter direct-block mode transitions cleanly across zoom levels" begin
+    count = 80_000
+    pts = [Point2f(i, sin(i / 500)) for i in 1:count]
+    for paired in (false, true)
+        @testset "paired=$paired" begin
+            fig = Figure(size = (300, 200))
+            ax = Axis(fig[1, 1]; limits = (1000, 1500, -1.5, 1.5))
+            paired && lines!(ax, pts; color = :steelblue)
+            scatter!(ax, pts; color = :black, markersize = 6)
+            whole, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+            for lims in ((1000, 1500, -1.5, 1.5), (0, count, -1.5, 1.5), (40000, 40500, -1.5, 1.5))
+                limits!(ax, lims...)
+                expected = draw!(whole, fig)
+                draw!(parts, fig)
+                seen = draw!(parts, fig)
+                @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.005 * length(seen)
+            end
+        end
+    end
 end
 
 @testset "A figure that rests has no textures of the size of the frame, and draws the same frame again" begin

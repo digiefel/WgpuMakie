@@ -62,16 +62,24 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
+// The points to draw. If a large line needs only some of its points, `list` has them: their count (with optional high-bit raw flag in Wave 1), and then their numbers.
 fn point_count() -> u32 {
   //#if THINNED
-  if (uses(THINNED)) { return list[0]; }
+  //#if LISTED
+  if (uses(THINNED)) { return select(list[0], position_count(), (list[0] & 0x80000000u) != 0u); }
+  //#else
+  if (uses(THINNED)) { return list[0] & 0x7fffffffu; }
+  //#end
   //#end
   return position_count();
 }
 fn point_number(i: u32) -> u32 {
   //#if THINNED
-  if (uses(THINNED)) { return list[1 + i]; }
+  //#if LISTED
+  if (uses(THINNED)) { return select(list[1u + i], i, (list[0] & 0x80000000u) != 0u); }
+  //#else
+  if (uses(THINNED)) { return list[1u + i]; }
+  //#end
   //#end
   return i;
 }
@@ -87,12 +95,14 @@ fn piece_count() -> u32 { return select(point_count() - 1, point_count() / 2, pl
 // rectangle would do four times.
 const PIECE_CORNERS = 2u;
 //#if BLOCKS
+fn has_next_point() -> bool { return plot.segments == 0; }
 // A connected segment shares its last point with the next group.
 fn group_points(first: u32, end: u32) -> vec2u {
   if (plot.segments > 0) { return 2 * vec2u(first, end); }
   return vec2u(first, end + 1);
 }
 fn group_reach() -> vec2f { return vec2f(1 + piece_reach(0)); }
+fn group_depth_reach() -> f32 { return 0; }
 //#end
 fn piece_corner(piece: u32, corner: u32) -> vec4f {
   let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
@@ -103,7 +113,12 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   return vec4f(at.xy, picture_depth(at.z, at.w, 0.5 * plot.depth_shift), at.w);
   //#end
   if (!(at.w > 1e-5)) { return at; }
-  let depth = piece_depth(piece, at.z / at.w, 1, 0.5 * plot.depth_shift);
+  //#if THINNED
+  let layer_piece = point_number(select(piece, 2u * piece, plot.segments > 0));
+  //#else
+  let layer_piece = piece;
+  //#end
+  let depth = piece_depth(layer_piece, at.z / at.w, 1, 0.5 * plot.depth_shift);
   return vec4f(at.xy / at.w, depth, 1);
 }
 // A corner of the rectangle lies as far from its point along the segment as to its side.
@@ -111,6 +126,17 @@ fn piece_reach(piece: u32) -> f32 {
   let i = select(piece, 2 * piece, plot.segments > 0);
   let width = scene.px * plot.share_of_width * max(width_at(i), width_at(i + 1));
   return 1.4143 * (0.5 * max(width, 0.8) + 1);
+}
+fn is_out_of_view(piece: u32) -> bool { return false; }
+// For dense lines, only short segments (<= 2 px) participate in pixel-cell deduplication.
+fn center_at(piece: u32) -> vec4f {
+  let a = piece_corner(piece, 0);
+  let b = piece_corner(piece, 1);
+  if (!(a.w > 1e-5) || !(b.w > 1e-5)) { return vec4f(0); }
+  let pa = (vec2f(0.5, -0.5) * a.xy / a.w + 0.5) * scene.size;
+  let pb = (vec2f(0.5, -0.5) * b.xy / b.w + 0.5) * scene.size;
+  if (max(abs(pa.x - pb.x), abs(pa.y - pb.y)) > 2.0) { return vec4f(0); }
+  return vec4f(0.5 * (pa + pb), min(a.z / a.w, b.z / b.w), 1);
 }
 //#else
 @vertex fn vs(given: Given) -> Corner {
@@ -149,14 +175,20 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let segments = plot.segments > 0;
   let i = select(piece, 2 * piece, segments);
   if (!has_point(i32(i)) || !has_point(i32(i) + 1)) { return out; }
-  out.point = i;
+  let p0 = point_number(i);
+  let p1 = point_number(i + 1u);
+  out.point = p0;
   let has_before = !segments && has_point(i32(i) - 1);
   let has_after = !segments && has_point(i32(i) + 2);
 
-  let first = point_at(i);
-  let second = point_at(i + 1);
+  let first = position_at(p0);
+  let second = position_at(p1);
   // First come the corners at the first point and then those at the second one, each pair on both sides.
+  //#if SOLID
   let at_second = 2 * corner >= u32(plot.corners);
+  //#else
+  let at_second = corner >= 2u;
+  //#end
   let side = f32(corner & 1) * 2 - 1;
   var share = f32(at_second);
   //#if CUT
@@ -173,7 +205,12 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   share = select(shown.x, shown.y, at_second);
   //#end
 
-  if (shows_nothing(color_at(i)) && shows_nothing(color_at(i + 1))) { return out; }
+  if (shows_nothing(color_at(p0)) && shows_nothing(color_at(p1))) { return out; }
+  //#if SOLID
+  //#if VALUES
+  if (plot.nan_color.a <= 0 && (!(color_at(p0).x == color_at(p0).x) || !(color_at(p1).x == color_at(p1).x))) { return out; }
+  //#end
+  //#end
 
   var a = to_clip(first);
   var b = to_clip(second);
@@ -189,7 +226,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let length = distance(from_px, to_px);
   var along = select(vec2f(1, 0), (to_px - from_px) / length, length > 1e-4);
   var across = vec2f(-along.y, along.x);
-  let widths = scene.px * plot.share_of_width * vec2f(width_at(i), width_at(i + 1));
+  let widths = scene.px * plot.share_of_width * vec2f(width_at(p0), width_at(p1));
   //#if SOLID
   let own_width = select(widths.x, widths.y, at_second);
   var width = own_width;
@@ -266,7 +303,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   var pixel = select(ends[0], ends[1], at_second);
   //#end
   // Two shaders may round `mix` differently, but both have to give the end of a segment the same color.
-  let color = select(mix(color_at(i), color_at(i + 1), share), color_at(i + 1), share == 1);
+  let color = select(mix(color_at(p0), color_at(p1), share), color_at(p1), share == 1);
   //#if VALUES
   out.value = color.x;
   //#else
@@ -290,7 +327,12 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   out.periods = fract(select(lengths[i], 0, segments) / period) + place / period;
   //#end
   //#end
-  out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(piece, mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1);
+  //#if THINNED
+  let layer_piece = p0;
+  //#else
+  let layer_piece = piece;
+  //#end
+  out.at = vec4f(2 * pixel / scene.size - 1, piece_depth(layer_piece, mix(a.z / a.w, b.z / b.w, share), 1, 0.5 * plot.depth_shift), 1);
   return out;
 }
 
@@ -384,9 +426,6 @@ fn edges_of_dashes(in: Corner) -> f32 {
   //#end
   var color = final_color(given_color(given));
   //#if SOLID
-  //#if VALUES
-  if (color.a <= 0) { discard; }
-  //#end
   //#else
   var share = share_of(in);
   //#if HARD

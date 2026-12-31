@@ -25,7 +25,7 @@ function find_limits!(core::At{Core}, state::Int, number::Int, left::Float32, ri
     write_whole!(list, LIMITS_FOUND, 0, (reinterpret(UInt32, left), reinterpret(UInt32, right), 0, 0, 0, 0, works))
     if works
         features = LIMITS | (kind.pieces == EACH_SEGMENT ? FIRST : kind.pieces == EACH_FACE ? SECOND : THIRD)
-        plot.way == WITH_FEWER_POINTS && (features |= BLOCKS)
+        plot.way == WITH_FEWER_POINTS && plot.selection.block_source[1] != 0 && (features |= BLOCKS)
         pipeline = pipeline_for!(core, plot, kind, FINDS_LIMITS, features)
         group!(list, LIMITS_GROUP, pipeline, resources!(core, plot, kind, features))
         compute!(list)

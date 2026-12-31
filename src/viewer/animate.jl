@@ -240,7 +240,9 @@ function share_start!(core::At{Core}, figure::At{Figure}, animation::At{Animatio
         part, source = figure.arrays[array.number], figure.arrays[other.arrays[k].number]
         part.buffer == source.buffer && continue
         leave_buffer!(core, part)
-        part.buffer == 0 || push!(core.unused, part.buffer)
+        if part.buffer != 0
+            part.is_first ? drop_buffer!(core.commands, part.buffer) : push!(core.unused, part.buffer)
+        end
         part.buffer = source.buffer
         part.is_shared = source.is_shared = true
         part.is_first = part.has_copies = part.is_copied = false

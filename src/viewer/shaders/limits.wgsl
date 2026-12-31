@@ -61,9 +61,10 @@ fn add(i: u32) {
 //#end
 
 //#if BLOCKS
-// The box of thinning.wgsl covers 1024 points. The last segment goes to
+// The unified 32-byte box covers 1024 points. The last segment goes to
 // the next box and may cross the interval even if neither box touches it.
-struct Block { low: vec2f, high: vec2f }
+struct Block { low: vec3f, flags: u32, high: vec3f, extra: u32 }
+const BLOCK_GAP = 2u;
 //#end
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   // Some graphics cards begin with what another computation has left here.
@@ -73,9 +74,9 @@ struct Block { low: vec2f, high: vec2f }
   //#if BLOCKS
   let box = blocks[group.x];
   let inside = box.low.x >= left() && box.high.x <= right();
-  if (box.low.x != -1e38 && (inside || box.high.x < left() || box.low.x > right())) {
+  if ((box.flags & BLOCK_GAP) == 0u && (inside || box.high.x < left() || box.low.x > right())) {
     if (local == 0) {
-      if (inside) { add_box(box.low, box.high); }
+      if (inside) { add_box(box.low.xy, box.high.xy); }
       let last = 1024 * (group.x + 1) - 1;
       if (last < count_of_parts()) { add(last); }
     }

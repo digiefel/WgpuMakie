@@ -88,8 +88,22 @@ fn drawn(given: Given, i: u32, count: u32) -> u32 {
   //#if ORDERED
   return list[RUNS + given.start + i];
   //#else
+  //#if TESTS
+  //#else
   //#if LISTED
-  if (uses(LISTED)) { return list[1 + i]; }
+  if (uses(LISTED)) {
+    //#if THINNED
+    return wave1[1u + i];
+    //#else
+    // High bit marks direct block-index mode (list[0] = 0x80000000 | K, list[1..K] = block indices).
+    if ((list[0] & 0x80000000u) != 0u) {
+      let piece = 1024u * list[1u + i / 1024u] + (i % 1024u);
+      return select(DROPPED, piece, piece < count);
+    }
+    return list[1 + i];
+    //#end
+  }
+  //#end
   //#end
   //#if SEE_THROUGH
   // Soft edges mix with what is behind them, so those of the nearest piece come last.

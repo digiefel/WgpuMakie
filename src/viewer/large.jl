@@ -276,8 +276,10 @@ function is_large(core::At{Core}, plot::At{Plot})
     kind, count = KINDS[plot.kind], count_pieces(core, plot)
     count <= MOST_PIECES || return false
     kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) || return false
-    ## A line in a plane is drawn from its newest segment on.
-    kind.pieces == EACH_SEGMENT && plot.is_flat && return false
+    ## A line in a plane is drawn from its newest segment on, except huge opaque uniform-width `linesegments!` which use `IN_PARTS` + `BLOCKS`.
+    if kind.pieces == EACH_SEGMENT && plot.is_flat
+        can_hide(core, plot) && value_of(plot, kind, kind.roles.segments) > 0 && !has_array(plot, kind.roles.width) && count >= LARGE_IN_SPACE || return false
+    end
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
     kind.pieces == EACH_PLACE || return count >= fewest_in_parts(core, plot)
     features_of(core, plot) & BALL == 0 || return true
@@ -298,11 +300,11 @@ function are_small_balls(core::At{Core}, scene::At{Scene}, plot::At{Plot})
 end
 
 # Whether nothing shows through a piece of the plot, not even at its edges.
-hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_soft(core, plot) && can_hide(core, plot)
+hides(core::At{Core}, plot::At{Plot}) = !uses_newest(core, plot) && !is_soft(core, plot) && can_hide(core, plot)
 # Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
 # where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
 # shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
-is_soft(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && plot.way != NEWEST_FIRST
+is_soft(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && !uses_newest(core, plot)
 # Find the lines that lie in a plane across the view, all at one depth.
 function find_level_lines!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
@@ -406,12 +408,27 @@ end
         ## Each way has other buffers.
         way != plot.way && (plot.selection.is_outdated = true)
         plot.way, plot.has_layers = way, layers
-        in_parts_now |= way == IN_PARTS
+        if way == WITH_FEWER_POINTS
+            plot.selection.was_thinned = true
+            count_pieces(core, plot) + 1 > WAVE0_MAX && (plot.selection.was_dense = true)
+        end
+        if way == IN_PARTS && KINDS[plot.kind].pieces == EACH_POINT
+            line = paired_line(core, scene, plot)
+            if plot.holder != line
+                plot.changed = true
+                plot.selection.is_outdated = true
+                plot.holder = line
+            end
+        elseif !is_as_pixels(plot)
+            plot.holder = 0
+        end
+        dense_now = is_dense_line(core, plot)
+        in_parts_now |= way == IN_PARTS || dense_now
         keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
         roles = KINDS[plot.kind].roles
-        set_value!(plot, roles.last_first, 1, Float32(way == NEWEST_FIRST || layers && way == ALL_PIECES && is_reversible(core, plot)))
+        set_value!(plot, roles.last_first, 1, Float32(uses_newest(core, plot) || is_dense_3d_line(core, plot) || layers && way == ALL_PIECES && is_reversible(core, plot)))
         set_value!(plot, roles.layers, 1, layers ? Float32(next >> 16) : -1.0f0)
         layers || continue
         set_value!(plot, roles.layers, 2, Float32(next & 0xffff))
@@ -555,69 +572,125 @@ function flat_depth(scene::At{Scene}, plot::At{Plot})
     return abs(depth - shown) <= 1.0e-6 ? shown : -1.0
 end
 
-# Whether the plot is a line that the shader draws with fewer points.
+# Whether the plot is a connected opaque line (2D or 3D, single-color or multi-color) that `thinning.wgsl` simplifies.
 function is_thinned(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     kind.pieces == EACH_SEGMENT && value_of(plot, kind, roles.segments) == 0 || return false
-    count_pieces(core, plot) + 1 in (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE):MOST_PIECES || return false
-    has_one_look(core, plot) && can_hide(core, plot) || return false
-    m = plot_to_picture(scene, plot)
-    return m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
+    n = count_pieces(core, plot) + 1
+    min_n = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
+    (n in min_n:MOST_PIECES || plot.selection.was_thinned && n in 2:MOST_PIECES) || return false
+    return !(has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence) || has_array(plot, roles.clip_planes)) && can_hide(core, plot)
+end
+
+is_soft_2d_line(core::At{Core}, plot::At{Plot}) = plot.way == WITH_FEWER_POINTS && plot.saves_edges && plot.is_level && plot.has_layers
+is_dense_2d_line(core::At{Core}, plot::At{Plot}) = is_soft_2d_line(core, plot) && (count_pieces(core, plot) + 1 > WAVE0_MAX || plot.selection.was_dense)
+is_dense_3d_line(core::At{Core}, plot::At{Plot}) = plot.way == WITH_FEWER_POINTS && !is_soft_2d_line(core, plot) && (count_pieces(core, plot) + 1 > WAVE0_MAX || plot.selection.was_dense)
+is_dense_line(core::At{Core}, plot::At{Plot}) = is_dense_2d_line(core, plot) || is_dense_3d_line(core, plot)
+uses_newest(core::At{Core}, plot::At{Plot}) = plot.way == NEWEST_FIRST || is_dense_2d_line(core, plot)
+is_cull_scatter(core::At{Core}, plot::At{Plot}) = plot.way == IN_PARTS && KINDS[plot.kind].pieces == EACH_POINT && count_pieces(core, plot) > 65_536 && (with_boxes(core, plot, Features(0)) & BLOCKS) != 0
+
+along_axes(m::Matrix4) = m[2] == 0 && m[5] == 0 && m[9] == 0 && m[10] == 0 && m[4] == 0 && m[8] == 0 && m[12] == 0 && m[1] != 0 && m[6] != 0 && abs(m[16] - 1) < 1.0e-5
+
+# A scatter plot can share the 32-byte `blocks` of a visible `WITH_FEWER_POINTS` line when both read the exact same position array.
+function paired_line(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    (with_boxes(core, plot, Features(0)) & BLOCKS) != 0 || return 0
+    positions = array_of(core, plot, KINDS[plot.kind].roles.position)
+    for k in scene.plots
+        line = core.figure.plots[k]
+        kind = KINDS[line.kind]
+        kind.pieces == EACH_SEGMENT && has_array(line, kind.roles.position) || continue
+        points = array_of(core, line, kind.roles.position)
+        points.buffer == positions.buffer && points.source == positions.source && length(points) == length(positions) || continue
+        line.ordering == 0 && is_drawn(core, scene, line) && is_thinned(core, scene, line) && return k
+    end
+    return 0
 end
 
 # Whether all points of a line have the same color and width, and no dashes.
 has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; !(has_array(plot, roles.color) || has_array(plot, roles.width) || has_array(plot, roles.pattern) || has_array(plot, roles.presence)))
 
+thinning_features(core::At{Core}, scene::At{Scene}, plot::At{Plot}, base::Features) =
+    base | (along_axes(plot_to_picture(scene, plot)) ? Features(0) : WORLD) | (features_of(core, plot) & VALUES)
+dense_line_features(core::At{Core}, plot::At{Plot}) = features_of(core, plot, WITH_FEWER_POINTS, false) | LISTED
+overflow_line_features(core::At{Core}, plot::At{Plot}) = features_of(core, plot, is_dense_2d_line(core, plot) ? NEWEST_FIRST : ALL_PIECES, false)
+dense_finds_features(core::At{Core}, plot::At{Plot}) = TESTS | BLOCKS | FINDS | THINNED | LISTED | FIRST | (features_of(core, plot) & VALUES)
+dense_tests_features(core::At{Core}, plot::At{Plot}) = TESTS | BLOCKS | THINNED | LISTED | FIRST | (is_dense_2d_line(core, plot) ? UNDER : NEAREST)
+dense_gate_features() = TESTS | BLOCKS | DROPS | FIRST | UNDER
+cull_features(core::At{Core}, plot::At{Plot}) = TESTS | BLOCKS | DROPS | FIRST | (plot.keeps_nearest ? NEAREST : Features(0))
+
 # ## What the computations need
 
-# Pieces are tested in groups of 1024, as in `lists.wgsl`.
-const TESTED = 1024
+# Pieces are tested in groups of 1024, as in `lists.wgsl`. Each unified `Block` takes 32 bytes.
+const TESTED, BOX_BYTES = 1024, 32
+const WAVE0_MAX, MOST_LISTED = 65_536, 2_097_152
 # How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
 points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 2048, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
 tiles(core::At{Core}) = (cld(core.size[1], TILE), cld(core.size[2], TILE))
-# The size of the buffer for the depths of the squares of the picture, with or without the nearest marker at each place.
-farthest_bytes(core::At{Core}, has_places::Bool) = 4 * (2 + (TILE_DEPTHS + (has_places ? 4 * TILE^2 : 0)) * prod(tiles(core)))
+# On Retina (px >= 1.5), one physical pixel is already <= 0.67 CSS px, saving 63.7 MB at 3024 x 1720.
+places_per_tile(core::At{Core}) = core.px >= 1.5f0 ? TILE^2 : 4 * TILE^2
+# The size of the buffer for the depths/transmittance of the scene-aligned coarse pyramid and 64x64 tiles, with or without the nearest marker/segment at each place.
+farthest_bytes(core::At{Core}, has_places::Bool) = 4 * (279 + (TILE_DEPTHS + (has_places ? places_per_tile(core) : 0)) * prod(tiles(core)))
 
-# The buffer takes up to 90 MB for a window of 3000 x 1700 pixels, so a figure has it only while it draws a plot in parts.
+# The buffer takes up to 90 MB at 1x (28 MB on Retina 2x, 7 MB without places) for 3000 x 1700, so a figure has it only while it draws a plot in parts or a dense-capable line.
 function needs_farthest(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
-        plot.exists && plot.way == IN_PARTS && is_drawn(core, figure.scenes[plot.scene], plot) && return true
+        plot.exists && (plot.way == IN_PARTS || is_dense_line(core, plot)) && is_drawn(core, figure.scenes[plot.scene], plot) && return true
     end
     return false
 end
 function drop_farthest!(core::At{Core})
     core.farthest_size == (0, 0) && return nothing
     drop_buffer!(core.commands, core.farthest)
+    drop_buffer!(core.commands, core.dispatch_hiz)
+    drop_buffer!(core.commands, core.dispatch_nearest)
     drop_group!(core.commands, core.farthest_group)
-    core.farthest_size, core.has_farthest_group, core.has_places, core.nearest_of = (0, 0), false, false, NOTHING
+    drop_group!(core.commands, core.farthest_coarse_group)
+    drop_group!(core.commands, core.farthest_under_group)
+    drop_group!(core.commands, core.farthest_under_coarse_group)
+    core.farthest_size, core.farthest_places, core.has_farthest_group, core.has_farthest_under_group, core.has_places, core.nearest_of = (0, 0), 0, false, false, false, NOTHING
     return nothing
 end
 
 function group_farthest!(core::At{Core})
-    core.has_farthest_group || group!(core.commands, core.farthest_group, farthest_pipeline!(core), Level(PICTURE_DEPTHS, 0), core.farthest)
-    core.has_farthest_group = true
+    if !core.has_farthest_group
+        group!(core.commands, core.farthest_group, farthest_pipeline!(core), Level(PICTURE_DEPTHS, 0), core.farthest)
+        group!(core.commands, core.farthest_coarse_group, farthest_pipeline!(core, SECOND), Level(PICTURE_DEPTHS, 0), core.farthest)
+        core.has_farthest_group = true
+    end
+    return nothing
+end
+function group_farthest_under!(core::At{Core})
+    if !core.has_farthest_under_group
+        group!(core.commands, core.farthest_under_group, farthest_pipeline!(core, UNDER), Level(NEWEST_COLORS, 0), core.farthest)
+        group!(core.commands, core.farthest_under_coarse_group, farthest_pipeline!(core, UNDER | SECOND), Level(NEWEST_COLORS, 0), core.farthest)
+        core.has_farthest_under_group = true
+    end
     return nothing
 end
 
-# Make the buffer for the depths of the squares of the picture. The plots in parts need new groups after that.
+# Make the buffer for the depths/transmittance of the scene. The plots in parts and dense-capable lines need new groups after that.
 function make_farthest!(core::At{Core}, figure::At{Figure}, plots::List{Int})
-    has_places = core.farthest_size == core.size && core.has_places
+    places = places_per_tile(core)
+    has_places = core.farthest_size == core.size && core.farthest_places == places && core.has_places
     for k in plots
-        has_places |= figure.plots[k].keeps_nearest
+        plot = figure.plots[k]
+        has_places |= plot.keeps_nearest || is_dense_3d_line(core, plot)
     end
-    core.farthest_size == core.size && core.has_places == has_places && return nothing
-    core.farthest_size, core.has_farthest_group, core.has_places, core.nearest_of = core.size, false, has_places, NOTHING
+    core.farthest_size == core.size && core.farthest_places == places && core.has_places == has_places && return nothing
+    core.farthest_size, core.farthest_places, core.has_farthest_group, core.has_farthest_under_group, core.has_places, core.nearest_of = core.size, places, false, false, has_places, NOTHING
     list = core.commands
     buffer!(list, core.farthest, farthest_bytes(core, has_places), STORAGE)
+    buffer!(list, core.dispatch_hiz, 16, STORAGE | INDIRECT)
+    buffer!(list, core.dispatch_nearest, 16, STORAGE | INDIRECT)
     for state in core.states, plot in state.plots
-        plot.changed |= plot.way == IN_PARTS
+        plot.changed |= plot.way == IN_PARTS || is_dense_line(core, plot)
     end
     for plot in figure.plots
-        plot.changed |= plot.way == IN_PARTS
+        plot.changed |= plot.way == IN_PARTS || is_dense_line(core, plot)
     end
     return nothing
 end
@@ -634,76 +707,155 @@ function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Feat
     return id
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
-list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST_BINDINGS)
-farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, sampled(core), (Binding(core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
+const LIST_BLOCKS_BINDINGS = (ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)..., Binding(READS_BUFFER, COMPUTING))
+const LIST_THINNED_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 6)
+list_pipeline!(core::At{Core}, features::Features = Features(0)) =
+    shared_pipeline!(core, LISTS, features, features & THINNED != 0 ? LIST_THINNED_BINDINGS : features & BLOCKS != 0 ? LIST_BLOCKS_BINDINGS : LIST_BINDINGS)
+farthest_pipeline!(core::At{Core}, features::Features = Features(0)) =
+    shared_pipeline!(core, FARTHEST, features | (features & UNDER != 0 ? Features(0) : sampled(core)),
+        (Binding(features & UNDER != 0 ? READS_TEXTURE : core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
 @noinline function make_lists!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
     list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
     count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
+    dense_line = is_dense_line(core, plot)
+    cull_scatter = is_cull_scatter(core, plot)
+    is_paired = plot.way == IN_PARTS && plot.holder != 0
     scene = core.figure.scenes[plot.scene]
     pixels = is_as_pixels(plot) ? shape_of(pixels_of(core, scene)) : 0
     is_sorted_now = plot.way == IN_PARTS && is_sorted(plot)
     count == selection.count && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated && return false
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
-    selection.block_source = (0, 0, 0)
+    selection.block_source = ntuple(_ -> 0, Val(7))
+    selection.dense_pipeline = selection.overflow_pipeline = UInt32(0)
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
-    ## In data coordinates, one box per group of 1024 points (2D) or pieces (3D and markers).
-    is_line && (numbers = 4 * cld(count, TESTED))
-    plot.way == IN_PARTS && KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && (numbers = 8 * cld(count, TESTED))
-    buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
-    buffer!(list, selection.lists[1], has_list ? 4 * (1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
-    buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
-    buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, 4 * numbers, STORAGE | READ_BACK)
+    listed = dense_line ? min(count, MOST_LISTED) : count
+    groups = cld(count, TESTED)
+    has_own_boxes = is_line || (plot.way == IN_PARTS && !is_paired && (with_boxes(core, plot, Features(0)) & BLOCKS) != 0)
+    buffer!(list, selection.bits, has_list ? 4 * (cull_scatter ? 67 : 66) * groups : 4, STORAGE)
+    buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
+    buffer!(list, selection.lists[2], dense_line ? 4 * (1 + listed) : plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
+    buffer!(list, selection.draws, is_line ? 112 : 40, STORAGE | INDIRECT | READ_BACK)
+    buffer!(list, selection.dispatch, cull_scatter ? 4 * (4 + groups) : dense_line ? 16 : 4, STORAGE | INDIRECT)
+    buffer!(list, selection.blocks, has_own_boxes ? BOX_BYTES * groups : 4 * numbers, STORAGE | READ_BACK)
     has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
+    dense_line && write_whole!(list, selection.dispatch, 0, (0, 1, 1, 0))
+    cull_scatter && write_whole!(list, selection.dispatch, 0, (groups, 1, 1, 0x80000002))
     return true
 end
 
 # Bring the groups up to date that decide which of its pieces are drawn.
 @noinline function update_selection!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     list, selection = core.commands, plot.selection
+    scene = core.figure.scenes[plot.scene]
     corners = corners_of(core, plot, kind)
-    write_whole!(list, selection.draws, 0, (corners,))
-    write_whole!(list, selection.draws, 20, (corners,))
-    group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
+    if is_dense_line(core, plot)
+        dense_f = dense_line_features(core, plot)
+        overflow_f = overflow_line_features(core, plot)
+        dense_corners = corners_of(core, plot, kind, dense_f)
+        overflow_corners = corners_of(core, plot, kind, overflow_f)
+        write_whole!(list, selection.draws, 0, (
+            dense_corners, 0, 0, 0, 0,
+            dense_corners, 0, 0, 0, 0,
+            dense_corners, 0, 0, 0, 0,
+            overflow_corners, 0, 0, 0, 0,
+            max(count_pieces(core, plot) - 1, 0), 0, 0, 0,
+            0, 1, 1, 0,
+        ))
+        group!(list, selection.list_group, list_pipeline!(core, THINNED), selection.bits, selection.lists..., selection.draws, core.dispatch_hiz, core.dispatch_nearest)
+        selection.dense_pipeline = pipeline_for!(core, plot, kind, kind.shader, dense_f)
+        group!(list, selection.rest, selection.dense_pipeline, resources!(core, plot, kind, dense_f, 1))
+        selection.overflow_pipeline = pipeline_for!(core, plot, kind, kind.shader, overflow_f)
+        group!(list, selection.overflow_group, selection.overflow_pipeline, resources!(core, plot, kind, overflow_f, 1))
+        tests_f = dense_tests_features(core, plot)
+        group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests_f), resources!(core, plot, kind, tests_f))
+        if is_dense_2d_line(core, plot)
+            gate_f = dense_gate_features()
+            group!(list, selection.cull_group, pipeline_for!(core, plot, kind, kind.shader, gate_f), resources!(core, plot, kind, gate_f))
+        else
+            finds_f = dense_finds_features(core, plot)
+            group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, finds_f), resources!(core, plot, kind, finds_f))
+        end
+    else
+        write_whole!(list, selection.draws, 0, (corners,))
+        write_whole!(list, selection.draws, 20, (corners,))
+        if is_cull_scatter(core, plot)
+            group!(list, selection.list_group, list_pipeline!(core, BLOCKS), selection.bits, selection.lists..., selection.draws, selection.dispatch)
+        else
+            group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
+        end
+    end
     if is_as_pixels(plot)
         step = pixel_features(core, plot) | FIRST
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
     elseif plot.way == WITH_FEWER_POINTS
-        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
-        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
+        block_f = thinning_features(core, scene, plot, BLOCKS)
+        choose_f = thinning_features(core, scene, plot, CHOOSES)
+        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, block_f), resources!(core, plot, kind, block_f))
+        group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, choose_f), resources!(core, plot, kind, choose_f))
     else
-        tests = test_features(plot, features)
-        visibility = with_boxes(plot, tests)
-        if visibility & BLOCKS != 0
-            had_boxes = selection.block_source[1] != 0
-            refresh_blocks!(core, plot) && had_boxes && clear!(list, selection.blocks)
-        end
-        group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, visibility), resources!(core, plot, kind, visibility))
-        plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
-        plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
-        is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS), resources!(core, plot, kind, tests | SORTS))
-        group!(list, selection.rest, plot.pipeline, resources!(core, plot, kind, features, 2))
+        ## Paired scatter binds after all lines have allocated their `blocks` buffer: see `bind_paired!`.
+        plot.holder != 0 && return nothing
+        bind_in_parts!(core, plot, kind, features)
     end
     return nothing
 end
-test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | TRANSPARENCY) | (plot.keeps_nearest ? NEAREST : Features(0))
-find_features(core::At{Core}, plot::At{Plot}, tests::Features) = with_boxes(plot, tests) | FINDS | features_of(core, plot) & VALUES
 
-# A box can reject a whole group only if all pieces have a known reach in pixels. Otherwise keep testing each piece as usual.
-function with_boxes(plot::At{Plot}, tests::Features)
+function bind_in_parts!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
+    list, selection = core.commands, plot.selection
+    tests = test_features(core, plot, features)
+    visibility = with_boxes(core, plot, tests)
+    if visibility & BLOCKS != 0 && plot.holder == 0
+        had_boxes = selection.block_source[1] != 0
+        refresh_blocks!(core, plot) && had_boxes && clear!(list, selection.blocks)
+    end
+    group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, visibility), resources!(core, plot, kind, visibility))
+    plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
+    plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
+    if is_cull_scatter(core, plot)
+        cull_f = cull_features(core, plot)
+        group!(list, selection.cull_group, pipeline_for!(core, plot, kind, kind.shader, cull_f), resources!(core, plot, kind, cull_f))
+    end
+    is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, sort_features(core, plot, tests)), resources!(core, plot, kind, sort_features(core, plot, tests)))
+    group!(list, selection.rest, plot.pipeline, resources!(core, plot, kind, features, 2))
+    return nothing
+end
+
+# Bind paired scatter plots after all lines in the frame have created their `blocks` buffers.
+@noinline function bind_paired!(core::At{Core})
+    figure = core.figure
+    for i in figure.order, k in figure.scenes[i].plots
+        scene, plot = figure.scenes[i], figure.plots[k]
+        plot.way == IN_PARTS && plot.holder != 0 && is_drawn(core, scene, plot) || continue
+        line = figure.plots[plot.holder]
+        (plot.changed || line.changed || plot.selection.is_outdated) || continue
+        bind_in_parts!(core, plot, KINDS[plot.kind], features_of(core, plot))
+    end
+    return nothing
+end
+
+test_features(core::At{Core}, plot::At{Plot}, features::Features) =
+    TESTS | features & (CUT | TRANSPARENCY) | (plot.keeps_nearest ? NEAREST : Features(0)) | (is_cull_scatter(core, plot) ? LISTED : Features(0))
+sort_features(core::At{Core}, plot::At{Plot}, tests::Features) =
+    tests | SORTS | (is_cull_scatter(core, plot) ? BLOCKS : Features(0))
+find_features(core::At{Core}, plot::At{Plot}, tests::Features) = with_boxes(core, plot, tests) | FINDS | features_of(core, plot) & VALUES
+
+# A box can reject a whole group only if all pieces have a known reach. Otherwise keep testing each piece as usual.
+function with_boxes(core::At{Core}, plot::At{Plot}, tests::Features)
     kind = KINDS[plot.kind]
     r = kind.roles
     has_array(plot, r.position) || return tests
     kind.pieces == EACH_SEGMENT && !has_array(plot, r.width) && return tests | BLOCKS
-    kind.pieces == EACH_POINT && space_of(plot, r.markerspace) == PIXELS && value_of(plot, kind, r.transform_marker) == 0 || return tests
+    kind.pieces == EACH_POINT && value_of(plot, kind, r.transform_marker) == 0 || return tests
+    space = space_of(plot, r.markerspace)
+    (space == PIXELS || (space == 0 && !has_perspective(camera(core.figure.scenes[plot.scene], 0)))) || return tests
     (has_array(plot, r.size) || has_array(plot, r.offset) || has_array(plot, r.marker_offset)) && return tests
     return tests | BLOCKS
 end
@@ -726,9 +878,11 @@ end
 const PIXELS = 1   # as in `Scene` in `common.wgsl`
 
 @noinline function drop_selection!(list, selection::At{Selection})
-    foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
-    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.rest))
+    foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws, selection.dispatch))
+    foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.cull_group, selection.rest, selection.overflow_group))
     selection.count = 0
+    selection.was_thinned = selection.was_dense = false
+    selection.dense_pipeline = selection.overflow_pipeline = UInt32(0)
     return nothing
 end
 
@@ -745,23 +899,49 @@ end
 # ## The computations
 
 # Turn the bits of a plot into its lists.
-function dispatch_lists!(core::At{Core}, selection::At{Selection})
+function dispatch_lists!(core::At{Core}, selection::At{Selection}, features::Features = Features(0))
     groups = cld(selection.count, TESTED)
+    pipe = list_pipeline!(core, features)
     for (step, count) in enumerate((cld(groups, 32), 1, groups))
         ## `sort_visible!` writes the list.
         step == 3 && selection.is_sorted && break
-        dispatch!(core.commands, list_pipeline!(core), selection.list_group, count, step)
+        dispatch!(core.commands, pipe, selection.list_group, count, step)
     end
     return nothing
 end
 
-# Bounds live in data coordinates. Zoom, style and plot order only affect the query.
-# A transition can rewrite its interpolated positions without replacing the array.
+function attr_place(kind::At{<:Kind}, target::UInt64)
+    for i in 1:length(kind.attributes)
+        key(kind.attributes[i]) == target && return 4 * place(kind, i)
+    end
+    return 0
+end
+
+# Bounds live in data coordinates. For single-color lines, style changes do not invalidate them.
+# For multi-color lines, color array changes or colorrange/clip changes invalidate uniformity flags.
 function refresh_blocks!(core::At{Core}, plot::At{Plot})
-    number = Int(plot.arrays[KINDS[plot.kind].roles.position])
-    positions = core.figure.arrays[number]
-    source = (number, positions.made, positions.given)
-    positions.is_between || plot.selection.block_source != source || return false
+    kind = KINDS[plot.kind]
+    pos_num = Int(plot.arrays[kind.roles.position])
+    positions = core.figure.arrays[pos_num]
+    col_num = col_made = col_given = col_key = 0
+    col_between = false
+    if plot.way == WITH_FEWER_POINTS && has_array(plot, kind.roles.color)
+        col_num = Int(plot.arrays[kind.roles.color])
+        colors = core.figure.arrays[col_num]
+        col_made, col_given, col_between = colors.made, colors.given, colors.is_between
+        if features_of(core, plot) & VALUES != 0
+            k = UInt64(kind.roles.colormap == 0 ? 0 : Int(plot.arrays[kind.roles.colormap]))
+            cr = attr_place(kind, name"colorrange")
+            k = mixed(k, UInt64(reinterpret(UInt32, plot.values[cr + 1])) | (UInt64(reinterpret(UInt32, plot.values[cr + 2])) << 32))
+            lc = attr_place(kind, name"lowclip")
+            hc = attr_place(kind, name"highclip")
+            nc = attr_place(kind, name"nan_color")
+            bits_a = (plot.values[lc + 4] > 0 ? 1 : 0) | (plot.values[hc + 4] > 0 ? 2 : 0) | (plot.values[nc + 4] > 0 ? 4 : 0)
+            col_key = Int(mixed(k, bits_a % UInt64) & UInt64(typemax(Int)))
+        end
+    end
+    source = (pos_num, positions.made, positions.given, col_num, col_made, col_given, col_key)
+    positions.is_between || col_between || plot.selection.block_source != source || return false
     plot.selection.block_source = source
     return true
 end
@@ -769,37 +949,110 @@ end
 # A translation preserves distances to straight runs. Compare with the view that
 # chose the points, so that a series of small pans cannot go past its margin.
 function reuse_points!(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    is_dense_line(core, plot) && return false
     whole = place(core, scene.area)
     seen = on_screen(core, whole)
     m = cut(plot_to_picture(scene, plot), whole, seen)
     w, h = Float64(seen[3]), Float64(seen[4])
+    if !along_axes(plot_to_picture(scene, plot))
+        ## In 3D, reuse only when the exact projection-model-viewport matrix didn't change.
+        h1 = UInt64(0)
+        for k in 1:16
+            h1 = mixed(h1, UInt64(reinterpret(UInt32, Float32(m[k]))))
+        end
+        view = (reinterpret(Float64, h1), -1.0, w, h, 0.0, 0.0, Float64(core.px))
+        if !plot.changed && view == plot.selection.line_view
+            return true
+        end
+        plot.selection.line_view = view
+        return false
+    end
     view = (m[1], m[6], w, h, m[13], m[14], Float64(core.px))
     old = plot.selection.line_view
-    if !plot.changed && m[1] == old[1] && m[6] == old[2] && w == old[3] && h == old[4] && core.px == old[7]
+    if !plot.changed && old[2] != -1.0 && abs(m[1] - old[1]) <= 1.0e-5 * abs(old[1]) && abs(m[6] - old[2]) <= 1.0e-5 * abs(old[2]) && w == old[3] && h == old[4] && core.px == old[7]
         ## sides_of in thinning.wgsl includes an extra tile on each side.
         ## In clip coordinates a screen spans two units, so this allows half
-        ## a tile of movement and leaves room for rounding on the card.
+        ## a tile of movement and leaves room for scale drift and rounding on the card.
         shift = max(w * abs(m[13] - old[5]), h * abs(m[14] - old[6]))
+        drift = 0.5 * max(w * abs(m[1] - old[1]) / max(abs(old[1]), 1.0e-30), h * abs(m[6] - old[2]) / max(abs(old[2]), 1.0e-30))
         rounding = eps(Float32) * max(w * abs(m[13]), h * abs(m[14]))
-        shift + rounding <= TILE && return true
+        shift + drift + rounding <= TILE && return true
     end
     plot.selection.line_view = view
     return false
 end
 
-# Choose the points of each large line that changed or moved on the screen.
+# Choose the points of each large line that changed or moved on the screen, phase-batched across lines.
 @noinline function choose_points!(core::At{Core})
+    figure, list, chosen = core.figure, core.commands, empty!(core.group_plots)
+    for i in figure.order, k in figure.scenes[i].plots
+        scene, plot = figure.scenes[i], figure.plots[k]
+        plot.way == WITH_FEWER_POINTS && is_drawn(core, scene, plot) || continue
+        needs = scene.changed || plot.changed
+        if !needs && is_dense_line(core, plot)
+            for j in figure.order
+                other = figure.scenes[j]
+                other.group == scene.group && is_shown(core, other) || continue
+                if other.changed
+                    needs = true
+                    break
+                end
+                for m in other.plots
+                    if figure.plots[m].changed
+                        needs = true
+                        break
+                    end
+                end
+                needs && break
+            end
+        end
+        if !needs
+            is_dense_line(core, plot) && write_whole!(list, plot.selection.dispatch, 0, (0,))
+            continue
+        end
+        reuse_points!(core, scene, plot) && continue
+        push!(chosen, refresh_blocks!(core, plot) ? -k : k)
+    end
+    isempty(chosen) && return nothing
+    compute!(list)
+    ## Phase 1: build bounds for lines whose positions/colors changed.
+    for entry in chosen
+        entry < 0 || continue
+        plot = figure.plots[-entry]
+        scene, kind, selection = figure.scenes[plot.scene], KINDS[plot.kind], plot.selection
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, thinning_features(core, scene, plot, BLOCKS)), selection.block_group, cld(selection.count, TESTED))
+    end
+    ## Phase 2: simplify all lines.
+    for entry in chosen
+        plot = figure.plots[abs(entry)]
+        scene, kind, selection = figure.scenes[plot.scene], KINDS[plot.kind], plot.selection
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, thinning_features(core, scene, plot, CHOOSES)), selection.test, cld(selection.count, 64points_in_part(selection.count)))
+    end
+    ## Phase 3-5: COUNT, ADD, WRITE across all lines.
+    for step in 1:3, entry in chosen
+        plot = figure.plots[abs(entry)]
+        selection = plot.selection
+        groups = cld(selection.count, TESTED)
+        pipe = list_pipeline!(core, is_dense_line(core, plot) ? THINNED : Features(0))
+        dispatch!(list, pipe, selection.list_group, step == 1 ? cld(groups, 32) : step == 2 ? 1 : groups, step)
+    end
+    for entry in chosen
+        plot = figure.plots[abs(entry)]
+        is_dense_line(core, plot) && copy!(list, plot.selection.draws, 96, plot.selection.dispatch, 12)
+    end
+    return nothing
+end
+
+# Run single-workgroup block culler for large block-culled scatter plots right after line bounds are ready.
+@noinline function cull_blocks!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
-        plot.way == WITH_FEWER_POINTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
-        reuse_points!(core, scene, plot) && continue
+        is_cull_scatter(core, plot) && is_drawn(core, scene, plot) || continue
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
-        refresh_blocks!(core, plot) && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, TESTED))
-        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, 64points_in_part(selection.count)))
-        dispatch_lists!(core, selection)
+        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, cull_features(core, plot)), selection.cull_group, 1)
     end
     return nothing
 end
@@ -808,7 +1061,7 @@ end
 
 # Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
 # can have no depth: see `choose_ways!`.
-can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) &&
+can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && (count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) || plot.selection.was_thinned) &&
     (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
@@ -871,7 +1124,7 @@ end
         for k in scene.plots
             plot = figure.plots[k]
             is_in(group, scene, plot) && is_in(MIXING_PASS, core, plot) && is_drawn(core, scene, plot) || continue
-            if plot.way != NEWEST_FIRST
+            if !uses_newest(core, plot)
                 before = 0
                 continue
             end
@@ -895,7 +1148,7 @@ end
     end
     size = core.rounds > 0 ? core.size : (0, 0)
     size == core.newest_size && return nothing
-    core.newest_size, core.newest_figure = size, At{Figure}(0)
+    core.newest_size, core.newest_figure, core.has_farthest_under_group = size, At{Figure}(0), false
     if core.rounds == 0
         drop_texture!(list, NEWEST_COLORS)
         drop_texture!(list, NEWEST_COUNTERS)
@@ -926,12 +1179,36 @@ function is_next(core::At{Core}, group::Group, one::At{Plot}, other::At{Plot})
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
-            plot.way != NEWEST_FIRST && is_in(group, scene, plot) && is_drawn(core, scene, plot) && first < layer_of(plot) < last &&
+            !uses_newest(core, plot) && is_in(group, scene, plot) && is_drawn(core, scene, plot) && first < layer_of(plot) < last &&
                 !is_empty(overlap(shown_part(core, scene), shown_part(core, own))) && return false
         end
     end
     return true
 end
+function update_under_pyramid!(core::At{Core}, force::Bool)
+    list, (columns, rows) = core.commands, tiles(core)
+    compute!(list)
+    if force
+        dispatch!(list, farthest_pipeline!(core, UNDER), core.farthest_under_group, columns, rows, 1)
+        dispatch!(list, farthest_pipeline!(core, UNDER | SECOND), core.farthest_under_coarse_group, 16, 16, 1)
+        dispatch!(list, farthest_pipeline!(core, UNDER | THIRD), core.farthest_under_coarse_group, 1, 1, 1)
+    else
+        dispatch_indirect!(list, farthest_pipeline!(core, UNDER), core.farthest_under_group, core.dispatch_hiz)
+        dispatch_indirect!(list, farthest_pipeline!(core, UNDER | SECOND), core.farthest_under_coarse_group, core.dispatch_hiz)
+        dispatch_indirect!(list, farthest_pipeline!(core, UNDER | THIRD), core.farthest_under_coarse_group, core.dispatch_hiz)
+    end
+    return nothing
+end
+
+@noinline function write_scene_rect!(core::At{Core}, scene::At{Scene})
+    sx, sy, sw, sh = overlap(on_screen(core, place(core, scene.shown)), (0, 0, core.size...))
+    write_whole!(core.commands, core.farthest, 4, (
+        reinterpret(UInt32, Float32(sx)), reinterpret(UInt32, Float32(sy)),
+        reinterpret(UInt32, Float32(max(sw, 1))), reinterpret(UInt32, Float32(max(sh, 1))),
+    ))
+    return nothing
+end
+
 # Draw the plots of a round on their texture, the last plot first. If the frame has only one round, the texture keeps the plots of all scenes that
 # look the same as in the last frame.
 @noinline function draw_round!(core::At{Core}, round::Int)
@@ -955,21 +1232,43 @@ end
         keeps = false
     end
     core.newest_figure = core.rounds == 1 ? figure : At{Figure}(0)
-    empties, before, pieces = !keeps, 0, 0
+    empties, before, pieces, in_pass = !keeps, 0, 0, false
     for i in figure.order
-        scene, most = figure.scenes[i], 0
+        scene, most, has_dense_2d = figure.scenes[i], 0, false
         keeps && !scene.is_outdated && continue
         for k in scene.plots
-            figure.plots[k].round == round && (most = max(most, most_layers(core, figure.plots[k])))
+            plot = figure.plots[k]
+            plot.round == round || continue
+            most = max(most, most_layers(core, plot))
+            has_dense_2d |= is_dense_2d_line(core, plot)
         end
         most > 0 || continue
         ## The counters start again for each axis, unless they start at the same number.
-        starts, first = !counts || most == before ? nothing : most, true
+        starts, first, has_prior, wrote_since = !counts || most == before ? nothing : most, true, false, false
+        if has_dense_2d
+            group_farthest_under!(core)
+            write_scene_rect!(core, scene)
+            write_whole!(list, core.farthest, 4 * 277, (reinterpret(UInt32, 1.0f0),))
+            in_pass = false
+        end
         for n in length(scene.plots):-1:1
             plot = figure.plots[scene.plots[n]]
             plot.round == round || continue
-            count = count_pieces(core, plot)
-            if before == 0 || starts !== nothing || pieces + count > MOST_AT_ONCE
+            kind = KINDS[plot.kind]
+            dense_plot = is_dense_2d_line(core, plot)
+            count = dense_plot ? 0 : count_pieces(core, plot)
+            if dense_plot && has_prior
+                if wrote_since
+                    update_under_pyramid!(core, true)
+                    in_pass = wrote_since = false
+                elseif in_pass
+                    compute!(list)
+                    in_pass = false
+                end
+                compute!(list)
+                dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, dense_gate_features()), plot.selection.cull_group, 1)
+            end
+            if !in_pass || before == 0 || starts !== nothing || (!dense_plot && pieces + count > MOST_AT_ONCE)
                 colors = Attachment(NEWEST_COLORS, empties, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
                 if starts !== nothing
                     render!(list, colors; depth = NEWEST_COUNTERS, far = starts)
@@ -977,16 +1276,40 @@ end
                     counts ? render!(list, colors; depth = NEWEST_COUNTERS) : render!(list, colors)
                 end
                 viewport!(core, scene)
-                starts, empties, before, pieces = nothing, false, most, 0
+                starts, empties, before, pieces, in_pass = nothing, false, most, 0, true
             elseif first
                 viewport!(core, scene)
             end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
-            ## Some markers have a square that counts: see `shapes.wgsl`.
-            draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
-            first, pieces = false, pieces + count
+            if dense_plot
+                draw_indirect!(list, plot.pipeline, plot.group, plot.selection.draws, has_prior ? 20 : 0)
+                ## Wave 1: update `min_alpha` pyramid (gated on `dispatch_hiz`), cull remaining segments, compact newest-first, draw.
+                update_under_pyramid!(core, false)
+                dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, dense_tests_features(core, plot)), plot.selection.sort_group, plot.selection.dispatch)
+                dispatch_indirect!(list, list_pipeline!(core, THINNED | SECOND | FIRST), plot.selection.list_group, plot.selection.dispatch)
+                dispatch!(list, list_pipeline!(core, THINNED | SECOND), plot.selection.list_group, 1, 2)
+                dispatch_indirect!(list, list_pipeline!(core, THINNED | SECOND | THIRD), plot.selection.list_group, plot.selection.dispatch)
+                colors = Attachment(NEWEST_COLORS, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0))
+                counts ? render!(list, colors; depth = NEWEST_COUNTERS) : render!(list, colors)
+                viewport!(core, scene)
+                in_pass = true
+                draw_indirect!(list, plot.selection.dense_pipeline, plot.selection.rest, plot.selection.draws, 40)
+                draw_indirect!(list, plot.selection.overflow_pipeline, plot.selection.overflow_group, plot.selection.draws, 60)
+            else
+                ## Some markers have a square that counts: see `shapes.wgsl`.
+                draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)
+                pieces += count
+            end
+            first, has_prior, wrote_since = false, true, true
         end
-        counts && draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
+        if counts
+            if !in_pass
+                render!(list, Attachment(NEWEST_COLORS, false, (0.0f0, 0.0f0, 0.0f0, 0.0f0)); depth = NEWEST_COUNTERS)
+                viewport!(core, scene)
+                in_pass = true
+            end
+            draw!(list, marking_pipeline!(core, false), NO_GROUP, 3)
+        end
         scene.is_outdated = false
     end
     return nothing
@@ -1069,13 +1392,20 @@ end
 end
 
 # Find the nearest marker for each place, and whether a place has several colors.
-function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
+function find_nearest!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, use_indirect::Bool = false)
     core.nearest_of = plot.selection.bits
     list, (columns, rows) = core.commands, tiles(core)
-    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows, 2)
-    dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
-    has_array(plot, kind.roles.color) &&
-        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
+    if use_indirect
+        dispatch_indirect!(list, farthest_pipeline!(core), core.farthest_group, core.dispatch_nearest)
+        dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, plot.selection.dispatch)
+        has_array(plot, kind.roles.color) &&
+            dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, plot.selection.dispatch)
+    else
+        dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows, 2)
+        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
+        has_array(plot, kind.roles.color) &&
+            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features | MIXES), plot.selection.block_group, cld(plot.selection.count, TESTED))
+    end
     return nothing
 end
 
@@ -1092,33 +1422,121 @@ end
             started || compute!(list)
             started = true
             kind = KINDS[plot.kind]
-            tests = test_features(plot, features_of(core, plot))
-            find_nearest!(core, plot, kind, find_features(core, plot, tests))
+            tests = test_features(core, plot, features_of(core, plot))
+            cull = is_cull_scatter(core, plot)
+            find_nearest!(core, plot, kind, find_features(core, plot, tests), cull)
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), plot.selection.drop_group, cld(plot.selection.count, TESTED))
         end
     end
     return nothing
 end
 
-# Find the hidden pieces of the plots of a group in the picture so far.
+# Find the hidden pieces of the plots of a group in the picture so far, phase-batched across plots.
 @noinline function test_pieces!(core::At{Core}, group::Group)
     figure, list, (columns, rows) = core.figure, core.commands, tiles(core)
-    compute!(list)
-    dispatch!(list, farthest_pipeline!(core), core.farthest_group, columns, rows)
+    parts = empty!(core.group_plots)
+    has_dense = false
+    scene_idx = 0
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
-            plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
-            kind = KINDS[plot.kind]
-            tests = test_features(plot, features_of(core, plot))
-            plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, plot, kind, find_features(core, plot, tests))
-            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, with_boxes(plot, tests)), plot.selection.test, cld(plot.selection.count, TESTED))
-            dispatch_lists!(core, plot.selection)
-            is_sorted(plot) && sort_visible!(core, plot, kind, tests)
+            is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
+            plot.way == IN_PARTS && (push!(parts, k); scene_idx == 0 && (scene_idx = i))
+            is_dense_3d_line(core, plot) && (has_dense = true; scene_idx == 0 && (scene_idx = i))
         end
     end
+    group_farthest!(core)
+    if scene_idx > 0
+        write_scene_rect!(core, figure.scenes[scene_idx])
+    else
+        write_whole!(list, core.farthest, 4, (0, 0, 0, 0))
+    end
+    compute!(list)
+    dispatch_indirect!(list, farthest_pipeline!(core), core.farthest_group, core.dispatch_hiz)
+    dispatch_indirect!(list, farthest_pipeline!(core, SECOND), core.farthest_coarse_group, core.dispatch_hiz)
+    dispatch_indirect!(list, farthest_pipeline!(core, THIRD), core.farthest_coarse_group, core.dispatch_hiz)
+    ## Run IN_PARTS plots (scatter, meshes, segments) before dense lines reuse `farthest` places.
+    ## Keep each plot's `find_nearest!` paired with its `TESTS` dispatch so multiple `keeps_nearest` plots do not clobber each other.
+    for k in parts
+        plot = figure.plots[k]
+        kind = KINDS[plot.kind]
+        tests = test_features(core, plot, features_of(core, plot))
+        cull = is_cull_scatter(core, plot)
+        plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, plot, kind, find_features(core, plot, tests), cull)
+        vis = with_boxes(core, plot, tests)
+        if cull
+            dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, vis), plot.selection.test, plot.selection.dispatch)
+        else
+            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, vis), plot.selection.test, cld(plot.selection.count, TESTED))
+        end
+    end
+    for step in 1:3, k in parts
+        plot = figure.plots[k]
+        selection = plot.selection
+        step == 3 && selection.is_sorted && continue
+        groups = cld(selection.count, TESTED)
+        if is_cull_scatter(core, plot)
+            if step == 2
+                dispatch!(list, list_pipeline!(core, BLOCKS), selection.list_group, 1, 2)
+            else
+                dispatch_indirect!(list, list_pipeline!(core, BLOCKS | (step == 1 ? FIRST : THIRD)), selection.list_group, selection.dispatch)
+            end
+        else
+            dispatch!(list, list_pipeline!(core), selection.list_group, step == 1 ? cld(groups, 32) : step == 2 ? 1 : groups, step)
+        end
+    end
+    for step in 1:3, k in parts
+        plot = figure.plots[k]
+        is_sorted(plot) || continue
+        kind = KINDS[plot.kind]
+        tests = test_features(core, plot, features_of(core, plot))
+        selection = plot.selection
+        groups = cld(selection.count, TESTED)
+        if is_cull_scatter(core, plot)
+            sf = sort_features(core, plot, tests)
+            if step == 2
+                dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, sf), selection.sort_group, 1, 2)
+            else
+                dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, sf | (step == 1 ? FIRST : THIRD)), selection.sort_group, selection.dispatch)
+            end
+        else
+            sf = sort_features(core, plot, tests)
+            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, sf), selection.sort_group, step == 2 ? 1 : groups, step)
+        end
+    end
+    has_dense || return nothing
+    ## Phase-batched dense-line Hi-Z + short-segment dedup (one shared clear across all dense 3D/hard lines!).
+    dense = empty!(core.group_plots)
+    for i in figure.order
+        scene = figure.scenes[i]
+        scene.group == group.scene || continue
+        for k in scene.plots
+            plot = figure.plots[k]
+            is_dense_3d_line(core, plot) && is_in(group, scene, plot) && is_drawn(core, scene, plot) && push!(dense, k)
+        end
+    end
+    dispatch_indirect!(list, farthest_pipeline!(core), core.farthest_group, core.dispatch_nearest)
+    for k in dense
+        plot = figure.plots[k]
+        kind = KINDS[plot.kind]
+        dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, dense_finds_features(core, plot)), plot.selection.drop_group, plot.selection.dispatch)
+    end
+    for k in dense
+        plot = figure.plots[k]
+        kind = KINDS[plot.kind]
+        dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, dense_tests_features(core, plot)), plot.selection.sort_group, plot.selection.dispatch)
+    end
+    for step in 1:3, k in dense
+        selection = figure.plots[k].selection
+        if step == 2
+            dispatch!(list, list_pipeline!(core, THINNED | SECOND), selection.list_group, 1, 2)
+        else
+            dispatch_indirect!(list, list_pipeline!(core, THINNED | SECOND | (step == 1 ? FIRST : THIRD)), selection.list_group, selection.dispatch)
+        end
+    end
+    core.nearest_of = NOTHING
     return nothing
 end
 

@@ -205,19 +205,48 @@ fn corner_of(i: u32, number: u32) -> Corner {
 // Where the pieces are, for `hidden.wgsl`.
 const PIECE_CORNERS = 4u;
 //#if BLOCKS
+fn has_next_point() -> bool { return false; }
 fn group_points(first: u32, end: u32) -> vec2u { return vec2u(first, end); }
-// For markers in pixel space, a rotation can turn any corner towards the edge of the view. Include the stroke, glow and rounding.
+// A rotation can turn any corner towards the edge of the view. Works for both pixel-space and orthographic data-space markers.
 fn group_reach() -> vec2f {
   let shift = length(plot.scale * plot.marker_offset);
   let size = length(plot.scale.xy * plot.offset) + length(plot.scale.xy * plot.size);
   let room = 2 + scene.px * (max(plot.strokewidth, 0) + max(plot.glowwidth, 0));
-  let pixels = scene.to_clip[1];
-  return 0.5 * scene.size * abs(vec2f(pixels[0].x, pixels[1].y)) * (shift + size) + 2 * room;
+  let cam = transpose(scene.to_clip[u32(plot.markerspace)]);
+  return 0.5 * scene.size * (shift + size) * vec2f(length(cam[0].xyz), length(cam[1].xyz)) + 2 * room;
+}
+fn group_depth_reach() -> f32 {
+  let shift = length(plot.scale * plot.marker_offset);
+  let size = length(plot.scale.xy * plot.offset) + length(plot.scale.xy * plot.size);
+  let cam = transpose(scene.to_clip[u32(plot.markerspace)]);
+  return 0.5 * (shift + size) * length(cam[2].xyz);
 }
 //#end
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
 fn piece_reach(piece: u32) -> f32 { return 0; }
+// Whether the marker surely lies outside of the scene, from its point and how far it can reach. After a zoom that holds for most markers, and is found faster than their corners.
+fn is_out_of_view(piece: u32) -> bool {
+  let at = to_clip(position_at(piece));
+  let camera = transpose(scene.to_clip[u32(plot.markerspace)]);
+  let reach = length(plot.scale) * (length(marker_offset_at(piece)) + length(offset_at(piece)) + length(size_at(piece)));
+  // The stroke, the glow and the soft edge.
+  let room = 2 * (2 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth)) / scene.size;
+  let edge = at.w * (1 + room + reach * vec2f(length(camera[0].xyz), length(camera[1].xyz)));
+  // In perspective, the size of a marker in the units of the data depends on its corners.
+  return plot.transform_marker == 0 && all(camera[3].xyz == vec3f(0)) && at.w > 1e-5 && any(abs(at.xy) > edge);
+}
+fn center_at(piece: u32) -> vec4f {
+  if (is_out_of_view(piece)) { return vec4f(0); }
+  let corner = corner_of(piece, 0);
+  let a = corner.at;
+  let b = piece_corner(piece, 3);
+  if (!(a.w > 1e-5)) { return vec4f(0); }
+  // Many markers in one pixel, each smaller than a pixel, cover more of it together than a few of them do.
+  if (min(corner.pixels.x, corner.pixels.y) * plot.filled < 2) { return vec4f(0); }
+  let place = (vec2f(0.25, -0.25) * (a.xy + b.xy) / a.w + 0.5) * scene.size;
+  return vec4f(place, a.z / a.w, 1);
+}
 //#else
 //#if SOLID
 @fragment fn fs(in: Corner) -> Painted {
