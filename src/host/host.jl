@@ -187,9 +187,9 @@ function run_next!(host::At{Runner})
         drop_buffer!(host, id!(host))
     elseif operation == ViewerCore.TEXTURE
         id, width, height, depth, kind = id!(host), number!(host), number!(host), number!(host), next!(words, ViewerCore.Format)
-        samples, usage, levels = number!(host), number!(host) & (0xffff | ViewerCore.ONE_PASS), number!(host)
+        samples, usage, levels = number!(host), number!(host), number!(host)
         drop_texture!(host, id)
-        put!(host.textures, id % UInt64, address(open_texture!(host.region, host.card, width, height, format(host, kind); depth, samples, usage, levels)) % Int)
+        put!(host.textures, id % UInt64, address(open_texture!(host.region, host.card, width, height, format(host, kind); depth, samples, usage = usage & 0xffff, levels, is_lost = usage & ViewerCore.ONE_PASS != 0)) % Int)
     elseif operation == ViewerCore.DROP_TEXTURE
         drop_texture!(host, id!(host))
     elseif operation == ViewerCore.RENDER_PIPELINE || operation == ViewerCore.COMPUTE_PIPELINE
@@ -536,7 +536,7 @@ function start_drawing!(host::At{Runner})
         format == C.WGPUTextureFormat_Stencil8 ?
         make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), stencilLoadOp = started, stencilStoreOp = C.WGPUStoreOp_Store, stencilClearValue = unsafe_trunc(UInt32, far)) :
         make(C.WGPURenderPassDepthStencilAttachment; view = target_view(host, depth), depthLoadOp = started,
-            depthStoreOp = depth != ViewerCore.NOTHING && C.wgpuTextureGetUsage(texture(host, depth).handle) & ViewerCore.ONE_PASS != 0 ? C.WGPUStoreOp_Discard : C.WGPUStoreOp_Store, depthClearValue = far)
+            depthStoreOp = depth != ViewerCore.NOTHING && texture(host, depth).is_lost ? C.WGPUStoreOp_Discard : C.WGPUStoreOp_Store, depthClearValue = far)
     description = make(C.WGPURenderPassDescriptor; colorAttachmentCount = length(colors), colorAttachments = pointer_to(colors),
         depthStencilAttachment = depth == ViewerCore.NOTHING ? Ptr{C.WGPURenderPassDepthStencilAttachment}(0) : given!(host, depths))
     has_fault(host.card) || (host.drawing = C.wgpuCommandEncoderBeginRenderPass(encoder!(host), given!(host, description)))
