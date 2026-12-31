@@ -120,6 +120,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .touch { display: none; }
 @media (pointer: coarse) { .touch { display: block; } .mouse { display: none; } .wide > .touch { padding: 8px var(--side) 0; } }
 #show .card p { margin-top: 10px; max-width: 24em; text-wrap: balance; }
+#show .stage:not(.blob-step) .card .hint { visibility: hidden; }
 /* How to move a figure. */
 main .hint { font-size: 14px; color: #74747f; }
 
