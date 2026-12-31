@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- The report of the nightly measurements of WgpuMakie. Its data is on the branch `nightly`: see `test/nightly/report.jl` on the branch `main`. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Regressions of WgpuMakie</title>
+<meta name="description" content="Which plots of WgpuMakie became slower, take more memory or look different since the last night.">
+<meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="regressions.css">
+</head>
+<body>
+<main>
+<h1>Regressions</h1>
+<p>At night, a Mac at GitHub draws many plots twice with the code of the last night and twice with the code of today. Below is what changed. A time is that of one frame, the shorter of the two runs. The hard plots of WgpuMakie's tests and the plots of Makie's own tests are too small to time one by one on that Mac, so only the median of each group has a time.</p>
+<form>
+  <label>Night <select name="night"></select></label>
+  <label>Show changes of more than <input type="number" name="percent" value="20" min="0" step="5"> %</label>
+</form>
+<div id="report" aria-live="polite"><p>Loading…</p></div>
+<h2>All plots</h2>
+<form><label>Find <input type="search" name="find" placeholder="lines! in 3D"></label></form>
+<div class="scrolls"><table id="all"></table></div>
+</main>
+<script type="module" src="regressions.js"></script>
+</body>
+</html>
