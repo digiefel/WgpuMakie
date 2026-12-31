@@ -7,6 +7,7 @@
 import { between, canDraw, directions, drag, drawMoment, fitCanvas, isEarly, look, openViewer, orbit, present, screenOf, showPictures, still, unitOf } from './helpers.js'
 
 const MOMENTS = ['0.0', '1.0', '1.8', '2.0', '2.5', '3.0', '3.33', '3.66', '3.95', '4.0', '4.25', '4.5', '4.75', '5.0'], CHANGE = 5
+const BLOB_FORMED = 6.35
 const PICTURES = [...['0.0', '1.0', '2.0', '3.0', '4.0', '5.0'].map(moment => `measurements-to-blob/measurements-${moment}`), 'pictures/stills/scatter-plot', 'pictures/stills/blob']
 // The markers of a phone or a tablet are fewer and smaller than those of a computer.
 const IS_PHONE = matchMedia('(pointer: coarse)').matches, BLOBS = IS_PHONE ? { desktop: 'tablet', phone: 'phone' } : { desktop: 'desktop', phone: 'narrow' }
@@ -21,11 +22,11 @@ const plotsIn = ({ plots, children = [] }) => [...plots, ...[...plots, ...childr
 
 export async function show(section, calm) {
   const stage = section.querySelector('.stage'), canvas = stage.querySelector('canvas')
-  const showHint = t => stage.classList.toggle('blob-step', t >= 7)
+  const showHint = visible => stage.classList.toggle('blob-step', visible)
   if (!canDraw) {
     showPictures(stage, ...PICTURES)
     return present(section, t => {
-      showHint(t)
+      showHint(t >= 6.75)
       return false
     })
   }
@@ -93,7 +94,7 @@ export async function show(section, calm) {
     // The markers cover the heatmap, go from there to the places of the scatter plot, and are free from the first bit of scrolling on.
     markers.change({
       markersize: Math.max(size * mix(0.4 / 6.5, 1, part(t, 5, 5.2)), 1) / unit, scattered: part(t, 5.1, 5.95),
-      alive: part(t, 6, 6.35), step: isFine ? 0.5 : 1, pull: t < 6.02 ? 1 : 0.15 * (1 - part(t, 6.02, 6.35)) ** 2, count, pointer, push, right, up,
+      alive: part(t, 6, BLOB_FORMED), step: isFine ? 0.5 : 1, pull: t < 6.02 ? 1 : 0.15 * (1 - part(t, 6.02, BLOB_FORMED)) ** 2, count, pointer, push, right, up,
     })
     heatmap.change({ visible: t < 5.2 })
     for (const plot of axis) plot.change({ seen: 1 - part(t, 6, 6.25) })
@@ -128,7 +129,7 @@ export async function show(section, calm) {
   }
 
   const wake = present(section, (t, now) => {
-    showHint(t)
+    showHint(t >= BLOB_FORMED)
     if (!figures || !stage.classList.contains('ready')) return false
     if (screen !== screenOf(canvas)) load().then(wake)
     const resized = fitCanvas(canvas), held = stage.classList.contains('held'), sways = !still && !held && ((t > 2.2 && t < 4.6) || t > 6)
