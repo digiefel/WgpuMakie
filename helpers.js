@@ -183,6 +183,8 @@ export const scrolling = {
   pause: 35, // how far a locked section scrolls while a finished picture stands still
   change: 60, // how far it scrolls from one picture to the next
   code: 100, // the same in a section with code
+  pull: 0.15, // how close the next picture must be for the page to go on to it, as a part of a change: 0 is never
+  each: true, // whether one swipe stops at the next picture, however fast it is
   follow: 0.4, // how many seconds the picture of a locked section is behind the page
   followFreely: 0.2, // the same for the other sections
   move: 1.1, // how many seconds an arrow key takes for each window height
@@ -207,7 +209,7 @@ function spans(stage) {
 /**
  * The way through a section whose stage stays in place while the page scrolls. Returns a function that gives the moment, for example 1.5 in the
  * middle between steps 1 and 2. There are three kinds:
- * - With `data-lock`, the browser can settle near a finished step. There is a pause at each step after the first, so the picture at the top
+ * - With `data-lock`, the browser ends each scroll at a finished step. There is a pause at each step after the first, so the picture at the top
  *   of the page moves as soon as the page scrolls. The lock holds up to the last step, and the rest of the page scrolls freely.
  * - With `data-steps`, for a section without cards, the moment follows the page evenly.
  * - Otherwise it also follows the page evenly and faster, from the first card to the last.
@@ -241,17 +243,21 @@ export function way(section) {
       const start = first + k * (pause + change) - skipped(), top = Math.max(start, 0), pauses = start + pause - top
       if (even) { put(section, 'rest', top - 10, 120); continue }
       if (!locked) { put(section, 'rest', top, 100 + pauses); continue }
-      // Snap near the finished picture. The last one is outside the scroll section.
+      // A fast swipe stops in the middle of the pause at each picture. After the last picture the page scrolls freely, as it does inside of a
+      // place that is taller than the window.
       const last = k === count - 1, middle = top + pauses / 2
       const rest = put(last ? main : section, 'rest picture', top, last ? 0 : 100 + pauses)
+      // A link to a code, such as `index.html#animated-transitions`, leads to the picture at the end of its transition.
       const code = stage.querySelectorAll('.code')[k - 1]
       if (code?.dataset.id) rest.id = code.dataset.id
-      put(last ? main : section, 'lock', middle, last ? 0 : 1)
-      // Arrow keys can also stop where the next code appears.
+      put(last ? main : section, 'lock', middle, last ? 0 : 1).style.scrollSnapStop = scrolling.each ? 'always' : 'normal'
+      // The page may also end anywhere between two pictures, so there is a place at each hundredth of the window.
+      // The arrow keys and a fast swipe also stop where the code is there and the picture begins to move.
       const stop = codes && k > 0 && !last && Math.round(pause / 2 + beginOf(k) * change)
       if (stop) put(section, 'rest', middle + stop, 100)
+      for (let at = 1; !last && at < pause / 2 + change + pause / 2; at++) put(section, 'lock', middle + at, 1).style.scrollSnapStop = at === stop ? 'always' : 'normal'
     }
-    if (locked) document.documentElement.classList.add('snaps')
+    if (locked) document.documentElement.classList.toggle('snaps', scrolling.pull > 0)
   }
   const momentOf = () => {
     const [pause, change] = lengths(), place = (-100 * section.getBoundingClientRect().top) / stage.offsetHeight - (even ? 35 : 0) + skipped()
