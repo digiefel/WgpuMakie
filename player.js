@@ -1,5 +1,5 @@
 // The controls of a section with code: play, and a line with a dot for each stop. A phone has a button back in place of the line, and an arrow forward on the one that plays.
-// The page ends at the first stop until the reader starts the first transition or skips the intro.
+// The page ends at the first stop until the reader starts the first transition or follows a link past it.
 import { beginOf, between, still, way } from './helpers.js'
 
 const SECONDS = 3
@@ -166,12 +166,7 @@ export function addPlayer(section, peaks) {
   })
   line.className = 'line'
   line.append(...dots)
-  const skip = document.createElement('a')
-  skip.className = 'skip-intro'
-  skip.href = '#line'
-  skip.textContent = 'Skip intro'
-  skip.addEventListener('click', stop)
-  row.append(line, skip)
+  row.append(line)
   /** Fill the line up to the moment `shown`, for example 1.5 in the middle between the second and the third plot. */
   function show(shown) {
     const k = between(stops.findLastIndex(moment => moment <= shown), 0, count), share = (shown - stops[k]) / (stops[k + 1] - stops[k])
