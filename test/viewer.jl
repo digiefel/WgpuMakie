@@ -1061,6 +1061,27 @@ end
     end
 end
 
+@testset "Markers that reach into the view are drawn, wherever their points are: $name" for (name, space, options) in (
+        ("a size in pixels", Axis, (; markersize = 40)),
+        ("a size in the units of the data", Axis, (; markersize = Vec2f(150, 0.5), markerspace = :data)),
+        ("a turn, an offset and a stroke", Axis, (; marker = :rect, markersize = Vec2f(5, 60), rotation = 0.8, marker_offset = Vec3f(50, 0, 0), strokewidth = 10)),
+        ("in space", LScene, (; markersize = 40)),
+        ("in space, with a size in the units of the data", LScene, (; markersize = 0.3, markerspace = :data)),
+    )
+    points = space == Axis ? [Point2f(i, sin(i / 50)) for i in 1:20_000] : [Point3f(cos(i / 500), sin(i / 500), i / 20_000) for i in 1:20_000]
+    fig = Figure(size = (300, 200))
+    ax = space(fig[1, 1])
+    scatter!(ax, points; color = 1:20_000, options...)
+    whole, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
+    for k in 1:6
+        ## The view begins just beside a point.
+        space == Axis ? limits!(ax, 1000k + 0.5, 1000k + 100, -1.2, 1.2) : update_cam!(ax.scene, Vec3f(0.6cos(k), 0.6sin(k), 0.5), Vec3f(2cos(k + 0.3), 2sin(k + 0.3), 0.5))
+        expected = draw!(whole, fig)
+        @test expected == draw!(parts, fig)
+        @test length(unique(expected)) > 20
+    end
+end
+
 @testset "Many markers look the same with only the nearest one at each place" begin
     count = 300_000
     wave = [Point2f(x, sin(20x) + 0.2 * sinpi(2 * mod(i * 0.618034, 1))) for (i, x) in enumerate(range(0, 1; length = count))]

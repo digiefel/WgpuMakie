@@ -207,6 +207,17 @@ const PIECE_CORNERS = 4u;
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
 fn piece_reach(piece: u32) -> f32 { return 0; }
+// Whether the marker surely lies outside of the scene, from its point and how far it can reach. After a zoom that holds for most markers, and is found faster than their corners.
+fn is_out_of_view(piece: u32) -> bool {
+  let at = to_clip(position_at(piece));
+  let camera = transpose(scene.to_clip[u32(plot.markerspace)]);
+  let reach = length(plot.scale) * (length(marker_offset_at(piece)) + length(offset_at(piece)) + length(size_at(piece)));
+  // The stroke, the glow and the soft edge.
+  let room = 2 * (2 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth)) / scene.size;
+  let edge = at.w * (1 + room + reach * vec2f(length(camera[0].xyz), length(camera[1].xyz)));
+  // In perspective, the size of a marker in the units of the data depends on its corners.
+  return plot.transform_marker == 0 && all(camera[3].xyz == vec3f(0)) && at.w > 1e-5 && any(abs(at.xy) > edge);
+}
 //#else
 //#if SOLID
 @fragment fn fs(in: Corner) -> Painted {
