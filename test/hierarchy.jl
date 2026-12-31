@@ -69,33 +69,39 @@ end
     end
 end
 
-@testset "Whole line ranges and sparse extrema share one continuous stroke" begin
-    ## A narrow leaf has two endpoints and two internal extrema in reverse height order.
-    ## A wide one keeps every point. Alternate them across words, workgroups, and partial tails.
-    function example(n, stride)
-        points, kept = Point2f[], Point2f[]
-        for start in 0:16:(n - 1)
-            leaf = start ÷ 16
-            sparse = stride > 0 && leaf % stride == 0 && start + 16 <= n
-            for j in 0:min(15, n - 1 - start)
-                x = 5 + leaf % 85 + (sparse ? 0 : j / 2)
-                y = j == 3 ? 90 : j == 11 ? 10 : 30 + mod(3j + 7leaf, 40)
-                point = Point2f(x, y)
-                push!(points, point)
-                (!sparse || j in (0, 3, 11, 15)) && push!(kept, point)
-            end
-        end
-        return points, kept
-    end
+@testset "Skip only stretches that cannot cross the viewport" begin
     fig, scene = pixels_scene()
-    reference, other = pixels_scene()
-    line = lines!(scene, Point2f[(0, 0), (1, 1)])
-    reduced = lines!(other, Point2f[(0, 0), (1, 1)])
-    viewer, direct = OpenViewer(fig, 16), OpenViewer(reference, typemax(Int))
-    for n in (4096, 4099, 4109), stride in (0, 3, 1, 5, 0)
-        points, kept = example(n, stride)
-        line[1], reduced[1] = points, kept
-        @test draw!(viewer, fig) == draw!(direct, reference)
-        @test only(count_drawn(viewer)) == (length(kept), 0)
+    group(x, y, n = 1024) = fill(Point2f(x, y), n)
+    left, right = group(-20, 50), group(120, 50)
+    corner, top = group(-20, 120), group(50, 120)
+    line = lines!(scene, [left; right]; color = :red, linewidth = 3)
+    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 16)
+    function check(points)
+        line[1] = points
+        expected = draw!(direct, fig)
+        @test draw!(parts, fig) == expected
+        return only(count_drawn(parts))[1]
     end
+    ## A segment with both endpoints outside may still cross the entire picture.
+    @test check([left; left; right; right]) == 4
+    ## Going around a corner must not introduce a diagonal across the view.
+    check([left; corner; corner; top])
+    ## A partial tail and many groups on one side contribute no points.
+    @test check([left; left; left; group(-20, 50, 17)]) == 0
+    @test check([left; left; left; group(120, 50, 17)]) == 4
+    ## A missing ordinate offscreen still breaks the stroke.
+    check([left; group(-20, NaN); right; right])
+    check([left; left; group(NaN, NaN); right])
+    ## Leave the padded view, then come back. Previously visible bits must be cleared.
+    line[1] = [left; left; right; right]
+    for (shift, n) in ((0, 4), (150, 0), (-150, 0), (0, 4))
+        translate!(line, shift, 0, 0)
+        @test draw!(parts, fig) == draw!(direct, fig)
+        @test only(count_drawn(parts))[1] == n
+    end
+    ## Widening a line can bring its edge into view without changing any points.
+    @test check([group(-20, 106); group(120, 106)]) == 0
+    line.linewidth = 16
+    @test draw!(parts, fig) == draw!(direct, fig)
+    @test only(count_drawn(parts))[1] > 0
 end

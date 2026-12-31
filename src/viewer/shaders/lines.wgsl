@@ -62,7 +62,7 @@ struct Corner {
   //#end
 }
 
-// A line keeps its points in one sequence, so joins and direction_at can read across leaf boundaries.
+// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
 fn point_count() -> u32 {
   //#if THINNED
   if (uses(THINNED)) { return list[0]; }
@@ -71,20 +71,7 @@ fn point_count() -> u32 {
 }
 fn point_number(i: u32) -> u32 {
   //#if THINNED
-  if (uses(THINNED)) {
-    if (list[0] == position_count()) { return i; }
-    let indices = list[1];
-    if (indices == 4u) { return list[indices + i]; }
-    // A page of 16 outputs has at most one full leaf starting in it, and one coming
-    // from the previous page. Between them are the individually listed points.
-    let page = 4 + 2 * (i >> 4);
-    let at = i & 15u;
-    let before = list[page - 2];
-    let here = list[page];
-    if (at < (before & 15u)) { return (before & ~15u) + at - (before & 15u); }
-    if (here != 0 && at >= (here & 15u)) { return (here & ~15u) - 16 + at - (here & 15u); }
-    return list[indices + list[page + 1] + at];
-  }
+  if (uses(THINNED)) { return list[1 + i]; }
   //#end
   return i;
 }

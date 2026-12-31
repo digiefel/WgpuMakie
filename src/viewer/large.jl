@@ -90,9 +90,9 @@
 #
 # ## Lines with fewer points
 #
-# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses. For that, the
-# color and the width have to be the same all along the line, and it can't have dashes, because they follow the
-# length through all points.
+# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses: it merges
+# points in a row that lie within half a pixel of a straight line. For that, the color and the width have to be the same all along the
+# line, and it can't have dashes, because they follow the length through all points.
 
 # ## Plots from the newest piece on
 #
@@ -571,11 +571,10 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 
 # ## What the computations need
 
-# Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
-const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 8 * 341
-# A 16-point leaf is either a contiguous range or at most four indices. The directory
-# uses two words per 16 output points, at most as many pages as input leaves.
-line_list_words(points::Int) = 4 + 6 * cld(points, 16)
+# Pieces are tested in groups of 1024, as in `lists.wgsl`.
+const TESTED = 1024
+# How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
+points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 2048, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -635,7 +634,7 @@ function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Feat
     return id
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
-list_pipeline!(core::At{Core}, plot::At{Plot}) = shared_pipeline!(core, LISTS, plot.way == WITH_FEWER_POINTS ? THINNED : Features(0), LIST_BINDINGS)
+list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST_BINDINGS)
 farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, sampled(core), (Binding(core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
@@ -653,16 +652,14 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
-    ## A group of 1024 pieces has one 32-byte box in data coordinates. A change in style can make the box useful again.
+    ## In data coordinates, one box per group of 1024 points (2D) or pieces (3D and markers).
+    is_line && (numbers = 4 * cld(count, TESTED))
     plot.way == IN_PARTS && KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && (numbers = 8 * cld(count, TESTED))
-    ## Lines have no second set of bits for missing pieces.
-    buffer!(list, selection.bits, has_list ? 4 * (is_line ? 34 : 66) * cld(count, TESTED) : 4, STORAGE)
-    words = is_line ? line_list_words(count) : 1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)
-    buffer!(list, selection.lists[1], has_list ? 4 * words : 4, STORAGE)
-    is_line && write_whole!(list, selection.lists[1], 12, (count,))
+    buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
+    buffer!(list, selection.lists[1], has_list ? 4 * (1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE | READ_BACK)
+    buffer!(list, selection.blocks, 4 * numbers, STORAGE | READ_BACK)
     has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
     return true
 end
@@ -673,7 +670,7 @@ end
     corners = corners_of(core, plot, kind)
     write_whole!(list, selection.draws, 0, (corners,))
     write_whole!(list, selection.draws, 20, (corners,))
-    group!(list, selection.list_group, list_pipeline!(core, plot), selection.bits, selection.lists..., selection.draws)
+    group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
     if is_as_pixels(plot)
         step = pixel_features(core, plot) | FIRST
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
@@ -745,13 +742,12 @@ end
 # ## The computations
 
 # Turn the bits of a plot into its lists.
-function dispatch_lists!(core::At{Core}, plot::At{Plot})
-    selection = plot.selection
+function dispatch_lists!(core::At{Core}, selection::At{Selection})
     groups = cld(selection.count, TESTED)
     for (step, count) in enumerate((cld(groups, 32), 1, groups))
         ## `sort_visible!` writes the list.
         step == 3 && selection.is_sorted && break
-        dispatch!(core.commands, list_pipeline!(core, plot), selection.list_group, count, step)
+        dispatch!(core.commands, list_pipeline!(core), selection.list_group, count, step)
     end
     return nothing
 end
@@ -776,9 +772,9 @@ end
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
-        refresh_blocks!(core, plot) && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
-        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
-        dispatch_lists!(core, plot)
+        refresh_blocks!(core, plot) && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, TESTED))
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, 64points_in_part(selection.count)))
+        dispatch_lists!(core, selection)
     end
     return nothing
 end
@@ -1041,7 +1037,7 @@ end
         end
         for m in scene.plots
             plot = figure.plots[m]
-            plot.way == SMALL_AS_PIXELS && shares_with(core, scene, plot, k) && dispatch_lists!(core, plot)
+            plot.way == SMALL_AS_PIXELS && shares_with(core, scene, plot, k) && dispatch_lists!(core, plot.selection)
         end
     end
     return nothing
@@ -1094,7 +1090,7 @@ end
             tests = test_features(plot, features_of(core, plot))
             plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, plot, kind, find_features(core, plot, tests))
             dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, with_boxes(plot, tests)), plot.selection.test, cld(plot.selection.count, TESTED))
-            dispatch_lists!(core, plot)
+            dispatch_lists!(core, plot.selection)
             is_sorted(plot) && sort_visible!(core, plot, kind, tests)
         end
     end

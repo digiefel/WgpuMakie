@@ -460,8 +460,6 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
     features & PICTURE != 0 && text!(bytes, PICTURE_SIZE)
     text!(bytes, COMMON, features)
     text!(bytes, body, features)
-    ## The blocks of a line as they are, without the shader that makes them.
-    features & LIMITS != 0 && features & BLOCKS != 0 && text!(bytes, THINNING, LIMITS)
     features & TESTS != 0 && text!(bytes, features & MEASURES != 0 ? DISTANCES : features & SORTS != 0 ? SORTED : HIDDEN, features)
     return nothing
 end
