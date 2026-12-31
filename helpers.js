@@ -223,7 +223,16 @@ export function way(section) {
   const lengths = () => locked ? [scrolling.pause, codes ? scrolling.code : scrolling.change] : [0, even ? EVEN : FAST]
   // The first pause of a locked section is left out.
   const skipped = () => locked ? scrolling.pause : 0
-  let made = []
+  let made = [], playerStops
+  function alignPlayerStops() {
+    if (!locked || !playerStops) return
+    // Keep the existing snap grid, but align its nearest points with the player's exact destinations.
+    const anchors = made.filter(el => el.className === 'lock').map(el => ({ el, y: el.getBoundingClientRect().top + scrollY }))
+    for (const y of playerStops()) {
+      const anchor = anchors.reduce((nearest, each) => Math.abs(each.y - y) < Math.abs(nearest.y - y) ? each : nearest)
+      anchor.el.style.top = `calc(${anchor.el.style.top} + ${y - anchor.y}px)`
+    }
+  }
   const put = (parent, kind, top, height) => {
     const el = document.createElement('div')
     el.className = kind
@@ -257,6 +266,7 @@ export function way(section) {
       if (stop) put(section, 'rest', middle + stop, 100)
       for (let at = 1; !last && at < pause / 2 + change + pause / 2; at++) put(section, 'lock', middle + at, 1).style.scrollSnapStop = at === stop ? 'always' : 'normal'
     }
+    alignPlayerStops()
     if (locked) document.documentElement.classList.toggle('snaps', scrolling.pull > 0)
   }
   const momentOf = () => {
@@ -273,6 +283,10 @@ export function way(section) {
   momentOf.placeOf = (k, share) => {
     const [pause, change] = lengths(), top = section.getBoundingClientRect().top + scrollY, begin = beginOf(k)
     return Math.round(top + (k * (pause + change) + pause + (begin + share * (1 - begin)) * change - skipped()) * stage.offsetHeight / 100)
+  }
+  momentOf.alignPlayerStops = stops => {
+    playerStops = stops
+    alignPlayerStops()
   }
   ways.set(section, momentOf)
   layOut()

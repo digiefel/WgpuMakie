@@ -47,6 +47,7 @@ export function addPlayer(section, peaks) {
   // The moment of each stop, such as 1.2 in the way from the second plot to the third, and where the page is at a moment.
   const stops = [0, ...peaks.map((peak, k) => k + beginOf(k) + peak * (1 - beginOf(k))), count]
   const placeAt = moment => { const k = Math.min(Math.floor(moment), count - 1); return path.placeOf(k, (moment - k - beginOf(k)) / (1 - beginOf(k))) }
+  path.alignPlayerStops(() => stops.slice(1, -1).map(placeAt))
 
   // How many transitions the reader has played, and where the page ends until they play the next one.
   let played = count
