@@ -68,6 +68,8 @@ struct Roles <: Record
     strokewidth::Small{UInt8}
     glowwidth::Small{UInt8}
     size::Small{UInt8}
+    offset::Small{UInt8}
+    marker_offset::Small{UInt8}
     rotation::Small{UInt8}
     filled::Small{UInt8}
     presence::Small{UInt8}

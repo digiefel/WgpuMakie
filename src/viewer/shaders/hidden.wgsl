@@ -4,6 +4,57 @@
 // `bits` has a bit for each piece that is visible, then a bit for each one that is *missing*, which is visible and was not drawn yet, and
 // then what `lists.wgsl` needs. `farthest` is that of `farthest.wgsl`.
 
+//#if BLOCKS
+// The usual visibility test builds the boxes on its first pass. Their coordinates stay valid across camera and style changes.
+// One workgroup handles 1024 pieces. Its first invocation tests all eight corners against the same four planes.
+struct Block { low: vec3f, ready: u32, high: vec3f }
+const BUILD = 1u;
+const SKIP = 2u;
+var<workgroup> action: u32;
+fn outside(box: Block) -> bool {
+  if (box.low.x > box.high.x) { return true; }
+  let edge = 1 + 2 * group_reach() / scene.size;
+  var beyond = vec4f(1e38);
+  for (var i = 0u; i < 8; i++) {
+    let at = to_clip(select(box.low, box.high, vec3<bool>((i & 1) != 0, (i & 2) != 0, (i & 4) != 0)));
+    // A box that crosses the eye plane needs individual tests.
+    if (!(at.w > 1e-5)) { return false; }
+    beyond = min(beyond, vec4f(at.xy - at.w * edge, -at.xy - at.w * edge));
+  }
+  return any(beyond > vec4f(0));
+}
+fn group_action(group: u32, local: u32) -> u32 {
+  if (local == 0) {
+    let box = blocks[group];
+    if (box.ready == 0) { action = BUILD; }
+    else { action = select(0u, SKIP, outside(box)); }
+  }
+  return workgroupUniformLoad(&action);
+}
+
+//#if FINDS
+//#else
+var<workgroup> bounds: array<Block, 32>;
+fn measure_group(group: u32, local: u32) {
+  let range = group_points(1024 * group, min(1024 * (group + 1), piece_count()));
+  var box = Block(vec3f(1e38), 1u, vec3f(-1e38));
+  for (var i = range.x + local; i < range.y; i += 32) {
+    let p = position_at(i);
+    if (is_point(p)) { box.low = min(box.low, p); box.high = max(box.high, p); }
+  }
+  bounds[local] = box;
+  workgroupBarrier();
+  if (local == 0) {
+    for (var i = 1; i < 32; i++) {
+      box.low = min(box.low, bounds[i].low);
+      box.high = max(box.high, bounds[i].high);
+    }
+    blocks[group] = box;
+  }
+}
+//#end
+//#end
+
 //#if NEAREST
 // Of the markers whose centers lie in one place, a quarter of a pixel, only the nearest one is drawn: see `large.jl`. After the squares,
 // `farthest` has the depth of that marker for each place, tile by tile. `at` is where the place of the marker's center is in `farthest`, or
@@ -33,6 +84,9 @@ const MIXED = 0x40000000u;
 fn tile_columns() -> u32 { return u32(bitcast<f32>(atomicLoad(&farthest[0]))); }
 
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  //#if BLOCKS
+  if (group_action(group.x, local) == SKIP) { return; }
+  //#end
   // Each invocation has 16 pieces.
   let first = 16 * (64 * group.x + local);
   //#if MIXES
@@ -126,7 +180,14 @@ fn is_visible(piece: u32) -> bool {
   let word = 32 * group.x + local;
   let words = 32 * (arrayLength(&bits) / 66);
   var now = 0u;
-  for (var piece = 32 * word; piece < min(32 * word + 32, piece_count()); piece++) {
+  var end = min(32 * word + 32, piece_count());
+  //#if BLOCKS
+  let step = group_action(group.x, local);
+  if (step == BUILD) { measure_group(group.x, local); }
+  // An invisible group still has to clear its bits from the previous view.
+  if (step == SKIP) { end = 0; }
+  //#end
+  for (var piece = 32 * word; piece < end; piece++) {
     now |= select(0u, 1u, is_visible(piece)) << (piece % 32);
   }
   //#if TRANSPARENCY

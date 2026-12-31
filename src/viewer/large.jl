@@ -573,7 +573,9 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 
 # Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
 const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 8 * 341
-const MOST_LISTED = 2^20             # as in `lists.wgsl`
+# A 16-point leaf is either a contiguous range or at most four indices. The directory
+# uses two words per 16 output points, at most as many pages as input leaves.
+line_list_words(points::Int) = 4 + 6 * cld(points, 16)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -633,7 +635,7 @@ function shared_pipeline!(core::At{Core}, code::Constants{UInt8}, features::Feat
     return id
 end
 const LIST_BINDINGS = ntuple(_ -> Binding(WRITES_BUFFER, COMPUTING), 4)
-list_pipeline!(core::At{Core}) = shared_pipeline!(core, LISTS, Features(0), LIST_BINDINGS)
+list_pipeline!(core::At{Core}, plot::At{Plot}) = shared_pipeline!(core, LISTS, plot.way == WITH_FEWER_POINTS ? THINNED : Features(0), LIST_BINDINGS)
 farthest_pipeline!(core::At{Core}) = shared_pipeline!(core, FARTHEST, sampled(core), (Binding(core.samples > 1 ? READS_DEPTH_SAMPLES : READS_DEPTH, COMPUTING), Binding(WRITES_BUFFER, COMPUTING)))
 
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
@@ -651,10 +653,13 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
-    buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
-    ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
-    listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
-    buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
+    ## A group of 1024 pieces has one 32-byte box in data coordinates. A change in style can make the box useful again.
+    plot.way == IN_PARTS && KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && (numbers = 8 * cld(count, TESTED))
+    ## Lines have no second set of bits for missing pieces.
+    buffer!(list, selection.bits, has_list ? 4 * (is_line ? 34 : 66) * cld(count, TESTED) : 4, STORAGE)
+    words = is_line ? line_list_words(count) : 1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)
+    buffer!(list, selection.lists[1], has_list ? 4 * words : 4, STORAGE)
+    is_line && write_whole!(list, selection.lists[1], 12, (count,))
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
     buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE | READ_BACK)
@@ -668,7 +673,7 @@ end
     corners = corners_of(core, plot, kind)
     write_whole!(list, selection.draws, 0, (corners,))
     write_whole!(list, selection.draws, 20, (corners,))
-    group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
+    group!(list, selection.list_group, list_pipeline!(core, plot), selection.bits, selection.lists..., selection.draws)
     if is_as_pixels(plot)
         step = pixel_features(core, plot) | FIRST
         group!(list, selection.test, pipeline_for!(core, plot, kind, PIXELS_SHADER, step), resources!(core, plot, kind, step))
@@ -679,7 +684,9 @@ end
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
         tests = test_features(plot, features)
-        group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
+        visibility = with_boxes(plot, tests)
+        visibility & BLOCKS != 0 && refresh_blocks!(core, plot) && clear!(list, selection.blocks)
+        group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, visibility), resources!(core, plot, kind, visibility))
         plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
         plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
         is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS), resources!(core, plot, kind, tests | SORTS))
@@ -688,7 +695,18 @@ end
     return nothing
 end
 test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | TRANSPARENCY) | (plot.keeps_nearest ? NEAREST : Features(0))
-find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
+find_features(core::At{Core}, plot::At{Plot}, tests::Features) = with_boxes(plot, tests) | FINDS | features_of(core, plot) & VALUES
+
+# A box can reject a whole group only if all pieces have a known reach in pixels. Otherwise keep testing each piece as usual.
+function with_boxes(plot::At{Plot}, tests::Features)
+    kind = KINDS[plot.kind]
+    r = kind.roles
+    has_array(plot, r.position) || return tests
+    kind.pieces == EACH_SEGMENT && !has_array(plot, r.width) && return tests | BLOCKS
+    kind.pieces == EACH_POINT && space_of(plot, r.markerspace) == PIXELS && value_of(plot, kind, r.transform_marker) == 0 || return tests
+    (has_array(plot, r.size) || has_array(plot, r.offset) || has_array(plot, r.marker_offset)) && return tests
+    return tests | BLOCKS
+end
 
 # Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
 # all that shows of many markers in a row, so each of them counts. Without layers, the shader can't compare the colors.
@@ -727,12 +745,13 @@ end
 # ## The computations
 
 # Turn the bits of a plot into its lists.
-function dispatch_lists!(core::At{Core}, selection::At{Selection})
+function dispatch_lists!(core::At{Core}, plot::At{Plot})
+    selection = plot.selection
     groups = cld(selection.count, TESTED)
     for (step, count) in enumerate((cld(groups, 32), 1, groups))
         ## `sort_visible!` writes the list.
         step == 3 && selection.is_sorted && break
-        dispatch!(core.commands, list_pipeline!(core), selection.list_group, count, step)
+        dispatch!(core.commands, list_pipeline!(core, plot), selection.list_group, count, step)
     end
     return nothing
 end
@@ -759,7 +778,7 @@ end
         started = true
         refresh_blocks!(core, plot) && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
         dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
-        dispatch_lists!(core, selection)
+        dispatch_lists!(core, plot)
     end
     return nothing
 end
@@ -1022,7 +1041,7 @@ end
         end
         for m in scene.plots
             plot = figure.plots[m]
-            plot.way == SMALL_AS_PIXELS && shares_with(core, scene, plot, k) && dispatch_lists!(core, plot.selection)
+            plot.way == SMALL_AS_PIXELS && shares_with(core, scene, plot, k) && dispatch_lists!(core, plot)
         end
     end
     return nothing
@@ -1074,8 +1093,8 @@ end
             kind = KINDS[plot.kind]
             tests = test_features(plot, features_of(core, plot))
             plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, plot, kind, find_features(core, plot, tests))
-            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
-            dispatch_lists!(core, plot.selection)
+            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, with_boxes(plot, tests)), plot.selection.test, cld(plot.selection.count, TESTED))
+            dispatch_lists!(core, plot)
             is_sorted(plot) && sort_visible!(core, plot, kind, tests)
         end
     end

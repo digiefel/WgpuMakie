@@ -62,7 +62,7 @@ struct Corner {
   //#end
 }
 
-// The points to draw. If a large line needs only some of its points, `list` has them: their count, and then their numbers.
+// A line keeps its points in one sequence, so joins and direction_at can read across leaf boundaries.
 fn point_count() -> u32 {
   //#if THINNED
   if (uses(THINNED)) { return list[0]; }
@@ -72,37 +72,22 @@ fn point_count() -> u32 {
 fn point_number(i: u32) -> u32 {
   //#if THINNED
   if (uses(THINNED)) {
-    if (i >= MOST_LISTED && position_count() > 2 * MOST_LISTED) { return unlisted_point(i); }
-    return list[1 + i];
+    if (list[0] == position_count()) { return i; }
+    let indices = list[1];
+    if (indices == 4u) { return list[indices + i]; }
+    // A page of 16 outputs has at most one full leaf starting in it, and one coming
+    // from the previous page. Between them are the individually listed points.
+    let page = 4 + 2 * (i >> 4);
+    let at = i & 15u;
+    let before = list[page - 2];
+    let here = list[page];
+    if (at < (before & 15u)) { return (before & ~15u) + at - (before & 15u); }
+    if (here != 0 && at >= (here & 15u)) { return (here & ~15u) - 16 + at - (here & 15u); }
+    return list[indices + list[page + 1] + at];
   }
   //#end
   return i;
 }
-//#if THINNED
-// The list of a line with more than twice as many points has room for these, as in `lists.wgsl`.
-const MOST_LISTED = 1048576u;
-// The point `i` of those to draw, by the bits of all points.
-fn unlisted_point(i: u32) -> u32 {
-  let starts = 1 + MOST_LISTED;
-  let groups = (position_count() + 1023) / 1024;
-  // The last group that starts at `i` or before it.
-  var group = 0u;
-  var end = groups;
-  while (end - group > 1) {
-    let middle = (group + end) / 2;
-    if (list[starts + middle] <= i) { group = middle; } else { end = middle; }
-  }
-  var left = i - list[starts + group];
-  for (var word = 32 * group; word < 32 * group + 32; word++) {
-    var bits = list[starts + groups + word];
-    let count = countOneBits(bits);
-    if (left >= count) { left -= count; continue; }
-    for (; left > 0; left--) { bits &= bits - 1; }
-    return 32 * word + firstTrailingBit(bits);
-  }
-  return 0;
-}
-//#end
 fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
@@ -114,6 +99,14 @@ fn piece_count() -> u32 { return select(point_count() - 1, point_count() / 2, pl
 // Where the pieces are, for `hidden.wgsl`: around the two points of a segment. This reads each point once, which the corners of the
 // rectangle would do four times.
 const PIECE_CORNERS = 2u;
+//#if BLOCKS
+// A connected segment shares its last point with the next group.
+fn group_points(first: u32, end: u32) -> vec2u {
+  if (plot.segments > 0) { return 2 * vec2u(first, end); }
+  return vec2u(first, end + 1);
+}
+fn group_reach() -> vec2f { return vec2f(1 + piece_reach(0)); }
+//#end
 fn piece_corner(piece: u32, corner: u32) -> vec4f {
   let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
   // Far outside of the picture, so that `piece_reach` doesn't bring it back.
