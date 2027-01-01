@@ -24,10 +24,11 @@ function highlight(now, moment, i)
 end
 
 x = range(0, 10; length = 45)
+measured = sin.(x) .+ 0.35 .* randn(length(x))
 fig = Figure(size = (300, 225))
 ax = Axis(fig[1, 1]; title = "Measured", limits = (-0.5, 10.5, -1.8, 1.8))
-points = scatter!(ax, x, sin.(x) .+ 0.35 .* randn(45); markersize = 8, color = :slategray)
-screen = display(fig; title = "WgpuMakie — transition wavefront")
+points = scatter!(ax, x, measured; markersize = 8, color = :slategray)
+screen = display(fig; title = "WgpuMakie — transition wavefront", toolbar = false)
 
 shader = Shader(
     Makie.Text => Shaders.Melt,
@@ -37,18 +38,20 @@ shader = Shader(
 # Play back and forth until the window closes.
 @async begin
     while isopen(screen)
-        sleep(0.6)
+        sleep(1.0)
         play!(fig, shader; duration = 1.2) do
             points[2] = sin.(x)
             points.color = :royalblue
             ax.title = "Fitted"
         end
-        sleep(2.0)
+        sleep(2.2)
+        isopen(screen) || break
         play!(fig, shader; duration = 1.2) do
-            points[2] = sin.(x) .+ 0.35 .* randn(45)
+            points[2] = measured
             points.color = :slategray
             ax.title = "Measured"
         end
+        sleep(1.2)
     end
 end
 
