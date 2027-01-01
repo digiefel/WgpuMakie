@@ -61,7 +61,7 @@ const CODE_OF_PARTS = [
     (name = :voxels, functions = [], shaders = [PACKED_KINDS[6].shader, LIGHTS_SHADER, BOXES_SHADER]),
     (name = :dashes, functions = [measure_dashes!], shaders = [LENGTHS]),
     (name = :large, functions = [choose_group_ways!, update_selection!, make_lists!, drop_selection!, choose_points!, write_pixels!, plan_rounds!, draw_round!, drop_covered!, test_pieces!,
-        draw_pixels!, draw_selected!, draw_nearest_first!], shaders = [HIDDEN, LISTS, FARTHEST, SORTED, THINNING, PIXELS_SHADER, NEWEST]),
+        draw_pixels!, draw_selected!, draw_nearest_first!, schedule_scatter!], shaders = [HIDDEN, LISTS, FARTHEST, SORTED, THINNING, PIXELS_SHADER, NEWEST]),
     (name = :order, functions = [set_order!, sort_pieces!, choose_nearest_first!, draw_runs!, draw_nearest_first!], shaders = [ORDER, DISTANCES, NEWEST]),
     (name = :transparency, functions = [draw_transparent!], shaders = [TOGETHER]),
     (name = :animation, functions = [read_animation!, read_parameters!, remove_animation!, advance!, start_animations!, read_painter!, send_painter!], shaders = []),

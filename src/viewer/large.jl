@@ -419,6 +419,7 @@ end
         keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
         plot.changed |= keeps_nearest != plot.keeps_nearest
         plot.keeps_nearest = keeps_nearest
+        has_selection(plot) && !is_as_pixels(plot) && (plot.changed |= selection_layout(core, plot, plot.selection, 0) != plot.selection.layout)
         roles = KINDS[plot.kind].roles
         set_value!(plot, roles.last_first, 1, Float32(uses_newest(plot) || is_dense_3d_line(plot) || layers && way == ALL_PIECES && is_reversible(core, plot)))
         set_value!(plot, roles.layers, 1, layers ? Float32(next >> 16) : -1.0f0)
@@ -609,6 +610,7 @@ const DRAW_GROUPS_OFFSET = 76
 const LAYOUT_LINE, LAYOUT_DENSE, LAYOUT_SORTED, LAYOUT_BOXES, LAYOUT_LIST, LAYOUT_PIXELS =
     0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 is_sorted_selection(selection::At{Selection}) = (selection.layout & LAYOUT_SORTED) != 0
+is_scheduled(selection::At{Selection}) = (selection.layout & (LAYOUT_SORTED | LAYOUT_BOXES)) == (LAYOUT_SORTED | LAYOUT_BOXES)
 # How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
 points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 2048, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
@@ -625,8 +627,11 @@ function needs_farthest(core::At{Core}, figure::At{Figure})
     need = 0x00
     for plot in figure.plots
         plot.exists && is_drawn(core, figure.scenes[plot.scene], plot) || continue
-        plot.way == IN_PARTS && (need |= 0x02)
-        is_dense_line(plot) && (need |= 0x01)
+        if plot.way == IN_PARTS
+            need |= is_scheduled(plot.selection) ? 0x01 : 0x03
+        elseif is_dense_line(plot)
+            need |= 0x01
+        end
     end
     return need
 end
@@ -696,7 +701,7 @@ farthest_pipeline!(core::At{Core}, features::Features = Features(0)) =
 
 @noinline write_u32!(list, id::UInt32, offset::Int, value::UInt32) = write_whole!(list, id, offset, (value,))
 
-function selection_layout(core::At{Core}, plot::At{Plot}, selection::At{Selection}, pixels::Int)
+@noinline function selection_layout(core::At{Core}, plot::At{Plot}, selection::At{Selection}, pixels::Int)
     is_line = plot.way == WITH_FEWER_POINTS
     layout = is_line ? LAYOUT_LINE : 0x00
     is_dense_line(plot) && (layout |= LAYOUT_DENSE)
@@ -745,7 +750,10 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     groups = cld(cap, TESTED)
     buffer!(list, selection.bits, has_list ? 4 * 66 * groups : 4, STORAGE)
     buffer!(list, selection.lists[1], has_list ? 4 * (1 + cap + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
-    buffer!(list, selection.lists[2], dense_line ? 4 * (1 + min(cap, MOST_LISTED)) : plot.way == IN_PARTS && !is_sorted_now ? 4 * (cap + 1) : 12, STORAGE | INDIRECT)
+    ## Scheduled scatter uses the second list as an indirect dispatch record and its previous range.
+    second_bytes = dense_line ? 4 * (1 + min(cap, MOST_LISTED)) : is_scheduled(selection) ? 28 :
+        plot.way == IN_PARTS && !is_sorted_now ? 4 * (cap + 1) : 12
+    buffer!(list, selection.lists[2], second_bytes, STORAGE | INDIRECT)
     buffer!(list, selection.draws, DRAW_BYTES, STORAGE | INDIRECT | READ_BACK)
     buffer!(list, selection.blocks, has_own_boxes ? BOX_BYTES * groups : 4 * numbers, STORAGE | READ_BACK)
     has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
@@ -779,7 +787,7 @@ end
     else
         write_u32!(list, selection.draws, DRAW_VISIBLE, UInt32(corners))
         write_u32!(list, selection.draws, DRAW_MISSING, UInt32(corners))
-        group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
+        is_sorted_selection(selection) || group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
     end
     if is_as_pixels(plot)
         bind_selection!(core, plot, kind, selection.test, PIXELS_SHADER, pixel_features(core, plot) | FIRST)
@@ -790,15 +798,16 @@ end
         bind_selection!(core, plot, kind, selection.test, THINNING, thinning_features(core, plot, CHOOSES))
     else
         tests = test_features(core, plot, features)
-        visibility = with_boxes(core, plot, tests)
+        visibility = visibility_features(core, plot, tests)
         if visibility & BLOCKS != 0
             had_boxes = selection.block_key != 0
             refresh_blocks!(core, plot) && had_boxes && clear!(list, selection.blocks)
         end
         bind_selection!(core, plot, kind, selection.test, kind.shader, visibility)
+        is_scheduled(selection) && bind_selection!(core, plot, kind, selection.cull_group, kind.shader, SCHEDULE_RANGE | TESTS | BLOCKS)
         plot.keeps_nearest && bind_selection!(core, plot, kind, selection.block_group, kind.shader, find_features(core, plot, tests))
-        plot.keeps_nearest && bind_selection!(core, plot, kind, selection.drop_group, kind.shader, tests | DROPS)
-        is_sorted(plot) && bind_selection!(core, plot, kind, selection.sort_group, kind.shader, sort_features(core, plot, tests))
+        plot.keeps_nearest && bind_selection!(core, plot, kind, selection.drop_group, kind.shader, drops_features(selection, tests))
+        is_sorted(plot) && bind_selection!(core, plot, kind, selection.sort_group, kind.shader, sort_features(selection) | FIRST)
         group!(list, selection.rest, plot.pipeline, resources!(core, plot, kind, features, 2))
     end
     return nothing
@@ -806,8 +815,11 @@ end
 
 test_features(core::At{Core}, plot::At{Plot}, features::Features) =
     TESTS | features & (CUT | TRANSPARENCY) | (plot.keeps_nearest ? NEAREST : Features(0))
-sort_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | SORTS
-find_features(core::At{Core}, plot::At{Plot}, tests::Features) = with_boxes(core, plot, tests) | FINDS | features_of(core, plot) & VALUES
+schedule_features(selection::At{Selection}) = is_scheduled(selection) ? SCHEDULE : Features(0)
+drops_features(selection::At{Selection}, tests::Features) = tests | DROPS | schedule_features(selection)
+visibility_features(core::At{Core}, plot::At{Plot}, tests::Features) = with_boxes(core, plot, tests) | schedule_features(plot.selection)
+sort_features(selection::At{Selection}) = TESTS | SORTS | schedule_features(selection)
+find_features(core::At{Core}, plot::At{Plot}, tests::Features) = visibility_features(core, plot, tests) | FINDS | features_of(core, plot) & VALUES
 
 # A box can reject a whole group only if all pieces have a known reach. Otherwise keep testing each piece as usual.
 function with_boxes(core::At{Core}, plot::At{Plot}, tests::Features)
@@ -862,23 +874,23 @@ end
 
 # ## The computations
 
-@noinline function dispatch_list_steps!(core::At{Core}, selection::At{Selection}, features::Features, is_indirect::Bool, is_sorted::Bool)
-    list, groups = core.commands, cld(selection.count, TESTED)
-    for step in 1:3
-        step == 3 && is_sorted && break
-        if is_indirect
-            if step == 2
-                dispatch!(list, list_pipeline!(core, features), selection.list_group, 1, 2)
-            else
-                dispatch_indirect!(list, list_pipeline!(core, features | (step == 1 ? FIRST : FIRST | THIRD)), selection.drop_group, selection.draws)
-            end
-        else
-            dispatch!(list, list_pipeline!(core, features), selection.list_group, step == 2 ? 1 : groups, step)
-        end
+@noinline function dispatch_lists!(core::At{Core}, selection::At{Selection})
+    groups = cld(selection.count, TESTED)
+    pipeline = list_pipeline!(core)
+    for (step, count) in enumerate((groups, 1, groups))
+        dispatch!(core.commands, pipeline, selection.list_group, count, step)
     end
     return nothing
 end
-dispatch_lists!(core::At{Core}, selection::At{Selection}, features::Features = Features(0)) = dispatch_list_steps!(core, selection, features, false, is_sorted_selection(selection))
+
+@noinline function dispatch_wave1!(core::At{Core}, selection::At{Selection})
+    list = core.commands
+    features = THINNED | SECOND
+    dispatch_indirect!(list, list_pipeline!(core, features | FIRST), selection.drop_group, selection.draws)
+    dispatch!(list, list_pipeline!(core, features), selection.list_group, 1, 2)
+    dispatch_indirect!(list, list_pipeline!(core, features | FIRST | THIRD), selection.drop_group, selection.draws)
+    return nothing
+end
 
 # Bounds live in data coordinates (positions only). Style/color changes do not invalidate them.
 @noinline function refresh_blocks!(core::At{Core}, plot::At{Plot})
@@ -1188,7 +1200,7 @@ end
                 ## Wave 1: update `min_alpha` pyramid (gated on `dispatch_hiz`), cull remaining segments, compact newest-first, draw.
                 run_farthest!(core, true, false)
                 dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, dense_tests_features(plot)), plot.selection.sort_group, plot.selection.draws)
-                dispatch_list_steps!(core, plot.selection, THINNED | SECOND, true, false)
+                dispatch_wave1!(core, plot.selection)
                 begin_newest!(core, scene, false, counts)
                 in_pass = true
                 draw_indirect!(list, plot.selection.dense_pipeline, plot.selection.rest, plot.selection.draws, DRAW_WAVE1)
@@ -1284,19 +1296,40 @@ end
     return nothing
 end
 
+# Plan the scatter work once, before any plot reads the optional depth pyramid or nearest-place table.
+@noinline function schedule_scatter!(core::At{Core}, figure::At{Figure})
+    list = core.commands
+    started = false
+    for plot in figure.plots
+        plot.exists && plot.way == IN_PARTS && is_scheduled(plot.selection) && is_drawn(core, figure.scenes[plot.scene], plot) || continue
+        started || compute!(list)
+        started = true
+        kind = KINDS[plot.kind]
+        features = SCHEDULE_RANGE | TESTS | BLOCKS
+        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.cull_group, 1)
+    end
+    return nothing
+end
+
 # Find the nearest marker for each place, and whether a place has several colors. Only the first plot of a frame empties the whole table;
 # each later one empties only the places of the plot before it (PR #181).
 @noinline function dispatch_places!(core::At{Core}, plot::At{Plot}, step::Features = Features(0))
     kind = KINDS[plot.kind]
     features = find_features(core, plot, test_features(core, plot, features_of(core, plot))) | step
-    dispatch!(core.commands, pipeline_for!(core, plot, kind, kind.shader, features), plot.selection.block_group, cld(plot.selection.count, TESTED))
+    pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
+    if step == SECOND
+        # Clear the mixed-color flag even if the previous plot had no scheduled blocks.
+        dispatch!(core.commands, pipeline, plot.selection.block_group, cld(plot.selection.count, TESTED))
+    else
+        dispatch_blocks!(core.commands, pipeline, plot.selection.block_group, plot.selection)
+    end
     return nothing
 end
 @noinline function find_nearest!(core::At{Core}, k::Int)
     plot, before = core.figure.plots[k], core.last_found
     core.last_found, core.nearest_of = k, plot.selection.bits
     if before == 0
-        dispatch!(core.commands, farthest_pipeline!(core, SECOND), core.farthest_group, tiles(core)..., 1)
+        dispatch_indirect!(core.commands, farthest_pipeline!(core, SECOND), core.farthest_group, core.dispatch_hiz)
     else
         dispatch_places!(core, core.figure.plots[before], SECOND)
     end
@@ -1320,7 +1353,7 @@ end
             kind = KINDS[plot.kind]
             tests = test_features(core, plot, features_of(core, plot))
             find_nearest!(core, k)
-            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), plot.selection.drop_group, cld(plot.selection.count, TESTED))
+            dispatch_blocks!(list, pipeline_for!(core, plot, kind, kind.shader, drops_features(plot.selection, tests)), plot.selection.drop_group, plot.selection)
         end
     end
     return nothing
@@ -1331,7 +1364,6 @@ end
     figure, list = core.figure, core.commands
     parts = empty!(core.group_plots)
     scene_idx = 0
-    has_in_parts = false
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
@@ -1340,7 +1372,6 @@ end
             is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             if plot.way == IN_PARTS
                 push!(parts, k)
-                has_in_parts = true
                 scene_idx == 0 && (scene_idx = i)
             elseif is_dense_3d_line(plot)
                 push!(parts, -k)
@@ -1350,22 +1381,23 @@ end
     end
     bind_farthest!(core, false)
     scene_idx > 0 ? write_scene_rect!(core, figure.scenes[scene_idx]) : write_whole!(list, core.farthest, 4, (0, 0, 0, 0, 0))
-    run_farthest!(core, false, has_in_parts)
+    run_farthest!(core, false, false)
     for k in parts
         k > 0 || continue
         plot = figure.plots[k]
         kind = KINDS[plot.kind]
         tests = test_features(core, plot, features_of(core, plot))
         plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, k)
-        dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, with_boxes(core, plot, tests)), plot.selection.test, cld(plot.selection.count, TESTED))
-    end
-    for k in parts
-        k > 0 && dispatch_lists!(core, figure.plots[k].selection)
+        dispatch_blocks!(list, pipeline_for!(core, plot, kind, kind.shader, visibility_features(core, plot, tests)), plot.selection.test, plot.selection)
     end
     for k in parts
         k > 0 || continue
         plot = figure.plots[k]
-        is_sorted(plot) && sort_visible!(core, plot, KINDS[plot.kind], test_features(core, plot, features_of(core, plot)))
+        if is_sorted(plot)
+            sort_visible!(core, plot, KINDS[plot.kind])
+        else
+            dispatch_lists!(core, plot.selection)
+        end
     end
     for k in parts
         k < 0 || continue
@@ -1374,7 +1406,7 @@ end
         dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, dense_tests_features(plot)), plot.selection.sort_group, plot.selection.draws)
     end
     for k in parts
-        k < 0 && dispatch_list_steps!(core, figure.plots[-k].selection, THINNED | SECOND, true, false)
+        k < 0 && dispatch_wave1!(core, figure.plots[-k].selection)
     end
     return nothing
 end
@@ -1382,11 +1414,17 @@ end
 # Whether the visible markers are drawn in the order of their places on the screen. In 3D two of them can have the same depth, and then the
 # later one of the plot has to stay on top. The colors of a plot with `transparency = true` are summed up, and the sum depends a little on the order.
 is_sorted(plot::At{Plot}) = plot.has_layers && !plot.transparency && KINDS[plot.kind].pieces == EACH_POINT
-function sort_visible!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, tests::Features)
-    groups = cld(plot.selection.count, TESTED)
-    for (step, count) in enumerate((groups, 1, groups))
-        dispatch!(core.commands, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS), plot.selection.sort_group, count, step)
-    end
+@noinline function dispatch_blocks!(list, pipeline::UInt32, group::UInt32, selection::At{Selection})
+    is_scheduled(selection) ? dispatch_indirect!(list, pipeline, group, selection.lists[2]) :
+        dispatch!(list, pipeline, group, cld(selection.count, TESTED))
+    return nothing
+end
+function sort_visible!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
+    list, selection = core.commands, plot.selection
+    features = sort_features(selection)
+    dispatch_blocks!(list, pipeline_for!(core, plot, kind, kind.shader, features | FIRST), selection.sort_group, selection)
+    dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), selection.sort_group, 1)
+    dispatch_blocks!(list, pipeline_for!(core, plot, kind, kind.shader, features | FIRST | THIRD), selection.sort_group, selection)
     return nothing
 end
 

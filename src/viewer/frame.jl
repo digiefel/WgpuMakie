@@ -94,6 +94,7 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         if core.farthest_size != (0, 0)
             columns, rows = tiles(core)
             write_whole!(list, core.dispatch_hiz, 0, (farthest_need & 0x02 != 0 ? columns : 0, rows, 1, columns))
+            schedule_scatter!(core, figure)
         end
     end
     has_part(core, DASHES_PART) && measure_dashes!(core)
@@ -623,7 +624,9 @@ end
     name == LIST_BUFFER && plot.way == FARTHEST_FIRST && return core.orderings[plot.ordering].list
     name == DISTANCES_BUFFER && return core.orderings[plot.ordering].distances
     name == WAVE1_BUFFER && return plot.selection.lists[2]
+    name == SCHEDULE_BUFFER && return plot.selection.lists[2]
     name == LIST_BUFFER && return which == 1 || is_sorted_selection(plot.selection) ? plot.selection.lists[1] : plot.selection.lists[2]
+    name == HIZ_BUFFER && return core.dispatch_hiz
     name == FARTHEST_BUFFER && return core.farthest
     name == BITS_BUFFER && return plot.selection.bits
     name == LIMITS_BUFFER && return LIMITS_FOUND

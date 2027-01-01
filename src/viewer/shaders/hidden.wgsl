@@ -3,6 +3,8 @@
 // and sums (2 words/group).
 // Mirrors the 20-word `selection.draws` layout in `large.jl`.
 const TILE_START = 6u;
+// For a small enough share of the plot, viewport rejection alone is cheaper.
+const OCCLUSION_MIN = 32u;
 const DRAW_DISPATCH_X = 0u;
 const DRAW_REM = 3u;
 const DRAW_WAVE0_GATED_COUNT = 10u;
@@ -64,6 +66,9 @@ var<workgroup> action: u32;
 const BUILD = 1u;
 const SKIP = 2u;
 
+//#if SCHEDULE
+fn worth_testing() -> bool { return schedule[6] != 0; }
+//#end
 //#if BLOCKS
 fn outside_group(box_in: Block, group: u32, use_hiz: bool) -> bool {
   if (box_in.low.x > box_in.high.x) { return true; }
@@ -85,7 +90,10 @@ fn outside_group(box_in: Block, group: u32, use_hiz: bool) -> bool {
     min_z = min(min_z, picture_depth(at.z, at.w, shift) / at.w);
   }
   let gr = group_reach();
-  let hiz = use_hiz && arrayLength(&farthest) > TILE_START;
+  var hiz = use_hiz && arrayLength(&farthest) > TILE_START;
+  //#if SCHEDULE
+  hiz = hiz && worth_testing();
+  //#end
   var nearest = min_z - gr.z;
   if (hiz && has_layers()) { nearest = piece_depth(min(1024 * (group + 1), piece_count()) - 1, min_z, 1, shift); }
   return rect_hidden(low, high, gr.xy + 0.5, nearest, hiz);
@@ -100,6 +108,8 @@ fn group_action(group: u32, local: u32, use_hiz: bool) -> u32 {
 //#if FINDS
 //#else
 //#if THINNED
+//#else
+//#if SCHEDULE_RANGE
 //#else
 var<workgroup> bounds: array<Block, 32>;
 fn measure_group(group: u32, local: u32) {
@@ -116,6 +126,7 @@ fn measure_group(group: u32, local: u32) {
     blocks[group] = box;
   }
 }
+//#end
 //#end
 //#end
 //#end
@@ -147,10 +158,16 @@ const MIXED = 0x40000000u;
   //#if SECOND
   if (all(vec2u(group.x, local) == vec2u(0))) { atomicStore(&farthest[arrayLength(&farthest) - 1], 0u); }
   //#end
-  //#if BLOCKS
-  if (group_action(group.x, local, false) == SKIP) { return; }
+  //#if SCHEDULE
+  if (!worth_testing() || group.x >= schedule[0]) { return; }
+  let block = group.x + schedule[3];
+  //#else
+  let block = group.x;
   //#end
-  let first = 16 * (64 * group.x + local);
+  //#if BLOCKS
+  if (group_action(block, local, false) == SKIP) { return; }
+  //#end
+  let first = 16 * (64 * block + local);
   //#if MIXES
   if (atomicLoad(&farthest[arrayLength(&farthest) - 1]) == MIXED) { return; }
   //#end
@@ -172,6 +189,9 @@ const MIXED = 0x40000000u;
 //#else
 //#if NEAREST
 fn is_covered(piece: u32) -> bool {
+  //#if SCHEDULE
+  if (!worth_testing()) { return false; }
+  //#end
   let c = center_of(piece);
   return c.at > 0 && farthest[arrayLength(&farthest) - 1] == 0 && c.depth > bitcast<u32>(farthest[c.at]) + 2;
 }
@@ -234,11 +254,55 @@ fn is_visible(piece: u32) -> bool {
   if (PIECE_CORNERS == 2 && any(tile_of(high + r) - tile_of(low - r) > vec2u(3))) {
     return !(any(high + r < vec2f(0)) || any(low - r > scene.size)) && segment_visible_tiles(p0, p1, r.x, adjust_nearest(nearest));
   }
-  return !rect_hidden(low, high, r, nearest, true);
+  //#if SCHEDULE
+  let hiz = worth_testing();
+  //#else
+  let hiz = true;
+  //#end
+  return !rect_hidden(low, high, r, nearest, hiz);
 }
 
-@compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let word = 32 * group.x + local;
+//#if SCHEDULE_RANGE
+// The union with the previous range lets the normal test clear bits for pieces that left view.
+var<workgroup> ranges: array<vec2u, 64>;
+@compute @workgroup_size(64) fn main(@builtin(local_invocation_index) local: u32) {
+  let groups = (piece_count() + 1023) / 1024;
+  var span = vec2u(groups, 0);
+  for (var block = local; block < groups; block += 64) {
+    let box = blocks[block];
+    if ((box.flags & BLOCK_READY) == 0 || !outside_group(box, block, false)) {
+      span = vec2u(min(span.x, block), block + 1);
+    }
+  }
+  ranges[local] = span;
+  workgroupBarrier();
+  if (local == 0) {
+    for (var i = 1u; i < 64; i++) {
+      span = vec2u(min(span.x, ranges[i].x), max(span.y, ranges[i].y));
+    }
+    let old = min(vec2u(schedule[4], schedule[5]), vec2u(groups));
+    let start = min(span.x, select(groups, old.x, old.y > old.x));
+    let end = max(span.y, old.y);
+    schedule[0] = end - min(start, end);
+    schedule[1] = 1;
+    schedule[2] = 1;
+    schedule[3] = start;
+    schedule[4] = span.x;
+    schedule[5] = span.y;
+    let active = span.y - min(span.x, span.y);
+    let wants_depth = active > OCCLUSION_MIN || 2 * active >= groups;
+    schedule[6] = u32(wants_depth);
+    if (wants_depth) { atomicStore(&hiz_buf[0], atomicLoad(&hiz_buf[3])); }
+  }
+}
+//#else
+@compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32) {
+  //#if SCHEDULE
+  let group = id.x + schedule[3];
+  //#else
+  let group = id.x;
+  //#end
+  let word = 32 * group + local;
   let words = 32 * (arrayLength(&bits) / 66);
   var now = 0u;
   //#if FIRST
@@ -261,8 +325,8 @@ fn is_visible(piece: u32) -> bool {
   //#else
   var end = min(32 * word + 32, piece_count());
   //#if BLOCKS
-  let step = group_action(group.x, local, true);
-  if (step == BUILD) { measure_group(group.x, local); }
+  let step = group_action(group, local, true);
+  if (step == BUILD) { measure_group(group, local); }
   if (step == SKIP) { end = 0; }
   //#end
   for (var piece = 32 * word; piece < end; piece++) {
@@ -276,5 +340,6 @@ fn is_visible(piece: u32) -> bool {
   bits[word] = now;
   //#end
 }
+//#end
 //#end
 //#end

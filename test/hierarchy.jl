@@ -270,3 +270,88 @@ end
         end
     end
 end
+
+@testset "Projection changes recheck selection layout for data-space markers" begin
+    @testset "standard IN_PARTS" begin
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        controls = cameracontrols(ax.scene)
+        controls.settings.projectiontype[] = Makie.Orthographic
+        scatter!(ax, [fill(Point3f(-1, 0, 0), 1024); fill(Point3f(1, 0, 0), 1024)];
+            color = [fill(:red, 1024); fill(:blue, 1024)], markersize = 0.4, markerspace = :data, rotation = 0.0)
+        update_cam!(ax.scene, Vec3f(0, -2, 3), Vec3f(0, 0, 0))
+        direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+        plot_of(v) = only(p for p in ViewerCore.core_of(v.core).states[1].plots if p.exists)
+
+        expected = draw!(direct, fig)
+        seen = draw!(parts, fig)
+        @test seen == expected
+        @test plot_of(parts).way == ViewerCore.IN_PARTS && !plot_of(parts).has_layers
+        @test (plot_of(parts).selection.layout & ViewerCore.LAYOUT_BOXES) != 0
+        @test any(p -> !is_color(p, :white), seen)
+
+        for (projection, wants_boxes) in ((Makie.Perspective, false), (Makie.Orthographic, true))
+            controls.settings.projectiontype[] = projection
+            update_cam!(ax.scene)
+            expected = draw!(direct, fig)
+            for _ in 1:2
+                @test draw!(parts, fig) == expected
+                @test plot_of(parts).way == ViewerCore.IN_PARTS && !plot_of(parts).has_layers
+                @test ((plot_of(parts).selection.layout & ViewerCore.LAYOUT_BOXES) != 0) == wants_boxes
+            end
+        end
+    end
+
+    @testset "nearest-marker IN_PARTS" begin
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        controls = cameracontrols(ax.scene)
+        controls.settings.projectiontype[] = Makie.Orthographic
+        scatter!(ax, [fill(Point3f(-1, 0, 0), 125_000); fill(Point3f(1, 0, 0), 125_000)];
+            color = :red, marker = :circle, markersize = 0.2, markerspace = :data, rotation = 0.0)
+        update_cam!(ax.scene, Vec3f(0, -2, 3), Vec3f(0, 0, 0))
+        parts = OpenViewer(fig, 0)
+        plot_of(v) = only(p for p in ViewerCore.core_of(v.core).states[1].plots if p.exists)
+
+        for (projection, wants_boxes) in ((Makie.Orthographic, true), (Makie.Perspective, false), (Makie.Orthographic, true))
+            controls.settings.projectiontype[] = projection
+            update_cam!(ax.scene)
+            seen = draw!(parts, fig)
+            fresh = OpenViewer(fig, 0)
+            @test seen == draw!(fresh, fig)
+            @test plot_of(parts).way == ViewerCore.IN_PARTS && plot_of(parts).keeps_nearest && !plot_of(parts).has_layers
+            @test ((plot_of(parts).selection.layout & ViewerCore.LAYOUT_BOXES) != 0) == wants_boxes
+            @test any(p -> is_color(p, :red), seen)
+            Desktop.close(fresh.figure)
+        end
+        Desktop.close(parts.figure)
+    end
+end
+
+@testset "Scatter scheduling forgets departed blocks across disjoint views" begin
+    fig = Figure(size = (240, 180))
+    ax = Axis(fig[1, 1]; limits = (1, 500, -2, 2))
+    hidedecorations!(ax)
+    points = [Point2f(i, sin(i)) for i in 1:65_536]
+    plot = scatter!(ax, points; color = :red, marker = :rect, markersize = 6)
+    direct, scheduled = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+    schedule() = only(show_buffer(scheduled, p -> p.selection.lists[2], 6,
+        "fn color(x: u32) -> vec4f { return unpack4x8unorm(numbers[x]); }"))
+
+    for (lo, hi, narrow) in ((1, 500, true), (50_000, 50_500, true), (70_000, 70_500, true),
+            (1, 65_536, false), (500, 1000, true))
+        xlims!(ax, lo, hi)
+        expected = draw!(direct, fig)
+        @test draw!(scheduled, fig) == expected
+        @test draw!(scheduled, fig) == expected
+        # The first cull can only measure bounds. Retire that full-range dispatch once bounds exist.
+        @test draw!(scheduled, fig) == expected
+        span = schedule()
+        @test narrow ? span[1] <= 2 : span[1] == 64
+        lo > 65_536 && @test span[1] == 0 && only(count_drawn(scheduled)) == (0, 0)
+    end
+    plot[1] = points[1:30_000]
+    xlims!(ax, 1, 30_000)
+    @test draw!(scheduled, fig) == draw!(direct, fig)
+    @test schedule()[1] == 30
+end

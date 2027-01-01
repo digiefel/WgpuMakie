@@ -326,7 +326,7 @@ const MELTING = Kind("melting", EACH_STRING, [
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
 const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "curves", "lights", "boxes", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")])
-const ALL_BUFFERS = ["lengths", "list", "wave1", "farthest", "bits", "blocks", "pixels", "limits", "distances", "draws_buf"]
+const ALL_BUFFERS = ["lengths", "list", "wave1", "farthest", "bits", "blocks", "pixels", "limits", "distances", "draws_buf", "schedule", "hiz_buf"]
 const FIXED_NAMES = merge(
     copy(FIXED_SHADER_NAMES),
     Dict(name => "A$i" for (i, name) in enumerate(ALL_NAMES)),
@@ -384,7 +384,8 @@ function text!(bytes::List{UInt8}, type::VectorType)
 end
 
 # The bits for the features come first, so there can be 52 of them, and up to 12 arrays.
-const FIRST_ARRAY_BIT = length(FEATURES)
+## Coverage packs the array mask above the drawing features. Compute-only features above SHARP do not use Coverage.
+const FIRST_ARRAY_BIT = trailing_zeros(SHARP) + 1
 # Whether the attribute can be an array in a shader for several plots with these features. The first such attribute of the kind has the lowest bit. A shader for
 # circles alone lacks what they don't have, and so does one for plain shapes.
 is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && attribute.name != attr"triangles" &&
@@ -487,7 +488,7 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
         features & LIT != 0 && text!(bytes, LIGHTS_SHADER, features)
         kind.pieces == ONE_BOX && text!(bytes, BOXES_SHADER, features)
     end
-    text!(bytes, body, features)
+    features & SORTS == 0 && text!(bytes, body, features)
     features & TESTS != 0 && text!(bytes, features & MEASURES != 0 ? DISTANCES : features & SORTS != 0 ? SORTED : HIDDEN, features)
     return nothing
 end
@@ -510,6 +511,7 @@ function stages_of(attribute::At{Attribute}, features::Features)
 end
 function is_read(attribute::At{Attribute}, features::Features)
     is_dense_gate(features) && return false
+    features & SORTS != 0 && return attribute.name == attr"position"
     features & LIMITS != 0 && return attribute.name in (attr"position", attr"faces")
     features & BLOCKS != 0 && features & TESTS == 0 && return attribute.name == attr"position"
     features & CHOOSES != 0 && return attribute.name in (attr"position", attr"color") || (features & VALUES != 0 && attribute.name == attr"colormap")
@@ -530,13 +532,13 @@ end
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
-@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER WAVE1_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER DRAWS_BUFFER
+@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER WAVE1_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER DRAWS_BUFFER SCHEDULE_BUFFER HIZ_BUFFER
 struct AddedBuffer
     name::BufferName
     access::Access
     stages::UInt8
 end
-const ADDED_BUFFER_COUNT = 10
+const ADDED_BUFFER_COUNT = 12
 @noinline function added_buffer(features::Features, i::Int)::AddedBuffer
     reads(name, mask, stages) = AddedBuffer(name, features & mask != 0 ? READS_BUFFER : NO_ACCESS, UInt8(stages))
     writes(name, mask) = AddedBuffer(name, features & mask != 0 ? WRITES_BUFFER : NO_ACCESS, UInt8(COMPUTING))
@@ -549,11 +551,13 @@ const ADDED_BUFFER_COUNT = 10
     i == 4 && return reads(WAVE1_BUFFER, features & COMPUTES == 0 && (features & (THINNED | LISTED)) == (THINNED | LISTED) ? LISTED : Features(0), VERTEX)
     i == 5 && return features & FINDS != 0 ? AddedBuffer(FARTHEST_BUFFER, WRITES_BUFFER, UInt8(COMPUTING)) : gate ? AddedBuffer(FARTHEST_BUFFER, READS_BUFFER, UInt8(COMPUTING)) : reads(FARTHEST_BUFFER, tests, COMPUTING)
     i == 6 && return gate || (features & SORTS != 0) ? AddedBuffer(BLOCKS_BUFFER, NO_ACCESS, UInt8(COMPUTING)) :
-        features & (LIMITS | DROPS | FINDS | CHOOSES) != 0 || d_tests ? reads(BLOCKS_BUFFER, BLOCKS | CHOOSES, COMPUTING) : writes(BLOCKS_BUFFER, BLOCKS)
-    i == 7 && return writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE)
+        features & (LIMITS | DROPS | FINDS | CHOOSES) != 0 || d_tests || features & SCHEDULE_RANGE != 0 ? reads(BLOCKS_BUFFER, BLOCKS | CHOOSES, COMPUTING) : writes(BLOCKS_BUFFER, BLOCKS)
+    i == 7 && return writes(BITS_BUFFER, (features & (SCHEDULE_RANGE | DROPS) == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE)
     i == 8 && return writes(LIMITS_BUFFER, LIMITS)
     i == 9 && return writes(DISTANCES_BUFFER, MEASURES)
-    return AddedBuffer(DRAWS_BUFFER, gate ? WRITES_BUFFER : d_tests ? READS_BUFFER : NO_ACCESS, UInt8(COMPUTING))
+    i == 10 && return AddedBuffer(DRAWS_BUFFER, gate || features & SORTS != 0 ? WRITES_BUFFER : d_tests ? READS_BUFFER : NO_ACCESS, UInt8(COMPUTING))
+    i == 11 && return features & SCHEDULE_RANGE != 0 ? writes(SCHEDULE_BUFFER, SCHEDULE_RANGE) : reads(SCHEDULE_BUFFER, SCHEDULE, COMPUTING)
+    return writes(HIZ_BUFFER, SCHEDULE_RANGE)
 end
 @noinline function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     text!(bytes, t"D", Int(name))
@@ -561,7 +565,7 @@ end
         return text!(bytes, t":array<f32>")
     elseif name == BLOCKS_BUFFER
         return text!(bytes, t":array<R>")
-    elseif name in (LIMITS_BUFFER, DISTANCES_BUFFER) ||
+    elseif name in (LIMITS_BUFFER, DISTANCES_BUFFER, HIZ_BUFFER) ||
            (name == LIST_BUFFER && features & SORTS != 0) ||
            (name == FARTHEST_BUFFER && features & FINDS != 0) ||
            (name == PIXELS_BUFFER && features & (FIRST | THIRD) != 0) ||
