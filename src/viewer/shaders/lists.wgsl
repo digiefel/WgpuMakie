@@ -1,11 +1,20 @@
 // Turn visibility/thinning bits into compacted piece/point lists via COUNT (1), ADD (2), WRITE (3).
 // Dense lines (`THINNED`):
 //   Pass 1: preserves thinning bits in Half 0; writes all thinned points into `visible[1..]`.
-//           `workgroups.y == 4u` re-enables `hiz_buf` when `reuse_points!` keeps a prior selection with `draws[21] > 0`.
+//           `workgroups.y == 4u` re-enables `hiz_buf` when `reuse_points!` keeps a prior selection with `draws[DRAW_REM] > 0`.
 //   Pass 2 (`THINNED | SECOND`): compacts Wave 1 visibility bits from Half 1 into `missing[1..]` newest-first.
+//           On overflow, sets `OVERFLOW_FLAG` in `missing[0]` so `common.wgsl` draws raw `rem - 1 - i` with `firstInstance = 0`.
+// Mirrors the 20-word `selection.draws` layout in `large.jl`.
 const COUNT = 1u;
 const ADD = 2u;
 const WRITE = 3u;
+const DRAW_DISPATCH_X = 0u;
+const DRAW_REM = 3u;
+const DRAW_WAVE0_COUNT = 5u;
+const DRAW_WAVE0_GATED_COUNT = 10u;
+const DRAW_WAVE1_COUNT = 15u;
+const DRAW_GROUPS = 19u;
+const OVERFLOW_FLAG = 0x80000000u;
 //#if THINNED
 const WAVE0_MIN = 65536u;
 const WAVE0_MAX = 262144u;
@@ -40,12 +49,12 @@ fn sums_at(group: u32) -> u32 { return 64 * stride_groups() + 2 * group; }
 fn active_groups() -> u32 {
   //#if THINNED
   //#if SECOND
-  return (draws[3] + 1023) / 1024;
+  return select(0u, (draws[DRAW_REM] + 1023) / 1024, draws[DRAW_DISPATCH_X] != 0);
   //#else
-  return (draws[24] + 1024) / 1024;
+  return draws[DRAW_GROUPS];
   //#end
   //#else
-  return select(stride_groups(), (draws[24] + 1024) / 1024, arrayLength(&draws) > 24 && draws[24] > 0);
+  return draws[DRAW_GROUPS];
   //#end
 }
 
@@ -56,14 +65,14 @@ var<workgroup> shares: array<vec2u, 32>;
   if (id.y > 0) { return; }
   //#if THINNED
   //#if SECOND
-  if (local == 0) { skip_wg = u32(draws[3] == 0 || draws[0] == 0); }
+  if (local == 0) { skip_wg = u32(draws[DRAW_REM] == 0 || draws[DRAW_DISPATCH_X] == 0); }
   if (workgroupUniformLoad(&skip_wg) != 0) { return; }
   //#else
   if (workgroups.y == 4) {
     if (local == 0) {
-      draws[10] = draws[5];
-      draws[0] = (draws[3] + 1023) / 1024;
-      if (draws[3] > 0) { hiz_buf[0] = hiz_buf[3]; }
+      draws[DRAW_WAVE0_GATED_COUNT] = draws[DRAW_WAVE0_COUNT];
+      draws[DRAW_DISPATCH_X] = (draws[DRAW_REM] + 1023) / 1024;
+      if (draws[DRAW_REM] > 0) { hiz_buf[0] = hiz_buf[3]; }
     }
     return;
   }
@@ -121,14 +130,10 @@ fn add_counts(local: u32) {
   //#if SECOND
   if (sum.x < arrayLength(&missing)) {
     missing[0] = sum.x;
-    draws[15] = sum.x;
-    draws[20] = 0;
-    draws[22] = 0;
+    draws[DRAW_WAVE1_COUNT] = sum.x;
   } else {
-    missing[0] = 0;
-    draws[15] = 0;
-    draws[20] = draws[3];
-    draws[22] = draws[5];
+    missing[0] = OVERFLOW_FLAG | draws[DRAW_REM];
+    draws[DRAW_WAVE1_COUNT] = draws[DRAW_REM];
   }
   //#else
   let total = sum.x;
@@ -136,15 +141,13 @@ fn add_counts(local: u32) {
   let w0 = min(segs, clamp(segs / 8, WAVE0_MIN, WAVE0_MAX));
   let rem = segs - w0;
   visible[0] = total;
-  draws[0] = (rem + 1023) / 1024;
+  draws[DRAW_DISPATCH_X] = (rem + 1023) / 1024;
   draws[1] = 1;
   draws[2] = 1;
-  draws[3] = rem;
-  draws[5] = w0;
-  draws[10] = w0;
-  draws[15] = 0;
-  draws[20] = 0;
-  draws[22] = 0;
+  draws[DRAW_REM] = rem;
+  draws[DRAW_WAVE0_COUNT] = w0;
+  draws[DRAW_WAVE0_GATED_COUNT] = w0;
+  draws[DRAW_WAVE1_COUNT] = 0;
   if (rem > 0) { hiz_buf[0] = hiz_buf[3]; }
   //#end
   //#else
@@ -161,8 +164,8 @@ fn write_pieces(group: u32, local: u32) {
   let word = 32 * group + local;
   //#if THINNED
   //#if SECOND
-  let kept = draws[15];
-  if (kept == 0) { return; }
+  let kept = missing[0];
+  if (kept == 0 || (kept & OVERFLOW_FLAG) != 0) { return; }
   //#end
   //#end
   var at = 1 + vec2u(bits[sums_at(group)], bits[sums_at(group) + 1]);

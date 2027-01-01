@@ -1,7 +1,12 @@
 // Find visible pieces of large plots against `farthest.wgsl`.
 // `bits`: visible pieces (Half 0), missing pieces (Half 1; for dense lines, Half 0 preserves thinning bits and Half 1 holds Wave 1 visibility),
 // and sums (2 words/group).
+// Mirrors the 20-word `selection.draws` layout in `large.jl`.
 const TILE_START = 6u;
+const DRAW_DISPATCH_X = 0u;
+const DRAW_REM = 3u;
+const DRAW_WAVE0_GATED_COUNT = 10u;
+const DRAW_WAVE1_COUNT = 15u;
 
 //#if FINDS
 fn read_farthest(i: u32) -> f32 { return bitcast<f32>(atomicLoad(&farthest[i])); }
@@ -176,10 +181,9 @@ fn is_covered(piece: u32) -> bool {
 //#if FIRST
 @compute @workgroup_size(1) fn main() {
   if (scene_matches() && read_farthest(5) < 0.004) {
-    draws_buf[0] = 0;
-    draws_buf[10] = 0;
-    draws_buf[15] = 0;
-    draws_buf[20] = 0;
+    draws_buf[DRAW_DISPATCH_X] = 0;
+    draws_buf[DRAW_WAVE0_GATED_COUNT] = 0;
+    draws_buf[DRAW_WAVE1_COUNT] = 0;
   }
 }
 //#else
@@ -238,7 +242,7 @@ fn is_visible(piece: u32) -> bool {
   let words = 32 * (arrayLength(&bits) / 66);
   var now = 0u;
   //#if FIRST
-  let rem = draws_buf[3];
+  let rem = draws_buf[DRAW_REM];
   if (local == 0) {
     //#if UNDER
     action = select(select(0u, SKIP, scene_matches() && read_farthest(5) < 0.004), BUILD, rem == 0);

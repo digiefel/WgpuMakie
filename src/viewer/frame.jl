@@ -1079,7 +1079,7 @@ end
 @noinline function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
     list, selection = core.commands, plot.selection
     draw!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, pixel_features(core, plot) | DEPTH | what), plot.group, 4, prod(pixel_tiles(core, core.figure.scenes[plot.scene])))
-    plot.way == SMALL_AS_PIXELS && draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | what), selection.rest, selection.draws, 0)
+    plot.way == SMALL_AS_PIXELS && draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | what), selection.rest, selection.draws, DRAW_VISIBLE)
     return nothing
 end
 
@@ -1088,18 +1088,17 @@ end
     selection = plot.selection
     if is_dense_3d_line(plot)
         if pass == HIDING_PASS
-            hides(core, plot) && draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, 16)
+            hides(core, plot) && draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, DRAW_WAVE0)
         elseif pass == MISSING_PASS
-            draw_indirect!(core.commands, selection.dense_pipeline, selection.rest, selection.draws, 56)
-            draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, 76)
+            draw_indirect!(core.commands, selection.dense_pipeline, selection.rest, selection.draws, DRAW_WAVE1)
         elseif !hides(core, plot)
-            draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, 16)
+            draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, DRAW_WAVE0)
         end
         return nothing
     end
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
     pipeline, group = plot.pipeline, plot.group
-    offset = is_first ? 0 : 20
+    offset = is_first ? DRAW_VISIBLE : DRAW_MISSING
     is_first || (group = selection.rest)
     if has_triangles(core, plot, kind)
         draw_indexed_indirect!(core.commands, pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)

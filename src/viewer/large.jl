@@ -597,6 +597,14 @@ dense_gate_features() = TESTS | DROPS | FIRST | UNDER
 # Pieces are tested in groups of 1024, as in `lists.wgsl`. Each unified `Block` takes 32 bytes.
 const TESTED, BOX_BYTES = 1024, 32
 const WAVE0_MAX, MOST_LISTED = 65_536, 1_048_576
+# Unified 20-word (80-byte) `selection.draws` layout (mirrored in `lists.wgsl` and `hidden.wgsl`):
+#   Standard (`!THINNED`): [0..4] visible draw, [5..9] missing draw, [19] active groups
+#   Dense (`THINNED`):     [0..2] Wave 1 indirect dispatch, [3] rem, [4..8] Wave 0, [9..13] Wave 0 gated,
+#                          [14..18] Wave 1 (compacted or overflow), [19] active groups
+const DRAW_WORDS, DRAW_BYTES = 20, 80
+const DRAW_VISIBLE, DRAW_MISSING = 0, 20
+const DRAW_WAVE0, DRAW_WAVE0_GATED, DRAW_WAVE1 = 16, 36, 56
+const DRAW_GROUPS_OFFSET = 76
 # Allocated buffer shape bitmask stored in `Selection.layout`.
 const LAYOUT_LINE, LAYOUT_DENSE, LAYOUT_SORTED, LAYOUT_BOXES, LAYOUT_LIST, LAYOUT_PIXELS =
     0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -717,13 +725,11 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
         if count != selection.count
             selection.count = count
             selection.block_key = UInt64(0)
-            if is_line
-                write_u32!(list, selection.draws, 96, UInt32(max(count_pieces(core, plot), 0)))
-            else
+            if !is_line
                 clear!(list, selection.bits)
                 has_own_boxes && clear!(list, selection.blocks)
-                write_u32!(list, selection.draws, 4, UInt32(0))
-                write_u32!(list, selection.draws, 24, UInt32(0))
+                write_u32!(list, selection.draws, DRAW_VISIBLE + 4, UInt32(0))
+                write_u32!(list, selection.draws, DRAW_MISSING + 4, UInt32(0))
             end
         end
         return false
@@ -740,7 +746,7 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     buffer!(list, selection.bits, has_list ? 4 * 66 * groups : 4, STORAGE)
     buffer!(list, selection.lists[1], has_list ? 4 * (1 + cap + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], dense_line ? 4 * (1 + min(cap, MOST_LISTED)) : plot.way == IN_PARTS && !is_sorted_now ? 4 * (cap + 1) : 12, STORAGE | INDIRECT)
-    buffer!(list, selection.draws, is_line ? 100 : 40, STORAGE | INDIRECT | READ_BACK)
+    buffer!(list, selection.draws, DRAW_BYTES, STORAGE | INDIRECT | READ_BACK)
     buffer!(list, selection.blocks, has_own_boxes ? BOX_BYTES * groups : 4 * numbers, STORAGE | READ_BACK)
     has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
     return true
@@ -757,11 +763,11 @@ end
     list, selection = core.commands, plot.selection
     scene = core.figure.scenes[plot.scene]
     corners = corners_of(core, plot, kind)
-    plot.way == WITH_FEWER_POINTS && write_u32!(list, selection.draws, 96, UInt32(max(count_pieces(core, plot), 0)))
+    write_u32!(list, selection.draws, DRAW_GROUPS_OFFSET, UInt32(cld(selection.count, TESTED)))
     if is_dense_line(plot)
         dense_f = dense_line_features(core, plot)
         dense_corners = UInt32(corners_of(core, plot, kind, dense_f))
-        for off in (16, 36, 56, 76)
+        for off in (DRAW_WAVE0, DRAW_WAVE0_GATED, DRAW_WAVE1)
             write_u32!(list, selection.draws, off, dense_corners)
         end
         write_whole!(list, selection.draws, 0, (0, 1, 1, 0))
@@ -771,8 +777,8 @@ end
         bind_selection!(core, plot, kind, selection.sort_group, kind.shader, dense_tests_features(plot))
         is_dense_2d_line(plot) && bind_selection!(core, plot, kind, selection.cull_group, kind.shader, dense_gate_features())
     else
-        write_u32!(list, selection.draws, 0, UInt32(corners))
-        write_u32!(list, selection.draws, 20, UInt32(corners))
+        write_u32!(list, selection.draws, DRAW_VISIBLE, UInt32(corners))
+        write_u32!(list, selection.draws, DRAW_MISSING, UInt32(corners))
         group!(list, selection.list_group, list_pipeline!(core), selection.bits, selection.lists..., selection.draws)
     end
     if is_as_pixels(plot)
@@ -1178,15 +1184,14 @@ end
             end
             first && keeps && draw!(list, marking_pipeline!(core, true), NO_GROUP, 3)
             if dense_plot
-                draw_indirect!(list, plot.pipeline, plot.group, plot.selection.draws, has_prior ? 36 : 16)
+                draw_indirect!(list, plot.pipeline, plot.group, plot.selection.draws, has_prior ? DRAW_WAVE0_GATED : DRAW_WAVE0)
                 ## Wave 1: update `min_alpha` pyramid (gated on `dispatch_hiz`), cull remaining segments, compact newest-first, draw.
                 run_farthest!(core, true, false)
                 dispatch_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, dense_tests_features(plot)), plot.selection.sort_group, plot.selection.draws)
                 dispatch_list_steps!(core, plot.selection, THINNED | SECOND, true, false)
                 begin_newest!(core, scene, false, counts)
                 in_pass = true
-                draw_indirect!(list, plot.selection.dense_pipeline, plot.selection.rest, plot.selection.draws, 56)
-                draw_indirect!(list, plot.pipeline, plot.group, plot.selection.draws, 76)
+                draw_indirect!(list, plot.selection.dense_pipeline, plot.selection.rest, plot.selection.draws, DRAW_WAVE1)
             else
                 ## Some markers have a square that counts: see `shapes.wgsl`.
                 draw!(list, plot.pipeline, plot.group, 4, features_of(core, plot) & COUNTS != 0 ? count + count ÷ SQUARE_AFTER : count)

@@ -188,6 +188,40 @@ end
     end
 end
 
+@testset "Scatter capacity reuse clears bounds and keeps counts bounded across frames" begin
+    fig, scene = pixels_scene()
+    off_then_on(n) = [fill(Point2f(-40, 50), n - 1000); fill(Point2f(50, 50), 1000)]
+    onscreen(n) = [fill(Point2f(25, 50), 1024); fill(Point2f(75, 50), n - 1024)]
+    plot = scatter!(scene, off_then_on(2500); color = :red, markersize = 12)
+    parts = OpenViewer(fig, 1024)
+    draw!(parts, fig)
+    ## Shrink within capacity (2500 -> 2000): old offscreen box for group 0 must be cleared.
+    plot[1] = onscreen(2000)
+    expected = draw!(OpenViewer(fig, typemax(Int)), fig)
+    fresh = draw!(OpenViewer(fig, 1024), fig)
+    @test draw!(parts, fig) == fresh == expected
+    @test is_color(expected[25, 50], :red) && is_color(expected[75, 50], :red)
+    ## Repeated frames with capacity > count must not inflate `lists.wgsl` instance counts.
+    for _ in 1:4
+        @test draw!(parts, fig) == expected
+        @test only(count_drawn(parts))[1] <= 2000
+    end
+    ## Geometric growth (2000 -> 3000 allocates capacity 5000 > count 3000).
+    plot[1] = onscreen(3000)
+    expected = draw!(OpenViewer(fig, typemax(Int)), fig)
+    for _ in 1:4
+        @test draw!(parts, fig) == expected
+        @test only(count_drawn(parts))[1] <= 3000
+    end
+    ## Starting without own boxes (`transform_marker = true`) and enabling them must reallocate `blocks`.
+    fig2, scene2 = pixels_scene()
+    plot2 = scatter!(scene2, onscreen(2000); color = :blue, markersize = 10, transform_marker = true)
+    parts2 = OpenViewer(fig2, 1024)
+    draw!(parts2, fig2)
+    plot2.transform_marker = false
+    @test draw!(parts2, fig2) == draw!(OpenViewer(fig2, typemax(Int)), fig2)
+end
+
 @testset "Streaming line entering dense mode reallocates Wave 1 storage" begin
     fig, scene = pixels_scene()
     zigzag(n) = [Point2f(20 + 60 * isodd(i), 20 + 60 * isodd(i ÷ 2)) for i in 1:n]
@@ -204,4 +238,35 @@ end
     wave1 = only(show_buffer(parts, p -> p.selection.lists[2], 1, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
     @test (wave1[1] & 0x80000000) == 0 && wave1[1] > 2
     @test seen == draw!(OpenViewer(fig, 0), fig)
+end
+
+@testset "Dense line Wave 1 overflow uses zero firstInstance and draws all segments" begin
+    count = 1_350_000
+    w0 = 170_000
+    rem_pts = count - w0
+    pts = Vector{Point2f}(undef, count)
+    pts[1] = Point2f(10, 10)
+    pts[2] = Point2f(90, 10)
+    for i in 3:rem_pts
+        pts[i] = Point2f(10 + 80 * isodd(i), 25 + 65 * isodd(i ÷ 2))
+    end
+    for i in (rem_pts + 1):count
+        pts[i] = Point2f(120 + 65 * isodd(i), 25 + 65 * isodd(i ÷ 2))
+    end
+    for (name, smoothing) in ("2D soft" => (;), "hard edges" => (; gbaa = false, fxaa = false))
+        @testset "$name" begin
+            fig = Figure(size = (200, 100))
+            scene = Scene(fig.scene; viewport = Rect2i(0, 0, 200, 100), camera = campixel!)
+            lines!(scene, pts; color = :black, linewidth = 3)
+            parts = OpenViewer(fig, 0; smoothing...)
+            seen = draw!(parts, fig)
+            wave1 = only(show_buffer(parts, p -> p.selection.lists[2], 1, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
+            draws = only(show_buffer(parts, p -> p.selection.draws, ViewerCore.DRAW_WORDS, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
+            @test (wave1[1] & 0x80000000) != 0
+            @test draws[8] == 0 && draws[13] == 0 && draws[18] == 0
+            ## Oldest segment (y = 10 -> screen y = 90) and Wave 0 region (x in 120..185) are both drawn.
+            @test any(y -> !is_color(seen[50, y], :white), 88:93)
+            @test any(x -> !is_color(seen[x, 50], :white), 120:185)
+        end
+    end
 end
