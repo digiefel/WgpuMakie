@@ -381,3 +381,37 @@ end
         end
     end
 end
+
+@testset "Scheduled FINDS keeps group_action in uniform control flow" begin
+    fig = Figure(size = (200, 200))
+    ax = Axis(fig[1, 1]; limits = (1, 1000, -2, 2))
+    hidedecorations!(ax)
+    points = [Point2f(i, sin(i)) for i in 1:250_000]
+    scatter!(ax, points; color = :red, markersize = 6)
+    parts = OpenViewer(fig, 1024)
+    for (lo, hi) in ((1, 1000), (1, 250_000))
+        xlims!(ax, lo, hi)
+        seen = draw!(parts, fig)
+        fresh = OpenViewer(fig, 1024)
+        @test seen == draw!(fresh, fig)
+        @test any(p -> !is_color(p, :white), seen)
+        Desktop.close(fresh.figure)
+    end
+    core = ViewerCore.core_of(parts.core)
+    plot = only(p for p in core.states[1].plots if p.exists && p.way == ViewerCore.IN_PARTS)
+    @test plot.keeps_nearest && ViewerCore.is_scheduled(plot.selection)
+    kind = ViewerCore.KINDS[plot.kind]
+    base = ViewerCore.find_features(core, plot, ViewerCore.test_features(core, plot, ViewerCore.features_of(core, plot)))
+    for extra in (ViewerCore.Features(0), ViewerCore.SECOND)
+        features = base | extra
+        ViewerCore.describe_shader!(core, plot, kind, features, false)
+        ViewerCore.shader_text!(empty!(core.shader), kind, kind.shader, core.sources, features, false, plot.painter.text)
+        wgsl = String(UInt8[core.shader[i] for i in 1:length(core.shader)])
+        m = match(r"fn (\w+)\([^)]*\)[^{]*\{(?:(?!\bfn ).)*workgroupUniformLoad", wgsl)
+        @test m !== nothing
+        main_body = split(wgsl, "@compute @workgroup_size(64)fn main(")[2]
+        before_call = split(main_body, "$(m.captures[1])(")[1]
+        @test !occursin("return", before_call)
+    end
+    Desktop.close(parts.figure)
+end

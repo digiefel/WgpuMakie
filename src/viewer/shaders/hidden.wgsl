@@ -159,13 +159,16 @@ const MIXED = 0x40000000u;
   if (all(vec2u(group.x, local) == vec2u(0))) { atomicStore(&farthest[arrayLength(&farthest) - 1], 0u); }
   //#end
   //#if SCHEDULE
-  if (!worth_testing() || group.x >= schedule[0]) { return; }
-  let block = group.x + schedule[3];
+  let skip_scheduled = !worth_testing() || group.x >= schedule[0];
+  let block = select(group.x + schedule[3], 0u, skip_scheduled);
   //#else
   let block = group.x;
   //#end
   //#if BLOCKS
   if (group_action(block, local, false) == SKIP) { return; }
+  //#end
+  //#if SCHEDULE
+  if (skip_scheduled) { return; }
   //#end
   let first = 16 * (64 * block + local);
   //#if MIXES
