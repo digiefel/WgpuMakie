@@ -128,7 +128,7 @@ if ARGS[1] == "web"
     ## 1024 bytes of the memory, and with `low-memory-unused` Binaryen can count on it. `memory-packing` would leave out the zeros between the tables, but gzip stores them in less space than the gaps.
     ## The functions of parts stay functions of their own.
     separate = ["--no-inline=$(compiled_name(f))_*" for part in parts for f in part.functions]
-    options = `$separate --generate-global-effects -Oz --converge --low-memory-unused --skip-pass=memory-packing --strip-producers`
+    options = `$separate --generate-global-effects -O3 --converge --low-memory-unused --skip-pass=memory-packing --strip-producers`
     folder = mktempdir()
     named, small = joinpath(folder, "named.wasm"), joinpath(folder, "core.wasm")
     run(`$(Binaryen_jll.wasmopt()) $options $path -g -o $named`)

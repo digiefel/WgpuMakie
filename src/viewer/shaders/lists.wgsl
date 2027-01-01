@@ -1,303 +1,193 @@
-// Turn the bits for the pieces of a large plot into two lists for the graphics card: the pieces that are visible, and those that
-// missing (`hidden.wgsl`). A list has the number of pieces and then the pieces, in the order of the plot, because of two at the same depth
-// the later one is on top. A large line uses the first list for its points (`thinning.wgsl`).
-//
-// Three steps follow each other, because the graphics card works on many pieces at once. For *groups* of 1024 pieces each:
-//
-//     COUNT     count the bits of each group                    sums:    3  0  5
-//     ADD       add up the counts before each group             places:  0  3  3     the list has 8 pieces
-//     WRITE     each group writes its pieces from its place on
-//
-// One shader does all three. The number of rows of workgroups tells it the step, and only the first row works.
-//
-// For dense-capable lines (`THINNED`):
-//   Pass 1 (without `SECOND`):
-//     Case A (total <= MOST_LISTED): writes ALL thinned point indices to `visible[1..total]`; sets Wave 0 = min(segs, WAVE0_MAX)
-//       and rem = segs - Wave 0 (`draws[21]`). Writes `(rem_groups, 1, 1)` to `draws[24..26]`.
-//     Case B (total > MOST_LISTED): writes newest Wave 0 + 1 raw point indices to `visible[1..w0+1]` with high-bit flag `0x80000000u`
-//       and sets `rem = raw_segs - Wave 0`.
-//     If `rem > 0`, enables `hiz_buf`/`near_buf`.
-//   Pass 2 (`THINNED` + `SECOND`): compacts `bits` for `rem_groups` groups into `missing[1..kept]` (`wave1`, newest-first).
-//     If `sum.x <= cap`, sets Slot 2 (`draws[11] = sum.x`, `draws[16] = 0`); else triggers Overflow Slot 3 (`draws[11] = 0`, `draws[16] = rem`, `draws[18] = w0`).
-//
-// For streaming block-culled scatter (`BLOCKS` without `THINNED`):
-//   Reads visible block indices from `dispatch_buf` (read-only) so COUNT, ADD, WRITE touch only visible blocks.
+// Turn visibility/thinning bits into compacted piece/point lists via COUNT (1), ADD (2), WRITE (3).
+// Dense lines (`THINNED`):
+//   Pass 1: preserves thinning bits in Half 0; writes all thinned points into `visible[1..]`.
+//           `workgroups.y == 4u` re-enables `hiz_buf` when `reuse_points!` keeps a prior selection with `draws[DRAW_REM] > 0`.
+//   Pass 2 (`THINNED | SECOND`): compacts Wave 1 visibility bits from Half 1 into `missing[1..]` newest-first.
+//           On overflow, sets `OVERFLOW_FLAG` in `missing[0]` so `common.wgsl` draws raw `rem - 1 - i` with `firstInstance = 0`.
+// Mirrors the 20-word `selection.draws` layout in `large.jl`.
 const COUNT = 1u;
 const ADD = 2u;
 const WRITE = 3u;
+const DRAW_DISPATCH_X = 0u;
+const DRAW_REM = 3u;
+const DRAW_WAVE0_COUNT = 5u;
+const DRAW_WAVE0_GATED_COUNT = 10u;
+const DRAW_WAVE1_COUNT = 15u;
+const DRAW_GROUPS = 19u;
+const OVERFLOW_FLAG = 0x80000000u;
 //#if THINNED
 const WAVE0_MIN = 65536u;
 const WAVE0_MAX = 262144u;
-const MOST_LISTED = 2097152u;
 //#end
 
-// 32 words for the bits of each group that are visible, then as many for those that are missing, then two sums for each group
-// (plus 1 frame_id word per group for streaming `cull_scatter` when `BLOCKS` is set without `THINNED`).
 @group(0) @binding(0) var<storage, read_write> bits: array<u32>;
 @group(0) @binding(1) var<storage, read_write> visible: array<u32>;
 @group(0) @binding(2) var<storage, read_write> missing: array<u32>;
-// The arguments of the draw command(s): 10 words normally, or 28 words for dense-capable lines.
+//#if FIRST
+@group(0) @binding(3) var<storage, read> draws: array<u32>;
+//#else
 @group(0) @binding(3) var<storage, read_write> draws: array<u32>;
 //#if THINNED
 @group(0) @binding(4) var<storage, read_write> hiz_buf: array<u32>;
-@group(0) @binding(5) var<storage, read_write> near_buf: array<u32>;
-//#else
-//#if BLOCKS
-@group(0) @binding(4) var<storage, read> dispatch_buf: array<u32>;
 //#end
 //#end
 
-fn group_count() -> u32 {
+fn stride_groups() -> u32 { return arrayLength(&bits) / 66; }
+fn bits_of(word: u32) -> vec2u {
+  let half = 32 * stride_groups();
   //#if THINNED
-  return arrayLength(&bits) / 66u;
+  //#if SECOND
+  return vec2u(bits[half + word], 0);
   //#else
-  //#if BLOCKS
-  return arrayLength(&bits) / 67u;
-  //#else
-  return arrayLength(&bits) / 66u;
+  return vec2u(bits[word], 0);
   //#end
+  //#else
+  return vec2u(bits[word], bits[half + word]);
   //#end
 }
-fn bits_of(word: u32) -> vec2u { return vec2u(bits[word], bits[32u * group_count() + word]); }
-fn sums_at(group: u32) -> u32 { return 64u * group_count() + 2u * group; }
-
-fn real_group_at(idx: u32) -> u32 {
-  //#if THINNED
-  return idx;
-  //#else
-  //#if BLOCKS
-  return select(dispatch_buf[4u + idx], idx, (dispatch_buf[3] & 0x80000000u) != 0u);
-  //#else
-  return idx;
-  //#end
-  //#end
-}
+fn sums_at(group: u32) -> u32 { return 64 * stride_groups() + 2 * group; }
 fn active_groups() -> u32 {
   //#if THINNED
   //#if SECOND
-  return (draws[21] + 1023u) / 1024u;
+  return select(0u, (draws[DRAW_REM] + 1023) / 1024, draws[DRAW_DISPATCH_X] != 0);
   //#else
-  return group_count();
+  return draws[DRAW_GROUPS];
   //#end
   //#else
-  //#if BLOCKS
-  return dispatch_buf[0];
-  //#else
-  return group_count();
-  //#end
+  return draws[DRAW_GROUPS];
   //#end
 }
 
-//#if THINNED
-//#if SECOND
-var<workgroup> skip_wg: u32;
-//#end
-//#else
-var<workgroup> skip_wg: u32;
-//#end
+var<workgroup> shares: array<vec2u, 32>;
 
+//#if FIRST
+@compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32) {
+  //#if THIRD
+  write_pieces(id.x, local);
+  //#else
+  count_bits(id.x, local);
+  //#end
+}
+//#else
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
   if (id.y > 0) { return; }
   //#if THINNED
   //#if SECOND
-  if (local == 0u) { skip_wg = select(0u, 1u, draws[21] == 0u); }
-  if (workgroupUniformLoad(&skip_wg) != 0u) { return; }
-  //#end
   //#else
-  if (local == 0u) {
-    var skip = select(0u, 1u, (visible[0] & 0x80000000u) != 0u);
-    //#if BLOCKS
-    if (dispatch_buf[0] == 0u) { skip = 1u; }
-    //#end
-    skip_wg = skip;
+  if (workgroups.y == 4) {
+    if (local == 0) {
+      draws[DRAW_WAVE0_GATED_COUNT] = draws[DRAW_WAVE0_COUNT];
+      draws[DRAW_DISPATCH_X] = (draws[DRAW_REM] + 1023) / 1024;
+      if (draws[DRAW_REM] > 0) { hiz_buf[0] = hiz_buf[3]; }
+    }
+    return;
   }
-  if (workgroupUniformLoad(&skip_wg) != 0u) { return; }
   //#end
-  // Not a `switch`: with the barrier of `add_counts` inside of one, the driver with which Windows draws on the processor (WARP) crashes.
-  //#if FIRST
-  count_bits(id.x, local);
-  //#else
-  //#if THIRD
-  write_pieces(id.x, local);
-  //#else
+  //#end
   if (workgroups.y == COUNT) { count_bits(id.x, local); }
   else if (workgroups.y == ADD) { add_counts(local); }
   else { write_pieces(id.x, local); }
-  //#end
-  //#end
 }
+//#end
 
-var<workgroup> cshares: array<vec2u, 32>;
-fn count_bits(workgroup: u32, local: u32) {
-  //#if THINNED
-  //#if SECOND
-  if (local == 0u) { skip_wg = select(0u, 1u, workgroup >= active_groups()); }
-  if (workgroupUniformLoad(&skip_wg) != 0u) { return; }
-  let w = 32u * workgroup + local;
-  let own = vec2u(countOneBits(bits[w]), 0u);
-  cshares[local] = own;
+fn count_bits(group: u32, local: u32) {
+  shares[local] = countOneBits(bits_of(32 * group + local));
   workgroupBarrier();
-  if (local == 0u) {
-    var sum = 0u;
-    for (var i = 0u; i < 32u; i++) { sum += cshares[i].x; }
-    bits[sums_at(workgroup)] = sum;
-    bits[sums_at(workgroup) + 1u] = 0u;
-  }
-  //#else
-  let group = 32u * workgroup + local;
-  if (group >= group_count()) { return; }
-  var sum = 0u;
-  for (var word = 32u * group; word < 32u * group + 32u; word++) { sum += countOneBits(bits[word]); }
-  bits[sums_at(group)] = sum;
-  bits[sums_at(group) + 1u] = 0u;
-  //#end
-  //#else
-  //#if BLOCKS
-  if (local == 0u) { skip_wg = select(0u, 1u, workgroup >= active_groups()); }
-  if (workgroupUniformLoad(&skip_wg) != 0u) { return; }
-  let group = real_group_at(workgroup);
-  let word = 32u * group + local;
-  let own = countOneBits(bits_of(word));
-  cshares[local] = own;
-  workgroupBarrier();
-  if (local == 0u) {
+  if (local == 0) {
     var sum = vec2u(0);
-    for (var i = 0u; i < 32u; i++) { sum += cshares[i]; }
+    for (var i = 0u; i < 32; i++) { sum += shares[i]; }
     bits[sums_at(group)] = sum.x;
-    bits[sums_at(group) + 1u] = sum.y;
+    bits[sums_at(group) + 1] = sum.y;
   }
-  //#else
-  let group = 32u * workgroup + local;
-  if (group >= group_count()) { return; }
-  var sum = vec2u(0);
-  for (var word = 32u * group; word < 32u * group + 32u; word++) { sum += countOneBits(bits_of(word)); }
-  bits[sums_at(group)] = sum.x;
-  bits[sums_at(group) + 1u] = sum.y;
-  //#end
-  //#end
 }
 
-// Each invocation adds up its share of the active groups, and then goes through them once more, from the sum of all shares before its own.
-var<workgroup> shares: array<vec2u, 32>;
+//#if FIRST
+//#else
 fn add_counts(local: u32) {
-  //#if THINNED
-  //#if SECOND
-  if (local == 0u) { skip_wg = select(0u, 1u, draws[24] == 0u); }
-  if (workgroupUniformLoad(&skip_wg) != 0u) { return; }
-  //#end
-  //#end
   let active = active_groups();
-  let each = (active + 31u) / 32u;
-  let end = min(each * (local + 1u), active);
+  let each = (active + 31) / 32;
+  let end = min(each * (local + 1), active);
   var sum = vec2u(0);
   for (var idx = each * local; idx < end; idx++) {
-    let group = real_group_at(idx);
-    let at = sums_at(group);
-    sum += vec2u(bits[at], bits[at + 1u]);
+    let at = sums_at(idx);
+    sum += vec2u(bits[at], bits[at + 1]);
   }
   shares[local] = sum;
   workgroupBarrier();
   sum = vec2u(0);
   for (var i = 0u; i < local; i++) { sum += shares[i]; }
   for (var idx = each * local; idx < end; idx++) {
-    let group = real_group_at(idx);
-    let at = sums_at(group);
-    let own = vec2u(bits[at], bits[at + 1u]);
+    let at = sums_at(idx);
+    let own = vec2u(bits[at], bits[at + 1]);
     bits[at] = sum.x;
-    bits[at + 1u] = sum.y;
+    bits[at + 1] = sum.y;
     sum += own;
   }
-  if (local < 31u) { return; }
-  //#if THINNED
-  //#if SECOND
-  let cap = arrayLength(&missing) - 1u;
-  if (sum.x <= cap) {
-    missing[0] = sum.x;
-    draws[11] = sum.x;
-    draws[16] = 0u;
-    draws[18] = 0u;
-  } else {
-    missing[0] = 0u;
-    draws[11] = 0u;
-    draws[16] = draws[21];
-    draws[18] = draws[1];
+  if (local == 31) {
+    //#if THINNED
+    //#if SECOND
+    if (sum.x < arrayLength(&missing)) {
+      missing[0] = sum.x;
+      draws[DRAW_WAVE1_COUNT] = sum.x;
+    } else {
+      missing[0] = OVERFLOW_FLAG | draws[DRAW_REM];
+      draws[DRAW_WAVE1_COUNT] = draws[DRAW_REM];
+    }
+    //#else
+    let total = sum.x;
+    let segs = select(0u, total - 1, total > 1);
+    let w0 = min(segs, clamp(segs / 8, WAVE0_MIN, WAVE0_MAX));
+    let rem = segs - w0;
+    visible[0] = total;
+    draws[DRAW_DISPATCH_X] = (rem + 1023) / 1024;
+    draws[1] = 1;
+    draws[2] = 1;
+    draws[DRAW_REM] = rem;
+    draws[DRAW_WAVE0_COUNT] = w0;
+    draws[DRAW_WAVE0_GATED_COUNT] = w0;
+    draws[DRAW_WAVE1_COUNT] = 0;
+    if (rem > 0) { hiz_buf[0] = hiz_buf[3]; }
+    //#end
+    //#else
+    visible[0] = sum.x;
+    missing[0] = sum.y;
+    draws[1] = sum.x;
+    draws[6] = sum.y;
+    //#end
   }
-  draws[24] = 0u;
-  //#else
-  let total = sum.x;
-  let is_raw = total > MOST_LISTED;
-  let segs = select(select(0u, total - 1u, total > 1u), draws[20] + 1u, is_raw);
-  let w0 = min(segs, clamp(segs / 8u, WAVE0_MIN, WAVE0_MAX));
-  let rem = segs - w0;
-  let rem_groups = (rem + 1023u) / 1024u;
-  visible[0] = select(total, 0x80000000u | (w0 + 1u), is_raw);
-  draws[1] = w0;
-  draws[6] = w0;
-  draws[11] = 0u;
-  draws[16] = 0u;
-  draws[18] = 0u;
-  draws[21] = rem;
-  draws[22] = select(0u, total, is_raw);
-  draws[24] = rem_groups;
-  draws[25] = 1u;
-  draws[26] = 1u;
-  if (rem > 0u) {
-    hiz_buf[0] = hiz_buf[3];
-    near_buf[0] = near_buf[3];
-  }
-  //#end
-  //#else
-  visible[0] = sum.x;
-  missing[0] = sum.y;
-  draws[1] = sum.x;
-  draws[6] = sum.y;
-  //#end
 }
+//#end
 
-fn write_pieces(workgroup: u32, local: u32) {
-  if (workgroup >= active_groups()) { return; }
-  let group = real_group_at(workgroup);
-  let word = 32u * group + local;
-  var at = 1u + vec2u(bits[sums_at(group)], bits[sums_at(group) + 1u]);
+fn write_pieces(group: u32, local: u32) {
+  if (group >= active_groups()) { return; }
+  let word = 32 * group + local;
   //#if THINNED
   //#if SECOND
-  let kept = draws[11];
-  if (kept == 0u) { return; }
-  for (var before = 32u * group; before < word; before++) { at.x += countOneBits(bits[before]); }
-  let own_x = bits[word];
-  for (var rest = own_x; rest != 0u; rest &= rest - 1u) {
-    let r = at.x - 1u;
-    if (r < kept) {
-      missing[1u + (kept - 1u - r)] = 32u * word + firstTrailingBit(rest);
-    }
-    at.x++;
-  }
-  //#else
-  if (draws[22] == 0u) {
-    for (var before = 32u * group; before < word; before++) { at.x += countOneBits(bits[before]); }
-    let own_x = bits[word];
-    for (var rest = own_x; rest != 0u; rest &= rest - 1u) {
-      visible[at.x] = 32u * word + firstTrailingBit(rest);
-      at.x++;
-    }
-  } else {
-    let w0 = draws[1];
-    let rem = draws[21];
-    let stride = 32u * group_count();
-    for (var idx = 32u * group + local; idx <= w0; idx += stride) {
-      visible[1u + idx] = rem + idx;
-    }
-  }
+  let kept = missing[0];
+  if (kept == 0 || (kept & OVERFLOW_FLAG) != 0) { return; }
   //#end
-  //#else
-  for (var before = 32u * group; before < word; before++) { at += countOneBits(bits_of(before)); }
+  //#end
+  var at = 1 + vec2u(bits[sums_at(group)], bits[sums_at(group) + 1]);
+  for (var before = 32 * group; before < word; before++) { at += countOneBits(bits_of(before)); }
   let own = bits_of(word);
-  for (var rest = own.x; rest != 0u; rest &= rest - 1u) {
-    visible[at.x] = 32u * word + firstTrailingBit(rest);
+  for (var rest = own.x; rest != 0; rest &= rest - 1) {
+    let piece = 32 * word + firstTrailingBit(rest);
+    //#if THINNED
+    //#if SECOND
+    let r = at.x - 1;
+    if (r < kept) { missing[kept - r] = piece; }
+    //#else
+    visible[at.x] = piece;
+    //#end
+    //#else
+    visible[at.x] = piece;
+    //#end
     at.x++;
   }
-  for (var rest = own.y; rest != 0u; rest &= rest - 1u) {
-    missing[at.y] = 32u * word + firstTrailingBit(rest);
+  //#if THINNED
+  //#else
+  for (var rest = own.y; rest != 0; rest &= rest - 1) {
+    missing[at.y] = 32 * word + firstTrailingBit(rest);
     at.y++;
   }
   //#end

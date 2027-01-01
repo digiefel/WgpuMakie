@@ -164,7 +164,7 @@ end
         expected = draw!(direct, fig)
         @test draw!(parts, fig) == expected
         @test draw!(parts, fig) == expected
-        @test only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists).selection.block_source[1] > 0
+        @test only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists).selection.block_key != 0
     end
     ## A transformed marker falls back to individual tests. Positions can change during that time.
     plot.transform_marker = true
@@ -186,4 +186,232 @@ end
         @test draw!(parts, fig) == expected
         @test first(count_drawn(parts))[1] > 0
     end
+end
+
+@testset "Scatter capacity reuse clears bounds and keeps counts bounded across frames" begin
+    fig, scene = pixels_scene()
+    off_then_on(n) = [fill(Point2f(-40, 50), n - 1000); fill(Point2f(50, 50), 1000)]
+    onscreen(n) = [fill(Point2f(25, 50), 1024); fill(Point2f(75, 50), n - 1024)]
+    plot = scatter!(scene, off_then_on(2500); color = :red, markersize = 12)
+    parts = OpenViewer(fig, 1024)
+    draw!(parts, fig)
+    ## Shrink within capacity (2500 -> 2000): old offscreen box for group 0 must be cleared.
+    plot[1] = onscreen(2000)
+    expected = draw!(OpenViewer(fig, typemax(Int)), fig)
+    fresh = draw!(OpenViewer(fig, 1024), fig)
+    @test draw!(parts, fig) == fresh == expected
+    @test is_color(expected[25, 50], :red) && is_color(expected[75, 50], :red)
+    ## Repeated frames with capacity > count must not inflate `lists.wgsl` instance counts.
+    for _ in 1:4
+        @test draw!(parts, fig) == expected
+        @test only(count_drawn(parts))[1] <= 2000
+    end
+    ## Geometric growth (2000 -> 3000 allocates capacity 5000 > count 3000).
+    plot[1] = onscreen(3000)
+    expected = draw!(OpenViewer(fig, typemax(Int)), fig)
+    for _ in 1:4
+        @test draw!(parts, fig) == expected
+        @test only(count_drawn(parts))[1] <= 3000
+    end
+    ## Starting without own boxes (`transform_marker = true`) and enabling them must reallocate `blocks`.
+    fig2, scene2 = pixels_scene()
+    plot2 = scatter!(scene2, onscreen(2000); color = :blue, markersize = 10, transform_marker = true)
+    parts2 = OpenViewer(fig2, 1024)
+    draw!(parts2, fig2)
+    plot2.transform_marker = false
+    @test draw!(parts2, fig2) == draw!(OpenViewer(fig2, typemax(Int)), fig2)
+end
+
+@testset "Streaming line entering dense mode reallocates Wave 1 storage" begin
+    fig, scene = pixels_scene()
+    zigzag(n) = [Point2f(20 + 60 * isodd(i), 20 + 60 * isodd(i ÷ 2)) for i in 1:n]
+    line = lines!(scene, zigzag(40_000); color = :black, linewidth = 1)
+    parts = OpenViewer(fig, 0)
+    draw!(parts, fig)
+    line[1] = zigzag(50_000)
+    draw!(parts, fig)
+    ## Capacity is now 80k while still sparse; growing to 70k enters dense mode inside that capacity.
+    line[1] = zigzag(70_000)
+    seen = draw!(parts, fig)
+    plot = only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists)
+    @test (plot.selection.layout & ViewerCore.LAYOUT_DENSE) != 0
+    wave1 = only(show_buffer(parts, p -> p.selection.lists[2], 1, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
+    @test (wave1[1] & 0x80000000) == 0 && wave1[1] > 2
+    @test seen == draw!(OpenViewer(fig, 0), fig)
+end
+
+@testset "Dense line Wave 1 overflow uses zero firstInstance and draws all segments" begin
+    count = 1_350_000
+    w0 = 170_000
+    rem_pts = count - w0
+    pts = Vector{Point2f}(undef, count)
+    pts[1] = Point2f(10, 10)
+    pts[2] = Point2f(90, 10)
+    for i in 3:rem_pts
+        pts[i] = Point2f(10 + 80 * isodd(i), 25 + 65 * isodd(i ÷ 2))
+    end
+    for i in (rem_pts + 1):count
+        pts[i] = Point2f(120 + 65 * isodd(i), 25 + 65 * isodd(i ÷ 2))
+    end
+    for (name, smoothing) in ("2D soft" => (;), "hard edges" => (; gbaa = false, fxaa = false))
+        @testset "$name" begin
+            fig = Figure(size = (200, 100))
+            scene = Scene(fig.scene; viewport = Rect2i(0, 0, 200, 100), camera = campixel!)
+            lines!(scene, pts; color = :black, linewidth = 3)
+            parts = OpenViewer(fig, 0; smoothing...)
+            seen = draw!(parts, fig)
+            wave1 = only(show_buffer(parts, p -> p.selection.lists[2], 1, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
+            draws = only(show_buffer(parts, p -> p.selection.draws, ViewerCore.DRAW_WORDS, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
+            @test (wave1[1] & 0x80000000) != 0
+            @test draws[8] == 0 && draws[13] == 0 && draws[18] == 0
+            ## Oldest segment (y = 10 -> screen y = 90) and Wave 0 region (x in 120..185) are both drawn.
+            @test any(y -> !is_color(seen[50, y], :white), 88:93)
+            @test any(x -> !is_color(seen[x, 50], :white), 120:185)
+        end
+    end
+end
+
+@testset "Projection changes recheck selection layout for data-space markers" begin
+    @testset "standard IN_PARTS" begin
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        controls = cameracontrols(ax.scene)
+        controls.settings.projectiontype[] = Makie.Orthographic
+        scatter!(ax, [fill(Point3f(-1, 0, 0), 1024); fill(Point3f(1, 0, 0), 1024)];
+            color = [fill(:red, 1024); fill(:blue, 1024)], markersize = 0.4, markerspace = :data, rotation = 0.0)
+        update_cam!(ax.scene, Vec3f(0, -2, 3), Vec3f(0, 0, 0))
+        direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+        plot_of(v) = only(p for p in ViewerCore.core_of(v.core).states[1].plots if p.exists)
+
+        expected = draw!(direct, fig)
+        seen = draw!(parts, fig)
+        @test seen == expected
+        @test plot_of(parts).way == ViewerCore.IN_PARTS && !plot_of(parts).has_layers
+        @test (plot_of(parts).selection.layout & ViewerCore.LAYOUT_BOXES) != 0
+        @test any(p -> !is_color(p, :white), seen)
+
+        for (projection, wants_boxes) in ((Makie.Perspective, false), (Makie.Orthographic, true))
+            controls.settings.projectiontype[] = projection
+            update_cam!(ax.scene)
+            expected = draw!(direct, fig)
+            for _ in 1:2
+                @test draw!(parts, fig) == expected
+                @test plot_of(parts).way == ViewerCore.IN_PARTS && !plot_of(parts).has_layers
+                @test ((plot_of(parts).selection.layout & ViewerCore.LAYOUT_BOXES) != 0) == wants_boxes
+            end
+        end
+    end
+
+    @testset "nearest-marker IN_PARTS" begin
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        controls = cameracontrols(ax.scene)
+        controls.settings.projectiontype[] = Makie.Orthographic
+        scatter!(ax, [fill(Point3f(-1, 0, 0), 125_000); fill(Point3f(1, 0, 0), 125_000)];
+            color = :red, marker = :circle, markersize = 0.2, markerspace = :data, rotation = 0.0)
+        update_cam!(ax.scene, Vec3f(0, -2, 3), Vec3f(0, 0, 0))
+        parts = OpenViewer(fig, 0)
+        plot_of(v) = only(p for p in ViewerCore.core_of(v.core).states[1].plots if p.exists)
+
+        for (projection, wants_boxes) in ((Makie.Orthographic, true), (Makie.Perspective, false), (Makie.Orthographic, true))
+            controls.settings.projectiontype[] = projection
+            update_cam!(ax.scene)
+            seen = draw!(parts, fig)
+            fresh = OpenViewer(fig, 0)
+            @test seen == draw!(fresh, fig)
+            @test plot_of(parts).way == ViewerCore.IN_PARTS && plot_of(parts).keeps_nearest && !plot_of(parts).has_layers
+            @test ((plot_of(parts).selection.layout & ViewerCore.LAYOUT_BOXES) != 0) == wants_boxes
+            @test any(p -> is_color(p, :red), seen)
+            Desktop.close(fresh.figure)
+        end
+        Desktop.close(parts.figure)
+    end
+end
+
+@testset "Scatter scheduling forgets departed blocks across disjoint views" begin
+    fig = Figure(size = (240, 180))
+    ax = Axis(fig[1, 1]; limits = (1, 500, -2, 2))
+    hidedecorations!(ax)
+    points = [Point2f(i, sin(i)) for i in 1:65_536]
+    plot = scatter!(ax, points; color = :red, marker = :rect, markersize = 6)
+    direct, scheduled = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+    schedule() = only(show_buffer(scheduled, p -> p.selection.lists[2], 6,
+        "fn color(x: u32) -> vec4f { return unpack4x8unorm(numbers[x]); }"))
+
+    for (lo, hi, narrow) in ((1, 500, true), (50_000, 50_500, true), (70_000, 70_500, true),
+            (1, 65_536, false), (500, 1000, true))
+        xlims!(ax, lo, hi)
+        expected = draw!(direct, fig)
+        @test draw!(scheduled, fig) == expected
+        @test draw!(scheduled, fig) == expected
+        # The first cull can only measure bounds. Retire that full-range dispatch once bounds exist.
+        @test draw!(scheduled, fig) == expected
+        span = schedule()
+        @test narrow ? span[1] <= 2 : span[1] == 64
+        lo > 65_536 && @test span[1] == 0 && only(count_drawn(scheduled)) == (0, 0)
+    end
+    plot[1] = points[1:30_000]
+    xlims!(ax, 1, 30_000)
+    @test draw!(scheduled, fig) == draw!(direct, fig)
+    @test schedule()[1] == 30
+
+    ## `draw_numbers!` and `find_limits!` call `prepare!` without `test_pieces!`; they must not retire `schedule[4..5]`.
+    for (name, query!) in (
+        "draw_numbers!" => () -> Desktop.run!(scheduled.figure, scheduled.picture,
+            ViewerCore.draw_numbers!(scheduled.core, scheduled.picture.width, scheduled.picture.height, 1.0f0, (10, 10, 20, 20)).words),
+        "find_limits!" => () -> begin
+            core = ViewerCore.core_of(scheduled.core)
+            list = ViewerCore.find_limits!(core, 1, 1, 20_000.0f0, 20_500.0f0, scheduled.picture.width, scheduled.picture.height, 1.0f0, (0.0f0, 0.0f0))
+            Desktop.run!(scheduled.figure, scheduled.picture, [list[i] for i in 1:length(list)])
+        end,
+    )
+        @testset "$name preserves pending schedule range" begin
+            xlims!(ax, 1, 500)
+            for _ in 1:3; draw!(scheduled, fig); end
+            xlims!(ax, 20_000, 20_500)
+            Desktop.run!(scheduled.figure, scheduled.picture,
+                ViewerCore.read!(scheduled.core, copy(describe!(scheduled.description, fig))).words, scheduled.description.new_arrays)
+            query!()
+            draw!(scheduled, fig)
+            draw!(scheduled, fig)
+            xlims!(ax, 1, 500)
+            expected = draw!(direct, fig)
+            @test draw!(scheduled, fig) == expected
+            @test only(count_drawn(scheduled))[1] > 0
+        end
+    end
+end
+
+@testset "Scheduled FINDS keeps group_action in uniform control flow" begin
+    fig = Figure(size = (200, 200))
+    ax = Axis(fig[1, 1]; limits = (1, 1000, -2, 2))
+    hidedecorations!(ax)
+    points = [Point2f(i, sin(i)) for i in 1:250_000]
+    scatter!(ax, points; color = :red, markersize = 6)
+    parts = OpenViewer(fig, 1024)
+    for (lo, hi) in ((1, 1000), (1, 250_000))
+        xlims!(ax, lo, hi)
+        seen = draw!(parts, fig)
+        fresh = OpenViewer(fig, 1024)
+        @test seen == draw!(fresh, fig)
+        @test any(p -> !is_color(p, :white), seen)
+        Desktop.close(fresh.figure)
+    end
+    core = ViewerCore.core_of(parts.core)
+    plot = only(p for p in core.states[1].plots if p.exists && p.way == ViewerCore.IN_PARTS)
+    @test plot.keeps_nearest && ViewerCore.is_scheduled(plot.selection)
+    kind = ViewerCore.KINDS[plot.kind]
+    base = ViewerCore.find_features(core, plot, ViewerCore.test_features(core, plot, ViewerCore.features_of(core, plot)))
+    for extra in (ViewerCore.Features(0), ViewerCore.SECOND)
+        features = base | extra
+        ViewerCore.describe_shader!(core, plot, kind, features, false)
+        ViewerCore.shader_text!(empty!(core.shader), kind, kind.shader, core.sources, features, false, plot.painter.text)
+        wgsl = String(UInt8[core.shader[i] for i in 1:length(core.shader)])
+        m = match(r"fn (\w+)\([^)]*\)[^{]*\{(?:(?!\bfn ).)*workgroupUniformLoad", wgsl)
+        @test m !== nothing
+        main_body = split(wgsl, "@compute @workgroup_size(64)fn main(")[2]
+        before_call = split(main_body, "$(m.captures[1])(")[1]
+        @test !occursin("return", before_call)
+    end
+    Desktop.close(parts.figure)
 end

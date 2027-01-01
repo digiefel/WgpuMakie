@@ -35,8 +35,6 @@ fn second_string(i: u32) -> TextString {
 const STRING_NUMBERS = 8 + COLUMNS * SIZES;
 fn height_of(a: TextString, b: TextString) -> f32 { return max(a.high.y - a.low.y, b.high.y - b.low.y); }
 
-fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
-
 @vertex fn vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> Corner {
   var out: Corner;
   let a = first_string(i);

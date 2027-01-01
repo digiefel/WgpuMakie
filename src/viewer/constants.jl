@@ -58,11 +58,11 @@ function write_bytes!(table::Vector{UInt8}, start::Int, value::T) where {T}
 end
 
 # The code that returns the address of a table or a text: a constant in the language of LLVM, the compiler that Julia uses.
-function table_code(table::Vector{UInt8})
+function table_code(table::Vector{UInt8}, align::Int = 16)
     bytes = join("\\" * uppercase(string(byte; base = 16, pad = 2)) for byte in table)
     address = "i$(8sizeof(Address))"
     code = """
-    @table = private unnamed_addr constant [$(length(table)) x i8] c"$bytes", align 16
+    @table = private unnamed_addr constant [$(length(table)) x i8] c"$bytes", align $align
     define $address @entry() #0 {
       %address = ptrtoint ptr @table to $address
       ret $address %address

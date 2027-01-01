@@ -58,24 +58,25 @@ end
 # computations, and `rest` those to draw the pieces that are missing.
 struct Selection <: Record
     count::Int
-    # Position array, buffer/value revisions, and optional color array/key used to build the bounds.
-    block_source::NTuple{7, Int}
+    capacity::Int
+    # Hash of position array, buffer/value revisions, and optional color array/key used to build the bounds (0 = unbuilt).
+    block_key::UInt64
     # Screen scale, size and origin (or 3D camera hash) at the last selection of a connected line.
     line_view::NTuple{7, Float64}
     # How many pixels the scene has, for a plot that is drawn as pixels, and otherwise 0.
     pixels::Int
     # Whether what the graphics card knows of the last frame may be wrong.
     is_outdated::Bool
-    # Whether the first list has the visible pieces by their places on the screen, and those that are missing first: see `sorted.wgsl`. Then there is no second list.
-    is_sorted::Bool
+    # Allocated buffer shape bitmask: see `LAYOUT_*` in `large.jl`.
+    layout::UInt8
     # Sticky streaming hysteresis: keep thinning/dense path active while plot remains visible/unhidden.
     was_thinned::Bool
     was_dense::Bool
+    is_world::Bool
     bits::UInt32
     blocks::UInt32
     lists::NTuple{2, UInt32}
     draws::UInt32
-    dispatch::UInt32
     test::UInt32
     block_group::UInt32
     list_group::UInt32
@@ -83,9 +84,7 @@ struct Selection <: Record
     drop_group::UInt32
     cull_group::UInt32
     rest::UInt32
-    overflow_group::UInt32
     dense_pipeline::UInt32
-    overflow_pipeline::UInt32
 end
 
 # How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, from the farthest
@@ -198,6 +197,7 @@ struct Plot <: Record
     depth::Float64
     has_layers::Bool
     way::Way
+    dense_mode::UInt8
     # Whether it is a small plot between two large ones that share a texture, and can be drawn there: see `find_between!`.
     is_between::Bool
     # Whether its pieces are many small spheres, which need no triangles: see `large.jl`.
@@ -504,14 +504,11 @@ struct Core <: Record
     has_deep_over_group::Bool
     # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
-    # The buffer and the groups of `farthest.wgsl` (depth and `UNDER` transmittance), indirect dispatch buffers for optional Hi-Z / nearest clears, and the size of the picture that they are for.
+    # The buffer and the groups of `farthest.wgsl` (depth and `UNDER` transmittance), indirect dispatch buffer for optional Hi-Z, and the size of the picture that they are for.
     farthest::UInt32
     farthest_group::UInt32
-    farthest_coarse_group::UInt32
     farthest_under_group::UInt32
-    farthest_under_coarse_group::UInt32
     dispatch_hiz::UInt32
-    dispatch_nearest::UInt32
     farthest_size::NTuple{2, Int}
     farthest_places::Int
     has_farthest_group::Bool
@@ -520,6 +517,8 @@ struct Core <: Record
     has_places::Bool
     # The plot whose nearest markers it has, by the buffer of its bits, or 0. They stay right until the plot or its camera changes.
     nearest_of::UInt32
+    # The last plot of this frame whose nearest markers were found, by its place in the figure, or 0.
+    last_found::Int
     # The fewest pieces of a plot that is drawn in parts, or 0 for the limits in `large.jl`. Tests use small plots.
     fewest_pieces::Int
     # The most bytes that a buffer can have on this graphics card.
@@ -571,16 +570,68 @@ Make a core in new memory from the host. Its graphics card allows `largest_buffe
 values of a texture of decimal numbers. The first figure of a webpage gets the shortest shaders. Those of the others can draw every plot of their class, so that
 the webpage soon needs no new ones. `parts` has a bit for each part of the code that this core has.
 """
+@noinline function new_figure!(region::At{Region})
+    figure = zero_new!(region, Figure)
+    figure.region = region
+    set_region!(figure.arrays, region)
+    set_region!(figure.plots, region)
+    set_region!(figure.scenes, region)
+    set_region!(figure.animations, region)
+    set_region!(figure.order, region)
+    set_region!(figure.groups, region)
+    return figure
+end
+@noinline function init_between!(between::At{Between}, figure::At{Figure})
+    region = between.region
+    between.figure = figure
+    set_region!(between.scenes, region)
+    set_region!(between.plots, region)
+    set_region!(between.mixes, region)
+    set_region!(between.steps, region)
+    set_region!(between.parts, region)
+    set_region!(between.ticks, region)
+    set_region!(between.arrays, region)
+    set_region!(between.buffers, region)
+    set_region!(between.groups, region)
+    return nothing
+end
 function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = true, parts::UInt32 = ALL_PARTS)
     core = At{Core}(take(sizeof(Core)))
     address(core) == 0 && fault()
-    store!(address(core.region), Region())
+    zero_bytes!(address(core), sizeof(Core))
     region = core.region
-    figure = new!(region, Figure(region))
-    store!(address(core), Core(load(Region, address(region)), figure, Items{At{Figure}}(region),
-        Between(Region(), core.between.region, figure, 0, 0, (0, 0)), At{Play}(0), 0, 0, Items{UInt32}(region), Index(region), Items{SharedPipeline}(region), FIRST_FREE + UInt32(7), (0, 0), 0, (0, 0), (0, 0), (0, 0), 0, 0, At{Figure}(0), (0, 0), false, false, (0, 0), FIRST_FREE, FIRST_FREE + UInt32(1), FIRST_FREE + UInt32(2), FIRST_FREE + UInt32(3), FIRST_FREE + UInt32(4), FIRST_FREE + UInt32(5), FIRST_FREE + UInt32(6), (0, 0), 0, false, false, false, NOTHING, 0, largest_buffer, mixes_values, is_first, parts, false,
-        Reader(0, 0, 0), Items{UInt8}(region), Answer(0, 0, 0), Items{UInt8}(region), Items{Float32}(region), Items{Float32}(region), Items{UInt32}(region), Items{Source}(region),
-        Items{Binding}(region), Items{Ranked}(region), Items{Ranked}(region), Items{Int}(region), Items{At{Ordering}}(region), Items{UInt32}(region), Items{Movement}(region), 0, (0, 0), true, false, 1))
+    figure = new_figure!(region)
+    core.figure = figure
+    set_region!(core.states, region)
+    init_between!(core.between, figure)
+    set_region!(core.commands, region)
+    set_region!(core.pipelines.entries, region)
+    set_region!(core.shared, region)
+    core.next = FIRST_FREE + UInt32(4)
+    core.farthest = FIRST_FREE
+    core.farthest_group = FIRST_FREE + UInt32(1)
+    core.farthest_under_group = FIRST_FREE + UInt32(2)
+    core.dispatch_hiz = FIRST_FREE + UInt32(3)
+    core.nearest_of = NOTHING
+    core.largest_buffer = largest_buffer
+    core.mixes_values = mixes_values
+    core.is_first = is_first
+    core.parts = parts
+    set_region!(core.message, region)
+    set_region!(core.shader, region)
+    set_region!(core.numbers, region)
+    set_region!(core.shares, region)
+    set_region!(core.resources, region)
+    set_region!(core.sources, region)
+    set_region!(core.bindings, region)
+    set_region!(core.ranked, region)
+    set_region!(core.spare_ranked, region)
+    set_region!(core.group_plots, region)
+    set_region!(core.orderings, region)
+    set_region!(core.unused, region)
+    set_region!(core.steps, region)
+    core.is_in_one_pass = true
+    core.samples = 1
     push!(core.states, figure)
     return core
 end
@@ -633,7 +684,7 @@ end
 
 function state_part!(core::At{Core}, state::Int)
     while length(core.states) < state
-        push!(core.states, new!(core.region, Figure(core.region)))
+        push!(core.states, new_figure!(core.region))
     end
     return core.states[state]
 end
@@ -817,7 +868,7 @@ function drop_texture!(core::At{Core}, array::At{ArrayPart})
     return nothing
 end
 
-function find_kind(name::UInt64)
+function find_kind(name::UInt32)
     for (i, kind) in enumerate(KINDS)
         kind.key == name && return i
     end
@@ -825,20 +876,49 @@ function find_kind(name::UInt64)
 end
 
 function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
-    lengths = Lengths(new_id!(core), 0, (new_id!(core), new_id!(core), new_id!(core)), (0, 0, 0))
-    selection = Selection(0, ntuple(_ -> 0, Val(7)), ntuple(_ -> 0.0, Val(7)), 0, false, false, false, false, new_id!(core), new_id!(core), (new_id!(core), new_id!(core)), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core), new_id!(core),
-        new_id!(core), new_id!(core), UInt32(0), UInt32(0))
-    plot = new!(region, Plot(true, kind, 0, 0, 0, true, false, false, false, false, false, false, false, false, false, 0, 0, false, (0, 0), 0, false, ALL_PIECES, false, false, false, 0, 0, selection, 0, 0, FADES, false, Ticks(region), Step(region), Painter(region), Painter(region), -1, new_id!(core), 0, Items{Float32}(region), Items{UInt32}(region),
-        true, 0, false, new_id!(core), new_id!(core), 0, 0, new_id!(core), lengths, 0, false))
+    plot = zero_new!(region, Plot)
+    plot.exists = plot.visible = plot.changed = true
+    plot.kind = kind
+    plot.moment = -1.0f0
+    plot.painter.began = plot.passing.began = -1.0
+    plot.paint = new_id!(core)
+    plot.group = new_id!(core)
+    plot.numbers_group = new_id!(core)
+    plot.uniform = new_id!(core)
+    lengths = plot.lengths
+    lengths.buffer = new_id!(core)
+    lengths.groups = (new_id!(core), new_id!(core), new_id!(core))
+    selection = plot.selection
+    selection.bits = new_id!(core)
+    selection.blocks = new_id!(core)
+    selection.lists = (new_id!(core), new_id!(core))
+    selection.draws = new_id!(core)
+    selection.test = new_id!(core)
+    selection.block_group = new_id!(core)
+    selection.list_group = new_id!(core)
+    selection.sort_group = new_id!(core)
+    selection.drop_group = new_id!(core)
+    selection.cull_group = new_id!(core)
+    selection.rest = new_id!(core)
+    set_region!(plot.ticks.values, region)
+    set_region!(plot.ticks.counts, region)
+    set_region!(plot.ticks.keys, region)
+    set_region!(plot.ticks.shares, region)
+    set_region!(plot.step.attributes, region)
+    set_region!(plot.step.parameters, region)
+    set_region!(plot.painter.text, region)
+    set_region!(plot.painter.parameters, region)
+    set_region!(plot.passing.text, region)
+    set_region!(plot.passing.parameters, region)
+    set_region!(plot.values, region)
+    set_region!(plot.arrays, region)
     set_all!(plot.values, 0, 4 * KINDS[kind].rows)
     set_all!(plot.arrays, 0, length(KINDS[kind].attributes))
     return plot
 end
-function set_all!(list::List, value, count::Int)
+function set_all!(list::List{T}, value, count::Int) where {T}
     set_length!(list, count)
-    for i in 1:count
-        list[i] = value
-    end
+    zero_bytes!(list.items.first, count * sizeof(T))
     return nothing
 end
 function forget_plot!(region::At{Region}, plot::At{Plot})
@@ -878,7 +958,7 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
         if field == name"scene"
             plot.scene = whole!(r)
         elseif field == name"name"
-            plot.name = name!(r)
+            plot.name = long_name!(r)
         elseif field == name"letters"
             plot.letters = whole!(r)
         elseif field == name"change"
@@ -1001,8 +1081,9 @@ function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
     for i in 1:length(kind.attributes)
         plot.arrays[i] = 0
         first = 4 * place(kind, i)
+        default = DEFAULTS[kind.attributes[i].default]
         for k in 1:4
-            plot.values[first + k] = kind.attributes[i].value[k]
+            plot.values[first + k] = default[k]
         end
     end
     for _ in 1:map!(r)
@@ -1011,17 +1092,13 @@ function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
     return nothing
 end
 # The number of the attribute with this name in a kind, or 0.
-@noinline function find_attribute(kind::At{<:Kind}, name::UInt64)
-    number = 0
-    for (i, known) in enumerate(NAMES)
-        known.key == name && (number = i)
-    end
+@noinline function find_attribute(kind::At{<:Kind}, name::UInt32)
     for (i, attribute) in enumerate(kind.attributes)
-        attribute.name == number && return i
+        key(attribute) == name && return i
     end
     return 0
 end
-function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt64)
+function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt32)
     i = find_attribute(kind, name)
     if i != 0
         attribute = kind.attributes[i]
@@ -1061,9 +1138,15 @@ function floats!(r::At{Reader}, ::Val{N}) where {N}
     list!(r)
     return ntuple(_ -> Float32(number!(r)), Val(N))
 end
-const NO_MATRIX = ntuple(_ -> 0.0f0, 16)
-new_scene!(core::At{Core}, region::At{Region}) = new!(region, Scene((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0, (0, 0, 0), NO_MATRIX, NO_MATRIX,
-    false, (NO_MATRIX, NO_MATRIX), ((0, 0, 0, 0), (0, 0, 0, 0)), (0, 0, 0, 0), Items{Float32}(region), 0, 0, 0, false, true, Items{Float32}(region), 0, true, 0, false, new_id!(core), Items{Int}(region), 0, 0, 0, true))
+function new_scene!(core::At{Core}, region::At{Region})
+    scene = zero_new!(region, Scene)
+    scene.visible = scene.changed = scene.is_outdated = true
+    scene.uniform = new_id!(core)
+    set_region!(scene.scrolls, region)
+    set_region!(scene.lights, region)
+    set_region!(scene.plots, region)
+    return scene
+end
 
 function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
     figure = core.figure
@@ -1083,7 +1166,7 @@ function read_scene!(core::At{Core}, r::At{Reader}, count::Int)
         field = name!(r)
         field in (name"projection", name"projectionview") || (figure.version += 1)
         if field == name"name"
-            scene.name = name!(r)
+            scene.name = long_name!(r)
         elseif field == name"parent"
             scene.parent = whole!(r)
         elseif field == name"area"

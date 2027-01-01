@@ -239,6 +239,8 @@ end
 # different sizes can't change.
 size_part(plot, values) = nothing
 function size_part(plot::Scatter, values)
+    ## Markers `FastPixel()` have no rectangle that changes with `markersize`.
+    haskey(values, "size") && haskey(values, "offset") || return nothing
     markersize, rectangle = plot.markersize[], (; size = values["size"], offset = values["offset"])
     ## Makie gives one size as a width and a height.
     is_one = markersize isa VecTypes{2} && markersize[1] == markersize[2] > 0 && !any(value -> value isa Many, rectangle)

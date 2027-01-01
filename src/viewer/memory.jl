@@ -150,7 +150,8 @@ function Base.empty!(region::At{Region})
         block = next
     end
     spare = region.spare
-    store!(address(region), Region(0, spare, 0, 0, ntuple(_ -> Address(0), Val(48))))
+    zero_bytes!(address(region), sizeof(Region))
+    region.spare = spare
     return region
 end
 
@@ -164,6 +165,22 @@ function let_go!(region::At{Region})
         block = next
     end
     return nothing
+end
+
+@noinline function zero_bytes!(to::Address, count::Int)
+    whole = count & ~7
+    for k in 0:8:(whole - 1)
+        store!(after(to, k), UInt64(0))
+    end
+    for k in whole:(count - 1)
+        store!(after(to, k), UInt8(0))
+    end
+    return nothing
+end
+@inline function zero_new!(region::At{Region}, ::Type{T}) where {T <: Record}
+    at = piece!(region, sizeof(T))
+    zero_bytes!(at, sizeof(T))
+    return At{T}(at)
 end
 
 "Put a record into a piece of the region."
@@ -198,6 +215,7 @@ primitive type List{T} 8sizeof(Address) end
 @inline List{T}(items::At{Items{T}}) where {T} = reinterpret(List{T}, address(items))
 @inline Base.getproperty(list::List{T}, name::Symbol) where {T} = name === :items ? At{Items{T}}(reinterpret(Address, list)) : getfield(list, name)
 @inline entry(::Type{Items{T}}, address::Address) where {T} = List{T}(At{Items{T}}(address))
+@inline set_region!(list::List, region::At{Region}) = (list.items.region = region; nothing)
 
 "An empty list in a piece of its own."
 new_list!(::Type{T}, region::At{Region}) where {T} = List{T}(new!(region, Items{T}(region)))
@@ -218,7 +236,41 @@ end
 @inline Base.iterate(list::List{T}, i::Int = 1) where {T} = i <= length(list) ? (load(T, place_of(list, i)), i + 1) : nothing
 @inline Base.empty!(list::List) = (list.items.length = 0; list)
 
-@noinline function Base.push!(list::List{T}, value) where {T}
+@noinline function give_back_items!(items::At{Items{UInt8}}, size::Int)
+    items.room == 0 || give_back!(items.region, items.first, items.room * size)
+    items.first, items.length, items.room = 0, 0, 0
+    return nothing
+end
+@noinline function copy_items!(to::At{Items{UInt8}}, from::At{Items{UInt8}}, size::Int)
+    count = from.length
+    make_room!(to, count, size)
+    to.length = count
+    copy_bytes!(to.first, from.first, count * size)
+    return nothing
+end
+
+@noinline function push_u8!(items::At{Items{UInt8}}, value::UInt8)
+    count = items.length
+    count == items.room && make_room!(items, count + 1, 1)
+    store!(after(items.first, count), value)
+    items.length = count + 1
+    return nothing
+end
+@noinline function push_u32!(items::At{Items{UInt8}}, value::UInt32)
+    count = items.length
+    count == items.room && make_room!(items, count + 1, 4)
+    store!(after(items.first, 4 * count), value)
+    items.length = count + 1
+    return nothing
+end
+@noinline function push_u64!(items::At{Items{UInt8}}, value::UInt64)
+    count = items.length
+    count == items.room && make_room!(items, count + 1, 8)
+    store!(after(items.first, 8 * count), value)
+    items.length = count + 1
+    return nothing
+end
+@noinline function push_other!(list::List{T}, value) where {T}
     items = list.items
     count = items.length
     count == items.room && make_room!(list, count + 1)
@@ -226,6 +278,11 @@ end
     items.length = count + 1
     return nothing
 end
+@inline push_by_size!(list::List{T}, value, ::Val{1}) where {T} = push_u8!(At{Items{UInt8}}(address(list.items)), reinterpret(UInt8, as(T, value)))
+@inline push_by_size!(list::List{T}, value, ::Val{4}) where {T} = push_u32!(At{Items{UInt8}}(address(list.items)), reinterpret(UInt32, as(T, value)))
+@inline push_by_size!(list::List{T}, value, ::Val{8}) where {T} = push_u64!(At{Items{UInt8}}(address(list.items)), reinterpret(UInt64, as(T, value)))
+@inline push_by_size!(list::List{T}, value, ::Val) where {T} = push_other!(list, value)
+@inline Base.push!(list::List{T}, value) where {T} = isprimitivetype(T) ? push_by_size!(list, value, Val(sizeof(T))) : push_other!(list, value)
 
 "Add several entries at once."
 function add!(list::List{T}, values::NTuple{N, T}) where {T, N}
@@ -267,12 +324,7 @@ function copy_bytes!(to::Address, from::Address, count::Int)
 end
 
 "Give the memory of the list back, which is empty then."
-function give_back!(list::List{T}) where {T}
-    items = list.items
-    items.room == 0 || give_back!(items.region, items.first, items.room * sizeof(T))
-    items.first, items.length, items.room = 0, 0, 0
-    return nothing
-end
+@inline give_back!(list::List{T}) where {T} = give_back_items!(At{Items{UInt8}}(address(list.items)), sizeof(T))
 
 "A number to sort by its rank, which is `first`, and `second` for those with the same `first`."
 struct Ranked
@@ -398,9 +450,18 @@ mixed(a::UInt64, b::UInt64) = (h = (a ⊻ b) * 0x9e3779b97f4a7c15; h ⊻ h >> 29
 # The core never compares texts. It makes a number from each name that it reads, which other names practically never give, and
 # compares it with the number that Julia made from the same name when it compiled the core: `name!(reader) == name"scene"`.
 
-const NO_LETTERS = 0xcbf29ce484222325
-add_letter(name::UInt64, letter::UInt8) = (name ⊻ letter) * 0x00000100000001b3
+const NO_LETTERS = 0x811c9dc5
+add_letter(name::UInt32, letter::UInt8) = (name ⊻ letter) * 0x01000193
 name_of(text::String) = foldl(add_letter, codeunits(text); init = NO_LETTERS)
+@noinline function name_of(from::Address, count::Int)
+    name = NO_LETTERS
+    for k in 0:(count - 1)
+        name = add_letter(name, load(UInt8, after(from, k)))
+    end
+    return name
+end
 macro name_str(text)
     return name_of(text)
 end
+const TEXT_SEED = 0xcbf29ce484222325
+add_letter(name::UInt64, letter::UInt8) = (name ⊻ letter) * 0x00000100000001b3

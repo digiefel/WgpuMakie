@@ -46,8 +46,9 @@ end
 # How many pieces the graphics card drew of each plot that leaves out some: the visible ones (sparse/Wave 0 + Wave 1 + overflow), and those that were missing.
 function count_drawn(viewer::OpenViewer)
     plots = filter(plot -> plot.exists && plot.selection.count > 0, collect(ViewerCore.core_of(viewer.core).states[1].plots))
-    draws = show_buffer(viewer, plot -> plot.selection.draws, 28, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }")
+    draws = show_buffer(viewer, plot -> plot.selection.draws, ViewerCore.DRAW_WORDS, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }")
     return map(plots, draws) do plot, numbers
-        plot.way == ViewerCore.WITH_FEWER_POINTS ? Int.((numbers[2] + numbers[12] + numbers[17], 0)) : Int.((numbers[2], numbers[7]))
+        ViewerCore.is_dense_line(plot) ? Int.((numbers[11] + numbers[16], 0)) :
+            plot.way == ViewerCore.WITH_FEWER_POINTS ? Int.((numbers[2], 0)) : Int.((numbers[2], numbers[7]))
     end
 end

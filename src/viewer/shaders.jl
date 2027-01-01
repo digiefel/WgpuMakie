@@ -41,10 +41,10 @@
 const Features = UInt64
 const FEATURES = ("CUT", "VALUES", "PICTURE", "DASHES", "HARD", "CURVES", "RIM", "FIRST", "SECOND", "THIRD", "PRESENCE", "WRITTEN", "NUMBERS",
     "LIT", "WORLD", "LISTED", "THINNED", "SEE_THROUGH", "DEPTH", "SAMPLES", "SURFACE", "HIGHEST", "SUMS", "SMOKE", "INDEXED", "SHELLS",
-    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "EDGES", "SHARP")
+    "TESTS", "BLOCKS", "CHOOSES", "SOLID", "NEAREST", "FINDS", "MIXES", "SORTS", "DROPS", "DOTS", "SOME_LARGE", "ONE_PIXEL", "SPREADS", "DOWN", "PAINTED", "ROUND", "FROM_TEXTURE", "BALL", "LIMITS", "UNDER", "ORDERED", "MEASURES", "COUNTS", "TRANSPARENCY", "EDGES", "SHARP", "SCHEDULE", "SCHEDULE_RANGE")
 const CUT, VALUES, PICTURE, DASHES, HARD, CURVES, RIM, FIRST, SECOND, THIRD, PRESENCE, WRITTEN, NUMBERS,
     LIT, WORLD, LISTED, THINNED, SEE_THROUGH, DEPTH, SAMPLES, SURFACE, HIGHEST, SUMS, SMOKE, INDEXED, SHELLS,
-    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, EDGES, SHARP = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
+    TESTS, BLOCKS, CHOOSES, SOLID, NEAREST, FINDS, MIXES, SORTS, DROPS, DOTS, SOME_LARGE, ONE_PIXEL, SPREADS, DOWN, PAINTED, ROUND, FROM_TEXTURE, BALL, LIMITS, UNDER, ORDERED, MEASURES, COUNTS, TRANSPARENCY, EDGES, SHARP, SCHEDULE, SCHEDULE_RANGE = ntuple(i -> Features(1) << (i - 1), length(FEATURES))
 
 # The core has the text of each file once, and leaves out what a plot doesn't need when it writes a shader. In place of a line `//#if`, `//#else` or
 # `//#end`, the text has *marks*, characters that a shader never has. `with` begins lines for plots that have a feature, `without` lines for those that
@@ -119,11 +119,17 @@ end
 const NAME = r"\b[A-Za-z_]\w*"
 # The names in the lines that the core writes, beside those of the attributes: see `shader_text!`. All those lines are outside of the
 # functions in the files. `painted` is the function of a painter. The last three are the functions that the graphics card starts.
-const WRITTEN_NAMES = ["plot", "Plot", "picture_size", "EACH_WIDTH", "EACH_COLOR", "given_color", "COVERS", "uses", "lacks", "lengths", "list", "wave1", "farthest", "bits", "blocks", "Block", "pixels", "limits", "distances", "draws_buf", "dispatch_buf", "hiz_buf", "near_buf", "painted", "values", "mixer", "vs", "fs", "main"]
+const EXTERNAL_NAMES = ["painted", "vs", "fs", "main"]
+const RESERVED_SHORTS = ["P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "M"]
+const FIXED_SHADER_NAMES = Dict(
+    "plot" => "P", "Plot" => "Q", "Block" => "R", "COVERS" => "S",
+    "EACH_WIDTH" => "T", "EACH_COLOR" => "U", "given_color" => "V",
+    "picture_size" => "W", "uses" => "X", "lacks" => "Y", "values" => "Z", "mixer" => "M",
+)
 
 # A name that stands for itself, unlike the `x` in `at.x` and the `position` in `@builtin(position)`.
 const OWN_NAME = r"(?<![\w.@]|@builtin\()[A-Za-z_]\w*"
-const LOCAL_NAMES = setdiff([string.(['a':'z'; 'A':'Z']); vec([string(a, b) for b in 'a':'z', a in 'a':'z'])], ["if", "fn", "do", "as", "or", "of"])
+const LOCAL_NAMES = setdiff([string.(['a':'z'; 'A':'Z']); vec([string(a, b) for b in 'a':'z', a in 'a':'z'])], ["if", "fn", "do", "as", "or", "of", RESERVED_SHORTS...])
 # Give the arguments and the variables of a function short names. Two functions can use the same ones for different things. The function can have several first lines, for
 # plots with different features.
 function shorten_locals(text)
@@ -134,28 +140,36 @@ function shorten_locals(text)
     return replace(text, OWN_NAME => name -> get(short, name, name))
 end
 
-# Give each name that `texts` declare a short one, the shortest to those that come most often. `kept` keep theirs.
-function short_names(texts::Vector{String}, kept)
+# Give each name that `texts` declare a short one, the shortest to those that come most often. `fixed` maps core-written names to stable short names.
+function short_names(texts::Vector{String}, fixed::Dict{String, String})
     text = join(texts)
     found(pattern) = Set(String(only(m.captures)) for m in eachmatch(pattern, text))
     functions = found(r"\bfn\s+(\w+)")
+    structs = found(r"\bstruct\s+(\w+)")
     declared = functions ∪ found(r"\b(?:let|const|struct|var(?:<[^>]*>)?)\s+(\w+)") ∪ found(r"\b([A-Za-z_]\w*)\s*:")
     ## A function that is called and not declared belongs to the language, as do the words of `@builtin(position)`, and `.xyz`, the first three
     ## numbers of a vector.
-    language = setdiff(found(r"\b(\w+)\("), functions) ∪ found(r"@(\w+)") ∪ Set(m.match for given in found(r"@\w+\(([^)]*)") for m in eachmatch(NAME, given)) ∪ filter(contains(r"^([xyzw]+|[rgba]+)$"), declared) ∪ ["default"]
+    language = setdiff(found(r"\b(\w+)\("), functions ∪ structs) ∪ found(r"@(\w+)") ∪ Set(m.match for given in found(r"@\w+\(([^)]*)") for m in eachmatch(NAME, given)) ∪ filter(contains(r"^([xyzw]+|[rgba]+)$"), declared) ∪ ["default"]
+    kept = Set(EXTERNAL_NAMES) ∪ keys(fixed) ∪ values(fixed)
     counts = Dict{String, Int}()
     for m in eachmatch(NAME, text)
         counts[m.match] = get(counts, m.match, 0) + 1
     end
     long = filter(name -> length(name) > 2, setdiff(declared, language, kept))
     letters = ['a':'z'; 'A':'Z']
-    taken = keys(counts) ∪ kept ∪ ["if", "fn", "do", "as", "or", "of"]
+    taken = keys(counts) ∪ kept ∪ ["if", "fn", "do", "as", "or", "of", RESERVED_SHORTS...]
     short = setdiff([string.(letters); vec([string(a, b) for b in letters, a in letters])], taken, ["x", "y", "z", "w", "r", "g", "b", "a"])
     filter!(name -> !contains(name, r"^([xyzw]+|[rgba]+)$"), short)
-    return Dict(zip(sort!(collect(long); by = name -> (-counts[name], name)), short))
+    return merge(Dict(zip(sort!(collect(long); by = name -> (-counts[name], name)), short)), fixed)
 end
-# Two signs next to each other can mean something else, such as `--`, so the space beside those stays.
-shorten(text::String, names) = replace(replace(text, NAME => name -> get(names, name, name)), r" *([(){}\[\],;:=+*/<>]) *" => s"\1")
+# Two signs next to each other can mean something else, such as `--`, so the space beside `-` stays.
+function shorten(text::String, names)
+    text = replace(text, r"@(?:builtin|interpolate)\([^)]*\)|@\w+|\b[A-Za-z_]\w*\b" => s -> startswith(s, "@") ? s : get(names, s, s))
+    text = replace(text, r" *([(){}\[\],;:=+*/<>!^~]) *" => s"\1")
+    text = replace(text, r" *(&&|\|\||!=|\|=|&=|%=|%|&|\||<<|>>|<=|>=|==|\+=|\*=|/=) *" => s"\1")
+    text = replace(text, r"(?<=[;{},])\n" => "")
+    return replace(text, r"\n(?=[\ue000-\ue0ff]*\{)" => "")
+end
 
 # ## Text as bytes
 
@@ -166,7 +180,7 @@ macro t_str(text)
     return Letters(unescape_string(text))
 end
 @inline Base.length(::Letters{Bytes}) where {Bytes} = length(Bytes)
-@inline @generated place_of(::Letters{Bytes}) where {Bytes} = table_code(UInt8[Bytes...])
+@inline @generated place_of(::Letters{Bytes}) where {Bytes} = table_code(UInt8[Bytes...], 1)
 
 text!(bytes::List{UInt8}, text::Letters) = add_bytes!(bytes, place_of(text), length(text))
 text!(bytes::List{UInt8}, text::Constants{UInt8}) = add_bytes!(bytes, place_of(text, 1), length(text))

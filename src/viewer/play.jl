@@ -50,10 +50,12 @@ function keep_shown!(core::At{Core})
     is_playing(core) && old.frames == 0 && return old
     play = At{Play}(take(sizeof(Play)))
     address(play) == 0 && fault()
-    store!(address(play.region), Region())
+    zero_bytes!(address(play), sizeof(Play))
     region = play.region
-    figure = new!(region, Figure(region))
-    store!(address(play), Play(load(Region, address(region)), figure, Items{UInt32}(region), Items{Float32}(region), 0, 0, 0, 0))
+    figure = new_figure!(region)
+    play.first = figure
+    set_region!(play.buffers, region)
+    set_region!(play.ease, region)
     core.plays += 1
     figure.version = core.plays
     live, used = core.states[1], new!(region, Index(region))
@@ -121,11 +123,8 @@ function copy_figure!(core::At{Core}, to::At{Figure}, from::At{Figure}, used::At
     end
     return nothing
 end
-function copy_list!(to::List{T}, from::List{T}) where {T}
-    set_length!(to, length(from))
-    copy_bytes!(to.items.first, from.items.first, length(from) * sizeof(T))
-    return nothing
-end
+@inline copy_list!(to::List{T}, from::List{T}) where {T} =
+    copy_items!(At{Items{UInt8}}(address(to.items)), At{Items{UInt8}}(address(from.items)), sizeof(T))
 function copy_step!(to::At{Step}, from::At{Step})
     to.pipeline, to.first, to.second, to.writes = from.pipeline, from.first, from.second, from.writes
     copy_list!(to.attributes, from.attributes)
