@@ -42,8 +42,6 @@ Attribute(name::String, width, value::Real, stages = 0x0) = Attribute(name, widt
 const ALL_NAMES = String[]
 place_of_name(name) = @something findfirst(==(name), ALL_NAMES) length(push!(ALL_NAMES, name))
 
-pack_shader!(table::Vector{UInt8}, text::String) = pack!(table, as_bytes(shorten(text, SHORT_NAMES)))
-
 # How many pieces a plot has: a rectangle for each point, a rectangle for each segment between two points, triangles between
 # the points whose numbers are in the array `faces`, a rectangle for each string of a text, those triangles once at each point,
 # or a single box.
@@ -129,8 +127,8 @@ function Kind(name::String, pieces, attributes, shader, shares = Features(0))
     roles = Roles((something(findfirst(attribute -> ALL_NAMES[attribute.name.value] == string(role), all), 0) for role in fieldnames(Roles))...)
     return Kind(name_of(name), pieces, all, Small{UInt8}(row), shader, roles, shares)
 end
-pack!(table::Vector{UInt8}, kind::Kind) =
-    Kind(kind.key, kind.pieces, pack!(table, kind.attributes), kind.rows, pack_shader!(table, kind.shader), kind.roles, kind.shares)
+pack!(table::Vector{UInt8}, kind::Kind, shader) =
+    Kind(kind.key, kind.pieces, pack!(table, kind.attributes), kind.rows, shader, kind.roles, kind.shares)
 
 # The attributes of all kinds. `space` says in which units the points are: 0 for those of the data, 1 for pixels, 2 for a
 # share of the scene from 0 to 1, 3 for the space of the picture itself, and 4 for the data as the camera has turned them.
@@ -325,7 +323,8 @@ const MELTING = Kind("melting", EACH_STRING, [
 
 const ALL_KINDS = [LINES, SHAPES, TRIANGLES_BETWEEN, MESHES, VOLUMES, VOXELS, MELTING]
 # The shaders and parts of shaders that belong to no kind.
-const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in ("common", "curves", "lights", "boxes", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")])
+const SHARED_SHADER_NAMES = ("common", "curves", "lights", "boxes", "lengths", "mix", "together", "farthest", "hidden", "lists", "thinning", "sorted", "pixels", "filling", "limits", "newest", "distances", "order", "smooth", "again")
+const SHARED_SHADERS = map(marked_text, ["$name.wgsl" for name in SHARED_SHADER_NAMES])
 const ALL_BUFFERS = ["lengths", "list", "wave1", "farthest", "bits", "blocks", "pixels", "limits", "distances", "draws_buf", "schedule", "hiz_buf"]
 const FIXED_NAMES = merge(
     copy(FIXED_SHADER_NAMES),
@@ -334,11 +333,23 @@ const FIXED_NAMES = merge(
     Dict("$(name)_count" => "C$i" for (i, name) in enumerate(ALL_NAMES)),
     Dict(name => "D$(i - 1)" for (i, name) in enumerate(ALL_BUFFERS)),
 )
-const SHORT_NAMES = short_names([SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]], FIXED_NAMES)
+const ALL_SHADER_NAMES = [SHARED_SHADER_NAMES..., "lines", "shapes", "triangles", "meshes", "volume", "voxels", "melting"]
+const ALL_SHADER_TEXTS = [SHARED_SHADERS; [kind.shader for kind in ALL_KINDS]]
+const SHARED_DECLARATION_INDICES = [findfirst(==(name), ALL_SHADER_NAMES)::Int for name in ("common", "lights", "boxes", "curves", "hidden", "distances", "sorted")]
+const SHORTENED_SHADERS = shorten_shaders(ALL_SHADER_TEXTS, FIXED_NAMES, SHARED_DECLARATION_INDICES)
+const ENCODED_SHADERS, RAW_BPE_PAIRS = bpe_encode(map(as_bytes, SHORTENED_SHADERS), 30)
 
 const TABLE = UInt8[]
+# Keep BPE dictionary outside every shader range so `keep_parts!` never clears it.
+const BPE_PAIRS = pack!(TABLE, RAW_BPE_PAIRS)
+# Pack shaders grouped by locality so related shaders share DEFLATE's 32 kB window.
+const SHADER_PACK_ORDER = ("common", "lights", "boxes", "curves", "lines", "shapes", "melting", "meshes", "triangles", "volume", "voxels",
+    "hidden", "thinning", "lists", "sorted", "farthest", "newest", "pixels", "order", "distances", "limits", "smooth", "mix", "together", "lengths", "filling", "again")
+const PACKED_SHADERS = Dict(name => pack!(TABLE, ENCODED_SHADERS[findfirst(==(name), ALL_SHADER_NAMES)::Int]) for name in SHADER_PACK_ORDER)
 # The build reads the kinds from here, because in a build for browsers an address has too few bits for the memory of the build itself.
-const PACKED_KINDS = [pack!(TABLE, kind) for kind in ALL_KINDS]
+# Preserve `ALL_KINDS` order so `plot.kind` and `MELTING_KIND` stay identical.
+const KIND_SHADER_NAMES = ("lines", "shapes", "triangles", "meshes", "volume", "voxels", "melting")
+const PACKED_KINDS = [pack!(TABLE, kind, PACKED_SHADERS[name]) for (kind, name) in zip(ALL_KINDS, KIND_SHADER_NAMES)]
 const KINDS = pack!(TABLE, PACKED_KINDS)
 const DEFAULTS = pack!(TABLE, ALL_DEFAULTS)
 const NAME_KEYS = pack!(TABLE, UInt32[name_of(name) for name in ALL_NAMES])
@@ -349,7 +360,8 @@ macro attr_str(name)
     return i
 end
 const MELTING_KIND = length(KINDS)
-const COMMON, CURVES_SHADER, LIGHTS_SHADER, BOXES_SHADER, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN = [pack_shader!(TABLE, text) for text in SHARED_SHADERS]
+const COMMON, CURVES_SHADER, LIGHTS_SHADER, BOXES_SHADER, LENGTHS, MIX, TOGETHER, FARTHEST, HIDDEN, LISTS, THINNING, SORTED, PIXELS_SHADER, FILLING, FINDS_LIMITS, NEWEST, DISTANCES, ORDER, SMOOTH, AGAIN =
+    [PACKED_SHADERS[name] for name in SHARED_SHADER_NAMES]
 
 every_plot_at(name::String) = 4 * sum(rows(a.width.value) for a in EVERY_PLOT[1:(findfirst(a -> ALL_NAMES[a.name.value] == name, EVERY_PLOT)::Int - 1)]; init = 0)
 const LOWCLIP_AT = every_plot_at("lowclip")

@@ -167,8 +167,98 @@ function shorten(text::String, names)
     text = replace(text, r"@(?:builtin|interpolate)\([^)]*\)|@\w+|\b[A-Za-z_]\w*\b" => s -> startswith(s, "@") ? s : get(names, s, s))
     text = replace(text, r" *([(){}\[\],;:=+*/<>!^~]) *" => s"\1")
     text = replace(text, r" *(&&|\|\||!=|\|=|&=|%=|%|&|\||<<|>>|<=|>=|==|\+=|\*=|/=) *" => s"\1")
+    text = replace(text, r"([A-Za-z0-9_)\]]) - (?=[^-])" => s"\1-")
+    text = replace(text, r",}" => "}")
     text = replace(text, r"(?<=[;{},])\n" => "")
-    return replace(text, r"\n(?=[\ue000-\ue0ff]*\{)" => "")
+    text = replace(text, r"\n(?=[\ue000-\ue0ff]*\{)" => "")
+    text = replace(text, r"(?<=\w)\n(?=\w)" => " ")
+    return replace(text, "\n" => "")
+end
+
+# Give identifiers shared across multiple files (or declared/used in `shared_indices`) one global short name,
+# and rename each file's single-file declarations independently from the remaining short-name pool.
+function shorten_shaders(texts::Vector{String}, fixed::Dict{String, String}, shared_indices)
+    gnames = short_names(texts, fixed)
+    file_sets = [Set(m.match for m in eachmatch(NAME, t)) for t in texts]
+    file_freq = Dict{String, Int}()
+    all_counts = Dict{String, Int}()
+    for (t, s) in zip(texts, file_sets)
+        for nm in s
+            file_freq[nm] = get(file_freq, nm, 0) + 1
+        end
+        for m in eachmatch(NAME, t)
+            all_counts[m.match] = get(all_counts, m.match, 0) + 1
+        end
+    end
+    shared_names = reduce(union!, (file_sets[i] for i in shared_indices); init = Set{String}())
+    multi_keys = [k for k in keys(gnames) if get(file_freq, k, 0) > 1 || k in shared_names || haskey(fixed, k)]
+    letters = ['a':'z'; 'A':'Z']
+    base_pool = setdiff([string.(letters); vec([string(a, b) for b in letters, a in letters])],
+        ["if", "fn", "do", "as", "or", "of", "x", "y", "z", "w", "r", "g", "b", "a", RESERVED_SHORTS...])
+    filter!(n -> !contains(n, r"^([xyzw]+|[rgba]+)$"), base_pool)
+    nonfixed_multi = sort!([k for k in multi_keys if !haskey(fixed, k)]; by = k -> (-get(all_counts, k, 0), k))
+    all_unrenamed = setdiff(keys(all_counts), keys(gnames))
+    multi_pool = setdiff(base_pool, all_unrenamed, values(fixed))
+    multi_fixed = merge(Dict(zip(nonfixed_multi, multi_pool)), fixed)
+    local_pool = setdiff(multi_pool, values(multi_fixed))
+    out = String[]
+    for t in texts
+        counts = Dict{String, Int}()
+        for m in eachmatch(NAME, t)
+            counts[m.match] = get(counts, m.match, 0) + 1
+        end
+        locals_here = sort!([k for k in keys(counts) if haskey(gnames, k) && !haskey(multi_fixed, k)]; by = k -> (-counts[k], k))
+        avail = setdiff(local_pool, keys(counts))
+        push!(out, shorten(t, merge(multi_fixed, Dict(zip(locals_here, avail)))))
+    end
+    return out
+end
+
+# Byte-pair encode shader bytes into unused control bytes `0x02..0x1f` (leaving `0x01` END_MARK and `>= 0x80` feature marks untouched).
+function bpe_encode(shaders::Vector{Vector{UInt8}}, rules::Int = 30)
+    @assert 1 <= rules <= 30
+    for s in shaders
+        @assert all(b -> !(0x02 <= b <= 0x1f), s) "Unexpected control byte in shortened WGSL shader"
+    end
+    encoded = [copy(s) for s in shaders]
+    pairs = UInt8[]
+    is_mark(b) = b == END_MARK || b >= WITH_MARK
+    for step in 0:(rules - 1)
+        counts = Dict{UInt16, Int}()
+        for s in encoded, i in 1:(length(s) - 1)
+            a, b = s[i], s[i + 1]
+            (is_mark(a) || is_mark(b)) && continue
+            pair = (UInt16(a) << 8) | UInt16(b)
+            counts[pair] = get(counts, pair, 0) + 1
+        end
+        best_pair, best_cnt = UInt16(0), 0
+        for (p, c) in counts
+            if c > best_cnt
+                best_pair, best_cnt = p, c
+            end
+        end
+        best_cnt < 2 && break
+        code = UInt8(0x02 + step)
+        a, b = UInt8(best_pair >> 8), UInt8(best_pair & 0xff)
+        push!(pairs, a, b)
+        for idx in eachindex(encoded)
+            s = encoded[idx]
+            out = UInt8[]
+            sizehint!(out, length(s))
+            i, n = 1, length(s)
+            while i <= n
+                if i < n && s[i] == a && s[i + 1] == b
+                    push!(out, code)
+                    i += 2
+                else
+                    push!(out, s[i])
+                    i += 1
+                end
+            end
+            encoded[idx] = out
+        end
+    end
+    return encoded, pairs
 end
 
 # ## Text as bytes
@@ -207,6 +297,17 @@ end
     end
 end
 
+@noinline function emit_byte!(bytes::List{UInt8}, b::UInt8)
+    if b < 0x20
+        i = 2 * Int(b - 0x02) + 1
+        emit_byte!(bytes, BPE_PAIRS[i])
+        emit_byte!(bytes, BPE_PAIRS[i + 1])
+    else
+        push!(bytes, b)
+    end
+    return nothing
+end
+
 # Write the lines of a marked text for plots of which some have the features `with` and some lack the features `without`.
 function text!(bytes::List{UInt8}, text::Constants{UInt8}, with::Features, without::Features = ~with)
     ## How many marks are open, and which one of them hides the lines, or 0.
@@ -220,7 +321,7 @@ function text!(bytes::List{UInt8}, text::Constants{UInt8}, with::Features, witho
             features = byte < WITHOUT_MARK ? with : without
             hiding == 0 && (features >> (byte & 0x3f)) & 1 == 0 && (hiding = open)
         elseif hiding == 0
-            push!(bytes, byte)
+            byte < 0x20 ? emit_byte!(bytes, byte) : push!(bytes, byte)
         end
     end
     return nothing
