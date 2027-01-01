@@ -94,7 +94,7 @@ function bytes!(list, bytes)
     return nothing
 end
 
-function bytes!(list::List{UInt32}, bytes::List{UInt8})
+@noinline function bytes!(list::List{UInt32}, bytes::List{UInt8})
     count, start = length(bytes), length(list) + 1
     word!(list, count)
     set_length!(list, start + cld(count, 4))
@@ -112,6 +112,67 @@ end
     return nothing
 end
 @inline command!(list, operation::Operation, arguments...) = command!(() -> nothing, list, operation, arguments)
+
+# Fixed-arity command writers for `List{UInt32}` avoid inlining `set_length!` and tuple unrolling at every call site.
+@inline function emit_header!(list::List{UInt32}, op::Operation, count::Int)
+    at = length(list)
+    set_length!(list, at + 2 + count)
+    list[at + 1] = word(op)
+    list[at + 2] = count % UInt32
+    return at + 2
+end
+@noinline function emit!(list::List{UInt32}, op::Operation)
+    emit_header!(list, op, 0)
+    return nothing
+end
+@noinline function emit!(list::List{UInt32}, op::Operation, a::UInt32)
+    at = emit_header!(list, op, 1)
+    list[at + 1] = a
+    return nothing
+end
+@noinline function emit!(list::List{UInt32}, op::Operation, a::UInt32, b::UInt32)
+    at = emit_header!(list, op, 2)
+    list[at + 1] = a
+    list[at + 2] = b
+    return nothing
+end
+@noinline function emit!(list::List{UInt32}, op::Operation, a::UInt32, b::UInt32, c::UInt32)
+    at = emit_header!(list, op, 3)
+    list[at + 1] = a
+    list[at + 2] = b
+    list[at + 3] = c
+    return nothing
+end
+@noinline function emit!(list::List{UInt32}, op::Operation, a::UInt32, b::UInt32, c::UInt32, d::UInt32)
+    at = emit_header!(list, op, 4)
+    list[at + 1] = a
+    list[at + 2] = b
+    list[at + 3] = c
+    list[at + 4] = d
+    return nothing
+end
+@noinline function emit!(list::List{UInt32}, op::Operation, a::UInt32, b::UInt32, c::UInt32, d::UInt32, e::UInt32)
+    at = emit_header!(list, op, 5)
+    list[at + 1] = a
+    list[at + 2] = b
+    list[at + 3] = c
+    list[at + 4] = d
+    list[at + 5] = e
+    return nothing
+end
+@noinline function emit!(list::List{UInt32}, op::Operation, a::UInt32, b::UInt32, c::UInt32, d::UInt32, e::UInt32, f::UInt32, g::UInt32, h::UInt32)
+    at = emit_header!(list, op, 8)
+    list[at + 1] = a
+    list[at + 2] = b
+    list[at + 3] = c
+    list[at + 4] = d
+    list[at + 5] = e
+    list[at + 6] = f
+    list[at + 7] = g
+    list[at + 8] = h
+    return nothing
+end
+emit!(list::Commands, op::Operation, args...) = command!(list, op, args...)
 
 # ## Buffers
 
@@ -134,10 +195,10 @@ const ONE_FRAME = 0x00010000
 const ONE_PASS = 0x00020000
 
 "Make a buffer of `size` bytes on the graphics card."
-buffer!(list, id, size, usage) = command!(list, BUFFER, id, size, usage)
+buffer!(list, id, size, usage) = emit!(list, BUFFER, word(id), word(size), word(usage))
 
 "Write a list of decimal numbers into a buffer, from the byte `offset` on, counted from 0."
-function write!(list, buffer, offset, numbers)
+@noinline function write!(list, buffer, offset, numbers)
     return command!(list, WRITE, (buffer, offset)) do
         word!(list, 4 * length(numbers))
         words!(list, numbers)
@@ -149,7 +210,7 @@ function words!(list, numbers)
     end
     return nothing
 end
-function words!(list::List{UInt32}, numbers::List{Float32})
+@noinline function words!(list::List{UInt32}, numbers::List{Float32})
     start = length(list) + 1
     set_length!(list, start - 1 + length(numbers))
     copy_bytes!(place_of(list, start), place_of(numbers, 1), 4 * length(numbers))
@@ -165,7 +226,7 @@ function write_whole!(list, buffer, offset, numbers)
 end
 
 "Write a list of words into a buffer."
-function write_words!(list::List{UInt32}, buffer, words::List{UInt32})
+@noinline function write_words!(list::List{UInt32}, buffer, words::List{UInt32})
     return command!(list, WRITE, (buffer, 0)) do
         word!(list, 4 * length(words))
         start = length(list) + 1
@@ -178,15 +239,15 @@ end
 Fill a buffer with the `count` bytes of an array of the figure. The host has the arrays, by their numbers: a large array never
 passes through the core.
 """
-fill!(list, buffer, array, count) = command!(list, FILL, buffer, array, count)
+fill!(list, buffer, array, count) = emit!(list, FILL, word(buffer), word(array), word(count))
 
 "Fill a buffer with zeros."
-clear!(list, buffer) = command!(list, CLEAR, buffer)
+clear!(list, buffer) = emit!(list, CLEAR, word(buffer))
 
 "Copy `size` bytes from the byte `offset` of one buffer to the start of another. The first one needs the usage `READ_BACK`."
-copy!(list, from, offset, to, size) = command!(list, COPY, from, offset, to, size)
+copy!(list, from, offset, to, size) = emit!(list, COPY, word(from), word(offset), word(to), word(size))
 
-drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
+drop_buffer!(list, id) = emit!(list, DROP_BUFFER, word(id))
 
 # ## Textures
 
@@ -200,11 +261,11 @@ const NOTHING = typemax(UInt32)
 
 "Make a texture that the graphics card draws on, for example the colors or the depths of a frame, with `samples` of them in each pixel."
 function texture!(list, id, width, height, format::Format; samples = 1, usage = ATTACHMENT, levels = 1)
-    return command!(list, TEXTURE, id, width, height, 0, format, samples, usage, levels)
+    return emit!(list, TEXTURE, word(id), word(width), word(height), 0x00000000, word(format), word(samples), word(usage), word(levels))
 end
 "Make a texture with a decimal number in each cell of a box. A shader can fill it, and read values that the graphics card mixes from the cells around a place."
-volume_texture!(list, id, counts) = command!(list, TEXTURE, id, counts, R32, 1, TEXTURE_BINDING | STORAGE_BINDING, 1)
-drop_texture!(list, id) = command!(list, DROP_TEXTURE, id)
+volume_texture!(list, id, counts) = emit!(list, TEXTURE, word(id), word(counts[1]), word(counts[2]), word(counts[3]), word(R32), 0x00000001, word(TEXTURE_BINDING | STORAGE_BINDING), 0x00000001)
+drop_texture!(list, id) = emit!(list, DROP_TEXTURE, word(id))
 
 # ## Pipelines
 #
@@ -313,18 +374,18 @@ function group!(list, id, pipeline, buffers::Union{Vector{UInt32}, List{UInt32}}
         word!(list, map(resource, others))
     end
 end
-drop_group!(list, id) = command!(list, DROP_GROUP, id)
+drop_group!(list, id) = emit!(list, DROP_GROUP, word(id))
 
 # ## Computing and drawing
 
 "Start to compute. `dispatch!` follows."
-compute!(list) = command!(list, COMPUTE)
+compute!(list) = emit!(list, COMPUTE)
 
 "Run a computation `x` times `y` times `z` times, each time for as many values as its shader says."
-dispatch!(list, pipeline, group, x, y = 1, z = 1) = command!(list, DISPATCH, pipeline, group, x, y, z)
+dispatch!(list, pipeline, group, x, y = 1, z = 1) = emit!(list, DISPATCH, word(pipeline), word(group), word(x), word(y), word(z))
 
 "The same with `x`, `y` and `z` as the three whole numbers in the buffer `counts`, so that the graphics card decides how much it computes."
-dispatch_indirect!(list, pipeline, group, counts) = command!(list, DISPATCH_INDIRECT, pipeline, group, counts)
+dispatch_indirect!(list, pipeline, group, counts) = emit!(list, DISPATCH_INDIRECT, word(pipeline), word(group), word(counts))
 
 # A texture to draw on. The colors that it has stay, or the picture starts with the color `clear`.
 struct Attachment
@@ -353,31 +414,31 @@ end
 Draw into the rectangle of the texture from (`x`, `y`), its left upper corner, in pixels. Nothing shows outside
 of `scissor`, a rectangle of whole pixels: its left, top, width and height.
 """
-viewport!(list, x, y, width, height, scissor) = command!(list, VIEWPORT, Float32(x), Float32(y), Float32(width), Float32(height), scissor)
+viewport!(list, x, y, width, height, scissor) = emit!(list, VIEWPORT, word(Float32(x)), word(Float32(y)), word(Float32(width)), word(Float32(height)), word(scissor[1]), word(scissor[2]), word(scissor[3]), word(scissor[4]))
 
 """
 Give all corners that are drawn next the whole number at the place `i` of `buffer`, counted from 0. WebGPU also has a number that a draw command adds to those of
 the corners or the pieces, but DirectX doesn't show it to a shader if the graphics card wrote the command.
 """
-start_run!(list, buffer, i) = command!(list, START_RUN, buffer, 4i)
+start_run!(list, buffer, i) = emit!(list, START_RUN, word(buffer), word(4i))
 
 "Draw `corners` corners, `pieces` times. The shader counts the pieces from `first` on."
-draw!(list, pipeline, group, corners, pieces = 1, first = 0) = command!(list, DRAW, pipeline, group, corners, pieces, first)
+draw!(list, pipeline, group, corners, pieces = 1, first = 0) = emit!(list, DRAW, word(pipeline), word(group), word(corners), word(pieces), word(first))
 
 "Draw the corners whose numbers are in the buffer `indices`, `pieces` times."
-draw_indexed!(list, pipeline, group, indices, corners, pieces = 1) = command!(list, DRAW_INDEXED, pipeline, group, indices, corners, pieces)
+draw_indexed!(list, pipeline, group, indices, corners, pieces = 1) = emit!(list, DRAW_INDEXED, word(pipeline), word(group), word(indices), word(corners), word(pieces))
 
 """
 Draw as many corners and pieces as five whole numbers in the buffer `counts` say, from the byte `offset` on: the corners, the pieces, and
 three zeros. A shader can write them, so that the graphics card decides how much it draws.
 """
-draw_indirect!(list, pipeline, group, counts, offset) = command!(list, DRAW_INDIRECT, pipeline, group, counts, offset)
+draw_indirect!(list, pipeline, group, counts, offset) = emit!(list, DRAW_INDIRECT, word(pipeline), word(group), word(counts), word(offset))
 
 "The same with the numbers of the corners in the buffer `indices`."
-draw_indexed_indirect!(list, pipeline, group, indices, counts, offset) = command!(list, DRAW_INDEXED_INDIRECT, pipeline, group, indices, counts, offset)
+draw_indexed_indirect!(list, pipeline, group, indices, counts, offset) = emit!(list, DRAW_INDEXED_INDIRECT, word(pipeline), word(group), word(indices), word(counts), word(offset))
 
 "End the frame, and show it."
-finish!(list) = command!(list, FINISH)
+finish!(list) = emit!(list, FINISH)
 
 # ## Reading the commands
 

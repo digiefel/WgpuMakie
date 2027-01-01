@@ -772,11 +772,11 @@ end
 check_number(r::At{Reader}, parts::List, number::Int) = number <= length(parts) + Int(r.stop - r.start) || fault()
 
 # The part with this number. A new number is the next one, or one that was removed.
-function array_part!(figure::At{Figure}, r::At{Reader}, number::Int)
+@noinline function array_part!(figure::At{Figure}, r::At{Reader}, number::Int)
     check_number(r, figure.arrays, number)
     return array_part!(figure, number)
 end
-function array_part!(figure::At{Figure}, number::Int)
+@noinline function array_part!(figure::At{Figure}, number::Int)
     while length(figure.arrays) < number
         push!(figure.arrays, new!(figure.region, ArrayPart()))
     end
@@ -841,7 +841,7 @@ function share_array!(core::At{Core}, state::Int, number::Int, from::Int, other:
 end
 
 # The array gets another buffer. The old one stays if others use it. When only one of them is left, the buffer belongs to that one.
-function leave_buffer!(core::At{Core}, array::At{ArrayPart})
+@noinline function leave_buffer!(core::At{Core}, array::At{ArrayPart})
     array.is_shared || return keep_buffer!(core, array)
     buffer, array.buffer, array.is_shared = array.buffer, UInt32(0), false
     users, last = 0, array
@@ -854,7 +854,7 @@ function leave_buffer!(core::At{Core}, array::At{ArrayPart})
     return nothing
 end
 
-function remove_array!(core::At{Core}, number::Int)
+@noinline function remove_array!(core::At{Core}, number::Int)
     array = core.figure.arrays[number]
     leave_buffer!(core, array)
     array.buffer == 0 || drop_buffer!(core.commands, array.buffer)
@@ -875,7 +875,7 @@ function find_kind(name::UInt32)
     return 0
 end
 
-function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
+@noinline function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     plot = zero_new!(region, Plot)
     plot.exists = plot.visible = plot.changed = true
     plot.kind = kind
@@ -1077,7 +1077,7 @@ end
 pair!(r::At{Reader}) = (skip!(r); list!(r); (number!(r), number!(r)))
 forget_ticks!(ticks::At{Ticks}) = (empty!(ticks.values); empty!(ticks.counts); empty!(ticks.keys); nothing)
 
-function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
+@noinline function read_attributes!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader})
     for i in 1:length(kind.attributes)
         plot.arrays[i] = 0
         first = 4 * place(kind, i)
@@ -1098,7 +1098,7 @@ end
     end
     return 0
 end
-function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt32)
+@noinline function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt32)
     i = find_attribute(kind, name)
     if i != 0
         attribute = kind.attributes[i]
@@ -1116,7 +1116,7 @@ function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::
     return nothing
 end
 
-function remove_plot!(core::At{Core}, number::Int)
+@noinline function remove_plot!(core::At{Core}, number::Int)
     plot = core.figure.plots[number]
     plot.exists || return nothing
     plot.exists = false
@@ -1134,11 +1134,11 @@ function remove_plot!(core::At{Core}, number::Int)
     return nothing
 end
 
-function floats!(r::At{Reader}, ::Val{N}) where {N}
+@noinline function floats!(r::At{Reader}, ::Val{N}) where {N}
     list!(r)
     return ntuple(_ -> Float32(number!(r)), Val(N))
 end
-function new_scene!(core::At{Core}, region::At{Region})
+@noinline function new_scene!(core::At{Core}, region::At{Region})
     scene = zero_new!(region, Scene)
     scene.visible = scene.changed = scene.is_outdated = true
     scene.uniform = new_id!(core)

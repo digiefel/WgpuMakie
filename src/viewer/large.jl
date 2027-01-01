@@ -242,7 +242,7 @@ is_fast_pixel(plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && value_o
 end
 is_as_pixels(plot::At{Plot}) = plot.way in (GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS)
 # How many pixels of the scene are in the picture, with the margin for markers that begin outside, in whole tiles: see `pixels.wgsl`.
-function pixels_of(core::At{Core}, scene::At{Scene})
+@noinline function pixels_of(core::At{Core}, scene::At{Scene})
     _, _, width, height = on_screen(core, place(core, scene.area))
     return (TILE_SIDE * cld(width + LONGEST_SIDE, TILE_SIDE), TILE_SIDE * cld(height + LONGEST_SIDE, TILE_SIDE))
 end
@@ -257,7 +257,7 @@ shape_of((width, height)) = width << 24 + height
 pixel_tiles(core::At{Core}, scene::At{Scene}) = ((width, height) = pixels_of(core, scene); (width ÷ TILE_SIDE, height ÷ TILE_SIDE))
 const TILE_SIDE = 16
 # The sides in pixels of the markers of a plot in which all have the same size, before `pixels.wgsl` rounds them.
-function sides_of(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+@noinline function sides_of(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     kind = KINDS[plot.kind]
     m = camera(scene, space_of(plot, kind.roles.markerspace))
     size, scale = 4 * place(kind, kind.roles.size), 4 * place(kind, kind.roles.scale)
@@ -272,7 +272,7 @@ function fewest_in_parts(core::At{Core}, plot::At{Plot})
     return features_of(core, plot, ALL_PIECES) & (SOLID | ROUND) == 0 ? LARGE : LARGE_SHORT
 end
 # Whether a plot has as many pieces as its limit above, or as the limit of a test.
-function is_large(core::At{Core}, plot::At{Plot})
+@noinline function is_large(core::At{Core}, plot::At{Plot})
     kind, count = KINDS[plot.kind], count_pieces(core, plot)
     count <= MOST_PIECES || return false
     kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) || return false
@@ -323,7 +323,7 @@ function are_tiles(core::At{Core}, plot::At{Plot})
     kind.pieces == EACH_POINT && has_plain_shape(plot, kind) || return false
     return space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL
 end
-function can_hide(core::At{Core}, plot::At{Plot})
+@noinline function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
     return features & SOLID != 0 || features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
@@ -522,7 +522,7 @@ end
 
 # Whether the depth of a point of the plot depends on only one of its coordinates x, y and z, as in a 2D axis or in a 3D scene seen from
 # straight above.
-function looks_along_axis(scene::At{Scene}, plot::At{Plot})
+@noinline function looks_along_axis(scene::At{Scene}, plot::At{Plot})
     m = plot_to_picture(scene, plot)
     changes = ntuple(k -> max(abs(m[4k - 1]), abs(m[4k])), Val(3))
     smallest = 1.0e-6 * max(changes[1], changes[2], changes[3])
@@ -538,7 +538,7 @@ is_across(m::Matrix4) = m[3] == 0 && m[7] == 0 && m[4] == 0 && m[8] == 0 && m[12
 
 # The depth of all points of a flat plot, from 0 for the nearest to 1 for the farthest. It is -1 if the points have several depths, or lie
 # outside of what the camera shows. This computes the same as the shaders do.
-function flat_depth(scene::At{Scene}, plot::At{Plot})
+@noinline function flat_depth(scene::At{Scene}, plot::At{Plot})
     plot.is_flat || return -1.0
     kind = KINDS[plot.kind]
     z, offset = Float64(plot.plane[1]), Float64(plot.plane[2])
@@ -822,7 +822,7 @@ sort_features(selection::At{Selection}) = TESTS | SORTS | schedule_features(sele
 find_features(core::At{Core}, plot::At{Plot}, tests::Features) = visibility_features(core, plot, tests) | FINDS | features_of(core, plot) & VALUES
 
 # A box can reject a whole group only if all pieces have a known reach. Otherwise keep testing each piece as usual.
-function with_boxes(core::At{Core}, plot::At{Plot}, tests::Features)
+@noinline function with_boxes(core::At{Core}, plot::At{Plot}, tests::Features)
     kind = KINDS[plot.kind]
     r = kind.roles
     has_array(plot, r.position) || return tests
@@ -836,7 +836,7 @@ end
 
 # Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
 # all that shows of many markers in a row, so each of them counts. Without layers, the shader can't compare the colors.
-function can_keep_nearest(core::At{Core}, plot::At{Plot})
+@noinline function can_keep_nearest(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     roles = kind.roles
     kind.pieces == EACH_POINT && count_pieces(core, plot) >= LARGE && can_hide(core, plot) && features_of(core, plot) & (RIM | PICTURE) == 0 || return false
@@ -1419,12 +1419,13 @@ is_sorted(plot::At{Plot}) = plot.has_layers && !plot.transparency && KINDS[plot.
         dispatch!(list, pipeline, group, cld(selection.count, TESTED))
     return nothing
 end
-function sort_visible!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
+@noinline function sort_visible!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
     list, selection = core.commands, plot.selection
     features = sort_features(selection)
-    dispatch_blocks!(list, pipeline_for!(core, plot, kind, kind.shader, features | FIRST), selection.sort_group, selection)
-    dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, features), selection.sort_group, 1)
-    dispatch_blocks!(list, pipeline_for!(core, plot, kind, kind.shader, features | FIRST | THIRD), selection.sort_group, selection)
+    for flag in (FIRST, Features(0), FIRST | THIRD)
+        pipe = pipeline_for!(core, plot, kind, kind.shader, features | flag)
+        flag == Features(0) ? dispatch!(list, pipe, selection.sort_group, 1) : dispatch_blocks!(list, pipe, selection.sort_group, selection)
+    end
     return nothing
 end
 

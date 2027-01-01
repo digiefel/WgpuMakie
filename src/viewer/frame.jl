@@ -347,7 +347,7 @@ end
 @noinline value_of(plot::At{Plot}, kind::At{<:Kind}, i::Int) = i == 0 ? 0.0f0 : plot.values[4 * place(kind, i) + 1]
 
 # How many points or triangles the plot has.
-function count_pieces(core::At{Core}, plot::At{Plot})
+@noinline function count_pieces(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_FACE && return has_array(plot, kind.roles.faces) ? length(array_of(core, plot, kind.roles.faces)) : 0
     kind.pieces == EACH_STRING && return plot.strings
@@ -359,7 +359,7 @@ end
 
 # `way` is how the plot is drawn: see `Way`.
 features_of(core::At{Core}, plot::At{Plot}) = features_of(core, plot, plot.way, is_soft(core, plot))
-function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = false)
+@noinline function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = false)
     kind = KINDS[plot.kind]
     roles = kind.roles
     ## Whether each piece is drawn under those before it.
@@ -438,7 +438,7 @@ end
 has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces == EACH_PLACE && features_of(core, plot) & BALL == 0
 
 # How many corners the graphics card draws for each piece of a plot.
-function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features = features_of(core, plot))
+@noinline function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features = features_of(core, plot))
     roles = kind.roles
     kind.pieces == ONE_BOX && return 14
     has_triangles(core, plot, kind) && return 3 * length(array_of(core, plot, roles.faces))
@@ -596,7 +596,7 @@ function group!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, id::UInt32, pi
 end
 
 # The buffers of the plot in the order of the lines `@binding` in its shader. `which` is the list that says which pieces to draw.
-function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, which::Int = 1)
+@noinline function resources!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, which::Int = 1)
     list = empty!(core.resources)
     push!(list, core.figure.scenes[plot.scene].uniform)
     push!(list, plot.uniform)
@@ -733,7 +733,7 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
 end
 
 # The pipeline for a plot with these features and arrays. The first plot that needs it makes it.
-function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{UInt8}, features::Features)
+@noinline function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::Constants{UInt8}, features::Features)
     computes = features & COMPUTES != 0
     ## A computation needs only the places of the pieces, and not their colors.
     computes && (features &= ~PAINTED)
@@ -749,7 +749,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
 end
 
 # A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
-covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
+@noinline covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on.
 counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 255
@@ -862,7 +862,7 @@ end
 
 # ## The frame
 
-is_drawn(core::At{Core}, scene::At{Scene}, plot::At{Plot}) = plot.visible && is_shown(core, scene) && count_pieces(core, plot) > 0
+@noinline is_drawn(core::At{Core}, scene::At{Scene}, plot::At{Plot}) = plot.visible && is_shown(core, scene) && count_pieces(core, plot) > 0
 
 function draw_groups!(core::At{Core})
     figure, list = core.figure, core.commands
