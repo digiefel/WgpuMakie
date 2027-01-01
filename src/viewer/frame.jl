@@ -94,7 +94,6 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         if core.farthest_size != (0, 0)
             columns, rows = tiles(core)
             write_whole!(list, core.dispatch_hiz, 0, (farthest_need & 0x02 != 0 ? columns : 0, rows, 1, columns))
-            schedule_scatter!(core, figure)
         end
     end
     has_part(core, DASHES_PART) && measure_dashes!(core)
@@ -874,6 +873,7 @@ function draw_groups!(core::At{Core})
     end
     clear = (clear[1], clear[2], clear[3], 1.0f0)
     core.rounds > 0 && draw_round!(core, 1)
+    has_part(core, LARGE_PART) && core.farthest_size != (0, 0) && schedule_scatter!(core, figure)
     ## Whether the last `render!` still goes on, with colors and depths.
     drawn, goes_on = 0, false
     core.last_found = 0

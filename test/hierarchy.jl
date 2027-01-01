@@ -354,4 +354,30 @@ end
     xlims!(ax, 1, 30_000)
     @test draw!(scheduled, fig) == draw!(direct, fig)
     @test schedule()[1] == 30
+
+    ## `draw_numbers!` and `find_limits!` call `prepare!` without `test_pieces!`; they must not retire `schedule[4..5]`.
+    for (name, query!) in (
+        "draw_numbers!" => () -> Desktop.run!(scheduled.figure, scheduled.picture,
+            ViewerCore.draw_numbers!(scheduled.core, scheduled.picture.width, scheduled.picture.height, 1.0f0, (10, 10, 20, 20)).words),
+        "find_limits!" => () -> begin
+            core = ViewerCore.core_of(scheduled.core)
+            list = ViewerCore.find_limits!(core, 1, 1, 20_000.0f0, 20_500.0f0, scheduled.picture.width, scheduled.picture.height, 1.0f0, (0.0f0, 0.0f0))
+            Desktop.run!(scheduled.figure, scheduled.picture, [list[i] for i in 1:length(list)])
+        end,
+    )
+        @testset "$name preserves pending schedule range" begin
+            xlims!(ax, 1, 500)
+            for _ in 1:3; draw!(scheduled, fig); end
+            xlims!(ax, 20_000, 20_500)
+            Desktop.run!(scheduled.figure, scheduled.picture,
+                ViewerCore.read!(scheduled.core, copy(describe!(scheduled.description, fig))).words, scheduled.description.new_arrays)
+            query!()
+            draw!(scheduled, fig)
+            draw!(scheduled, fig)
+            xlims!(ax, 1, 500)
+            expected = draw!(direct, fig)
+            @test draw!(scheduled, fig) == expected
+            @test only(count_drawn(scheduled))[1] > 0
+        end
+    end
 end
