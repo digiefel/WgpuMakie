@@ -10,7 +10,7 @@ Each script opens an interactive viewer window showing one `WgpuMakie` feature.
 - `04_large_scale_10m.jl`: The README large-scale figure: 10,000,000 points with single-sample spikes, and two zooms whose y axes auto-scale via `Makie.data_limits`.
 - `05_live_streaming_60hz.jl`: Live 2-channel `Observable` waveform and peak marker updated at 60 Hz.
 - `06_transition_wavefront.jl`: The README transition figure: a golden wavefront glides noisy points into a sine curve with a custom `Transition` shader.
-- `07_hero_morph.jl`: The README hero figure: 80,000 points morph on the GPU from a 3D torus knot into a 2D phase projection while the title writes itself in.
+- `07_temperature_transition.jl`: Compare two temperature maps with a GPU-interpolated heatmap and a fixed color scale.
 - `08_transparency_3d.jl`: The README 3D transparency figure: a trefoil knot inside a toroidal glass shell and three interleaved Borromean rings, depth-sorted on the GPU.
 - `09_fluid.jl`: A fluid that carries a million particles, computed on the graphics card by functions written in Julia.
 - `10_blob.jl`: A scatter plot of a million points that turns into a ball of thick fluid, which holds together without gravity and moves by itself.
