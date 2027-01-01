@@ -58,15 +58,21 @@ fn active_groups() -> u32 {
   //#end
 }
 
-var<workgroup> skip_wg: u32;
 var<workgroup> shares: array<vec2u, 32>;
 
+//#if FIRST
+@compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32) {
+  //#if THIRD
+  write_pieces(id.x, local);
+  //#else
+  count_bits(id.x, local);
+  //#end
+}
+//#else
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
   if (id.y > 0) { return; }
   //#if THINNED
   //#if SECOND
-  if (local == 0) { skip_wg = u32(draws[DRAW_REM] == 0 || draws[DRAW_DISPATCH_X] == 0); }
-  if (workgroupUniformLoad(&skip_wg) != 0) { return; }
   //#else
   if (workgroups.y == 4) {
     if (local == 0) {
@@ -78,29 +84,21 @@ var<workgroup> shares: array<vec2u, 32>;
   }
   //#end
   //#end
-  //#if THIRD
-  write_pieces(id.x, local);
-  //#else
-  //#if FIRST
-  count_bits(id.x, local);
-  //#else
   if (workgroups.y == COUNT) { count_bits(id.x, local); }
   else if (workgroups.y == ADD) { add_counts(local); }
   else { write_pieces(id.x, local); }
-  //#end
-  //#end
 }
+//#end
 
 fn count_bits(group: u32, local: u32) {
-  if (local == 0) { skip_wg = u32(group >= active_groups()); }
-  if (workgroupUniformLoad(&skip_wg) != 0) { return; }
   shares[local] = countOneBits(bits_of(32 * group + local));
   workgroupBarrier();
-  if (local != 0) { return; }
-  var sum = vec2u(0);
-  for (var i = 0u; i < 32; i++) { sum += shares[i]; }
-  bits[sums_at(group)] = sum.x;
-  bits[sums_at(group) + 1] = sum.y;
+  if (local == 0) {
+    var sum = vec2u(0);
+    for (var i = 0u; i < 32; i++) { sum += shares[i]; }
+    bits[sums_at(group)] = sum.x;
+    bits[sums_at(group) + 1] = sum.y;
+  }
 }
 
 //#if FIRST
@@ -125,37 +123,38 @@ fn add_counts(local: u32) {
     bits[at + 1] = sum.y;
     sum += own;
   }
-  if (local < 31) { return; }
-  //#if THINNED
-  //#if SECOND
-  if (sum.x < arrayLength(&missing)) {
-    missing[0] = sum.x;
-    draws[DRAW_WAVE1_COUNT] = sum.x;
-  } else {
-    missing[0] = OVERFLOW_FLAG | draws[DRAW_REM];
-    draws[DRAW_WAVE1_COUNT] = draws[DRAW_REM];
+  if (local == 31) {
+    //#if THINNED
+    //#if SECOND
+    if (sum.x < arrayLength(&missing)) {
+      missing[0] = sum.x;
+      draws[DRAW_WAVE1_COUNT] = sum.x;
+    } else {
+      missing[0] = OVERFLOW_FLAG | draws[DRAW_REM];
+      draws[DRAW_WAVE1_COUNT] = draws[DRAW_REM];
+    }
+    //#else
+    let total = sum.x;
+    let segs = select(0u, total - 1, total > 1);
+    let w0 = min(segs, clamp(segs / 8, WAVE0_MIN, WAVE0_MAX));
+    let rem = segs - w0;
+    visible[0] = total;
+    draws[DRAW_DISPATCH_X] = (rem + 1023) / 1024;
+    draws[1] = 1;
+    draws[2] = 1;
+    draws[DRAW_REM] = rem;
+    draws[DRAW_WAVE0_COUNT] = w0;
+    draws[DRAW_WAVE0_GATED_COUNT] = w0;
+    draws[DRAW_WAVE1_COUNT] = 0;
+    if (rem > 0) { hiz_buf[0] = hiz_buf[3]; }
+    //#end
+    //#else
+    visible[0] = sum.x;
+    missing[0] = sum.y;
+    draws[1] = sum.x;
+    draws[6] = sum.y;
+    //#end
   }
-  //#else
-  let total = sum.x;
-  let segs = select(0u, total - 1, total > 1);
-  let w0 = min(segs, clamp(segs / 8, WAVE0_MIN, WAVE0_MAX));
-  let rem = segs - w0;
-  visible[0] = total;
-  draws[DRAW_DISPATCH_X] = (rem + 1023) / 1024;
-  draws[1] = 1;
-  draws[2] = 1;
-  draws[DRAW_REM] = rem;
-  draws[DRAW_WAVE0_COUNT] = w0;
-  draws[DRAW_WAVE0_GATED_COUNT] = w0;
-  draws[DRAW_WAVE1_COUNT] = 0;
-  if (rem > 0) { hiz_buf[0] = hiz_buf[3]; }
-  //#end
-  //#else
-  visible[0] = sum.x;
-  missing[0] = sum.y;
-  draws[1] = sum.x;
-  draws[6] = sum.y;
-  //#end
 }
 //#end
 

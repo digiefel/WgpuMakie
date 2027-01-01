@@ -16,10 +16,18 @@ const TILE_START = 6u;
 //#end
 //#end
 @group(0) @binding(1) var<storage, read_write> farthest: array<atomic<u32>>;
-var<workgroup> wg_max: atomic<u32>;
 
 fn rf(i: u32) -> f32 { return bitcast<f32>(atomicLoad(&farthest[i])); }
 fn wf(i: u32, v: f32) { atomicStore(&farthest[i], bitcast<u32>(v)); }
+
+fn tile_grid() -> vec2u {
+  //#if UNDER
+  let dims = textureDimensions(plots);
+  //#else
+  let dims = textureDimensions(depths);
+  //#end
+  return (dims + vec2u(63)) >> vec2u(6);
+}
 
 fn value_at(at: vec2u) -> f32 {
   //#if UNDER
@@ -37,6 +45,7 @@ fn value_at(at: vec2u) -> f32 {
   //#end
 }
 
+//#if SECOND
 fn forget_nearest(tile: vec2u, local: u32, tiles: vec2u) {
   let n = tiles.x * tiles.y;
   let total_per = (arrayLength(&farthest) - (TILE_START + 1)) / n;
@@ -50,9 +59,13 @@ fn forget_nearest(tile: vec2u, local: u32, tiles: vec2u) {
   }
 }
 
-@compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) tiles: vec3u) {
-  if (tile.z > 0) { return; }
-  if (tiles.z > 1) { forget_nearest(tile.xy, local, tiles.xy); return; }
+@compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_index) local: u32) {
+  forget_nearest(tile.xy, local, tile_grid());
+}
+//#else
+var<workgroup> wg_max: atomic<u32>;
+@compute @workgroup_size(16, 16) fn main(@builtin(workgroup_id) tile: vec3u, @builtin(local_invocation_id) id: vec3u, @builtin(local_invocation_index) local: u32) {
+  let tiles = tile_grid();
   if (local == 0) { atomicStore(&wg_max, 0u); }
   workgroupBarrier();
   let own = TILE_START + 1365 * (tile.y * tiles.x + tile.x);
@@ -91,3 +104,4 @@ fn forget_nearest(tile: vec2u, local: u32, tiles: vec2u) {
   workgroupBarrier();
   if (local == 0) { atomicMax(&farthest[5], atomicLoad(&wg_max)); }
 }
+//#end

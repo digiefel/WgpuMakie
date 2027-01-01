@@ -1296,7 +1296,7 @@ end
     plot, before = core.figure.plots[k], core.last_found
     core.last_found, core.nearest_of = k, plot.selection.bits
     if before == 0
-        dispatch!(core.commands, farthest_pipeline!(core), core.farthest_group, tiles(core)..., 2)
+        dispatch!(core.commands, farthest_pipeline!(core, SECOND), core.farthest_group, tiles(core)..., 1)
     else
         dispatch_places!(core, core.figure.plots[before], SECOND)
     end
@@ -1331,6 +1331,7 @@ end
     figure, list = core.figure, core.commands
     parts = empty!(core.group_plots)
     scene_idx = 0
+    has_in_parts = false
     for i in figure.order
         scene = figure.scenes[i]
         scene.group == group.scene || continue
@@ -1339,6 +1340,7 @@ end
             is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             if plot.way == IN_PARTS
                 push!(parts, k)
+                has_in_parts = true
                 scene_idx == 0 && (scene_idx = i)
             elseif is_dense_3d_line(plot)
                 push!(parts, -k)
@@ -1348,7 +1350,7 @@ end
     end
     bind_farthest!(core, false)
     scene_idx > 0 ? write_scene_rect!(core, figure.scenes[scene_idx]) : write_whole!(list, core.farthest, 4, (0, 0, 0, 0, 0))
-    run_farthest!(core, false, false)
+    run_farthest!(core, false, has_in_parts)
     for k in parts
         k > 0 || continue
         plot = figure.plots[k]
