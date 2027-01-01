@@ -31,11 +31,10 @@ fn is_short() -> bool { return arrayLength(&visible) <= 1024 * (group_count() - 
 
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
   if (id.y > 0) { return; }
-  switch (workgroups.y) {
-    case COUNT: { count_bits(32 * id.x + local); }
-    case ADD: { if (local == 0) { add_counts(); } }
-    default: { write_pieces(id.x, local); }
-  }
+  // Not a `switch`: with the barrier of `add_counts` inside of one, the driver with which Windows draws on the processor (WARP) crashes.
+  if (workgroups.y == COUNT) { count_bits(32 * id.x + local); }
+  else if (workgroups.y == ADD) { add_counts(local); }
+  else { write_pieces(id.x, local); }
 }
 
 fn count_bits(group: u32) {
@@ -46,9 +45,18 @@ fn count_bits(group: u32) {
   bits[sums_at(group) + 1] = sum.y;
 }
 
-fn add_counts() {
+// Each invocation adds up its share of the groups, and then goes through them once more, from the sum of all shares before its own.
+var<workgroup> shares: array<vec2u, 32>;
+fn add_counts(local: u32) {
+  let each = (group_count() + 31) / 32;
+  let end = min(each * (local + 1), group_count());
   var sum = vec2u(0);
-  for (var group = 0u; group < group_count(); group++) {
+  for (var group = each * local; group < end; group++) { sum += vec2u(bits[sums_at(group)], bits[sums_at(group) + 1]); }
+  shares[local] = sum;
+  workgroupBarrier();
+  sum = vec2u(0);
+  for (var i = 0u; i < local; i++) { sum += shares[i]; }
+  for (var group = each * local; group < end; group++) {
     let at = sums_at(group);
     let own = vec2u(bits[at], bits[at + 1]);
     bits[at] = sum.x;
@@ -56,6 +64,7 @@ fn add_counts() {
     if (is_short()) { visible[1 + MOST_LISTED + group] = sum.x; }
     sum += own;
   }
+  if (local < 31) { return; }
   visible[0] = sum.x;
   missing[0] = sum.y;
   draws[1] = sum.x;

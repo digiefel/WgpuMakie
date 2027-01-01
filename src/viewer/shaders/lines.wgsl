@@ -132,6 +132,7 @@ fn piece_reach(piece: u32) -> f32 {
   let width = scene.px * plot.share_of_width * max(width_at(i), width_at(i + 1));
   return 1.4143 * (0.5 * max(width, 0.8) + 1);
 }
+fn is_out_of_view(piece: u32) -> bool { return false; }
 //#else
 @vertex fn vs(given: Given) -> Corner {
   return corner_of(drawn(given, given.instance, piece_count()), given.corner);

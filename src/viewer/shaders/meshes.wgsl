@@ -62,6 +62,7 @@ fn to_picture(place: vec3f) -> vec4f {
 // Where the pieces are, for `hidden.wgsl`: inside the box around the mesh.
 const PIECE_CORNERS = 8u;
 fn piece_reach(piece: u32) -> f32 { return 0; }
+fn is_out_of_view(piece: u32) -> bool { return false; }
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f {
   if (!is_point(position_at(piece))) { return NOWHERE; }
