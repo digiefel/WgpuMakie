@@ -97,19 +97,6 @@ Makie.mouseposition_px(scene::PageScene) = scene.mouse
 Makie.widths(scene::PageScene) = scene.size[]
 Makie.camera(scene::PageScene) = scene.camera
 
-@enum CamTag::UInt8 TAG_STATIC TAG_VIEW_RELATIVE TAG_BBOX_RELATIVE TAG_ADAPTIVE TAG_LOOKAT TAG_EYEPOSITION
-const CAM_TAGS = Dict(
-    :static => TAG_STATIC, :view_relative => TAG_VIEW_RELATIVE, :bbox_relative => TAG_BBOX_RELATIVE,
-    :adaptive => TAG_ADAPTIVE, :lookat => TAG_LOOKAT, :eyeposition => TAG_EYEPOSITION,
-)
-function rewrite_camera_ast(ex)
-    ex isa QuoteNode && haskey(CAM_TAGS, ex.value) && return CAM_TAGS[ex.value]
-    Meta.isexpr(ex, :.) && return Expr(:., rewrite_camera_ast(ex.args[1]), ex.args[2])
-    Meta.isexpr(ex, :macrocall) && ex.args[1] == Symbol("@error") && return :nothing
-    ex isa Expr && return Expr(ex.head, map(rewrite_camera_ast, ex.args)...)
-    return ex
-end
-
 # Give `f` a method for these types with the code of the method that it has for `types`. The arguments after `new_types` stay as they are.
 function copy_method!(f, types, new_types)
     path, line = functionloc(f, types)
@@ -121,7 +108,6 @@ function copy_method!(f, types, new_types)
         signature.args[i + 1] = :($(argument isa Symbol ? argument : argument.args[1])::$type)
     end
     signature.args[1] = GlobalRef(parentmodule(f), nameof(f))
-    source.args[2] = rewrite_camera_ast(source.args[2])
     return Core.eval(parentmodule(f), source)
 end
 copy_method!(Makie.update_cam!, (Scene, Camera3D), (PageScene, PageCamera))
@@ -142,27 +128,20 @@ space(numbers::Address, mouse = Vec2d(0)) = PageScene(Place{Vec2d}(numbers, 16),
 camera_flat(numbers::Address) = (Makie.update_cam!(PageScene(Place{Vec2d}(numbers, 4), matrices(numbers)), flat(numbers)); nothing)
 flat(numbers::Address) = PageCamera2D(Limits(numbers), Unused())
 
-@noinline function update_cam_3d!(numbers::Address, proj::Makie.ProjectionEnum, clipping::CamTag)
-    Makie.update_cam!(space(numbers), camera(numbers, (; projectiontype = Fixed(proj), clipping_mode = Fixed(clipping))))
-    return nothing
-end
-@noinline function center_cam_3d!(numbers::Address, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64, proj::Makie.ProjectionEnum, clipping::CamTag)
-    Makie.update_cam!(space(numbers), camera(numbers, (; projectiontype = Fixed(proj), clipping_mode = Fixed(clipping))), Rect3d(x, y, z, width, depth, height), true)
-    return nothing
-end
-
 # One function for each pair of settings that a camera can have, for example `camera_perspective_adaptive`.
 const PROJECTIONS = (perspective = Makie.Perspective, orthographic = Makie.Orthographic)
 const CLIPPING = (:static, :view_relative, :bbox_relative, :adaptive)
 const CAMERAS = [
-    @eval $(Symbol(:camera_, name, :_, clipping))(numbers::Address) = update_cam_3d!(numbers, $kind, $(CAM_TAGS[clipping]))
-    for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
+    let settings = (; projectiontype = Setting{kind}(), clipping_mode = Setting{clipping}())
+        @eval $(Symbol(:camera_, name, :_, clipping))(numbers::Address) = (Makie.update_cam!(space(numbers), camera(numbers, $settings)); nothing)
+    end for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
 ]
 # The same for `center!(scene)`, which shows the box from `x`, `y` and `z` on with these widths, for example `center_perspective_adaptive`.
 const CENTERS = [
-    @eval $(Symbol(:center_, name, :_, clipping))(numbers::Address, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64) =
-        center_cam_3d!(numbers, x, y, z, width, depth, height, $kind, $(CAM_TAGS[clipping]))
-    for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
+    let settings = (; projectiontype = Setting{kind}(), clipping_mode = Setting{clipping}())
+        @eval $(Symbol(:center_, name, :_, clipping))(numbers::Address, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64) =
+            (Makie.update_cam!(space(numbers), camera(numbers, $settings), Rect3d(x, y, z, width, depth, height), true); nothing)
+    end for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
 ]
 
 # ## Turn, move and zoom
@@ -171,8 +150,9 @@ const CENTERS = [
 # A turn has the place of the mouse too, for `circular_rotation`, whose three settings are `circle_x`, `circle_y` and `circle_z`.
 function rotate(numbers::Address, x::Float64, y::Float64, z::Float64, mouse_x::Float64, mouse_y::Float64, has_fixed_axis::UInt32, is_around_lookat::UInt32,
         circle_x::UInt32, circle_y::UInt32, circle_z::UInt32, axes::Vararg{UInt32, 3})
-    settings = (; fixed_axis = Fixed(has_fixed_axis == 1), circular_rotation = Fixed((circle_x == 1, circle_y == 1, circle_z == 1)), rotation_center = Fixed(is_around_lookat == 1 ? TAG_LOOKAT : TAG_EYEPOSITION))
-    Makie._rotate_cam!(space(numbers, Vec2d(mouse_x, mouse_y)), camera(numbers, settings, axis_keys(axes...)), Vec3d(x, y, z), true)
+    settings(center) = (; fixed_axis = Fixed(has_fixed_axis == 1), circular_rotation = Fixed((circle_x == 1, circle_y == 1, circle_z == 1)), rotation_center = center)
+    turn(center) = Makie._rotate_cam!(space(numbers, Vec2d(mouse_x, mouse_y)), camera(numbers, settings(center), axis_keys(axes...)), Vec3d(x, y, z), true)
+    is_around_lookat == 1 ? turn(Setting{:lookat}()) : turn(Setting{:eyeposition}())
     return nothing
 end
 function translate(numbers::Address, x::Float64, y::Float64, z::Float64, axes::Vararg{UInt32, 3})
@@ -180,13 +160,14 @@ function translate(numbers::Address, x::Float64, y::Float64, z::Float64, axes::V
     return nothing
 end
 function zoom(numbers::Address, step::Float64, x::Float64, y::Float64, is_perspective::UInt32, is_cad::UInt32)
-    proj = Fixed(is_perspective == 1 ? Makie.Perspective : Makie.Orthographic)
-    Makie._zoom!(space(numbers, Vec2d(x, y)), camera(numbers, (; projectiontype = proj)), step, is_cad == 1, true)
+    toward(projectiontype) = Makie._zoom!(space(numbers, Vec2d(x, y)), camera(numbers, (; projectiontype)), step, is_cad == 1, true)
+    is_perspective == 1 ? toward(Setting{Makie.Perspective}()) : toward(Setting{Makie.Orthographic}())
     return nothing
 end
 # The length in the data of one unit of the figure, at the point that the camera looks at.
 function unit(numbers::Address, is_perspective::UInt32)
-    return Makie._compute_diff(1.0, Fixed(is_perspective == 1 ? Makie.Perspective : Makie.Orthographic), camera(numbers, (;)), space(numbers))
+    length(projectiontype) = Makie._compute_diff(1.0, projectiontype, camera(numbers, (;)), space(numbers))
+    return is_perspective == 1 ? length(Setting{Makie.Perspective}()) : length(Setting{Makie.Orthographic}())
 end
 translate_flat(numbers::Address, x::Float64, y::Float64) = move_limits!(flat(numbers), Vec2d(x, y))
 zoom_flat(numbers::Address, x_step::Float64, y_step::Float64, x::Float64, y::Float64) = zoom_limits!(flat(numbers), Vec2d(x_step, y_step), Vec2d(x, y) ./ Place{Vec2d}(numbers, 4)[])
