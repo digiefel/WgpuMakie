@@ -5,7 +5,10 @@ using WgpuMakie
 
 n = 10_000_000
 xs = collect(Float32, range(0.0f0, 100.0f0; length = n))
-ys = @. 0.45f0 * sin(2.1f0 * xs) + 0.35f0 * sin(0.8f0 * xs) + 0.18f0 * sin(11.0f0 * xs)
+# The fast components become visible as the view narrows; the finest view still
+# contains thousands of samples rather than a straight segment of a slow wave.
+ys = @. 0.45f0 * sin(2.1f0 * xs) + 0.35f0 * sin(0.8f0 * xs) +
+         0.18f0 * sin(80.0f0 * xs) + 0.07f0 * sin(1500.0f0 * xs)
 
 # Four sharp single-sample spikes that stride subsampling would miss.
 ys[1_250_000] = 8.5f0
@@ -45,10 +48,16 @@ autoscale_y(ax_fine)
 xlims!(ax_mid, 41.6, 42.4)
 xlims!(ax_fine, 41.70, 41.74)
 
-# Mark the regions that the zooms show.
-poly!(ax_full, Rect2f(41.6f0, -0.35f0, 0.8f0, 2.2f0);
+# Mark the actual data range in each zoom so the boxes follow the signal.
+function zoom_box(left, right)
+    indices = searchsortedfirst(xs, Float32(left)):searchsortedlast(xs, Float32(right))
+    low, high = extrema(@view ys[indices])
+    pad = 0.08f0 * (high - low)
+    Rect2f(left, low - pad, right - left, high - low + 2pad)
+end
+poly!(ax_full, zoom_box(41.6, 42.4);
     color = (:darkorange, 0.10), strokecolor = :darkorange, strokewidth = 1.5, inspectable = false)
-poly!(ax_mid, Rect2f(41.70f0, -0.86f0, 0.04f0, 0.16f0);
+poly!(ax_mid, zoom_box(41.70, 41.74);
     color = (:darkorange, 0.10), strokecolor = :darkorange, strokewidth = 1.5, inspectable = false)
 
 screen = display(fig; title = "WgpuMakie — 10M points + data_limits")
