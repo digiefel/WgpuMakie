@@ -339,8 +339,13 @@ fn distance_to_dash(periods: f32, width: f32) -> f32 {
 
 fn share_of(in: Corner) -> f32 {
   var half = in.within.z;
-  // With hard edges, a line thinner than a pixel would have holes: see `corner_of`.
-  if ((plot.hard_edges > 0 || uses(HARD)) && half > 0) {
+  // With hard edges, a line thinner than a pixel would have holes: see `corner_of`. In a shader for one plot, `uses` is true for every feature, so it
+  // has to stand between `#if` and `#end`.
+  var is_hard = plot.hard_edges > 0;
+  //#if HARD
+  is_hard = is_hard || uses(HARD);
+  //#end
+  if (is_hard && half > 0) {
     //#if SAMPLES
     half = max(half, 0.25);
     //#else
