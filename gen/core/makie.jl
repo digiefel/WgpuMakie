@@ -129,19 +129,27 @@ camera_flat(numbers::Address) = (Makie.update_cam!(PageScene(Place{Vec2d}(number
 flat(numbers::Address) = PageCamera2D(Limits(numbers), Unused())
 
 # One function for each pair of settings that a camera can have, for example `camera_perspective_adaptive`.
+# Share one compiled helper per clipping mode across perspective and orthographic projections; `clipping_mode`
+# stays compile-time because Makie compares it against `Symbol`s.
 const PROJECTIONS = (perspective = Makie.Perspective, orthographic = Makie.Orthographic)
 const CLIPPING = (:static, :view_relative, :bbox_relative, :adaptive)
+const ProjectionKind = typeof(Makie.Perspective)
+for clipping in CLIPPING
+    settings = :((; projectiontype = Fixed(kind), clipping_mode = Setting{$(QuoteNode(clipping))}()))
+    @eval @noinline $(Symbol(:update_cam_3d_, clipping))(numbers::Address, kind::ProjectionKind) =
+        (Makie.update_cam!(space(numbers), camera(numbers, $settings)); nothing)
+    @eval @noinline $(Symbol(:center_cam_3d_, clipping))(numbers::Address, kind::ProjectionKind, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64) =
+        (Makie.update_cam!(space(numbers), camera(numbers, $settings), Rect3d(x, y, z, width, depth, height), true); nothing)
+end
 const CAMERAS = [
-    let settings = (; projectiontype = Setting{kind}(), clipping_mode = Setting{clipping}())
-        @eval $(Symbol(:camera_, name, :_, clipping))(numbers::Address) = (Makie.update_cam!(space(numbers), camera(numbers, $settings)); nothing)
-    end for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
+    @eval $(Symbol(:camera_, name, :_, clipping))(numbers::Address) = $(Symbol(:update_cam_3d_, clipping))(numbers, $kind)
+    for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
 ]
 # The same for `center!(scene)`, which shows the box from `x`, `y` and `z` on with these widths, for example `center_perspective_adaptive`.
 const CENTERS = [
-    let settings = (; projectiontype = Setting{kind}(), clipping_mode = Setting{clipping}())
-        @eval $(Symbol(:center_, name, :_, clipping))(numbers::Address, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64) =
-            (Makie.update_cam!(space(numbers), camera(numbers, $settings), Rect3d(x, y, z, width, depth, height), true); nothing)
-    end for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
+    @eval $(Symbol(:center_, name, :_, clipping))(numbers::Address, x::Float64, y::Float64, z::Float64, width::Float64, depth::Float64, height::Float64) =
+        $(Symbol(:center_cam_3d_, clipping))(numbers, $kind, x, y, z, width, depth, height)
+    for (name, kind) in pairs(PROJECTIONS) for clipping in CLIPPING
 ]
 
 # ## Turn, move and zoom
@@ -160,14 +168,14 @@ function translate(numbers::Address, x::Float64, y::Float64, z::Float64, axes::V
     return nothing
 end
 function zoom(numbers::Address, step::Float64, x::Float64, y::Float64, is_perspective::UInt32, is_cad::UInt32)
-    toward(projectiontype) = Makie._zoom!(space(numbers, Vec2d(x, y)), camera(numbers, (; projectiontype)), step, is_cad == 1, true)
-    is_perspective == 1 ? toward(Setting{Makie.Perspective}()) : toward(Setting{Makie.Orthographic}())
+    projectiontype = Fixed(is_perspective == 1 ? Makie.Perspective : Makie.Orthographic)
+    Makie._zoom!(space(numbers, Vec2d(x, y)), camera(numbers, (; projectiontype)), step, is_cad == 1, true)
     return nothing
 end
 # The length in the data of one unit of the figure, at the point that the camera looks at.
 function unit(numbers::Address, is_perspective::UInt32)
-    length(projectiontype) = Makie._compute_diff(1.0, projectiontype, camera(numbers, (;)), space(numbers))
-    return is_perspective == 1 ? length(Setting{Makie.Perspective}()) : length(Setting{Makie.Orthographic}())
+    projectiontype = Fixed(is_perspective == 1 ? Makie.Perspective : Makie.Orthographic)
+    return Makie._compute_diff(1.0, projectiontype, camera(numbers, (;)), space(numbers))
 end
 translate_flat(numbers::Address, x::Float64, y::Float64) = move_limits!(flat(numbers), Vec2d(x, y))
 zoom_flat(numbers::Address, x_step::Float64, y_step::Float64, x::Float64, y::Float64) = zoom_limits!(flat(numbers), Vec2d(x_step, y_step), Vec2d(x, y) ./ Place{Vec2d}(numbers, 4)[])
