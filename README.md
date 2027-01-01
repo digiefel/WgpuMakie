@@ -7,10 +7,10 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/hero-morph-dark.gif">
     <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-morph-light.gif">
-    <img src="docs/pictures/hero-morph-light.gif" alt="80,000 points morphing smoothly on the GPU between a 3D torus knot and a 2D phase projection while the title writes itself in" width="760">
+    <img src="docs/pictures/hero-morph-light.gif" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot and unwind into the WgpuMakie name" width="760">
   </picture>
 </p>
-<p align="center"><sub>80,000 points morphing on the GPU from a 3D torus knot into a 2D phase projection via a custom Julia <code>Transition</code> shader and <code>Shaders.Write</code>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
+<p align="center"><sub>A custom Julia <code>Transition</code> shader moves 6,048 samples from three coordinate plots into a trefoil projection. <a href="docs/trefoil">Animation source</a>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
