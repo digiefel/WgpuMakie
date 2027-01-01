@@ -97,7 +97,7 @@ function wind_tunnel(particles = 1_000_000; width = 512, height = 256, size = (1
     axis = Axis(figure[1, 1]; limits = (1, width, 0, height), backgroundcolor = :black)
     hidedecorations!(axis)
     hidespines!(axis)
-    plot = scatter!(axis, zeros(Point2f, particles); color = zeros(Float32, particles), colorrange = (0, height), colormap = [:royalblue, :skyblue, :white, :orange, :orangered], markersize = 1, marker = :rect)
+    plot = scatter!(axis, zeros(Point2f, particles); color = zeros(Float32, particles), colorrange = (0, height), colormap = [:royalblue, :skyblue, :white, :orange, :orangered], markersize = 2, marker = :circle)
     animation = Animation(;
         elements = (fluid, fluid, fluid, fluid, fluid, fluid, fluid, fluid, drift),
         start = (blow, spread),

@@ -10,7 +10,7 @@
     <img src="docs/pictures/hero-morph-light.gif" alt="80,000 points morphing smoothly on the GPU between a 3D torus knot and a 2D phase projection while the title writes itself in" width="760">
   </picture>
 </p>
-<p align="center"><sub>80,000 points morphing on the GPU from a 3D torus knot into a 2D phase projection via a custom Julia <code>Transition</code> shader and <code>Shaders.Write</code>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
+<p align="center"><sub>80,000 points morphing on the GPU from a 3D torus knot into a 2D phase projection via a custom Julia <code>Transition</code> shader and <code>Shaders.Write</code> (<a href="examples/07_hero_morph.jl"><code>examples/07_hero_morph.jl</code></a>). Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
@@ -68,7 +68,7 @@ A few basics about windows, options, and output:
 
 WgpuMakie performs culling and thinning directly on the GPU so large plots stay responsive as you zoom and pan, both on desktop and in the browser:
 
-- Dense 2D lines are simplified on the GPU while keeping single-sample spikes visible (see [`examples/06_10m_points_lod.jl`](examples/06_10m_points_lod.jl)).
+- Dense 2D lines are simplified on the GPU while keeping single-sample spikes visible (see [`examples/04_large_scale_10m.jl`](examples/04_large_scale_10m.jl)).
 - Dense scatter plots skip hidden markers and redundant overlapping markers in the same sub-pixel slot.
 
 `WgpuMakie.data_limits(plot, left..right)` computes the bounding box of `plot` within an `x` range (`left..right`). For large or GPU-animated desktop plots, the GPU computes this directly from its buffers. Combined with `ax.finallimits`—a reactive `Observable` that updates whenever the visible axis range changes—the y axis can auto-scale to the visible data as you zoom along x:
@@ -206,13 +206,13 @@ end
 
 For continuous GPU simulations, use `Animation` instead of `Transition` and start it without a `do` block: `animation = play!(fig, Shader(plot => Animation(...)))`. The simulation runs entirely on the GPU until you call `close(animation)`.
 
-Animations support persistent GPU `state` arrays, initialization passes (`start`), live `Observable` `parameters`, and atomic scatter-add passes with `Each` and `Add`. Below is [`examples/11_fluid.jl`](examples/11_fluid.jl)—a million-particle lattice Boltzmann wind tunnel written purely in Julia and executed on the GPU:
+Animations support persistent GPU `state` arrays, initialization passes (`start`), live `Observable` `parameters`, and atomic scatter-add passes with `Each` and `Add`. Below is [`examples/09_fluid.jl`](examples/09_fluid.jl)—a million-particle lattice Boltzmann wind tunnel written purely in Julia and executed on the GPU:
 
 <p align="center">
   <img src="docs/pictures/wind-tunnel.gif" alt="One million particles swirling in a Kármán vortex street behind a cylinder, simulated entirely on the GPU with Julia compute shaders." width="720">
 </p>
 
-Also see [`examples/12_blob.jl`](examples/12_blob.jl) for a million-particle 3D fluid blob. The docstrings of `WgpuMakie.Shader`, `WgpuMakie.Shaders`, `WgpuMakie.Transition`, and `WgpuMakie.Animation` document every argument and GPU constraint (such as using 32-bit floats like `0.5f0`).
+Also see [`examples/10_blob.jl`](examples/10_blob.jl) for a million-particle 3D fluid blob. The docstrings of `WgpuMakie.Shader`, `WgpuMakie.Shaders`, `WgpuMakie.Transition`, and `WgpuMakie.Animation` document every argument and GPU constraint (such as using 32-bit floats like `0.5f0`).
 
 ## Figures on the web
 
