@@ -187,3 +187,21 @@ end
         @test first(count_drawn(parts))[1] > 0
     end
 end
+
+@testset "Streaming line entering dense mode reallocates Wave 1 storage" begin
+    fig, scene = pixels_scene()
+    zigzag(n) = [Point2f(20 + 60 * isodd(i), 20 + 60 * isodd(i ÷ 2)) for i in 1:n]
+    line = lines!(scene, zigzag(40_000); color = :black, linewidth = 1)
+    parts = OpenViewer(fig, 0)
+    draw!(parts, fig)
+    line[1] = zigzag(50_000)
+    draw!(parts, fig)
+    ## Capacity is now 80k while still sparse; growing to 70k enters dense mode inside that capacity.
+    line[1] = zigzag(70_000)
+    seen = draw!(parts, fig)
+    plot = only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists)
+    @test (plot.selection.layout & ViewerCore.LAYOUT_DENSE) != 0
+    wave1 = only(show_buffer(parts, p -> p.selection.lists[2], 1, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
+    @test (wave1[1] & 0x80000000) == 0 && wave1[1] > 2
+    @test seen == draw!(OpenViewer(fig, 0), fig)
+end

@@ -405,15 +405,15 @@ end
             way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
                 layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
         end
-        plot.changed |= way != plot.way || layers != plot.has_layers
-        ## Each way has other buffers.
-        way != plot.way && (plot.selection.is_outdated = true)
-        plot.way, plot.has_layers = way, layers
         if way == WITH_FEWER_POINTS
             plot.selection.was_thinned = true
             count_pieces(core, plot) + 1 > WAVE0_MAX && (plot.selection.was_dense = true)
         end
-        plot.dense_mode = way == WITH_FEWER_POINTS && plot.selection.was_dense ? (plot.saves_edges && plot.is_level && layers ? 0x01 : 0x02) : 0x00
+        dense_mode = way == WITH_FEWER_POINTS && plot.selection.was_dense ? (plot.saves_edges && plot.is_level && layers ? 0x01 : 0x02) : 0x00
+        plot.changed |= way != plot.way || layers != plot.has_layers || dense_mode != plot.dense_mode
+        ## Each way has other buffers.
+        way != plot.way && (plot.selection.is_outdated = true)
+        plot.way, plot.has_layers, plot.dense_mode = way, layers, dense_mode
         is_as_pixels(plot) || (plot.holder = 0)
         in_parts_now |= way == IN_PARTS || is_dense_line(plot)
         keeps_nearest = way == IN_PARTS && can_keep_nearest(core, plot)
@@ -588,7 +588,7 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 
 thinning_features(core::At{Core}, plot::At{Plot}, base::Features) =
     base | (plot.selection.is_world ? WORLD : Features(0)) | (features_of(core, plot) & VALUES)
-dense_line_features(core::At{Core}, plot::At{Plot}) = features_of(core, plot, WITH_FEWER_POINTS, false) | LISTED
+dense_line_features(core::At{Core}, plot::At{Plot}) = features_of(core, plot) | LISTED
 dense_tests_features(plot::At{Plot}) = TESTS | BLOCKS | THINNED | LISTED | FIRST | (is_dense_2d_line(plot) ? UNDER : Features(0))
 dense_gate_features() = TESTS | DROPS | FIRST | UNDER
 
@@ -597,6 +597,10 @@ dense_gate_features() = TESTS | DROPS | FIRST | UNDER
 # Pieces are tested in groups of 1024, as in `lists.wgsl`. Each unified `Block` takes 32 bytes.
 const TESTED, BOX_BYTES = 1024, 32
 const WAVE0_MAX, MOST_LISTED = 65_536, 1_048_576
+# Allocated buffer shape bitmask stored in `Selection.layout`.
+const LAYOUT_LINE, LAYOUT_DENSE, LAYOUT_SORTED, LAYOUT_BOXES, LAYOUT_LIST, LAYOUT_PIXELS =
+    0x01, 0x02, 0x04, 0x08, 0x10, 0x20
+is_sorted_selection(selection::At{Selection}) = (selection.layout & LAYOUT_SORTED) != 0
 # How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
 points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 2048, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
@@ -684,20 +688,43 @@ farthest_pipeline!(core::At{Core}, features::Features = Features(0)) =
 
 @noinline write_u32!(list, id::UInt32, offset::Int, value::UInt32) = write_whole!(list, id, offset, (value,))
 
+function selection_layout(core::At{Core}, plot::At{Plot}, selection::At{Selection}, pixels::Int)
+    is_line = plot.way == WITH_FEWER_POINTS
+    layout = is_line ? LAYOUT_LINE : 0x00
+    is_dense_line(plot) && (layout |= LAYOUT_DENSE)
+    plot.way == IN_PARTS && is_sorted(plot) && (layout |= LAYOUT_SORTED)
+    (is_line || (plot.way == IN_PARTS && (with_boxes(core, plot, Features(0)) & BLOCKS) != 0)) && (layout |= LAYOUT_BOXES)
+    (pixels == 0 || plot.way == SMALL_AS_PIXELS) && (layout |= LAYOUT_LIST)
+    (pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks) && (layout |= LAYOUT_PIXELS)
+    return layout
+end
+
 # Give the plot the buffers that decide which of its pieces are drawn, and return whether they are new.
 has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIRST && plot.way != FARTHEST_FIRST
 @noinline function make_lists!(core::At{Core}, plot::At{Plot}, selection::At{Selection})
-    list, is_line = core.commands, plot.way == WITH_FEWER_POINTS
-    count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
-    dense_line = is_dense_line(plot)
+    list = core.commands
     scene = core.figure.scenes[plot.scene]
     pixels = is_as_pixels(plot) ? shape_of(pixels_of(core, scene)) : 0
-    is_sorted_now = plot.way == IN_PARTS && is_sorted(plot)
-    if selection.capacity >= count && selection.count > 0 && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated
+    layout = selection_layout(core, plot, selection, pixels)
+    is_line = (layout & LAYOUT_LINE) != 0
+    dense_line = (layout & LAYOUT_DENSE) != 0
+    is_sorted_now = (layout & LAYOUT_SORTED) != 0
+    has_own_boxes = (layout & LAYOUT_BOXES) != 0
+    has_list = (layout & LAYOUT_LIST) != 0
+    has_pixels = (layout & LAYOUT_PIXELS) != 0
+    count = is_line ? length(array_of(core, plot, KINDS[plot.kind].roles.position)) : count_pieces(core, plot)
+    if selection.capacity >= count && selection.count > 0 && pixels == selection.pixels && selection.layout == layout && !selection.is_outdated
         if count != selection.count
             selection.count = count
             selection.block_key = UInt64(0)
-            is_line ? write_u32!(list, selection.draws, 96, UInt32(max(count_pieces(core, plot), 0))) : clear!(list, selection.bits)
+            if is_line
+                write_u32!(list, selection.draws, 96, UInt32(max(count_pieces(core, plot), 0)))
+            else
+                clear!(list, selection.bits)
+                has_own_boxes && clear!(list, selection.blocks)
+                write_u32!(list, selection.draws, 4, UInt32(0))
+                write_u32!(list, selection.draws, 24, UInt32(0))
+            end
         end
         return false
     end
@@ -705,14 +732,11 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     max_bits_cap = (core.largest_buffer ÷ (4 * 66)) * TESTED
     max_list_cap = core.largest_buffer ÷ 4 - 1
     cap = min(max(cap, count), min(max_bits_cap, max_list_cap))
-    selection.count, selection.capacity, selection.pixels, selection.is_outdated, selection.is_sorted = count, cap, pixels, false, is_sorted_now
+    selection.count, selection.capacity, selection.pixels, selection.is_outdated, selection.layout = count, cap, pixels, false, layout
     selection.block_key = UInt64(0)
     selection.dense_pipeline = UInt32(0)
-    has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
-    has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
     groups = cld(cap, TESTED)
-    has_own_boxes = is_line || (plot.way == IN_PARTS && (with_boxes(core, plot, Features(0)) & BLOCKS) != 0)
     buffer!(list, selection.bits, has_list ? 4 * 66 * groups : 4, STORAGE)
     buffer!(list, selection.lists[1], has_list ? 4 * (1 + cap + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], dense_line ? 4 * (1 + min(cap, MOST_LISTED)) : plot.way == IN_PARTS && !is_sorted_now ? 4 * (cap + 1) : 12, STORAGE | INDIRECT)
@@ -813,6 +837,8 @@ const PIXELS = 1   # as in `Scene` in `common.wgsl`
     foreach(id -> drop_buffer!(list, id), (selection.bits, selection.blocks, selection.lists..., selection.draws))
     foreach(id -> drop_group!(list, id), (selection.test, selection.block_group, selection.list_group, selection.sort_group, selection.drop_group, selection.cull_group, selection.rest))
     selection.count = selection.capacity = 0
+    selection.layout = 0x00
+    selection.block_key = UInt64(0)
     selection.was_thinned = selection.was_dense = false
     selection.dense_pipeline = UInt32(0)
     return nothing
@@ -846,7 +872,7 @@ end
     end
     return nothing
 end
-dispatch_lists!(core::At{Core}, selection::At{Selection}, features::Features = Features(0)) = dispatch_list_steps!(core, selection, features, false, selection.is_sorted)
+dispatch_lists!(core::At{Core}, selection::At{Selection}, features::Features = Features(0)) = dispatch_list_steps!(core, selection, features, false, is_sorted_selection(selection))
 
 # Bounds live in data coordinates (positions only). Style/color changes do not invalidate them.
 @noinline function refresh_blocks!(core::At{Core}, plot::At{Plot})

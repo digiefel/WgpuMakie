@@ -67,8 +67,8 @@ struct Selection <: Record
     pixels::Int
     # Whether what the graphics card knows of the last frame may be wrong.
     is_outdated::Bool
-    # Whether the first list has the visible pieces by their places on the screen, and those that are missing first: see `sorted.wgsl`. Then there is no second list.
-    is_sorted::Bool
+    # Allocated buffer shape bitmask: see `LAYOUT_*` in `large.jl`.
+    layout::UInt8
     # Sticky streaming hysteresis: keep thinning/dense path active while plot remains visible/unhidden.
     was_thinned::Bool
     was_dense::Bool
