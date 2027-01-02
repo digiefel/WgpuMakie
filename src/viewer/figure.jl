@@ -425,10 +425,11 @@ struct Play <: Record
     # How much of the change has happened after equal parts of the time, from 0 to 1.
     ease::Items{Float32}
     seconds::Float64
-    # When the second frame was drawn, in seconds, and how many there were so far, where 2 stands for all more.
+    # When the time began to run, in seconds, and the number of frames so far, where 2 stands for all more. A video starts with 1, so its time runs from
+    # its first frame on.
     began::Float64
     frames::Int
-    # The moment of the last frame.
+    # The moment of the last frame, or 0 before the first one.
     moment::Float32
 end
 

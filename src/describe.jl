@@ -270,10 +270,11 @@ function remove_part!(description::Description, op, kind, number)
 end
 
 # From now on, the core plays the change from the figure that it shows to the one that the next messages describe: see `play.jl` of the core.
-function put_play!(batch::Batch, seconds, ease)
+function put_play!(batch::Batch, seconds, ease, frames = 0)
     message = open_message!(batch, "play")
     field!(batch, "seconds", Float64(seconds))
     floats!(batch, "ease", ease, length(ease))
+    field!(batch, "frames", UInt32(frames))
     close!(batch, message)
     return
 end

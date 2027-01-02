@@ -353,7 +353,8 @@ function leave!(screen::Screen)
     unfollow!(screen.tools)
     isnothing(screen.selection_listener) || Makie.off(screen.selection_listener)
     isnothing(screen.unseen) || empty!(screen.unseen)
-    screen.scene = screen.figure = screen.tools = screen.rate = screen.unseen = screen.recorder = screen.selection_listener = nothing
+    isnothing(scene) || drop_recorder!(screen, scene)
+    screen.scene = screen.figure = screen.tools = screen.rate = screen.unseen = screen.selection_listener = nothing
     empty!(screen.views)
     isnothing(scene) && return
     filter!(other -> other !== screen, scene.current_screens)
@@ -679,7 +680,7 @@ tell_names!(screen::Screen) = (name_all!(screen); tell_library!(screen))
 function play_next!(screen::Screen, duration, ease)
     name_all!(screen)
     screen.plays_until = now(screen) + duration
-    screen.description.play = (duration, Float32[ease(share) for share in range(0, 1; length = EASE_LENGTH)])
+    screen.description.play = (duration, Float32[ease(share) for share in range(0, 1; length = EASE_LENGTH)], isnothing(screen.video_time) ? 0 : 1)
     mark!(screen.description)
     return
 end
@@ -845,28 +846,40 @@ end
 
 # ## Videos
 #
-# Makie's `record` changes the figure, asks for a picture and repeats, in any time that this takes. So that transitions and animations run at their
-# own speed in the video, its frames come from a *recorder*, a screen without a window whose clock is the time in the video. Before each
-# frame, Makie gives that time with a tick of the figure:
+# `record` draws the frames of a video one after the other, as fast as it can. A transition in the video has to follow the time in the video, because
+# the time that passes meanwhile depends on how long each frame takes. For example, take a video with 50 frames per second, of which each takes 0.1 s to draw:
 #
-#     record     tick 0.00 ─▶ change, picture ─▶ tick 0.02 ─▶ change, picture ─▶ tick 0.04 ─▶ …
-#     recorder   video_time = 0.00      draw     0.02                   draw     0.04
+#     frame of the video                 0        1        2        3    …    50
+#     time in the video                  0.00 s   0.02 s   0.04 s   0.06 s    1 s       a transition of 1 s takes 50 frames
+#     time that has passed meanwhile     0.0 s    0.1 s    0.2 s    0.3 s     5 s       by this time, it would be over after 10
 #
-# A window that shows the figure meanwhile keeps its own clock.
+# Makie tells the figure the time in the video before each frame, by a tick. But a window can show the figure during the recording, and its
+# transitions follow the time that passes. Makie gives `record` the screen of that window. So this screen has another one for the video, its
+# *recorder*, which has no window and the time of the last tick.
+#
+# Makie doesn't say that a video starts, but only `record` asks for the format `GLNative`. Nor does it say when a video ends, so the recorder
+# stays until the figure leaves the screen or is recorded again.
 
 struct VideoClock
     recorder::Screen
 end
 (clock::VideoClock)(tick) = (tick.state == Makie.OneTimeRenderTick && (clock.recorder.video_time = tick.time); nothing)
 
-# Give `screen` a new recorder. Makie asks for the format `GLNative` when a video starts.
+# Give `screen` a new recorder.
 function recorder!(screen::Screen, scene::Scene)
+    drop_recorder!(screen, scene)
     tick = Makie.events(scene).tick
-    filter!(((_, listener),) -> !(listener isa VideoClock), tick.listeners)
-    isnothing(screen.recorder) || close(screen.recorder)
     recorder = screen.recorder = Screen(scene, screen.config, nothing)
     recorder.video_time = 0.0
     Makie.on(VideoClock(recorder), tick)
+    return
+end
+function drop_recorder!(screen::Screen, scene::Scene)
+    recorder = screen.recorder
+    isnothing(recorder) && return
+    filter!(((_, listener),) -> !(listener isa VideoClock && listener.recorder === recorder), Makie.events(scene).tick.listeners)
+    screen.recorder = nothing
+    close(recorder)
     return
 end
 now(screen::Screen) = something(screen.video_time, time())
@@ -874,11 +887,8 @@ now(screen::Screen) = something(screen.video_time, time())
 function draw_video_frame!(screen::Screen, picture, px)
     ## Makie tells only the screens that it knows about a new plot.
     mark!(screen.description)
-    starts = !isnothing(screen.description.play)
     tell_library!(screen)
     Desktop.draw_now!(screen.drawing, picture, screen.video_time, px)
-    ## The time of a transition runs from its second frame on: see `play.jl` of the core. In a video that is the same moment as the first.
-    starts && Desktop.draw_now!(screen.drawing, picture, screen.video_time, px)
     return
 end
 

@@ -28,6 +28,7 @@ is_moving(core::At{Core}) = is_playing(core) || is_animated(core)
 @noinline function read_play!(core::At{Core}, r::At{Reader}, count::Int)
     play = keep_shown!(core)
     empty!(play.ease)
+    play.frames = 0
     for _ in 1:count
         field = name!(r)
         if field == name"seconds"
@@ -36,6 +37,8 @@ is_moving(core::At{Core}) = is_playing(core) || is_animated(core)
             for _ in 1:list!(r)
                 push!(play.ease, Float32(number!(r)))
             end
+        elseif field == name"frames"
+            play.frames = whole!(r)
         else
             skip!(r)
         end
@@ -47,7 +50,7 @@ end
 function keep_shown!(core::At{Core})
     old = core.play
     ## No frame of the last one has been drawn, so it goes on from the same figure.
-    is_playing(core) && old.frames == 0 && return old
+    is_playing(core) && old.moment == 0 && return old
     play = At{Play}(take(sizeof(Play)))
     address(play) == 0 && fault()
     store!(address(play.region), Region())
@@ -181,7 +184,7 @@ function draw_now!(core::At{Core}, now::Float64, width::Int, height::Int, px::Fl
         return draw!(core, width, height, px)
     end
     play = core.play
-    ## The first frame can take long, because it may need new shaders. So the time runs from the second one on.
+    ## The first frame can take long, because it may need new shaders. So in a window, the time runs from the second one on.
     play.frames < 2 && (play.began = now)
     play.frames = min(play.frames + 1, 2)
     share = (now - play.began) / play.seconds
