@@ -181,6 +181,8 @@ struct Plot <: Record
     fxaa::Bool
     # Whether a line or a marker mixes its edges with what lies behind it while it is drawn: see `is_soft`.
     blends_edges::Bool
+    # Whether the user wants the plot drawn from its newest piece on: see "Plots from the newest piece on" in `large.jl`.
+    ftbc::Bool
     # Whether an opaque shape saves where its edges are, for `smooth.wgsl`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
     saves_edges::Bool
     shows_edges::Bool
@@ -990,6 +992,8 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             plot.fxaa = is_true!(r)
         elseif field == name"msaa"
             plot.msaa = is_true!(r)
+        elseif field == name"ftbc"
+            plot.ftbc = is_true!(r)
         elseif field == name"aaa"
             plot.blends_edges = is_true!(r)
         elseif field == name"gbaa"

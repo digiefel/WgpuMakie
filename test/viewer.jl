@@ -114,13 +114,13 @@ end
             scatter!(ax, points[1:200:end]; markersize = 20, color = :orange)
             plot!(ax, points; options...)
             scatter!(ax, points[100:200:end]; markersize = 15, color = :green)
-            small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
+            small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000; ftbc = true)
             far_off(a, b) = count(((x, y),) -> maximum(abs.(Int.(x) .- Int.(y))) > 70, zip(a, b))
             seen = draw!(large, fig)
             @test far_off(draw!(small, fig), seen) <= 100
             limits!(ax, extrema(first, points) ./ 2, extrema(last, points) ./ 2)
             @test far_off(draw!(small, fig), draw!(large, fig)) <= 100
-            @test draw!(large, fig) == draw!(OpenViewer(fig, 1000), fig) != seen
+            @test draw!(large, fig) == draw!(OpenViewer(fig, 1000; ftbc = true), fig) != seen
         end
     end
 
@@ -143,8 +143,8 @@ end
         inset = Axis(fig[1, 1], width = 60, height = 50, halign = 0.9, valign = 0.9)
         lines!(inset, curve(4); color = (:purple, 0.4))
         translate!(inset.blockscene, 0, 0, 200)
-        small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
-        looks_right() = (drawn = draw!(large, fig); @test far_off(draw!(small, fig), drawn) <= 200; @test drawn == draw!(OpenViewer(fig, 1000), fig); drawn)
+        small, large = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000; ftbc = true)
+        looks_right() = (drawn = draw!(large, fig); @test far_off(draw!(small, fig), drawn) <= 200; @test drawn == draw!(OpenViewer(fig, 1000; ftbc = true), fig); drawn)
         looks_right()
         ## With one texture for all, a change of one axis leaves the others as they are.
         for plot in (between, ax.scene.plots[4:end]..., inset.scene.plots[1])
@@ -184,7 +184,7 @@ end
         @test row(draw!(viewer, fig).picture)[12:100] == before[2:90]
         ## A gap stays empty too where many segments of a large line lie on a pixel.
         points[] = vcat(Point2f[(0, 50)], [Point2f(35.5 + 0.0005 * (-1)^i, 50) for i in 1:2000])
-        @test !any(row(draw!(OpenViewer(fig, 1000), fig))[32:40])
+        @test !any(row(draw!(OpenViewer(fig, 1000; ftbc = true), fig))[32:40])
     end
 
     @testset "A figure stays at the upper left of a picture with another size" begin
@@ -468,7 +468,7 @@ end
         random = Makie.Random.Xoshiro(1)
         fig = Figure(size = (200, 200))
         scatter!(add_axis(fig[1, 1]), [point(t, 0.2f0 * randn(random, Float32)) for t in range(0.0f0, 2.0f0, 60_000)]; color = (:blue, 0.3), markersize = 9)
-        all_pieces, few_pieces = [copy(draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000)]
+        all_pieces, few_pieces = [copy(draw!(OpenViewer(fig, fewest; ftbc = fewest == 1000), fig)) for fewest in (typemax(Int), 1000)]
         @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(all_pieces, few_pieces)) <= 40
     end
 
@@ -514,14 +514,14 @@ end
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])
         plot = plot!(ax, [Point2f(sin(2t), cos(3t)) for t in range(0, 12; length = 2000)]; color = :blue)
-        viewer = OpenViewer(fig, 1000)
+        viewer = OpenViewer(fig, 1000; ftbc = true)
         first = draw!(viewer, fig)
         plot.visible = false
         @test draw!(viewer, fig) != first
         limits!(ax, -0.5, 0.5, -0.5, 0.5)
         draw!(viewer, fig)
         plot.visible = true
-        @test draw!(viewer, fig) == draw!(OpenViewer(fig, 1000), fig) != first
+        @test draw!(viewer, fig) == draw!(OpenViewer(fig, 1000; ftbc = true), fig) != first
     end
 end
 
@@ -962,7 +962,7 @@ end
             lines!(ax, points; color, linewidth = color isa Tuple ? linewidth : fill(Float32(linewidth), count))
             ## The segments of the first line have round ends, so the ends of the two lines differ. They lie outside.
             xlims!(ax, 0.05, 0.95)
-            viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000)
+            viewer = color isa Tuple ? OpenViewer(fig, typemax(Int)) : OpenViewer(fig, 1000; ftbc = true)
             copy(draw!(viewer, fig))
         end
         @testset "$name, $linewidth wide" begin
@@ -1583,6 +1583,22 @@ end
     (small, few), (large, many) = described(10), described(1_000_000)
     @test large == small
     @test many - few == 999_990 * sizeof(Point2f)
+end
+
+@testset "`ftbc` draws plots from their newest piece on, however few they have, and they look the same: $name" for (name, plot!) in (
+        "an opaque line" => (ax, points) -> lines!(ax, points; linewidth = 3),
+        "a line with a color for each point" => (ax, points) -> lines!(ax, points; color = 1:length(points), linewidth = 3),
+        "opaque markers" => (ax, points) -> scatter!(ax, points; color = 1:length(points), markersize = 12),
+        "markers that others show through" => (ax, points) -> scatter!(ax, points; color = (:red, 0.5), markersize = 12),
+    )
+    for count in (500, 30_000)
+        fig = Figure(size = (300, 200))
+        plot!(Axis(fig[1, 1]), cumsum(randn(Makie.Random.Xoshiro(1), Point2f, count)))
+        off, on = (TestViewer(fig; aaa = true, ftbc) for ftbc in (false, true))
+        seen = map(viewer -> draw!(viewer, fig).picture, (off, on))
+        ## A pixel takes only so many pieces, so where many lie on each other the color can differ a little.
+        @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 40, zip(seen...)) < 0.001 * length(seen[1])
+    end
 end
 
 @testset "The user chooses what smooths the edges of a $name" for (name, plot!) in (
