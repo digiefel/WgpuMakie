@@ -91,20 +91,30 @@ fn center_at(piece: u32) -> vec2f {
 }
 //#end
 
+//#if SHAPED
+//#if SOME_LARGE
+// ## Drawing only the markers that can be seen
+//
+// TRIAL: for markers from 8 pixels wide on. The scene is divided into cells of 2, 4 or 8 pixels, at most half as wide as the radius of a marker.
+//
+//     FIRST             each marker raises the layer of the cells that it covers whole
+//     THIRD             each tile of some cells gets the lowest layer of them
+//     FIRST, SECOND     a marker that touches a cell with a lower layer than its own gets a bit in `bits`, and is drawn with triangles
+//
+// The cells begin `pixels`, and the tiles come after as many numbers as there are pixels.
+fn cell_side() -> i32 {
+  let radii = radii_of();
+  let radius = min(radii.x, radii.y);
+  return select(select(2, 4, radius >= 8), 8, radius >= 16);
+}
+fn tile_side() -> i32 { return min(4 * cell_side(), 16); }
+fn cell_index(cell: vec2i, side: i32) -> u32 { let place = vec2u(cell + i32(MARGIN) / side); return place.y * (grid_size().x / u32(side)) + place.x; }
+fn index_of_tile(tile: vec2i, side: i32) -> u32 { return pixel_count() + cell_index(tile, side); }
+//#end
+//#end
+
 //#if FIRST
 //#if SHAPED
-// ## Leaving out what newer markers cover
-//
-// TRIAL: the scene is divided into blocks of 4 x 4 pixels, and each block has a bound: all of its pixels have at least this layer. The numbers of the pixels only
-// grow, so a bound stays true once it is found. A marker leaves out the blocks whose bound is above its own layer. The newest markers come first, so most
-// of the others are left out after reading a few bounds, however many pixels they cover.
-//
-// Each group takes `BATCH` markers, first lists those with a block left to write, and then shares these among its invocations.
-const EACH = 8u;
-const BATCH = 64u * EACH;
-var<workgroup> kept: atomic<u32>;
-var<workgroup> taken: atomic<u32>;
-var<workgroup> list: array<u32, BATCH>;
 struct Box { middle: vec2f, low: vec2i, high: vec2i }
 fn box_of(piece: u32, radii: vec2f) -> Box {
   let middle = center_at(piece);
@@ -125,6 +135,71 @@ fn start_tiles(box: Box) {
     }
   }
 }
+//#if SOME_LARGE
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  let k = 64 * (65535 * group.y + group.x) + local;
+  if (k >= position_count()) { return; }
+  let piece = position_count() - 1 - k;
+  let own = first_layer() + piece + 1;
+  let radii = radii_of();
+  let box = box_of(piece, radii);
+  if (any(box.low > box.high) || shows_nothing(color_at(piece))) { return; }
+  let side = cell_side();
+  //#if SECOND
+  // The tiles say at once that most hidden markers are hidden.
+  let wide = tile_side();
+  var is_hidden = true;
+  for (var y = box.low.y / wide; y <= box.high.y / wide && is_hidden; y++) {
+    for (var x = box.low.x / wide; x <= box.high.x / wide; x++) {
+      if (atomicLoad(&pixels[index_of_tile(vec2i(x, y), wide)]) <= own) { is_hidden = false; break; }
+    }
+  }
+  if (is_hidden) { return; }
+  // Only the cells in the circle count, each by its pixel nearest to the center.
+  let low = box.low / side;
+  let high = box.high / side;
+  for (var y = low.y; y <= high.y; y++) {
+    for (var x = low.x; x <= high.x; x++) {
+      let cell = vec2i(x, y);
+      // The layer of a cell is its own if it is the newest that covers the cell whole.
+      if (atomicLoad(&pixels[cell_index(cell, side)]) > own) { continue; }
+      let from_center = clamp(box.middle, vec2f(cell * side) + 0.5, vec2f(cell * side + side) - 0.5) - box.middle;
+      let away = from_center / (radii + 0.01);
+      if (plot.shape != 1 && dot(away, away) >= 1) { continue; }
+      atomicOr(&bits[piece / 32], 1u << (piece % 32));
+      return;
+    }
+  }
+  //#else
+  start_tiles(box);
+  // The cells that lie in the rectangle of the marker. Those at the border of the scene count, although a part of them may lie outside of the marker there.
+  let low = vec2i(ceil((box.middle - radii + 0.01 - 0.5) / f32(side)));
+  let high = vec2i(floor((box.middle + radii - 0.01 + 0.5) / f32(side))) - 1;
+  let last = (vec2i(scene.size) - 1) / side;
+  for (var y = max(low.y, 0); y <= min(high.y, last.y); y++) {
+    for (var x = max(low.x, 0); x <= min(high.x, last.x); x++) {
+      let cell = vec2i(x, y);
+      let away = (abs(vec2f(cell * side) + 0.5 * f32(side) - box.middle) + 0.5 * f32(side) - 0.5) / (radii - 0.01);
+      if (plot.shape != 1 && dot(away, away) >= 1) { continue; }
+      let i = cell_index(cell, side);
+      if (atomicLoad(&pixels[i]) < own) { atomicMax(&pixels[i], own); }
+    }
+  }
+  //#end
+}
+//#else
+// ## Leaving out what newer markers cover
+//
+// TRIAL: the scene is divided into blocks of 4 x 4 pixels, and each block has a bound: all of its pixels have at least this layer. The numbers of the pixels only
+// grow, so a bound stays true once it is found. A marker leaves out the blocks whose bound is above its own layer. The newest markers come first, so most
+// of the others are left out after reading a few bounds, however many pixels they cover.
+//
+// Each group takes `BATCH` markers, first lists those with a block left to write, and then shares these among its invocations.
+const EACH = 8u;
+const BATCH = 64u * EACH;
+var<workgroup> kept: atomic<u32>;
+var<workgroup> taken: atomic<u32>;
+var<workgroup> list: array<u32, BATCH>;
 // A marker wider than a block first looks at the bounds of the tiles of 16 x 16 pixels, each of which is the lowest bound of its blocks.
 fn is_wide() -> bool { return any(2 * radii_of() > vec2f(f32(BLOCK))); }
 fn tile_bound_of(tile: vec2i) -> u32 { return pixel_count() / 16 + u32(tile.y + 1) * tile_grid().x + u32(tile.x + 1); }
@@ -242,6 +317,7 @@ fn write_block(block: vec2i, box: Box, radii: vec2f, own: u32) {
     }
   }
 }
+//#end
 //#else
 // Each group has 64 markers, and each row of groups 65535 groups, the most that a browser allows.
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
@@ -308,12 +384,28 @@ fn write_block(block: vec2i, box: Box, radii: vec2f, own: u32) {
 //#end
 //#else
 //#if SECOND
+fn is_wide_marker() -> bool {
+  //#if SHAPED
+  //#if SOME_LARGE
+  return true;
+  //#end
+  //#end
+  return false;
+}
 // Empty the tiles of the last frame, and their list. Each invocation empties a row of a tile, and no other one writes there.
 @compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let list = number_of(vec2u(0)) + tile_count();
   let tile = vec2u(pixels[list + group.x] % tile_grid().x, pixels[list + group.x] / tile_grid().x);
   let start = (TILE * tile.y + local) * grid_size().x + TILE * tile.x;
-  for (var i = start; i < start + TILE; i++) {
+  //#if SHAPED
+  //#if SOME_LARGE
+  let cells = TILE / u32(cell_side());
+  let wides = TILE / u32(tile_side());
+  for (var x = 0u; x < cells && local < cells; x++) { pixels[(cells * tile.y + local) * cells * tile_grid().x + cells * tile.x + x] = 0; }
+  for (var x = 0u; x < wides && local < wides; x++) { pixels[pixel_count() + (wides * tile.y + local) * wides * tile_grid().x + wides * tile.x + x] = 0; }
+  //#end
+  //#end
+  for (var i = start; i < start + TILE && !is_wide_marker(); i++) {
     //#if SHAPED
     //#else
     pixels[i] = 0;
@@ -323,10 +415,13 @@ fn write_block(block: vec2i, box: Box, radii: vec2f, own: u32) {
     if (i % 4 == 0) { pixels[2 * pixel_count() + i / 4] = 0; }
     //#end
   }
+  //#if SOME_LARGE
+  //#else
   //#if SHAPED
   // The bounds of a tile are 4 x 4 numbers.
   if (local < 16) { pixels[(4 * tile.y + local / 4) * (grid_size().x / 4) + 4 * tile.x + local % 4] = 0; }
   if (local == 0) { pixels[pixel_count() / 16 + tile.y * tile_grid().x + tile.x] = 0; }
+  //#end
   //#end
   if (local == 0) { pixels[number_of(tile)] = 0; }
   if (local == 0 && group.x == 0) { pixels[list + tile_count()] = 0; }
@@ -353,6 +448,25 @@ fn steps_at(i: u32) -> u32 { return (number_at(2 * pixel_count() + i / 4) >> (8 
 //#end
 
 //#if THIRD
+//#if SHAPED
+//#if SOME_LARGE
+@compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  let number = number_at(number_of(vec2u(0)) + tile_count() + group.x);
+  let wides = TILE / u32(tile_side());
+  if (local >= wides * wides) { return; }
+  let each = tile_side() / cell_side();
+  let tile = vec2i(wides * vec2u(number % tile_grid().x, number / tile_grid().x) + vec2u(local % wides, local / wides)) - i32(MARGIN) / tile_side();
+  var least = 4294967295u;
+  for (var k = 0; k < each * each && least > 0; k++) {
+    let cell = each * tile + vec2i(k % each, k / each);
+    // A cell outside of the scene hides nothing and is never seen.
+    if (any(cell < vec2i(0)) || any(cell * cell_side() >= vec2i(scene.size))) { continue; }
+    least = min(least, number_at(cell_index(cell, cell_side())));
+  }
+  atomicStore(&pixels[index_of_tile(tile, tile_side())], least);
+}
+//#end
+//#else
 // A line of pixels: a row, or with `DOWN` a column. `along` is the place in it.
 fn cell_at(along: u32, line: u32) -> u32 {
   //#if DOWN
@@ -406,6 +520,7 @@ var<private> before: array<vec2u, LONGEST_SIDE + 1>;
     }
   }
 }
+//#end
 //#else
 // The nearest marker that covers a place, as for `nearer`.
 fn nearest_marker(place: vec2i) -> vec2u {

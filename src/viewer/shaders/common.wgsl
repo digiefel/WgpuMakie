@@ -102,7 +102,12 @@ fn drawn(given: Given, i: u32, count: u32) -> u32 {
     if ((head & 0x80000000u) != 0u) { return (head & 0x7fffffffu) - 1u - i; }
     return wave1[1u + i];
     //#else
+    //#if SHAPED
+    // The newest marker first, so that it hides the others.
+    return list[list[0] - i];
+    //#else
     return list[1 + i];
+    //#end
     //#end
   }
   //#end

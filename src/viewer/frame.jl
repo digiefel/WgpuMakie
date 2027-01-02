@@ -1081,6 +1081,10 @@ end
 # Draw the markers that `pixels.wgsl` wrote into the pixels, and those that are too large for it. `NUMBERS` as `what` draws their numbers.
 @noinline function draw_pixels!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, what::Features)
     list, selection = core.commands, plot.selection
+    if plot.way == COVERED_AS_PIXELS
+        draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | SHAPED | what), selection.rest, selection.draws, DRAW_VISIBLE)
+        return nothing
+    end
     draw!(list, pipeline_for!(core, plot, kind, PIXELS_SHADER, pixel_features(core, plot) | DEPTH | what), plot.group, 4, prod(pixel_tiles(core, core.figure.scenes[plot.scene])))
     plot.way == SMALL_AS_PIXELS && draw_indirect!(list, pipeline_for!(core, plot, kind, kind.shader, features_of(core, plot) | LISTED | what), selection.rest, selection.draws, DRAW_VISIBLE)
     return nothing
