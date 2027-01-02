@@ -97,7 +97,7 @@
 # ## Plots from the newest piece on
 #
 # A line with transparency gets darker where it crosses itself, and in a dense one, thousands of segments can lie on a pixel. But after the newest
-# ones, nothing shows through any more. So such a line is drawn on an empty texture, the newest segment first and each other one under it. Every
+# ones, nothing shows through any more. So with the setting `ftbc`, such a line is drawn on an empty texture, the newest segment first and each other one under it. Every
 # pixel has a counter, and once it is at 0, the graphics card skips the pixel:
 #
 #     opacity 0.5, a counter from 3     segment 9     segment 8     segment 7     segments 1 to 6
@@ -304,7 +304,8 @@ hides(core::At{Core}, plot::At{Plot}) = !uses_newest(plot) && !is_soft(core, plo
 # Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
 # where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
 # shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
-is_soft(core::At{Core}, plot::At{Plot}) = plot.blends_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && !uses_newest(plot)
+is_soft(core::At{Core}, plot::At{Plot}) = is_soft_line(plot) && !uses_newest(plot)
+is_soft_line(plot::At{Plot}) = plot.blends_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT
 # Find the lines that lie in a plane across the view, all at one depth.
 function find_level_lines!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
@@ -346,7 +347,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
     is_needed = false
     for plot in figure.plots
-        is_needed |= plot.exists && (is_fast_pixel(plot) || plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
+        is_needed |= plot.exists && (is_fast_pixel(plot) || plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE || can_go_under(plot))
     end
     is_needed || return nothing
     for group in figure.groups
@@ -380,7 +381,7 @@ end
         elseif is_reversible(core, plot)
             reverses = true
         end
-        goes_under |= can_go_under(core, plot)
+        goes_under |= can_go_under(plot)
     end
     ## A graphics card may round the same depth in another way when it computes a marker than when it draws a line. Layers are exact.
     layers = (in_parts || as_pixels || reverses || goes_under) && find_depths!(core, figure, plots)
@@ -406,13 +407,14 @@ end
             plot.changed |= plot.selection.pixels != shape_of(pixels_of(core, scene))
         else
             way = plot.ordering > 0 ? FARTHEST_FIRST : is_thinned(core, scene, plot) ? WITH_FEWER_POINTS : layers && goes_under && plot.is_between ? NEWEST_FIRST : in_parts && is_part(core, plot) ? IN_PARTS :
-                layers && can_go_under(core, plot) ? NEWEST_FIRST : ALL_PIECES
+                layers && can_go_under(plot) ? NEWEST_FIRST : ALL_PIECES
         end
         if way == WITH_FEWER_POINTS
             plot.selection.was_thinned = true
             count_pieces(core, plot) + 1 > WAVE0_MAX && (plot.selection.was_dense = true)
         end
-        dense_mode = way == WITH_FEWER_POINTS && plot.selection.was_dense ? (plot.blends_edges && plot.is_level && layers ? 0x01 : 0x02) : 0x00
+        ## A line that mixes its edges needs the order that the user chose. One that doesn't looks the same in any order.
+        dense_mode = way != WITH_FEWER_POINTS ? 0x00 : is_soft_line(plot) ? (layers && can_go_under(plot) ? 0x01 : 0x00) : plot.selection.was_dense ? 0x02 : 0x00
         plot.changed |= way != plot.way || layers != plot.has_layers || dense_mode != plot.dense_mode
         ## Each way has other buffers.
         way != plot.way && (plot.selection.is_outdated = true)
@@ -480,8 +482,9 @@ writes_alike(core::At{Core}, scene::At{Scene}, plot::At{Plot}, other::At{Plot}) 
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (sums(plot) || can_hide(core, plot))
 
-# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers.
-is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && !has_array(plot, KINDS[plot.kind].roles.pattern) && can_hide(core, plot)
+# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers. A line that mixes its edges is left out: the edge of a newer
+# segment would keep the older ones from its pixels, and leave them half empty.
+is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && !has_array(plot, KINDS[plot.kind].roles.pattern) && can_hide(core, plot) && !is_soft_line(plot)
 
 # Change number `i` of an attribute that has one value for the whole plot.
 function set_value!(plot::At{Plot}, attribute, i::Int, value::Float32)
@@ -978,10 +981,9 @@ end
 
 # ### Plots from the newest piece on
 
-# Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
-# can have no depth: see `choose_ways!`.
-can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && (count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) || plot.selection.was_thinned) &&
-    (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
+# Whether the user asked for it with `ftbc`, and something shows through the line or the markers, be it only at their edges. The nearer one of two pieces has
+# to be the newer one, so its scene can have no depth: see `choose_ways!`. The number of pieces plays no part.
+can_go_under(plot::At{Plot}) = plot.ftbc && has_shader_for_under(plot) && !(plot.opaque && (!plot.blends_edges || KINDS[plot.kind].pieces == EACH_POINT && !plot.shows_edges))
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
@@ -996,7 +998,7 @@ function find_between!(core::At{Core}, group::Group)
             plot = figure.plots[scene.plots[n]]
             is_in(group, scene, plot) && is_drawn(core, scene, plot) || continue
             plot.is_between = false
-            can_go_under(core, plot) && !is_thinned(core, scene, plot) || continue
+            can_go_under(plot) && !is_thinned(core, scene, plot) || continue
             for k in (last == 0 ? n : last + 1):(n - 1)
                 lower, between = figure.plots[scene.plots[last]], figure.plots[scene.plots[k]]
                 is_in(group, scene, between) && is_drawn(core, scene, between) || continue
