@@ -66,7 +66,7 @@ jobs:
 
   # The viewer in a browser: draw figures with it in Chromium. The processor
   # draws, both in the browser and for the pictures that the browser has to match.
-  page:
+  browser:
     needs: web
     # The desktop host draws the pictures that Chromium's are compared with. The graphics driver of Ubuntu 22.04 leaves out visible pieces of
     # large plots: see `test` below.
@@ -90,8 +90,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.DEPOT }}
-          key: ${{ env.JULIA_CPU_TARGET }}-page-${{ hashFiles('gen/core/Manifest.toml', 'test/web/Manifest.toml') }}
-          restore-keys: ${{ env.JULIA_CPU_TARGET }}-page-
+          key: ${{ env.JULIA_CPU_TARGET }}-browser-${{ hashFiles('gen/core/Manifest.toml', 'test/web/Manifest.toml') }}
+          restore-keys: ${{ env.JULIA_CPU_TARGET }}-browser-
       - run: julia --project=gen/core -e 'using Pkg; Pkg.instantiate()'
         # Julia then compiles only the packages that the next step loads. Makie is not among them.
         env:

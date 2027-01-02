@@ -71,12 +71,12 @@ WgpuMakie performs culling and thinning directly on the GPU so large plots stay 
 - Dense 2D lines are simplified on the GPU while keeping single-sample spikes visible (see [`examples/06_10m_points_lod.jl`](examples/06_10m_points_lod.jl)).
 - Dense scatter plots skip hidden markers and redundant overlapping markers in the same sub-pixel slot.
 
-`Makie.data_limits(plot, left..right)` computes the bounding box of `plot` within an `x` range (`left..right`). For large or GPU-animated desktop plots, the GPU computes this directly from its buffers. Combined with `ax.finallimits`—a reactive `Observable` that updates whenever the visible axis range changes—the y axis can auto-scale to the visible data as you zoom along x:
+`WgpuMakie.data_limits(plot, left..right)` computes the bounding box of `plot` within an `x` range (`left..right`). For large or GPU-animated desktop plots, the GPU computes this directly from its buffers. Combined with `ax.finallimits`—a reactive `Observable` that updates whenever the visible axis range changes—the y axis can auto-scale to the visible data as you zoom along x:
 
 ```julia
 xlimits = map(box -> (minimum(box)[1], maximum(box)[1]), ax.finallimits; ignore_equal_values = true)
 on(xlimits) do (left, right)
-    box = Makie.data_limits(plot, left..right)
+    box = WgpuMakie.data_limits(plot, left..right)
     isfinite(widths(box)[2]) && ylims!(ax, minimum(box)[2], maximum(box)[2])
 end
 ```
@@ -84,7 +84,7 @@ end
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/large-scale-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/pictures/large-scale-light.png">
-  <img src="docs/pictures/large-scale-light.png" alt="A 10-million-point waveform showing all four single-sample spikes alongside 125x and 2,500x zooms whose y axes auto-scale via Makie.data_limits." width="820">
+  <img src="docs/pictures/large-scale-light.png" alt="A 10-million-point waveform showing all four single-sample spikes alongside 125x and 2,500x zooms whose y axes auto-scale via WgpuMakie.data_limits." width="820">
 </picture>
 
 ### GPU depth-sorted 3D transparency
@@ -311,7 +311,7 @@ socket.onmessage = ({ data }) => {
 
 #### Camera controls
 
-`rotate`, `translate`, and `zoom` run Makie's own camera math compiled to WebAssembly, so the same numbers behave identically in JavaScript and Julia (where `camera = cameracontrols(scene)`):
+`rotate`, `translate`, and `zoom` move the camera as Makie does, so the same numbers give the same view in JavaScript and Julia (where `camera = cameracontrols(scene)`):
 
 | JavaScript | Julia |
 |---|---|
@@ -345,9 +345,9 @@ In a cross-origin `iframe`, Safari throttles `requestAnimationFrame` to 30 FPS u
 If your web application keeps a Julia process running, a browser can act as a full interactive WgpuMakie screen where Makie updates axis ticks, layouts, and reactive `Observable`s in real time:
 
 - On the Julia side, create a screen with `screen = WgpuMakie.Screen(send; screen_config...)` and call `display(screen, fig)` (and `display(screen, next_fig)` to update or transition to another figure). Pass incoming client bytes to `WgpuMakie.receive!(screen, bytes)`, acknowledge applied messages with `WgpuMakie.confirm!(screen, count)`, and call `close(screen)` to stop updates.
-- On the browser side, import `openViewer` from `page.js` inside `WgpuMakie.web_viewer_folder()`.
+- On the browser side, import `openViewer` from `window.js` inside `WgpuMakie.web_viewer_folder()`.
 
-See the docstrings of `WgpuMakie.Screen`, `WgpuMakie.receive!`, `WgpuMakie.confirm!`, and [`web/page.js`](web/page.js) for the full contract.
+See the docstrings of `WgpuMakie.Screen`, `WgpuMakie.receive!`, `WgpuMakie.confirm!`, and [`web/window.js`](web/window.js) for the full contract.
 
 ## Desktop window controls
 

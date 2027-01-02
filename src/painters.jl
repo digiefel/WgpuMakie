@@ -6,7 +6,7 @@
 #          │ WebGPU.jl: Julia ──▶ LLVM ──▶ WGSL
 #          ▼
 #     text of a function                        a part of the plot in the description of the figure
-#          │ window, picture or web page
+#          │ window, picture or webpage
 #          ▼
 #     color of the plot ──▶ other color         on the graphics card, for each pixel and each frame
 #

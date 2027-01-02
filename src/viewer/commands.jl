@@ -194,7 +194,7 @@ drop_buffer!(list, id) = command!(list, DROP_BUFFER, id)
 # and `DEPTH24_STENCIL8` a depth with such a counter.
 @enum Format::UInt32 SCREEN_FORMAT = 0 RGBA8 DEPTH32 R32 R32U RG32U RGBA16 STENCIL8 DEPTH24_STENCIL8 R8
 
-# The texture that the user sees: a window, a canvas of a web page, or a picture that is saved.
+# The texture that the user sees: a window, a canvas of a webpage, or a picture that is saved.
 const SCREEN = 0
 const NOTHING = typemax(UInt32)
 

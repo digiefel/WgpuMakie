@@ -53,7 +53,7 @@ await page.exposeFunction('tellJulia', line => { later(() => say(line)) })
 await page.goto(`http://localhost:${server.address().port}/`)
 opened = true
 await page.evaluate(async first => {
-  const { openViewer } = await import('/web/page.js')
+  const { openViewer } = await import('/web/window.js')
   const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0))
   const text = bytes => btoa(String.fromCharCode(...bytes))
   const early = []
@@ -231,7 +231,7 @@ try {
   check('the next figure takes the size of its element', next.width === 700 && next.height === 500, next)
   // Destroying the device is what JavaScript can do itself to lose the graphics card.
   const recovered = await page.evaluate(async first => {
-    const [{ openViewer }, { device }] = await Promise.all([import('/web/page.js'), import('/web/host.js')])
+    const [{ openViewer }, { device }] = await Promise.all([import('/web/window.js'), import('/web/host.js')])
     const messages = first.map(text => Uint8Array.from(atob(text), c => c.charCodeAt(0))), card = await device()
     const before = window.viewer.restart(messages)
     card.destroy()

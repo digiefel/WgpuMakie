@@ -11,6 +11,35 @@
     @test limits(() -> translate_cam!(scene, camera, Vec2d(2, -1))) ≈ Rect2d(3, 1, 8, 6)
 end
 
+# A saved figure moves its cameras with functions of its own, which have to do what Makie's do.
+@testset "the camera of a saved figure moves as that of Makie" begin
+    (; translate_cam, rotate_cam, zoom, center, matrices) = WgpuMakie
+    values(camera) = WgpuMakie.WebCamera((getproperty(camera, name)[] for name in (:eyeposition, :lookat, :upvector, :fov, :near, :far))..., camera.bounding_sphere[].center, camera.bounding_sphere[].r)
+    is_same(a, b) = all(name -> isapprox(getfield(a, name), getfield(b, name); atol = 1.0e-5), fieldnames(WgpuMakie.WebCamera))
+    size, mouse, keys = Vec2d(400, 300), Vec2d(130, 210), (Keyboard.x, Keyboard.y, Keyboard.z)
+    for projectiontype in (Makie.Perspective, Makie.Orthographic), (clipping, clipping_mode) in enumerate(WgpuMakie.CLIPPING), fixed_axis in (true, false),
+            rotation_center in (:lookat, :eyeposition), held in ((), (1,), (2,), (3,), (1, 3)), circle in (true, false)
+        is_perspective, only, circles = projectiontype == Makie.Perspective, ntuple(in(held), 3), (circle, circle, circle)
+        scene = Scene(size = (400, 300))
+        camera = cam3d!(scene; projectiontype, clipping_mode, fixed_axis, rotation_center, circular_rotation = circles)
+        meshscatter!(scene, [Point3f(-1, 0, 2), Point3f(3, 1, 0)])
+        events(scene).mouseposition[] = Tuple(mouse)
+        foreach(key -> events(scene).keyboardbutton[] = Makie.KeyEvent(keys[key], Keyboard.press), held)
+        ## Each move starts from the same camera.
+        start() = (Makie.update_cam!(scene, camera, Vec3d(4, -3, 2), Vec3d(0.5, 0, 0.2), Vec3d(0.1, 0.2, 1)); values(camera))
+        makie(move!) = (start(); move!(); values(camera))
+        before = start()
+        projection, view = matrices(before, size, is_perspective, clipping)
+        @test projection ≈ scene.camera.projection[] && projection * view ≈ scene.camera.projectionview[]
+        @test is_same(translate_cam(before, (0.3, -0.2, 0.1), only), makie(() -> translate_cam!(scene, camera, Vec3d(0.3, -0.2, 0.1))))
+        flip = ifelse.(mouse .< size ./ 2, 1, -1)
+        @test is_same(rotate_cam(before, (0.1, -0.2, 0.05), only, fixed_axis, rotation_center == :lookat, circles, flip), makie(() -> rotate_cam!(scene, camera, Vec3d(0.1, -0.2, 0.05), true)))
+        @test all(is_cad -> is_same(zoom(before, 0.8, mouse, size, is_perspective, is_cad), makie(() -> zoom!(scene, camera, 0.8, is_cad, true))), (false, true))
+        box = Rect3d(-1, 0, 1, 3, 2, 4)
+        @test is_same(center(before, box, is_perspective, clipping), makie(() -> Makie.update_cam!(scene, camera, box, true)))
+    end
+end
+
 # Fingers on a touchscreen move an axis at once in the browser, and Makie takes the same steps later: see `move.jl` of the core. The core is the one of the
 # browser, in this Julia session.
 include("core.jl")
