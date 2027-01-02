@@ -5,9 +5,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/hero-morph-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-morph-light.webp">
-    <img src="docs/pictures/hero-morph-light.webp" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot, and its strands become a tunnel that ends in the name WgpuMakie" width="760">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/hero-morph-dark.avif">
+    <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-morph-light.avif">
+    <img src="docs/pictures/hero-morph-light.avif" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot, and its strands become a tunnel that ends in the name WgpuMakie" width="760">
   </picture>
 </p>
 <p align="center"><sub><a href="examples/10_trefoil.jl"><code>examples/10_trefoil.jl</code></a> draws this animation. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
