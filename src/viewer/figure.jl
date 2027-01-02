@@ -69,9 +69,8 @@ struct Selection <: Record
     is_outdated::Bool
     # Allocated buffer shape bitmask: see `LAYOUT_*` in `large.jl`.
     layout::UInt8
-    # Sticky streaming hysteresis: keep thinning/dense path active while plot remains visible/unhidden.
+    # Sticky streaming hysteresis: keep thinning active while plot remains visible/unhidden.
     was_thinned::Bool
-    was_dense::Bool
     is_world::Bool
     bits::UInt32
     blocks::UInt32
@@ -84,7 +83,6 @@ struct Selection <: Record
     drop_group::UInt32
     cull_group::UInt32
     rest::UInt32
-    dense_pipeline::UInt32
 end
 
 # How a plot is drawn: all of its pieces, without the hidden ones, as a line with fewer points, from the newest piece on, from the farthest
@@ -197,7 +195,6 @@ struct Plot <: Record
     depth::Float64
     has_layers::Bool
     way::Way
-    dense_mode::UInt8
     # Whether it is a small plot between two large ones that share a texture, and can be drawn there: see `find_between!`.
     is_between::Bool
     # Whether its pieces are many small spheres, which need no triangles: see `large.jl`.
@@ -504,15 +501,13 @@ struct Core <: Record
     has_deep_over_group::Bool
     # The size of the last frame of numbers.
     numbers_size::NTuple{2, Int}
-    # The buffer and the groups of `farthest.wgsl` (depth and `UNDER` transmittance), indirect dispatch buffer for optional Hi-Z, and the size of the picture that they are for.
+    # The buffer and the groups of `farthest.wgsl`, indirect dispatch buffer for optional Hi-Z, and the size of the picture that they are for.
     farthest::UInt32
     farthest_group::UInt32
-    farthest_under_group::UInt32
     dispatch_hiz::UInt32
     farthest_size::NTuple{2, Int}
     farthest_places::Int
     has_farthest_group::Bool
-    has_farthest_under_group::Bool
     # Whether that buffer has room for the nearest marker at each place, which `find_nearest!` needs.
     has_places::Bool
     # The plot whose nearest markers it has, by the buffer of its bits, or 0. They stay right until the plot or its camera changes.
@@ -610,8 +605,7 @@ function open_core(largest_buffer::Int, mixes_values::Bool, is_first::Bool = tru
     core.next = FIRST_FREE + UInt32(4)
     core.farthest = FIRST_FREE
     core.farthest_group = FIRST_FREE + UInt32(1)
-    core.farthest_under_group = FIRST_FREE + UInt32(2)
-    core.dispatch_hiz = FIRST_FREE + UInt32(3)
+    core.dispatch_hiz = FIRST_FREE + UInt32(2)
     core.nearest_of = NOTHING
     core.largest_buffer = largest_buffer
     core.mixes_values = mixes_values

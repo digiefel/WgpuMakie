@@ -222,53 +222,29 @@ end
     @test draw!(parts2, fig2) == draw!(OpenViewer(fig2, typemax(Int)), fig2)
 end
 
-@testset "Streaming line entering dense mode reallocates Wave 1 storage" begin
+@testset "A line that grows looks the same as a new one" begin
     fig, scene = pixels_scene()
     zigzag(n) = [Point2f(20 + 60 * isodd(i), 20 + 60 * isodd(i ÷ 2)) for i in 1:n]
     line = lines!(scene, zigzag(40_000); color = :black, linewidth = 1)
     parts = OpenViewer(fig, 0)
     draw!(parts, fig)
-    line[1] = zigzag(50_000)
-    draw!(parts, fig)
-    ## Capacity is now 80k while still sparse; growing to 70k enters dense mode inside that capacity.
-    line[1] = zigzag(70_000)
-    seen = draw!(parts, fig)
-    plot = only(p for p in ViewerCore.core_of(parts.core).states[1].plots if p.exists)
-    @test (plot.selection.layout & ViewerCore.LAYOUT_DENSE) != 0
-    wave1 = only(show_buffer(parts, p -> p.selection.lists[2], 1, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
-    @test (wave1[1] & 0x80000000) == 0 && wave1[1] > 2
-    @test seen == draw!(OpenViewer(fig, 0), fig)
+    ## With 50,000 points the buffers get room for 80,000, so 70,000 fit in the same ones.
+    for count in (50_000, 70_000)
+        line[1] = zigzag(count)
+        @test draw!(parts, fig) == draw!(OpenViewer(fig, 0), fig)
+    end
 end
 
-@testset "Dense line Wave 1 overflow uses zero firstInstance and draws all segments" begin
-    count = 1_350_000
-    w0 = 170_000
-    rem_pts = count - w0
-    pts = Vector{Point2f}(undef, count)
-    pts[1] = Point2f(10, 10)
-    pts[2] = Point2f(90, 10)
-    for i in 3:rem_pts
-        pts[i] = Point2f(10 + 80 * isodd(i), 25 + 65 * isodd(i ÷ 2))
-    end
-    for i in (rem_pts + 1):count
-        pts[i] = Point2f(120 + 65 * isodd(i), 25 + 65 * isodd(i ÷ 2))
-    end
-    for (name, smoothing) in ("2D soft" => (;), "hard edges" => (; gbaa = false, fxaa = false))
-        @testset "$name" begin
-            fig = Figure(size = (200, 100))
-            scene = Scene(fig.scene; viewport = Rect2i(0, 0, 200, 100), camera = campixel!)
-            lines!(scene, pts; color = :black, linewidth = 3)
-            parts = OpenViewer(fig, 0; smoothing...)
-            seen = draw!(parts, fig)
-            wave1 = only(show_buffer(parts, p -> p.selection.lists[2], 1, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
-            draws = only(show_buffer(parts, p -> p.selection.draws, ViewerCore.DRAW_WORDS, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
-            @test (wave1[1] & 0x80000000) != 0
-            @test draws[8] == 0 && draws[13] == 0 && draws[18] == 0
-            ## Oldest segment (y = 10 -> screen y = 90) and Wave 0 region (x in 120..185) are both drawn.
-            @test any(y -> !is_color(seen[50, y], :white), 88:93)
-            @test any(x -> !is_color(seen[x, 50], :white), 120:185)
-        end
-    end
+@testset "The oldest and the newest segments of a line with 1.35 million points are drawn, $name" for (name, smoothing) in ("antialiased" => (;), "aliased" => (; gbaa = false, fxaa = false))
+    count, newest = 1_350_000, 170_000
+    points = [Point2f(i > count - newest ? 120 + 65 * isodd(i) : 10 + 80 * isodd(i), 25 + 65 * isodd(i ÷ 2)) for i in 1:count]
+    points[1:2] = [Point2f(10, 10), Point2f(90, 10)]
+    fig = Figure(size = (200, 100))
+    scene = Scene(fig.scene; viewport = Rect2i(0, 0, 200, 100), camera = campixel!)
+    lines!(scene, points; color = :black, linewidth = 3)
+    seen = draw!(OpenViewer(fig, 0; smoothing...), fig)
+    @test any(y -> !is_color(seen[50, y], :white), 88:93)
+    @test any(x -> !is_color(seen[x, 50], :white), 120:185)
 end
 
 @testset "Projection changes recheck selection layout for data-space markers" begin

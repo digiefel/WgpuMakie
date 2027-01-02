@@ -40,7 +40,6 @@ function drop_frame!(core::At{Core}, out_of_sight::Bool)
     textures = (PICTURE_COLORS, PICTURE_DEPTHS, SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS, PIECE_NUMBERS, PIECE_DEPTHS)
     foreach(id -> drop_texture!(list, id), textures)
     core.frame_size = core.sum_size = core.newest_size = core.deep_size = core.numbers_size = (0, 0)
-    core.has_farthest_under_group = false
     core.finished = true
     out_of_sight || return list
     drop_farthest!(core)
@@ -363,7 +362,7 @@ features_of(core::At{Core}, plot::At{Plot}) = features_of(core, plot, plot.way, 
     kind = KINDS[plot.kind]
     roles = kind.roles
     ## Whether each piece is drawn under those before it.
-    goes_under = way == NEWEST_FIRST || way == WITH_FEWER_POINTS && is_dense_2d_line(plot) || way == FARTHEST_FIRST && goes_nearest_first(core, plot)
+    goes_under = way == NEWEST_FIRST || way == FARTHEST_FIRST && goes_nearest_first(core, plot)
     features = has_painter(plot) ? PAINTED : Features(0)
     has_array(plot, roles.clip_planes) && (features |= CUT)
     is_picture = false
@@ -540,7 +539,7 @@ function update!(core::At{Core}, plot::At{Plot})
     plot.given = given
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
-    kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind, is_dense_line(plot) ? dense_line_features(core, plot) : features_of(core, plot))))
+    kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
     kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(is_fast_pixel(plot) || !plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
@@ -622,7 +621,6 @@ end
     name == LENGTHS_BUFFER && return plot.lengths.buffer
     name == LIST_BUFFER && plot.way == FARTHEST_FIRST && return core.orderings[plot.ordering].list
     name == DISTANCES_BUFFER && return core.orderings[plot.ordering].distances
-    name == WAVE1_BUFFER && return plot.selection.lists[2]
     name == SCHEDULE_BUFFER && return plot.selection.lists[2]
     name == LIST_BUFFER && return which == 1 || is_sorted_selection(plot.selection) ? plot.selection.lists[1] : plot.selection.lists[2]
     name == HIZ_BUFFER && return core.dispatch_hiz
@@ -975,7 +973,7 @@ function has_layers(core::At{Core}, group::Group)
     return false
 end
 
-# Whether a plot of the group is drawn in parts or uses 3D/hard dense-line adaptive culling.
+# Whether a plot of the group is drawn in parts.
 function is_in_parts(core::At{Core}, group::Group)
     figure = core.figure
     for i in figure.order
@@ -983,7 +981,7 @@ function is_in_parts(core::At{Core}, group::Group)
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
-            (plot.way == IN_PARTS || is_dense_3d_line(plot)) && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
+            plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
         end
     end
     return false
@@ -999,8 +997,7 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     pass == TRANSPARENCY_PASS && return sums(plot)
     (plot.see_through || sums(plot)) && return false
     pass == OPAQUE_PASS && return true
-    pass == MISSING_PASS && return plot.way == IN_PARTS || is_dense_3d_line(plot)
-    pass == HIDING_PASS && is_dense_3d_line(plot) && return true
+    pass == MISSING_PASS && return plot.way == IN_PARTS
     return hides(core, plot) == (pass == HIDING_PASS)
 end
 
@@ -1089,16 +1086,6 @@ end
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last frame, or those that are missing.
 @noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
-    if is_dense_3d_line(plot)
-        if pass == HIDING_PASS
-            hides(core, plot) && draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, DRAW_WAVE0)
-        elseif pass == MISSING_PASS
-            draw_indirect!(core.commands, selection.dense_pipeline, selection.rest, selection.draws, DRAW_WAVE1)
-        elseif !hides(core, plot)
-            draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, DRAW_WAVE0)
-        end
-        return nothing
-    end
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
     pipeline, group = plot.pipeline, plot.group
     offset = is_first ? DRAW_VISIBLE : DRAW_MISSING
@@ -1177,7 +1164,7 @@ function make_frame!(core::At{Core})
         core.sum_size, core.has_deep_group, core.has_deep_over_group, core.has_farthest_group = (0, 0), false, false, false
         is_in_one_pass && foreach(id -> drop_texture!(list, id), (SUM_COLORS, SUM_HIDES))
     end
-    core.farthest_size == core.size && !is_in_one_pass && bind_farthest!(core, false)
+    core.farthest_size == core.size && !is_in_one_pass && bind_farthest!(core)
     return nothing
 end
 # The feature of all shaders that draw on the frame or read it.

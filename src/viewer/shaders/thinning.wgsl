@@ -1,7 +1,10 @@
-// Simplify opaque 2D/3D lines (single- or multi-color): merge consecutive points within 0.5 px (plus depth & color tolerances) of a straight run.
+// Simplify opaque 2D/3D lines (single- or multi-color): merge consecutive points within 0.25 px (plus depth & color tolerances) of a straight run.
 // Each run keeps at most 4 points: first, last, farthest ahead, and farthest behind. Offscreen chains stay merged until a side changes.
 const GROUP = 1024u;
 const HALF_PIXEL = 0.5;
+// How far beside its straight line a point may lie, in pixels. Two lines next to each other can move apart by twice as much. With half a pixel, white
+// streaks a pixel wide open in a dense line.
+const FARTHEST_BESIDE = 0.25;
 const DEPTH_TOL = 1e-4;
 const COLOR_TOL = 0.015;
 const VALUE_TOL_SHARE = 0.006;
@@ -178,9 +181,9 @@ fn follow(start: u32, end: u32) {
         if (no_dir) {
           if (qi.z < min_z) { min_z = qi.z; nearest = i; }
           if (EACH_COLOR && shows_nothing(color_at(i))) { is_straight = false; }
-        } else { is_straight = abs(direction.x * step.y - direction.y * step.x) <= HALF_PIXEL; }
+        } else { is_straight = abs(direction.x * step.y - direction.y * step.x) <= FARTHEST_BESIDE; }
         //#else
-        is_straight = abs(direction.x * step.y - direction.y * step.x) <= HALF_PIXEL;
+        is_straight = abs(direction.x * step.y - direction.y * step.x) <= FARTHEST_BESIDE;
         //#end
         let along = dot(direction, step);
         //#if WORLD

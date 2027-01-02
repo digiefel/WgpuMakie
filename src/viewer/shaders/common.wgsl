@@ -97,13 +97,7 @@ fn drawn(given: Given, i: u32, count: u32) -> u32 {
   //#else
   //#if LISTED
   if (uses(LISTED)) {
-    //#if THINNED
-    let head = wave1[0];
-    if ((head & 0x80000000u) != 0u) { return (head & 0x7fffffffu) - 1u - i; }
-    return wave1[1u + i];
-    //#else
     return list[1 + i];
-    //#end
   }
   //#end
   //#end

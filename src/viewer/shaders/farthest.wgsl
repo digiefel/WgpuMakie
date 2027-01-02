@@ -1,19 +1,13 @@
-// How far the picture is at each place, for `hidden.wgsl`:
-//   - Depth mode: max depth in a square (2..64 px tiles, plus 1x1 scene-aligned max).
-//   - `UNDER` mode: max remaining transmittance max(1 - alpha, 0) (0 once alpha >= 254/255).
+// How far the picture is at each place, for `hidden.wgsl`: the largest depth in squares of 2 to 64 pixels, and that of the whole scene.
 //
 // Layout: 0: tile_columns, 1..4: scene rect (sx, sy, sw, sh), 5: 1x1 scene max,
 //         6..: 1365 values per 64x64 tile, optional nearest-place array, end - 1: MIXED flag.
 const TILE_START = 6u;
 
-//#if UNDER
-@group(0) @binding(0) var plots: texture_2d<f32>;
-//#else
 //#if SAMPLES
 @group(0) @binding(0) var depths: texture_depth_multisampled_2d;
 //#else
 @group(0) @binding(0) var depths: texture_depth_2d;
-//#end
 //#end
 @group(0) @binding(1) var<storage, read_write> farthest: array<atomic<u32>>;
 
@@ -21,27 +15,17 @@ fn rf(i: u32) -> f32 { return bitcast<f32>(atomicLoad(&farthest[i])); }
 fn wf(i: u32, v: f32) { atomicStore(&farthest[i], bitcast<u32>(v)); }
 
 fn tile_grid() -> vec2u {
-  //#if UNDER
-  let dims = textureDimensions(plots);
-  //#else
   let dims = textureDimensions(depths);
-  //#end
   return (dims + vec2u(63)) >> vec2u(6);
 }
 
 fn value_at(at: vec2u) -> f32 {
-  //#if UNDER
-  if (any(at >= textureDimensions(plots))) { return 1; }
-  let a = textureLoad(plots, at, 0).a;
-  return select(max(1 - a, 0), 0, a >= 254.0 / 255);
-  //#else
   if (any(at >= textureDimensions(depths))) { return 0; }
   let d = textureLoad(depths, at, 0);
   //#if SAMPLES
   return max(max(d, textureLoad(depths, at, 1)), max(textureLoad(depths, at, 2), textureLoad(depths, at, 3)));
   //#else
   return d;
-  //#end
   //#end
 }
 

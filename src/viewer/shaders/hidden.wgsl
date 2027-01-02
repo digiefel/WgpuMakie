@@ -1,14 +1,8 @@
 // Find visible pieces of large plots against `farthest.wgsl`.
-// `bits`: visible pieces (Half 0), missing pieces (Half 1; for dense lines, Half 0 preserves thinning bits and Half 1 holds Wave 1 visibility),
-// and sums (2 words/group).
-// Mirrors the 20-word `selection.draws` layout in `large.jl`.
+// `bits`: visible pieces (Half 0), missing pieces (Half 1), and sums (2 words/group).
 const TILE_START = 6u;
 // For a small enough share of the plot, viewport rejection alone is cheaper.
 const OCCLUSION_MIN = 32u;
-const DRAW_DISPATCH_X = 0u;
-const DRAW_REM = 3u;
-const DRAW_WAVE0_GATED_COUNT = 10u;
-const DRAW_WAVE1_COUNT = 15u;
 
 //#if FINDS
 fn read_farthest(i: u32) -> f32 { return bitcast<f32>(atomicLoad(&farthest[i])); }
@@ -28,11 +22,7 @@ fn scene_matches() -> bool {
     all(abs(vec4f(read_farthest(1), read_farthest(2), read_farthest(3), read_farthest(4)) - vec4f(scene.corner, scene.size)) < vec4f(1));
 }
 fn adjust_nearest(z: f32) -> f32 {
-  //#if UNDER
-  return 0.004;
-  //#else
   return select(z - 1e-6, bitcast<f32>(bitcast<u32>(z) - 2), has_layers());
-  //#end
 }
 fn covered_cells(a: vec2u, b: vec2u, k: u32, nearest: f32) -> bool {
   for (var y = a.y; y <= b.y; y++) {
@@ -107,8 +97,6 @@ fn group_action(group: u32, local: u32, use_hiz: bool) -> u32 {
 }
 //#if FINDS
 //#else
-//#if THINNED
-//#else
 //#if SCHEDULE_RANGE
 //#else
 var<workgroup> bounds: array<Block, 32>;
@@ -126,7 +114,6 @@ fn measure_group(group: u32, local: u32) {
     blocks[group] = box;
   }
 }
-//#end
 //#end
 //#end
 //#end
@@ -201,22 +188,12 @@ fn is_covered(piece: u32) -> bool {
 //#end
 
 //#if DROPS
-//#if FIRST
-@compute @workgroup_size(1) fn main() {
-  if (scene_matches() && read_farthest(5) < 0.004) {
-    draws_buf[DRAW_DISPATCH_X] = 0;
-    draws_buf[DRAW_WAVE0_GATED_COUNT] = 0;
-    draws_buf[DRAW_WAVE1_COUNT] = 0;
-  }
-}
-//#else
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let first = 1 + 16 * (64 * group.x + local);
   for (var i = first; i < min(first + 16, 1 + list[0]); i++) {
     if (is_covered(list[i])) { list[i] = DROPPED; }
   }
 }
-//#end
 //#else
 fn segment_visible_tiles(a: vec2f, b: vec2f, reach: f32, nearest: f32) -> bool {
   if (scene_matches() && read_farthest(5) < nearest) { return false; }
@@ -308,24 +285,6 @@ var<workgroup> ranges: array<vec2u, 64>;
   let word = 32 * group + local;
   let words = 32 * (arrayLength(&bits) / 66);
   var now = 0u;
-  //#if FIRST
-  let rem = draws_buf[DRAW_REM];
-  if (local == 0) {
-    //#if UNDER
-    action = select(select(0u, SKIP, scene_matches() && read_farthest(5) < 0.004), BUILD, rem == 0);
-    //#else
-    action = select(0u, BUILD, rem == 0);
-    //#end
-  }
-  let act = workgroupUniformLoad(&action);
-  if (act == BUILD) { return; }
-  if (act != SKIP) {
-    for (var piece = 32 * word; piece < min(32 * word + 32, rem); piece++) {
-      now |= select(0u, 1u, is_visible(piece)) << (piece % 32);
-    }
-  }
-  bits[words + word] = now;
-  //#else
   var end = min(32 * word + 32, piece_count());
   //#if BLOCKS
   let step = group_action(group, local, true);
@@ -341,7 +300,6 @@ var<workgroup> ranges: array<vec2u, 64>;
   bits[words + word] = now & ~bits[word];
   //#end
   bits[word] = now;
-  //#end
 }
 //#end
 //#end

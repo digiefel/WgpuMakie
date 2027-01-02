@@ -1418,7 +1418,7 @@ include("hierarchy.jl")
             for limits in ((0, 1, -3, 3), (0.3, 0.35, -2, 2), (0.499, 0.501, -1, 4))
                 limits!(ax, limits...)
                 seen, expected = draw!(other, fig), draw!(one, fig)
-                ## The line may lie half a pixel beside its place, so a pixel at its edge can differ.
+                ## The line may lie a quarter of a pixel beside its place, so a pixel at its edge can differ.
                 differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected))
                 @test differ < 0.001 * length(seen)
                 drawn, _ = only(count_drawn(other))
@@ -1438,10 +1438,38 @@ end
     for (top, needs_few) in ((1, false), (0.1, true), (1, false))
         limits!(ax, 0, 1, 0, top)
         seen, expected = draw!(other, fig), draw!(one, fig)
-        ## The line may lie half a pixel beside its place, so a pixel at its edge can differ.
+        ## The line may lie a quarter of a pixel beside its place, so a pixel at its edge can differ.
         @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
         @test (only(count_drawn(other))[1] < count / 2) == needs_few
     end
+end
+
+@testset "The list of a line with two million points has every point that a frame needs, in order" begin
+    count, width = 2_099_200, 2050
+    fig, scene = pixels_scene()
+    ## The line goes up and down by three pixels from point to point, so the frame needs all of them.
+    lines!(scene, [Point2f(i % 100, i ÷ 100 % 97 + 3(i % 2)) for i in 0:(count - 1)]; linewidth = 1)
+    viewer = OpenViewer(fig, 0)
+    draw!(viewer, fig)
+    ## Each pixel is white if its 1024 numbers of the list are right.
+    correct = show_buffer(viewer, plot -> plot.selection.lists[1], width, """
+        fn color(x: u32) -> vec4f {
+          var is_right = numbers[0] == $(count)u;
+          for (var i = 1024 * x; i < 1024 * x + 1024; i++) { is_right = is_right && numbers[1 + i] == i; }
+          return vec4f(f32(is_right));
+        }
+        """)
+    @test all(==(0xffffffff), only(correct))
+end
+
+@testset "A dense noisy line has no streaks, $name" for (name, color) in ("one color" => :royalblue, "a color for each point" => range(0, 1; length = 300_000))
+    count = 300_000
+    random = Makie.Random.Xoshiro(1)
+    fig = Figure(size = (600, 400))
+    ax = Axis(fig[1, 1]; limits = (0.475, 0.525, 0.3, 0.5))
+    lines!(ax, [Point2f(x, 0.5 + 0.3sin(20x + 1) + 0.05randn(random)) for x in range(0, 1; length = count)]; color)
+    seen, expected = draw!(OpenViewer(fig, 0), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
+    @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 100, zip(seen, expected)) < 0.0005 * length(seen)
 end
 
 @testset "Dense 2D and 3D lines (single and multi-color) match full draw with bounded segments" begin
@@ -1462,7 +1490,7 @@ end
             @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.02 * length(seen)
             @test draw!(parts, fig) == seen
             drawn, missing = only(count_drawn(parts))
-            @test 0 < drawn < count && missing == 0
+            @test 0 < drawn <= count && missing == 0
         end
     end
 end
