@@ -719,6 +719,19 @@ end
         @test half ≈ (start + stop) / 2 atol = 2
     end
 
+    @testset "Grid lines, ticks and their labels get new colors gradually" begin
+        figures = map((:black, :red)) do color
+            fig = Figure(size = (300, 200))
+            ax = Axis(fig[1, 1]; limits = (0, 10, 0, 1), xticks = [5], yticks = [0.5], yticklabelsvisible = false, yticksvisible = false, ygridvisible = false,
+                xgridcolor = color, xgridwidth = 8, xtickcolor = color, xtickwidth = 8, xticksize = 20, xticklabelcolor = color, xticklabelsize = 40)
+            hidespines!(ax)
+            fig
+        end
+        start, half, stop = transition(figures...).((0, 0.5, 1))
+        @test count_color(start, :black) == count_color(half, RGBf(0.5, 0, 0)) == count_color(stop, :red) > 1000
+        @test count_color(half, :black) == count_color(half, :red) == 0
+    end
+
     @testset "What disappears from an axis that turns around stays where it was" begin
         figures = map((true, false)) do is_first
             fig = Figure(size = (300, 200), figure_padding = 30)

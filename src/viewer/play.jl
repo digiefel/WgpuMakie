@@ -347,7 +347,7 @@ end
 
 # Give `to` the ticks as they are at a moment: the ends of the axis, the values there, and how much of each tick shows.
 function hold_ticks!(to::At{Ticks}, moving::MovingTicks, moment::Float32)
-    own, other, away = moving.own, moving.others[1], way(moving, moment)
+    own, other, away = moving.own.ticks, moving.others[1].ticks, way(moving, moment)
     copy_ticks!(to, own)
     empty!(to.shares)
     foreach(i -> push!(to.shares, share_of(moving, i, away)), 1:length(own.values))

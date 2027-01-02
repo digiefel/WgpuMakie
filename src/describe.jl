@@ -801,16 +801,18 @@ share_of_quad(atlas, path) = 1 / maximum(Makie.bezierpath_pad_scale_factor(atlas
 function plot_attributes(description, scene, @nospecialize(plot::Makie.Text), attr)
     isempty(attr[:glyphindices][]) && return nothing, Attribute[]
     attributes = markers(attr, space_number(attr[:markerspace][]), :text_rotation)
+    color, are_ticks = attr[:text_color][], haskey(description.ticks, objectid(plot))
     push!(attributes,
         "position" => each(attr, :per_char_positions_transformed_f32c, 3),
-        "color" => colors(attr, :text_color, attr[:text_color][]),
+        ## Makie gives each letter a color. In a transition, the labels of ticks can only change one that all letters share.
+        "color" => colors(attr, :text_color, are_ticks && color isa AbstractVector && allequal(color) ? first(color) : color),
         "strokecolor" => colors(attr, :text_strokecolor, attr[:text_strokecolor][]),
         "shape" => 3,
         "outline" => outlines!(description.outlines, attr, :glyphindices, :font_per_char),
         "outlines" => all_outlines(description),
     )
     ## The labels of ticks move with their axis, so they don't melt. A text with more strings than the limit is written instead.
-    if description.transitions && !haskey(description.ticks, objectid(plot)) && count(!isempty, attr[:text_blocks][]) <= MOST_STRINGS
+    if description.transitions && !are_ticks && count(!isempty, attr[:text_blocks][]) <= MOST_STRINGS
         places = Dict(attributes)["outline"]
         changes = version(attr, :marker_offset, :quad_offset, :quad_scale, :glyphindices, :text_blocks, :text_rotation)
         push!(attributes, "strings" => Many{Float32}(strings(attr, places.values, description.outlines.values), 1, changes))
