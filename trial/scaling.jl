@@ -11,8 +11,10 @@ include("shapes.jl")
 const RESULTS = mkpath(only(ARGS))
 const MOST, ONLY = parse(Int, get(ENV, "MOST", "10000000")), Regex(get(ENV, "ONLY", "."))
 const ROUNDS = parse(Int, get(ENV, "ROUNDS", "5"))
-const SETTINGS = (:none, :aaa, :gbaa, :fxaa, :msaa)
-settings(one) = NamedTuple(name => name == one for name in SETTINGS[2:end])
+const SMOOTHING = (:none, :aaa, :gbaa, :fxaa, :msaa)
+# `ftbc` changes only lines and markers that something shows through.
+const WITH_ORDER, SEE_THROUGH = (SMOOTHING..., Symbol("aaa+ftbc")), (:none, :aaa, :ftbc, Symbol("aaa+ftbc"))
+settings(one) = NamedTuple(name => String(name) in split(String(one), '+') for name in (:aaa, :gbaa, :fxaa, :msaa, :ftbc))
 function frames_of(figure, one)
     picture = Desktop.Picture(DEVICE, 2 .* size(Makie.get_scene(figure))...)
     return Frames(figure, 2, Description(; settings(one)...), picture, Desktop.Figure(DEVICE, picture))
@@ -39,7 +41,7 @@ function busiest(all)
     end
     return best[2:3]
 end
-function measure(plot, grows, value, make; size = (1512, 860))
+function measure(plot, grows, value, make; size = (1512, 860), settings = occursin(r"scatter|lines", plot) ? WITH_ORDER : SMOOTHING)
     occursin(ONLY, "$plot | $grows") || return
     name = replace("$plot-$grows-$value", r"[^A-Za-z0-9]+" => "-")
     try
@@ -47,7 +49,7 @@ function measure(plot, grows, value, make; size = (1512, 860))
         i = 0
         step!() = (i += 1; axis isa LScene ? rotate_cam!(axis.scene, Vec3d(0, 0.003, 0)) : limits!(axis, 0.0005 * (i % 40), 1 + 0.0005 * (i % 40), 0, 1))
         all, memory = Frames[], Int[]
-        for one in SETTINGS
+        for one in settings
             GC.gc(); before = graphics_memory()
             push!(all, frames_of(figure, one))
             foreach(_ -> (draw!(all[end]); colors_of(all[end])), 1:3)
@@ -57,13 +59,13 @@ function measure(plot, grows, value, make; size = (1512, 860))
         save("close-$name.png", reduce((a, b) -> cat(a, b; dims = 2), (look[:, x:(x + 119), y:(y + 89)] for look in looks)))
         save("whole-$name.png", sum(looks[1][:, a:6:(end - 6 + a), b:6:(end - 6 + b)][:, 1:(Base.size(looks[1], 2) ÷ 6), 1:(Base.size(looks[1], 3) ÷ 6)] for a in 1:6, b in 1:6) .÷ 36)
         draw_times!(frames, count) = @elapsed((foreach(_ -> (step!(); draw!(frames)), 1:count); colors_of(frames)))
-        times = [Float64[] for _ in SETTINGS]
+        times = [Float64[] for _ in settings]
         foreach(frames -> draw_times!(frames, 2), all)
         for round in 1:ROUNDS, k in (isodd(round) ? eachindex(all) : reverse(eachindex(all)))   # all settings in turn, so that a busy moment doesn't hit one alone
             count = clamp(round_up(0.06 / draw_times!(all[k], 1)), 1, 60)
             draw_times!(all[k], 1); push!(times[k], draw_times!(all[k], count) / count)
         end
-        for (one, t, m) in zip(SETTINGS, times, memory)
+        for (one, t, m) in zip(settings, times, memory)
             sort!(t)
             line = join((plot, grows, value, one, round(1000t[cld(end, 2)]; sigdigits = 3), round(1000t[1]; sigdigits = 3), round(Int, m / 1.0e6)), " | ")
             println(line); flush(stdout); open(io -> println(io, line), joinpath(RESULTS, "times.txt"), "a")
@@ -97,6 +99,8 @@ for n in (1_000, 10_000, 100_000, 300_000, 1_000_000, 3_000_000, 10_000_000)
     n <= 1_000_000 && measure("lines 2D anywhere", "points", n, points(lines!, ANYWHERE, n, 2))
     measure("scatter 3D anywhere", "points", n, points(scatter!, ANYWHERE, n, 3))
     measure("lines 3D walk", "points", n, points(lines!, WALK, n, 3))
+    measure("scatter 2D anywhere 0.3", "points", n, points(scatter!, ANYWHERE, n, 2; alpha = 0.3); settings = SEE_THROUGH)
+    measure("lines 2D walk 0.3", "points", n, points(lines!, WALK, n, 2; alpha = 0.3); settings = SEE_THROUGH)
     measure("surface", "triangles", n, waves(n))
     measure("cubes", "triangles", n, cubes(n))
     n <= 1_000_000 && measure("spheres", "spheres", n, balls(n))
