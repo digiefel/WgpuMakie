@@ -1,5 +1,5 @@
 # The README figure: 10,000,000 points with single-sample spikes, and two zooms whose y axes
-# auto-scale to the visible data with Makie.data_limits while the x limits change.
+# auto-scale to the visible data with WgpuMakie.data_limits while the x limits change.
 
 using WgpuMakie
 
@@ -34,7 +34,7 @@ lines!(ax_fine, xs, ys; color = :darkorange, linewidth = 2)
 function autoscale_y(ax)
     on(ax.finallimits) do lims
         left, right = lims.origin[1], lims.origin[1] + lims.widths[1]
-        box = Makie.data_limits(plot, left..right)
+        box = WgpuMakie.data_limits(plot, left..right)
         low, high = minimum(box)[2], maximum(box)[2]
         if isfinite(low) && isfinite(high) && high > low
             pad = 0.06 * (high - low)

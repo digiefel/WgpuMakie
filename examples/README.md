@@ -6,7 +6,7 @@ Each script opens an interactive viewer window showing one `WgpuMakie` feature.
 
 - `01_primitives.jl`: The eleven plot functions that WgpuMakie draws itself, one in each panel, from `lines!` to `voxels!`.
 - `02_resize_complex_layout.jl`: A figure with 50 axes in nested grids, colorbars and linked limits. Resize the window to see how quickly it follows.
-- `03_large_scale_10m.jl`: The README large-scale figure: 10,000,000 points with single-sample spikes, and two zooms whose y axes auto-scale via `Makie.data_limits`.
+- `03_large_scale_10m.jl`: The README large-scale figure: 10,000,000 points with single-sample spikes, and two zooms whose y axes auto-scale via `WgpuMakie.data_limits`.
 - `04_live_streaming_60hz.jl`: Live 2-channel `Observable` waveform and peak marker updated at 60 Hz.
 - `05_transition_wavefront.jl`: The README transition figure: a golden wavefront glides noisy points into a sine curve with a custom `Transition` shader.
 - `06_temperature_transition.jl`: Compare two temperature maps with a GPU-interpolated heatmap and a fixed color scale.
