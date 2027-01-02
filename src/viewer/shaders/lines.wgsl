@@ -51,6 +51,16 @@ struct Corner {
   //#else
   @location(4) @interpolate(linear) stops: vec4f,
   //#end
+  // At a sharp turn, where the pixel is seen from the joint: how far along the other segment and to its side, for both joints.
+  //#if SAMPLES
+  @location(7) @interpolate(linear, sample) beside: vec4f,
+  //#else
+  @location(7) @interpolate(linear) beside: vec4f,
+  //#end
+  // The cosine of the angle between the two segments at each joint, or -1 if the turn isn't sharp.
+  @location(8) @interpolate(flat) angles: vec2f,
+  // How long the other segments are.
+  @location(9) @interpolate(flat) lengths: vec2f,
   //#if DASHES
   // The place in the pattern of the dashes, counted in periods.
   //#if SAMPLES
@@ -300,10 +310,22 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let place = dot(pixel - from_px, along);
   out.within = vec3f(place + past.x, dot(pixel - from_px, across), mix(half.x, half.y, clamp(place / max(length, 1e-4), 0, 1)));
   out.stops = vec4f(-1);
+  out.angles = vec2f(-1);
   if (is_straight.x) { out.stops = vec4f(dot(from_px - pixel, along) - past.x, 1, out.stops.zw); }
   if (is_straight.y) { out.stops = vec4f(out.stops.xy, dot(pixel - to_px, along) - past.y, 1); }
-  if (is_sharp[0]) { out.stops = vec4f(halfway(pixel - from_px, others[0] - from_px, along, 1), out.stops.zw); }
-  if (is_sharp[1]) { out.stops = vec4f(out.stops.xy, halfway(pixel - to_px, others[1] - to_px, -along, -1)); }
+  if (is_sharp[0]) { out.stops = vec4f(halfway(pixel - from_px, others[0] - from_px, along, 1), out.stops.zw);
+    let next = normalize(others[0] - from_px);
+    out.beside = vec4f(dot(pixel - from_px, next), dot(pixel - from_px, vec2f(-next.y, next.x)), out.beside.zw);
+    out.angles.x = dot(next, along);
+    out.lengths.x = distance(others[0], from_px);
+  }
+  if (is_sharp[1]) { out.stops = vec4f(out.stops.xy, halfway(pixel - to_px, others[1] - to_px, -along, -1));
+    let next = normalize(others[1] - to_px);
+    // Seen from this joint, the own segment goes the other way, so its side has the other sign.
+    out.beside = vec4f(out.beside.xy, dot(pixel - to_px, next), -dot(pixel - to_px, vec2f(-next.y, next.x)));
+    out.angles.y = dot(next, -along);
+    out.lengths.y = distance(others[1], to_px);
+  }
   //#if DASHES
   let period = max(0.5 * (widths.x + widths.y) * plot.pattern_length, 1e-4);
   out.periods = fract(select(lengths[i], 0, segments) / period) + place / period;
@@ -359,7 +381,18 @@ fn share_of(in: Corner) -> f32 {
   let beyond = max(max(-in.within.x, in.within.x - in.length), 0);
   let away = sqrt(beyond * beyond + in.within.y * in.within.y);
   // How much of the pixel lies between the two edges. Below 0, it lies outside.
-  let covered = min(half + 0.5 - away, min(1, 2 * half));
+  var covered = min(half + 0.5 - away, min(1, 2 * half));
+  // At a sharp turn the pixel gets its color from the nearer segment only, so it also counts what the other one covers of it.
+  for (var e = 0; e < 2; e++) {
+    let angle = in.angles[e];
+    if (angle <= -1 || covered <= 0) { continue; }
+    let within = clamp(in.beside[2 * e] + 0.5, 0, 1) * clamp(in.lengths[e] - in.beside[2 * e] + 0.5, 0, 1);
+    let other = in.beside[2 * e + 1];
+    let more = within * clamp(half + 0.5 - abs(other), 0, min(1, 2 * half));
+    // What both cover, if they were parallel. At a right angle, they cover parts that don't depend on each other.
+    let both = max(min(min(in.within.y, other) + half, 0.5) - max(max(in.within.y, other) - half, -0.5), 0);
+    covered = mix(covered + more - covered * more, covered + more - min(both, min(covered, more)), max(angle, 0));
+  }
   let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
   if (plot.hard_edges > 0) {
     var outside = half - away < 0 || any(min(in.stops.xz, in.stops.yw) > vec2f(0));
