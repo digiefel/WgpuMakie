@@ -90,6 +90,101 @@ fn center_at(piece: u32) -> vec2f {
 //#end
 
 //#if FIRST
+//#if SHAPED
+// ## Leaving out what newer markers cover
+//
+// TRIAL: the scene is divided into blocks of 4 x 4 pixels, and each block has a bound: all of its pixels have at least this layer. The numbers of the pixels only
+// grow, so a bound stays true once it is found. A marker leaves out the blocks whose bound is above its own layer. The newest markers come first, so most
+// of the others are left out after reading a few bounds, however many pixels they cover.
+//
+// Each group takes `BATCH` markers, first lists those with a block left to write, and then shares these among its invocations.
+const BLOCK = 4;
+const EACH = 8u;
+const BATCH = 64u * EACH;
+var<workgroup> kept: atomic<u32>;
+var<workgroup> taken: atomic<u32>;
+var<workgroup> list: array<u32, BATCH>;
+fn bound_of(block: vec2i) -> u32 { return (u32(block.y) + MARGIN / 4) * (grid_size().x / 4) + u32(block.x) + MARGIN / 4; }
+struct Box { middle: vec2f, low: vec2i, high: vec2i }
+fn box_of(piece: u32, radii: vec2f) -> Box {
+  let middle = center_at(piece);
+  if (!is_point(position_at(piece))) { return Box(middle, vec2i(1), vec2i(0)); }
+  let from_side = round(256 * (middle - radii)) / 256;
+  let to_side = round(256 * (middle + radii)) / 256;
+  return Box(middle, max(vec2i(ceil(from_side - 0.5)), vec2i(0)), min(vec2i(ceil(to_side - 0.5)) - 1, vec2i(scene.size) - 1));
+}
+fn start_tiles(box: Box) {
+  let end = vec2u(box.high + i32(MARGIN)) / TILE;
+  for (var tile = vec2u(box.low + i32(MARGIN)) / TILE; tile.y <= end.y; tile.y++) {
+    for (var x = tile.x; x <= end.x; x++) {
+      let i = number_of(vec2u(x, tile.y));
+      if (atomicLoad(&pixels[i]) == 0 && atomicExchange(&pixels[i], 1) == 0) {
+        let tiles = number_of(vec2u(0)) + tile_count();
+        atomicStore(&pixels[tiles + atomicAdd(&pixels[tiles + tile_count()], 1)], tile.y * tile_grid().x + x);
+      }
+    }
+  }
+}
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  if (local == 0) { atomicStore(&kept, 0u); atomicStore(&taken, 0u); }
+  workgroupBarrier();
+  let before = BATCH * (65535 * group.y + group.x);
+  let count = position_count();
+  let radii = radii_of();
+  for (var k = before + local; k < min(before + BATCH, count); k += 64u) {
+    let piece = count - 1 - k;
+    let own = first_layer() + piece + 1;
+    let box = box_of(piece, radii);
+    if (any(box.low > box.high)) { continue; }
+    var is_kept = false;
+    for (var y = box.low.y / BLOCK; y <= box.high.y / BLOCK && !is_kept; y++) {
+      for (var x = box.low.x / BLOCK; x <= box.high.x / BLOCK; x++) {
+        if (atomicLoad(&pixels[bound_of(vec2i(x, y))]) < own) { is_kept = true; break; }
+      }
+    }
+    if (is_kept && !shows_nothing(color_at(piece))) { list[atomicAdd(&kept, 1)] = piece; }
+  }
+  workgroupBarrier();
+  let number = atomicLoad(&kept);
+  var own = 0u;
+  var box: Box;
+  var block = vec2i(0);
+  loop {
+    if (own == 0) {
+      let k = atomicAdd(&taken, 1);
+      if (k >= number) { break; }
+      let piece = list[k];
+      own = first_layer() + piece + 1;
+      box = box_of(piece, radii);
+      block = box.low / BLOCK;
+      start_tiles(box);
+    }
+    let bound = bound_of(block);
+    if (atomicLoad(&pixels[bound]) < own) {
+      let low = max(box.low, block * BLOCK);
+      let size = min(box.high, block * BLOCK + BLOCK - 1) - low + 1;
+      var has_changed = false;
+      for (var k = 0; k < size.x * size.y; k++) {
+        let place = low + vec2i(k % size.x, k / size.x);
+        if (plot.shape != 1 && !is_inside(vec2f(place) + 0.5 - box.middle, radii)) { continue; }
+        let i = pixel_count() + index_of(place);
+        if (own > atomicLoad(&pixels[i])) { atomicMax(&pixels[i], own); has_changed = true; }
+      }
+      // A block that a marker leaves as it is may be full. Looking each time takes longer than it saves.
+      if (!has_changed && ((own * 2654435761u) >> 30) == 0) {
+        var least = 4294967295u;
+        for (var k = 0; k < BLOCK * BLOCK && least > 0; k++) {
+          least = min(least, atomicLoad(&pixels[pixel_count() + index_of(block * BLOCK + vec2i(k % BLOCK, k / BLOCK))]));
+        }
+        if (least > 0) { atomicMax(&pixels[bound], least); }
+      }
+    }
+    block.x++;
+    if (block.x > box.high.x / BLOCK) { block = vec2i(box.low.x / BLOCK, block.y + 1); }
+    if (block.y > box.high.y / BLOCK) { own = 0; }
+  }
+}
+//#else
 // Each group has 64 markers, and each row of groups 65535 groups, the most that a browser allows.
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let piece = 64 * (65535 * group.y + group.x) + local;
@@ -110,33 +205,6 @@ fn center_at(piece: u32) -> vec2f {
   if (!(center.w > 1e-5)) { return; }
   let depth = piece_depth(piece, center.z, center.w, plot.depth_shift) / center.w;
   if (!(depth >= 0 && depth <= 1)) { return; }
-  //#if SHAPED
-  let middle = to_screen(center);
-  let radii = radii_of();
-  let from_side = round(256 * (middle - radii)) / 256;
-  let to_side = round(256 * (middle + radii)) / 256;
-  let low = max(vec2i(ceil(from_side - 0.5)), vec2i(0));
-  let high = min(vec2i(ceil(to_side - 0.5)) - 1, vec2i(scene.size) - 1);
-  if (any(low > high) || shows_nothing(color_at(piece))) { return; }
-  let end = vec2u(high + i32(MARGIN)) / TILE;
-  for (var tile = vec2u(low + i32(MARGIN)) / TILE; tile.y <= end.y; tile.y++) {
-    for (var x = tile.x; x <= end.x; x++) {
-      let i = number_of(vec2u(x, tile.y));
-      if (atomicLoad(&pixels[i]) == 0 && atomicExchange(&pixels[i], 1) == 0) {
-        let list = number_of(vec2u(0)) + tile_count();
-        atomicStore(&pixels[list + atomicAdd(&pixels[list + tile_count()], 1)], tile.y * tile_grid().x + x);
-      }
-    }
-  }
-  let own = first_layer() + piece + 1;
-  for (var y = low.y; y <= high.y; y++) {
-    for (var x = low.x; x <= high.x; x++) {
-      if (plot.shape != 1 && !is_inside(vec2f(vec2i(x, y)) + 0.5 - middle, radii)) { continue; }
-      let i = pixel_count() + index_of(vec2i(x, y));
-      if (own > atomicLoad(&pixels[i])) { atomicMax(&pixels[i], own); }
-    }
-  }
-  //#else
   let sides = sides_of(size_at(piece), center.w);
   let first = first_pixel(center, sides);
   var low = max(first, vec2f(0));
@@ -178,8 +246,8 @@ fn center_at(piece: u32) -> vec2f {
       //#end
     }
   }
-  //#end
 }
+//#end
 //#else
 //#if SECOND
 // Empty the tiles of the last frame, and their list. Each invocation empties a row of a tile, and no other one writes there.
@@ -197,6 +265,10 @@ fn center_at(piece: u32) -> vec2f {
     if (i % 4 == 0) { pixels[2 * pixel_count() + i / 4] = 0; }
     //#end
   }
+  //#if SHAPED
+  // The bounds of a tile are 4 x 4 numbers.
+  if (local < 16) { pixels[(4 * tile.y + local / 4) * (grid_size().x / 4) + 4 * tile.x + local % 4] = 0; }
+  //#end
   if (local == 0) { pixels[number_of(tile)] = 0; }
   if (local == 0 && group.x == 0) { pixels[list + tile_count()] = 0; }
 }

@@ -240,7 +240,7 @@ is_fast_pixel(plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && value_o
     pixels = prod(pixels_of(core, scene))
     10 * pixels <= core.largest_buffer && prod(pixel_tiles(core, scene)) <= 65535 || return false
     sides = sides_of(core, scene, plot)
-    return max(sides[1], sides[2]) <= LONGEST_SIDE - 1
+    return max(sides[1], sides[2]) <= 64
 end
 @noinline function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     is_shaped(core, scene, plot) && return SHAPED_AS_PIXELS
@@ -1301,7 +1301,7 @@ end
             plot = figure.plots[m]
             shares_with(core, scene, plot, k) || continue
             plot.way == SHAPED_AS_PIXELS && step != FIRST && continue
-            groups = cld(plot.selection.count, 64)
+            groups = cld(plot.selection.count, plot.way == SHAPED_AS_PIXELS ? 512 : 64)
             dispatch!(list, pipeline_for!(core, plot, KINDS[plot.kind], PIXELS_SHADER, pixel_features(core, plot) | step), plot.selection.test, min(groups, 65535), cld(groups, 65535))
         end
         if holder.way == SPREAD_AS_PIXELS
