@@ -15,8 +15,8 @@ if [ ! -f built ]; then
   done
   cd ..; touch built
 fi
-for round in 1 2; do for group in ${GROUPS_TO_TIME:-edges markers lines colored-lines space}; do
-  for v in $([ $round = 1 ] && echo main three shrink || echo shrink three main); do
+for round in 1 2; do for group in ${GROUPS_TO_TIME:-edges markers}; do
+  for v in $([ $round = 1 ] && echo ${VERSIONS:-main shrink} || echo ${VERSIONS:-main shrink} | tr ' ' '\n' | sort -r); do
     echo "== round $round, $group, $v, $(date +%H:%M:%S)"
     julia --project="$work/$v" "$here/times.jl" "$v" "$work/results.txt" "$group" || echo "$v | $group | FAILED" | tee -a "$work/results.txt"
   done
