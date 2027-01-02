@@ -407,11 +407,6 @@ const SAMPLE_PLACES = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125
 //#end
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
-  //#if HARD
-  //#if SAMPLES
-  out.mask = 15;
-  //#end
-  //#end
   //#if ROUND
   //#if SAMPLES
   // The program runs once for the pixel, and finds which of its four samples the circle covers.
