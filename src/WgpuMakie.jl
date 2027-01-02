@@ -114,14 +114,14 @@ end
 
 # Re-export public Makie symbols cleanly (matching WGLMakie/GLMakie ergonomics)
 for name in names(Makie; all = true)
-    if Base.isexported(Makie, name) && name !== :Button && name !== :Slider && name !== :Screen
+    if Base.isexported(Makie, name) && name !== :Button && name !== :Slider && name !== :Screen && name !== :data_limits
         @eval using Makie: $(name)
         @eval export $(name)
     end
 end
 
 export Screen, ScreenConfig
-public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimation, describe, part_name
+public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimation, describe, part_name, data_limits
 
 @setup_workload begin
     xs = Float32[0.0, 1.0, 2.0, 3.0]
