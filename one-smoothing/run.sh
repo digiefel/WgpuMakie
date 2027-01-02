@@ -13,10 +13,11 @@ if [ ! -f built ]; then
   done
   cd ..; touch built
 fi
-for group in ${GROUPS_TO_TIME:-figures markers space small lines}; do for v in "gbaa pr184 0" "msaa-today pr184 1" "msaa-new msaa 1" "two-steps two 0"; do
+for group in ${GROUPS_TO_TIME:-thin figures markers space small lines}; do for v in "gbaa pr184 0" "msaa-today pr184 1" "msaa-new msaa 1" "two-steps two 0"; do
   set -- $v
   [ $group = lines ] && [ $1 = two-steps ] && continue   # 2D lines are drawn as today there
   echo "== $group, $1, $(date +%H:%M:%S)"
-  if [ $group = figures ]; then MSAA=$3 julia --project="$work/$2" "$here/figs-times.jl" "$1" "$work/figures.txt" || echo "$1 | figures | FAILED" | tee -a "$work/figures.txt"
+  if [ $group = thin ]; then THIN=1 MSAA=$3 julia --project="$work/$2" "$here/figs-times.jl" "$1" "$work/figures.txt" || echo "$1 | thin | FAILED" | tee -a "$work/figures.txt"
+  elif [ $group = figures ]; then MSAA=$3 julia --project="$work/$2" "$here/figs-times.jl" "$1" "$work/figures.txt" || echo "$1 | figures | FAILED" | tee -a "$work/figures.txt"
   else MSAA=$3 julia --project="$work/$2" "$here/times.jl" "$1" "$work/results.txt" "$group" || echo "$1 | $group | FAILED" | tee -a "$work/results.txt"; fi
 done; done
