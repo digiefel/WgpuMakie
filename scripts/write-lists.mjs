@@ -8,9 +8,9 @@ const site = new URL('..', import.meta.url), read = path => readFileSync(new URL
 const demos = readdirSync(new URL('demos/', site)).filter(name => existsSync(new URL(`demos/${name}/demo.json`, site)))
   .map(name => ({ name, ...JSON.parse(read(`demos/${name}/demo.json`)), files: readdirSync(new URL(`demos/${name}/`, site)).filter(file => file.startsWith('card.')).sort() })).sort((a, b) => a.place - b.place)
 writeFileSync(new URL('figures/demos.js', site), `export const DEMOS = ${JSON.stringify(demos, null, 2)}\n`)
-// The pages of the demos have files and figures of their own. The home page loads only their cards, and the pictures that it shows itself.
+// The pages of the demos and the page `pipeline` have files and figures of their own. The home page loads only their cards, and the pictures that it shows itself.
 const own = new Set(['index.html', 'site.css']), home = String(read('index.html'))
-const isLoaded = path => { const [folder, name, file] = path.split('/'); return folder === 'demos' ? file?.startsWith('card.') : !demos.some(demo => demo.name === name) || file === 'card.html' || home.includes(path) }
+const isLoaded = path => { const [folder, name, file] = path.split('/'); if (folder === 'figures' && name === 'pipeline') return false; return folder === 'demos' ? file?.startsWith('card.') : !demos.some(demo => demo.name === name) || file === 'card.html' || home.includes(path) }
 const follow = path => { if (own.has(path)) return; own.add(path); if (!path.startsWith('figures/')) for (const [, next] of String(read(path)).matchAll(/from '(\.[^']+)'/g)) follow(posix.join(posix.dirname(path), next)) }
 follow('start-page.js')
 own.delete('figures/sizes.js')

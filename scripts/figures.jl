@@ -17,8 +17,8 @@ function run_script(file)
 end
 for part in ARGS
     ## An array of another version of WgpuMakie can have the same file name, so nothing of the earlier figures may stay.
-    earlier = part == "home" ? setdiff(readdir(mkpath(FIGURES)), demos(), [basename(BUILT)]) : [part]
+    earlier = part == "home" ? setdiff(readdir(mkpath(FIGURES)), demos(), ["pipeline", basename(BUILT)]) : [part]
     foreach(name -> rm(joinpath(FIGURES, name); recursive = true, force = true), earlier)
-    part == "home" ? foreach(name -> run_script(joinpath(@__DIR__, "$name.jl")), HOME) : run_script(joinpath(WEBSITE, "demos", part, "figures.jl"))
+    part == "home" ? foreach(name -> run_script(joinpath(@__DIR__, "$name.jl")), HOME) : run_script(joinpath(WEBSITE, folder_of(part), "figures.jl"))
     mark_built(part)
 end

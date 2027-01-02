@@ -6,7 +6,7 @@
 #     $PKG/src/viewer ──▶ $PKG/gen/core/build.jl ──▶ the web viewer ───────┐
 #                                                 └─▶ the viewer for files ─┴─▶ scripts/*.jl, demos/*/figures.jl ──▶ figures
 #
-# It makes only the figures whose code has changed since the last build: those of the home page, or those of one demo. `scripts/parts.jl` finds them.
+# It makes only the figures whose code has changed since the last build: those of the home page, of the page `pipeline`, or of one demo. `scripts/parts.jl` finds them.
 # `rm -r figures` makes the next build start from nothing.
 #
 # To see the page, serve the folder, for example with `python3 -m http.server`. A computer without a graphics card needs a Vulkan driver
@@ -44,4 +44,5 @@ if [ -n "$parts" ]; then
   # shellcheck disable=SC2086 # Each word is a part.
   julia --project="$WEBSITE/scripts" "$WEBSITE/scripts/figures.jl" $parts
 fi
+node "$WEBSITE/pipeline/check.mjs"
 node "$WEBSITE/scripts/write-lists.mjs"
