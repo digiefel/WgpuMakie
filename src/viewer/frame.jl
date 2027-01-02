@@ -392,7 +392,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
                 features = features & ~CURVES | SOLID
             else
                 features |= HARD
-                features & (RIM | CURVES | DASHES) == 0 && core.samples == 1 && is_round(core, plot) && (features |= ROUND)
+                features & (RIM | CURVES | DASHES) == 0 && is_round(core, plot) && (features |= ROUND)
                 ## The distance to the outline tells where the edges are.
                 features & CURVES != 0 && (features |= RIM)
             end
