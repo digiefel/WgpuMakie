@@ -80,10 +80,8 @@ fn inner_side(triangle: u32) -> u32 {
   out.point = i;
   //#end
   //#if EDGES
-  out.near[given.corner % 3] = 1;
-  // The side between the two triangles of a rectangle is no edge, so each pixel is as far from it as it can be.
-  let inner = inner_side(given.corner / 3);
-  if (inner < 3) { out.near[inner] = 1; }
+  // The side between the two triangles of a rectangle is no edge, so each pixel is as far from it as it can be. Direct3D can't write to an entry of `near` by its number.
+  out.near = vec3f((vec3u(0, 1, 2) == vec3u(given.corner % 3)) | (vec3u(0, 1, 2) == vec3u(inner_side(given.corner / 3))));
   //#end
   return out;
 }

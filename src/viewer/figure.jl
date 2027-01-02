@@ -1033,9 +1033,8 @@ function read_change!(core::At{Core}, r::At{Reader}, count::Int)
         elseif field == name"attributes"
             for _ in 1:map!(r)
                 name = name!(r)
-                ## The new points can have several heights.
-                name == name"position" && (plot.is_flat = false)
                 read_attribute!(plot, KINDS[plot.kind], r, name)
+                name == name"position" && forget_height!(core, plot)
             end
         elseif field == name"parameters"
             ## The step and the painters of a plot all have the same parameters. The buffers get them with the next frame.
@@ -1105,6 +1104,13 @@ end
         key(attribute) == name && return i
     end
     return 0
+end
+# The new points of a plot can have several heights, unless they have only x and y.
+function forget_height!(core::At{Core}, plot::At{Plot})
+    i = KINDS[plot.kind].roles.position
+    plot.is_flat = plot.is_flat && has_array(plot, i) && array_of(core, plot, i).source.width == 2
+    plot.plane = (0.0f0, plot.plane[2])
+    return nothing
 end
 function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt32)
     i = find_attribute(kind, name)
