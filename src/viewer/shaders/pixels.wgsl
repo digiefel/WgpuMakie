@@ -113,7 +113,8 @@ fn center_at(piece: u32) -> vec2f {
 fn cell_side() -> i32 {
   let radii = radii_of();
   let radius = min(radii.x, radii.y);
-  return select(select(2, 4, radius >= 5.7), 8, radius >= 11.4);
+  // A cell of n x n pixels is covered whole if the centers of its pixels are, which lie at most (n - 0.5) * sqrt(2) from the center of the marker.
+  return select(select(2, 4, radius >= 4.96), 8, radius >= 10.61);
 }
 fn tile_side() -> i32 { return min(4 * cell_side(), 16); }
 fn index_in(place: vec2u, side: i32) -> u32 {

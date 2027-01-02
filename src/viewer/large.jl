@@ -245,7 +245,7 @@ end
 @noinline function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
     if is_shaped(core, scene, plot)
         ## Wide enough to cover a cell of 2 x 2 pixels wherever it lies.
-        return minimum(sides_of(core, scene, plot)) * value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.filled) < 5.7 ? SHAPED_AS_PIXELS : COVERED_AS_PIXELS
+        return minimum(sides_of(core, scene, plot)) * value_of(plot, KINDS[plot.kind], KINDS[plot.kind].roles.filled) < 4.26 ? SHAPED_AS_PIXELS : COVERED_AS_PIXELS
     end
     is_fast_pixel(plot) && features_of(core, plot, ALL_PIECES) & SOLID != 0 || return ALL_PIECES
     count = count_pieces(core, plot)
@@ -729,7 +729,7 @@ farthest_pipeline!(core::At{Core}, features::Features = Features(0)) =
     is_line = plot.way == WITH_FEWER_POINTS
     layout = is_line ? LAYOUT_LINE : 0x00
     is_dense_line(plot) && (layout |= LAYOUT_DENSE)
-    plot.way == IN_PARTS && is_sorted(plot) && (layout |= LAYOUT_SORTED)
+    (plot.way == IN_PARTS && is_sorted(plot) || plot.way == COVERED_AS_PIXELS) && (layout |= LAYOUT_SORTED)
     (is_line || (plot.way == IN_PARTS && (with_boxes(core, plot, Features(0)) & BLOCKS) != 0)) && (layout |= LAYOUT_BOXES)
     (pixels == 0 || plot.way in (SMALL_AS_PIXELS, COVERED_AS_PIXELS)) && (layout |= LAYOUT_LIST)
     (pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks) && (layout |= LAYOUT_PIXELS)
@@ -816,6 +816,7 @@ end
     if is_as_pixels(plot)
         bind_selection!(core, plot, kind, selection.test, PIXELS_SHADER, pixel_features(core, plot) | FIRST)
         plot.way == SMALL_AS_PIXELS && bind_selection!(core, plot, kind, selection.rest, kind.shader, features_of(core, plot) | LISTED)
+        plot.way == COVERED_AS_PIXELS && bind_selection!(core, plot, kind, selection.sort_group, kind.shader, sort_features(selection) | FIRST)
         plot.way == COVERED_AS_PIXELS && bind_selection!(core, plot, kind, selection.rest, kind.shader, features_of(core, plot) | LISTED | SHAPED)
     elseif plot.way == WITH_FEWER_POINTS
         selection.is_world = !along_axes(plot_to_picture(scene, plot))
@@ -1322,7 +1323,9 @@ end
         end
         for m in scene.plots
             plot = figure.plots[m]
-            plot.way in (SMALL_AS_PIXELS, COVERED_AS_PIXELS) && shares_with(core, scene, plot, k) && dispatch_lists!(core, plot.selection)
+            shares_with(core, scene, plot, k) || continue
+            plot.way == SMALL_AS_PIXELS && dispatch_lists!(core, plot.selection)
+            plot.way == COVERED_AS_PIXELS && sort_visible!(core, plot, KINDS[plot.kind])
         end
     end
     return nothing
