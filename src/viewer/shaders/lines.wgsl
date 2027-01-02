@@ -216,7 +216,13 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   //#if SAMPLES
   //#else
   // A line thinner than a pixel misses the centers of some pixels, which would leave holes in it. So it is drawn a pixel wide, and its edges say that it covers less.
+  //#if EDGES
+  // Only the pixels that the line covers whole.
+  if (width <= 1) { return out; }
+  width -= 0.9;
+  //#else
   if (width > 0) { width = max(width, 1); }
+  //#end
   //#end
   //#if NUMBERS
   // The user can point at a thin line too.
@@ -227,6 +233,9 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   let around = around_circle(select(corner, corner - 2, at_second), u32(plot.corners) - 2);
   let is_round = select(has_before, has_after, at_second) || plot.cap == 2;
   var reach = 0.5 * width * select(vec2f(f32(plot.cap == 1), 1), abs(around), is_round);
+  //#if EDGES
+  if (!is_round && plot.cap != 1) { reach.x = -0.5; }
+  //#end
   out.across = side * reach.y / max(0.5 * own_width, 1e-4);
   var pixel = mix(from_px, to_px, share) + along * select(-reach.x, reach.x, at_second) + across * side * reach.y;
   //#else
@@ -390,11 +399,7 @@ fn edges_of_dashes(in: Corner) -> f32 {
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
   //#if EDGES
-  //#if SOLID
-  let edges = edges_across(in.across, dpdx(in.across), dpdy(in.across));
-  //#else
-  let edges = edges_of_dashes(in);
-  //#end
+  let edges = 254.0 / 255;
   //#end
   var given: vec4f;
   //#if VALUES
@@ -410,7 +415,15 @@ fn edges_of_dashes(in: Corner) -> f32 {
   //#else
   var share = share_of(in);
   //#if HARD
-  if (uses(HARD)) { if (share < 0.5) { discard; } share = 1; }
+  var least = 0.5;
+  //#if EDGES
+  least = 0.999;
+  //#end
+  if (uses(HARD)) { if (share < least) { discard; } share = 1; }
+  //#end
+  //#if SEE_THROUGH
+  // The first step has drawn the pixels that the line covers whole.
+  if (COVERS && share >= 0.999) { discard; }
   //#end
   color.a *= share;
   //#if PAINTED

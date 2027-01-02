@@ -340,7 +340,7 @@ function choose_ways!(core::At{Core}, figure::At{Figure})
     fewest = core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE
     is_needed = false
     for plot in figure.plots
-        is_needed |= plot.exists && (is_fast_pixel(plot) || plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
+        is_needed |= plot.exists && (is_fast_pixel(plot) || plot.way != ALL_PIECES || plot.ordering > 0 || plot.has_layers || in_two_steps(core, plot) || count_pieces(core, plot) + 1 >= fewest || KINDS[plot.kind].pieces == EACH_PLACE)
     end
     is_needed || return nothing
     for group in figure.groups
@@ -360,7 +360,7 @@ end
 
 # Decide it for the plots of a group, which are in the order of drawing.
 @noinline function choose_group_ways!(core::At{Core}, figure::At{Figure}, group::Group, plots::List{Int})
-    in_parts = as_pixels = reverses = goes_under = false
+    in_parts = as_pixels = reverses = goes_under = two_steps = false
     for k in plots
         plot = figure.plots[k]
         scene = figure.scenes[plot.scene]
@@ -375,11 +375,12 @@ end
             reverses = true
         end
         goes_under |= can_go_under(core, plot)
+        two_steps |= in_two_steps(core, plot)
     end
     ## A graphics card may round the same depth in another way when it computes a marker than when it draws a line. Layers are exact.
-    layers = (in_parts || as_pixels || reverses || goes_under) && find_depths!(core, figure, plots)
+    layers = (in_parts || as_pixels || reverses || goes_under || two_steps) && find_depths!(core, figure, plots)
     in_parts = in_parts && keeps_order(core, figure, plots, layers)
-    layers &= in_parts || as_pixels || reverses || goes_under
+    layers &= in_parts || as_pixels || reverses || goes_under || two_steps
     if layers
         ## From the back to the front. A plot whose colors `draw_transparent!` mixes comes last, so it lies above the others at its depth.
         ranked = empty!(core.ranked)
