@@ -90,9 +90,9 @@
 #
 # ## Lines with fewer points
 #
-# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses. For that, the
-# color and the width have to be the same all along the line, and it can't have dashes, because they follow the
-# length through all points.
+# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses: it merges
+# points in a row that lie within half a pixel of a straight line. For that, the color and the width have to be the same all along the
+# line, and it can't have dashes, because they follow the length through all points.
 
 # ## Plots from the newest piece on
 #
@@ -571,9 +571,10 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 
 # ## What the computations need
 
-# Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
-const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 8 * 341
-const MOST_LISTED = 2^20             # as in `lists.wgsl`
+# Pieces are tested in groups of 1024, as in `lists.wgsl`.
+const TESTED = 1024
+# How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
+points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 2048, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -651,12 +652,10 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
-    ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
-    listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
-    buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
+    buffer!(list, selection.lists[1], has_list ? 4 * (1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE | READ_BACK)
+    buffer!(list, selection.blocks, 4 * numbers, STORAGE | READ_BACK)
     has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
     return true
 end
@@ -674,7 +673,6 @@ end
         rectangles = features_of(core, plot) | LISTED
         plot.way == SMALL_AS_PIXELS && group!(list, selection.rest, pipeline_for!(core, plot, kind, kind.shader, rectangles), resources!(core, plot, kind, rectangles))
     elseif plot.way == WITH_FEWER_POINTS
-        group!(list, selection.block_group, pipeline_for!(core, plot, kind, THINNING, BLOCKS), resources!(core, plot, kind, BLOCKS))
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
         tests = test_features(plot, features)
@@ -745,8 +743,7 @@ end
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
-        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
-        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, 64points_in_part(selection.count)))
         dispatch_lists!(core, selection)
     end
     return nothing

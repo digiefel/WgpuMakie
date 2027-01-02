@@ -458,13 +458,11 @@ function shader_text!(bytes::List{UInt8}, kind::At{<:Kind}, body::Constants{UInt
     features & PICTURE != 0 && text!(bytes, PICTURE_SIZE)
     text!(bytes, COMMON, features)
     text!(bytes, body, features)
-    ## The blocks of a line as they are, without the shader that makes them.
-    features & LIMITS != 0 && features & BLOCKS != 0 && text!(bytes, THINNING, LIMITS)
     features & TESTS != 0 && text!(bytes, features & MEASURES != 0 ? DISTANCES : features & SORTS != 0 ? SORTED : HIDDEN, features)
     return nothing
 end
 
-const COMPUTES = FIRST | SECOND | THIRD | TESTS | BLOCKS | CHOOSES | LIMITS
+const COMPUTES = FIRST | SECOND | THIRD | TESTS | CHOOSES | LIMITS
 # The parts of a shader that read an attribute, for a plot with these features. A shape that is drawn as plain triangles,
 # a circle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
@@ -496,7 +494,7 @@ end
 
 # The buffers that the core makes for a plot, and what a shader does with them: `stages` are the parts of a shader for drawing that read
 # it. `NO_ACCESS` stands for one that the shader lacks.
-@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER BLOCKS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER
+@enum BufferName::UInt8 LENGTHS_BUFFER LIST_BUFFER FARTHEST_BUFFER BITS_BUFFER PIXELS_BUFFER LIMITS_BUFFER DISTANCES_BUFFER
 struct AddedBuffer
     name::BufferName
     access::Access
@@ -510,7 +508,7 @@ function added_buffers(features::Features)
     return (
         features & COMPUTES != 0 ? writes(PIXELS_BUFFER, DOTS) : reads(PIXELS_BUFFER, DOTS, VERTEX | FRAGMENT),
         reads(LENGTHS_BUFFER, DASHES, VERTEX), writes(LENGTHS_BUFFER, lengths), reads(LIST_BUFFER, LISTED | THINNED | ORDERED, VERTEX),
-        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BLOCKS_BUFFER, BLOCKS), reads(BLOCKS_BUFFER, CHOOSES, COMPUTING), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
+        reads(FARTHEST_BUFFER, tests, COMPUTING), writes(FARTHEST_BUFFER, FINDS), writes(BITS_BUFFER, (features & DROPS == 0 ? tests : Features(0)) | CHOOSES | SORTS | SOME_LARGE), writes(LIST_BUFFER, SORTS | DROPS | MEASURES), writes(LIMITS_BUFFER, LIMITS), writes(DISTANCES_BUFFER, MEASURES),
     )
 end
 function name!(bytes::List{UInt8}, name::BufferName, features::Features)
@@ -524,8 +522,7 @@ function name!(bytes::List{UInt8}, name::BufferName, features::Features)
     name == BITS_BUFFER && features & SOME_LARGE != 0 && return text!(bytes, t"bits: array<atomic<u32>>")
     name == BITS_BUFFER && return text!(bytes, t"bits: array<u32>")
     name == DISTANCES_BUFFER && return text!(bytes, t"distances: array<atomic<u32>>")
-    name == LIMITS_BUFFER && return text!(bytes, t"limits: array<atomic<u32>>")
-    return text!(bytes, t"blocks: array<Block>")
+    return text!(bytes, t"limits: array<atomic<u32>>")
 end
 
 # Write the function that reads an attribute. If only some plots with the shader have it as an array, `bit` is its bit in `plot.has.y`. If only some give their

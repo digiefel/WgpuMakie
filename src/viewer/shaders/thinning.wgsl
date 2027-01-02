@@ -1,138 +1,72 @@
-// Choose the points to draw of a large line. A screen has only a few thousand pixels from one side to the other, so most points of such a
-// line change nothing.
+// Choose the points to draw of a large line. This is the way of Matplotlib's `path.simplify`: follow the line for as long as it stays within half a pixel of a
+// straight one. Such a *run* of points is drawn with at most four of them: the first, the last, and the two that are the farthest ahead and behind along the
+// straight line. The line through these four covers all between them, so it looks the same.
 //
-// The line is cut into *blocks* of 16 points in a row, and four blocks make a larger one, up to 4096 points. A block that is narrower than
-// half a pixel, from left to right or from the bottom to the top, is drawn with four points: its first and last, and the two at its ends in
-// the other direction. The line through the block covers all between these ends, so it looks the same. Any other block is cut
-// into its smaller ones, and of the smallest, all points are drawn.
+//       behind   first                        last     ahead
+//         ●───────●──────·────·──────·──────────●────────●          the points · are left out
 //
-//         │ highest point                    a block of 256 points, 0.3 pixels wide:
-//      ╷  │  ╷                               all its points lie on the line between
-//      │╷ │ ╷│                               the highest and the lowest one
-//      ││╷│╷││
-//      ╵│╵│╵│╵
-//       ╵ │ ╵
-//         │ lowest point
+// A run also goes on for as long as all its points are beyond the same side of the axis, where nothing shows. Then the first and the last point are enough.
 //
-// A flat end of the line can move by less than half the line's width: with all its points, the round joints of the last short segments
-// reach past the end, and with fewer points the end is where `cap` puts it.
-//
-// The blocks stay as long as the points do (`BLOCKS`). The choice is new for each zoom or pan (`CHOOSES`).
+// The graphics card follows many parts of the line at once. A run ends where its part does, so each part adds a few points. But a part takes time for each of its
+// points in turn, and the next line waits for it. So a line has about 4000 parts, and each has 64 to 512 points: see `points_in_part` in `large.jl`.
 
-// A block in the buffer. The box around ten million points would take much memory, so there are only the numbers of the points at its ends, counted from the start of
-// the 4096 points: the left and the right one, and the lower and the upper one, each in 12 bits.
-struct Block { x: u32, y: u32 }
-// The highest bit of `x` says that a point of the block is missing, which cuts the line, and the next one that all are.
-const GAP = 0x80000000u;
-const EMPTY = 0x40000000u;
-struct Box {
-  // The box around the points, without those that are missing.
-  low: vec2f,
-  high: vec2f,
-  // The numbers of the points at the left, the right, the lower and the upper end.
-  ends: vec4u,
-  has_gap: bool,
-}
-// `block` is one of the 4096 points from `start` on.
-fn box_of(block: Block, start: u32) -> Box {
-  let has_gap = (block.x & GAP) != 0;
-  let ends = start + vec4u(block.x & 4095, (block.x >> 12) & 4095, block.y & 4095, block.y >> 12);
-  if ((block.x & EMPTY) != 0) { return Box(vec2f(1e38), vec2f(-1e38), ends, has_gap); }
-  return Box(vec2f(position_at(ends.x).x, position_at(ends.z).y), vec2f(position_at(ends.y).x, position_at(ends.w).y), ends, has_gap);
-}
-// Of 4096 points: 256 blocks of 16, then 64 of 64, 16 of 256, 4 of 1024 and one of all.
-const POINTS = 4096u;
-const BLOCKS_EACH = 341u;
-// Where the blocks of 16 * 4^level points begin.
-fn level_start(level: u32) -> u32 { return (1024u - (1024u >> (2 * level))) / 3; }
+fn points_in_part() -> u32 { return clamp(1u << firstLeadingBit(max(position_count() / 2048, 1)), 64, LONGEST_PART); }
+const LONGEST_PART = 512u;
+const HALF_PIXEL = 0.5;
 
-//#if BLOCKS
-fn joined(a: Box, b: Box) -> Box {
-  let lower = b.low < a.low;
-  let higher = b.high > a.high;
-  let ends = select(a.ends, b.ends, vec4<bool>(lower.x, higher.x, lower.y, higher.y));
-  return Box(select(a.low, b.low, lower), select(a.high, b.high, higher), ends, a.has_gap || b.has_gap);
-}
-fn block_of(box: Box) -> Block {
-  let ends = box.ends & vec4u(4095);
-  return Block(ends.x | (ends.y << 12) | select(0u, GAP, box.has_gap) | select(0u, EMPTY, box.low.x > box.high.x), ends.z | (ends.w << 12));
+// Where a point is in pixels, counted from the middle of the axis. `large.jl` draws all points if the camera turns the line.
+var<private> scale: vec2f;
+var<private> origin: vec2f;
+fn pixel_of(i: u32) -> vec2f { return origin + scale * position_at(i).xy; }
+// The sides of the axis that the point is beyond, a bit for each, with room for the width of the line. A missing point is beyond none.
+fn sides_of(p: vec2f) -> u32 {
+  let edge = 0.5 * scene.size + 2 + scene.px * plot.width;
+  let low = p < -edge;
+  let high = p > edge;
+  return dot(vec4u(vec4<bool>(low, high)), vec4u(1, 2, 4, 8));
 }
 
-@compute @workgroup_size(256) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let start = POINTS * group.x;
-  let own = BLOCKS_EACH * group.x;
-  var box = Box(vec2f(1e38), vec2f(-1e38), vec4u(0), false);
-  for (var i = start + 16 * local; i < min(start + 16 * local + 16, position_count()); i++) {
-    let p = position_at(i);
-    if (is_point(p)) { box = joined(box, Box(p.xy, p.xy, vec4u(i), false)); } else { box.has_gap = true; }
-  }
-  blocks[own + local] = block_of(box);
-  var count = 256u;
-  var first = own;
-  while (count > 1) {
-    storageBarrier();
-    let next = first + count;
-    count = count / 4;
-    if (local < count) {
-      let from_block = first + 4 * local;
-      box = box_of(blocks[from_block], start);
-      for (var i = 1u; i < 4; i++) { box = joined(box, box_of(blocks[from_block + i], start)); }
-      blocks[next + local] = block_of(box);
+var<private> chosen: array<u32, LONGEST_PART / 32>;
+fn choose(i: u32) { chosen[(i % points_in_part()) / 32] |= 1u << (i % 32); }
+
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
+  let part = points_in_part();
+  let start = part * (64 * group.x + local);
+  if (start >= position_count()) { return; }
+  let end = min(start + part, position_count()) - 1;
+  origin = 0.5 * scene.size * to_clip(vec3f(0)).xy;
+  scale = 0.5 * scene.size * vec2f((scene.to_clip[u32(plot.space)] * plot.model[0]).x, (scene.to_clip[u32(plot.space)] * plot.model[1]).y);
+  var first = start;
+  while (first < end) {
+    let from_place = pixel_of(first);
+    var sides = sides_of(from_place);
+    // The direction of the straight line, which has the length 1, once a point is far enough from the first one to give it.
+    var direction = vec2f(0);
+    var is_straight = is_point(position_at(first));
+    var last = first;
+    var ahead = first;
+    var behind = first;
+    var most = 0f;
+    var least = 0f;
+    for (var i = first + 1; i <= end; i++) {
+      let place = pixel_of(i);
+      sides &= sides_of(place);
+      if (is_straight) {
+        let step = place - from_place;
+        if (all(direction == vec2f(0)) && dot(step, step) > HALF_PIXEL * HALF_PIXEL) { direction = normalize(step); }
+        is_straight = is_point(position_at(i)) && abs(direction.x * step.y - direction.y * step.x) <= HALF_PIXEL;
+        let along = dot(direction, step);
+        if (is_straight && along > most) { most = along; ahead = i; }
+        if (is_straight && along < least) { least = along; behind = i; }
+      }
+      if (!is_straight && sides == 0) { break; }
+      last = i;
     }
-    first = next;
+    choose(first);
+    if (is_straight || sides == 0) { choose(ahead); choose(behind); }
+    // A run of one point ends here, and the next one begins with the next point.
+    first = max(last, first + 1);
   }
+  choose(end);
+  for (var k = 0u; k < part / 32; k++) { bits[start / 32 + k] = chosen[k]; }
 }
-//#end
-
-//#if CHOOSES
-const NARROW = 0.5;
-// The part of the line that shows, with room for the width of the line, and the pixels of a unit of the data. `large.jl` draws all points
-// if the camera turns the line.
-struct Shown {
-  low: vec2f,
-  high: vec2f,
-  scale: vec2f,
-}
-fn shown_part() -> Shown {
-  let origin = to_clip(vec3f(0)).xy;
-  let unit = vec2f((scene.to_clip[u32(plot.space)] * plot.model[0]).x, (scene.to_clip[u32(plot.space)] * plot.model[1]).y);
-  let edge = 1 + 2 * (2 + scene.px * plot.width) / scene.size;
-  let a = (-edge - origin) / unit;
-  let b = (edge - origin) / unit;
-  return Shown(min(a, b), max(a, b), 0.5 * scene.size * abs(unit));
-}
-
-// The bits of the 32 points from `start` on, if the point `i` is one of them.
-fn bit_of(i: u32, start: u32) -> u32 { return select(0u, 1u << (i - start), i >= start && i < start + 32); }
-
-// The bits of the 16 points in the smallest block `leaf`, for the word of 32 points that begins at `start`.
-fn chosen(leaf: u32, start: u32, shown: Shown) -> u32 {
-  let own = BLOCKS_EACH * (leaf / 256);
-  let place = leaf % 256;
-  let last_point = position_count() - 1;
-  for (var level = 4i; level >= 0; level--) {
-    let box = box_of(blocks[own + level_start(u32(level)) + (place >> (2 * u32(level)))], POINTS * (leaf / 256));
-    let size = 16u << (2 * u32(level));
-    let first = (16 * leaf) & ~(size - 1);
-    let ends = bit_of(first, start) | bit_of(min(first + size - 1, last_point), start);
-    // The line between two points of a block stays inside its box.
-    if (any(box.low > shown.high) || any(box.high < shown.low)) { return ends; }
-    let narrow = (box.high - box.low) * shown.scale < vec2f(NARROW);
-    if (!box.has_gap && narrow.x) { return ends | bit_of(box.ends.z, start) | bit_of(box.ends.w, start); }
-    if (!box.has_gap && narrow.y) { return ends | bit_of(box.ends.x, start) | bit_of(box.ends.y, start); }
-  }
-  // All points of the block.
-  let points = min(16u, last_point + 1 - 16 * leaf);
-  return ((1u << points) - 1) << (16 * leaf - start);
-}
-
-@compute @workgroup_size(32) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
-  let word = 32 * group.x + local;
-  let start = 32 * word;
-  let shown = shown_part();
-  var chosen_points = 0u;
-  if (start < position_count()) { chosen_points = chosen(2 * word, start, shown); }
-  if (start + 16 < position_count()) { chosen_points |= chosen(2 * word + 1, start, shown); }
-  bits[word] = chosen_points;
-}
-//#end
