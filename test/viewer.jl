@@ -1688,6 +1688,14 @@ end
     end
 end
 
+@testset "A line above markers at several heights stays above them, whatever smooths their edges" for aaa in (true, false)
+    fig, scene = pixels_scene()
+    scatter!(scene, [Point3f(x, 50, -isodd(i)) for (i, x) in enumerate(10:10:90)]; color = 1:9, markersize = 30)
+    lines!(scene, [0, 100], [50, 50]; color = :red, linewidth = 6)
+    frame = picture(fig; aaa)
+    @test all(x -> is_color(frame[x, 50], :red), 10:10:90)
+end
+
 @testset "A bar keeps its sharp corners" begin
     fig, scene = pixels_scene()
     poly!(scene, Rect2f(20, 30, 40, 50); color = :blue)

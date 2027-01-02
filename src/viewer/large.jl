@@ -305,16 +305,38 @@ hides(core::At{Core}, plot::At{Plot}) = !uses_newest(plot) && !is_soft(core, plo
 # where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
 # shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
 is_soft(core::At{Core}, plot::At{Plot}) = plot.blends_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && !uses_newest(plot)
-# Find the lines that lie in a plane across the view, all at one depth.
+# Find the lines that lie in a plane across the view, all at one depth, where the order of drawing says what lies behind them. It doesn't if something in the same group of
+# scenes has several depths and mixes its colors, such as markers with `aaa`: these are drawn after all others, so the line is then sorted with them.
 function find_level_lines!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
         plot.exists || continue
-        is_level = plot.is_flat && flat_depth(figure.scenes[plot.scene], plot) >= 0
+        set_level!(plot, plot.is_flat && flat_depth(figure.scenes[plot.scene], plot) >= 0)
         shows_edges = !are_tiles(core, plot)
-        plot.changed |= is_level != plot.is_level || shows_edges != plot.shows_edges
-        plot.is_level, plot.shows_edges = is_level, shows_edges
+        plot.changed |= shows_edges != plot.shows_edges
+        plot.shows_edges = shows_edges
+    end
+    for group in figure.groups
+        mixes_depths(core, figure, group) || continue
+        for plot in figure.plots
+            plot.exists && KINDS[plot.kind].pieces == EACH_SEGMENT || continue
+            scene = figure.scenes[plot.scene]
+            scene.group == group.scene && is_in(group, scene, plot) && set_level!(plot, false)
+        end
     end
     return nothing
+end
+function set_level!(plot::At{Plot}, is_level::Bool)
+    plot.changed |= is_level != plot.is_level
+    plot.is_level = is_level
+    return nothing
+end
+function mixes_depths(core::At{Core}, figure::At{Figure}, group::Group)
+    for plot in figure.plots
+        plot.exists && !plot.is_level && !covers(plot) && !sums(plot) && KINDS[plot.kind].pieces != EACH_STRING || continue
+        scene = figure.scenes[plot.scene]
+        scene.group == group.scene && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
+    end
+    return false
 end
 # Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`. Between two soft edges, the background
 # would show. `FastPixel()` asks for hard edges.
