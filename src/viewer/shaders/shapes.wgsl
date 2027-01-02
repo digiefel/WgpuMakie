@@ -400,13 +400,21 @@ fn fill_color(in: Corner) -> vec4f {
 }
 
 //#if ROUND
+//#if SAMPLES
+// Where the four samples lie, seen from the center of the pixel. WebGPU gives them these places on every graphics card.
 const SAMPLE_PLACES = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(-0.375, 0.125), vec2f(0.125, 0.375));
+//#end
 //#end
 @fragment fn fs(in: Corner) -> Painted {
   var out: Painted;
+  //#if HARD
+  //#if SAMPLES
+  out.mask = 15;
+  //#end
+  //#end
   //#if ROUND
   //#if SAMPLES
-  // Which of the four samples of the pixel the circle covers. Their places are the same on all graphics cards.
+  // The program runs once for the pixel, and finds which of its four samples the circle covers.
   out.mask = 0;
   for (var k = 0u; k < 4; k++) {
     let away = (in.at.xy + SAMPLE_PLACES[k] - in.circle.xy) * in.circle.zw;

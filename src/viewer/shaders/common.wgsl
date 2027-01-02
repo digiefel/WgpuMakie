@@ -314,9 +314,9 @@ struct Painted {
   //#if DEPTH
   @builtin(frag_depth) depth: f32,
   //#end
-  //#if ROUND
+  //#if HARD
   //#if SAMPLES
-  // Which samples of the pixel the circle covers.
+  // Which of the four samples of the pixel get the color.
   @builtin(sample_mask) mask: u32,
   //#end
   //#end
