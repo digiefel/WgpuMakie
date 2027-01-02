@@ -1,0 +1,435 @@
+warm up | points | 1000 | none | 1.75 | 1.51 | 43
+warm up | points | 1000 | aaa | 1.59 | 1.34 | 43
+warm up | points | 1000 | gbaa | 2.78 | 2.15 | 65
+warm up | points | 1000 | fxaa | 2.21 | 1.6 | 65
+warm up | points | 1000 | msaa | 1.52 | 1.45 | 192
+scatter 2D walk | points | 1000 | none | 1.63 | 1.4 | 43
+scatter 2D walk | points | 1000 | aaa | 1.62 | 1.22 | 43
+scatter 2D walk | points | 1000 | gbaa | 2.89 | 2.23 | 65
+scatter 2D walk | points | 1000 | fxaa | 2.51 | 1.55 | 65
+scatter 2D walk | points | 1000 | msaa | 1.43 | 1.33 | 192
+scatter 2D anywhere | points | 1000 | none | 1.4 | 1.33 | 43
+scatter 2D anywhere | points | 1000 | aaa | 1.45 | 1.4 | 43
+scatter 2D anywhere | points | 1000 | gbaa | 3.09 | 2.08 | 65
+scatter 2D anywhere | points | 1000 | fxaa | 2.35 | 1.59 | 65
+scatter 2D anywhere | points | 1000 | msaa | 1.42 | 1.27 | 192
+lines 2D walk | points | 1000 | none | 1.55 | 1.42 | 43
+lines 2D walk | points | 1000 | aaa | 1.37 | 1.33 | 43
+lines 2D walk | points | 1000 | gbaa | 3.24 | 2.08 | 65
+lines 2D walk | points | 1000 | fxaa | 2.51 | 2.15 | 65
+lines 2D walk | points | 1000 | msaa | 1.53 | 1.35 | 192
+lines 2D anywhere | points | 1000 | none | 1.47 | 1.22 | 43
+lines 2D anywhere | points | 1000 | aaa | 1.49 | 1.37 | 43
+lines 2D anywhere | points | 1000 | gbaa | 4.9 | 3.49 | 65
+lines 2D anywhere | points | 1000 | fxaa | 4.86 | 4.73 | 65
+lines 2D anywhere | points | 1000 | msaa | 1.59 | 1.5 | 192
+scatter 3D anywhere | points | 1000 | none | 0.64 | 0.606 | 43
+scatter 3D anywhere | points | 1000 | aaa | 1.08 | 0.807 | 43
+scatter 3D anywhere | points | 1000 | gbaa | 1.91 | 1.47 | 64
+scatter 3D anywhere | points | 1000 | fxaa | 1.8 | 1.32 | 65
+scatter 3D anywhere | points | 1000 | msaa | 0.607 | 0.448 | 192
+lines 3D walk | points | 1000 | none | 0.629 | 0.577 | 43
+lines 3D walk | points | 1000 | aaa | 1.07 | 0.799 | 43
+lines 3D walk | points | 1000 | gbaa | 1.36 | 1.18 | 64
+lines 3D walk | points | 1000 | fxaa | 1.85 | 1.21 | 65
+lines 3D walk | points | 1000 | msaa | 0.607 | 0.496 | 192
+surface | triangles | 1000 | none | 1.02 | 0.899 | 43
+surface | triangles | 1000 | aaa | 1.1 | 0.756 | 43
+surface | triangles | 1000 | gbaa | 2.36 | 1.73 | 65
+surface | triangles | 1000 | fxaa | 1.34 | 1.22 | 65
+surface | triangles | 1000 | msaa | 0.735 | 0.647 | 192
+cubes | triangles | 1000 | none | 1.12 | 0.965 | 43
+cubes | triangles | 1000 | aaa | 1.27 | 0.881 | 43
+cubes | triangles | 1000 | gbaa | 1.58 | 1.37 | 65
+cubes | triangles | 1000 | fxaa | 1.98 | 1.75 | 64
+cubes | triangles | 1000 | msaa | 1.25 | 1.13 | 192
+spheres | spheres | 1000 | none | 1.96 | 1.82 | 43
+spheres | spheres | 1000 | aaa | 1.85 | 1.73 | 43
+spheres | spheres | 1000 | gbaa | 2.7 | 2.6 | 65
+spheres | spheres | 1000 | fxaa | 2.87 | 2.79 | 65
+spheres | spheres | 1000 | msaa | 2.41 | 2.25 | 192
+band | triangles | 1000 | none | 1.46 | 1.36 | 43
+band | triangles | 1000 | aaa | 1.51 | 1.35 | 43
+band | triangles | 1000 | gbaa | 3.19 | 2.78 | 65
+band | triangles | 1000 | fxaa | 1.96 | 1.55 | 65
+band | triangles | 1000 | msaa | 1.53 | 1.3 | 192
+scatter 2D walk | points | 10000 | none | 1.51 | 1.37 | 43
+scatter 2D walk | points | 10000 | aaa | 1.64 | 1.47 | 43
+scatter 2D walk | points | 10000 | gbaa | 2.86 | 2.1 | 65
+scatter 2D walk | points | 10000 | fxaa | 2.71 | 2.27 | 65
+scatter 2D walk | points | 10000 | msaa | 1.56 | 1.32 | 192
+scatter 2D anywhere | points | 10000 | none | 1.36 | 1.25 | 43
+scatter 2D anywhere | points | 10000 | aaa | 1.75 | 1.42 | 43
+scatter 2D anywhere | points | 10000 | gbaa | 4.07 | 3.14 | 65
+scatter 2D anywhere | points | 10000 | fxaa | 3.59 | 2.93 | 65
+scatter 2D anywhere | points | 10000 | msaa | 1.62 | 1.33 | 192
+lines 2D walk | points | 10000 | none | 1.61 | 1.33 | 43
+lines 2D walk | points | 10000 | aaa | 1.71 | 1.4 | 43
+lines 2D walk | points | 10000 | gbaa | 3.04 | 2.27 | 65
+lines 2D walk | points | 10000 | fxaa | 2.8 | 2.23 | 65
+lines 2D walk | points | 10000 | msaa | 1.4 | 1.18 | 192
+lines 2D anywhere | points | 10000 | none | 2.42 | 2.33 | 43
+lines 2D anywhere | points | 10000 | aaa | 4.23 | 3.91 | 43
+lines 2D anywhere | points | 10000 | gbaa | 4.15 | 4.1 | 65
+lines 2D anywhere | points | 10000 | fxaa | 6.43 | 6.04 | 65
+lines 2D anywhere | points | 10000 | msaa | 4.01 | 3.9 | 192
+scatter 3D anywhere | points | 10000 | none | 0.685 | 0.568 | 43
+scatter 3D anywhere | points | 10000 | aaa | 1.45 | 0.868 | 43
+scatter 3D anywhere | points | 10000 | gbaa | 2.49 | 1.75 | 65
+scatter 3D anywhere | points | 10000 | fxaa | 2.44 | 1.74 | 65
+scatter 3D anywhere | points | 10000 | msaa | 0.788 | 0.646 | 192
+lines 3D walk | points | 10000 | none | 0.878 | 0.602 | 43
+lines 3D walk | points | 10000 | aaa | 1.26 | 0.805 | 43
+lines 3D walk | points | 10000 | gbaa | 1.47 | 1.11 | 65
+lines 3D walk | points | 10000 | fxaa | 1.67 | 1.22 | 65
+lines 3D walk | points | 10000 | msaa | 0.691 | 0.46 | 192
+surface | triangles | 10000 | none | 1.16 | 0.813 | 44
+surface | triangles | 10000 | aaa | 1.08 | 1.05 | 44
+surface | triangles | 10000 | gbaa | 2.19 | 2.01 | 65
+surface | triangles | 10000 | fxaa | 1.76 | 1.61 | 65
+surface | triangles | 10000 | msaa | 1.01 | 0.814 | 192
+cubes | triangles | 10000 | none | 1.45 | 1.22 | 43
+cubes | triangles | 10000 | aaa | 1.38 | 1.21 | 43
+cubes | triangles | 10000 | gbaa | 1.81 | 1.56 | 64
+cubes | triangles | 10000 | fxaa | 2.34 | 2.14 | 65
+cubes | triangles | 10000 | msaa | 2.05 | 1.91 | 192
+spheres | spheres | 10000 | none | 2.57 | 2.31 | 50
+spheres | spheres | 10000 | aaa | 2.47 | 2.3 | 51
+spheres | spheres | 10000 | gbaa | 3.52 | 3.45 | 72
+spheres | spheres | 10000 | fxaa | 3.74 | 3.66 | 72
+spheres | spheres | 10000 | msaa | 9.0 | 8.82 | 199
+band | triangles | 10000 | none | 1.7 | 1.5 | 43
+band | triangles | 10000 | aaa | 1.54 | 1.23 | 44
+band | triangles | 10000 | gbaa | 2.31 | 1.95 | 65
+band | triangles | 10000 | fxaa | 1.96 | 1.91 | 65
+band | triangles | 10000 | msaa | 1.54 | 1.42 | 192
+scatter 2D walk | points | 100000 | none | 1.69 | 1.4 | 44
+scatter 2D walk | points | 100000 | aaa | 3.09 | 1.91 | 93
+scatter 2D walk | points | 100000 | gbaa | 2.76 | 2.13 | 66
+scatter 2D walk | points | 100000 | fxaa | 2.65 | 2.07 | 66
+scatter 2D walk | points | 100000 | msaa | 1.95 | 1.84 | 193
+scatter 2D anywhere | points | 100000 | none | 1.65 | 1.54 | 44
+scatter 2D anywhere | points | 100000 | aaa | 2.57 | 2.48 | 93
+scatter 2D anywhere | points | 100000 | gbaa | 3.78 | 3.6 | 66
+scatter 2D anywhere | points | 100000 | fxaa | 5.72 | 5.5 | 66
+scatter 2D anywhere | points | 100000 | msaa | 2.96 | 2.82 | 193
+lines 2D walk | points | 100000 | none | 2.44 | 1.77 | 52
+lines 2D walk | points | 100000 | aaa | 2.52 | 2.21 | 101
+lines 2D walk | points | 100000 | gbaa | 3.21 | 2.76 | 74
+lines 2D walk | points | 100000 | fxaa | 3.48 | 2.93 | 74
+lines 2D walk | points | 100000 | msaa | 2.75 | 2.41 | 201
+lines 2D anywhere | points | 100000 | none | 21.2 | 20.9 | 52
+lines 2D anywhere | points | 100000 | aaa | 23.3 | 22.9 | 101
+lines 2D anywhere | points | 100000 | gbaa | 22.2 | 21.9 | 74
+lines 2D anywhere | points | 100000 | fxaa | 23.2 | 21.4 | 74
+lines 2D anywhere | points | 100000 | msaa | 37.1 | 36.2 | 201
+scatter 3D anywhere | points | 100000 | none | 1.35 | 1.19 | 45
+scatter 3D anywhere | points | 100000 | aaa | 2.79 | 2.27 | 115
+scatter 3D anywhere | points | 100000 | gbaa | 2.72 | 2.25 | 66
+scatter 3D anywhere | points | 100000 | fxaa | 3.05 | 2.75 | 66
+scatter 3D anywhere | points | 100000 | msaa | 2.37 | 2.24 | 193
+lines 3D walk | points | 100000 | none | 2.02 | 1.8 | 53
+lines 3D walk | points | 100000 | aaa | 1.53 | 1.5 | 115
+lines 3D walk | points | 100000 | gbaa | 2.33 | 2.29 | 74
+lines 3D walk | points | 100000 | fxaa | 2.32 | 2.25 | 74
+lines 3D walk | points | 100000 | msaa | 2.44 | 2.35 | 201
+surface | triangles | 100000 | none | 1.31 | 1.15 | 46
+surface | triangles | 100000 | aaa | 1.25 | 1.11 | 46
+surface | triangles | 100000 | gbaa | 2.8 | 2.35 | 68
+surface | triangles | 100000 | fxaa | 1.84 | 1.74 | 68
+surface | triangles | 100000 | msaa | 1.52 | 1.41 | 195
+cubes | triangles | 100000 | none | 2.08 | 1.98 | 43
+cubes | triangles | 100000 | aaa | 2.08 | 2.02 | 43
+cubes | triangles | 100000 | gbaa | 2.06 | 1.94 | 65
+cubes | triangles | 100000 | fxaa | 3.54 | 3.19 | 65
+cubes | triangles | 100000 | msaa | 2.53 | 2.47 | 192
+spheres | spheres | 100000 | none | 3.69 | 3.55 | 53
+spheres | spheres | 100000 | aaa | 3.67 | 3.54 | 53
+spheres | spheres | 100000 | gbaa | 5.29 | 5.25 | 74
+spheres | spheres | 100000 | fxaa | 5.31 | 5.15 | 74
+spheres | spheres | 100000 | msaa | 17.6 | 17.1 | 201
+band | triangles | 100000 | none | 1.63 | 1.53 | 55
+band | triangles | 100000 | aaa | 1.84 | 1.66 | 104
+band | triangles | 100000 | gbaa | 2.74 | 2.41 | 77
+band | triangles | 100000 | fxaa | 2.31 | 2.06 | 77
+band | triangles | 100000 | msaa | 2.13 | 1.94 | 204
+scatter 2D walk | points | 300000 | none | 1.95 | 1.56 | 47
+scatter 2D walk | points | 300000 | aaa | 3.26 | 2.7 | 95
+scatter 2D walk | points | 300000 | gbaa | 3.39 | 2.92 | 68
+scatter 2D walk | points | 300000 | fxaa | 2.71 | 2.61 | 68
+scatter 2D walk | points | 300000 | msaa | 3.29 | 2.93 | 195
+scatter 2D anywhere | points | 300000 | none | 3.88 | 3.81 | 47
+scatter 2D anywhere | points | 300000 | aaa | 6.27 | 6.01 | 95
+scatter 2D anywhere | points | 300000 | gbaa | 5.21 | 5.09 | 68
+scatter 2D anywhere | points | 300000 | fxaa | 7.08 | 6.89 | 68
+scatter 2D anywhere | points | 300000 | msaa | 5.22 | 4.77 | 195
+lines 2D walk | points | 300000 | none | 3.04 | 2.71 | 56
+lines 2D walk | points | 300000 | aaa | 3.83 | 3.26 | 105
+lines 2D walk | points | 300000 | gbaa | 4.08 | 3.86 | 78
+lines 2D walk | points | 300000 | fxaa | 4.32 | 3.82 | 78
+lines 2D walk | points | 300000 | msaa | 3.64 | 3.32 | 205
+lines 2D anywhere | points | 300000 | none | 33.5 | 33.3 | 56
+lines 2D anywhere | points | 300000 | aaa | 37.5 | 36.9 | 105
+lines 2D anywhere | points | 300000 | gbaa | 34.8 | 33.9 | 78
+lines 2D anywhere | points | 300000 | fxaa | 34.4 | 34.1 | 78
+lines 2D anywhere | points | 300000 | msaa | 62.4 | 62.0 | 205
+scatter 3D anywhere | points | 300000 | none | 2.65 | 2.56 | 48
+scatter 3D anywhere | points | 300000 | aaa | 5.04 | 4.94 | 120
+scatter 3D anywhere | points | 300000 | gbaa | 3.25 | 3.22 | 69
+scatter 3D anywhere | points | 300000 | fxaa | 3.73 | 3.57 | 69
+scatter 3D anywhere | points | 300000 | msaa | 4.26 | 4.22 | 197
+lines 3D walk | points | 300000 | none | 2.81 | 2.65 | 57
+lines 3D walk | points | 300000 | aaa | 2.94 | 2.93 | 120
+lines 3D walk | points | 300000 | gbaa | 3.15 | 2.97 | 79
+lines 3D walk | points | 300000 | fxaa | 3.02 | 3.0 | 79
+lines 3D walk | points | 300000 | msaa | 3.32 | 3.1 | 206
+surface | triangles | 300000 | none | 1.65 | 1.46 | 52
+surface | triangles | 300000 | aaa | 1.65 | 1.56 | 52
+surface | triangles | 300000 | gbaa | 3.05 | 2.69 | 73
+surface | triangles | 300000 | fxaa | 2.91 | 2.06 | 74
+surface | triangles | 300000 | msaa | 2.02 | 1.84 | 201
+cubes | triangles | 300000 | none | 3.24 | 2.88 | 43
+cubes | triangles | 300000 | aaa | 3.13 | 3.11 | 43
+cubes | triangles | 300000 | gbaa | 2.55 | 2.46 | 65
+cubes | triangles | 300000 | fxaa | 4.72 | 4.54 | 65
+cubes | triangles | 300000 | msaa | 3.92 | 3.76 | 192
+spheres | spheres | 300000 | none | 5.17 | 4.98 | 57
+spheres | spheres | 300000 | aaa | 5.29 | 5.03 | 58
+spheres | spheres | 300000 | gbaa | 7.06 | 6.98 | 79
+spheres | spheres | 300000 | fxaa | 6.87 | 6.77 | 79
+spheres | spheres | 300000 | msaa | 27.7 | 26.0 | 206
+band | triangles | 300000 | none | 1.64 | 1.59 | 65
+band | triangles | 300000 | aaa | 2.07 | 1.55 | 113
+band | triangles | 300000 | gbaa | 3.19 | 1.88 | 86
+band | triangles | 300000 | fxaa | 2.31 | 2.05 | 86
+band | triangles | 300000 | msaa | 2.22 | 2.02 | 213
+scatter 2D walk | points | 1000000 | none | 10.8 | 10.3 | 88
+scatter 2D walk | points | 1000000 | aaa | 6.55 | 5.29 | 104
+scatter 2D walk | points | 1000000 | gbaa | 11.9 | 11.1 | 109
+scatter 2D walk | points | 1000000 | fxaa | 11.4 | 11.1 | 109
+scatter 2D walk | points | 1000000 | msaa | 13.5 | 13.2 | 237
+scatter 2D anywhere | points | 1000000 | none | 10.1 | 9.63 | 88
+scatter 2D anywhere | points | 1000000 | aaa | 22.7 | 22.1 | 104
+scatter 2D anywhere | points | 1000000 | gbaa | 11.6 | 11.5 | 109
+scatter 2D anywhere | points | 1000000 | fxaa | 12.4 | 12.1 | 109
+scatter 2D anywhere | points | 1000000 | msaa | 13.3 | 12.8 | 236
+lines 2D walk | points | 1000000 | none | 5.54 | 5.18 | 70
+lines 2D walk | points | 1000000 | aaa | 6.86 | 6.79 | 119
+lines 2D walk | points | 1000000 | gbaa | 6.49 | 6.33 | 92
+lines 2D walk | points | 1000000 | fxaa | 6.57 | 6.37 | 92
+lines 2D walk | points | 1000000 | msaa | 6.29 | 6.13 | 219
+lines 2D anywhere | points | 1000000 | none | 90.1 | 86.1 | 70
+lines 2D anywhere | points | 1000000 | aaa | 93.1 | 89.4 | 119
+lines 2D anywhere | points | 1000000 | gbaa | 97.6 | 94.2 | 92
+lines 2D anywhere | points | 1000000 | fxaa | 93.3 | 92.7 | 92
+lines 2D anywhere | points | 1000000 | msaa | 150.0 | 143.0 | 219
+scatter 3D anywhere | points | 1000000 | none | 4.44 | 4.19 | 74
+scatter 3D anywhere | points | 1000000 | aaa | 17.1 | 16.7 | 137
+scatter 3D anywhere | points | 1000000 | gbaa | 5.26 | 5.04 | 96
+scatter 3D anywhere | points | 1000000 | fxaa | 5.39 | 5.02 | 96
+scatter 3D anywhere | points | 1000000 | msaa | 5.95 | 5.72 | 223
+lines 3D walk | points | 1000000 | none | 5.47 | 5.21 | 74
+lines 3D walk | points | 1000000 | aaa | 8.52 | 8.29 | 137
+lines 3D walk | points | 1000000 | gbaa | 5.88 | 5.79 | 96
+lines 3D walk | points | 1000000 | fxaa | 6.08 | 5.78 | 96
+lines 3D walk | points | 1000000 | msaa | 5.93 | 5.32 | 223
+surface | triangles | 1000000 | none | 2.35 | 2.26 | 73
+surface | triangles | 1000000 | aaa | 2.36 | 2.32 | 73
+surface | triangles | 1000000 | gbaa | 3.85 | 3.65 | 95
+surface | triangles | 1000000 | fxaa | 2.97 | 2.82 | 95
+surface | triangles | 1000000 | msaa | 3.62 | 3.51 | 222
+cubes | triangles | 1000000 | none | 4.49 | 4.2 | 44
+cubes | triangles | 1000000 | aaa | 4.52 | 4.25 | 44
+cubes | triangles | 1000000 | gbaa | 3.78 | 3.65 | 66
+cubes | triangles | 1000000 | fxaa | 6.17 | 5.66 | 66
+cubes | triangles | 1000000 | msaa | 5.54 | 5.31 | 193
+spheres | spheres | 1000000 | none | 10.2 | 9.84 | 74
+spheres | spheres | 1000000 | aaa | 10.3 | 10.1 | 75
+spheres | spheres | 1000000 | gbaa | 12.0 | 11.7 | 96
+spheres | spheres | 1000000 | fxaa | 11.6 | 11.4 | 96
+spheres | spheres | 1000000 | msaa | 53.6 | 51.8 | 223
+band | triangles | 1000000 | none | 1.95 | 1.8 | 98
+band | triangles | 1000000 | aaa | 2.16 | 1.87 | 147
+band | triangles | 1000000 | gbaa | 3.03 | 2.67 | 120
+band | triangles | 1000000 | fxaa | 2.4 | 2.08 | 120
+band | triangles | 1000000 | msaa | 2.98 | 2.57 | 247
+scatter 2D walk | points | 3000000 | none | 21.4 | 21.2 | 120
+scatter 2D walk | points | 3000000 | aaa | 20.7 | 19.1 | 128
+scatter 2D walk | points | 3000000 | gbaa | 22.9 | 22.4 | 142
+scatter 2D walk | points | 3000000 | fxaa | 22.6 | 22.3 | 142
+scatter 2D walk | points | 3000000 | msaa | 29.7 | 29.0 | 269
+scatter 2D anywhere | points | 3000000 | none | 17.3 | 16.5 | 120
+scatter 2D anywhere | points | 3000000 | aaa | 55.7 | 54.7 | 128
+scatter 2D anywhere | points | 3000000 | gbaa | 18.9 | 18.4 | 142
+scatter 2D anywhere | points | 3000000 | fxaa | 18.6 | 17.8 | 142
+scatter 2D anywhere | points | 3000000 | msaa | 21.2 | 20.3 | 269
+lines 2D walk | points | 3000000 | none | 10.8 | 10.3 | 103
+lines 2D walk | points | 3000000 | aaa | 13.3 | 12.9 | 152
+lines 2D walk | points | 3000000 | gbaa | 12.0 | 11.6 | 125
+lines 2D walk | points | 3000000 | fxaa | 12.1 | 11.7 | 125
+lines 2D walk | points | 3000000 | msaa | 12.0 | 11.7 | 252
+scatter 3D anywhere | points | 3000000 | none | 8.21 | 7.83 | 123
+scatter 3D anywhere | points | 3000000 | aaa | 43.4 | 43.0 | 186
+scatter 3D anywhere | points | 3000000 | gbaa | 8.95 | 8.33 | 145
+scatter 3D anywhere | points | 3000000 | fxaa | 8.95 | 8.65 | 144
+scatter 3D anywhere | points | 3000000 | msaa | 9.83 | 9.76 | 272
+lines 3D walk | points | 3000000 | none | 8.4 | 8.16 | 115
+lines 3D walk | points | 3000000 | aaa | 21.3 | 21.0 | 186
+lines 3D walk | points | 3000000 | gbaa | 8.88 | 8.4 | 137
+lines 3D walk | points | 3000000 | fxaa | 8.49 | 7.88 | 137
+lines 3D walk | points | 3000000 | msaa | 9.14 | 8.89 | 264
+surface | triangles | 3000000 | none | 3.9 | 3.75 | 133
+surface | triangles | 3000000 | aaa | 3.85 | 3.81 | 133
+surface | triangles | 3000000 | gbaa | 6.09 | 5.87 | 155
+surface | triangles | 3000000 | fxaa | 4.36 | 3.86 | 155
+surface | triangles | 3000000 | msaa | 7.17 | 7.11 | 282
+cubes | triangles | 3000000 | none | 8.31 | 8.05 | 47
+cubes | triangles | 3000000 | aaa | 8.7 | 7.96 | 47
+cubes | triangles | 3000000 | gbaa | 10.5 | 10.1 | 69
+cubes | triangles | 3000000 | fxaa | 9.85 | 9.18 | 69
+cubes | triangles | 3000000 | msaa | 10.6 | 10.1 | 196
+band | triangles | 3000000 | none | 3.16 | 2.98 | 187
+band | triangles | 3000000 | aaa | 3.24 | 3.19 | 236
+band | triangles | 3000000 | gbaa | 5.61 | 5.0 | 209
+band | triangles | 3000000 | fxaa | 3.87 | 3.52 | 209
+band | triangles | 3000000 | msaa | 4.06 | 3.78 | 336
+scatter 2D walk | points | 10000000 | none | 56.6 | 53.1 | 234
+scatter 2D walk | points | 10000000 | aaa | 110.0 | 108.0 | 212
+scatter 2D walk | points | 10000000 | gbaa | 57.4 | 54.4 | 256
+scatter 2D walk | points | 10000000 | fxaa | 56.8 | 53.9 | 256
+scatter 2D walk | points | 10000000 | msaa | 74.6 | 70.8 | 383
+scatter 2D anywhere | points | 10000000 | none | 48.5 | 42.9 | 234
+scatter 2D anywhere | points | 10000000 | aaa | 255.0 | 199.0 | 212
+scatter 2D anywhere | points | 10000000 | gbaa | 48.0 | 44.8 | 256
+scatter 2D anywhere | points | 10000000 | fxaa | 44.5 | 43.5 | 256
+scatter 2D anywhere | points | 10000000 | msaa | 49.9 | 45.6 | 383
+lines 2D walk | points | 10000000 | none | 23.2 | 21.9 | 217
+lines 2D walk | points | 10000000 | aaa | 29.0 | 28.1 | 266
+lines 2D walk | points | 10000000 | gbaa | 25.5 | 22.8 | 239
+lines 2D walk | points | 10000000 | fxaa | 27.0 | 23.7 | 239
+lines 2D walk | points | 10000000 | msaa | 28.1 | 23.8 | 366
+scatter 3D anywhere | points | 10000000 | none | 20.1 | 19.2 | 293
+scatter 3D anywhere | points | 10000000 | aaa | 187.0 | 182.0 | 356
+scatter 3D anywhere | points | 10000000 | gbaa | 20.8 | 20.0 | 315
+scatter 3D anywhere | points | 10000000 | fxaa | 22.2 | 19.8 | 315
+scatter 3D anywhere | points | 10000000 | msaa | 23.6 | 21.7 | 442
+lines 3D walk | points | 10000000 | none | 16.3 | 14.3 | 257
+lines 3D walk | points | 10000000 | aaa | 106.0 | 104.0 | 356
+lines 3D walk | points | 10000000 | gbaa | 16.5 | 16.2 | 279
+lines 3D walk | points | 10000000 | fxaa | 17.0 | 16.3 | 279
+lines 3D walk | points | 10000000 | msaa | 16.6 | 15.7 | 406
+surface | triangles | 10000000 | none | 6.56 | 6.24 | 343
+surface | triangles | 10000000 | aaa | 6.68 | 6.64 | 343
+surface | triangles | 10000000 | gbaa | 16.0 | 15.9 | 364
+surface | triangles | 10000000 | fxaa | 7.17 | 6.43 | 365
+surface | triangles | 10000000 | msaa | 13.4 | 13.0 | 492
+cubes | triangles | 10000000 | none | 26.5 | 25.2 | 56
+cubes | triangles | 10000000 | aaa | 27.5 | 25.5 | 56
+cubes | triangles | 10000000 | gbaa | 43.0 | 42.1 | 78
+cubes | triangles | 10000000 | fxaa | 28.9 | 27.9 | 78
+cubes | triangles | 10000000 | msaa | 32.5 | 31.9 | 205
+band | triangles | 10000000 | none | 7.63 | 7.61 | 497
+band | triangles | 10000000 | aaa | 8.13 | 7.88 | 546
+band | triangles | 10000000 | gbaa | 13.7 | 12.6 | 519
+band | triangles | 10000000 | fxaa | 8.43 | 8.1 | 519
+band | triangles | 10000000 | msaa | 8.89 | 8.48 | 646
+scatter 2D anywhere | markersize | 2 | none | 1.82 | 1.53 | 44
+scatter 2D anywhere | markersize | 2 | aaa | 2.43 | 1.69 | 93
+scatter 2D anywhere | markersize | 2 | gbaa | 4.52 | 4.22 | 66
+scatter 2D anywhere | markersize | 2 | fxaa | 4.29 | 3.93 | 66
+scatter 2D anywhere | markersize | 2 | msaa | 2.29 | 1.71 | 193
+scatter 2D anywhere | markersize | 5 | none | 1.52 | 1.39 | 44
+scatter 2D anywhere | markersize | 5 | aaa | 2.34 | 1.71 | 93
+scatter 2D anywhere | markersize | 5 | gbaa | 4.66 | 3.98 | 66
+scatter 2D anywhere | markersize | 5 | fxaa | 5.57 | 5.28 | 66
+scatter 2D anywhere | markersize | 5 | msaa | 2.26 | 1.95 | 193
+scatter 2D anywhere | markersize | 9 | none | 1.71 | 1.47 | 44
+scatter 2D anywhere | markersize | 9 | aaa | 2.65 | 2.46 | 93
+scatter 2D anywhere | markersize | 9 | gbaa | 3.71 | 3.44 | 66
+scatter 2D anywhere | markersize | 9 | fxaa | 5.61 | 5.45 | 66
+scatter 2D anywhere | markersize | 9 | msaa | 2.96 | 2.73 | 193
+scatter 2D anywhere | markersize | 16 | none | 1.97 | 1.92 | 44
+scatter 2D anywhere | markersize | 16 | aaa | 4.56 | 4.47 | 93
+scatter 2D anywhere | markersize | 16 | gbaa | 3.76 | 3.41 | 66
+scatter 2D anywhere | markersize | 16 | fxaa | 5.16 | 4.68 | 66
+scatter 2D anywhere | markersize | 16 | msaa | 4.43 | 4.06 | 193
+scatter 2D anywhere | markersize | 32 | none | 2.59 | 2.32 | 44
+scatter 2D anywhere | markersize | 32 | aaa | 5.7 | 5.09 | 93
+scatter 2D anywhere | markersize | 32 | gbaa | 3.9 | 3.57 | 66
+scatter 2D anywhere | markersize | 32 | fxaa | 3.57 | 3.27 | 66
+scatter 2D anywhere | markersize | 32 | msaa | 4.99 | 4.83 | 193
+lines 2D walk | linewidth | 0.5 | none | 1.74 | 1.61 | 52
+lines 2D walk | linewidth | 0.5 | aaa | 2.39 | 2.04 | 101
+lines 2D walk | linewidth | 0.5 | gbaa | 3.2 | 2.79 | 74
+lines 2D walk | linewidth | 0.5 | fxaa | 3.98 | 2.83 | 74
+lines 2D walk | linewidth | 0.5 | msaa | 2.61 | 2.49 | 201
+lines 2D walk | linewidth | 1.5 | none | 2.15 | 1.6 | 52
+lines 2D walk | linewidth | 1.5 | aaa | 2.57 | 2.01 | 101
+lines 2D walk | linewidth | 1.5 | gbaa | 3.2 | 2.69 | 74
+lines 2D walk | linewidth | 1.5 | fxaa | 3.41 | 2.74 | 74
+lines 2D walk | linewidth | 1.5 | msaa | 2.42 | 2.32 | 201
+lines 2D walk | linewidth | 3 | none | 2.32 | 1.8 | 52
+lines 2D walk | linewidth | 3 | aaa | 2.41 | 2.21 | 101
+lines 2D walk | linewidth | 3 | gbaa | 3.18 | 2.95 | 74
+lines 2D walk | linewidth | 3 | fxaa | 3.28 | 2.85 | 74
+lines 2D walk | linewidth | 3 | msaa | 3.92 | 2.7 | 201
+lines 2D walk | linewidth | 6 | none | 2.29 | 2.21 | 52
+lines 2D walk | linewidth | 6 | aaa | 2.64 | 2.48 | 101
+lines 2D walk | linewidth | 6 | gbaa | 3.32 | 3.13 | 74
+lines 2D walk | linewidth | 6 | fxaa | 3.36 | 3.14 | 74
+lines 2D walk | linewidth | 6 | msaa | 3.18 | 2.86 | 201
+lines 2D walk | linewidth | 12 | none | 2.56 | 2.3 | 52
+lines 2D walk | linewidth | 12 | aaa | 2.69 | 2.54 | 101
+lines 2D walk | linewidth | 12 | gbaa | 3.57 | 3.32 | 74
+lines 2D walk | linewidth | 12 | fxaa | 3.42 | 3.3 | 74
+lines 2D walk | linewidth | 12 | msaa | 3.72 | 3.34 | 201
+scatter 2D walk | pixels | 325080 | none | 7.71 | 7.67 | 21
+scatter 2D walk | pixels | 325080 | aaa | 6.39 | 6.05 | 18
+scatter 2D walk | pixels | 325080 | gbaa | 8.2 | 7.97 | 23
+scatter 2D walk | pixels | 325080 | fxaa | 8.09 | 7.95 | 23
+scatter 2D walk | pixels | 325080 | msaa | 9.91 | 9.63 | 31
+surface | pixels | 325080 | none | 0.505 | 0.481 | 33
+surface | pixels | 325080 | aaa | 0.52 | 0.499 | 33
+surface | pixels | 325080 | gbaa | 1.43 | 1.36 | 34
+surface | pixels | 325080 | fxaa | 0.603 | 0.568 | 34
+surface | pixels | 325080 | msaa | 0.95 | 0.883 | 43
+scatter 2D walk | pixels | 1300320 | none | 8.0 | 7.61 | 35
+scatter 2D walk | pixels | 1300320 | aaa | 5.29 | 4.6 | 35
+scatter 2D walk | pixels | 1300320 | gbaa | 7.9 | 7.85 | 41
+scatter 2D walk | pixels | 1300320 | fxaa | 7.74 | 7.68 | 41
+scatter 2D walk | pixels | 1300320 | msaa | 9.8 | 9.69 | 72
+surface | pixels | 1300320 | none | 1.03 | 1.0 | 41
+surface | pixels | 1300320 | aaa | 1.16 | 1.05 | 41
+surface | pixels | 1300320 | gbaa | 2.01 | 1.84 | 47
+surface | pixels | 1300320 | fxaa | 1.29 | 1.14 | 47
+surface | pixels | 1300320 | msaa | 2.26 | 2.18 | 79
+scatter 2D walk | pixels | 2925720 | none | 9.37 | 9.06 | 58
+scatter 2D walk | pixels | 2925720 | aaa | 5.83 | 5.34 | 65
+scatter 2D walk | pixels | 2925720 | gbaa | 9.72 | 9.41 | 71
+scatter 2D walk | pixels | 2925720 | fxaa | 9.41 | 9.13 | 71
+scatter 2D walk | pixels | 2925720 | msaa | 12.0 | 11.4 | 143
+surface | pixels | 2925720 | none | 1.82 | 1.68 | 55
+surface | pixels | 2925720 | aaa | 1.79 | 1.72 | 55
+surface | pixels | 2925720 | gbaa | 2.59 | 2.53 | 68
+surface | pixels | 2925720 | fxaa | 2.05 | 2.03 | 68
+surface | pixels | 2925720 | msaa | 3.08 | 2.84 | 140
+scatter 2D walk | pixels | 5201280 | none | 10.9 | 10.1 | 88
+scatter 2D walk | pixels | 5201280 | aaa | 6.08 | 5.53 | 104
+scatter 2D walk | pixels | 5201280 | gbaa | 11.9 | 11.1 | 109
+scatter 2D walk | pixels | 5201280 | fxaa | 11.8 | 10.8 | 109
+scatter 2D walk | pixels | 5201280 | msaa | 14.0 | 13.0 | 236
+surface | pixels | 5201280 | none | 2.63 | 2.33 | 73
+surface | pixels | 5201280 | aaa | 2.84 | 2.4 | 73
+surface | pixels | 5201280 | gbaa | 4.34 | 4.1 | 95
+surface | pixels | 5201280 | fxaa | 3.53 | 2.82 | 95
+surface | pixels | 5201280 | msaa | 3.88 | 3.4 | 222
+scatter 2D walk | pixels | 14745600 | none | 20.0 | 17.3 | 215
+scatter 2D walk | pixels | 14745600 | aaa | 11.2 | 8.72 | 267
+scatter 2D walk | pixels | 14745600 | gbaa | 21.1 | 19.9 | 275
+scatter 2D walk | pixels | 14745600 | fxaa | 21.8 | 19.8 | 275
+scatter 2D walk | pixels | 14745600 | msaa | 26.1 | 21.8 | 635
+surface | pixels | 14745600 | none | 10.5 | 4.71 | 150
+surface | pixels | 14745600 | aaa | 9.23 | 4.68 | 150
+surface | pixels | 14745600 | gbaa | 8.81 | 8.31 | 210
+surface | pixels | 14745600 | fxaa | 7.72 | 6.24 | 210
+surface | pixels | 14745600 | msaa | 6.95 | 5.89 | 570
