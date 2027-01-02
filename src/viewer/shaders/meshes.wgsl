@@ -34,6 +34,12 @@ struct Corner {
   @location(9) @interpolate(flat) z: vec3f,
   @location(10) @interpolate(flat) color: vec4f,
   //#end
+  //#if EDGES
+  //#if BALL
+  //#else
+  @location(4) @interpolate(linear) near: vec3f,
+  //#end
+  //#end
   //#if ORDERED
   //#if BALL
   //#else
@@ -194,11 +200,21 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   //#end
   //#end
   paint(&out, color, out.depth);
+  //#if EDGES
+  // How far the ray passes from the center of the sphere, which is 1 at the edge.
+  let far = length(nearest);
+  let rises = -vec2f(dpdx(far), dpdy(far));
+  keep_edges(&out, edges_from_distance((1 - far) / max(length(rises), 1e-6), rises));
+  //#end
   return out;
 }
 //#else
 @vertex fn vs(given: Given) -> Corner {
+  //#if EDGES
+  let i = faces[given.corner];
+  //#else
   let i = given.corner;
+  //#end
   //#if ORDERED
   let piece = drawn(given, given.instance / 2, position_count());
   //#else
@@ -235,6 +251,9 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   let size = size_at(piece);
   let normal = turn(rotation_at(piece), normal_at(i) / select(vec3f(1e-6), size, abs(size) > vec3f(1e-6))) / plot.scale;
   out.normal = select(normal, normal_in_scene(normal), plot.transform_marker > 0);
+  //#end
+  //#if EDGES
+  out.near[given.corner % 3] = 1;
   //#end
   return out;
 }
@@ -275,6 +294,9 @@ fn color_at_place(in: Corner, seen: vec3f, place: vec3f) -> vec3f {
   color = repaint(color, presence_at(in.piece), in.at, vec2f(0), in.piece);
   //#end
   paint(&out, color, in.at.z);
+  //#if EDGES
+  add_edges(&out, in.near);
+  //#end
   return out;
 }
 //#end

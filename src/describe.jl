@@ -81,7 +81,7 @@ mutable struct Description
     transitions::Bool
     # What smooths the edges: see `ScreenConfig`.
     fxaa::Bool
-    # Whether lines and markers find their own edges.
+    aaa::Bool
     gbaa::Bool
     # Whether each pixel gets four colors.
     msaa::Bool
@@ -93,9 +93,9 @@ mutable struct Description
     const listeners::Dict{UInt64, Vector{Any}}
 end
 
-Description(; transitions = false, fxaa = true, gbaa = true, msaa = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
+Description(; transitions = false, fxaa = true, aaa = true, gbaa = true, msaa = false, tell = Returns(nothing)) = Description(Batch(), Dict{UInt64, UInt32}(), Dict{UInt64, KnownPlot}(), Dict{UInt32, Vector{UInt8}}(), Dict(OUTLINES => (UInt32(1), UInt64(0))),
     Dict{UInt32, Many}(),
-    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), Dict{UInt64, NTuple{4, UInt32}}(), Dict{UInt64, Vector{Float32}}(), 0, 0, transitions, fxaa, gbaa, msaa, nothing, true, tell, Dict{UInt64, Vector{Any}}())
+    Dict(kind => UInt32[] for kind in (:scene, :plot, :array, :animation)), Dict{Symbol, UInt32}(:scene => 0, :plot => 0, :array => 1, :animation => 0), Outlines(Float32[], Dict{UInt32, Int}()), Names(), Dict{UInt64, Makie.LineAxis}(), Dict{UInt64, NTuple{3, UInt64}}(), Dict{UInt64, NTuple{4, UInt32}}(), Dict{UInt64, Vector{Float32}}(), 0, 0, transitions, fxaa, aaa, gbaa, msaa, nothing, true, tell, Dict{UInt64, Vector{Any}}())
 
 # The place in `arrays` of the outlines, which all plots of the figure share. They are always there, as array 1.
 const OUTLINES = (UInt64(0), "outlines")
@@ -458,7 +458,8 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
     ## The cells of a heatmap and the pixels of an image have to stay sharp.
     field!(batch, "fxaa", description.fxaa && !(plot isa Union{Heatmap, Image}) && takes_fxaa(kind, plot))
     field!(batch, "msaa", description.msaa)
-    field!(batch, "gbaa", description.gbaa || plot isa Makie.Text)
+    field!(batch, "aaa", description.aaa || plot isa Makie.Text)
+    field!(batch, "gbaa", description.gbaa && !(plot isa Union{Heatmap, Image}))
     field!(batch, "transparency", Bool(attr[:transparency][]))
     plane = plane_of(kind, by_name)
     isnothing(plane) || !isnothing(playing) && leaves_plane(playing) || field!(batch, "plane", plane)

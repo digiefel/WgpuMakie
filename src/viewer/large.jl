@@ -304,7 +304,7 @@ hides(core::At{Core}, plot::At{Plot}) = !uses_newest(plot) && !is_soft(core, plo
 # Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
 # where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
 # shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
-is_soft(core::At{Core}, plot::At{Plot}) = (plot.saves_edges || plot.msaa) && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && !uses_newest(plot)
+is_soft(core::At{Core}, plot::At{Plot}) = plot.blends_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && !uses_newest(plot)
 # Find the lines that lie in a plane across the view, all at one depth.
 function find_level_lines!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
@@ -409,7 +409,7 @@ end
             plot.selection.was_thinned = true
             count_pieces(core, plot) + 1 > WAVE0_MAX && (plot.selection.was_dense = true)
         end
-        dense_mode = way == WITH_FEWER_POINTS && plot.selection.was_dense ? (plot.saves_edges && plot.is_level && layers ? 0x01 : 0x02) : 0x00
+        dense_mode = way == WITH_FEWER_POINTS && plot.selection.was_dense ? (plot.blends_edges && plot.is_level && layers ? 0x01 : 0x02) : 0x00
         plot.changed |= way != plot.way || layers != plot.has_layers || dense_mode != plot.dense_mode
         ## Each way has other buffers.
         way != plot.way && (plot.selection.is_outdated = true)

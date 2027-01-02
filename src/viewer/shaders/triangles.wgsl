@@ -16,6 +16,10 @@ struct Corner {
   //#if NUMBERS
   @location(2) @interpolate(flat) point: u32,
   //#end
+  //#if EDGES
+  // How near the pixel is to each corner, from 0 at the side across to 1.
+  @location(5) @interpolate(linear) near: vec3f,
+  //#end
 }
 
 // Where the pieces are, for `distances.wgsl`.
@@ -32,7 +36,11 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   //#if ORDERED
   let i = faces[3 * drawn(given, given.corner / 3, 0) + given.corner % 3];
   //#else
+  //#if EDGES
+  let i = faces[given.corner];
+  //#else
   let i = given.corner;
+  //#end
   //#end
   var out: Corner;
   var p = position_at(i);
@@ -53,6 +61,9 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   //#end
   //#if NUMBERS
   out.point = i;
+  //#end
+  //#if EDGES
+  out.near[given.corner % 3] = 1;
   //#end
   return out;
 }
@@ -87,6 +98,9 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   out.color = repaint(out.color, plot.presence, in.at, vec2f(0), 0);
   //#end
   paint(&out, out.color, in.at.z);
+  //#if EDGES
+  add_edges(&out, in.near);
+  //#end
   return out;
 }
 //#end

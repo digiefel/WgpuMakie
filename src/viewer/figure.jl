@@ -179,7 +179,9 @@ struct Plot <: Record
     transparency::Bool
     # Whether `smooth.wgsl` smooths its edges.
     fxaa::Bool
-    # Whether a line or a marker finds its own edges: see `is_soft`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
+    # Whether a line or a marker mixes its edges with what lies behind it while it is drawn: see `is_soft`.
+    blends_edges::Bool
+    # Whether an opaque shape saves where its edges are, for `smooth.wgsl`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
     saves_edges::Bool
     shows_edges::Bool
     is_level::Bool
@@ -988,6 +990,8 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             plot.fxaa = is_true!(r)
         elseif field == name"msaa"
             plot.msaa = is_true!(r)
+        elseif field == name"aaa"
+            plot.blends_edges = is_true!(r)
         elseif field == name"gbaa"
             plot.saves_edges = is_true!(r)
         elseif field == name"transparency"

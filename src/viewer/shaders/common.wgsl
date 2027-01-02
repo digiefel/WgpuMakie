@@ -322,6 +322,21 @@ struct Painted {
   //#end
 }
 
+//#if EDGES
+// Save the edges of a pixel of a mesh. If none is near, the alpha stays as `paint` has set it, so that `smooth.wgsl` can still guess the edges inside of a picture on the mesh.
+fn keep_edges(out: ptr<function, Painted>, edges: f32) {
+  let code = u32(round(edges * 255));
+  if (code != 120 && code != 241) { (*out).color.a = edges; }
+}
+fn add_edges(out: ptr<function, Painted>, near: vec3f) {
+  let near_x = dpdx(near);
+  let near_y = dpdy(near);
+  // Beside a triangle thinner than three pixels lie others, and the outline of the mesh can be a side of those. So its sides don't tell where the outline is.
+  if (any(near_x * near_x + near_y * near_y > vec3f(1.0 / 9))) { return; }
+  keep_edges(out, edges_of_triangle(near, near_x, near_y));
+}
+//#end
+
 //#if NUMBERS
 // The picture of numbers says which piece of which plot is at a pixel, if it covers enough of it to be seen.
 fn numbered(piece: u32) -> vec2u { return vec2u(u32(plot.number), piece); }

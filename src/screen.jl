@@ -17,7 +17,7 @@
 # window belongs to the main thread and waits too.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, gbaa, fxaa, msaa)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, aaa, gbaa, fxaa, msaa)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -59,6 +59,7 @@ mutable struct ScreenConfig
     fps::Bool
     folder::Union{Nothing, String}
     transition::Float64
+    aaa::Bool
     gbaa::Bool
     fxaa::Bool
     msaa::Bool
@@ -73,6 +74,7 @@ mutable struct ScreenConfig
         fps::Bool = false,
         folder::Union{Nothing, AbstractString} = nothing,
         transition::Real = 0,
+        aaa::Bool = true,
         gbaa::Bool = true,
         fxaa::Bool = true,
         msaa::Bool = false,
@@ -89,6 +91,7 @@ mutable struct ScreenConfig
             fps,
             folder,
             transition,
+            aaa,
             gbaa,
             fxaa,
             msaa,
@@ -217,7 +220,7 @@ Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenCon
 Screen(send::Function; screen_config...) =
     Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; page = Page(send))
 # How to smooth the edges.
-smoothing(settings::Union{ScreenConfig, Description}) = (; settings.gbaa, settings.fxaa, settings.msaa)
+smoothing(settings::Union{ScreenConfig, Description}) = (; settings.aaa, settings.gbaa, settings.fxaa, settings.msaa)
 new_description(screen::Screen) = Description(; smoothing(screen.config)..., tell = () -> end_rest!(screen))
 # A `Page` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing

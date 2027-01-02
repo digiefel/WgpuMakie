@@ -402,8 +402,9 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     ## Through a sphere that is cut or mixes its colors without an order, its far side shows.
     plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
     plot.see_through && (features |= SEE_THROUGH)
-    if kind.pieces in (EACH_FACE, EACH_PLACE) && core.smooths && !plot.fxaa
-        plot.opaque && !plot.overdraw && !plot.transparency && features & (PRESENCE | PAINTED) == 0 && (features |= SHARP)
+    if kind.pieces in (EACH_FACE, EACH_PLACE) && core.smooths && plot.opaque && !plot.overdraw && !plot.transparency && features & (PRESENCE | PAINTED) == 0
+        plot.fxaa || (features |= SHARP)
+        plot.saves_edges && (features & BALL != 0 || can_read_faces(plot, kind)) && (features |= EDGES)
     end
     sums(plot) && (features |= SEE_THROUGH | TRANSPARENCY)
     if value_of(plot, kind, roles.shading) > 0 && (kind.pieces == ONE_BOX || has_array(plot, roles.normal))
@@ -430,6 +431,15 @@ function has_plain_shape(plot::At{Plot}, kind::At{<:Kind})
     arrays = 1
     for i in 1:length(kind.attributes)
         arrays += has_array(plot, i) && is_read(kind.attributes[i], SOLID) && stages_of(kind.attributes[i], SOLID) & UInt8(VERTEX) != 0
+    end
+    return arrays <= 8
+end
+
+# Whether the shader for the corners can read which corners each triangle has, besides the other arrays and the list of the pieces to draw. A browser allows it 8 arrays.
+function can_read_faces(plot::At{Plot}, kind::At{<:Kind})
+    arrays = 2
+    for i in 1:length(kind.attributes)
+        arrays += has_array(plot, i) && kind.attributes[i].stages & UInt8(VERTEX) != 0
     end
     return arrays <= 8
 end
@@ -542,9 +552,9 @@ function update!(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind, is_dense_line(plot) ? dense_line_features(core, plot) : features_of(core, plot))))
     if kind.roles.hard_edges > 0
-        ## With `msaa`, the four samples of a pixel smooth the edges of a marker, so each sample is either inside or outside. Lines and text find their share once
-        ## for the whole pixel, as they do without it.
-        is_hard = is_fast_pixel(plot) || (plot.msaa ? kind.pieces == EACH_POINT && features_of(core, plot) & UNDER == 0 : !plot.saves_edges)
+        ## With `msaa`, the four samples of a pixel smooth the edges of a marker, so each sample is either inside or outside. A line finds its share once
+        ## for the whole pixel: an opaque one gives that many samples its color, and one that something shows through mixes its color.
+        is_hard = is_fast_pixel(plot) || (plot.msaa ? kind.pieces == EACH_POINT && features_of(core, plot) & UNDER == 0 : !plot.blends_edges)
         set_value!(plot, kind.roles.hard_edges, 1, Float32(is_hard))
     end
     plot.changed || return nothing
@@ -686,6 +696,7 @@ class_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features, c
 function can_share(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features)
     kind.shares != 0 && plot.way in (ALL_PIECES, IN_PARTS) && features & (PAINTED | DASHES | BALL | CUT & ~kind.shares) == 0 && has_array(plot, kind.roles.position) || return false
     features & SOLID != 0 && has_array(plot, kind.roles.triangles) && return false
+    kind.pieces == EACH_PLACE && features & EDGES != 0 && return false
     kind.pieces == EACH_SEGMENT && count_pieces(core, plot) >= MANY_LAYERS && return false
     for i in 1:length(kind.attributes)
         attribute = kind.attributes[i]
@@ -1073,7 +1084,11 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
         own_group = plot.numbers_group
         group!(core, plot, kind, own_group, pipeline, features)
     end
-    if kind.pieces == EACH_FACE
+    if kind.pieces in (EACH_FACE, EACH_PLACE) && pass != NUMBERS_PASS && features_of(core, plot) & (EDGES | BALL) == EDGES
+        ## Each triangle needs corners of its own to know how far a pixel lies from its sides.
+        corners = 3 * length(array_of(core, plot, kind.roles.faces))
+        draw!(core.commands, pipeline, own_group, corners, kind.pieces == EACH_FACE ? 1 : pieces)
+    elseif kind.pieces == EACH_FACE
         draw_indexed!(core.commands, pipeline, own_group, array_of(core, plot, kind.roles.faces).buffer, 3pieces)
     elseif has_triangles(core, plot, kind)
         faces = array_of(core, plot, kind.roles.faces)
@@ -1108,7 +1123,7 @@ end
     pipeline, group = plot.pipeline, plot.group
     offset = is_first ? DRAW_VISIBLE : DRAW_MISSING
     is_first || (group = selection.rest)
-    if has_triangles(core, plot, kind)
+    if has_triangles(core, plot, kind) && features_of(core, plot) & EDGES == 0
         draw_indexed_indirect!(core.commands, pipeline, group, array_of(core, plot, kind.roles.faces).buffer, selection.draws, offset)
     else
         draw_indirect!(core.commands, pipeline, group, selection.draws, offset)
@@ -1153,7 +1168,7 @@ function choose_smoothing!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
         plot.exists && plot.visible || continue
         ## Text and other plots that something shows through have soft edges already.
-        smooths |= plot.fxaa || plot.saves_edges && plot.opaque && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
+        smooths |= plot.fxaa || plot.saves_edges && plot.opaque && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_FACE, EACH_PLACE)
         plot.msaa && (samples = 4)
     end
     ## Four colors in each pixel are smooth edges already.
@@ -1199,7 +1214,7 @@ function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
     is_fast_pixel(plot) && return true
     has_edges = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING)
     ## The grid of a 3D axis crosses the edges of the plots in it, which stay smooth.
-    return has_edges && plot.saves_edges && !plot.transparency && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
+    return has_edges && plot.blends_edges && !plot.transparency && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
 end
 function smooth_pipeline!(core::At{Core})
     known = find(core.pipelines, UInt64(1) << 63)

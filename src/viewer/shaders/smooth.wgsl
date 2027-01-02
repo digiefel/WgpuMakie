@@ -35,6 +35,7 @@ fn is_nearer(place: vec2i, own: f32, other: f32) -> bool {
 }
 
 // The edges that a line or a marker has saved for its pixel: how far they lie from the pixel's center in the direction of `along_y`, before and after it.
+fn is_sharp(color: vec4f) -> bool { return color.a == 0 || round(color.a * 255) == 254; }
 struct Edges { exist: bool, is_flat: bool, before: f32, after: f32 }
 fn edges_of(alpha: f32) -> Edges {
   let code = u32(round(alpha * 255));
@@ -60,6 +61,8 @@ fn edges_of(alpha: f32) -> Edges {
 //     ├───┼───┤
 //     │ N │   │
 //     └───┴───┘
+// Whether the pixel or its neighbor says if an edge lies between them, for the pixels above, below, to the left and to the right.
+var<private> is_known: array<bool, 4>;
 fn mixed_by_edges(own: vec4f, near: array<vec4f, 4>) -> vec4f {
   var pixels = near;   // above, below, left, right
   let mine = edges_of(own.a);
@@ -71,6 +74,7 @@ fn mixed_by_edges(own: vec4f, near: array<vec4f, 4>) -> vec4f {
     let is_before = (k & 1) == 0;
     let other = edges_of(pixels[k].a);
     beside[k] = select(vec2f(2), vec2f(other.before, other.after), other.exist && other.is_flat != is_flat);
+    is_known[k] = mine.exist && mine.is_flat == is_flat || other.exist && other.is_flat == is_flat;
     let from_me = select(2.0, select(mine.after, mine.before, is_before), mine.is_flat == is_flat);
     let from_it = select(2.0, select(other.before, other.after, is_before), other.is_flat == is_flat);
     if (from_me < 2) { parts[k] = max(0.5 - from_me, 0); }
@@ -107,16 +111,18 @@ const FARTHEST = 16;
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let place = vec2i(at.xy);
   let own = at_pixel(place);
-  let plain = vec4f(own.rgb, 1);
+  var plain = vec4f(own.rgb, 1);
   if (own.a == 0) { return plain; }
   let n = at_pixel(place + vec2i(0, -1));
   let s = at_pixel(place + vec2i(0, 1));
   let w = at_pixel(place + vec2i(-1, 0));
   let e = at_pixel(place + vec2i(1, 0));
   if (edges_of(own.a).exist || edges_of(n.a).exist || edges_of(s.a).exist || edges_of(w.a).exist || edges_of(e.a).exist) {
-    return mixed_by_edges(own, array(n, s, w, e));
+    plain = mixed_by_edges(own, array(n, s, w, e));
+    if (is_known[0] && is_known[1] && is_known[2] && is_known[3]) { return plain; }
   }
-  if (min(own.a, min(min(n.a, s.a), min(w.a, e.a))) < 1) { return plain; }
+  // Only between two pixels that say nothing about an edge, the colors have to tell.
+  if (is_sharp(own) || is_sharp(n) || is_sharp(s) || is_sharp(w) || is_sharp(e)) { return plain; }
   let far_colors = max(own, max(max(n, s), max(w, e))) - min(own, min(min(n, s), min(w, e)));
   let farthest = max(far_colors.r, max(far_colors.g, far_colors.b));
   compared = select(select(vec3f(0, 0, 1), vec3f(1, 0, 0), far_colors.r == farthest), vec3f(0, 1, 0), far_colors.g == farthest);
@@ -139,6 +145,7 @@ const FARTHEST = 16;
   let before = select(lw, ln, is_flat);
   let after = select(le, ls, is_flat);
   let side = select(1, -1, abs(before - m) >= abs(after - m));
+  if (is_known[select(2, 0, is_flat) + select(0, 1, side > 0)]) { return plain; }
   let step_across = select(vec2i(side, 0), vec2i(0, side), is_flat);
   let step_along = select(vec2i(0, 1), vec2i(1, 0), is_flat);
   let other = select(after, before, side < 0);
@@ -204,5 +211,5 @@ const FARTHEST = 16;
   // A single pixel that differs from all around it mixes with them.
   let around = (2 * (ln + ls + lw + le) + nw + ne + sw + se) / 12;
   share = max(share, 0.5 * smoothstep(0.6, 1, abs(around - m) / range));
-  return vec4f(mix(own.rgb, mixed, share), 1);
+  return vec4f(mix(plain.rgb, mixed, share), 1);
 }
