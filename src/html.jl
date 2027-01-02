@@ -185,19 +185,18 @@ function scene_part(description::Description, scene::Scene)
         children = [scene_part(description, child) for child in scene.children])
 end
 
-# The place of a camera that Makie can move: a `Camera3D`, or the `Camera2D` of a flat scene. The function for the camera is in `gen/core/makie.jl`,
-# which also says what it reads.
+# The place of a camera that can move: a `Camera3D`, or the `Camera2D` of a flat scene. `gen/core/cameras.jl` says what the functions that move it read.
 camera_part(scene::Scene, camera, number) = object()
 function camera_part(scene::Scene, camera::Makie.Camera2D, number)
     (left, low), (right, high) = extrema(camera.area[])
-    return object(; limits = (left, right, low, high), camera = object(; number, settings = "camera_flat", lens = ()),
+    return object(; limits = (left, right, low, high), camera = object(; number, lens = ()),
         controls = object(; panbutton = presses(camera.panbutton[]), zoombutton = presses(camera.zoombutton[]), zoomspeed = camera.zoomspeed[]))
 end
 function camera_part(scene::Scene, camera::Makie.Camera3D, number)
     (; eyeposition, lookat, upvector, settings, controls) = camera
     sphere = camera.bounding_sphere[]
     return object(; eyeposition = eyeposition[], lookat = lookat[], upvector = upvector[], fov = camera.fov[], near = camera.near[], far = camera.far[],
-        camera = object(; number, settings = camera_name(camera), lens = (sphere.center..., sphere.r), box = box_of(scene), circles = settings.circular_rotation[],
+        camera = object(; number, clipping = findfirst(==(settings.clipping_mode[]), CLIPPING), lens = (sphere.center..., sphere.r), box = box_of(scene), circles = settings.circular_rotation[],
             is_perspective = settings.projectiontype[] == Makie.Perspective, has_fixed_axis = settings.fixed_axis[], is_around_lookat = settings.rotation_center[] === :lookat),
         controls = object(; (name => presses(setting[]) for (name, setting) in controls)..., (name => settings[name][] for name in CONTROL_SETTINGS)...))
 end
@@ -216,8 +215,6 @@ presses(either::Makie.Or) = ("or", presses(either.left), presses(either.right))
 presses(other::Makie.Not) = ("not", presses(other.x))
 presses(all::Union{Set, Vector, Tuple}) = ("and", map(presses, collect(all))...)
 presses(only::Makie.Exclusively) = ("only", map(presses, collect(only.x))...)
-# The function of `gen/core/makie.jl` for a camera with these settings.
-camera_name(camera::Makie.Camera3D) = "camera_$(camera.settings.projectiontype[] == Makie.Perspective ? "perspective" : "orthographic")_$(camera.settings.clipping_mode[])"
 
 function plot_part(description::Description, @nospecialize(plot::Plot))
     known = get(description.plots, UInt64(objectid(plot)), nothing)

@@ -311,7 +311,7 @@ socket.onmessage = ({ data }) => {
 
 #### Camera controls
 
-`rotate`, `translate`, and `zoom` run Makie's own camera math compiled to WebAssembly, so the same numbers behave identically in JavaScript and Julia (where `camera = cameracontrols(scene)`):
+`rotate`, `translate`, and `zoom` move the camera as Makie does, so the same numbers give the same view in JavaScript and Julia (where `camera = cameracontrols(scene)`):
 
 | JavaScript | Julia |
 |---|---|

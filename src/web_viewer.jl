@@ -27,7 +27,7 @@ end
 
 # ## Which parts
 #
-# The core on the desktop reads the figure and says which parts of the core it needs. The functions of Makie for the cameras are parts too: see `gen/core/makie.jl`.
+# The core on the desktop reads the figure and says which parts of the core it needs. The functions for the cameras are parts too: see `gen/core/cameras.jl`.
 #
 # With `can_change`, JavaScript of another webpage can change the plots. So the core also reads what it could do: show all hidden plots, and give those of the user a color that something
 # shows through.
@@ -70,7 +70,7 @@ parts_of_camera(scene, camera) = String[]
 # The user zooms a flat scene with a rectangle, which is hidden until then: see `add_rectangle!`. Makie's `cam2d!` has a hidden one too, of lines.
 const RECTANGLE_PARTS = ["triangles", "transparency", "lines"]
 parts_of_camera(scene, camera::Makie.Camera2D) = ["camera_numbers", "camera_flat", "translate_flat", "zoom_flat", RECTANGLE_PARTS...]
-parts_of_camera(scene, camera::Makie.Camera3D) = ["camera_numbers", camera_name(camera), replace(camera_name(camera), "camera" => "center"), "rotate", "translate", "zoom", "unit"]
+parts_of_camera(scene, camera::Makie.Camera3D) = ["camera_numbers", "camera", "center", "rotate", "translate", "zoom", "unit"]
 
 # The list of `gen/core/parts.jl`.
 web_parts() = JSON.parsefile(joinpath(web_viewer_folder(), "core.json"))
