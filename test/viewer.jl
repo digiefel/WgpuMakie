@@ -321,6 +321,16 @@ end
         end
     end
 
+    @testset "A mesh with materials is drawn once" begin
+        fig, scene = pixels_scene()
+        corner(x) = uv_mesh(Rect2f(x, 20, 30, 60))
+        both = merge([corner(10), corner(60)])
+        materials = Dict(:material_names => ["left", "right"], :materials => Dict("left" => Dict{String, Any}(), "right" => Dict{String, Any}()))
+        mesh!(scene, GeometryBasics.MetaMesh(both, materials); color = (:black, 0.5), shading = NoShading)
+        pixels = picture(fig)
+        @test all(x -> is_color(pixels[x, 50], RGBf(0.5, 0.5, 0.5)), (25, 75))
+    end
+
     @testset "One mesh shows at many places, each with its own size and color" begin
         fig, scene = pixels_scene()
         places = Observable([Point3f(20, 50, 0), Point3f(50, 50, 0), Point3f(80, NaN, 0)])

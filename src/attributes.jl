@@ -176,7 +176,9 @@ const MeshPlots = Union{Makie.Surface, Heatmap, Image, Makie.Mesh}
 # `DRAWN` remembers the answers.
 const DrawnPlots = Union{Lines, LineSegments, Scatter, Makie.Text, MeshPlots, MeshScatter, Makie.Volume, Makie.Voxels}
 const DRAWN = IdDict{DataType, Bool}()
-drawn_by_viewer(@nospecialize(plot)) = get!(() -> plot isa DrawnPlots, DRAWN, typeof(plot))::Bool
+drawn_by_viewer(@nospecialize(plot)) = get!(() -> plot isa DrawnPlots && !(plot isa MeshWithMaterials), DRAWN, typeof(plot))::Bool
+# A mesh with materials, as in an OBJ file. Makie makes a mesh plot in it for each material, and only those are drawn.
+const MeshWithMaterials = Makie.Mesh{<:Tuple{<:GeometryBasics.MetaMesh}}
 
 function marker_name(attr)
     attr[:marker][] isa Makie.FastPixel || return :marker
