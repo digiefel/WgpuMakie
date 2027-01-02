@@ -1303,9 +1303,10 @@ end
         end
         count_tiles!(core, scene, holder)
         dispatch_indirect!(list, pipeline_for!(core, holder, KINDS[holder.kind], PIXELS_SHADER, pixel_features(core, holder) | SECOND), holder.selection.test, holder.selection.lists[2])
-        for step in (FIRST, FIRST | SECOND), m in scene.plots
+        for step in (FIRST | DOWN, FIRST, FIRST | SECOND), m in scene.plots
             plot = figure.plots[m]
-            if holder.way == COVERED_AS_PIXELS && step != FIRST && m == scene.plots[1]
+            step == FIRST | DOWN && holder.way != COVERED_AS_PIXELS && continue
+            if holder.way == COVERED_AS_PIXELS && step == FIRST | SECOND && m == scene.plots[1]
                 count_tiles!(core, scene, holder)
                 dispatch_indirect!(list, pipeline_for!(core, holder, KINDS[holder.kind], PIXELS_SHADER, pixel_features(core, holder) | THIRD), holder.selection.test, holder.selection.lists[2])
             end

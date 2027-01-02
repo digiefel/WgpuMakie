@@ -105,11 +105,13 @@ fn center_at(piece: u32) -> vec2f {
 //
 // TRIAL: the scene is divided into cells of 2, 4 or 8 pixels, the largest of which every marker covers one whole wherever it lies.
 //
+//     FIRST, DOWN       each marker writes its layer into the pixel of its center, and the newest stays: only these markers go on
 //     FIRST             each marker raises the layer of the cells that it covers whole
 //     THIRD             each tile of some cells gets the lowest layer of them
 //     FIRST, SECOND     a marker that touches a cell with a lower layer than its own gets a bit in `bits`, and is drawn with triangles
 //
-// The cells begin `pixels`, and the tiles come after as many numbers as there are pixels.
+// The cells begin `pixels`, the tiles come after half as many numbers as there are pixels, and the second half has the pixels of the centers. Of two markers
+// with their centers in one pixel, the older one shows less than a pixel at its edge.
 fn cell_side() -> i32 {
   let radii = radii_of();
   let radius = min(radii.x, radii.y);
@@ -123,7 +125,8 @@ fn index_in(place: vec2u, side: i32) -> u32 {
   return by_blocks(place, width);
 }
 fn cell_index(cell: vec2i, side: i32) -> u32 { return index_in(vec2u(cell + i32(MARGIN) / side), side); }
-fn index_of_tile(tile: vec2i, side: i32) -> u32 { let place = vec2u(tile + i32(MARGIN) / side); return pixel_count() + place.y * (grid_size().x / u32(side)) + place.x; }
+fn index_of_tile(tile: vec2i, side: i32) -> u32 { let place = vec2u(tile + i32(MARGIN) / side); return pixel_count() / 2 + place.y * (grid_size().x / u32(side)) + place.x; }
+fn is_in_scene(place: vec2f) -> bool { return all(place >= vec2f(0)) && all(place < scene.size); }
 //#end
 //#end
 
@@ -158,6 +161,12 @@ fn start_tiles(box: Box) {
   let radii = radii_of();
   let box = box_of(piece, radii);
   if (any(box.low > box.high) || shows_nothing(color_at(piece))) { return; }
+  let center = pixel_count() + index_of(vec2i(floor(box.middle)));
+  //#if DOWN
+  start_tiles(box);
+  if (is_in_scene(box.middle) && atomicLoad(&pixels[center]) < own) { atomicMax(&pixels[center], own); }
+  //#else
+  if (is_in_scene(box.middle) && atomicLoad(&pixels[center]) > own) { return; }
   let side = cell_side();
   //#if SECOND
   // The tiles say at once that most hidden markers are hidden.
@@ -185,7 +194,6 @@ fn start_tiles(box: Box) {
     }
   }
   //#else
-  start_tiles(box);
   // The cells that lie in the rectangle of the marker. Those at the border of the scene count, although a part of them may lie outside of the marker there.
   let low = vec2i(ceil((box.middle - radii + 0.01 - 0.5) / f32(side)));
   let high = vec2i(floor((box.middle + radii - 0.01 + 0.5) / f32(side))) - 1;
@@ -199,6 +207,7 @@ fn start_tiles(box: Box) {
       if (atomicLoad(&pixels[i]) < own) { atomicMax(&pixels[i], own); }
     }
   }
+  //#end
   //#end
 }
 //#else
@@ -398,14 +407,6 @@ fn write_block(block: vec2i, box: Box, radii: vec2f, own: u32) {
 //#end
 //#else
 //#if SECOND
-fn is_wide_marker() -> bool {
-  //#if SHAPED
-  //#if SOME_LARGE
-  return true;
-  //#end
-  //#end
-  return false;
-}
 // Empty the tiles of the last frame, and their list. Each invocation empties a row of a tile, and no other one writes there.
 @compute @workgroup_size(TILE) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   let list = number_of(vec2u(0)) + tile_count();
@@ -416,10 +417,10 @@ fn is_wide_marker() -> bool {
   let cells = TILE / u32(cell_side());
   let wides = TILE / u32(tile_side());
   for (var x = 0u; x < cells && local < cells; x++) { pixels[index_in(vec2u(cells * tile.x + x, cells * tile.y + local), cell_side())] = 0; }
-  for (var x = 0u; x < wides && local < wides; x++) { pixels[pixel_count() + (wides * tile.y + local) * wides * tile_grid().x + wides * tile.x + x] = 0; }
+  for (var x = 0u; x < wides && local < wides; x++) { pixels[pixel_count() / 2 + (wides * tile.y + local) * wides * tile_grid().x + wides * tile.x + x] = 0; }
   //#end
   //#end
-  for (var i = start; i < start + TILE && !is_wide_marker(); i++) {
+  for (var i = start; i < start + TILE; i++) {
     //#if SHAPED
     pixels[pixel_count() + by_blocks(TILE * tile + vec2u(i - start, local), grid_size().x)] = 0;
     //#else
