@@ -379,7 +379,7 @@ fn share_of(in: Corner) -> f32 {
 // Where the edges of a line with dashes are: at its sides, or at the end of a dash if that is nearer.
 fn edges_of_dashes(in: Corner) -> f32 {
   let across = in.within.y / max(in.within.z, 1e-4);
-  let sides = edges_across(across, dpdx(across), dpdy(across));
+  let sides = edges_across(across, dpdx(across), dpdy(across), true);
   let inside = -distance_to_dash(in.periods, 2 * in.within.z);
   let ends = edges_from_distance(inside, vec2f(dpdx(inside), dpdy(inside)));
   return select(sides, ends, inside < in.within.z - abs(in.within.y));
@@ -391,7 +391,7 @@ fn edges_of_dashes(in: Corner) -> f32 {
   var out: Painted;
   //#if EDGES
   //#if SOLID
-  let edges = edges_across(in.across, dpdx(in.across), dpdy(in.across));
+  let edges = edges_across(in.across, dpdx(in.across), dpdy(in.across), true);
   //#else
   let edges = edges_of_dashes(in);
   //#end
