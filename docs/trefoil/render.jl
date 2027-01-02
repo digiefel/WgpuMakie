@@ -1,11 +1,12 @@
 # # The animation at the top of the README
 #
 # The coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z over x, then the knot itself. Its 24 strands leave
-# one pair after the other and become small knots, then the rings of a tunnel. At the end of the tunnel they come back as a wave, which becomes the name.
+# one pair after the other and become small knots, then the rings of a tunnel. The name comes out of its far end, and unwinds into the three curves again.
 #
 #     story 0 to 3    `intro.jl`     four Makie figures; a shader in Julia moves the samples between them
 #     story 3 to 4    `lens`         Julia computes each strand for each frame, and `lettering.jl` has the shape of the name
-#     sentences       `captions.jl`  WgpuMakie writes and melts them
+#     story 4 to 5    `unwind`       the strokes of the name become the curves
+#     text            `captions.jl`  WgpuMakie writes and melts them
 #     when            `timeline.jl`  how long each part takes
 #     colors          `colors.jl`
 #
@@ -76,25 +77,18 @@ end
 # ## The tunnel
 #
 # Each strand is a ring of the tunnel. Its *lane* says how near it is: the ring grows by the same factor with each step of the lane, and at `PASSED` all of it is
-# outside of the frame. Then it starts again at the far end, `ROUNDS` times, and after that it comes back as a line of the wave:
+# outside of the frame. Then it comes from the far end once more, as one of the lines that fill the strokes of the name:
 #
-#     far end  ·  ○  ◯  ◯  passed ──▶ far end  ·  ○  ◯  ◯  passed ──▶ wave, from the far end to its full size
-const PASSED, ROUNDS = 2.4, 1
-const LANES = 5.1                    # from the first strand to the last one
-const PERIOD = LANES*STRANDS/(STRANDS-1)
+#     far end  ·  ○  ◯  ◯  passed ──▶ name, from the far end to its full size
+const PASSED, LANES = 2.4, 5.1       # LANES is the way from the first strand to the last one
 const ENTRY, FASTER = 7.52, 0.20     # from this moment on, the flight gets faster and faster
 lane(q,r) = LANES*q-0.40+(r<ENTRY ? 1.92*(smooth(6.24,8.80,r)-0.5) : 1.125*(r-ENTRY)+FASTER*(r-ENTRY)^2)
-# The moment at which a strand passes for the last time.
-function passes(q)
-    way=PASSED+ROUNDS*PERIOD-LANES*q+0.40
-    ENTRY+(sqrt(1.125^2+4FASTER*way)-1.125)/2FASTER
-end
-# How long a line of the wave takes to arrive, and how much later the wave and the name come because of the tunnel.
-const ARRIVAL, DELAY = 1.5, 3.7
+# When a strand leaves the far end as a part of the name, which is after its ring has passed, and how long it takes to arrive.
+returns(q) = 9.50+1.10*(0.5-q)
+const ARRIVAL = 1.5
 
 function lens(s,dark)
     r=artclock(s)
-    late=r-DELAY
     width=smooth(OPEN,4.52,r)
     fleet=pulse(4.62,6.15,7.18,8.85,s)
     blues = swatch.(dark ? ("6055ef","368cff","46e2ed","b5ffe1") : ("3420a4","2151ce","007fbb","0b9e91"))
@@ -110,10 +104,8 @@ function lens(s,dark)
     fan=smooth(4.99,6.90,r)
     flight=smooth(5.83,7.40,r)
     phase=0.52+1.34smooth(5.58,8.92,r)+0.87*(r-6.88)
-    # The propeller keeps turning as its strands open into the wave.
-    w=min(2.42+0.53*(late-10.56),3.83)
-    # The wave comes closer than the frame is wide, and then moves back.
-    swell=1+0.6pulse(8.7,9.7,9.8,11.0,late)
+    # The clock of the colors of the name.
+    w=min(2.42+0.53*(r-10.56),3.83)
     # Match the labeled view as the camera rises and then the full viewport.
     zoom=ZBOUND/(ZBOUND+2.26rise-0.85rise^2)
     full=smooth(OPEN,4.46,r)
@@ -128,35 +120,22 @@ function lens(s,dark)
         x,y,z=kx*X,ky*Y,Z
         # Each strand sweeps into its own rotating copy of the trefoil.
         angle=phase+q*(2.49+0.93sin(1.86r))
-        far=lane(q,r)
-        near=far-PERIOD*clamp(ceil((far-PASSED)/PERIOD),0,ROUNDS)
+        near=min(lane(q,r),PASSED)
         radius=mix(0.236+q*0.154,0.395exp(near),flight)
         θ=mix(angle,phase+0.82near+0.44sin(2.51r+near),flight)
         fx,fy=turn(p.X,p.Y,θ)
         fx=1.77radius*fx+flight*0.50sin(2.60r-0.78near)
         fy=radius*fy+flight*0.23cos(2.1r-0.76near)
-        # After its last round, the strand comes from the far end again, now as a line of the wave.
-        arrived=clamp((r-passes(q))/ARRIVAL,0,1)
-        u=arrived>0 ? 1.0 : 0.0
-        layer=sin(h+2t+4w)
-        amp=0.66+0.34cos(π*a)
-        wx=swell*2.19a+0.051cos(h+3t-4w)
-        wy=(0.44sin(3t-7w+0.25layer)+0.34cos(t+6w)+0.42q+0.15layer)*amp*swell
-        # The 24 strands close up into a thin line, which bends into the strokes of the letters and then opens to their full width.
-        # So no strand crosses another one where a stroke begins or ends.
-        m=smooth(10.90+0.55a,12.13+0.55a,late)
-        midx,midy=swell*2.19a,(0.44sin(3t-7w)+0.34cos(t+6w))*amp*swell
-        closing=smooth(10.35+0.55a,11.10+0.55a,late)
-        opened=mix(0.3closing,1,smooth(0.55,1,m))
-        wx,wy=mix(midx,p.lx,m)+(1-closing)*(wx-midx),mix(midy,p.ly,m)+(1-closing)*(wy-midy)
-        if arrived<1
+        # After its ring has passed, the strand is a part of the name.
+        arrived=clamp((r-returns(q))/ARRIVAL,0,1)
+        named=arrived>0
+        if named
             away=(1-arrived)^3
-            size=exp(-4.5away)
-            wx=size*wx+away*0.50sin(2.60r+2.3)
-            wy=size*wy+away*0.23cos(2.1r+2.2)
+            scale=exp(-4.5away)
+            fx=scale*(p.lx+p.wide*p.bx)+away*0.50sin(2.60r+2.3)
+            fy=scale*(p.ly+p.wide*p.by)+away*0.23cos(2.1r+2.2)
         end
-        fx,fy=mix(fx,wx,u)+opened*p.wide*p.bx,mix(fy,wy,u)+opened*p.wide*p.by
-        fz=u>0 ? mix(mix(-2.0,1.4q,arrived),q,m) : mix(2q,0.7near,flight)
+        fz=named ? mix(-2.0,q,arrived) : mix(2q,0.7near,flight)
         x,y,z=mix(x,fx,fan),mix(y,fy,fan),mix(z,fz,fan)
         # Each filament traces one small trefoil. Alternating strands take
         # opposite sides of the spiral, with the largest loops nearest us.
@@ -184,13 +163,10 @@ function lens(s,dark)
         color=dye(prism,0.51+0.41sin(t+1.67r)+0.08cos(5h))
         spiral=dye(prism,0.5+0.38sin(near-1.93r)+0.12sin(3t+0.5near))
         color=blend(color,spiral,fan)
-        blue=dye(blues,0.46+0.28layer+0.23sin(2t-4w))
-        color=blend(color,blue,u)
-        val=0.5+0.4sin(0.94x-3.8w)+0.10cos(4h)
-        color=blend(color,dye(prism,val),m)
+        named && (color=dye(prism,0.5+0.4sin(0.94p.lx-3.8w)+0.10cos(4h)))
         miniature=dye(blues,0.56+0.26sin(1.7s+2h)+0.16cos(t+h))
         color=blend(color,miniature,fleet)
-        shine=exp(-12*(x-7.6*(w-3.60))^2)*m
+        shine=named*exp(-12*(p.lx-7.6*(w-3.60))^2)
         tint=0.86+(0.19+0.17*(1-fan))*tanh(z)+0.11sin(h+3t-2w)+0.36shine+0.14flight*(1-arrived)
         col=dark ? color*Float32(tint) : mix(WHITE,color,Float32(tint))
         base=dark ? base*Float32(1+width*(-0.06+0.26tanh(Z))) : mix(WHITE,base,Float32(1+width*(-0.11+0.22tanh(Z))))
@@ -198,46 +174,63 @@ function lens(s,dark)
         Point2f(x,y),Float32(z),RGBAf(shown(col)...,0.72)
     end
 end
+
+# The strokes of the name become the curves of the first figure, from left to right. Of the 24 strands that fill a stroke, 8 go to each curve. `place` gives the
+# point of the picture for a point of the first figure.
+const UNWIND = 0.35      # how much later the last letter starts
+function unwind(share,dark,place)
+    name=lens(POSES[end][2],dark)
+    palette=traces(dark)
+    function shot(p)
+        point,depth,color=name(p)
+        k=p.m÷8+1
+        u=ease(share*(1+UNWIND)-UNWIND*p.t/2π)
+        goal=place(Point2f(p.t,center(p.t)[k]))
+        own=swatch(color.r,color.g,color.b)
+        Point2f(mix(point[1],goal[1],u),mix(point[2],goal[2],u)),Float32(mix(depth,k,u)),RGBAf(shown(blend(own,palette[k],u))...,mix(0.72,1,u))
+    end
+end
 function compute!(f,points,depth,colors,cloud)
     Threads.@threads for i in eachindex(cloud)
         points[i],depth[i],colors[i]=f(cloud[i])
     end
 end
-function project(cloud,t,dark)
+function project(f,cloud)
     pts=Vector{Point2f}(undef,length(cloud))
     colors=Vector{RGBAf}(undef,length(cloud))
     depth=Vector{Float32}(undef,length(cloud))
-    compute!(lens(t,dark),pts,depth,colors,cloud)
+    compute!(f,pts,depth,colors,cloud)
     order=sortperm(depth)
     pts[order],colors[order]
 end
 
-# The figure of the knot: the axis of the x–z plot, and over it a scene for the strands, whose places are in units of the figure.
-function knot(dark,n)
-    fig,ax=graph(dark)
+# A figure with the axis of the x–z plot or of the three curves, and over it a scene for the strands, whose places are in units of the figure. `fade` gives the axis
+# the opacity `share` of what it had.
+function stage(dark,n;signals=false)
+    fig,ax=graph(dark;signals)
+    labels=signals ? coordinate_labels!(fig,tracecolors(dark)) : []
     over=Scene(fig.scene;camera=campixel!)
     p=scatter!(over,fill(Point2f(0),n);color=fill(RGBAf(0,0,0,1),n),markersize=1.9)
-    fig,ax,p
-end
-# A function that gives the axis the opacity `share` of what it had.
-function fader(ax)
-    parts=(:xgridcolor,:ygridcolor,:leftspinecolor,:bottomspinecolor,:xtickcolor,:ytickcolor,:xticklabelcolor,:yticklabelcolor,:xlabelcolor,:ylabelcolor)
-    full=map(name->Makie.to_color(getproperty(ax,name)[]),parts)
+    names=(:xgridcolor,:ygridcolor,:leftspinecolor,:bottomspinecolor,:xtickcolor,:ytickcolor,:xticklabelcolor,:yticklabelcolor,:xlabelcolor,:ylabelcolor)
+    colors=[[getproperty(ax,name) for name in names];[label.color for label in labels]]
+    full=[Makie.to_color(color[]) for color in colors]
     function fade(share)
-        for (name,color) in zip(parts,full)
-            getproperty(ax,name)[]=RGBAf(color.r,color.g,color.b,share*color.alpha)
+        for (color,own) in zip(colors,full)
+            color[]=RGBAf(own.r,own.g,own.b,share*own.alpha)
         end
     end
+    (;fig,ax,p,fade)
 end
 
-# The size of the markers with which the strands look exactly like the line of the x–z plot before.
+# The size of the markers with which the strands look like the line of the x–z plot before.
 const AS_LINE = 4.27
+const AS_CURVE = 4.0      # the same for the three curves
 # A function that draws the animation at any moment of the story.
 function renderer(cloud,dark)
     device=Desktop.device()
     pic=Desktop.Picture(device,2W,2H)
     drawing=Desktop.Figure(device,pic)
-    descs=[Description(;transitions=true) for _ in 1:5]
+    descs=[Description(;transitions=true) for _ in 1:6]
     function send(fig,state)
         d=descs[state]
         bytes=copy(describe!(d,fig))
@@ -248,54 +241,53 @@ function renderer(cloud,dark)
     for i in 1:4
         send(intro(dark,i,points),i)
     end
-    fig,ax,p=knot(dark,length(cloud))
-    fade=fader(ax)
-    plotted,whole=Rect2f(ax.scene.viewport[]),Rect2f(0,0,W,H)
+    flight,curves=stage(dark,length(cloud)),stage(dark,length(cloud);signals=true)
+    plotted,whole=Rect2f(flight.ax.scene.viewport[]),Rect2f(0,0,W,H)
+    limits,drawn=Rect2f(curves.ax.finallimits[]),Rect2f(curves.ax.scene.viewport[])
+    place(point)=drawn.origin+drawn.widths.*(point-limits.origin)./limits.widths
+    in_picture((a,b),low=whole.origin,size=whole.widths)=Point2f(low[1]+size[1]*(a*H/W+1)/2,low[2]+size[2]*(b+1)/2)
+    from_picture((x,y))=Point2f((2x/W-1)*W/H,2y/H-1)
+    function show(state,stage,f,size,low=whole.origin,widths=whole.widths)
+        points,colors=project(f,cloud)
+        stage.p[1]=[in_picture(point,low,widths) for point in points]
+        stage.p.markersize=size
+        stage.p.color=colors
+        send(stage.fig,state)
+        Desktop.draw_between!(drawing,pic,state,state,0,2)
+    end
+    Desktop.draw_between!(drawing,pic,1,2,0,2)
+    start=copy(reinterpret(UInt8,Desktop.pixels(pic)))
     function draw(story)
         if story<3
             move=clamp(floor(Int,story),0,2)
             Desktop.draw_between!(drawing,pic,move+1,move+2,story-move,2)
-        else
+        elseif story<4
             s=pose(story-3)
             t=artclock(s)
             # While the camera leaves the plot, the axis fades and the strands spread from it to the whole figure.
             left=smooth(OPEN,4.46,t)
-            fade(1-left)
-            low,size=mix(plotted.origin,whole.origin,left),mix(plotted.widths,whole.widths,left)
-            pts,cols=project(cloud,s,dark)
-            p[1]=[Point2f(low[1]+size[1]*(a*H/W+1)/2,low[2]+size[2]*(b+1)/2) for (a,b) in pts]
-            p.markersize=mix(mix(AS_LINE,1.52,smooth(OPEN,3.36,t)),1.90+1.10pulse(4.74,5.09,8.0+DELAY,9.51+DELAY,t),left)
-            p.color=cols
-            send(fig,5)
-            Desktop.draw_between!(drawing,pic,5,5,0,2)
+            flight.fade(1-left)
+            size=mix(mix(AS_LINE,1.52,smooth(OPEN,3.36,t)),1.90+1.10pulse(4.74,5.09,10.2,11.6,t),left)
+            show(5,flight,lens(s,dark),size,mix(plotted.origin,whole.origin,left),mix(plotted.widths,whole.widths,left))
+        else
+            share=story-4
+            curves.fade(smooth(0.45,1,share))
+            show(6,curves,unwind(share,dark,from_picture∘place),mix(1.90,AS_CURVE,smooth(0.3,0.9,share)))
+            # The strands pass over into the lines of the first figure.
+            new=smooth(0.85,0.98,share)
+            new>0 && return round.(UInt8,mix.(reinterpret(UInt8,Desktop.pixels(pic)),start,new))
         end
-        Desktop.pixels(pic)
+        reinterpret(UInt8,Desktop.pixels(pic))
     end
-end
-
-# In the rewind, a frame is the mean of all that happens while a shutter is open, as in a film camera. So what moves fast leaves an even
-# trail instead of jumping from frame to frame. Forward, each frame is one moment, and the lines stay sharp.
-const SHUTTER = 0.5/FPS
-const MOMENTS = 24
-function expose(draw,seconds,last)
-    offsets=seconds>FORWARD ? SHUTTER.*((1:MOMENTS).-0.5)./MOMENTS : (0.0,)
-    moments=unique(story(seconds+offset) for offset in offsets)
-    moments==last[1] && return last[2]
-    sums=zeros(Float32,4,2W,2H)
-    for moment in moments
-        sums.+=abs2.(Float32.(reshape(reinterpret(UInt8,draw(moment)),4,2W,2H)))
-    end
-    last[1],last[2]=moments,round.(UInt8,sqrt.(sums./length(moments)))
-    return last[2]
 end
 
 # Draw the frames at `times` and give them to FFmpeg, which writes `file`.
 function film(file,dark,cloud,times,options)
     draw,caption=renderer(cloud,dark),captioner(dark)
-    last=Any[nothing,nothing]
     open(`ffmpeg -y -v error -f rawvideo -pixel_format rgba -s $(2W)x$(2H) -framerate $FPS -i - $options $file`,"w") do io
         for seconds in times
-            write(io,caption(expose(draw,seconds,last),seconds))
+            frame=reshape(draw(story(seconds)),4,2W,2H)
+            write(io,caption(frame,seconds))
         end
     end
 end

@@ -36,16 +36,14 @@ function graph(dark;signals=false)
     fig,ax
 end
 
-function tracecolors(dark)
-    shown.(swatch.(dark ? ("52d8ec","ff9e59","ac89ff") : ("007fa5","d55611","7140c7")))
-end
+traces(dark) = swatch.(dark ? ("52d8ec","ff9e59","ac89ff") : ("007fa5","d55611","7140c7"))
+tracecolors(dark) = shown.(traces(dark))
 # The names of the curves stand still in the corner while the axis changes.
 function coordinate_labels!(fig,palette)
     row=GridLayout(fig[1,1];halign=:right,valign=:top,tellwidth=false,tellheight=false)
-    for k=1:3
-        Label(row[1,k],(L"x(t)",L"y(t)",L"z(t)")[k];color=RGBAf(palette[k]...,1),fontsize=22,tellheight=true)
-    end
+    labels=[Label(row[1,k],(L"x(t)",L"y(t)",L"z(t)")[k];color=RGBAf(palette[k]...,1),fontsize=22,tellheight=true) for k in 1:3]
     colgap!(row,18)
+    labels
 end
 
 # One reproducible cloud shared by all scenes. Markers in the foreground

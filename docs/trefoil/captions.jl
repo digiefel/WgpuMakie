@@ -1,7 +1,7 @@
-# Three sentences that say what the plot shows. WgpuMakie writes the first one, and each one melts into the next.
-const CAPTIONS = ["", "Three curves follow a point in space.", "Plot z against x, and the point draws one loop.", "Seen in 3D, the loop is a trefoil knot.", ""]
+# One sentence in two parts. WgpuMakie writes the first part, which melts into the second one while the curves become the next plot.
+const CAPTIONS = ["", "Plot millions of points in Julia,", "and animate each plot into the next.", ""]
 # When each change to the next caption starts, and when it is over, in seconds.
-const CHANGES = [(0.3, 1.5), (4.0, 5.1), (8.7, 9.8), (12.0, 12.9)]
+const CHANGES = [(0.2, 1.1), (2.6, 3.5), (6.4, 7.2)]
 
 # A function that puts the caption of a time on a copy of a frame. The captions are drawn alone, white on black, so the brightness of a pixel is the share of the text in it.
 function captioner(dark)
@@ -11,7 +11,7 @@ function captioner(dark)
     for (state,sentence) in enumerate(CAPTIONS)
         fig=Figure(size=(W,H),backgroundcolor=:black)
         text!(fig.scene,94,H-24;text=sentence,space=:pixel,align=(:left,:center),color=:white,fontsize=21,font=Makie.MathTeXEngine.texfont())
-        WgpuMakie.set_transitions!(fig,Shader(Makie.Text=>state in (1,2,5) ? Shaders.Write : Shaders.Melt))
+        WgpuMakie.set_transitions!(fig,Shader(Makie.Text=>state==3 ? Shaders.Melt : Shaders.Write))
         description=Description(;transitions=true)
         bytes=copy(describe!(description,fig))
         Desktop.tell!(drawing,bytes,description.new_arrays;state)

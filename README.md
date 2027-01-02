@@ -7,7 +7,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/hero-morph-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-morph-light.webp">
-    <img src="docs/pictures/hero-morph-light.webp" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot and unwind into the WgpuMakie name" width="760">
+    <img src="docs/pictures/hero-morph-light.webp" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot, and its strands become a tunnel that ends in the name WgpuMakie" width="760">
   </picture>
 </p>
 <p align="center"><sub>A custom Julia <code>Transition</code> shader moves 6,048 samples from three coordinate plots into a trefoil projection. <a href="docs/trefoil/render.jl">Animation source</a>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>

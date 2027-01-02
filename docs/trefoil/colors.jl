@@ -1,8 +1,11 @@
 # Colors are in Oklab: a lightness, and two numbers for the hue and how strong it is. Mixed there, the colors between two others look evenly spaced.
 function swatch(hex)
     n = parse(UInt32, hex; base = 16)
-    linear(c) = (c /= 255; c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055)^2.4)
-    r, g, b = linear(n >> 16), linear((n >> 8) & 255), linear(n & 255)
+    return swatch((n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255)
+end
+function swatch(r, g, b)
+    linear(c) = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055)^2.4
+    r, g, b = linear(r), linear(g), linear(b)
     l = cbrt(0.4122214708r + 0.5363325363g + 0.0514459929b)
     m = cbrt(0.2119034982r + 0.6806995451g + 0.1073969566b)
     s = cbrt(0.0883024619r + 0.2817188376g + 0.6299787005b)
