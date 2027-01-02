@@ -487,7 +487,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         arrived = Channel{Float64}(Inf)
         screen = display(WgpuMakie.Screen(bytes -> Base.put!(arrived, time())), scatter(1:3; color))
         ## The connection delays each message and its confirmation by 0.3 s together.
-        page = Threads.@spawn for (i, sent) in enumerate(arrived)
+        browser = Threads.@spawn for (i, sent) in enumerate(arrived)
             sleep(max(sent + 0.3 - time(), 0.001))
             WgpuMakie.confirm!(screen, i)
         end
@@ -500,25 +500,25 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         @test most > 4
         close(screen)
         close(arrived)
-        wait(page)
+        wait(browser)
     end
 
     # Send messages to a browser for 10 seconds of a clock that only this function moves, so a busy computer changes nothing. The browser draws
     # one message after the other, each in `duration(sent, is_alone)` seconds. The result is how many were under way at most after 5 s.
     function most_under_way(duration)
-        page = WgpuMakie.Page(identity, 300, 200)
+        window = WgpuMakie.WebWindow(identity, 300, 200)
         most, drawn = 0, Float64[]
-        for now in 0:(1 / WgpuMakie.PAGE_RATE):10
-            while page.drawn < page.sent && drawn[page.drawn + 1] <= now
-                WgpuMakie.confirm!(page, page.drawn + 1; now = drawn[page.drawn + 1])
+        for now in 0:(1 / WgpuMakie.WEB_RATE):10
+            while window.drawn < window.sent && drawn[window.drawn + 1] <= now
+                WgpuMakie.confirm!(window, window.drawn + 1; now = drawn[window.drawn + 1])
             end
-            if length(page.under_way) < page.allowed
-                is_alone = isempty(page.under_way)
-                push!(page.under_way, (now, is_alone))
-                page.sent += 1
+            if length(window.under_way) < window.allowed
+                is_alone = isempty(window.under_way)
+                push!(window.under_way, (now, is_alone))
+                window.sent += 1
                 push!(drawn, max(now, isempty(drawn) ? 0.0 : drawn[end]) + duration(now, is_alone))
             end
-            now > 5 && (most = max(most, length(page.under_way)))
+            now > 5 && (most = max(most, length(window.under_way)))
         end
         return most
     end

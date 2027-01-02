@@ -1,4 +1,4 @@
-// Open the web pages of `saved.jl` as a reader does, straight from the disk, and compare them with the pictures that Julia saved. The processor
+// Open the webpages of `saved.jl` as a reader does, straight from the disk, and compare them with the pictures that Julia saved. The processor
 // draws, so it needs no graphics card. Playwright has to be installed.
 //
 //     node test/web/saved.mjs <folder of saved.jl>
@@ -348,7 +348,7 @@ for (const [name, x, y] of [['flat-scene-alone', 150, 100], ['cameras-alone', 60
     Object.assign(GPUDevice.prototype, { createCommandEncoder: create }); GPUQueue.prototype.submit = submit
     return [begun, handedIn]
   })
-  // Safari takes the graphics card away from a page after 1000 lists that it never got.
+  // Safari takes the graphics card away from a webpage after 1000 lists that it never got.
   check('the graphics card gets each list of commands that a figure begins', begun > 0 && begun === handedIn, begun, handedIn)
   // What a viewer of its own has on the graphics card. A texture or a buffer without `destroy` stays there until the browser collects its garbage.
   const memory = await page.evaluate(async () => {

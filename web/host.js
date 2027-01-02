@@ -179,7 +179,7 @@ export class Host {
     for (const { texture } of this.textures.values()) letGo(texture)
   }
 
-  // The graphics card works on a frame while the page sends the next one, which must not write where the card still reads. So each buffer that changes
+  // The graphics card works on a frame while the webpage sends the next one, which must not write where the card still reads. So each buffer that changes
   // often exists twice, and each group that reads one too, and the frames take turns: see "Two copies" in `host.jl`. `newest` has the copy with the newest values of
   // each such buffer that differ in the other copy.
   buffer(id) { const copies = this.buffers.get(id); return copies[this.turn % copies.length] }
@@ -206,7 +206,7 @@ export class Host {
 
   /**
    * The list of commands for the graphics card, which begins with the first one. Many runs have none, because they only write values. Safari takes the graphics card
-   * away from a page after 1000 lists that were never handed in.
+   * away from a webpage after 1000 lists that were never handed in.
    */
   get encoder() { return this.list ??= this.device.createCommandEncoder() }
   view(id) { return id ? this.textures.get(id).view : (this.hidden ?? this.context.getCurrentTexture()).createView() }

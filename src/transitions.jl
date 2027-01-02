@@ -7,7 +7,7 @@
 #          │ WebGPU.jl: Julia ──▶ LLVM ──▶ WGSL
 #          ▼
 #     text of a shader                          a part of the plot in the description of the second figure
-#          │ window or web page
+#          │ window or webpage
 #          ▼
 #     first positions ┐
 #     second positions├──▶ positions between    on the graphics card, anew for each moment

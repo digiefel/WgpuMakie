@@ -51,7 +51,7 @@ end
 
 # The functions and the shaders of each part, in the order of `PART_NAMES`. The core never calls these functions without the part, and what only they call goes
 # with them. What belongs to several parts stays for each of them. A function of `requests` answers JavaScript.
-# `live` is for a figure that a running Julia keeps up to date: `page.js` uses it, and `save` never adds it.
+# `live` is for a figure that a running Julia keeps up to date: `window.js` uses it, and `save` never adds it.
 const CODE_OF_PARTS = [
     (name = :lines, functions = [], shaders = [PACKED_KINDS[1].shader]),
     (name = :shapes, functions = [], shaders = [PACKED_KINDS[2].shader]),

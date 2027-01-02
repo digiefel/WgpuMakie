@@ -1,9 +1,9 @@
 // A figure in a browser that Makie keeps up to date: it draws what Julia sends, and tells Julia what the user does.
 //
-//     send     ── bytes ──▶ page.js ── receive ──▶ core ──▶ canvas
-//     receive! ◀─ bytes ─── page.js ◀── send ───── mouse, keyboard, fingers, size
+//     send     ── bytes ──▶ window.js ── receive ──▶ core ──▶ canvas
+//     receive! ◀─ bytes ─── window.js ◀── send ───── mouse, keyboard, fingers, size
 //
-// Julia does everything else, such as the new limits of an axis after a zoom. `page.jl` has the other side. Only when fingers move an axis, the core shows
+// Julia does everything else, such as the new limits of an axis after a zoom. `web_window.jl` has the other side. Only when fingers move an axis, the core shows
 // it at once, before the answer of Julia: see `move.jl`. `gestures.js` decides what the fingers mean.
 import { openFigure } from './core.js'
 import { listen } from './gestures.js'
