@@ -1,0 +1,169 @@
+present buffers with card times 0 of 1110
+frames 1107 shown before the card ended 17
+end->shown [-15.01, 0.06, 0.64, 1.11, 1.61, 2.11, 2.63, 3.37, 3.93, 4.69, 5.75]
+got->shown [7.58, 15.91, 15.94, 15.95, 15.96, 15.97, 15.98, 15.99, 16.01, 16.02, 23.35]
+0.425 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 1.1 got 16.7 in 17.2 begin 17.5 end 27.7 show 32.6 | wait 15.6 | ours 9.7 | in the gap: server 1.8 others [] clock {}
+0.509 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 0.9 got 16.6 in 17.2 begin 17.5 end 27.6 show 32.6 | wait 15.7 | ours 9.9 | in the gap: server 2.4 others [] clock {}
+0.592 s gap 16.7 | prev got 0 end 15.3 show 16.0 | ask 1.1 got 16.6 in 17.2 begin 17.5 end 27.6 show 32.6 | wait 15.5 | ours 9.9 | in the gap: server 2.2 others [] clock {}
+0.667 s gap 16.7 | prev got 0 end 14.8 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.3 show 32.7 | wait 15.6 | ours 9.1 | in the gap: server 1.7 others [] clock {}
+0.742 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 1.1 got 16.7 in 17.3 begin 17.6 end 27.8 show 32.7 | wait 15.6 | ours 9.6 | in the gap: server 1.9 others [] clock {}
+0.834 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 0.9 got 16.7 in 17.5 begin 17.7 end 28.0 show 32.7 | wait 15.8 | ours 9.7 | in the gap: server 1.7 others [] clock {}
+0.909 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 0.8 got 16.6 in 17.4 begin 17.7 end 27.9 show 32.6 | wait 15.8 | ours 9.6 | in the gap: server 1.7 others [] clock {}
+0.984 s gap 16.7 | prev got 0 end 15.9 show 15.9 | ask 1.8 got 16.6 in 17.4 begin 17.7 end 28.0 show 32.6 | wait 14.9 | ours 10.0 | in the gap: server 2.1 others [] clock {}
+1.042 s gap 145.8 | prev got 0 end 13.2 show 16.0 | ask 1.0 got 8.3 in 9.1 begin 10.5 end 21.3 show 161.8 | wait 7.4 | ours 10.5 | in the gap: server 2.0 others [] clock {'Minimum': 3}
+1.188 s gap 16.7 | prev got 0 end 12.9 show 153.5 | ask 1.0 got 158.4 in 159.2 begin 159.8 end 176.4 show 170.1 | wait 157.4 | ours 16.3 | in the gap: server 2.1 others [] clock {'Minimum': 17, 'Medium': 64}
+1.205 s gap 16.7 | prev got 0 end 18.0 show 11.8 | ask 1.1 got 12.5 in 13.2 begin 14.1 end 26.9 show 28.4 | wait 11.4 | ours 12.6 | in the gap: server 3.1 others [] clock {'Medium': 25, 'Maximum': 75}
+1.246 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 1.1 got 16.8 in 17.4 begin 17.7 end 27.8 show 32.7 | wait 15.7 | ours 9.8 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+1.321 s gap 16.7 | prev got 0 end 15.0 show 16.0 | ask 1.0 got 16.6 in 17.2 begin 17.5 end 27.7 show 32.7 | wait 15.6 | ours 9.5 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+1.413 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 1.1 got 16.7 in 17.6 begin 18.2 end 28.6 show 32.7 | wait 15.6 | ours 10.1 | in the gap: server 2.5 others [] clock {'Maximum': 98, 'Minimum': 2}
+1.488 s gap 16.7 | prev got 0 end 15.2 show 15.8 | ask 1.0 got 16.4 in 17.2 begin 17.5 end 27.8 show 32.5 | wait 15.5 | ours 10.1 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+1.563 s gap 16.7 | prev got 0 end 15.2 show 16.0 | ask 0.9 got 16.7 in 17.3 begin 17.5 end 27.7 show 32.7 | wait 15.8 | ours 9.9 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+1.655 s gap 16.7 | prev got 0 end 15.0 show 16.0 | ask 1.0 got 16.6 in 17.3 begin 17.5 end 27.6 show 32.7 | wait 15.6 | ours 9.8 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+1.730 s gap 16.7 | prev got 0 end 15.2 show 16.1 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.7 show 32.7 | wait 15.6 | ours 9.8 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+1.805 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.3 show 32.7 | wait 15.6 | ours 9.1 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+1.880 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 1.0 got 16.7 in 18.0 begin 18.4 end 28.7 show 32.7 | wait 15.7 | ours 9.8 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+1.921 s gap 20.8 | prev got 0 end 13.4 show 16.0 | ask 1.0 got 8.6 in 9.3 begin 10.2 end 20.4 show 36.9 | wait 7.5 | ours 10.0 | in the gap: server 1.8 others [] clock {'Maximum': 93}
+1.942 s gap 16.7 | prev got 0 end 11.8 show 28.3 | ask 1.0 got 33.3 in 34.2 begin 34.8 end 44.2 show 44.9 | wait 32.4 | ours 8.8 | in the gap: server 0.8 others [] clock {'Maximum': 79}
+1.959 s gap 16.7 | prev got 0 end 10.8 show 11.6 | ask 1.1 got 12.2 in 12.9 begin 13.2 end 22.7 show 28.3 | wait 11.1 | ours 9.0 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+2.042 s gap 16.7 | prev got 0 end 15.9 show 16.0 | ask 0.9 got 16.7 in 17.4 begin 17.6 end 27.6 show 32.7 | wait 15.7 | ours 9.5 | in the gap: server 1.9 others [] clock {'Maximum': 100}
+2.134 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.6 end 27.7 show 32.7 | wait 15.7 | ours 9.5 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+2.209 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 1.1 got 16.6 in 17.7 begin 18.1 end 27.5 show 32.7 | wait 15.5 | ours 8.7 | in the gap: server 1.6 others [] clock {'Maximum': 100}
+2.267 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 1.0 got 16.6 in 18.1 begin 18.5 end 28.4 show 32.7 | wait 15.6 | ours 9.5 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+2.325 s gap 16.7 | prev got 0 end 15.1 show 16.1 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 28.0 show 32.8 | wait 15.7 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+2.400 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 1.2 got 17.1 in 18.0 begin 18.2 end 28.5 show 32.7 | wait 15.9 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+2.459 s gap 16.7 | prev got 0 end 19.1 show 16.7 | ask 3.7 got 17.4 in 18.1 begin 18.4 end 28.2 show 33.4 | wait 13.7 | ours 9.0 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+2.517 s gap 16.7 | prev got 0 end 15.3 show 16.0 | ask 3.5 got 16.6 in 17.3 begin 17.5 end 27.6 show 32.7 | wait 13.2 | ours 9.5 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+2.592 s gap 16.7 | prev got 0 end 15.0 show 16.1 | ask 1.0 got 16.7 in 17.4 begin 17.6 end 28.1 show 32.7 | wait 15.7 | ours 9.8 | in the gap: server 1.9 others [] clock {'Maximum': 100}
+2.667 s gap 16.7 | prev got 0 end 15.8 show 16.1 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.7 show 32.7 | wait 15.7 | ours 9.5 | in the gap: server 1.9 others [] clock {'Maximum': 100}
+2.742 s gap 16.7 | prev got 0 end 15.8 show 16.0 | ask 1.1 got 16.7 in 17.4 begin 17.6 end 27.8 show 32.7 | wait 15.6 | ours 9.9 | in the gap: server 2.3 others [] clock {'Maximum': 100}
+2.809 s gap 16.7 | prev got 0 end 14.3 show 16.0 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 27.7 show 32.7 | wait 15.6 | ours 9.9 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+2.892 s gap 16.7 | prev got 0 end 14.2 show 16.0 | ask 0.9 got 16.6 in 17.3 begin 17.5 end 27.6 show 32.7 | wait 15.7 | ours 9.5 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+2.976 s gap 16.7 | prev got 0 end 15.2 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.3 show 32.7 | wait 15.7 | ours 9.2 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+3.051 s gap 16.7 | prev got 0 end 15.6 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.6 end 28.0 show 32.7 | wait 15.7 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+3.117 s gap 16.7 | prev got 0 end 15.4 show 16.1 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.3 show 32.7 | wait 15.7 | ours 9.1 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+3.184 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 27.6 show 32.7 | wait 15.6 | ours 9.5 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+3.267 s gap 16.7 | prev got 0 end 14.8 show 16.0 | ask 1.0 got 16.7 in 17.5 begin 17.8 end 28.1 show 32.7 | wait 15.6 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+3.351 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 0.9 got 16.6 in 17.4 begin 17.7 end 28.3 show 32.7 | wait 15.8 | ours 10.1 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+3.426 s gap 16.7 | prev got 0 end 16.2 show 16.0 | ask 1.0 got 8.7 in 9.7 begin 13.1 end 24.2 show 32.6 | wait 7.7 | ours 10.8 | in the gap: server 2.0 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+3.451 s gap 16.7 | prev got 0 end 9.8 show 16.0 | ask 1.0 got 16.7 in 17.5 begin 17.8 end 28.1 show 32.7 | wait 15.7 | ours 10.1 | in the gap: server 2.5 others [] clock {'Minimum': 2, 'Maximum': 96}
+3.526 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 0.9 got 16.6 in 17.3 begin 17.6 end 27.2 show 32.6 | wait 15.7 | ours 9.3 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+3.601 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 28.0 show 32.6 | wait 15.7 | ours 10.0 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+3.684 s gap 16.7 | prev got 0 end 14.7 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.1 show 32.7 | wait 15.7 | ours 9.3 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+3.759 s gap 16.7 | prev got 0 end 14.7 show 15.9 | ask 0.9 got 16.6 in 17.3 begin 17.5 end 27.1 show 32.6 | wait 15.7 | ours 9.3 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+3.826 s gap 16.7 | prev got 0 end 15.0 show 16.0 | ask 1.1 got 16.7 in 17.5 begin 17.9 end 28.2 show 32.6 | wait 15.6 | ours 10.1 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+3.901 s gap 16.7 | prev got 0 end 15.3 show 16.0 | ask 1.1 got 16.6 in 17.3 begin 17.6 end 27.5 show 32.6 | wait 15.5 | ours 9.6 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+3.976 s gap 16.7 | prev got 0 end 14.7 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.5 end 27.9 show 32.6 | wait 15.7 | ours 10.1 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+4.059 s gap 16.7 | prev got 0 end 15.9 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.3 show 32.7 | wait 15.7 | ours 9.0 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+4.134 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 1.0 got 16.6 in 17.2 begin 17.5 end 27.7 show 32.6 | wait 15.6 | ours 9.9 | in the gap: server 2.1 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+4.209 s gap 16.7 | prev got 0 end 14.7 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.8 show 32.7 | wait 15.7 | ours 10.0 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+4.284 s gap 16.7 | prev got 0 end 15.3 show 15.9 | ask 1.0 got 16.7 in 17.3 begin 17.7 end 28.2 show 32.6 | wait 15.7 | ours 10.0 | in the gap: server 1.7 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+4.359 s gap 16.7 | prev got 0 end 14.8 show 16.0 | ask 0.8 got 16.7 in 17.3 begin 17.6 end 27.9 show 32.7 | wait 15.9 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+4.434 s gap 16.7 | prev got 0 end 15.0 show 15.9 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 28.0 show 32.6 | wait 15.6 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+4.509 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 1.0 got 16.7 in 18.2 begin 18.6 end 29.0 show 32.7 | wait 15.7 | ours 10.2 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+4.567 s gap 16.7 | prev got 0 end 15.2 show 15.9 | ask 1.1 got 16.7 in 17.5 begin 17.7 end 27.9 show 32.6 | wait 15.6 | ours 9.6 | in the gap: server 2.2 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+4.659 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 27.8 show 32.7 | wait 15.6 | ours 10.0 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+4.734 s gap 16.7 | prev got 0 end 15.6 show 15.9 | ask 0.9 got 21.3 in 23.6 begin 24.2 end 34.0 show 32.5 | wait 20.4 | ours 9.5 | in the gap: server 2.6 others [] clock {'Maximum': 89, 'Minimum': 2}
+4.759 s gap 16.7 | prev got 0 end 16.3 show 15.3 | ask 1.0 got 16.1 in 17.2 begin 17.5 end 27.7 show 32.0 | wait 15.1 | ours 10.1 | in the gap: server 2.3 others [] clock {'Maximum': 100}
+4.826 s gap 16.7 | prev got 0 end 15.6 show 15.9 | ask 1.0 got 16.6 in 17.2 begin 17.5 end 27.0 show 32.6 | wait 15.6 | ours 9.0 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+4.884 s gap 16.7 | prev got 0 end 15.6 show 16.0 | ask 0.9 got 16.7 in 17.3 begin 17.6 end 27.9 show 32.7 | wait 15.7 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+4.951 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 28.1 show 32.7 | wait 15.7 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+5.017 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.5 end 28.0 show 32.7 | wait 15.7 | ours 10.0 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+5.092 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.9 show 32.7 | wait 15.7 | ours 9.7 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+5.167 s gap 16.7 | prev got 0 end 15.9 show 15.9 | ask 1.2 got 16.6 in 17.3 begin 17.6 end 27.9 show 32.6 | wait 15.4 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+5.234 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 0.8 got 16.7 in 17.3 begin 17.6 end 28.0 show 32.7 | wait 15.9 | ours 9.8 | in the gap: server 1.9 others [] clock {'Maximum': 100}
+5.309 s gap 16.7 | prev got 0 end 15.7 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.9 show 32.7 | wait 15.7 | ours 10.0 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+5.359 s gap 16.7 | prev got 0 end 13.7 show 15.9 | ask 1.0 got 16.6 in 17.2 begin 17.5 end 27.9 show 32.6 | wait 15.6 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+5.434 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 0.9 got 16.7 in 17.5 begin 17.8 end 28.3 show 32.6 | wait 15.8 | ours 9.8 | in the gap: server 2.0 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+5.509 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 28.0 show 32.7 | wait 15.7 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+5.592 s gap 16.7 | prev got 0 end 11.0 show 7.6 | ask 1.0 got 8.3 in 8.9 begin 9.1 end 20.1 show 24.2 | wait 7.3 | ours 10.4 | in the gap: server 1.9 others [] clock {'Maximum': 100}
+5.651 s gap 16.7 | prev got 0 end 15.9 show 16.1 | ask 0.9 got 16.7 in 17.4 begin 17.7 end 27.9 show 32.7 | wait 15.8 | ours 10.0 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+5.726 s gap 16.7 | prev got 0 end 15.6 show 15.9 | ask 0.9 got 16.6 in 17.3 begin 17.6 end 28.0 show 32.6 | wait 15.7 | ours 10.2 | in the gap: server 2.5 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+5.809 s gap 16.7 | prev got 0 end 15.3 show 16.0 | ask 0.9 got 16.6 in 17.3 begin 17.6 end 27.9 show 32.7 | wait 15.7 | ours 10.0 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+5.867 s gap 16.7 | prev got 0 end 14.5 show 16.0 | ask 1.1 got 16.8 in 17.4 begin 17.7 end 28.0 show 32.6 | wait 15.6 | ours 10.0 | in the gap: server 2.2 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+5.934 s gap 16.7 | prev got 0 end 14.1 show 16.0 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 26.9 show 32.6 | wait 15.6 | ours 9.1 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+5.959 s gap 16.7 | prev got 0 end 12.0 show 16.0 | ask 2.6 got 16.7 in 18.3 begin 18.6 end 29.1 show 32.6 | wait 14.1 | ours 10.3 | in the gap: server 1.3 others [] clock {'Minimum': 2, 'Maximum': 95}
+5.976 s gap 37.5 | prev got 0 end 12.5 show 16.0 | ask 1.8 got 8.4 in 9.3 begin 9.6 end 19.5 show 53.5 | wait 6.5 | ours 9.8 | in the gap: server 0.9 others [] clock {'Maximum': 32}
+6.021 s gap 16.7 | prev got 0 end 11.0 show 11.2 | ask 1.2 got 11.9 in 12.6 begin 12.9 end 23.3 show 27.9 | wait 10.7 | ours 9.9 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+6.096 s gap 16.7 | prev got 0 end 15.6 show 16.0 | ask 1.1 got 16.7 in 17.6 begin 17.9 end 27.6 show 32.7 | wait 15.6 | ours 9.2 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+6.163 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 0.9 got 16.7 in 17.3 begin 17.6 end 28.0 show 32.7 | wait 15.7 | ours 9.9 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+6.238 s gap 16.7 | prev got 0 end 15.2 show 16.0 | ask 1.0 got 16.8 in 17.4 begin 17.6 end 28.0 show 32.7 | wait 15.8 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+6.321 s gap 16.7 | prev got 0 end 15.3 show 16.0 | ask 0.9 got 16.6 in 17.2 begin 17.5 end 27.9 show 32.7 | wait 15.7 | ours 9.9 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+6.413 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 0.9 got 16.7 in 17.5 begin 17.9 end 28.1 show 32.7 | wait 15.8 | ours 9.8 | in the gap: server 2.0 others [] clock {'Maximum': 100}
+6.488 s gap 16.7 | prev got 0 end 16.8 show 16.0 | ask 1.3 got 16.6 in 17.3 begin 17.6 end 27.9 show 32.7 | wait 15.3 | ours 10.1 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+6.563 s gap 16.7 | prev got 0 end 14.8 show 16.1 | ask 0.9 got 16.7 in 17.3 begin 17.6 end 27.0 show 32.7 | wait 15.8 | ours 9.1 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+6.613 s gap 16.7 | prev got 0 end 14.8 show 16.0 | ask 1.2 got 17.6 in 19.7 begin 20.2 end 30.0 show 32.7 | wait 16.5 | ours 9.4 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+6.663 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 0.9 got 16.7 in 17.4 begin 17.6 end 27.8 show 32.7 | wait 15.8 | ours 9.7 | in the gap: server 1.9 others [] clock {'Maximum': 100}
+6.730 s gap 16.7 | prev got 0 end 14.6 show 16.0 | ask 1.0 got 17.7 in 25.8 begin 25.5 end 43.6 show 32.7 | wait 16.7 | ours 17.4 | in the gap: server 1.7 others [] clock {'Maximum': 79}
+6.755 s gap 16.7 | prev got 0 end 26.0 show 23.4 | ask 8.3 got 24.2 in 35.6 begin 35.2 end 53.8 show 40.0 | wait 15.8 | ours 18.2 | in the gap: server 1.7 others [] clock {'Maximum': 69, 'Minimum': 2}
+6.780 s gap 16.7 | prev got 0 end 29.6 show 24.2 | ask 11.6 got 24.9 in 25.6 begin 26.0 end 38.1 show 40.9 | wait 13.3 | ours 12.0 | in the gap: server 3.0 others [] clock {'Maximum': 100}
+6.838 s gap 16.7 | prev got 0 end 16.0 show 16.0 | ask 2.1 got 16.6 in 17.3 begin 17.6 end 28.0 show 32.7 | wait 14.5 | ours 9.8 | in the gap: server 1.6 others [] clock {'Maximum': 100}
+6.888 s gap 16.7 | prev got 0 end 25.4 show 21.7 | ask 6.9 got 22.6 in 23.5 begin 23.8 end 32.8 show 38.4 | wait 15.8 | ours 8.9 | in the gap: server 1.9 others [] clock {'Maximum': 99}
+6.905 s gap 16.7 | prev got 0 end 10.2 show 15.8 | ask 1.1 got 16.4 in 17.1 begin 17.3 end 27.6 show 32.4 | wait 15.3 | ours 9.9 | in the gap: server 1.7 others [] clock {'Minimum': 2, 'Maximum': 96}
+6.971 s gap 16.7 | prev got 0 end 14.4 show 16.0 | ask 1.5 got 17.2 in 18.6 begin 19.6 end 30.0 show 32.7 | wait 15.7 | ours 10.1 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+7.021 s gap 16.7 | prev got 0 end 15.2 show 16.0 | ask 1.8 got 16.7 in 17.3 begin 17.5 end 27.0 show 32.7 | wait 14.8 | ours 8.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+7.080 s gap 16.7 | prev got 0 end 14.8 show 15.9 | ask 1.2 got 16.6 in 18.1 begin 18.6 end 29.2 show 32.6 | wait 15.4 | ours 10.4 | in the gap: server 2.3 others [] clock {'Maximum': 100}
+7.138 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.8 end 27.4 show 32.7 | wait 15.7 | ours 9.0 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+7.205 s gap 16.7 | prev got 0 end 15.9 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.2 show 32.7 | wait 15.7 | ours 9.4 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+7.271 s gap 16.7 | prev got 0 end 15.2 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.3 show 32.7 | wait 15.7 | ours 9.4 | in the gap: server 3.1 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+7.338 s gap 16.7 | prev got 0 end 15.5 show 15.8 | ask 1.0 got 16.5 in 17.2 begin 17.5 end 27.9 show 32.5 | wait 15.5 | ours 9.8 | in the gap: server 1.9 others [] clock {'Maximum': 100}
+7.405 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.4 show 32.7 | wait 15.7 | ours 9.1 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+7.488 s gap 16.7 | prev got 0 end 15.3 show 16.0 | ask 1.1 got 16.7 in 17.4 begin 17.6 end 27.6 show 32.7 | wait 15.5 | ours 9.4 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+7.555 s gap 16.7 | prev got 0 end 16.1 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 28.1 show 32.6 | wait 15.7 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+7.630 s gap 16.7 | prev got 0 end 15.7 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.6 end 28.1 show 32.6 | wait 15.7 | ours 10.0 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+7.713 s gap 16.7 | prev got 0 end 15.8 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.7 end 28.0 show 32.7 | wait 15.7 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+7.796 s gap 16.7 | prev got 0 end 16.0 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.6 end 27.9 show 32.6 | wait 15.7 | ours 10.1 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+7.880 s gap 16.7 | prev got 0 end 15.9 show 15.9 | ask 1.0 got 16.6 in 17.4 begin 17.7 end 27.0 show 32.6 | wait 15.6 | ours 9.1 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+7.946 s gap 16.7 | prev got 0 end 15.1 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.0 show 32.7 | wait 15.7 | ours 9.1 | in the gap: server 2.2 others [] clock {'Maximum': 100}
+8.021 s gap 16.7 | prev got 0 end 15.6 show 16.0 | ask 1.0 got 17.3 in 19.0 begin 19.4 end 30.3 show 32.7 | wait 16.3 | ours 10.5 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+8.071 s gap 16.7 | prev got 0 end 15.5 show 15.9 | ask 0.9 got 16.6 in 17.4 begin 17.6 end 28.1 show 32.6 | wait 15.7 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+8.138 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 0.9 got 16.6 in 17.3 begin 17.6 end 27.1 show 32.7 | wait 15.7 | ours 8.8 | in the gap: server 1.9 others [] clock {'Maximum': 100}
+8.205 s gap 16.7 | prev got 0 end 15.6 show 15.9 | ask 1.2 got 16.6 in 17.3 begin 17.5 end 27.9 show 32.6 | wait 15.4 | ours 9.8 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+8.288 s gap 16.7 | prev got 0 end 15.9 show 16.0 | ask 0.9 got 16.7 in 17.3 begin 17.6 end 27.9 show 32.7 | wait 15.7 | ours 10.1 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+8.371 s gap 16.7 | prev got 0 end 16.2 show 16.0 | ask 0.9 got 16.7 in 17.3 begin 17.6 end 27.2 show 32.6 | wait 15.8 | ours 9.4 | in the gap: server 2.6 others [] clock {'Maximum': 100}
+8.438 s gap 16.7 | prev got 0 end 16.1 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.3 show 32.7 | wait 15.7 | ours 9.4 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+8.480 s gap 16.7 | prev got 0 end 13.4 show 15.9 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 27.3 show 32.6 | wait 15.6 | ours 9.2 | in the gap: server 1.8 others [] clock {'Minimum': 2, 'Maximum': 96}
+8.546 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 28.0 show 32.7 | wait 15.7 | ours 9.9 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+8.613 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 27.3 show 32.6 | wait 15.6 | ours 9.2 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+8.680 s gap 16.7 | prev got 0 end 14.9 show 16.0 | ask 0.9 got 16.7 in 17.4 begin 17.7 end 28.0 show 32.6 | wait 15.7 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+8.746 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 0.9 got 16.6 in 17.3 begin 17.6 end 28.2 show 32.7 | wait 15.7 | ours 10.1 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+8.821 s gap 16.7 | prev got 0 end 16.2 show 16.0 | ask 1.1 got 16.7 in 17.9 begin 18.3 end 28.2 show 32.6 | wait 15.6 | ours 9.3 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+8.880 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 1.0 got 17.1 in 18.8 begin 19.3 end 30.3 show 32.7 | wait 16.1 | ours 10.7 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+8.938 s gap 16.7 | prev got 0 end 16.3 show 16.0 | ask 1.0 got 18.1 in 19.7 begin 20.3 end 30.4 show 32.7 | wait 17.1 | ours 10.0 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+8.988 s gap 16.7 | prev got 0 end 16.4 show 15.9 | ask 1.0 got 16.6 in 17.2 begin 17.0 end 27.6 show 32.6 | wait 15.6 | ours 9.6 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+9.055 s gap 16.7 | prev got 0 end 15.6 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 28.2 show 32.6 | wait 15.7 | ours 10.0 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+9.130 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 2.1 got 17.1 in 18.1 begin 18.4 end 29.0 show 32.7 | wait 15.0 | ours 10.1 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+9.188 s gap 16.7 | prev got 0 end 15.2 show 16.0 | ask 0.9 got 16.7 in 17.2 begin 17.4 end 27.0 show 32.6 | wait 15.8 | ours 9.0 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+9.246 s gap 16.7 | prev got 0 end 15.8 show 15.9 | ask 1.3 got 16.6 in 17.4 begin 17.7 end 27.6 show 32.6 | wait 15.4 | ours 9.3 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+9.305 s gap 16.7 | prev got 0 end 15.1 show 15.9 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 27.9 show 32.6 | wait 15.6 | ours 10.1 | in the gap: server 2.6 others [] clock {'Maximum': 100}
+9.371 s gap 16.7 | prev got 0 end 15.7 show 16.0 | ask 0.9 got 16.7 in 17.4 begin 17.7 end 28.0 show 32.7 | wait 15.8 | ours 9.8 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+9.455 s gap 16.7 | prev got 0 end 16.5 show 15.9 | ask 0.9 got 16.6 in 17.4 begin 17.1 end 28.2 show 32.6 | wait 15.7 | ours 10.1 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+9.530 s gap 16.7 | prev got 0 end 16.0 show 16.0 | ask 1.0 got 16.6 in 17.4 begin 17.7 end 28.1 show 32.7 | wait 15.6 | ours 10.1 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+9.596 s gap 16.7 | prev got 0 end 16.0 show 16.0 | ask 1.0 got 16.6 in 17.4 begin 17.7 end 28.2 show 32.7 | wait 15.7 | ours 9.9 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+9.663 s gap 16.7 | prev got 0 end 15.8 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.7 end 28.0 show 32.7 | wait 15.8 | ours 10.1 | in the gap: server 2.6 others [] clock {'Maximum': 100}
+9.738 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 0.9 got 16.7 in 17.2 begin 17.5 end 27.8 show 32.7 | wait 15.8 | ours 10.1 | in the gap: server 2.5 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+9.813 s gap 16.7 | prev got 0 end 15.7 show 16.0 | ask 0.9 got 16.7 in 17.4 begin 17.6 end 28.1 show 32.7 | wait 15.8 | ours 10.2 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+9.880 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 0.9 got 16.7 in 17.4 begin 17.7 end 28.0 show 32.7 | wait 15.8 | ours 10.1 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+9.963 s gap 16.7 | prev got 0 end 15.7 show 16.0 | ask 0.9 got 16.7 in 17.3 begin 17.6 end 27.8 show 32.7 | wait 15.7 | ours 9.9 | in the gap: server 2.6 others [] clock {'Maximum': 100}
+10.030 s gap 16.7 | prev got 0 end 15.7 show 16.0 | ask 0.9 got 17.5 in 19.1 begin 19.5 end 30.6 show 32.7 | wait 16.6 | ours 10.1 | in the gap: server 2.4 others [] clock {'Maximum': 100}
+10.080 s gap 16.7 | prev got 0 end 15.2 show 16.0 | ask 1.0 got 16.8 in 17.4 begin 17.7 end 27.1 show 32.6 | wait 15.8 | ours 9.2 | in the gap: server 2.1 others [] clock {'Maximum': 100}
+10.155 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 0.8 got 16.6 in 17.2 begin 17.4 end 27.7 show 32.6 | wait 15.9 | ours 10.1 | in the gap: server 2.6 others [] clock {'Maximum': 100}
+10.230 s gap 16.7 | prev got 0 end 15.0 show 16.0 | ask 0.9 got 16.9 in 18.0 begin 18.3 end 28.0 show 32.7 | wait 16.0 | ours 9.2 | in the gap: server 1.8 others ['com.apple.WebKit.GPU (71740)'] clock {'Maximum': 100}
+10.296 s gap 16.7 | prev got 0 end 15.7 show 16.0 | ask 0.9 got 16.7 in 17.4 begin 17.6 end 27.8 show 32.7 | wait 15.8 | ours 9.9 | in the gap: server 2.5 others [] clock {'Maximum': 100}
+10.380 s gap 16.7 | prev got 0 end 16.2 show 16.0 | ask 0.8 got 16.6 in 17.4 begin 17.6 end 28.3 show 32.7 | wait 15.8 | ours 10.1 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+10.455 s gap 16.7 | prev got 0 end 16.5 show 15.9 | ask 0.9 got 16.6 in 17.3 begin 17.6 end 28.0 show 32.6 | wait 15.6 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+10.521 s gap 16.7 | prev got 0 end 15.3 show 16.0 | ask 0.9 got 16.6 in 17.3 begin 17.6 end 28.1 show 32.7 | wait 15.7 | ours 10.1 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+10.588 s gap 16.7 | prev got 0 end 15.4 show 15.5 | ask 1.0 got 16.2 in 17.0 begin 17.2 end 27.5 show 32.2 | wait 15.2 | ours 9.8 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+10.663 s gap 16.7 | prev got 0 end 15.4 show 16.0 | ask 1.0 got 16.7 in 17.4 begin 17.6 end 27.8 show 32.6 | wait 15.6 | ours 9.7 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+10.738 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 1.0 got 16.6 in 17.3 begin 17.6 end 28.0 show 32.6 | wait 15.7 | ours 10.0 | in the gap: server 1.8 others [] clock {'Maximum': 100}
+10.805 s gap 16.7 | prev got 0 end 15.6 show 16.0 | ask 0.9 got 16.7 in 17.4 begin 17.6 end 27.3 show 32.7 | wait 15.8 | ours 9.2 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+10.871 s gap 16.7 | prev got 0 end 15.5 show 16.0 | ask 1.0 got 16.7 in 17.3 begin 17.6 end 27.2 show 32.6 | wait 15.7 | ours 9.2 | in the gap: server 1.7 others [] clock {'Maximum': 100}
+10.938 s gap 16.7 | prev got 0 end 15.3 show 16.0 | ask 0.9 got 16.6 in 17.3 begin 17.5 end 27.1 show 32.6 | wait 15.7 | ours 9.1 | in the gap: server 1.7 others [] clock {'Maximum': 93}
+10.971 s gap 37.5 | prev got 0 end 22.6 show 15.9 | ask 6.4 got 16.6 in 17.4 begin 19.4 end 29.6 show 53.4 | wait 10.2 | ours 10.0 | in the gap: server 0.9 others [] clock {'Maximum': 58, 'Minimum': 1}
+11.009 s gap 12.5 | prev got 0 end 12.9 show 36.8 | ask 1.0 got 33.4 in 34.2 begin 34.8 end 44.2 show 49.3 | wait 32.4 | ours 9.2 | in the gap: server 1.3 others [] clock {'Maximum': 77, 'Minimum': 2}
+11.030 s gap 16.7 | prev got 0 end 10.9 show 11.7 | ask 0.9 got 12.4 in 13.2 begin 13.5 end 24.0 show 28.4 | wait 11.5 | ours 10.0 | in the gap: server 1.7 others [] clock {}
+11.105 s gap 16.7 | prev got 0 end 14.9 show 15.9 | ask 2.5 got 16.6 in 17.2 begin 17.5 end 27.0 show 32.6 | wait 14.1 | ours 9.0 | in the gap: server 1.7 others [] clock {}
+work by clock
+{'none': (81, 11.4), 'Medium': (1, 16.6), 'Maximum': (1025, 11.81)}
+on time: wait 7.35162500000024 room 1.7699165517724396
+{'waited for texture': (153, [0.44, 0.53, 0.61, 0.68, 0.76, 0.85, 0.93, 1.0, 1.2, 1.22, 1.26, 1.34, 1.43, 1.5, 1.58, 1.67, 1.75, 1.82, 1.9, 1.96, 1.98, 2.06, 2.15, 2.23, 2.28, 2.34, 2.42, 2.48, 2.53, 2.61, 2.68, 2.76, 2.83, 2.91, 2.99, 3.07, 3.13, 3.2, 3.28, 3.37, 3.47, 3.54, 3.62, 3.7, 3.78, 3.84, 3.92, 3.99, 4.08, 4.15, 4.23, 4.3, 4.38, 4.45, 4.53, 4.58, 4.68, 4.75, 4.78, 4.84, 4.9, 4.97, 5.03, 5.11, 5.18, 5.25, 5.33, 5.38, 5.45, 5.53, 5.67, 5.74, 5.83, 5.88, 5.95, 5.98, 6.04, 6.11, 6.18, 6.25, 6.34, 6.43, 6.5, 6.58, 6.63, 6.68, 6.8, 6.85, 6.9, 6.92, 6.99, 7.04, 7.1, 7.15, 7.22, 7.29, 7.35, 7.42, 7.5, 7.57, 7.65, 7.73, 7.81, 7.9, 7.96, 8.04, 8.09, 8.15, 8.22, 8.3, 8.39, 8.45, 8.5, 8.56, 8.63, 8.7, 8.76, 8.84, 8.9, 8.95, 9.0, 9.07, 9.15, 9.2, 9.26, 9.32, 9.39, 9.47, 9.55, 9.61, 9.68, 9.75, 9.83, 9.9, 9.98, 10.05, 10.1, 10.17, 10.25, 10.31, 10.4, 10.47, 10.54, 10.6, 10.68, 10.75, 10.82, 10.89, 10.95, 11.01, 11.02, 11.05, 11.12]), 'card needed longer than a refresh': (5, [1.19, 1.94, 3.44, 5.61, 6.01]), 'thread handed in late': (2, [6.75, 6.77])}
+asked later than 3 ms after the one before was handed in 0
