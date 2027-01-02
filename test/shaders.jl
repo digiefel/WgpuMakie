@@ -87,13 +87,13 @@ end
     )
     @testset "$name" for (name, (fig, _)) in kinds
         ## `smooth.wgsl` mixes pixels at edges after the function gave them their colors.
-        before = copy(picture(fig; fxaa = false))
+        before = copy(picture(fig; gbaa = false, fxaa = false))
         animation = WgpuMakie.play!(fig, Animation(pixels = red_and_blue_change_places))
-        after = copy(picture(fig; fxaa = false))
+        after = copy(picture(fig; gbaa = false, fxaa = false))
         @test after != before
         @test nearly(after, painted(color -> (color[3], color[2], color[1], color[4]), before))
         close(animation)
-        @test picture(fig; fxaa = false) == before
+        @test picture(fig; gbaa = false, fxaa = false) == before
     end
 
     @testset "Many markers `FastPixel()`" begin

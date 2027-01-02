@@ -276,9 +276,9 @@ function is_large(core::At{Core}, plot::At{Plot})
     kind, count = KINDS[plot.kind], count_pieces(core, plot)
     count <= MOST_PIECES || return false
     kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) || return false
-    ## A line in a plane is drawn from its newest segment on, except huge opaque uniform-width `linesegments!` which use `IN_PARTS` + `BLOCKS`.
+    ## Of the lines in a plane, only huge opaque `linesegments!` with one width are drawn in parts, and only if they don't mix their edges: a line that does has to be drawn in order.
     if kind.pieces == EACH_SEGMENT && plot.is_flat
-        can_hide(core, plot) && value_of(plot, kind, kind.roles.segments) > 0 && !has_array(plot, kind.roles.width) && count >= LARGE_IN_SPACE || return false
+        can_hide(core, plot) && !(plot.blends_edges && plot.is_level) && value_of(plot, kind, kind.roles.segments) > 0 && !has_array(plot, kind.roles.width) && count >= LARGE_IN_SPACE || return false
     end
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
     kind.pieces == EACH_PLACE || return count >= fewest_in_parts(core, plot)
@@ -304,17 +304,39 @@ hides(core::At{Core}, plot::At{Plot}) = !uses_newest(plot) && !is_soft(core, plo
 # Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
 # where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
 # shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
-is_soft(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && !uses_newest(plot)
-# Find the lines that lie in a plane across the view, all at one depth.
+is_soft(core::At{Core}, plot::At{Plot}) = plot.blends_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && !uses_newest(plot)
+# Find the lines that lie in a plane across the view, all at one depth, where the order of drawing says what lies behind them. It doesn't if something in the same group of
+# scenes has several depths and mixes its colors, such as markers with `aaa`: these are drawn after all others, so the line is then sorted with them.
 function find_level_lines!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
         plot.exists || continue
-        is_level = plot.is_flat && flat_depth(figure.scenes[plot.scene], plot) >= 0
+        set_level!(plot, plot.is_flat && flat_depth(figure.scenes[plot.scene], plot) >= 0)
         shows_edges = !are_tiles(core, plot)
-        plot.changed |= is_level != plot.is_level || shows_edges != plot.shows_edges
-        plot.is_level, plot.shows_edges = is_level, shows_edges
+        plot.changed |= shows_edges != plot.shows_edges
+        plot.shows_edges = shows_edges
+    end
+    for group in figure.groups
+        mixes_depths(core, figure, group) || continue
+        for plot in figure.plots
+            plot.exists && KINDS[plot.kind].pieces == EACH_SEGMENT || continue
+            scene = figure.scenes[plot.scene]
+            scene.group == group.scene && is_in(group, scene, plot) && set_level!(plot, false)
+        end
     end
     return nothing
+end
+function set_level!(plot::At{Plot}, is_level::Bool)
+    plot.changed |= is_level != plot.is_level
+    plot.is_level = is_level
+    return nothing
+end
+function mixes_depths(core::At{Core}, figure::At{Figure}, group::Group)
+    for plot in figure.plots
+        plot.exists && !plot.is_level && !covers(plot) && !sums(plot) && KINDS[plot.kind].pieces != EACH_STRING || continue
+        scene = figure.scenes[plot.scene]
+        scene.group == group.scene && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
+    end
+    return false
 end
 # Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`. Between two soft edges, the background
 # would show. `FastPixel()` asks for hard edges.
@@ -323,8 +345,11 @@ function are_tiles(core::At{Core}, plot::At{Plot})
     kind.pieces == EACH_POINT && has_plain_shape(plot, kind) || return false
     return space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL
 end
+# Whether a pixel that the plot draws shows nothing of what lies behind it. With `aaa`, it does at the edges of markers and of lines in space, so they are drawn in the
+# order of their distance, as if something showed through all of their pixels. A line in a plane keeps its faster way: see `is_soft`.
+covers(plot::At{Plot}) = plot.opaque && !(plot.blends_edges && (KINDS[plot.kind].pieces == EACH_POINT && plot.shows_edges || KINDS[plot.kind].pieces == EACH_SEGMENT && !plot.is_level))
 function can_hide(core::At{Core}, plot::At{Plot})
-    plot.opaque && !plot.overdraw && !plot.transparency || return false
+    covers(plot) && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
     return features & SOLID != 0 || features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
@@ -409,7 +434,7 @@ end
             plot.selection.was_thinned = true
             count_pieces(core, plot) + 1 > WAVE0_MAX && (plot.selection.was_dense = true)
         end
-        dense_mode = way == WITH_FEWER_POINTS && plot.selection.was_dense ? (plot.saves_edges && plot.is_level && layers ? 0x01 : 0x02) : 0x00
+        dense_mode = way == WITH_FEWER_POINTS && plot.selection.was_dense ? (plot.blends_edges && plot.is_level && layers ? 0x01 : 0x02) : 0x00
         plot.changed |= way != plot.way || layers != plot.has_layers || dense_mode != plot.dense_mode
         ## Each way has other buffers.
         way != plot.way && (plot.selection.is_outdated = true)

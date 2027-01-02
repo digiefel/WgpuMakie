@@ -16,6 +16,10 @@ struct Corner {
   //#if NUMBERS
   @location(2) @interpolate(flat) point: u32,
   //#end
+  //#if EDGES
+  // How near the pixel is to each corner, from 0 at the side across to 1.
+  @location(5) @interpolate(perspective) near: vec3f,
+  //#end
 }
 
 // Where the pieces are, for `distances.wgsl`.
@@ -28,15 +32,36 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   return at;
 }
 //#else
+// A point of a plot in 2D has NaN for its height.
+fn place_at(i: u32) -> vec3f { let p = position_at(i); return vec3f(p.xy, select(0, p.z, p.z == p.z)); }
+//#if EDGES
+// The corner across the side that the triangle shares with the next one in the same plane, or 3: see `across_shared_side`.
+fn inner_side(triangle: u32) -> u32 {
+  let own = vec3u(faces[3 * triangle], faces[3 * triangle + 1], faces[3 * triangle + 2]);
+  let next = 3 * (triangle ^ 1);
+  if (next >= arrayLength(&faces)) { return 3; }
+  let other = vec3u(faces[next], faces[next + 1], faces[next + 2]);
+  let k = across_shared_side(own, other);
+  if (k == 3) { return 3; }
+  let far = across_shared_side(other, own);
+  let start = place_at(own.x);
+  let normal = cross(place_at(own.y) - start, place_at(own.z) - start);
+  let away = place_at(other[far]) - start;
+  return select(3u, k, abs(dot(normal, away)) <= 1e-3 * length(normal) * length(away));
+}
+//#end
 @vertex fn vs(given: Given) -> Corner {
   //#if ORDERED
   let i = faces[3 * drawn(given, given.corner / 3, 0) + given.corner % 3];
   //#else
+  //#if EDGES
+  let i = faces[given.corner];
+  //#else
   let i = given.corner;
   //#end
+  //#end
   var out: Corner;
-  var p = position_at(i);
-  p.z = select(0, p.z, p.z == p.z);
+  let p = place_at(i);
   out.at = to_clip(p);
   // The triangles keep the order of drawing among themselves, so all have one layer.
   out.at.z = piece_depth(0, out.at.z, out.at.w, plot.depth_shift);
@@ -53,6 +78,10 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   //#end
   //#if NUMBERS
   out.point = i;
+  //#end
+  //#if EDGES
+  // The side between the two triangles of a rectangle is no edge, so each pixel is as far from it as it can be. Direct3D can't write to an entry of `near` by its number.
+  out.near = vec3f((vec3u(0, 1, 2) == vec3u(given.corner % 3)) | (vec3u(0, 1, 2) == vec3u(inner_side(given.corner / 3))));
   //#end
   return out;
 }
@@ -87,6 +116,9 @@ fn piece_corner(piece: u32, corner: u32) -> vec4f {
   out.color = repaint(out.color, plot.presence, in.at, vec2f(0), 0);
   //#end
   paint(&out, out.color, in.at.z);
+  //#if EDGES
+  add_edges(&out, in.near);
+  //#end
   return out;
 }
 //#end

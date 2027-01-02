@@ -388,7 +388,7 @@ end
 const FIRST_ARRAY_BIT = trailing_zeros(SHARP) + 1
 # Whether the attribute can be an array in a shader for several plots with these features. The first such attribute of the kind has the lowest bit. A shader for
 # circles alone lacks what they don't have, and so does one for plain shapes.
-is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 && attribute.name != attr"triangles" &&
+is_shared_array(kind::At{<:Kind}, attribute::At{Attribute}, features::Features) = (attribute.stages & UInt8(VERTEX | FRAGMENT) != 0 || features & EDGES != 0 && attribute.name == attr"faces") && attribute.name != attr"triangles" &&
     (kind.shares & CUT != 0 || attribute.name != attr"clip_planes") &&
     !(features & ROUND != 0 && attribute.name == attr"rotation") &&
     !(features & (ROUND | SOLID) != 0 && attribute.name in (attr"outline", attr"outlines", attr"region", attr"strokecolor"))
@@ -397,6 +397,7 @@ function shared_source(attribute::At{Attribute}, gives_values::Bool)
     attribute.name == attr"color" && gives_values && return Source(DECIMAL, 1)
     attribute.name in (attr"color", attr"colormap", attr"strokecolor") && return Source(BYTES, 4)
     attribute.name == attr"outline" && return Source(WHOLE, 1)
+    attribute.name == attr"faces" && return Source(WHOLE, 3)
     return Source(DECIMAL, attribute.width)
 end
 
@@ -519,6 +520,7 @@ function is_read(attribute::At{Attribute}, features::Features)
     ## A marker is left out only if all in its place have the same color. One without a color leaves its pixels to others.
     features & (FINDS | DOTS) != 0 && attribute.name in (attr"color", attr"colormap") && return true
     features & ORDERED != 0 && attribute.name == attr"faces" && return attribute.stages != 0
+    features & (EDGES | BALL) == EDGES && attribute.name == attr"faces" && return true
     ## A sphere needs no triangles.
     features & BALL != 0 && attribute.name in (attr"corner", attr"normal") && return false
     features & FROM_TEXTURE != 0 && attribute.name == attr"color" && return false

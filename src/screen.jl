@@ -17,7 +17,7 @@
 # window belongs to the main thread and waits too.
 
 """
-    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, gbaa, fxaa, msaa)
+    ScreenConfig(; title, visible, px_per_unit, size, scroll, toolbar, fps, folder, transition, aaa, gbaa, fxaa, msaa)
 
 Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
 
@@ -40,14 +40,18 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   as [`play!`](@ref) does for a change of one figure. With 0, the next figure shows at once. It also does if it has other axes or
   colorbars than the figure before, if that one showed for less than this time, for example while the user holds a key that goes
   through many figures, and in a browser whose user asked for less motion.
-- `gbaa::Bool = true`: Smooth the edges of `lines!`, `scatter!` and the plots made of them, in 2D and 3D. Each pixel of an opaque line or marker saves where the
-  edges of the shape are, and when the frame is finished, the pixels at an edge take their share of the color beside them. This is *geometry buffer antialiasing*.
-- `fxaa::Bool = true`: Smooth the edges of `mesh!`, `surface!`, `poly!`, `band!` and all other plots made of meshes, in 2D and 3D, by looking for jagged edges in the
-  colors of the finished frame. With `gbaa = false`, it does the same for opaque lines and markers. As in GLMakie, `fxaa = false` in one plot leaves out that plot.
-- `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all plots. `fxaa` then does nothing. This gives the most even edges, also where
-  something transparent covers them, and takes several times the graphics memory for a frame.
+- `aaa::Bool = true`: Each line and marker mixes its color into what is behind it as it is drawn, by the share of each pixel that it covers, in 2D and 3D. This is
+  *analytic antialiasing*. It has no effect on triangles, such as those of `mesh!`, `surface!`, `poly!` and `band!`. It never changes the order of the points in 2D. In 3D,
+  the points are sorted in each frame, so that the farther ones are drawn first, and none can be skipped because another hides it. That makes large 3D plots slow.
+- `gbaa::Bool = true`: Each pixel of an opaque shape saves where the nearest edge of the shape is, and when the frame is finished, the pixels at an edge take their
+  share of the color beside them. This is *geometry buffer antialiasing*. It works for triangles, and for lines and markers without `aaa`. The
+  outline of a curved surface has triangles thinner than a pixel, and keeps its steps there. Meshes of many millions of triangles take about twice as long.
+- `fxaa::Bool = true`: When the frame is finished, look for jagged edges in its colors and smooth them, for all shapes whose edges are not smooth yet. As in GLMakie,
+  `fxaa = false` in one plot leaves out that plot.
+- `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all shapes. `gbaa` and `fxaa` then do nothing. It takes several times the graphics
+  memory for a frame.
 
-With all three off, every edge is hard except those of `text!`. The number of points never changes which of them is used.
+With all four off, every edge has steps except those of `text!`. The number of points never changes which of them is used.
 """
 mutable struct ScreenConfig
     title::String
@@ -59,6 +63,7 @@ mutable struct ScreenConfig
     fps::Bool
     folder::Union{Nothing, String}
     transition::Float64
+    aaa::Bool
     gbaa::Bool
     fxaa::Bool
     msaa::Bool
@@ -73,6 +78,7 @@ mutable struct ScreenConfig
         fps::Bool = false,
         folder::Union{Nothing, AbstractString} = nothing,
         transition::Real = 0,
+        aaa::Bool = true,
         gbaa::Bool = true,
         fxaa::Bool = true,
         msaa::Bool = false,
@@ -89,6 +95,7 @@ mutable struct ScreenConfig
             fps,
             folder,
             transition,
+            aaa,
             gbaa,
             fxaa,
             msaa,
@@ -217,7 +224,7 @@ Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenCon
 Screen(send::Function; screen_config...) =
     Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing; page = Page(send))
 # How to smooth the edges.
-smoothing(settings::Union{ScreenConfig, Description}) = (; settings.gbaa, settings.fxaa, settings.msaa)
+smoothing(settings::Union{ScreenConfig, Description}) = (; settings.aaa, settings.gbaa, settings.fxaa, settings.msaa)
 new_description(screen::Screen) = Description(; smoothing(screen.config)..., tell = () -> end_rest!(screen))
 # A `Page` looks at its figure again and again.
 end_rest!(screen::Screen) = screen.window isa Desktop.Window ? Desktop.end_rest!(screen.window) : nothing

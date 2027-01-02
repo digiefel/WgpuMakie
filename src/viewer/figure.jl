@@ -179,7 +179,9 @@ struct Plot <: Record
     transparency::Bool
     # Whether `smooth.wgsl` smooths its edges.
     fxaa::Bool
-    # Whether a line or a marker finds its own edges: see `is_soft`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
+    # Whether a line or a marker mixes its edges with what lies behind it while it is drawn: see `is_soft`.
+    blends_edges::Bool
+    # Whether an opaque shape saves where its edges are, for `smooth.wgsl`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
     saves_edges::Bool
     shows_edges::Bool
     is_level::Bool
@@ -988,6 +990,8 @@ function read_plot!(core::At{Core}, r::At{Reader}, count::Int)
             plot.fxaa = is_true!(r)
         elseif field == name"msaa"
             plot.msaa = is_true!(r)
+        elseif field == name"aaa"
+            plot.blends_edges = is_true!(r)
         elseif field == name"gbaa"
             plot.saves_edges = is_true!(r)
         elseif field == name"transparency"
@@ -1025,9 +1029,8 @@ function read_change!(core::At{Core}, r::At{Reader}, count::Int)
         elseif field == name"attributes"
             for _ in 1:map!(r)
                 name = name!(r)
-                ## The new points can have several heights.
-                name == name"position" && (plot.is_flat = false)
                 read_attribute!(plot, KINDS[plot.kind], r, name)
+                name == name"position" && forget_height!(core, plot)
             end
         elseif field == name"parameters"
             ## The step and the painters of a plot all have the same parameters. The buffers get them with the next frame.
@@ -1097,6 +1100,13 @@ end
         key(attribute) == name && return i
     end
     return 0
+end
+# The new points of a plot can have several heights, unless they have only x and y.
+function forget_height!(core::At{Core}, plot::At{Plot})
+    i = KINDS[plot.kind].roles.position
+    plot.is_flat = plot.is_flat && has_array(plot, i) && array_of(core, plot, i).source.width == 2
+    plot.plane = (0.0f0, plot.plane[2])
+    return nothing
 end
 function read_attribute!(plot::At{Plot}, kind::At{<:Kind}, r::At{Reader}, name::UInt32)
     i = find_attribute(kind, name)

@@ -241,7 +241,7 @@ end
             ## The stroke is round at the five outer corners, and overlaps itself at the inner one.
             stroke = 2.8 * size * strokewidth + (5pi / 4 - 1) * strokewidth^2
             ## A pixel is covered in steps of a quarter, so a side can lie a bit off.
-            @test sum(pixel -> 1 - pixel[1] / 255, picture(fig)) ≈ 0.24 * size^2 + stroke atol = 1.5
+            @test sum(pixel -> 1 - pixel[1] / 255, picture(fig; aaa = false)) ≈ 0.24 * size^2 + stroke atol = 1.5
         end
     end
 
@@ -941,7 +941,7 @@ end
                 lines!(scene, places[1:2]; color = (:black, 0.5))
                 cam3d!(scene; projectiontype)
                 Makie.update_cam!(scene, eye, Vec3f(0))
-                copy(picture(fig; px = 2))
+                copy(picture(fig; px = 2, gbaa = false))
             end
             differ = Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 40, zip(pictures...))
             @test 0 < differ < 0.01 * length(first(pictures))
@@ -1015,7 +1015,8 @@ end
     for (name, make) in figures
         @testset "$name" begin
             (whole, move_whole), (parts, move_parts) = make(), make()
-            one, other = OpenViewer(whole, typemax(Int)), OpenViewer(parts, count - 1)
+            ## With `aaa`, something shows through every line and marker, so none is hidden.
+            one, other = OpenViewer(whole, typemax(Int); aaa = false), OpenViewer(parts, count - 1; aaa = false)
             @test differences(draw!(one, whole), draw!(other, parts)) == []
             draw!(other, parts)
             visible, missing = first(count_drawn(other))
@@ -1072,7 +1073,7 @@ end
     fig = Figure(size = (300, 200))
     ax = space(fig[1, 1])
     scatter!(ax, points; color = 1:20_000, options...)
-    whole, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1000)
+    whole, parts = OpenViewer(fig, typemax(Int); aaa = false), OpenViewer(fig, 1000; aaa = false)
     for k in 1:6
         ## The view begins just beside a point.
         space == Axis ? limits!(ax, 1000k + 0.5, 1000k + 100, -1.2, 1.2) : update_cam!(ax.scene, Vec3f(0.6cos(k), 0.6sin(k), 0.5), Vec3f(2cos(k + 0.3), 2sin(k + 0.3), 0.5))
@@ -1083,6 +1084,7 @@ end
 end
 
 @testset "Many markers look the same with only the nearest one at each place" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     count = 300_000
     wave = [Point2f(x, sin(20x) + 0.2 * sinpi(2 * mod(i * 0.618034, 1))) for (i, x) in enumerate(range(0, 1; length = count))]
     ball = [Point3f((sqrt(1 - z^2) .* sincos(2.399963 * i))..., z) for (i, z) in enumerate(range(-1, 1; length = count))]
@@ -1101,7 +1103,7 @@ end
             "sorted by x" => plane((; color = shades, markersize = 8)), "squares of one color" => plane((; marker = Rect, markersize = 12)),
             "on a ball" => space((; markersize = 8)), "several plots" => several(),
         )
-        one, other = (OpenViewer(fig, fewest; msaa = true) for fewest in (typemax(Int), count))
+        one, other = (OpenViewer(fig, fewest; aaa = false, msaa = true) for fewest in (typemax(Int), count))
         for k in 0:2
             k > 0 && move!(k)
             seen, expected = draw!(other, fig), draw!(one, fig)
@@ -1119,11 +1121,11 @@ end
             "markers with a stroke" => (; strokewidth = 1, markersize = 12),
         )
         fig, _ = plane((; color = shades, options...))
-        @test draw!(OpenViewer(fig, count), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+        @test draw!(OpenViewer(fig, count; aaa = false), fig) == draw!(OpenViewer(fig, typemax(Int); aaa = false), fig)
     end
     @testset "mixed colors stay so: $name" for (name, colors) in ("in turn" => repeat([:red, :blue], count ÷ 2), "a rare one" => [i % 50 == 0 ? :red : :gray for i in 1:count])
         fig, _ = plane((; color = colors, markersize = 9))
-        @test draw!(OpenViewer(fig, count), fig) == draw!(OpenViewer(fig, typemax(Int)), fig)
+        @test draw!(OpenViewer(fig, count; aaa = false), fig) == draw!(OpenViewer(fig, typemax(Int); aaa = false), fig)
     end
     ## The viewer searches for the nearest markers again only if the plot or its camera changed.
     @testset "a picture after each change is that of a new viewer" begin
@@ -1131,7 +1133,7 @@ end
         ax = Axis(fig[1, 1])
         plot = scatter!(ax, wave; markersize = 8, color = fill(0.0f0, count), colorrange = (0, count))
         other = scatter!(ax, [Point2f(0.5, 0)]; markersize = 60, color = :red)
-        viewer = OpenViewer(fig, count)
+        viewer = OpenViewer(fig, count; aaa = false)
         settled(viewer) = (draw!(viewer, fig); draw!(viewer, fig))
         changes = [
             "nothing" => () -> nothing, "another plot moves" => () -> (other[1] = [Point2f(0.2, 0.3)]), "a zoom" => () -> limits!(ax, 0.1, 0.9, -1, 1),
@@ -1142,13 +1144,13 @@ end
         @testset "$name" for (name, change!) in changes
             change!()
             first_picture = draw!(viewer, fig)
-            @test first_picture == draw!(viewer, fig) == settled(OpenViewer(fig, count))
+            @test first_picture == draw!(viewer, fig) == settled(OpenViewer(fig, count; aaa = false))
         end
         ## The size of a 5K screen needs more memory for the nearest markers than some graphics cards allow.
         @testset "a figure of $width x $height" for (width, height) in ((400, 260), (300, 200), (5120, 2880), (320, 200))
             resize!(fig, width, height)
             viewer = OpenViewer(viewer.description, viewer.core, viewer.figure, Desktop.Picture(DEVICE, width, height))
-            first_picture, expected = draw!(viewer, fig), OpenViewer(fig, count)
+            first_picture, expected = draw!(viewer, fig), OpenViewer(fig, count; aaa = false)
             @test first_picture == draw!(viewer, fig) == settled(expected)
             Desktop.close(expected.figure)
         end
@@ -1157,7 +1159,7 @@ end
     @testset "a picture for a 5K screen" begin
         fig = Figure(size = (5120, 2880))
         scatter!(Axis(fig[1, 1]), wave; markersize = 20)
-        viewer = OpenViewer(fig, count)
+        viewer = OpenViewer(fig, count; aaa = false)
         draw!(viewer, fig)
         picture = draw!(viewer, fig)
         Desktop.close(viewer.figure)
@@ -1170,7 +1172,7 @@ end
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1])
         scatter!(ax, [wave; wave]; color = [shades; fill(NaN, count)], markersize = 8)
-        seen, expected = draw!(OpenViewer(fig, count), fig), draw!(OpenViewer(fig, typemax(Int)), fig)
+        seen, expected = draw!(OpenViewer(fig, count; aaa = false), fig), draw!(OpenViewer(fig, typemax(Int); aaa = false), fig)
         @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.001 * length(seen)
     end
 end
@@ -1452,6 +1454,7 @@ end
 end
 
 @testset "Dense 2D and 3D lines (single and multi-color) match full draw with bounded segments" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     count = 300_000
     random = Makie.Random.Xoshiro(1)
     zigzag = [Point2f(i % 100, i ÷ 100 % 97 + 3(i % 2)) for i in 0:(count - 1)]
@@ -1463,7 +1466,7 @@ end
     )
         @testset "$name" begin
             fig = make()
-            whole, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 0)
+            whole, parts = OpenViewer(fig, typemax(Int); aaa = false), OpenViewer(fig, 0; aaa = false)
             expected = draw!(whole, fig)
             seen = draw!(parts, fig)
             @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.02 * length(seen)
@@ -1475,6 +1478,7 @@ end
 end
 
 @testset "2D multi-color and 3D opaque lines simplify accurately" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     count = 50_000
     x = range(0.0f0, 1.0f0; length = count)
     wave = Float32.(0.5 .+ 0.35 .* sin.(20 .* x) .+ 0.03 .* randn(Makie.Random.Xoshiro(1), Float32, count))
@@ -1483,7 +1487,7 @@ end
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
         lines!(ax, x, wave; color = wave, colormap = :viridis)
-        expected, seen = draw!(OpenViewer(fig, typemax(Int)), fig), draw!(OpenViewer(fig, 0), fig)
+        expected, seen = draw!(OpenViewer(fig, typemax(Int); aaa = false), fig), draw!(OpenViewer(fig, 0; aaa = false), fig)
         @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.01 * length(seen)
     end
     @testset "2D RGBA colors with transparent NaN" begin
@@ -1492,14 +1496,14 @@ end
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
         lines!(ax, x, wave; color = vals, colormap = :plasma, nan_color = :transparent)
-        expected, seen = draw!(OpenViewer(fig, typemax(Int)), fig), draw!(OpenViewer(fig, 0), fig)
+        expected, seen = draw!(OpenViewer(fig, typemax(Int); aaa = false), fig), draw!(OpenViewer(fig, 0; aaa = false), fig)
         @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.01 * length(seen)
     end
     @testset "2D RGBA array" begin
         fig = Figure(size = (300, 200))
         ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
         lines!(ax, x, wave; color = rgba)
-        expected, seen = draw!(OpenViewer(fig, typemax(Int)), fig), draw!(OpenViewer(fig, 0), fig)
+        expected, seen = draw!(OpenViewer(fig, typemax(Int); aaa = false), fig), draw!(OpenViewer(fig, 0; aaa = false), fig)
         @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.01 * length(seen)
     end
     @testset "3D single-color and multi-color with mesh occlusion" begin
@@ -1509,7 +1513,7 @@ end
             ax = LScene(fig[1, 1]; show_axis = false)
             lines!(ax, spiral; color, linewidth = 2)
             mesh!(ax, Rect3f(Point3f(-0.3, -0.3, -0.3), Vec3f(0.6)); color = :orange, shading = NoShading)
-            expected, seen = draw!(OpenViewer(fig, typemax(Int)), fig), draw!(OpenViewer(fig, 0), fig)
+            expected, seen = draw!(OpenViewer(fig, typemax(Int); aaa = false), fig), draw!(OpenViewer(fig, 0; aaa = false), fig)
             @test Base.count(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))) > 130, zip(seen, expected)) < 0.01 * length(seen)
         end
     end
@@ -1593,9 +1597,11 @@ end
         plot = plot!(ax, z, (; color))
         space == :plane && (Makie.translate!(plot, 50, 50, 0); Makie.scale!(plot, 40, 40, 1))
         ## Smooth edges have more colors than that of the plot and that of the background.
-        mixed(; smoothing...) = length(unique(pixel -> (Int(pixel[1]) + 4) ÷ 8, picture(fig; (; gbaa = false, fxaa = false, msaa = false, smoothing...)...))) > 2
+        mixed(; smoothing...) = length(unique(pixel -> (Int(pixel[1]) + 4) ÷ 8, picture(fig; (; aaa = false, gbaa = false, fxaa = false, msaa = false, smoothing...)...))) > 2
         @test !mixed()
-        @test mixed(gbaa = true) == (name != "mesh")
+        @test mixed(aaa = true) == (name != "mesh")
+        ## Only an opaque shape saves how far its edge is.
+        @test mixed(gbaa = true) == (color == :black)
         @test mixed(fxaa = true)
         @test mixed(msaa = true)
     end
@@ -1608,7 +1614,7 @@ end
         plot!(scene, [Point2f(10, 25), Point2f(80, 60)]; color = :black, options...)
         ## Another plot that `fxaa` smooths, in the color of the background.
         mesh!(scene, Rect2f(90, 90, 5, 5); color = :white, shading = NoShading)
-        return length(unique(picture(fig; gbaa = false, fxaa = true, msaa = false)))
+        return length(unique(picture(fig; aaa = false, gbaa = false, fxaa = true, msaa = false)))
     end
     @test colors(fxaa = false) == 2 < colors()
 end
@@ -1640,7 +1646,7 @@ end
     draw(; everywhere = true, options...) = begin
         fig, scene = pixels_scene()
         mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = :black, options...)
-        return picture(fig; fxaa = everywhere)
+        return picture(fig; gbaa = false, fxaa = everywhere)
     end
     count_mixed(seen) = count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), seen)
     @test count_mixed(draw()) > 100
@@ -1672,12 +1678,22 @@ end
         along, across = 200 .* reverse(sincosd(angle)), 200 .* (-sind(angle), cosd(angle))
         mesh!(scene, [Point2f(50.2, 50.3) .+ p for p in (along, .-along, .-along .+ across, along .+ across)], [1 2 3; 1 3 4]; color = :black)
         ## The exact picture: the mean of 8 x 8 pixels.
-        large = picture(fig; px = 8, fxaa = false)
+        off = (; gbaa = false, fxaa = false)
+        large = picture(fig; px = 8, off...)
         exact = [sum(pixel -> pixel[1] / 255, @view large[8i-7:8i, 8j-7:8j]) / 64 for i in 1:100, j in 1:100]
         at_edge = [p for p in CartesianIndices((3:98, 3:98)) if 0.01 < exact[p] < 0.99]
         differs(seen) = sqrt(sum(p -> (seen[p][1] / 255 - exact[p])^2, at_edge) / length(at_edge))
-        @test differs(picture(fig)) < differs(picture(fig; fxaa = false)) / 2
+        @test differs(picture(fig; off..., gbaa = true)) < differs(picture(fig; off...)) / 2
+        @test differs(picture(fig; off..., fxaa = true)) < differs(picture(fig; off...)) / 2
     end
+end
+
+@testset "A line above markers at several heights stays above them, whatever smooths their edges" for aaa in (true, false)
+    fig, scene = pixels_scene()
+    scatter!(scene, [Point3f(x, 50, -isodd(i)) for (i, x) in enumerate(10:10:90)]; color = 1:9, markersize = 30)
+    lines!(scene, [0, 100], [50, 50]; color = :red, linewidth = 6)
+    frame = picture(fig; aaa)
+    @test all(x -> is_color(frame[x, 50], :red), 10:10:90)
 end
 
 @testset "A bar keeps its sharp corners" begin
