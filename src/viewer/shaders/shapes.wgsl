@@ -130,7 +130,13 @@ fn corner_of(i: u32, number: u32) -> Corner {
   //#if SOLID
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
-  local = plot.filled * (side - 0.5);
+  var inner = vec2f(plot.filled);
+  //#if EDGES
+  // Only the pixels that the marker covers whole.
+  inner -= 0.9 / pixels;
+  if (any(inner <= vec2f(0))) { return out; }
+  //#end
+  local = inner * (side - 0.5);
   out.within = vec3f(2 * side - 1, 0);
   if (plot.shape == 3) {
     local = vec2f(-0.5, 0.5) + vec2f(1, -1) * triangles_at(corner).xy;
@@ -145,7 +151,13 @@ fn corner_of(i: u32, number: u32) -> Corner {
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   out.circle = vec4f(scene.corner + to_screen(center), 2 / (plot.filled * pixels));
+  //#if EDGES
+  let room = vec2f(-0.45);
+  if (any(plot.filled * pixels <= vec2f(1))) { return out; }
+  out.circle = vec4f(out.circle.xy, 2 / (plot.filled * pixels - 1));
+  //#else
   let room = vec2f(0);
+  //#end
   //#else
   // The room around the shape for its soft edge, which ends at 0.7071 pixels (see `soft_step`), its stroke and its glow.
   var room = vec2f(0.7072 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
@@ -237,8 +249,7 @@ fn is_out_of_view(piece: u32) -> bool {
   var out: Painted;
   out.color = in.color;
   //#if EDGES
-  if (plot.shape != 3) { out.color.a = edges_of_square(in.within.xy, dpdx(in.within.xy), dpdy(in.within.xy)); }
-  else { out.color.a = edges_of_triangle(in.within, dpdx(in.within), dpdy(in.within)); }
+  out.color.a = 254.0 / 255;
   //#else
   out.color.a = 1;
   //#end
@@ -378,6 +389,7 @@ var<private> to_below: vec2f;
 fn pixel_size() -> vec2f { return max(abs(to_right) + abs(to_below), vec2f(1e-6)); }
 fn soft_step(edge: f32, far: f32) -> f32 {
   if (plot.hard_edges > 0) { return step(edge, far); }
+  if (COVERS) { return clamp(far - edge + 0.5, 0, 1); }
   return smoothstep(edge - 0.70710678, edge + 0.70710678, far);
 }
 
@@ -401,7 +413,7 @@ fn fill_color(in: Corner) -> vec4f {
   let away = (in.at.xy - in.circle.xy) * in.circle.zw;
   if (dot(away, away) >= 1) { discard; }
   //#if EDGES
-  out.color = vec4f(in.color.rgb, edges_of_circle(in.at.xy - in.circle.xy, 1 / in.circle.zw));
+  out.color = vec4f(in.color.rgb, 254.0 / 255);
   //#else
   out.color = vec4f(in.color.rgb, 1);
   //#end
@@ -417,26 +429,18 @@ fn fill_color(in: Corner) -> vec4f {
   let stroke = plot.strokewidth * scene.px;
 
   let here = covered_at(in, in.uv);
-  //#if EDGES
-  let rises = vec2f(dpdx(here.inside), dpdy(here.inside));
-  //#end
   //#if HARD
   if (uses(HARD)) {
     // A marker without a color is a hole inside its stroke.
     let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
-    if (here.inside <= -max(stroke, 0) || here.inside >= hole) { discard; }
+    var rim = 0.0;
+    //#if EDGES
+    rim = 0.5;
+    //#end
+    if (here.inside <= rim - max(stroke, 0) || here.inside >= hole - rim) { discard; }
     var edges = 1.0;
     //#if EDGES
-    edges = edges_from_distance(here.inside + max(stroke, 0), rises);
-    let half = 0.5 * plot.filled * in.pixels;
-    //#if CURVES
-    //#else
-    if (lacks(CURVES) && plot.shape == 0 && abs(half.x - half.y) < 0.01) {
-      // Seen from the center of the circle, the pixel is here, to the right and down.
-      let from_center = (in.uv - 0.5) * in.pixels;
-      edges = edges_of_circle(vec2f(dot(from_center, to_right * in.pixels), dot(from_center, to_below * in.pixels)), vec2f(half.x + max(stroke, 0)));
-    }
-    //#end
+    edges = 254.0 / 255;
     //#end
     // The colors of the fill and of the stroke are both known here, so they mix at once.
     let on_stroke = select(0.0, 1 - soft_step(max(-stroke, 0), here.inside), stroke != 0);
@@ -448,6 +452,9 @@ fn fill_color(in: Corner) -> vec4f {
     var color = vec4f(fill.rgb, fill.a * written(in));
     //#else
     let inside = here.inside;
+    //#if SEE_THROUGH
+    if (COVERS && here.share >= 1 && (stroke == 0 || inside > max(-stroke, 0) + 0.5)) { discard; }
+    //#end
     var color = vec4f(fill.rgb, fill.a * here.share);
     //#if RIM
     if (stroke != 0) {

@@ -234,6 +234,8 @@ struct Plot <: Record
     # The buffers of its shader, and those of the shader that draws the numbers of its pieces.
     group::UInt32
     numbers_group::UInt32
+    edges_group::UInt32
+    more_edges_group::UInt32
     drawn_with::Int
     given::Int
     uniform::UInt32
@@ -884,6 +886,8 @@ function new_plot!(core::At{Core}, region::At{Region}, kind::Int)
     plot.paint = new_id!(core)
     plot.group = new_id!(core)
     plot.numbers_group = new_id!(core)
+    plot.edges_group = new_id!(core)
+    plot.more_edges_group = new_id!(core)
     plot.uniform = new_id!(core)
     lengths = plot.lengths
     lengths.buffer = new_id!(core)
@@ -1122,6 +1126,8 @@ function remove_plot!(core::At{Core}, number::Int)
     plot.exists = false
     drop_group!(core.commands, plot.group)
     drop_group!(core.commands, plot.numbers_group)
+    drop_group!(core.commands, plot.edges_group)
+    drop_group!(core.commands, plot.more_edges_group)
     drop_buffer!(core.commands, plot.uniform)
     plot.paint_bytes > 0 && drop_buffer!(core.commands, plot.paint)
     if plot.lengths.count > 0

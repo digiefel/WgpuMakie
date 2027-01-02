@@ -388,7 +388,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
         if plot.opaque && !soft && !goes_under && features & (PAINTED | PRESENCE) == 0 && !plot.overdraw && !plot.transparency
             can_solid_values = kind.pieces != EACH_SEGMENT || features & VALUES == 0 ||
                 (plot.values[LOWCLIP_AT + 4] > 0 && plot.values[HIGHCLIP_AT + 4] > 0)
-            if features & (RIM | DASHES) == 0 && has_plain_shape(plot, kind) && can_solid_values
+            if features & (RIM | DASHES) == 0 && has_plain_shape(plot, kind) && can_solid_values && !(core.smooths && plot.saves_edges && plot.shows_edges && has_array(plot, roles.triangles))
                 features = features & ~CURVES | SOLID
             else
                 features |= HARD
@@ -749,7 +749,7 @@ function pipeline_for!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, body::C
 end
 
 # A graphics card draws every hidden layer of a plot whose colors join those behind them. If they replace those, it can skip them.
-covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
+covers_others(core::At{Core}, plot::At{Plot}, features::Features) = features & COMPUTES == 0 && (features & SEE_THROUGH != 0 ? in_two_steps(core, plot) && features & EDGES == 0 : features & EDGES != 0 || count_pieces(core, plot) >= MANY_LAYERS && hides(core, plot))
 
 # Whether each pixel counts the layers of a line that is drawn from the newest segment on.
 counts_layers(core::At{Core}, plot::At{Plot}, features::Features) = features & (UNDER | ORDERED) == UNDER && most_layers(core, plot) <= 255
@@ -1001,6 +1001,7 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     pass == OPAQUE_PASS && return true
     pass == MISSING_PASS && return plot.way == IN_PARTS || is_dense_3d_line(plot)
     pass == HIDING_PASS && is_dense_3d_line(plot) && return true
+    pass == MIXING_PASS && in_two_steps(core, plot) && return true
     return hides(core, plot) == (pass == HIDING_PASS)
 end
 
@@ -1039,8 +1040,25 @@ function viewport!(core::At{Core}, scene::At{Scene}, area::Rectangle = (0, 0, co
     x, y, width, height = on_screen(core, place(core, scene.area))
     return viewport!(core.commands, x, y, width, height, overlap(on_screen(core, place(core, scene.shown)), area))
 end
+# Whether an opaque line or marker is drawn in two steps: first the pixels that it covers whole, and then those at its edges, which mix with what is there.
+in_two_steps(core::At{Core}, plot::At{Plot}) = features_of(core, plot) & EDGES != 0
+@noinline function draw_edges!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
+    features = features_of(core, plot, plot.way, true) & ~EDGES | SEE_THROUGH
+    pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
+    for (which, group) in enumerate((plot.edges_group, plot.more_edges_group))
+        which == 2 && plot.way != IN_PARTS && break
+        group!(core.commands, group, pipeline, resources!(core, plot, kind, features, which))
+        if plot.way == IN_PARTS
+            draw_indirect!(core.commands, pipeline, group, plot.selection.draws, 20 * (which - 1))
+        else
+            draw!(core.commands, pipeline, group, corners_of(core, plot, kind), count_pieces(core, plot))
+        end
+    end
+    return nothing
+end
 function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
     kind = KINDS[plot.kind]
+    pass == MIXING_PASS && in_two_steps(core, plot) && return draw_edges!(core, plot, kind)
     pieces = count_pieces(core, plot)
     if is_as_pixels(plot)
         return draw_pixels!(core, plot, kind, pass == NUMBERS_PASS ? NUMBERS : Features(0))
@@ -1075,6 +1093,7 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
         draw_indexed!(core.commands, pipeline, own_group, faces.buffer, 3 * length(faces), pieces)
     else
         draw!(core.commands, pipeline, own_group, pass == NUMBERS_PASS && kind.pieces == EACH_POINT ? 4 : corners_of(core, plot, kind), pieces)
+        pass == OPAQUE_PASS && in_two_steps(core, plot) && draw_edges!(core, plot, kind)
     end
     return nothing
 end
