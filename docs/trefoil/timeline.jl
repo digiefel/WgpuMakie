@@ -1,67 +1,69 @@
-# Times are frame numbers at 50 fps. All edit points are also on 25 fps frames.
+# # When each part of the animation happens
+#
+# The animation is a list of moves. The *story* is how far it has come: 0 at the three curves, 1 more after each move.
+#
+#     story   0 ────────▶ 1 ────────▶ 2 ────────▶ 3 ─────────────────────▶ 4
+#             curves      samples     x–z plot    line                     name
+#                                                      the camera moves
+#
+# It plays once forward, with a pause before each move, and then rewinds to the start without pauses, so that the file repeats without a cut.
 const FPS = 50
-const START, DOTS, FLY, PROJECTED, CONNECT, LINE = 48,94,150,258,310,356
-const LIFT, NAME, REWIND = 376,966,1036
-const REVERSE_SPEED = 5
-const MOTION = vcat(START:DOTS-1, FLY:PROJECTED-1, CONNECT:LINE-1, LIFT:NAME)
-const FRAMES = REWIND + (length(MOTION)-1)÷REVERSE_SPEED
 
-# Keep the visual motion continuous from the camera lift to the last color sweep.
-# Limit the influence of fast, offscreen coils and smooth the speed over ~0.4 s.
-function motion_path(cloud)
-    probes=cloud[1:163:end]
-    time=range(OPEN,LAST_POSE,length=801)
-    speed=zeros(length(time))
-    prev=fill(Point2f(0),length(probes))
-    for (i,s) in enumerate(time)
-        f=lens(s,true)
-        for (j,p) in enumerate(probes)
-            xy=first(f(p))
-            x,y=xy
-            if abs(x)<2.6 && abs(y)<1.2
-                speed[i]+=min(sum(abs2,xy-prev[j]),0.010)
-            end
-            prev[j]=xy
-        end
+# The pause before each move and the length of the move, in seconds.
+const MOVES = [(0.90, 0.90), (0.35, 1.90), (0.30, 0.80), (0.00, 10.0)]
+const FORWARD = sum(sum, MOVES)
+const REWIND = 3.2
+const SECONDS = FORWARD + REWIND
+# Which part of the rewind each move takes. The last one is longest, because the most happens in it.
+const REWIND_SHARES = (0.12, 0.20, 0.08, 0.60)
+
+# From 0 to 1, where both the speed and its change begin and end at 0.
+ease(u) = (u = clamp(u, 0, 1); u^3 * (10 - 15u + 6u^2))
+
+# The story after `seconds`.
+function story(seconds)
+    seconds >= FORWARD && return rewind((seconds - FORWARD) / REWIND)
+    for (n, (pause, length)) in enumerate(MOVES)
+        seconds -= pause
+        seconds <= 0 && return n - 1.0
+        ## The path of the camera has its own speed.
+        seconds < length && return n - 1 + (n == 4 ? seconds / length : ease(seconds / length))
+        seconds -= length
     end
-    speed[1]=speed[2]
-    speed=sqrt.(speed./length(probes))./step(time)
-    mass=zeros(length(time))
-    for i in 2:length(time)
-        region=max(1,i-14):min(length(time),i+14)
-        v=sum(@view speed[region])/length(region)
-        mass[i]=mass[i-1]+sqrt(0.65+min(v,3.6))
+    return 4.0
+end
+function rewind(u)
+    left = 1 - glide(u)
+    for (n, share) in enumerate(REWIND_SHARES)
+        left <= share && return n - 1 + left / share
+        left -= share
     end
-    mass./=mass[end]
-    map(range(0,1,length=NAME-LIFT+1)) do u
-        i=clamp(searchsortedlast(mass,u),1,length(mass)-1)
-        mix(time[i],time[i+1],(u-mass[i])/(mass[i+1]-mass[i]))
-    end
+    return 4.0
+end
+# From 0 to 1 with an even speed in the middle. It starts and stops within a quarter of the time.
+function glide(u, edge = 0.25)
+    u > 0.5 && return 1 - glide(1 - u, edge)
+    return (u < edge ? u^2 / 2edge : u - edge / 2) / (1 - edge)
 end
 
-# Reverse the exact same motion at 5x without replaying the reading holds.
-# Odd stride and even edit points keep the 25 fps version on the same frames.
-function reverse_frames()
-    out=MOTION[end:-REVERSE_SPEED:2]
-    @assert length(out)==FRAMES-REWIND && all(diff(out).<0)
-    @assert all(iseven,out[1:2:end])
-    out
-end
-
-function record(io,draw)
-    bytes=2W*2H*4
-    buf=Vector{UInt8}(undef,bytes)
-    for i in 0:REWIND-1
-        if !(START>=i>0 || FLY>=i>DOTS || CONNECT>=i>PROJECTED || LIFT>i>LINE || i>NAME)
-            copyto!(buf,vec(reinterpret(UInt8,draw(i))))
-        end
-        write(io,buf)
-    end
-    for i in reverse_frames()
-        seek(io,i*bytes)
-        read!(io,buf)
-        seekend(io)
-        write(io,buf)
-    end
-    @assert position(io)==FRAMES*bytes
+# The camera passes these poses at these times, as shares of its move, and keeps a smooth speed between them.
+const POSES = [
+    (0.000, 2.40),   # the x–z plot
+    (0.190, 4.55),   # the whole knot in space
+    (0.300, 6.00),   # 24 small knots
+    (0.360, 7.05),
+    (0.600, 10.90),  # the spiral
+    (0.690, 12.60),  # the wave
+    (0.840, 14.55),  # the name
+    (1.000, 15.10),  # the colors have moved on
+]
+# A cubic curve through the poses that never goes back (Fritsch and Carlson).
+function pose(share)
+    times, values = first.(POSES), last.(POSES)
+    steps = diff(values) ./ diff(times)
+    slope(i) = i in (1, length(times)) ? 0.0 : 2steps[i - 1] * steps[i] / (steps[i - 1] + steps[i])
+    i = clamp(searchsortedlast(times, share), 1, length(times) - 1)
+    width = times[i + 1] - times[i]
+    u = clamp((share - times[i]) / width, 0, 1)
+    return (1 + 2u) * (1 - u)^2 * values[i] + u * (1 - u)^2 * width * slope(i) + u^2 * (3 - 2u) * values[i + 1] + u^2 * (u - 1) * width * slope(i + 1)
 end

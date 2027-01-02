@@ -4,8 +4,7 @@ center(t) = (2sin(2t)+sin(t),cos(t)-2cos(2t),-sin(3t))
 
 function translate_samples(before,after,moment,i)
     a,b=before.positions[i],after.positions[i]
-    u=moment-0.22f0*sinpi(moment)*a[1]
-    f=u*u*(3-2u)
+    f=moment-0.22f0*sinpi(moment)*a[1]
     group=floor((Float32(i)-1f0)/after.count)
     phase=0.6666667f0*group+0.38f0*f
     travel=after.arc*sinpi(f)
@@ -20,7 +19,7 @@ function graph(dark;signals=false)
     ink=dark ? "#adb8c7" : "#434f61"
     fig=Figure(size=(W,H),backgroundcolor=bg,figure_padding=(8,20,5,12),fontsize=21,textcolor=ink)
     xt=signals ?
-        ([0,π/2,π,3π/2,2π],[L"0",L"\frac{\pi}{2}",L"\pi",L"\frac{3\pi}{2}",L"2\pi"]) :
+        (0:1.5:6,[L"0",L"1.5",L"3",L"4.5",L"6"]) :
         (-3:1.5:3,[L"-3",L"-1.5",L"0",L"1.5",L"3"])
     yt=signals ?
         (-3:1:3,[L"-3",L"-2",L"-1",L"0",L"1",L"2",L"3"]) :
@@ -29,7 +28,7 @@ function graph(dark;signals=false)
     ax=Axis(fig[1,1];backgroundcolor=bg,xticks=xt,yticks=yt,limits=box,
         xlabel=signals ? L"t" : L"x",ylabel=signals ? L"\mathrm{value}" : L"z",
         xlabelsize=23,ylabelsize=23,xlabelpadding=3,ylabelpadding=3,
-        xticklabelsize=21,yticklabelsize=21,xticklabelalign=(:center,:center),xticklabelpad=24,yticklabelpad=5,
+        xticklabelsize=21,yticklabelsize=21,xticklabelalign=(:center,:center),xticklabelpad=16,yticklabelpad=5,
         xticklabelspace=19.0,yticklabelspace=44.0,
         xgridcolor=(ink,0.16),ygridcolor=(ink,0.16),xgridwidth=0.85,ygridwidth=0.85,
         leftspinecolor=(ink,0.60),bottomspinecolor=(ink,0.60),topspinevisible=false,rightspinevisible=false,
@@ -38,14 +37,15 @@ function graph(dark;signals=false)
 end
 
 function tracecolors(dark)
-    swatch.(dark ? ("52d8ec","ff9e59","ac89ff") : ("007fa5","d55611","7140c7"))
+    shown.(swatch.(dark ? ("52d8ec","ff9e59","ac89ff") : ("007fa5","d55611","7140c7")))
 end
-function coordinate_labels!(ax,palette)
+# The names of the curves stand still in the corner while the axis changes.
+function coordinate_labels!(fig,palette)
+    row=GridLayout(fig[1,1];halign=:right,valign=:top,tellwidth=false,tellheight=false)
     for k=1:3
-        xpos=2π-0.67*(3-k)-0.02
-        text!(ax,xpos,3.30;text=(L"x(t)",L"y(t)",L"z(t)")[k],align=(:center,:center),
-              color=RGBAf(palette[k]...,1),fontsize=22)
+        Label(row[1,k],(L"x(t)",L"y(t)",L"z(t)")[k];color=RGBAf(palette[k]...,1),fontsize=22,tellheight=true)
     end
+    colgap!(row,18)
 end
 
 # One reproducible cloud shared by all scenes. Markers in the foreground
@@ -93,12 +93,12 @@ function intro(dark,state,cloud)
     elseif state==4
         pts=[Point2f(center(t)[1],center(t)[3]) for t in fine]
         palette2=swatch.(dark ? ("6c49ff","4f8dff","2adedc","aff6ec") : ("3420af","274fe2","1484c7","049983"))
-        colors=[RGBAf(dye(palette2,0.50+0.125x+0.11z)...,1) for (x,z) in pts]
+        colors=[RGBAf(shown(dye(palette2,0.50+0.125x+0.11z))...,1) for (x,z) in pts]
         lines!(ax,pts;linewidth=3.6,color=colors)
     end
-    signals && coordinate_labels!(ax,palette)
+    signals && coordinate_labels!(fig,palette)
     arc=state==3 ? 1f0 : 0f0
-    shader=Shader(Scatter=>Transition(elements=translate_samples,parameters=(;arc,count=Float32(length(cloud)÷3))))
+    shader=Shader(Makie.Text=>Shaders.Fade,Scatter=>Transition(elements=translate_samples,parameters=(;arc,count=Float32(length(cloud)÷3))))
     WgpuMakie.set_transitions!(fig,shader)
     fig
 end

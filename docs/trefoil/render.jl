@@ -1,23 +1,29 @@
+# # The animation at the top of the README
+#
+# The coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z over x, then the knot itself. Its 24 strands part
+# into small knots, a spiral and a wave, and end as the name.
+#
+#     story 0 to 3    `intro.jl`     four Makie figures; a shader in Julia moves the samples between them
+#     story 3 to 4    `lens`         Julia computes each strand for each frame, and `lettering.jl` has the shape of the name
+#     when            `timeline.jl`  how long each part takes
+#     colors          `colors.jl`
+#
+# WgpuMakie draws each frame without a window. This writes both files in `docs/pictures`, for the dark and the light theme of GitHub. It needs FFmpeg with libwebp:
+#
+#     julia --project=examples --threads=auto docs/trefoil/render.jl
+#
+# The files are WebP, which GitHub shows like a GIF and which is much smaller.
 using WgpuMakie, WebGPU
-using WgpuMakie: Desktop, Description, describe!, Transition, Shader
+using WgpuMakie: Desktop, Description, describe!, Transition, Shader, Shaders
+include("timeline.jl")
+include("colors.jl")
 include("lettering.jl")
 const W,H = 760,320
 const STRANDS,STEPS = 24,6000
 const OPEN, KNOTS = 2.4, 1.84
-const LAST_POSE = KNOTS + 10.56 + (3.83-2.42)/0.53
 const XBOUND, ZBOUND = 3.44, 1.90
-const DIR = ENV["TREFOIL_FRAMES"]
+const PICTURES = joinpath(@__DIR__, "..", "pictures")
 
-function swatch(s)
-    n=parse(UInt32,s;base=16)
-    Vec3f(n>>16,(n>>8)&255,n&255)/255f0
-end
-mix(a,b,t)=(1-t)*a+t*b
-function dye(colors,t)
-    v=clamp(t,0,1)*(length(colors)-1)
-    i=min(floor(Int,v)+1,length(colors)-1)
-    mix(colors[i],colors[i+1],Float32(v-i+1))
-end
 function smooth(a,b,t)
     u=clamp((t-a)/(b-a),0,1)
     u*u*(3-2u)
@@ -43,8 +49,7 @@ function particles()
         # The same cross section runs through the plotting strokes and letters.
         ax,ay,bx,by=letters[j+1]
         q=m/(STRANDS-1)-0.5
-        lx,ly=ax+0.075q*bx,ay+0.075q*by
-        (;t,h,q,m,X,Y,Z,dx,dy,dz,lx,ly)
+        (;t,h,q,m,X,Y,Z,dx,dy,dz,lx=ax,ly=ay,bx,by,wide=0.075q)
     end
 end
 
@@ -111,8 +116,14 @@ function lens(s,dark)
         amp=0.66+0.34cos(π*a)
         wx=2.19a+0.051cos(h+3t-4w)
         wy=(0.44sin(3t-7w+0.25layer)+0.34cos(t+6w)+0.42q+0.15layer)*amp
+        # The 24 strands close up into a thin line, which bends into the strokes of the letters and then opens to their full width.
+        # So no strand crosses another one where a stroke begins or ends.
         m=smooth(10.90+0.55a,12.13+0.55a,r)
-        fx,fy=mix(mix(fx,wx,u),p.lx,m),mix(mix(fy,wy,u),p.ly,m)
+        midx,midy=2.19a,(0.44sin(3t-7w)+0.34cos(t+6w))*amp
+        closing=smooth(10.35+0.55a,11.10+0.55a,r)
+        opened=mix(0.3closing,1,smooth(0.55,1,m))
+        wx,wy=mix(midx,p.lx,m)+(1-closing)*(wx-midx),mix(midy,p.ly,m)+(1-closing)*(wy-midy)
+        fx,fy=mix(fx,wx,u)+opened*p.wide*p.bx,mix(fy,wy,u)+opened*p.wide*p.by
         fz=mix(mix(2q,1.4q,u),q,m)
         x,y,z=mix(x,fx,fan),mix(y,fy,fan),mix(z,fz,fan)
         # Each filament traces one small trefoil. Alternating strands take
@@ -125,12 +136,11 @@ function lens(s,dark)
             split=s<6.60
             delay=1-2abs(q)
             spread=split ? smooth(4.62+0.63delay,5.54+0.61delay,s) : 1-smooth(7.18+0.54*(0.5-q),8.28+0.57*(0.5-q),s)
-            k=split ? spread : 1-smooth(7.38+0.54*(0.5-q),8.28+0.57*(0.5-q),s)
-            rot=mix(split ? yaw : θ,1.75*(s-6.15)+2.15q,k)
-            pitch=mix(split ? tilt : 0.0,0.65sin(spin),k)
-            ax,ay,az=camera(p,rot,pitch,split ? (1-k)*roll : 0.0,split ? 1-k : 0.0)
-            sx=mix(split ? kx : 1.77radius,size,1-(1-k)^2)
-            sy=mix(split ? ky : radius,size,1-(1-k)^2)
+            rot=mix(split ? yaw : θ,1.75*(s-6.15)+2.15q,spread)
+            pitch=mix(split ? tilt : 0.0,0.65sin(spin),spread)
+            ax,ay,az=camera(p,rot,pitch,split ? (1-spread)*roll : 0.0,split ? 1-spread : 0.0)
+            sx=mix(split ? kx : 1.77radius,size,1-(1-spread)^2)
+            sy=mix(split ? ky : radius,size,1-(1-spread)^2)
             ox=split ? 0.0 : flight*0.50sin(2.60r-0.78lane)
             oy=split ? 0.0 : flight*0.23cos(2.1r-0.76lane)
             x=mix(ox,4.03q+0.12cos(spin),spread)+sx*ax
@@ -140,19 +150,19 @@ function lens(s,dark)
         base=dye(ink,0.50+0.125p.X+0.11p.Z+0.055width*cos(3h))
         color=dye(prism,0.51+0.41sin(t+1.67r)+0.08cos(5h))
         spiral=dye(prism,0.5+0.38sin(lane-1.93r)+0.12sin(3t+0.5lane))
-        color=mix(color,spiral,Float32(fan))
+        color=blend(color,spiral,fan)
         blue=dye(blues,0.46+0.28layer+0.23sin(2t-4w))
-        color=mix(color,blue,Float32(smooth(8.02,9.56,r)))
+        color=blend(color,blue,smooth(8.02,9.56,r))
         val=0.5+0.4sin(0.94x-3.8w)+0.10cos(4h)
-        color=mix(color,dye(prism,val),Float32(m))
+        color=blend(color,dye(prism,val),m)
         miniature=dye(blues,0.56+0.26sin(1.7s+2h)+0.16cos(t+h))
-        color=mix(color,miniature,Float32(fleet))
+        color=blend(color,miniature,fleet)
         shine=exp(-12*(x-7.6*(w-3.60))^2)*m
         tint=0.86+(0.19+0.17*(1-fan))*tanh(z)+0.11sin(h+3t-2w)+0.36shine+0.14flight
-        col=dark ? color*Float32(tint) : mix(Vec3f(1,1,1),color,Float32(tint))
-        base=dark ? base*Float32(1+width*(-0.06+0.26tanh(Z))) : mix(Vec3f(1,1,1),base,Float32(1+width*(-0.11+0.22tanh(Z))))
-        col=mix(base,col,Float32(smooth(2.67,4.90,r)))
-        Point2f(x,y),Float32(z),RGBAf(clamp.(col,0,1)...,0.72)
+        col=dark ? color*Float32(tint) : mix(WHITE,color,Float32(tint))
+        base=dark ? base*Float32(1+width*(-0.06+0.26tanh(Z))) : mix(WHITE,base,Float32(1+width*(-0.11+0.22tanh(Z))))
+        col=blend(base,col,smooth(2.67,4.90,r))
+        Point2f(x,y),Float32(z),RGBAf(shown(col)...,0.72)
     end
 end
 function compute!(f,points,depth,colors,cloud)
@@ -166,90 +176,103 @@ function project(cloud,t,dark)
     depth=Vector{Float32}(undef,length(cloud))
     compute!(lens(t,dark),pts,depth,colors,cloud)
     order=sortperm(depth)
-    pts[order],colors[order],order
+    pts[order],colors[order]
 end
 
-# Both scenes have the same camera. Only the axes and their margins fade.
-function register(before,after,moment,i)
-    return (;positions=(1-moment)*before.positions[i]+moment*after.positions[i])
+# The figure of the knot: the axis of the x–z plot, and over it a scene for the strands, whose places are in units of the figure.
+function knot(dark,n)
+    fig,ax=graph(dark)
+    over=Scene(fig.scene;camera=campixel!)
+    p=scatter!(over,fill(Point2f(0),n);color=fill(RGBAf(0,0,0,1),n),markersize=1.9)
+    fig,ax,p
 end
-
-function scene(dark,chart,n)
-    if chart
-        fig,ax=graph(dark)
-    else
-        bg=dark ? "#0d1117" : "#ffffff"
-        fig=Figure(size=(W,H),backgroundcolor=bg,figure_padding=0)
-        ax=Axis(fig[1,1];backgroundcolor=bg,limits=(-W/H,W/H,-1,1))
-        hidespines!(ax)
-        hidedecorations!(ax)
+# A function that gives the axis the opacity `share` of what it had.
+function fader(ax)
+    parts=(:xgridcolor,:ygridcolor,:leftspinecolor,:bottomspinecolor,:xtickcolor,:ytickcolor,:xticklabelcolor,:yticklabelcolor,:xlabelcolor,:ylabelcolor)
+    full=map(name->Makie.to_color(getproperty(ax,name)[]),parts)
+    function fade(share)
+        for (name,color) in zip(parts,full)
+            getproperty(ax,name)[]=RGBAf(color.r,color.g,color.b,share*color.alpha)
+        end
     end
-    p=scatter!(ax,fill(Point2f(0),n); color=fill(RGBAf(0,0,0,1),n),markersize=chart ? 1.52 : 1.90)
-    shader=Shader(Scatter=>Transition(elements=register))
-    WgpuMakie.set_transitions!(fig,shader)
-    fig,p
 end
 
-include("timeline.jl")
-
+# The size of the markers with which the strands look exactly like the line of the x–z plot before.
+const AS_LINE = 4.27
+# A function that draws the animation at any moment of the story.
 function renderer(cloud,dark)
     device=Desktop.device()
     pic=Desktop.Picture(device,2W,2H)
     drawing=Desktop.Figure(device,pic)
-    descs=[Description(;transitions=true) for _ in 1:6]
+    descs=[Description(;transitions=true) for _ in 1:5]
     function send(fig,state)
         d=descs[state]
         bytes=copy(describe!(d,fig))
         Desktop.tell!(drawing,bytes,d.new_arrays;state)
     end
-    art,p=scene(dark,false,length(cloud))
-    chart,q=scene(dark,true,length(cloud))
-    points=samples(dark)
     # Four plot figures. The scatter shader only controls marker positions.
+    points=samples(dark)
     for i in 1:4
-        send(intro(dark,i,points),i+2)
+        send(intro(dark,i,points),i)
     end
-    path=motion_path(cloud)
-    function draw(frame)
-        if frame<LIFT
-            if frame<=DOTS
-                a,b,v=3,4,clamp((frame-START)/(DOTS-START),0,1)
-            elseif frame<PROJECTED
-                a,b,v=4,5,clamp((frame-FLY)/(PROJECTED-FLY),0,1)
-            else
-                a,b,v=5,6,clamp((frame-CONNECT)/(LINE-CONNECT),0,1)
-            end
-            Desktop.draw_between!(drawing,pic,a,b,v,2)
+    fig,ax,p=knot(dark,length(cloud))
+    fade=fader(ax)
+    plotted,whole=Rect2f(ax.scene.viewport[]),Rect2f(0,0,W,H)
+    function draw(story)
+        if story<3
+            move=clamp(floor(Int,story),0,2)
+            Desktop.draw_between!(drawing,pic,move+1,move+2,story-move,2)
         else
-            s=path[frame-LIFT+1]
+            s=pose(story-3)
             t=artclock(s)
-            exposure=smooth(OPEN,4.46,t)
-            pts,cols,_=project(cloud,s,dark)
-            if exposure<1
-                q[1]=[Point2f(a*(XBOUND*H/W),b*ZBOUND) for (a,b) in pts]
-                q.markersize=1.52+2.12*(1-smooth(OPEN,3.36,t))
-                q.color=cols
-                send(chart,1)
-            end
-            p[1]=pts
-            p.markersize=1.90+1.10pulse(4.74,5.09,8.0,9.51,t)
+            # While the camera leaves the plot, the axis fades and the strands spread from it to the whole figure.
+            left=smooth(OPEN,4.46,t)
+            fade(1-left)
+            low,size=mix(plotted.origin,whole.origin,left),mix(plotted.widths,whole.widths,left)
+            pts,cols=project(cloud,s,dark)
+            p[1]=[Point2f(low[1]+size[1]*(a*H/W+1)/2,low[2]+size[2]*(b+1)/2) for (a,b) in pts]
+            p.markersize=mix(mix(AS_LINE,1.52,smooth(OPEN,3.36,t)),1.90+1.10pulse(4.74,5.09,8.0,9.51,t),left)
             p.color=cols
-            send(art,2)
-            Desktop.draw_between!(drawing,pic,exposure==1 ? 2 : 1,2,exposure,2)
+            send(fig,5)
+            Desktop.draw_between!(drawing,pic,5,5,0,2)
         end
         Desktop.pixels(pic)
     end
 end
 
-function batch()
-    mkpath(DIR)
-    @show Desktop.device()
-    for dark in (true,false)
-        name=dark ? "rewind-dark" : "rewind-light"
-        draw=renderer(particles(),dark)
-        open(joinpath(DIR,name*".raw"),"w+") do io
-            record(io,draw)
+# In the rewind, a frame is the mean of all that happens while a shutter is open, as in a film camera. So what moves fast leaves an even
+# trail instead of jumping from frame to frame. Forward, each frame is one moment, and the lines stay sharp.
+const SHUTTER = 0.5/FPS
+const MOMENTS = 24
+function expose(draw,seconds,last)
+    offsets=seconds>FORWARD ? SHUTTER.*((1:MOMENTS).-0.5)./MOMENTS : (0.0,)
+    moments=unique(story(seconds+offset) for offset in offsets)
+    moments==last[1] && return last[2]
+    sums=zeros(Float32,4,2W,2H)
+    for moment in moments
+        sums.+=abs2.(Float32.(reshape(reinterpret(UInt8,draw(moment)),4,2W,2H)))
+    end
+    last[1],last[2]=moments,round.(UInt8,sqrt.(sums./length(moments)))
+    return last[2]
+end
+
+# Draw the frames at `times` and give them to FFmpeg, which writes `file`.
+function film(file,draw,times,options)
+    last=Any[nothing,nothing]
+    open(`ffmpeg -y -v error -f rawvideo -pixel_format rgba -s $(2W)x$(2H) -framerate $FPS -i - $options $file`,"w") do io
+        for seconds in times
+            write(io,expose(draw,seconds,last))
         end
+    end
+end
+
+# The quality is from 0 to 100. Above 25 these thin lines look the same, and the file grows.
+const WEBP = `-vf scale=$W:$H:flags=lanczos -c:v libwebp_anim -quality 25 -compression_level 4 -loop 0`
+function batch()
+    cloud=particles()
+    times=(0:round(Int,SECONDS*FPS)-1)./FPS
+    for (name,dark) in ("dark"=>true,"light"=>false)
+        film(joinpath(PICTURES,"hero-morph-$name.webp"),renderer(cloud,dark),times,WEBP)
     end
 end
 abspath(PROGRAM_FILE)==(@__FILE__) && batch()

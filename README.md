@@ -5,12 +5,12 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/hero-morph-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-morph-light.gif">
-    <img src="docs/pictures/hero-morph-light.gif" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot and unwind into the WgpuMakie name" width="760">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/hero-morph-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/pictures/hero-morph-light.webp">
+    <img src="docs/pictures/hero-morph-light.webp" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot and unwind into the WgpuMakie name" width="760">
   </picture>
 </p>
-<p align="center"><sub>A custom Julia <code>Transition</code> shader moves 6,048 samples from three coordinate plots into a trefoil projection. <a href="docs/trefoil">Animation source</a>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
+<p align="center"><sub>A custom Julia <code>Transition</code> shader moves 6,048 samples from three coordinate plots into a trefoil projection. <a href="docs/trefoil/render.jl">Animation source</a>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
