@@ -450,8 +450,9 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
         transition = transition_of(plot)
         put_step!(batch, transition.step)
         put_painter!(batch, "passing", transition.painter)
-        field!(batch, "visible", Bool(attr[:visible][]))
     end
+    ## A transition also needs the invisible plots, so the viewer can have this one as invisible from the last transition.
+    field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     by_name = Dict(attributes)
     field!(batch, "opaque", hides_background(plot, by_name))

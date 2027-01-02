@@ -625,7 +625,10 @@ function play!(change!, figure, shader = Shader(); duration::Real = 1, ease = id
     scene = Makie.get_scene(figure)
     screens = filter(screen -> screen.scene === scene && !isnothing(screen.window) && isopen(screen), SCREENS)
     for screen in scene.current_screens
-        screen isa Screen && !isnothing(screen.recorder) && push!(screens, screen.recorder)
+        screen isa Screen && !isnothing(screen.recorder) || continue
+        ## Makie gives a recorder only the scene, but the names of the parts come from the figure.
+        attach!(screen.recorder, scene, figure)
+        push!(screens, screen.recorder)
     end
     ## The windows wait until the change is complete.
     return @lock FIGURE_LOCK begin
