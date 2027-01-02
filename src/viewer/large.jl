@@ -304,7 +304,7 @@ hides(core::At{Core}, plot::At{Plot}) = !uses_newest(plot) && !is_soft(core, plo
 # Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
 # where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
 # shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
-is_soft(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && !uses_newest(plot)
+is_soft(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && plot.shows_edges && KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !uses_newest(plot)
 # Find the lines that lie in a plane across the view, all at one depth.
 function find_level_lines!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
@@ -324,11 +324,14 @@ function are_tiles(core::At{Core}, plot::At{Plot})
     return space_of(plot, kind.roles.markerspace) != PIXELS || value_of(plot, kind, kind.roles.shape) == FAST_PIXEL
 end
 @noinline function can_hide(core::At{Core}, plot::At{Plot})
+    mixes_markers(plot) && return false
     plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
     return features & SOLID != 0 || features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
 
+# Whether the markers of a plot in a plane mix their edges while they are drawn, as its lines do.
+mixes_markers(plot::At{Plot}) = plot.saves_edges && plot.is_level && plot.shows_edges && KINDS[plot.kind].pieces == EACH_POINT
 # Decide for each plot how it is drawn.
 function choose_ways!(core::At{Core}, figure::At{Figure})
     if !has_part(core, LARGE_PART)
@@ -978,7 +981,7 @@ end
 # Whether a plot is a large line, or has many markers that something shows through. The nearer one of two pieces has to be the newer one, so its scene
 # can have no depth: see `choose_ways!`.
 can_go_under(core::At{Core}, plot::At{Plot}) = has_shader_for_under(plot) && (count_pieces(core, plot) + 1 >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_LINE) || plot.selection.was_thinned) &&
-    (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque)
+    (KINDS[plot.kind].pieces == EACH_SEGMENT || !plot.opaque || mixes_markers(plot))
 has_shader_for_under(plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && !plot.overdraw
 
 # Find the lines and markers that lie between two such plots of an axis. On the frame, they would cost another round: see `plan_rounds!`.
