@@ -34,15 +34,13 @@ jobs:
           git config user.name trial; git config user.email trial@example.com
           git fetch -q origin main pull/173/head:p173 pull/174/head:p174 pull/175/head:p175 pull/181/head:p181
           (cd gen/core; julia --project=. -e 'using Pkg; Pkg.instantiate()')
-          git fetch -q origin pull/184/head shrink-web-viewer main
-          for v in small smallq; do git worktree add -q --detach ../$v 407eda8; done
-          for v in small smallq; do (cd ../$v; git merge -q --no-edit p174; git merge -q --no-edit p175; git merge -q --no-edit p181); done
-          git worktree add -q --detach ../c184 f016c06; git worktree add -q --detach ../main 407eda8
-          for v in shrink shrinkb shrinko; do git worktree add -q --detach ../$v dede6c2; done
-          bash trial/repair.sh ../smallq lines; bash trial/repair.sh ../shrinkb lines; bash trial/repair.sh ../shrinkb markers; bash trial/repair.sh ../shrinko onestep
+          git fetch -q origin shrink-web-viewer claude/large-lines-in-one-step
+          for v in small; do git worktree add -q --detach ../$v 407eda8; done
+          for v in small; do (cd ../$v; git merge -q --no-edit p174; git merge -q --no-edit p175; git merge -q --no-edit p181); done
+          git worktree add -q --detach ../main 407eda8; git worktree add -q --detach ../shrink dede6c2; git worktree add -q --detach ../one origin/claude/large-lines-in-one-step
           JULIA_PKG_PRECOMPILE_AUTO=0 julia --project=. -e 'using Pkg; Pkg.instantiate()'
           julia --project=. -e 'using Pkg; Pkg.precompile()' > /dev/null 2>&1 || true
-          for v in main small smallq c184 shrink shrinkb shrinko; do
+          for v in main small shrink one; do
             cp Manifest*.toml ../$v/; cp gen/core/Manifest*.toml ../$v/gen/core/
             julia --project=../$v/gen/core ../$v/gen/core/build.jl library > /dev/null 2>&1; ls ../$v/native
             julia --project=../$v -e 'using WgpuMakie' 2>&1 | tail -1
@@ -53,8 +51,10 @@ jobs:
           if [ "${{ matrix.part }}" = pictures ]; then
             export ONLY="line|scatter 9"
             julia --project=../main trial/draw.jl whole px whole || true
-            for v in small smallq c184 shrink shrinkb shrinko; do julia --project=../$v trial/draw.jl $v px || true; done
-            julia trial/cmp.jl px whole small smallq c184 shrink shrinkb
+            for v in small shrink one; do julia --project=../$v trial/draw.jl $v px || true; done
+            julia --project=../main trial/draw3d.jl whole px whole || true
+            for v in small shrink one; do julia --project=../$v trial/draw3d.jl $v px || true; done
+            julia trial/cmp.jl px whole small shrink one
           else
-            for round in 1 2; do for v in small smallq c184 shrink shrinkb shrinko; do ONLY="${{ matrix.part }}" julia --project=../$v trial/times.jl $v results.txt || echo "$v FAILED"; done; done
+            for round in 1 2; do for v in small shrink one; do ONLY="${{ matrix.part }}" julia --project=../$v trial/times.jl $v results.txt || echo "$v FAILED"; done; done
           fi
