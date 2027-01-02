@@ -392,7 +392,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
                 features = features & ~CURVES | SOLID
             else
                 features |= HARD
-                features & (RIM | CURVES | DASHES) == 0 && core.samples == 1 && is_round(core, plot) && (features |= ROUND)
+                features & (RIM | CURVES | DASHES) == 0 && is_round(core, plot) && (features |= ROUND)
                 ## The distance to the outline tells where the edges are.
                 features & CURVES != 0 && (features |= RIM)
             end
@@ -541,7 +541,12 @@ function update!(core::At{Core}, plot::At{Plot})
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind, is_dense_line(plot) ? dense_line_features(core, plot) : features_of(core, plot))))
-    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(is_fast_pixel(plot) || !plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
+    if kind.roles.hard_edges > 0
+        ## With `msaa`, the four samples of a pixel smooth the edges of a marker, so each sample is either inside or outside. Lines and text find their share once
+        ## for the whole pixel, as they do without it.
+        is_hard = is_fast_pixel(plot) || (plot.msaa ? kind.pieces == EACH_POINT && features_of(core, plot) & UNDER == 0 : !plot.saves_edges)
+        set_value!(plot, kind.roles.hard_edges, 1, Float32(is_hard))
+    end
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)

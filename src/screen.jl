@@ -44,8 +44,8 @@ Configuration options for `WgpuMakie.Screen` and `WgpuMakie.activate!`.
   edges of the shape are, and when the frame is finished, the pixels at an edge take their share of the color beside them. This is *geometry buffer antialiasing*.
 - `fxaa::Bool = true`: Smooth the edges of `mesh!`, `surface!`, `poly!`, `band!` and all other plots made of meshes, in 2D and 3D, by looking for jagged edges in the
   colors of the finished frame. With `gbaa = false`, it does the same for opaque lines and markers. As in GLMakie, `fxaa = false` in one plot leaves out that plot.
-- `msaa::Bool = false`: Draw four samples for each pixel and show their mean, for all plots. `fxaa` then does nothing. This gives the most even edges, also where
-  something transparent covers them, and takes several times the graphics memory for a frame.
+- `msaa::Bool = false`: Draw four samples for each pixel and show their mean. `fxaa` then does nothing. Lines in 2D and text keep the smooth edges that they have without it.
+  This gives the most even edges, above all for thin lines in 3D and small markers, also where something transparent covers them, and takes several times the graphics memory for a frame.
 
 With all three off, every edge is hard except those of `text!`. The number of points never changes which of them is used.
 """

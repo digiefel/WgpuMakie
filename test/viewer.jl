@@ -1269,6 +1269,26 @@ end
     end
 end
 
+@testset "A line in 2D looks the same with `msaa` as without" for linewidth in (0.5, 1, 4), angle in (0, 0.3, 1.1)
+    fig, scene = pixels_scene()
+    lines!(scene, [Point2f(50, 50) + t * Point2f(cos(angle), sin(angle)) for t in -40:8:40]; color = :black, linewidth)
+    one, other = (map(pixel -> Int(pixel[1]), picture(fig; msaa)) for msaa in (false, true))
+    @test maximum(abs, one - other) <= 20
+end
+
+@testset "With `msaa`, a circle has its size" for size in (3, 20), x in (50, 50.3)
+    fig, scene = pixels_scene()
+    scatter!(scene, [x], [50]; marker = Circle, markersize = size, color = :black)
+    ## Each pixel shows the mean of four samples, so the area can be a few quarters of a pixel off.
+    @test sum(pixel -> 1 - pixel[1] / 255, picture(fig; msaa = true)) ≈ pi / 4 * size^2 atol = 1.5
+end
+
+@testset "With `msaa`, a dashed line in 3D has smooth edges" begin
+    fig = Figure(size = (100, 100))
+    lines!(LScene(fig[1, 1]; show_axis = false), [Point3f(-1, -0.6, 0), Point3f(1, 0.7, 0.3)]; color = :black, linewidth = 4, linestyle = :dash)
+    @test length(unique(picture(fig; msaa = true))) > 3
+end
+
 @testset "A line in 3D is as wide with hard edges as with soft ones" begin
     fig = Figure(size = (300, 200))
     lines!(LScene(fig[1, 1]; show_axis = false), [Point3f(t, 0.3t, 0.2t) for t in range(0, 1; length = 2000)]; color = :black, linewidth = fill(7.0f0, 2000))
