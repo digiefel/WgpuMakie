@@ -103,7 +103,7 @@ fn center_at(piece: u32) -> vec2f {
 //#if SOME_LARGE
 // ## Drawing only the markers that can be seen
 //
-// TRIAL: for markers from 8 pixels wide on. The scene is divided into cells of 2, 4 or 8 pixels, at most half as wide as the radius of a marker.
+// TRIAL: the scene is divided into cells of 2, 4 or 8 pixels, the largest of which every marker covers one whole wherever it lies.
 //
 //     FIRST             each marker raises the layer of the cells that it covers whole
 //     THIRD             each tile of some cells gets the lowest layer of them
@@ -113,7 +113,7 @@ fn center_at(piece: u32) -> vec2f {
 fn cell_side() -> i32 {
   let radii = radii_of();
   let radius = min(radii.x, radii.y);
-  return select(select(2, 4, radius >= 8), 8, radius >= 16);
+  return select(select(2, 4, radius >= 5.7), 8, radius >= 11.4);
 }
 fn tile_side() -> i32 { return min(4 * cell_side(), 16); }
 fn index_in(place: vec2u, side: i32) -> u32 {
