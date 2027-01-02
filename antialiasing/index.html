@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Antialiasing settings compared</title>
+<meta name="description" content="The time of a frame, the graphics memory and the look of WgpuMakie plots with each antialiasing setting, as the plots grow.">
+<meta name="viewport" content="width=device-width">
+<style>
+@font-face{font-family:'TeX Gyre Heros';font-display:swap;src:url(../fonts/tex-gyre-heros-regular.woff2) format('woff2')}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0e);--ink:light-dark(#191919,#ededf0);--soft:light-dark(#5c5c5c,#a8a8a8);--line:light-dark(#dedede,#3a3a3a);--zone:light-dark(#eef2ff,#232838);
+--none:light-dark(#767676,#a0a0a0);--aaa:light-dark(#257de0,#338ced);--gbaa:light-dark(#f47230,#e76624);--fxaa:light-dark(#00b894,#00a888);--msaa:light-dark(#6a4ce2,#9887ef)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Helvetica Neue','TeX Gyre Heros',Arial,sans-serif;overflow-x:clip}
+header,main,footer{max-width:1240px;margin:auto;padding:0 20px}
+h1,h2,h3{font-family:inherit;font-weight:500;line-height:1.15;margin:0}
+h1{font-size:clamp(28px,4vw,40px);padding-top:28px}
+h2{font-size:26px;margin:56px 0 4px}
+h3{font-size:20px}
+p{max-width:72ch;margin:8px 0}
+.soft{color:var(--soft)}
+code{font:.93em ui-monospace,Menlo,monospace}
+.key{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+.key div{max-width:1240px;margin:auto;padding:6px 20px;display:flex;flex-wrap:wrap;gap:0 6px}
+button{font:500 15px 'Helvetica Neue','TeX Gyre Heros',Arial,sans-serif;color:var(--ink);background:none;border:1px solid transparent;border-radius:8px;min-height:44px;padding:0 10px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--aaa);outline-offset:1px}
+.key button i{display:inline-block;width:18px;height:4px;border-radius:2px;background:var(--c);vertical-align:middle;margin-right:7px}
+.key button[aria-pressed=false]{color:var(--soft);text-decoration:line-through}.key button[aria-pressed=false] i{opacity:.25}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:16px 0;max-width:86ch}dt{font-weight:600}dd{margin:0}
+article{scroll-margin-top:60px;border-top:1px solid var(--line);padding:22px 0 26px}
+.top{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:16px 24px;margin-top:12px}
+.whole{width:100%;aspect-ratio:504/286;border:1px solid var(--line);background:#fff}
+.sizes{display:flex;flex-wrap:wrap;align-items:center;gap:0 2px;margin-top:4px}
+.sizes button{min-width:44px;padding:0 7px}.sizes button[aria-pressed=true]{background:var(--zone);border-color:var(--aaa)}
+figure{margin:0}figcaption{font-size:14px;color:var(--soft)}
+svg{display:block;width:100%;height:270px;touch-action:pan-y;overflow:visible}
+svg text{font:13px 'Helvetica Neue','TeX Gyre Heros',Arial,sans-serif;fill:var(--soft)}svg .end{fill:var(--ink);font-weight:500}
+.read{font-size:14px;min-height:42px;display:flex;flex-wrap:wrap;gap:0 12px;font-variant-numeric:tabular-nums}
+.read i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);margin-right:5px}i.dashed{background:repeating-linear-gradient(90deg,var(--c) 0 4px,transparent 4px 7px)!important}.read i.dashed{background:none!important;border:2px solid var(--c)}
+.close{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:10px;margin-top:14px}
+.close div{aspect-ratio:4/3;image-rendering:pixelated;border:1px solid var(--line)}
+details{margin-top:12px}summary{padding:10px 0;cursor:pointer;color:var(--soft)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}td,th{padding:4px 14px 4px 0;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}
+footer{padding-block:30px 60px}
+@media(max-width:1000px){.top{grid-template-columns:1fr 1fr}.top>:first-child{grid-column:1/-1}.whole{max-width:620px}}
+@media(max-width:560px){.top{grid-template-columns:minmax(0,1fr)}.close{grid-template-columns:repeat(2,minmax(0,1fr))}header,main,footer{padding-inline:16px}.key div{padding-inline:8px}.key button{padding:0 5px;font-size:14px}.key button i{width:12px;margin-right:5px}dl{grid-template-columns:minmax(0,1fr)}dt{margin-top:6px}}
+</style>
+</head>
+<body>
+<header>
+<p><a href="../" style="color:inherit">WgpuMakie</a></p>
+<h1>Antialiasing settings compared</h1>
+<p>Each plot below is drawn with all antialiasing off, and with one setting on. The curves show the time of a frame and the graphics memory as the plot grows. Click a size, or move over a curve, to see the plot and its close-ups at that size.</p>
+<dl>
+<dt>aaa</dt><dd>Lines and markers mix their color into what is behind them, by the share of each pixel that they cover. Triangles don't change. Up to 10,000 points it costs next to nothing. With more, it gets the slowest of all settings wherever many lines or markers lie on top of each other. Memory: nothing more in 2D, 60 to 100 MB more for large plots in 3D.</dd>
+<dt>gbaa</dt><dd>Each pixel saves where the nearest edge passes, and a last step mixes it with its neighbor. It smooths everything opaque. It adds 1 to 2 ms to most plots, and doubles the time of 10 million triangles. Memory: 22 MB more.</dd>
+<dt>fxaa</dt><dd>A last step looks for edges in the colors of the finished frame, and softens them, whatever drew them. It adds 1 to 2 ms to most plots, at any number of points. Memory: 22 MB more.</dd>
+<dt>msaa</dt><dd>Each pixel is four samples, and shows their average. It costs nothing in time for small plots, and the most for many spheres and for lines that cross each other. Memory: 149 MB more for every plot at this figure size.</dd>
+<dt>ftbc</dt><dd>This setting smooths nothing. It draws 2D lines and markers from the newest to the oldest, and skips those that the newer ones hide. That helps where something shows through them, so with aaa or with transparency. The plot looks the same. Memory: 49 MB more.</dd>
+</dl>
+</header>
+<nav class="key" aria-label="Show or hide settings"><div id="key"></div></nav>
+<main id="main"><p class="soft">Loading the measurements…</p></main>
+<footer class="soft" id="foot">
+<h2 style="color:var(--ink)">How it was measured</h2>
+<p>On 2 January 2027, on a MacBook Pro with an M1 Pro that was charging and in use. Unless a chart says otherwise, the figure has 3024 x 1720 pixels. The close-ups are 120 x 90 of these pixels, enlarged, from the place where the settings differ most. They come from the same Mac.</p>
+<p>Each time is the median of five rounds, in which the settings took turns. Differences of less than about 1 ms can be chance: where "all off" is slower than a setting that does nothing for that plot, you see how large chance is.</p>
+<p>The version is WgpuMakie with pull requests 184 and 194 and the separate settings (commit 6fb833d, not merged). The scripts that measured are in <a href="https://github.com/digiefel/WgpuMakie/tree/website/antialiasing/measure" style="color:inherit">antialiasing/measure</a>.</p>
+</footer>
+<script src="plots.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
