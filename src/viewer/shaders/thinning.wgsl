@@ -1,5 +1,7 @@
 // Simplify opaque 2D/3D lines (single- or multi-color): merge consecutive points within 0.5 px (plus depth & color tolerances) of a straight run.
-// Each run keeps at most 4 points: first, last, farthest ahead, and farthest behind. Offscreen chains stay merged until a side changes.
+// Each run keeps at most 4 points: first, last, farthest ahead, and farthest behind. In a dense line that goes back and forth, such as noise, the
+// strokes of a run lie side by side and cover a band, but the kept points draw it only as wide as the line. So there the band may be no wider than
+// an eighth of the line's width. A wider one would leave light stripes between the runs. Offscreen chains stay merged until a side changes.
 const GROUP = 1024u;
 const HALF_PIXEL = 0.5;
 const DEPTH_TOL = 1e-4;
@@ -154,6 +156,7 @@ fn follow(start: u32, end: u32) {
     var direction = vec2f(0);
     var last = first; var ahead = first; var behind = first;
     var most = 0.0; var least = 0.0;
+    var left = 0.0; var right = 0.0; var turns = false;
     var col_first = vec4f(0); var col_region = 0u;
     var col_slope = vec4f(0); var col_locked = false;
     if (EACH_COLOR) {
@@ -183,6 +186,10 @@ fn follow(start: u32, end: u32) {
         is_straight = abs(direction.x * step.y - direction.y * step.x) <= HALF_PIXEL;
         //#end
         let along = dot(direction, step);
+        let across = direction.x * step.y - direction.y * step.x;
+        left = min(left, across); right = max(right, across);
+        turns = turns || most - along > HALF_PIXEL;
+        is_straight = is_straight && !(turns && right - left > min(HALF_PIXEL, 0.125 * scene.px * plot.width));
         //#if WORLD
         if (is_straight && !no_dir) {
           let zr = check_slope(vec4f(qi.z), vec4f(z_first), vec4f(z_slope), z_locked, DEPTH_TOL, along, least, most);

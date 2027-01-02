@@ -74,6 +74,16 @@ end
     @test before[:, 1:50] != after[:, 1:50]
 end
 
+@testset "A dense line that goes up and down has no light stripes" begin
+    fig, scene = pixels_scene()
+    random = Makie.Random.Xoshiro(1)
+    lines!(scene, [Point2f(x, 100rand(random)) for x in range(0, 100; length = 30_000)]; linewidth = 1, color = :black)
+    viewer = OpenViewer(fig, 0)
+    fewer, all_points = draw!(viewer, fig), draw!(OpenViewer(fig, typemax(Int)), fig)
+    @test 0 < first(only(count_drawn(viewer))) < 30_000
+    @test count(splat((a, b) -> abs(Int(a[1]) - Int(b[1])) > 60), zip(fewer, all_points)) < length(fewer) / 1000
+end
+
 @testset "Only nearby pans can reuse the last line selection" begin
     fig = Figure(size = (400, 200))
     ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
