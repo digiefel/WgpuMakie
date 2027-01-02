@@ -140,6 +140,8 @@ function find_adapter!(card::At{Card}, interfaces)
     return card.adapter != C_NULL
 end
 
+const PLACE_OF_ARRAY_LIMIT = fieldoffset(C.WGPULimits, Base.fieldindex(C.WGPULimits, :maxStorageBuffersPerShaderStage)) % Address
+
 "Connect to the best graphics card. If there is none, `faults` of the result says why."
 function open_card()
     card = At{Card}(take(sizeof(Card)))
@@ -158,6 +160,9 @@ function open_card()
     C.wgpuAdapterGetLimits(card.adapter, limits)
     allowed = unsafe_load(limits)
     card.largest_buffer = min(allowed.maxStorageBufferBindingSize, allowed.maxBufferSize, UInt64(1) << 40) % Int
+    ## A browser allows a shader only 8 arrays for its corners, its pixels or its computation. With the same limit here, a shader that fails in a browser also
+    ## fails in the tests of the desktop.
+    store!(Address(limits) + PLACE_OF_ARRAY_LIMIT, UInt32(8))
     ## Not every card can do this.
     filters = given!(region, C.WGPUFeatureName_Float32Filterable)
     card.mixes_values = C.wgpuAdapterHasFeature(card.adapter, C.WGPUFeatureName_Float32Filterable) != 0
