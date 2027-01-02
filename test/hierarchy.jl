@@ -226,10 +226,11 @@ end
 end
 
 @testset "Streaming line entering dense mode reallocates Wave 1 storage" begin
+    ## Without `ftbc`, a line with `aaa` is drawn whole, from its oldest segment on.
     fig, scene = pixels_scene()
     zigzag(n) = [Point2f(20 + 60 * isodd(i), 20 + 60 * isodd(i ÷ 2)) for i in 1:n]
     line = lines!(scene, zigzag(40_000); color = :black, linewidth = 1)
-    parts = OpenViewer(fig, 0)
+    parts = OpenViewer(fig, 0; ftbc = true)
     draw!(parts, fig)
     line[1] = zigzag(50_000)
     draw!(parts, fig)
@@ -240,7 +241,7 @@ end
     @test (plot.selection.layout & ViewerCore.LAYOUT_DENSE) != 0
     wave1 = only(show_buffer(parts, p -> p.selection.lists[2], 1, "fn color(x: u32) -> vec4f { return unpack4x8unorm(select(0u, numbers[x], x < arrayLength(&numbers))); }"))
     @test (wave1[1] & 0x80000000) == 0 && wave1[1] > 2
-    @test seen == draw!(OpenViewer(fig, 0), fig)
+    @test seen == draw!(OpenViewer(fig, 0; ftbc = true), fig)
 end
 
 @testset "Dense line Wave 1 overflow uses zero firstInstance and draws all segments" begin
@@ -256,7 +257,7 @@ end
     for i in (rem_pts + 1):count
         pts[i] = Point2f(120 + 65 * isodd(i), 25 + 65 * isodd(i ÷ 2))
     end
-    for (name, smoothing) in ("2D soft" => (;), "hard edges" => (; gbaa = false, fxaa = false))
+    for (name, smoothing) in ("2D soft" => (; ftbc = true), "hard edges" => (; aaa = false, gbaa = false, fxaa = false))
         @testset "$name" begin
             fig = Figure(size = (200, 100))
             scene = Scene(fig.scene; viewport = Rect2i(0, 0, 200, 100), camera = campixel!)
