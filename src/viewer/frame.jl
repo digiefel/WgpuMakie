@@ -542,8 +542,8 @@ function update!(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind, is_dense_line(plot) ? dense_line_features(core, plot) : features_of(core, plot))))
     if kind.roles.hard_edges > 0
-        ## With `msaa`, the four samples of a pixel smooth the edges of a marker, so each sample is either inside or outside. Lines and text find their share once
-        ## for the whole pixel, as they do without it.
+        ## With `msaa`, the four samples of a pixel smooth the edges of a marker, so each sample is either inside or outside. A line finds its share once
+        ## for the whole pixel: an opaque one gives that many samples its color, and one that something shows through mixes its color.
         is_hard = is_fast_pixel(plot) || (plot.msaa ? kind.pieces == EACH_POINT && features_of(core, plot) & UNDER == 0 : !plot.saves_edges)
         set_value!(plot, kind.roles.hard_edges, 1, Float32(is_hard))
     end
