@@ -40,9 +40,17 @@ const MARGIN = LONGEST_SIDE;
 fn markers_before() -> u32 { return 65536u * u32(plot.before.x) + u32(plot.before.y); }
 fn grid_size() -> vec2u { return TILE * tile_grid(); }
 fn pixel_count() -> u32 { return grid_size().x * grid_size().y; }
+//#if SHAPED
+// The numbers of 4 x 4 places that lie together on the screen also lie together in the memory, because a marker touches places in several rows.
+fn by_blocks(place: vec2u, width: u32) -> u32 { return 16 * ((place.y / 4) * (width / 4) + place.x / 4) + 4 * (place.y % 4) + place.x % 4; }
+//#end
 fn index_of(pixel: vec2i) -> u32 {
   let place = vec2u(pixel + i32(MARGIN));
+  //#if SHAPED
+  return by_blocks(place, grid_size().x);
+  //#else
   return place.y * grid_size().x + place.x;
+  //#end
 }
 
 // ## Tiles
@@ -108,8 +116,13 @@ fn cell_side() -> i32 {
   return select(select(2, 4, radius >= 8), 8, radius >= 16);
 }
 fn tile_side() -> i32 { return min(4 * cell_side(), 16); }
-fn cell_index(cell: vec2i, side: i32) -> u32 { let place = vec2u(cell + i32(MARGIN) / side); return place.y * (grid_size().x / u32(side)) + place.x; }
-fn index_of_tile(tile: vec2i, side: i32) -> u32 { return pixel_count() + cell_index(tile, side); }
+fn index_in(place: vec2u, side: i32) -> u32 {
+  let width = grid_size().x / u32(side);
+  if (side == 8) { return place.y * width + place.x; }
+  return by_blocks(place, width);
+}
+fn cell_index(cell: vec2i, side: i32) -> u32 { return index_in(vec2u(cell + i32(MARGIN) / side), side); }
+fn index_of_tile(tile: vec2i, side: i32) -> u32 { let place = vec2u(tile + i32(MARGIN) / side); return pixel_count() + place.y * (grid_size().x / u32(side)) + place.x; }
 //#end
 //#end
 
@@ -401,16 +414,17 @@ fn is_wide_marker() -> bool {
   //#if SOME_LARGE
   let cells = TILE / u32(cell_side());
   let wides = TILE / u32(tile_side());
-  for (var x = 0u; x < cells && local < cells; x++) { pixels[(cells * tile.y + local) * cells * tile_grid().x + cells * tile.x + x] = 0; }
+  for (var x = 0u; x < cells && local < cells; x++) { pixels[index_in(vec2u(cells * tile.x + x, cells * tile.y + local), cell_side())] = 0; }
   for (var x = 0u; x < wides && local < wides; x++) { pixels[pixel_count() + (wides * tile.y + local) * wides * tile_grid().x + wides * tile.x + x] = 0; }
   //#end
   //#end
   for (var i = start; i < start + TILE && !is_wide_marker(); i++) {
     //#if SHAPED
+    pixels[pixel_count() + by_blocks(TILE * tile + vec2u(i - start, local), grid_size().x)] = 0;
     //#else
     pixels[i] = 0;
-    //#end
     pixels[pixel_count() + i] = 0;
+    //#end
     //#if SPREADS
     if (i % 4 == 0) { pixels[2 * pixel_count() + i / 4] = 0; }
     //#end
