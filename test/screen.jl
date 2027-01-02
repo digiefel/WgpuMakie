@@ -590,6 +590,51 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         close(screen)
     end
 
+    @testset "A transition runs at the speed of a video, $when" for (when, shows) in [("without a window", false), ("while a window shows the figure", true)]
+        fig = Figure(size = (100, 100))
+        scene = Scene(fig.scene; camera = campixel!)
+        dot = scatter!(scene, [Point2f(20, 50)]; color = :red, marker = :rect, markersize = 10)
+        screen = shows ? display(Screen(), fig) : nothing
+        video = VideoStream(fig; framerate = 10, px_per_unit = 1)
+        function place_in_frame()
+            row = Makie.colorbuffer(video.screen, Makie.GLNative)[:, 50]
+            recordframe!(video)
+            return sum(findall(is_red, row)) / count(is_red, row) - 0.5
+        end
+        @test place_in_frame() ≈ 20 atol = 1
+        WgpuMakie.play!(() -> dot[1] = [Point2f(80, 50)], fig; duration = 0.3)
+        ## However long a frame takes.
+        sleep(0.4)
+        @test [place_in_frame() for _ in 1:5] ≈ [20, 40, 60, 80, 80] atol = 2
+        ## Another video of the same figure starts at 0 again.
+        video = VideoStream(fig; framerate = 10, px_per_unit = 1)
+        WgpuMakie.play!(() -> dot[1] = [Point2f(20, 50)], fig; duration = 0.2)
+        @test [place_in_frame() for _ in 1:3] ≈ [80, 50, 20] atol = 2
+        shows && close(screen)
+    end
+
+    @testset "The ticks of an axis move with its limits in a video" begin
+        axis_figure(limits) = (fig = Figure(size = (300, 200)); (fig, Axis(fig[1, 1]; limits = (limits..., 0, 1), xticks = [-5, 0, 5, 10])))
+        fig, ax = axis_figure((0, 10))
+        video = VideoStream(fig; framerate = 10, px_per_unit = 1)
+        WgpuMakie.play!(() -> xlims!(ax, -5, 5), fig; duration = 1)
+        foreach(_ -> recordframe!(video), 1:5)
+        halfway = Makie.colorbuffer(video.screen, Makie.GLNative)
+        expected = Makie.colorbuffer(first(axis_figure((-2.5, 7.5))), Makie.GLNative; px_per_unit = 1)
+        ## The places of the letters can differ by a fraction of a pixel.
+        @test count(((a, b),) -> abs(Float64(Makie.red(a)) - Float64(Makie.red(b))) > 0.3, zip(halfway, expected)) < 20
+    end
+
+    @testset "A plot that was invisible during a transition shows later" begin
+        fig = Figure(size = (100, 100))
+        dot = scatter!(Scene(fig.scene; camera = campixel!), [Point2f(50, 50)]; color = :red, marker = :rect, markersize = 10, visible = false)
+        video = VideoStream(fig; framerate = 10, px_per_unit = 1)
+        WgpuMakie.play!(() -> nothing, fig; duration = 0.1)
+        foreach(_ -> recordframe!(video), 1:4)
+        dot.visible = true
+        @test is_red(Makie.colorbuffer(video.screen, Makie.GLNative)[50, 50])
+    end
+
     @testset "The next figure shows at once $when" for (when, transition, wait, axes, less_motion) in [
             ("by default", nothing, 0.15, 1, 0), ("while the user goes through many", 60, 0.15, 1, 0),
             ("if it has other axes", 0.1, 0.15, 2, 0), ("in a browser whose user wants less motion", 0.1, 0.15, 1, 1),

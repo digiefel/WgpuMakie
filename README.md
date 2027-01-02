@@ -194,6 +194,14 @@ display(fig)
 display(next_fig)
 ```
 
+Transitions and animations also run in the videos of Makie's `record`, at their own speed however long each frame takes to draw:
+
+```julia
+record(fig, "fitted.mp4", 1:100; framerate = 50) do frame
+    frame == 26 && play!(() -> points[2] = sin.(x), fig, shader; duration = 1.2)
+end
+```
+
 ### Continuous GPU simulations
 
 For continuous GPU simulations, use `Animation` instead of `Transition` and start it without a `do` block: `animation = play!(fig, Shader(plot => Animation(...)))`. The simulation runs entirely on the GPU until you call `close(animation)`.

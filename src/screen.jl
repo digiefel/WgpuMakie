@@ -161,6 +161,10 @@ mutable struct Screen <: Makie.MakieScreen
     picture::Union{Nothing, Desktop.Picture}
     # The screen that draws pictures of a figure that shows in a browser, because Julia can't read what the browser drew.
     unseen::Union{Nothing, Screen}
+    # The screen that draws the frames of a video: see `recorder!`.
+    recorder::Union{Nothing, Screen}
+    # In a recorder, the time in the video of its next frame, in seconds.
+    video_time::Union{Nothing, Float64}
     # The time of the next try after the figure could not be drawn.
     next_try::Float64
     # The times of the first and of the last tick of the figure, by `time_ns()`.
@@ -209,8 +213,9 @@ end
 # Makie calls this for pictures, and tells their format.
 function Screen(scene::Union{Nothing, Scene}, config::ScreenConfig, format, args...; web_window = nothing)
     updated = Observable(nothing)
-    screen = Screen(config, scene, nothing, Description(), nothing, nothing, web_window, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, 0.0, true, Base.Event(), updated, window_services(updated), nothing, nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
+    screen = Screen(config, scene, nothing, Description(), nothing, nothing, web_window, nothing, nothing, nothing, nothing, 0.0, time_ns(), time_ns(), false, 0.0, 0.0, 0.0, true, Base.Event(), updated, window_services(updated), nothing, nothing, nothing, IdDict{Makie.Axis3, NTuple{2, Float64}}(), Makie.Keyboard.Button[])
     screen.description = new_description(screen)
+    format == Makie.GLNative && recorder!(screen, scene)
     return screen
 end
 Screen(; screen_config...) = Screen(nothing, Makie.merge_screen_config(ScreenConfig, Dict{Symbol, Any}(screen_config)), nothing)
@@ -227,8 +232,9 @@ Base.isopen(screen::Screen) = screen.open
 Base.size(screen::Screen) = isnothing(screen.scene) ? screen.config.size : size(screen.scene)
 Makie.isvisible(screen::Screen) = screen.config.visible
 
-function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, args...)
+function Makie.apply_screen_config!(screen::Screen, config::ScreenConfig, scene::Scene, format = nothing, args...)
     screen.config = config
+    format == Makie.GLNative && recorder!(screen, scene)
     set_scroll!(screen)
     ## The figure tells the viewer about these settings only at the start.
     screen.drawing isa Desktop.Figure && smoothing(screen.description) != smoothing(config) && @lock FIGURE_LOCK start_drawing!(screen)
@@ -286,7 +292,8 @@ function Base.display(screen::Screen, figure::Makie.FigureLike; update = true, u
     end
 end
 function Makie.colorbuffer(screen::Screen, format::Makie.ImageStorageFormat; settings...)
-    picture = Makie.colorbuffer(screen; settings...)
+    is_frame = format == Makie.GLNative && !isnothing(screen.recorder)
+    picture = Makie.colorbuffer(is_frame ? screen.recorder : screen; px_per_unit = Makie.px_per_unit(screen), settings...)
     return format == Makie.GLNative ? Makie.jl_to_gl_format(picture) : picture
 end
 
@@ -346,6 +353,7 @@ function leave!(screen::Screen)
     unfollow!(screen.tools)
     isnothing(screen.selection_listener) || Makie.off(screen.selection_listener)
     isnothing(screen.unseen) || empty!(screen.unseen)
+    isnothing(scene) || drop_recorder!(screen, scene)
     screen.scene = screen.figure = screen.tools = screen.rate = screen.unseen = screen.selection_listener = nothing
     empty!(screen.views)
     isnothing(scene) && return
@@ -515,8 +523,8 @@ function start_rest!(screen)
     (@atomic screen.description.changed) && Desktop.end_rest!(screen.window)
     return
 end
-# Makie's 3D camera listens to the ticks too, but moves only while the user holds a key.
-needs_ticks(events) = any(((_, listener),) -> !(listener isa Makie.CameraLift) || !isempty(events.keyboardstate), events.tick.listeners)
+# Makie's 3D camera listens to the ticks too, but moves only while the user holds a key, and a `VideoClock` needs those of a video alone.
+needs_ticks(events) = any(((_, listener),) -> !(listener isa Union{Makie.CameraLift, VideoClock}) || !isempty(events.keyboardstate), events.tick.listeners)
 # Start again after a failure. Until then the window keeps its last frame.
 function try_later!(screen)
     start_drawing!(screen)
@@ -558,7 +566,7 @@ function tell_library!(screen::Screen)
         tell_typing!(screen.window, screen.drawing, selected_text(screen.scene, screen.tools))
         describe!(screen.description, screen.scene; over = over(screen), screen.figure)
         ## Names and ticks cost time, and only a transition needs them.
-        screen.description.transitions = time() < screen.plays_until
+        screen.description.transitions = now(screen) < screen.plays_until
         isempty(batch) && !has_changed && return
         if !isempty(batch)
             screen.changed = time()
@@ -581,7 +589,7 @@ end
 """
     play!(change!, figure, shader = Shader(); duration = 1, ease = identity)
 
-Call `change!()`, which changes `figure`, and let the open windows turn the figure into its new version within `duration`
+Call `change!()`, which changes `figure`, and let the open windows and the videos of `record` turn the figure into its new version within `duration`
 seconds:
 
 ```julia
@@ -599,6 +607,14 @@ The function returns the result of `change!` at once. The library plays the tran
 also while Julia computes. For Makie, the figure is the new one from the start: a click finds what is coming. What changes meanwhile, for example
 because the user zooms, moves the end of the transition, and another `play!` goes on from what shows at that moment.
 
+In a video, the transition takes `duration` seconds of the video, however long each frame takes to draw:
+
+```julia
+record(fig, "zoom.mp4", 1:75; framerate = 50) do frame
+    frame == 26 && play!(() -> limits!(ax, 0, 5, 0, 1), fig; duration = 0.5)
+end
+```
+
 `ease(share)` says how much of the change has happened after a `share` of the time, both from 0 to 1. [`part_name`](@ref) says which parts of the
 two versions belong together.
 """
@@ -609,6 +625,12 @@ function play!(change!, figure, shader = Shader(); duration::Real = 1, ease = id
     check_parts(shader, figure)
     scene = Makie.get_scene(figure)
     screens = filter(screen -> screen.scene === scene && !isnothing(screen.window) && isopen(screen), SCREENS)
+    for screen in scene.current_screens
+        screen isa Screen && !isnothing(screen.recorder) || continue
+        ## Makie gives a recorder only the scene, but the names of the parts come from the figure.
+        attach!(screen.recorder, scene, figure)
+        push!(screens, screen.recorder)
+    end
     ## The windows wait until the change is complete.
     return @lock FIGURE_LOCK begin
         ## The plots that disappear need their transitions too. Besides, a function that can't run fails before the figure changes.
@@ -632,7 +654,7 @@ animation = play!(fig, Shader(Scatter => Animation(elements = drift, pixels = gl
 close(animation)
 ```
 
-It shows in windows and in webpages.
+It shows in windows, in webpages and in the videos of `record`.
 """
 function play!(figure, shader::Union{Shader, Transition, Animation})
     shader, figure = Shader(shader), Makie.get_figure(figure)
@@ -657,8 +679,8 @@ name_all!(screen::Screen) = (screen.description.transitions = true; empty!(scree
 tell_names!(screen::Screen) = (name_all!(screen); tell_library!(screen))
 function play_next!(screen::Screen, duration, ease)
     name_all!(screen)
-    screen.plays_until = time() + duration
-    screen.description.play = (duration, Float32[ease(share) for share in range(0, 1; length = EASE_LENGTH)])
+    screen.plays_until = now(screen) + duration
+    screen.description.play = (duration, Float32[ease(share) for share in range(0, 1; length = EASE_LENGTH)], isnothing(screen.video_time) ? 0 : 1)
     mark!(screen.description)
     return
 end
@@ -798,7 +820,10 @@ function Makie.colorbuffer(screen::Screen; update = true, px_per_unit = nothing,
     isnothing(scene) && error("The screen shows no figure")
     px = something(px_per_unit, Makie.px_per_unit(screen))
     @lock FIGURE_LOCK begin
-        Makie.push_screen!(scene, screen)
+        ## Makie would show the figure in the window of a screen that it knows, and a recorder has none.
+        isnothing(screen.video_time) && Makie.push_screen!(scene, screen)
+        ## Before the first frame of a video, Makie asks for a picture to see its size.
+        !isnothing(screen.recorder) && isnothing(screen.recorder.drawing) && (screen = screen.recorder)
         screen = for_pictures(screen, screen.window)
         attach!(screen, scene, figure)
         width, height = max.(1, round.(Int, size(scene) .* px))
@@ -811,8 +836,7 @@ function Makie.colorbuffer(screen::Screen; update = true, px_per_unit = nothing,
         isnothing(screen.drawing) && start_drawing!(screen)
         ## The window can show one frame without the tools, too.
         show_alone(over(screen)) do
-            tell_library!(screen)
-            Desktop.draw!(screen.drawing, picture, px)
+            isnothing(screen.video_time) ? (tell_library!(screen); Desktop.draw!(screen.drawing, picture, px)) : draw_video_frame!(screen, picture, px)
         end
         end_rest!(screen)
         colors = reinterpret(Colors.RGBA{FixedPointNumbers.N0f8}, Desktop.pixels(picture))
@@ -820,6 +844,53 @@ function Makie.colorbuffer(screen::Screen; update = true, px_per_unit = nothing,
     end
 end
 
+# ## Videos
+#
+# `record` draws the frames of a video one after the other, as fast as it can. A transition in the video has to follow the time in the video, because
+# the time that passes meanwhile depends on how long each frame takes. For example, take a video with 50 frames per second, of which each takes 0.1 s to draw:
+#
+#     frame of the video                 0        1        2        3    …    50
+#     time in the video                  0.00 s   0.02 s   0.04 s   0.06 s    1 s       a transition of 1 s takes 50 frames
+#     time that has passed meanwhile     0.0 s    0.1 s    0.2 s    0.3 s     5 s       by this time, it would be over after 10
+#
+# Makie tells the figure the time in the video before each frame, by a tick. But a window can show the figure during the recording, and its
+# transitions follow the time that passes. Makie gives `record` the screen of that window. So this screen has another one for the video, its
+# *recorder*, which has no window and the time of the last tick.
+#
+# Makie doesn't say that a video starts, but only `record` asks for the format `GLNative`. Nor does it say when a video ends, so the recorder
+# stays until the figure leaves the screen or is recorded again.
+
+struct VideoClock
+    recorder::Screen
+end
+(clock::VideoClock)(tick) = (tick.state == Makie.OneTimeRenderTick && (clock.recorder.video_time = tick.time); nothing)
+
+# Give `screen` a new recorder.
+function recorder!(screen::Screen, scene::Scene)
+    drop_recorder!(screen, scene)
+    tick = Makie.events(scene).tick
+    recorder = screen.recorder = Screen(scene, screen.config, nothing)
+    recorder.video_time = 0.0
+    Makie.on(VideoClock(recorder), tick)
+    return
+end
+function drop_recorder!(screen::Screen, scene::Scene)
+    recorder = screen.recorder
+    isnothing(recorder) && return
+    filter!(((_, listener),) -> !(listener isa VideoClock && listener.recorder === recorder), Makie.events(scene).tick.listeners)
+    screen.recorder = nothing
+    close(recorder)
+    return
+end
+now(screen::Screen) = something(screen.video_time, time())
+
+function draw_video_frame!(screen::Screen, picture, px)
+    ## Makie tells only the screens that it knows about a new plot.
+    mark!(screen.description)
+    tell_library!(screen)
+    Desktop.draw_now!(screen.drawing, picture, screen.video_time, px)
+    return
+end
 
 # ## What is at a place
 

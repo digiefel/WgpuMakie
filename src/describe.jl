@@ -270,10 +270,11 @@ function remove_part!(description::Description, op, kind, number)
 end
 
 # From now on, the core plays the change from the figure that it shows to the one that the next messages describe: see `play.jl` of the core.
-function put_play!(batch::Batch, seconds, ease)
+function put_play!(batch::Batch, seconds, ease, frames = 0)
     message = open_message!(batch, "play")
     field!(batch, "seconds", Float64(seconds))
     floats!(batch, "ease", ease, length(ease))
+    field!(batch, "frames", UInt32(frames))
     close!(batch, message)
     return
 end
@@ -450,8 +451,9 @@ function put_plot!(description::Description, known::KnownPlot, kind, attributes,
         transition = transition_of(plot)
         put_step!(batch, transition.step)
         put_painter!(batch, "passing", transition.painter)
-        field!(batch, "visible", Bool(attr[:visible][]))
     end
+    ## A transition also needs the invisible plots, so the viewer can have this one as invisible from the last transition.
+    field!(batch, "visible", Bool(attr[:visible][]))
     field!(batch, "overdraw", Bool(attr[:overdraw][]))
     by_name = Dict(attributes)
     field!(batch, "opaque", hides_background(plot, by_name))
