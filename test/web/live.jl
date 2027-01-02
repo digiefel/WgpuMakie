@@ -30,6 +30,12 @@ for line in eachline(stdin)
         limits!(ax, limits)
         display(screen, fig)
     end
+    if letter == 'F'
+        global fig = Figure(size = (600, 450))
+        global box = Textbox(fig[1, 1]; width = 300)
+        display(screen, fig)
+    end
+    letter == 'B' && say('S', join((minimum(box.layoutobservables.computedbbox[])..., box.focused[], "[$(box.displayed_string[])]"), ' '))
     if letter == 'S'
         limits, place = ax.finallimits[], Makie.shift_project(ax.scene, Point2f(2, 3))
         found, piece = pick(fig.scene, place)

@@ -883,6 +883,21 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         end
     end
 
+    @testset "A text field takes accents, and characters that no font has" begin
+        fig = Figure(size = (400, 100))
+        box = Textbox(fig[1, 1]; width = 300)
+        screen = display(WgpuMakie.Screen(; toolbar = false), fig)
+        Makie.focus!(box)
+        user!(screen, Desktop.Typed.(collect("é日b"))...)
+        @test eventually(() -> box.displayed_string[] == "é日b")
+        whole = Makie.colorbuffer(screen)
+        user!(screen, Desktop.KeyPressed.(Int(Keyboard.backspace), (1, 0))...)
+        @test eventually(() -> box.displayed_string[] == "é日")
+        ## The figure still shows each change.
+        @test Makie.colorbuffer(screen) != whole
+        close(screen)
+    end
+
     @testset "`fps = true` shows how many frames the window drew in the last second" begin
         fig = scatter(1:3; figure = (; size = (300, 200)))
         points, scene = fig.plot, Makie.get_scene(fig)

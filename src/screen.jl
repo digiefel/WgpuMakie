@@ -555,6 +555,7 @@ function tell_library!(screen::Screen)
     try
         batch, has_changed = screen.description.batch, @atomic screen.description.changed
         find_movable!(screen)
+        tell_typing!(screen.window, screen.drawing, selected_text(screen.scene, screen.tools))
         describe!(screen.description, screen.scene; over = over(screen), screen.figure)
         ## Names and ticks cost time, and only a transition needs them.
         screen.description.transitions = time() < screen.plays_until

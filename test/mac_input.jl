@@ -20,8 +20,8 @@ end
 
 # The numbers of AppKit for the kinds of events, and for a key that the user holds.
 const LEFT_DOWN, LEFT_UP, MOVED, LEFT_DRAGGED, KEY_DOWN, KEY_UP, MODIFIER = 1, 2, 5, 6, 10, 11, 12
-const HOLDS_CMD = 1 << 20
-const CMD_KEY, A_KEY = 55, 0
+const HOLDS_CMD, HOLDS_OPTION = 1 << 20, 1 << 19
+const CMD_KEY, A_KEY, E_KEY = 55, 0, 14
 # A number that an event has for each of these: its window, whether a scroll counts points, the phase of the fingers and of the movement
 # after them, and for a pinch its kind, how much it grows, and its phase.
 const WINDOW, IN_POINTS, FINGERS, MOVEMENT, GESTURE, GROWTH, GESTURE_PHASE = 51, 88, 99, 123, 110, 113, 132
@@ -69,7 +69,7 @@ function key(window, kind, code, letters = ""; holds = 0)
         kind, Place(0, 0), holds, seconds(), window_number(window), C_NULL, text, text, false, code)
 end
 
-# An event of the touchpad, which only Core Graphics can make.
+# An event with numbers of its own, such as one of the touchpad, which only Core Graphics can make.
 function touch(window, event, numbers...)
     for (field, number) in (WINDOW => window_number(window), numbers...)
         number isa Integer ? (@ccall CORE_GRAPHICS.CGEventSetIntegerValueField(event::Object, field::UInt32, number::Int64)::Cvoid) :
@@ -78,6 +78,12 @@ function touch(window, event, numbers...)
     made = send(Object, class("NSEvent"), "eventWithCGEvent:", event)
     @ccall CORE_GRAPHICS.CFRelease(event::Object)::Cvoid
     return made
+end
+# The user presses a key and lets go. macOS adds the letters, for example `é` if the key before was an accent.
+press(window, code; holds = 0) = foreach((true, false)) do is_down
+    event = @ccall CORE_GRAPHICS.CGEventCreateKeyboardEvent(C_NULL::Object, code::UInt16, is_down::Bool)::Object
+    @ccall CORE_GRAPHICS.CGEventSetFlags(event::Object, holds::UInt64)::Cvoid
+    post(touch(window, event))
 end
 scroll(window, points, fingers, movement) =
     touch(window, @ccall(CORE_GRAPHICS.CGEventCreateScrollWheelEvent2(C_NULL::Object, 0::UInt32, 1::UInt32, points::Int32, 0::Int32, 0::Int32)::Object),
@@ -128,6 +134,16 @@ end
         watch = on(letter -> push!(typed, letter), events(fig).unicode_input)
         post(key(window, KEY_DOWN, A_KEY, "a"), key(window, KEY_UP, A_KEY, "a"))
         @test eventually(() -> typed == ['a'])
+        off(watch)
+    end
+
+    @testset "two keys type a letter with an accent" begin
+        typed = Char[]
+        watch = on(letter -> push!(typed, letter), events(fig).unicode_input)
+        press(window, E_KEY; holds = HOLDS_OPTION)
+        press(window, E_KEY)
+        press(window, A_KEY)
+        @test eventually(() -> typed == ['é', 'a'])
         off(watch)
     end
 

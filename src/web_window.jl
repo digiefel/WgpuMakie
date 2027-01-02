@@ -93,18 +93,27 @@ function Desktop.events!(window::WebWindow)
 end
 
 "The figure in a browser. An empty description makes the browser forget the one before."
-struct WebFigure
-    window::WebWindow
+mutable struct WebFigure
+    const window::WebWindow
+    # The text that is selected where the user types, as the browser knows it, or nothing if the user doesn't type.
+    selected::Union{Nothing, String}
 end
 function new_drawing(window::WebWindow)
     window.sent > 0 && send!(window, UInt8[0, 0, 0, 0])
-    return WebFigure(window)
+    return WebFigure(window, nothing)
 end
 Base.close(::WebFigure) = nothing
 Desktop.show!(::WebWindow, figure) = nothing
 wake(::WebWindow) = nothing
 wake(::Desktop.Window) = Desktop.wake()
 Desktop.tell!(figure::WebFigure, bytes, arrays; last) = send!(figure.window, with_arrays(view(bytes, 1:last), arrays))
+# Four zeros in place of the messages, then 1 if the user types and 0 otherwise, and the selected text, as `typing.js` reads them.
+function tell_typing!(window::WebWindow, figure::WebFigure, selected)
+    figure.selected == selected && return
+    figure.selected = selected
+    return send!(window, [zeros(UInt8, 4); !isnothing(selected); codeunits(something(selected, ""))])
+end
+tell_typing!(::Union{Nothing, Desktop.Window}, _, _) = nothing
 # If `send` fails, for example because the connection is gone, the `WebWindow` is closed. The figures in other browsers and windows go on.
 function send!(window::WebWindow, bytes)
     isopen(window) || return
