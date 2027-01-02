@@ -1456,6 +1456,20 @@ end
     @test 0 < count_shaders(6) <= count_shaders(2)
 end
 
+@testset "A text in 3D looks the same with clip planes that cut nothing" begin
+    ## The mesh is see-through, so the letters are sorted with it.
+    views = map((Plane3f[], [Plane3f(Vec3f(1, 0, 0), -10)])) do clip_planes
+        fig = Figure(size = (200, 200))
+        ax = LScene(fig[1, 1]; show_axis = false)
+        mesh!(ax, Sphere(Point3f(0), 1.0f0); color = (:red, 0.3))
+        text!(ax, Point3f(0); text = "A gap", fontsize = 40, align = (:center, :center), clip_planes)
+        picture(fig)
+    end
+    @test count(pixel -> pixel[1] < 150, views[1]) > 100
+    ## The rectangles of the letters have another size, so the last bit of a color can differ.
+    @test maximum(((a, b),) -> maximum(abs.(Int.(a) .- Int.(b))), zip(views...)) <= 2
+end
+
 @testset "A large line looks the same with fewer points" begin
     count = 100_000
     x = range(0, 1; length = count)

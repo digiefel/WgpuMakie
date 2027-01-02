@@ -476,6 +476,8 @@ function stages_of(attribute::At{Attribute}, features::Features)
     end
     ## The triangles that are drawn in an order come from a list, so their shader looks up their corners.
     key(attribute) == name"faces" && return UInt8(VERTEX)
+    ## With clip planes, the corners of a letter or marker don't read its outline, or they would read 9 arrays: see `shapes.wgsl`.
+    features & CUT != 0 && key(attribute) in (name"outline", name"outlines") && return UInt8(FRAGMENT)
     return attribute.stages & UInt8(VERTEX | FRAGMENT)
 end
 function is_read(attribute::At{Attribute}, features::Features)

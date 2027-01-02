@@ -59,6 +59,8 @@ function sorted_by_depth()
     meshscatter!(ax, places(50); color = 1:50, colormap = (:viridis, 0.5), markersize = range(0.02, 0.1; length = 50))
     mesh!(ax, Sphere(Point3f(0), 0.4f0); color = (:red, 0.3))
     mesh!(ax, Rect3f(Point3f(-0.2), Vec3f(0.6)); color = (:blue, 0.3), transparency = true)
+    ## Letters with clip planes read the most arrays of all.
+    text!(ax, [Point3f(-0.4, 0, 0.3), Point3f(0, 0.2, -0.3)]; text = ["Clip me", "Or not"], color = (:black, 0.8), fontsize = 24, clip_planes = [Plane3f(Vec3f(1, 0, 0), -0.1)])
     dense = LScene(fig[1, 2]; show_axis = false)
     points = randn(random, Point3f, 30_000) ./ 2
     scatter!(dense, points; color = first.(points), colormap = (:viridis, 0.4), markersize = 10)

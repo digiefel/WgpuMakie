@@ -162,11 +162,15 @@ fn corner_of(i: u32, number: u32) -> Corner {
     var box = vec4f(0, 0, 1, 1);
     //#if TESTS
     //#else
+    //#if CUT
+    // A browser allows 8 arrays for the corners. The clip planes need one, so here the rectangle stays as large as Makie makes it.
+    //#else
     let outline = u32(outline_at(i));
     if (curve_at(outline) == 0) { return out; }
     //#if PAINTED
     //#else
     box = vec4f(curve_at(outline + 1), curve_at(outline + 2), curve_at(outline + 3), curve_at(outline + 4));
+    //#end
     //#end
     //#end
     out.uv = mix(box.xy - room / out.pixels, box.zw + room / out.pixels, vec2f(side.x, 1 - side.y));
