@@ -261,8 +261,9 @@ fn edges_across(t: f32, t_x: f32, t_y: f32) -> f32 {
 }
 
 // How much of a pixel lies between an edge at this distance and the nearest line between two pixels. At a corner, the pixel can save the edges of only one side, so it
-// takes the side for which this is most.
-fn shares_beyond(away: vec3f) -> vec3f { return select(vec3f(0), abs(away - 0.5), away < vec3f(1)); }
+// takes the side for which this is most. An edge a little more than 1 pixel away counts too: the graphics card rounds the corners of a marker, so the pixel beyond may
+// be empty although the edge lies past its center.
+fn shares_beyond(away: vec3f) -> vec3f { return select(vec3f(0), abs(away - 0.5), away < vec3f(1.1)); }
 // The same for a square, where `t` is -1 at the left and the lower side and 1 at the others.
 fn edges_of_square(t: vec2f, t_x: vec2f, t_y: vec2f) -> f32 {
   let sizes = max(vec2f(length(vec2f(t_x.x, t_y.x)), length(vec2f(t_x.y, t_y.y))), vec2f(1e-6));
