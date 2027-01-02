@@ -314,6 +314,12 @@ struct Painted {
   //#if DEPTH
   @builtin(frag_depth) depth: f32,
   //#end
+  //#if ROUND
+  //#if SAMPLES
+  // Which samples of the pixel the circle covers.
+  @builtin(sample_mask) mask: u32,
+  //#end
+  //#end
 }
 
 //#if NUMBERS
