@@ -1,10 +1,11 @@
 # # The animation at the top of the README
 #
-# The coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z over x, then the knot itself. Its 24 strands part
-# into small knots, a spiral and a wave, and end as the name.
+# The coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z over x, then the knot itself. Its 24 strands leave
+# one pair after the other and become small knots, then the rings of a tunnel. At the end of the tunnel they come back as a wave, which becomes the name.
 #
 #     story 0 to 3    `intro.jl`     four Makie figures; a shader in Julia moves the samples between them
 #     story 3 to 4    `lens`         Julia computes each strand for each frame, and `lettering.jl` has the shape of the name
+#     sentences       `captions.jl`  WgpuMakie writes and melts them
 #     when            `timeline.jl`  how long each part takes
 #     colors          `colors.jl`
 #
@@ -32,6 +33,7 @@ pulse(a,b,c,d,t)=smooth(a,b,t)*(1-smooth(c,d,t))
 turn(x,y,θ) = (cos(θ)*x-sin(θ)*y,sin(θ)*x+cos(θ)*y)
 
 include("intro.jl")
+include("captions.jl")
 function particles()
     letters=lettering(STEPS)
     map(1:STRANDS*STEPS) do i
@@ -71,8 +73,28 @@ function artclock(s)
     u=(s-4.58)*0.63
     s-ramp(u)+ramp(u-KNOTS)
 end
+# ## The tunnel
+#
+# Each strand is a ring of the tunnel. Its *lane* says how near it is: the ring grows by the same factor with each step of the lane, and at `PASSED` all of it is
+# outside of the frame. Then it starts again at the far end, `ROUNDS` times, and after that it comes back as a line of the wave:
+#
+#     far end  ·  ○  ◯  ◯  passed ──▶ far end  ·  ○  ◯  ◯  passed ──▶ wave, from the far end to its full size
+const PASSED, ROUNDS = 2.4, 1
+const LANES = 5.1                    # from the first strand to the last one
+const PERIOD = LANES*STRANDS/(STRANDS-1)
+const ENTRY, FASTER = 7.52, 0.20     # from this moment on, the flight gets faster and faster
+lane(q,r) = LANES*q-0.40+(r<ENTRY ? 1.92*(smooth(6.24,8.80,r)-0.5) : 1.125*(r-ENTRY)+FASTER*(r-ENTRY)^2)
+# The moment at which a strand passes for the last time.
+function passes(q)
+    way=PASSED+ROUNDS*PERIOD-LANES*q+0.40
+    ENTRY+(sqrt(1.125^2+4FASTER*way)-1.125)/2FASTER
+end
+# How long a line of the wave takes to arrive, and how much later the wave and the name come because of the tunnel.
+const ARRIVAL, DELAY = 1.5, 3.7
+
 function lens(s,dark)
     r=artclock(s)
+    late=r-DELAY
     width=smooth(OPEN,4.52,r)
     fleet=pulse(4.62,6.15,7.18,8.85,s)
     blues = swatch.(dark ? ("6055ef","368cff","46e2ed","b5ffe1") : ("3420a4","2151ce","007fbb","0b9e91"))
@@ -86,10 +108,12 @@ function lens(s,dark)
     tilt=π/2-1.10rise+0.18sin(π*swing)
     roll=0.16sin(π*rise)-0.07swing
     fan=smooth(4.99,6.90,r)
-    flight=pulse(5.83,7.40,7.75,9.42,r)
+    flight=smooth(5.83,7.40,r)
     phase=0.52+1.34smooth(5.58,8.92,r)+0.87*(r-6.88)
     # The propeller keeps turning as its strands open into the wave.
-    w=clamp(2.42+0.53*(r-10.56),1.48,3.83)
+    w=min(2.42+0.53*(late-10.56),3.83)
+    # The wave comes closer than the frame is wide, and then moves back.
+    swell=1+0.6pulse(8.7,9.7,9.8,11.0,late)
     # Match the labeled view as the camera rises and then the full viewport.
     zoom=ZBOUND/(ZBOUND+2.26rise-0.85rise^2)
     full=smooth(OPEN,4.46,r)
@@ -104,27 +128,35 @@ function lens(s,dark)
         x,y,z=kx*X,ky*Y,Z
         # Each strand sweeps into its own rotating copy of the trefoil.
         angle=phase+q*(2.49+0.93sin(1.86r))
-        lane=5.1q-0.40+1.92*(smooth(6.24,8.80,r)-0.5)
-        radius=mix(0.236+q*0.154,0.395exp(lane),flight)
-        θ=mix(angle,phase+0.82lane+0.44sin(2.51r+lane),flight)
+        far=lane(q,r)
+        near=far-PERIOD*clamp(ceil((far-PASSED)/PERIOD),0,ROUNDS)
+        radius=mix(0.236+q*0.154,0.395exp(near),flight)
+        θ=mix(angle,phase+0.82near+0.44sin(2.51r+near),flight)
         fx,fy=turn(p.X,p.Y,θ)
-        fx=1.77radius*fx+flight*0.50sin(2.60r-0.78lane)
-        fy=radius*fy+flight*0.23cos(2.1r-0.76lane)
-        # The wave starts at the left before the last loop has opened.
-        u=smooth(9.14+0.17a,10.48+0.17a,r)
+        fx=1.77radius*fx+flight*0.50sin(2.60r-0.78near)
+        fy=radius*fy+flight*0.23cos(2.1r-0.76near)
+        # After its last round, the strand comes from the far end again, now as a line of the wave.
+        arrived=clamp((r-passes(q))/ARRIVAL,0,1)
+        u=arrived>0 ? 1.0 : 0.0
         layer=sin(h+2t+4w)
         amp=0.66+0.34cos(π*a)
-        wx=2.19a+0.051cos(h+3t-4w)
-        wy=(0.44sin(3t-7w+0.25layer)+0.34cos(t+6w)+0.42q+0.15layer)*amp
+        wx=swell*2.19a+0.051cos(h+3t-4w)
+        wy=(0.44sin(3t-7w+0.25layer)+0.34cos(t+6w)+0.42q+0.15layer)*amp*swell
         # The 24 strands close up into a thin line, which bends into the strokes of the letters and then opens to their full width.
         # So no strand crosses another one where a stroke begins or ends.
-        m=smooth(10.90+0.55a,12.13+0.55a,r)
-        midx,midy=2.19a,(0.44sin(3t-7w)+0.34cos(t+6w))*amp
-        closing=smooth(10.35+0.55a,11.10+0.55a,r)
+        m=smooth(10.90+0.55a,12.13+0.55a,late)
+        midx,midy=swell*2.19a,(0.44sin(3t-7w)+0.34cos(t+6w))*amp*swell
+        closing=smooth(10.35+0.55a,11.10+0.55a,late)
         opened=mix(0.3closing,1,smooth(0.55,1,m))
         wx,wy=mix(midx,p.lx,m)+(1-closing)*(wx-midx),mix(midy,p.ly,m)+(1-closing)*(wy-midy)
+        if arrived<1
+            away=(1-arrived)^3
+            size=exp(-4.5away)
+            wx=size*wx+away*0.50sin(2.60r+2.3)
+            wy=size*wy+away*0.23cos(2.1r+2.2)
+        end
         fx,fy=mix(fx,wx,u)+opened*p.wide*p.bx,mix(fy,wy,u)+opened*p.wide*p.by
-        fz=mix(mix(2q,1.4q,u),q,m)
+        fz=u>0 ? mix(mix(-2.0,1.4q,arrived),q,m) : mix(2q,0.7near,flight)
         x,y,z=mix(x,fx,fan),mix(y,fy,fan),mix(z,fz,fan)
         # Each filament traces one small trefoil. Alternating strands take
         # opposite sides of the spiral, with the largest loops nearest us.
@@ -134,31 +166,32 @@ function lens(s,dark)
             # Interpolate camera angles and radii so shrinking strands keep
             # their three lobes while crossing the frame.
             split=s<6.60
+            # The strands leave one pair after the other.
             delay=1-2abs(q)
-            spread=split ? smooth(4.62+0.63delay,5.54+0.61delay,s) : 1-smooth(7.18+0.54*(0.5-q),8.28+0.57*(0.5-q),s)
+            spread=split ? smooth(4.62+0.98delay,5.20+0.98delay,s) : 1-smooth(7.18+0.54*(0.5-q),8.28+0.57*(0.5-q),s)
             rot=mix(split ? yaw : θ,1.75*(s-6.15)+2.15q,spread)
             pitch=mix(split ? tilt : 0.0,0.65sin(spin),spread)
             ax,ay,az=camera(p,rot,pitch,split ? (1-spread)*roll : 0.0,split ? 1-spread : 0.0)
             sx=mix(split ? kx : 1.77radius,size,1-(1-spread)^2)
             sy=mix(split ? ky : radius,size,1-(1-spread)^2)
-            ox=split ? 0.0 : flight*0.50sin(2.60r-0.78lane)
-            oy=split ? 0.0 : flight*0.23cos(2.1r-0.76lane)
+            ox=split ? 0.0 : flight*0.50sin(2.60r-0.78near)
+            oy=split ? 0.0 : flight*0.23cos(2.1r-0.76near)
             x=mix(ox,4.03q+0.12cos(spin),spread)+sx*ax
             y=mix(oy,0.59sin(spin),spread)+sy*ay
             z=mix(split ? az : 2q,cos(spin)+0.12az,spread)
         end
         base=dye(ink,0.50+0.125p.X+0.11p.Z+0.055width*cos(3h))
         color=dye(prism,0.51+0.41sin(t+1.67r)+0.08cos(5h))
-        spiral=dye(prism,0.5+0.38sin(lane-1.93r)+0.12sin(3t+0.5lane))
+        spiral=dye(prism,0.5+0.38sin(near-1.93r)+0.12sin(3t+0.5near))
         color=blend(color,spiral,fan)
         blue=dye(blues,0.46+0.28layer+0.23sin(2t-4w))
-        color=blend(color,blue,smooth(8.02,9.56,r))
+        color=blend(color,blue,u)
         val=0.5+0.4sin(0.94x-3.8w)+0.10cos(4h)
         color=blend(color,dye(prism,val),m)
         miniature=dye(blues,0.56+0.26sin(1.7s+2h)+0.16cos(t+h))
         color=blend(color,miniature,fleet)
         shine=exp(-12*(x-7.6*(w-3.60))^2)*m
-        tint=0.86+(0.19+0.17*(1-fan))*tanh(z)+0.11sin(h+3t-2w)+0.36shine+0.14flight
+        tint=0.86+(0.19+0.17*(1-fan))*tanh(z)+0.11sin(h+3t-2w)+0.36shine+0.14flight*(1-arrived)
         col=dark ? color*Float32(tint) : mix(WHITE,color,Float32(tint))
         base=dark ? base*Float32(1+width*(-0.06+0.26tanh(Z))) : mix(WHITE,base,Float32(1+width*(-0.11+0.22tanh(Z))))
         col=blend(base,col,smooth(2.67,4.90,r))
@@ -231,7 +264,7 @@ function renderer(cloud,dark)
             low,size=mix(plotted.origin,whole.origin,left),mix(plotted.widths,whole.widths,left)
             pts,cols=project(cloud,s,dark)
             p[1]=[Point2f(low[1]+size[1]*(a*H/W+1)/2,low[2]+size[2]*(b+1)/2) for (a,b) in pts]
-            p.markersize=mix(mix(AS_LINE,1.52,smooth(OPEN,3.36,t)),1.90+1.10pulse(4.74,5.09,8.0,9.51,t),left)
+            p.markersize=mix(mix(AS_LINE,1.52,smooth(OPEN,3.36,t)),1.90+1.10pulse(4.74,5.09,8.0+DELAY,9.51+DELAY,t),left)
             p.color=cols
             send(fig,5)
             Desktop.draw_between!(drawing,pic,5,5,0,2)
@@ -257,11 +290,12 @@ function expose(draw,seconds,last)
 end
 
 # Draw the frames at `times` and give them to FFmpeg, which writes `file`.
-function film(file,draw,times,options)
+function film(file,dark,cloud,times,options)
+    draw,caption=renderer(cloud,dark),captioner(dark)
     last=Any[nothing,nothing]
     open(`ffmpeg -y -v error -f rawvideo -pixel_format rgba -s $(2W)x$(2H) -framerate $FPS -i - $options $file`,"w") do io
         for seconds in times
-            write(io,expose(draw,seconds,last))
+            write(io,caption(expose(draw,seconds,last),seconds))
         end
     end
 end
@@ -273,7 +307,7 @@ function batch()
     cloud=particles()
     times=(0:round(Int,SECONDS*FPS)-1)./FPS
     for (name,dark) in ("dark"=>true,"light"=>false)
-        film(joinpath(PICTURES,"hero-morph-$name.webp"),renderer(cloud,dark),times,WEBP)
+        film(joinpath(PICTURES,"hero-morph-$name.webp"),dark,cloud,times,WEBP)
     end
 end
 abspath(PROGRAM_FILE)==(@__FILE__) && batch()

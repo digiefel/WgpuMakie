@@ -10,12 +10,12 @@
 const FPS = 50
 
 # The pause before each move and the length of the move, in seconds.
-const MOVES = [(0.90, 0.90), (0.35, 1.90), (0.30, 0.80), (0.00, 10.0)]
+const MOVES = [(2.40, 0.90), (0.30, 2.20), (0.30, 0.90), (1.20, 20.3)]
 const FORWARD = sum(sum, MOVES)
-const REWIND = 3.2
+const REWIND = 4.6
 const SECONDS = FORWARD + REWIND
 # Which part of the rewind each move takes. The last one is longest, because the most happens in it.
-const REWIND_SHARES = (0.12, 0.20, 0.08, 0.60)
+const REWIND_SHARES = (0.09, 0.15, 0.06, 0.70)
 
 # From 0 to 1, where both the speed and its change begin and end at 0.
 ease(u) = (u = clamp(u, 0, 1); u^3 * (10 - 15u + 6u^2))
@@ -46,24 +46,27 @@ function glide(u, edge = 0.25)
     return (u < edge ? u^2 / 2edge : u - edge / 2) / (1 - edge)
 end
 
-# The camera passes these poses at these times, as shares of its move, and keeps a smooth speed between them.
+# The camera passes these poses at these times, in seconds from the start of its move, and keeps a smooth speed between them.
 const POSES = [
-    (0.000, 2.40),   # the x–z plot
-    (0.190, 4.55),   # the whole knot in space
-    (0.300, 6.00),   # 24 small knots
-    (0.360, 7.05),
-    (0.600, 10.90),  # the spiral
-    (0.690, 12.60),  # the wave
-    (0.840, 14.55),  # the name
-    (1.000, 15.10),  # the colors have moved on
+    (0.0, 2.40),    # the x–z plot
+    (2.4, 4.50),    # the whole knot in space
+    (3.5, 4.66),    # the first two strands leave
+    (7.9, 6.25),    # 24 small knots
+    (8.9, 7.20),
+    (10.4, 8.95),   # the tunnel
+    (15.0, 14.36),  # the last ring of the tunnel passes
+    (16.3, 15.80),  # the wave
+    (18.3, 18.25),  # the name
+    (20.3, 18.80),  # the colors have moved on
 ]
 # A cubic curve through the poses that never goes back (Fritsch and Carlson).
 function pose(share)
+    seconds = share * MOVES[end][2]
     times, values = first.(POSES), last.(POSES)
     steps = diff(values) ./ diff(times)
     slope(i) = i in (1, length(times)) ? 0.0 : 2steps[i - 1] * steps[i] / (steps[i - 1] + steps[i])
-    i = clamp(searchsortedlast(times, share), 1, length(times) - 1)
+    i = clamp(searchsortedlast(times, seconds), 1, length(times) - 1)
     width = times[i + 1] - times[i]
-    u = clamp((share - times[i]) / width, 0, 1)
+    u = clamp((seconds - times[i]) / width, 0, 1)
     return (1 + 2u) * (1 - u)^2 * values[i] + u * (1 - u)^2 * width * slope(i) + u^2 * (3 - 2u) * values[i + 1] + u^2 * (u - 1) * width * slope(i + 1)
 end
