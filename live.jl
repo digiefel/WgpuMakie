@@ -5,7 +5,7 @@ using Dates
 include_string(Main, first(split(read(WIND_TUNNEL, String), "\nfigure, ")), WIND_TUNNEL)
 
 const LOG = Tuple{DateTime, String}[]
-const USUAL = (; marker = :rect, count = 1_000_000, markersize = 1.0, wind = 0.1, cylinder = Vec2f(512 / 5, 129), size = (1024, 512))
+const USUAL = (; marker = :rect, count = 1_000_000, markersize = 1.0, wind = 0.1, cylinder = Vec2f(512 / 5, 129), size = (1024, 512), even = false)
 settings = USUAL
 wind, cylinder = Observable(USUAL.wind), Observable(USUAL.cylinder)
 screen = figure = plot = nothing
@@ -16,20 +16,26 @@ note(text) = (push!(LOG, (now(), text)); println(Dates.format(now(), "HH:MM:SS")
 # The function of the example, with parameters that can change, and with another marker.
 program = first(split(last(split(read(WIND_TUNNEL, String), "\nfunction wind_tunnel")), "\nfigure, "))
 program = "function tunnel" * replace(program, "marker = :rect" => "marker = the_marker", "markersize = 1" => "markersize = the_size",
-    "cylinder = Vec2f(width / 5, height / 2 + 1)" => "cylinder", "wind = 0.1" => "wind", "return figure," => "return figure, plot,")
-the_marker, the_size = USUAL.marker, USUAL.markersize
+    "cylinder = Vec2f(width / 5, height / 2 + 1)" => "cylinder", "wind = 0.1" => "wind", "return figure," => "return figure, plot,",
+    ## With `even`, every frame gets the same number of steps: the animation does at most 4 rounds for a frame, and with this rate it always does 4. Each round
+    ## is an eighth of the usual one, so on a screen with 120 refreshes per second the points move as fast as usual.
+    "elements = (fluid, fluid, fluid, fluid, fluid, fluid, fluid, fluid, drift)," => "elements = is_even ? (fluid, drift) : (fluid, fluid, fluid, fluid, fluid, fluid, fluid, fluid, drift), rate = is_even ? 1.0e4 : 60,",
+    "steps = 8.0" => "steps = is_even ? 1.0 : 8.0")
+the_marker, the_size, is_even = USUAL.marker, USUAL.markersize, USUAL.even
 include_string(Main, program, "tunnel")
 
 function show_tunnel()
-    global figure, plot, screen, the_marker, the_size
-    the_marker, the_size = settings.marker, settings.markersize
+    global figure, plot, screen, the_marker, the_size, is_even
+    the_marker, the_size, is_even = settings.marker, settings.markersize, settings.even
+    # The window keeps the size that the user gave it.
+    isnothing(figure) || (global settings = merge(settings, (; size = size(figure.scene))))
     figure, plot, _ = Base.invokelatest(tunnel, settings.count; size = settings.size)
     screen = isnothing(screen) ? display(figure) : display(screen, figure)
     note("new plot: $settings")
 end
 function change(; changes...)
     global settings = merge(settings, values(changes))
-    (haskey(changes, :marker) || haskey(changes, :count)) && return show_tunnel()
+    any(name -> haskey(changes, name), (:marker, :count, :even)) && return show_tunnel()
     haskey(changes, :wind) && (wind[] = settings.wind)
     haskey(changes, :cylinder) && (cylinder[] = settings.cylinder)
     haskey(changes, :markersize) && (plot.markersize = settings.markersize)
