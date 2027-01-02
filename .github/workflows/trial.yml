@@ -1,0 +1,36 @@
+name: trial
+on:
+  push:
+    branches: [claude/rect-markers-gbaa-trial]
+jobs:
+  markers:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      JULIA_CPU_TARGET: apple-m1
+      DEPOT: |
+        ~/.julia/artifacts
+        ~/.julia/packages
+        ~/.julia/registries
+        ~/.julia/compiled
+        ~/.julia/scratchspaces
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: julia-actions/setup-julia@v2
+        with: {version: "1.13"}
+      - run: for e in gen/core .; do JULIA_PKG_PRECOMPILE_AUTO=0 julia --project=$e -e 'using Pkg; Pkg.update()'; done
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.DEPOT }}
+          key: apple-m1-test-macos-latest-${{ hashFiles('gen/core/Manifest.toml', 'Manifest.toml') }}
+          restore-keys: apple-m1-test-macos-latest-
+      - name: Measure
+        run: |
+          (cd gen/core; julia --project=. -e 'using Pkg; Pkg.instantiate()')
+          git worktree add -q --detach ../main 407eda8; git worktree add -q --detach ../fixed b21ea5d; git worktree add -q --detach ../drawn ee68e431d47bfde9610b7c1f3ac1fd3fdfd148b2
+          for v in main fixed drawn; do
+            cp Manifest*.toml ../$v/; cp gen/core/Manifest*.toml ../$v/gen/core/
+            julia --project=../$v/gen/core ../$v/gen/core/build.jl library > /dev/null 2>&1; ls ../$v/native
+            julia --project=../$v trial/sweep.jl $v
+          done
