@@ -12,7 +12,7 @@
 #
 # WgpuMakie draws each frame without a window. This writes both files in `docs/pictures`, for the dark and the light theme of GitHub. It needs FFmpeg with libwebp:
 #
-#     julia --project=examples --threads=auto docs/trefoil/render.jl
+#     julia --project=examples --threads=auto docs/pictures/trefoil/render.jl
 #
 # The files are WebP, which GitHub shows like a GIF and which is much smaller.
 using WgpuMakie, WebGPU
@@ -24,7 +24,7 @@ const W,H = 760,320
 const STRANDS,STEPS = 24,6000
 const OPEN, KNOTS = 2.4, 1.84
 const XBOUND, ZBOUND = 3.44, 1.90
-const PICTURES = joinpath(@__DIR__, "..", "pictures")
+const PICTURES = dirname(@__DIR__)
 
 function smooth(a,b,t)
     u=clamp((t-a)/(b-a),0,1)

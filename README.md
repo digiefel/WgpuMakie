@@ -10,7 +10,7 @@
     <img src="docs/pictures/hero-morph-light.webp" alt="Three coordinate curves turn into a scatter plot, form a trefoil knot, and its strands become a tunnel that ends in the name WgpuMakie" width="760">
   </picture>
 </p>
-<p align="center"><sub>A custom Julia <code>Transition</code> shader moves 6,048 samples from three coordinate plots into a trefoil projection. <a href="docs/trefoil/render.jl">Animation source</a>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
+<p align="center"><sub>A custom Julia <code>Transition</code> shader moves 6,048 samples from three coordinate plots into a trefoil projection. <a href="docs/pictures/trefoil/render.jl">Animation source</a>. Try live interactive figures on the <a href="https://digiefel.github.io/WgpuMakie/">website</a>.</sub></p>
 
 - **Millions of points, full fidelity:** GPU-side culling, spike-preserving line simplification, and depth-sorted 3D transparency keep huge plots crisp and responsive on desktop and in the browser.
 - **GPU transitions and simulations in Julia:** Morph smoothly between figure states with built-in transitions, or compile custom Julia element, pixel, and compute shaders straight to the GPU via `WebGPU.jl`.
@@ -62,13 +62,13 @@ A few basics about windows, options, and output:
 - **Options and backends:** Pass screen options (`title`, `size`, `visible`, `px_per_unit`, `scroll`, `toolbar`, `fps`, `folder`, `transition`) to `WgpuMakie.activate!`, `WgpuMakie.Screen`, `display`, or `save`. Call `WgpuMakie.activate!()` to switch back from another Makie backend.
 - **One window or many:** As in GLMakie, `display(fig)` reuses the existing window. Call `display(WgpuMakie.Screen(), fig)` to open a separate window for `fig`.
 - **Supported file formats:** `save` writes PNG, JPEG, and interactive HTML webpages (not SVG or PDF).
-- **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from 2D lines and 3D surfaces to 10 million points, 60 Hz streaming, and GPU particle simulations.
+- **Examples:** [`examples/`](examples/README.md) contains standalone scripts demonstrating individual features, from every Makie primitive to 10 million points, 60 Hz streaming, and GPU particle simulations.
 
 ## Millions of points, full fidelity
 
 WgpuMakie performs culling and thinning directly on the GPU so large plots stay responsive as you zoom and pan, both on desktop and in the browser:
 
-- Dense 2D lines are simplified on the GPU while keeping single-sample spikes visible (see [`examples/04_large_scale_10m.jl`](examples/04_large_scale_10m.jl)).
+- Dense 2D lines are simplified on the GPU while keeping single-sample spikes visible (see [`examples/03_large_scale_10m.jl`](examples/03_large_scale_10m.jl)).
 - Dense scatter plots skip hidden markers and redundant overlapping markers in the same sub-pixel slot.
 
 `WgpuMakie.data_limits(plot, left..right)` computes the bounding box of `plot` within an `x` range (`left..right`). For large or GPU-animated desktop plots, the GPU computes this directly from its buffers. Combined with `ax.finallimits`—a reactive `Observable` that updates whenever the visible axis range changes—the y axis can auto-scale to the visible data as you zoom along x:
@@ -206,13 +206,13 @@ end
 
 For continuous GPU simulations, use `Animation` instead of `Transition` and start it without a `do` block: `animation = play!(fig, Shader(plot => Animation(...)))`. The simulation runs entirely on the GPU until you call `close(animation)`.
 
-Animations support persistent GPU `state` arrays, initialization passes (`start`), live `Observable` `parameters`, and atomic scatter-add passes with `Each` and `Add`. Below is [`examples/09_fluid.jl`](examples/09_fluid.jl)—a million-particle lattice Boltzmann wind tunnel written purely in Julia and executed on the GPU:
+Animations support persistent GPU `state` arrays, initialization passes (`start`), live `Observable` `parameters`, and atomic scatter-add passes with `Each` and `Add`. Below is [`examples/08_fluid.jl`](examples/08_fluid.jl)—a million-particle lattice Boltzmann wind tunnel written purely in Julia and executed on the GPU:
 
 <p align="center">
   <img src="docs/pictures/wind-tunnel.gif" alt="One million particles swirling in a Kármán vortex street behind a cylinder, simulated entirely on the GPU with Julia compute shaders." width="720">
 </p>
 
-Also see [`examples/10_blob.jl`](examples/10_blob.jl) for a million-particle 3D fluid blob. The docstrings of `WgpuMakie.Shader`, `WgpuMakie.Shaders`, `WgpuMakie.Transition`, and `WgpuMakie.Animation` document every argument and GPU constraint (such as using 32-bit floats like `0.5f0`).
+Also see [`examples/09_blob.jl`](examples/09_blob.jl) for a million-particle 3D fluid blob. The docstrings of `WgpuMakie.Shader`, `WgpuMakie.Shaders`, `WgpuMakie.Transition`, and `WgpuMakie.Animation` document every argument and GPU constraint (such as using 32-bit floats like `0.5f0`).
 
 ## Figures on the web
 
