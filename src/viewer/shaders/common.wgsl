@@ -249,25 +249,27 @@ fn packed_edges(is_flat: bool, before: f32, after: f32) -> f32 {
 }
 // The same for a shape between two parallel edges, where `t` is -1 and 1. The others are the changes of `t` to the next pixel. If the shape is thinner than a pixel,
 // it can miss the center of the pixel. Then one edge goes through the center, and the other one is as far away as the shape is thick.
-fn edges_across(t: f32, t_x: f32, t_y: f32) -> f32 {
+fn edges_across(t: f32, t_x: f32, t_y: f32, is_line: bool) -> f32 {
   let is_flat = abs(t_y) >= abs(t_x);
   let by = select(t_x, t_y, is_flat);
   let thick = 2 / max(abs(by), 1e-6);
   var low = clamp(0.5 * (1 + t), 0, 1) * thick;
-  // The two steps together have to say how thick a thin shape is, or it would look too dark.
-  if (thick < 1) { low = (floor(9 * low) + 0.5) / 9; }
+  // The two steps together have to say how thick a thin line is, or it would look too dark. For markers, the steps are right on average, and a rounded thickness would
+  // make all markers of a plot darker or lighter at once when their size changes a little.
+  if (is_line && thick < 1) { low = (floor(9 * low) + 0.5) / 9; }
   let high = thick - low;
   return packed_edges(is_flat, select(high, low, by > 0), select(low, high, by > 0));
 }
 
 // How much of a pixel lies between an edge at this distance and the nearest line between two pixels. At a corner, the pixel can save the edges of only one side, so it
-// takes the side for which this is most.
-fn shares_beyond(away: vec3f) -> vec3f { return select(vec3f(0), abs(away - 0.5), away < vec3f(1)); }
+// takes the side for which this is most. An edge a little more than 1 pixel away counts too: the graphics card rounds the corners of a marker, so the pixel beyond may
+// be empty although the edge lies past its center.
+fn shares_beyond(away: vec3f) -> vec3f { return select(vec3f(0), abs(away - 0.5), away < vec3f(1.1)); }
 // The same for a square, where `t` is -1 at the left and the lower side and 1 at the others.
 fn edges_of_square(t: vec2f, t_x: vec2f, t_y: vec2f) -> f32 {
   let sizes = max(vec2f(length(vec2f(t_x.x, t_y.x)), length(vec2f(t_x.y, t_y.y))), vec2f(1e-6));
   let share = shares_beyond(vec3f((1 - abs(t)) / sizes, 0));
-  return select(edges_across(t.y, t_x.y, t_y.y), edges_across(t.x, t_x.x, t_y.x), share.x > share.y);
+  return select(edges_across(t.y, t_x.y, t_y.y, false), edges_across(t.x, t_x.x, t_y.x, false), share.x > share.y);
 }
 // The same for a triangle, where `near` says how near the pixel is to each corner, from 0 at the side across to 1. 
 fn edges_of_triangle(near: vec3f, near_x: vec3f, near_y: vec3f) -> f32 {

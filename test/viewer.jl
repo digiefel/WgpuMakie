@@ -1618,6 +1618,18 @@ end
     end
 end
 
+@testset "A square marker keeps its width while it moves by less than a pixel" begin
+    fig, scene = pixels_scene()
+    place = Observable([Point2f(50, 50.3)])
+    scatter!(scene, place; marker = :rect, markersize = 40, color = :black)
+    viewer = TestViewer(fig)
+    widths = map(0:(1 / 64):1) do x
+        place[] = [Point2f(50 + x, 50.3)]
+        sum(pixel -> 1 - pixel[1] / 255, view(draw!(viewer, fig).picture, :, 50))
+    end
+    @test maximum(widths) - minimum(widths) < 0.2
+end
+
 @testset "A thin line is as dark with a shader of its own as with a shared one" begin
     ## A line that is drawn with fewer points has a shader of its own.
     inks = map((2, typemax(Int))) do fewest
