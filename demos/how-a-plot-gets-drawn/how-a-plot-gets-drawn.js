@@ -44,8 +44,12 @@ function fit() {
 }
 function run(now) {
   frame = 0
-  if (plays) time = Math.min(time + between((now - before) / 1000, 0, 0.1), LENGTH - 1e-3)
+  const next = plays ? Math.min(time + between((now - before) / 1000, 0, 0.1), LENGTH - 1e-3) : time, isReady = screen.isReady(slideAt(next))
   before = now
+  // The time stands still until the slide has loaded, and then `wake` goes on.
+  stage.classList.toggle('ready', isReady)
+  if (!isReady) return show()
+  time = next
   screen.draw(time)
   show()
   if (plays && time >= LENGTH - 2e-3) play(false)
@@ -104,12 +108,9 @@ document.addEventListener('visibilitychange', () => { before = performance.now()
 show()
 if (canDraw) {
   fit()
-  const opened = await openFilm(FOLDER, canvas)
-  await opened.prepare()
-  opened.draw(time)
-  screen = opened
-  stage.classList.add('ready')
+  screen = await openFilm(FOLDER, canvas)
   if (!still) play(true)
+  await screen.loadFrom(slideAt(time), wake)
 } else {
   stage.innerHTML = `<img class="still" src="${await pictureOf(pageOf(slides[slideAt(time)]))}" alt="" style="object-fit:contain">`
   $('.loading').textContent = ''
