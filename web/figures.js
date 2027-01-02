@@ -303,7 +303,7 @@ class Plot {
   }
 
   /**
-   * The lowest and the highest y between two values of x, as `data_limits(plot, left..right)` finds them in Julia, or `undefined` if nothing is
+   * The lowest and the highest y between two values of x, as `WgpuMakie.data_limits(plot, left..right)` finds them in Julia, or `undefined` if nothing is
    * there. The values are those after the scale of the axis: see `change`. The graphics card finds them, so they come a frame or two later. A
    * hidden plot has no limits.
    *

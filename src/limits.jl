@@ -4,7 +4,7 @@
 #
 #     xlimits = map(box -> (minimum(box)[1], maximum(box)[1]), ax.finallimits; ignore_equal_values = true)
 #     on(xlimits) do (left, right)
-#         box = data_limits(plot, left..right)
+#         box = WgpuMakie.data_limits(plot, left..right)
 #         isfinite(widths(box)[2]) && ylims!(ax, minimum(box)[2], maximum(box)[2])
 #     end
 #
@@ -12,13 +12,13 @@
 # the last picture: see `limits.jl` of the viewer. It also has the points that a shader computes, which Julia doesn't know. Otherwise the
 # processor goes through the points.
 #
-# TODO: This method belongs in Makie, which has the function and the types. Remove it if Makie gets one.
+# TODO: This belongs in Makie, as a method of `Makie.data_limits`, which finds the box of a whole plot. Remove it if Makie gets one.
 
 # The fewest points for which the graphics card is asked. The processor is done with fewer of them before an answer from the card arrives.
 const MANY_POINTS = 20_000
 
 """
-    data_limits(plot, left..right)
+    WgpuMakie.data_limits(plot, left..right)
 
 The box around the part of `plot` between two values of x, in the units of the data. It is empty, with infinite numbers, if nothing is there.
 
@@ -27,9 +27,9 @@ plot of another kind, such as an image or a text, counts as its whole box.
 
 If a shader moves the points of a plot, the box is that of the points on the screen.
 """
-function Makie.data_limits(plot::Plot, x::Makie.ClosedInterval)
+function data_limits(plot::Plot, x::Makie.ClosedInterval)
     isempty(x) && return Rect3d()
-    isempty(plot.plots) || return reduce(Makie.update_boundingbox, (Makie.data_limits(child, x) for child in plot.plots); init = Rect3d())
+    isempty(plot.plots) || return reduce(Makie.update_boundingbox, (data_limits(child, x) for child in plot.plots); init = Rect3d())
     whole = Makie.data_limits(plot)
     has_points = plot isa Union{Lines, LineSegments, Scatter, Makie.Mesh} && plot.space[] === :data
     has_points || return part_of(whole, x)
