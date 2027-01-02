@@ -457,6 +457,11 @@ function viewer_on_refresh(link::Ptr{Cvoid}, now::Ptr{Cvoid}, shown::Ptr{Cvoid},
     watch = At{InputWatch}(place)
     watch.quiet = is_for_window!(watch) ? UInt32(0) : watch.quiet + UInt32(1)
     watch.looks += UInt32(1)
+    app = the_app()
+    lock!(app.lock)
+    app.refreshes += UInt64(1)
+    signal!(app.work)
+    unlock!(app.lock)
     ## Once a second in any case, for what isn't input, such as a new size that another program gives the window.
     asks = watch.rests == 0 || watch.quiet < ASKS_AFTER_INPUT || watch.looks >= watch.rate
     asks && (watch.looks = UInt32(0))

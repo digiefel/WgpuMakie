@@ -45,6 +45,9 @@ struct App <: Record
     # size and draws it, and `layer(window)` makes the layer that Metal draws on, for the `NSWindow` of the system. Null elsewhere.
     resized::Ptr{Cvoid}
     layer::Ptr{Cvoid}
+    # Trial, only for macOS: how often the screen has refreshed, and that number when the last frame of an animation was due.
+    refreshes::UInt64
+    frame_at::UInt64
 end
 
 # Where the library keeps the address of the app, because GLFW calls the viewer without it.

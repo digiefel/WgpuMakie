@@ -182,9 +182,11 @@ end
         animation.rounds == 0 && is_playing(core) && start_animation!(core, figure, animation)
         ## The time between two refreshes is never quite the same. With a part of a round to spare, a screen with 60 refreshes per second still
         ## gets one round for each, and not none and then two.
-        rounds = unsafe_trunc(Int, min(animation.due + 0.3, Float64(MOST_ROUNDS)))
+        ## Trial: about one round is one round, so that small errors of the time don't add up to a frame without a step.
+        is_one = 0.5 < animation.due < 1.5
+        rounds = is_one ? 1 : unsafe_trunc(Int, min(animation.due + 0.3, Float64(MOST_ROUNDS)))
         rounds > 0 || continue
-        animation.due = rounds == MOST_ROUNDS ? 0.0 : animation.due - rounds
+        animation.due = is_one || rounds == MOST_ROUNDS ? 0.0 : animation.due - rounds
         compute!(core.commands)
         if animation.rounds == 0
             start_animation!(core, figure, animation)

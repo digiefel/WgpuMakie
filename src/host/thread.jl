@@ -168,13 +168,27 @@ function live!(app::At{App})
         ## Before the wait, because a task can change a window without an event: Wayland tells a new size within the call that asks for it.
         pause = draw_windows!(app)
         if !WINDOWS_HAVE_THREAD
-            pause == PLAY || wait_for_work!(app)
+            pause == PLAY ? wait_for_turn!(app) : wait_for_work!(app)
         elseif pause == 0
             @glfw app.glfw.glfwWaitEvents()::Cvoid
         else
             @glfw app.glfw.glfwWaitEventsTimeout(pause::Cdouble)::Cvoid
         end
     end
+end
+# Trial: an animation with 60 steps per second gets one frame for each step, on every second refresh of a screen with 120. Drawing at each refresh shows every
+# step twice, and if that takes longer than a refresh, steps stay on the screen for one, two or three refreshes in turn, which looks like flashes.
+const EVERY = UInt64(2)
+function wait_for_turn!(app::At{App})
+    lock!(app.lock)
+    while app.refreshes < app.frame_at + EVERY && !app.stops
+        wait!(app.work, app.lock)
+    end
+    ## After a late frame, count from now on.
+    app.frame_at = app.refreshes < app.frame_at + 2 * EVERY ? app.frame_at + EVERY : app.refreshes
+    app.has_work = false
+    unlock!(app.lock)
+    return nothing
 end
 # A window that could not draw needs no pause here: `poll!` asks for its frame again.
 function wait_for_work!(app::At{App})
@@ -247,7 +261,7 @@ function open_app(card::At{Card}, library::Ptr{Cvoid}, tell::Ptr{Cvoid}, listene
     app = At{App}(take(sizeof(App)))
     address(app) == 0 && fault()
     store!(address(app), App(card, Glfw(), Items{Address}(app.own), Region(), Lock(), Region(), Items{Address}(app.region), 0, Signal(), 0, @exported(viewer_go_on),
-        Lock(), Signal(), false, false, false, false, false, false, C_NULL, 0, tell, listener, resized, layer))
+        Lock(), Signal(), false, false, false, false, false, false, C_NULL, 0, tell, listener, resized, layer, UInt64(0), UInt64(0)))
     set_up!(app.lock)
     set_up!(app.done)
     set_up!(app.frames)
