@@ -1,0 +1,701 @@
+/* The page `pipeline`. `site.css` comes first. The steps lie in an area of their own, which the reader scrolls and zooms. */
+:root {
+  --bg: var(--ground);
+  --line: #3a3a44;
+  --go: #8ea4ff;
+}
+canvas {
+  position: static;
+  opacity: 1;
+  transition: none;
+}
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    15px/1.4 'Helvetica Neue',
+    'TeX Gyre Heros',
+    Arial,
+    sans-serif;
+  display: flex;
+  flex-direction: column;
+}
+main {
+  position: relative;
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 16px 20px 12px;
+  flex: none;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  align-items: baseline;
+}
+h1 {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+  margin: 0;
+}
+p {
+  margin: 0;
+}
+.dim {
+  color: var(--dim);
+}
+code,
+.mono {
+  font-family: JuliaMono, monospace;
+}
+code {
+  font-size: 0.93em;
+}
+#wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+#wires path {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+#wires .go {
+  stroke: var(--go);
+  stroke-width: 2.5;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+button:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.scroll {
+  overflow-x: auto;
+  margin: 6px -20px 0;
+  padding: 0 20px;
+}
+#tree {
+  min-width: 1040px;
+  display: flex;
+  justify-content: space-between;
+  position: relative;
+}
+.side,
+.group {
+  display: grid;
+  grid-template-rows: 44px 22px 22px 46px 40px 18px;
+  row-gap: 0;
+}
+.side {
+  font-size: 14px;
+  color: var(--dim);
+  width: 92px;
+}
+.side > * {
+  align-self: center;
+}
+.side > :first-child {
+  align-self: end;
+}
+.side > :nth-child(4) {
+  align-self: end;
+}
+.calls {
+  display: flex;
+  justify-content: space-around;
+  gap: 12px;
+  align-items: flex-end;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.calls span {
+  display: block;
+}
+.group {
+  justify-items: stretch;
+}
+.shader {
+  grid-row: 3;
+  text-align: center;
+  font-size: 13px;
+  align-self: center;
+}
+.leaves {
+  grid-row: 4/7;
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+.leaf {
+  width: 60px;
+  display: grid;
+  grid-template-rows: 46px 40px 18px;
+  justify-items: center;
+  font-size: 12.5px;
+  line-height: 1.1;
+  color: var(--dim);
+}
+.leaf span {
+  align-self: end;
+  padding-bottom: 4px;
+}
+.leaf i {
+  width: 50px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  align-self: center;
+}
+.leaf[aria-pressed='true'] {
+  color: var(--go);
+  font-weight: 600;
+}
+.leaf[aria-pressed='true'] i {
+  outline: 2.5px solid var(--go);
+  outline-offset: -1px;
+}
+.leaf em {
+  font-style: normal;
+}
+.pic {
+  display: block;
+  image-rendering: pixelated;
+  background-repeat: no-repeat;
+}
+#all,
+#none {
+  color: var(--go);
+  margin-left: 10px;
+}
+[hidden] {
+  display: none !important;
+}
+#stage {
+  position: relative;
+  flex: 1;
+  min-height: 440px;
+  border-top: 1px solid var(--line);
+}
+#map {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  cursor: grab;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+}
+#map.held {
+  cursor: grabbing;
+  user-select: none;
+}
+#map:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: -2px;
+}
+#sheet {
+  width: max-content;
+  padding: 20px 30px 30px;
+  --k: 1;
+}
+#zoom {
+  position: absolute;
+  z-index: 5;
+  right: 18px;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 14px;
+}
+#zoom button {
+  padding: 7px 13px;
+}
+#zoom output {
+  width: 46px;
+  text-align: center;
+  color: var(--dim);
+}
+#fit {
+  border-left: 1px solid var(--line) !important;
+  color: var(--go);
+}
+h2 {
+  font-size: calc(15px * var(--k));
+  font-weight: 500;
+  margin: 0;
+  position: sticky;
+  left: 30px;
+  width: max-content;
+}
+h2 small {
+  font-size: calc(14px * var(--k));
+  font-weight: 400;
+  color: var(--dim);
+  margin-left: 10px;
+}
+#large:not(:empty) {
+  margin-bottom: calc(26px + 12px * var(--k));
+}
+#extras {
+  width: max-content;
+  display: flex;
+  gap: 80px;
+  align-items: flex-start;
+}
+#dist img {
+  display: block;
+  height: 190px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+}
+#bands {
+  width: max-content;
+  display: flex;
+  flex-direction: column;
+  gap: calc(26px + 12px * var(--k));
+}
+#bands > div,
+.pass,
+.set,
+.col,
+.pair,
+.passes {
+  flex: none;
+}
+#bands.beside {
+  flex-direction: row;
+  gap: 70px;
+}
+#bands.beside > div + div {
+  padding-left: 70px;
+  border-left: 1.5px solid var(--line);
+}
+#key span {
+  margin-left: 14px;
+  white-space: nowrap;
+}
+#key i {
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  border: 1px solid var(--line);
+  margin-right: 6px;
+  vertical-align: -0.1em;
+}
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-bottom: 5px;
+  font-size: min(13px * var(--k), 22px);
+  line-height: 1.2;
+  color: var(--dim);
+}
+.chip i {
+  width: 45px;
+  height: 31px;
+  border: 1px solid var(--line);
+  flex: none;
+}
+.chip b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.far .chip i {
+  display: none;
+}
+.tile {
+  position: relative;
+  flex: none;
+  width: 194px;
+  font-size: min(13px * var(--k), 20px);
+  line-height: 1.2;
+  color: var(--dim);
+  text-align: center;
+}
+.tile + .tile {
+  margin-top: 5px;
+}
+.tile canvas {
+  display: block;
+  width: 194px;
+  height: 122px;
+  border: 1px solid var(--line);
+  margin-bottom: 3px;
+  image-rendering: pixelated;
+}
+.mixes {
+  --mark: #ff9a5c;
+}
+.saves {
+  --mark: #78aeff;
+}
+b.mixes,
+b.saves {
+  font-weight: 600;
+  color: var(--mark);
+}
+.tile b {
+  display: block;
+  white-space: nowrap;
+  margin: 0 -50px;
+}
+.tile.mixes canvas {
+  outline: 4px solid var(--mark);
+}
+#flow {
+  position: relative;
+  display: grid;
+  width: max-content;
+  column-gap: 54px;
+  justify-items: start;
+}
+#flow > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+#flow > svg path {
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 2.5;
+}
+#flow > svg path.mixes {
+  stroke: var(--mark);
+}
+#flow .tile {
+  z-index: 1;
+}
+.stretch {
+  grid-row: 1;
+  align-self: end;
+  justify-self: stretch;
+  border-bottom: 1.5px solid var(--line);
+  padding-bottom: 8px;
+  font-size: min(15px * var(--k), 24px);
+  line-height: 1.3;
+  color: var(--dim);
+}
+.stretch b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.top {
+  width: 280px;
+  margin-right: -86px;
+  align-self: end;
+  padding-top: 20px;
+  font-size: min(13px * var(--k), 19px);
+  line-height: 1.25;
+  color: var(--dim);
+}
+#options span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: var(--bg);
+  padding: 4px 6px;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: min(15px * var(--k), 22px);
+  z-index: 2;
+}
+#options .mixes {
+  color: var(--mark);
+}
+.says.start {
+  width: auto;
+  color: var(--dim);
+}
+.says.start span {
+  margin-left: 0;
+  padding-left: 0;
+}
+.top b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.says,
+.asks {
+  height: 124px;
+  display: flex;
+  align-items: center;
+  position: relative;
+  z-index: 1;
+}
+.says {
+  font-size: min(16px * var(--k), 24px);
+  line-height: 1.15;
+}
+.says span {
+  background: var(--bg);
+  padding: 3px 6px;
+  position: relative;
+}
+.says small {
+  position: absolute;
+  left: 6px;
+  top: 100%;
+  font-size: 0.8em;
+  color: var(--dim);
+}
+.asks b {
+  font-weight: 500;
+  font-size: min(15px * var(--k), 22px);
+  background: var(--bg);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 6px 14px;
+  white-space: nowrap;
+}
+#smooth {
+  width: 170px;
+  align-self: stretch;
+  margin-bottom: 22px;
+  background: color-mix(in srgb, var(--go) 12%, var(--bg));
+  border: 2px solid var(--go);
+  color: var(--go);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: min(14px * var(--k), 22px);
+}
+#smooth b {
+  font-weight: 600;
+}
+.does {
+  width: 170px;
+  height: 124px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+.does b {
+  background: var(--go);
+  color: var(--bg);
+  border-radius: 5px;
+  padding: 4px 9px;
+  font-weight: 500;
+  font-size: min(14px * var(--k), 22px);
+}
+.goes {
+  color: var(--dim);
+  height: 124px;
+  display: flex;
+  align-items: center;
+  font-size: min(15px * var(--k), 22px);
+  z-index: 1;
+}
+.goes span {
+  background: var(--bg);
+  padding: 4px 8px;
+}
+.op {
+  flex: none;
+  width: 158px;
+  height: 80px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  color: var(--go);
+}
+.op b {
+  background: var(--go);
+  color: var(--bg);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-weight: 500;
+  font-size: 14px;
+}
+.op u {
+  flex: 1;
+  height: 2.5px;
+  background: var(--go);
+}
+.op svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-left: -4px;
+  overflow: visible;
+}
+.op path,
+.down path {
+  fill: none;
+  stroke: var(--go);
+  stroke-width: 2.5;
+}
+.pairs {
+  display: flex;
+  gap: 44px;
+  padding-top: 14px;
+}
+.pair {
+  width: max-content;
+  max-width: 720px;
+  justify-content: flex-start;
+  font-size: min(13px * var(--k), 22px);
+  line-height: 1.25;
+  color: var(--dim);
+  display: flex;
+  flex-direction: column;
+}
+.pair p {
+  min-height: 2.5em;
+}
+.pair .row {
+  display: flex;
+  padding-top: 6px;
+  align-items: flex-start;
+}
+.pair .box {
+  margin-bottom: 0;
+}
+.pair .box {
+  width: 120px;
+  height: 80px;
+  border: 1px solid var(--line);
+}
+.pair .box svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pair code {
+  color: var(--ink);
+}
+.pair small {
+  display: block;
+  font-size: min(12px * var(--k), 17px);
+  line-height: 1.2;
+  text-align: center;
+  margin-top: 3px;
+}
+.pair .count {
+  width: 180px;
+  flex: none;
+}
+.pair .pic {
+  width: 180px;
+  height: 115px;
+  border: 1px solid var(--line);
+}
+.pair .gap {
+  width: 26px;
+}
+.pair p {
+  max-width: 510px;
+}
+.pair .op {
+  height: 115px;
+  width: 150px;
+}
+.back {
+  color: var(--dim);
+  text-decoration: none;
+}
+.back:hover {
+  color: var(--ink);
+}
+#commit {
+  margin-left: auto;
+  font-size: 13px;
+  text-decoration: none;
+}
+#commit:hover {
+  color: var(--ink);
+}
+#dist svg {
+  display: block;
+  height: 250px;
+  margin-top: 10px;
+  overflow: visible;
+}
+#dist text {
+  font-size: 15px;
+  text-anchor: middle;
+  fill: var(--dim);
+}
+#dist .t {
+  font-size: 16px;
+  font-weight: 500;
+  fill: var(--ink);
+}
+#dist .on {
+  font-size: 16px;
+  fill: #15181f;
+}
+#dist .dark {
+  fill: var(--ink);
+}
+#dist .paint {
+  fill: #e85d1b;
+}
+#dist .cell {
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 2;
+}
+#dist .far {
+  stroke: #15181f;
+  stroke-width: 2.5;
+}
+#dist circle {
+  fill: #15181f;
+}
+#dist .arrow {
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 2.5;
+}
+h2 small {
+  display: inline;
+}
+#dist {
+  margin-bottom: calc(26px + 12px * var(--k));
+}
+@media (max-width: 700px) {
+  .back {
+    order: -2;
+  }
+  #commit {
+    order: -1;
+  }
+  h1 {
+    flex-basis: 100%;
+  }
+}

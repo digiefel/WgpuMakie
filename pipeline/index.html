@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- How the chosen plots go through WgpuMakie's drawing code. figures.jl draws the frames with the WgpuMakie of this website, and check.mjs checks them. -->
+<html lang="en" style="background:#0b0b0e">
+<head>
+<meta charset="utf-8">
+<title>From Makie calls to pixels - WgpuMakie</title>
+<meta name="description" content="Which shader of WgpuMakie draws each Makie plot, and what its antialiasing does to the pixels, with and without gbaa, fxaa and msaa.">
+<meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2317171b'/%3E%3Cpath fill='none' stroke='%23ececee' stroke-width='2.6' d='M16 5c8 4 8 18 0 22c-8-4-8-18 0-22zM6 12c4 8 16 8 20 0M6 20c4-8 16-8 20 0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="pipeline.css">
+</head>
+<body>
+<main id="main"><svg id="wires" aria-hidden="true"></svg>
+<header><a class="back" href="../">WgpuMakie</a><h1>From Makie calls to pixels</h1><p class="dim">Click plots to add or remove them. <button id="all">Select all</button> <button id="none">Clear</button></p><a class="dim mono" id="commit" title="The WgpuMakie that this page shows"></a></header>
+<div class="scroll" id="scroll"><div id="tree"></div></div></main>
+<div id="stage"><div id="map" tabindex="0" aria-label="The steps, to scroll and zoom"><div id="sheet">
+<div id="extras"><div id="large"></div><div id="dist"><h2>gbaa<small>notes the distance to the edge, and blends at the end</small></h2>
+<svg viewBox="0 0 740 322" role="img" aria-label="The edge of a line lies 0.8 pixels above the center of a pixel. lines.wgsl draws that pixel in full color and writes the distance into its alpha. smooth.wgsl then gives 30 % of the color to the pixel above.">
+<g transform="translate(50 46)"><text x="55" y="-16" class="t">the line</text><path class="paint" d="M0 77h110v143H0z"/><path class="far" d="M55 165V77"/><circle cx="55" cy="165" r="5"/><text x="78" y="131" class="on">0.8</text><path class="cell" d="M0 0h110v220H0zM0 110h110"/><text x="55" y="246">its edge lies 0.8 pixels</text><text x="55" y="266">above this pixel’s center</text></g>
+<path class="arrow" d="M195 156h50m-9 -7l9 7l-9 7"/>
+<g transform="translate(310 46)"><text x="55" y="-16" class="t">lines.wgsl draws</text><path class="paint" d="M0 110h110v110H0z"/><text x="55" y="161" class="on">alpha:</text><text x="55" y="182" class="on">0.8 above</text><path class="cell" d="M0 0h110v220H0zM0 110h110"/><text x="55" y="246">full color, and the</text><text x="55" y="266">distance in the alpha</text></g>
+<path class="arrow" d="M455 156h50m-9 -7l9 7l-9 7"/>
+<g transform="translate(570 46)"><text x="55" y="-16" class="t">smooth.wgsl blends</text><path class="paint" opacity=".3" d="M0 0h110v110H0z"/><path class="paint" d="M0 110h110v110H0z"/><text x="55" y="61" class="on dark">30 %</text><path class="cell" d="M0 0h110v220H0zM0 110h110"/><text x="55" y="246">0.8 − 0.5 = 0.3 of the</text><text x="55" y="266">upper pixel is line</text></g>
+</svg></div></div>
+<div id="flow"></div></div></div>
+<div id="zoom"><button id="out" aria-label="Zoom out">−</button><output id="much"></output><button id="in" aria-label="Zoom in">+</button><button id="fit">Show all</button></div></div>
+<script type="module" src="pipeline.js"></script>
+</body>
+</html>
