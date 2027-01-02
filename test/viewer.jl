@@ -325,8 +325,7 @@ end
         fig, scene = pixels_scene()
         places = Observable([Point3f(20, 50, 0), Point3f(50, 50, 0), Point3f(80, NaN, 0)])
         meshscatter!(scene, places; marker = box(-0.5, -0.5, -0.5, 1), markersize = [Vec3f(10), Vec3f(20, 40, 10), Vec3f(10)], color = [:red, :blue, :lime], shading = false)
-        ## `gbaa` mixes a corner of a rectangle with the background, because the side between its two triangles ends there.
-        viewer = TestViewer(fig; gbaa = false)
+        viewer = TestViewer(fig)
         seen = draw!(viewer, fig).picture
         @test [count_color(seen, c) for c in (:red, :blue, :lime)] == [100, 800, 0]
         places[] = [Point3f(20, 50, 0), Point3f(50, 50, 0), Point3f(80, 50, 0)]
@@ -1660,7 +1659,7 @@ end
     draw(; everywhere = true, options...) = begin
         fig, scene = pixels_scene()
         mesh!(scene, [Point2f(10, 10), Point2f(90, 23), Point2f(30, 90)], [1 2 3]; color = :black, options...)
-        return picture(fig; fxaa = everywhere)
+        return picture(fig; gbaa = false, fxaa = everywhere)
     end
     count_mixed(seen) = count(pixel -> !is_color(pixel, :black) && !is_color(pixel, :white), seen)
     @test count_mixed(draw()) > 100
