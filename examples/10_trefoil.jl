@@ -1,9 +1,9 @@
 # The animation at the top of the README: the coordinates of a trefoil knot, as three curves over time, become samples, then a plot of z over x, then the
 # knot itself. Its 24 strands become small knots, then the rings of a tunnel, and then the name WgpuMakie.
 #
-# The figure is an ordinary Makie figure, and `record` at the end of this file saves it as `trefoil.mp4`. `play!` moves the samples and the
-# captions with shaders, one of them written in Julia, each in its own time. Julia computes the 144,000 markers of the strands again for each frame, so start it
-# with `--threads=auto`.
+# The figure is an ordinary Makie figure, and `record` at the end of this file saves it as `trefoil.mp4`. Each movement is a `play!`: Julia changes the
+# figure to its next version, and the graphics card computes all moments between the two. Functions written here in Julia say how the samples and the
+# 144,000 markers of the strands get there. WebGPU.jl translates them into shaders, which have only numbers with 32 bits, such as `0.5f0`.
 using WgpuMakie, WebGPU, Random
 using WgpuMakie: Shader, Shaders, Transition, play!
 using .Makie.LaTeXStrings: @L_str
@@ -11,7 +11,8 @@ using .Makie.LaTeXStrings: @L_str
 const DARK = true       # false for a white background
 const W, H = 760, 320
 const STRANDS, STEPS = 24, 6000
-const XBOUND, ZBOUND = 3.44, 1.9      # the limits of the x–z plot
+const X_BOUND, Z_BOUND = 3.44f0, 1.9f0      # the limits of the x–z plot
+const ASPECT = 1.0f0W / H
 
 # ## When each part happens
 #
@@ -53,21 +54,24 @@ function pose(share)
     u = clamp((seconds - times[i]) / width, 0, 1)
     return (1 + 2u) * (1 - u)^2 * values[i] + u * (1 - u)^2 * width * slope(i) + u^2 * (3 - 2u) * values[i + 1] + u^2 * (u - 1) * width * slope(i + 1)
 end
+# The camera's first and last pose.
+const FIRST_POSE, LAST_POSE = Float32(POSES[1][2]), Float32(POSES[end][2])
 
 # ## Colors
 
 # Colors are in Oklab: a lightness, and two numbers for the hue and how strong it is. Mixed there, the colors between two others look evenly spaced.
-function swatch(hex)
+function swatch(hex::String)
     n = parse(UInt32, hex; base = 16)
     return swatch((n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255)
 end
-function swatch(r, g, b)
-    linear(c) = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055)^2.4
+swatch(r, g, b) = swatch(Float32(r), Float32(g), Float32(b))
+function swatch(r::Float32, g::Float32, b::Float32)
+    linear(c) = c <= 0.04045f0 ? c / 12.92f0 : ((c + 0.055f0) / 1.055f0)^2.4f0
     r, g, b = linear(r), linear(g), linear(b)
-    l = cbrt(0.4122214708r + 0.5363325363g + 0.0514459929b)
-    m = cbrt(0.2119034982r + 0.6806995451g + 0.1073969566b)
-    s = cbrt(0.0883024619r + 0.2817188376g + 0.6299787005b)
-    return Vec3f(0.2104542553l + 0.793617785m - 0.0040720468s, 1.9779984951l - 2.428592205m + 0.4505937099s, 0.0259040371l + 0.7827717662m - 0.808675766s)
+    l = (0.4122214708f0r + 0.5363325363f0g + 0.0514459929f0b)^(1 / 3.0f0)
+    m = (0.2119034982f0r + 0.6806995451f0g + 0.1073969566f0b)^(1 / 3.0f0)
+    s = (0.0883024619f0r + 0.2817188376f0g + 0.6299787005f0b)^(1 / 3.0f0)
+    return Vec3f(0.2104542553f0l + 0.793617785f0m - 0.0040720468f0s, 1.9779984951f0l - 2.428592205f0m + 0.4505937099f0s, 0.0259040371f0l + 0.7827717662f0m - 0.808675766f0s)
 end
 const WHITE = swatch("ffffff")
 # The red, green and blue of a color, for the screen.
@@ -85,24 +89,30 @@ mix(a::Vec3f, b::Vec3f, t) = (t = Float32(t); (1 - t) * a + t * b)
 # Mix two colors that can lie opposite each other, such as blue and orange. Halfway they would be grey, so the strength of the color is kept.
 function blend(a::Vec3f, b::Vec3f, t)
     c = mix(a, b, t)
-    strength(c) = hypot(c[2], c[3])
+    strength(c) = sqrt(c[2]^2 + c[3]^2)
     more = min(mix(strength(a), strength(b), Float32(t)) / (strength(c) + 1.0f-4), 2.5f0)
     return Vec3f(c[1], more * c[2], more * c[3])
 end
-# The color at `t`, from 0 to 1, along a row of colors.
-function dye(colors, t)
-    v = clamp(t, 0, 1) * (length(colors) - 1)
-    i = min(floor(Int, v) + 1, length(colors) - 1)
-    return mix(colors[i], colors[i + 1], v - i + 1)
-end
+# The color at `t`, from 0 to 1, along a row of colors: mix the first color with the second, the result with the third, and so on.
+dye(colors, t) = pass(colors[1], Base.tail(colors), clamp(t, 0, 1) * (length(colors) - 1))
+pass(color, next, steps) = pass(mix(color, next[1], clamp(steps, 0, 1)), Base.tail(next), steps - 1)
+pass(color, ::Tuple{}, steps) = color
+# A row of colors: the first for the dark background, the second for the white one.
+row(dark, light) = Tuple(swatch.(DARK ? dark : light))
 # The colors of x, y and z.
-const TRACES = swatch.(DARK ? ("52d8ec", "ff9e59", "ac89ff") : ("007fa5", "d55611", "7140c7"))
+const TRACES = row(("52d8ec", "ff9e59", "ac89ff"), ("007fa5", "d55611", "7140c7"))
+# Those of the strands on the knot, of the tunnel and the name, and of the small knots.
+const INK = row(("6c49ff", "4f8dff", "2adedc", "aff6ec"), ("3420af", "274fe2", "1484c7", "049983"))
+const PRISM = row(
+    ("12b7de", "5beed5", "4771ff", "9752f2", "ff4889", "ff8c43", "ffe89d"), ("068979", "038dbc", "2551cf", "692ec1", "bc236f", "ec4b24", "ed9610")
+)
+const BLUES = row(("6055ef", "368cff", "46e2ed", "b5ffe1"), ("3420a4", "2151ce", "007fbb", "0b9e91"))
 
 # ## The knot and the strands
 
 center(t) = (2sin(2t) + sin(t), cos(t) - 2cos(2t), -sin(3t))
 
-const OPEN, KNOTS = 2.4, 1.84
+const OPEN, KNOTS = 2.4f0, 1.84f0
 
 function smooth(a, b, t)
     u = clamp((t - a) / (b - a), 0, 1)
@@ -110,7 +120,6 @@ function smooth(a, b, t)
 end
 pulse(a, b, c, d, t) = smooth(a, b, t) * (1 - smooth(c, d, t))
 turn(x, y, θ) = (cos(θ) * x - sin(θ) * y, sin(θ) * x + cos(θ) * y)
-
 
 # A geometric monoline alphabet for the ribbon. The curves are centerlines,
 # sampled by arc length so their density is independent of the pen speed.
@@ -186,35 +195,32 @@ function lettering(count)
         (k * (x - width / 2), k * (y - 0.35), v > 0 ? -dy * (1 - v) - v / dy : -dy, dx * (1 - v))
     end
 end
-# The strands run around the knot, and each of their points has a place in the name too.
-function particles()
-    letters = lettering(STEPS)
-    return map(1:(STRANDS * STEPS)) do i
-        j, m = divrem(i - 1, STRANDS)
-        h = 2π * m / STRANDS
-        t = 2π * j / STEPS
-        u = h + 3t + 0.54sin(3t)
-        r = 0.385 + 0.035sin(4h)
-        X, Y, Z = center(t)
-        dx, dy, dz = 4cos(2t) + cos(t), 4sin(2t) - sin(t), -3cos(3t)
-        l = hypot(dx, dy)
-        v, w = l / hypot(l, dz), dz / hypot(l, dz)
-        nx, ny, nz = -dy / l * cos(u) - dx / l * w * sin(u), dx / l * cos(u) - dy / l * w * sin(u), v * sin(u)
-        dx, dy, dz = r * nx, r * ny, r * nz
-        # The same cross section runs through the plotting strokes and letters.
-        ax, ay, bx, by = letters[j + 1]
-        q = m / (STRANDS - 1) - 0.5
-        (; t, h, q, m, X, Y, Z, dx, dy, dz, lx = ax, ly = ay, bx, by, wide = 0.075q)
-    end
+
+# ## The way of the strands
+#
+# The functions from here to `unwind` run on the graphics card. Places go from -1 to 1 from the bottom to the top of the figure.
+
+# Strand `m`, from 0 to 23, runs along the knot beside 23 others. Marker `i` of all strands is at the time `t` of the knot, and at the angle `h` around it.
+function strand(i)
+    j, m = divrem(i - Int32(1), Int32(STRANDS))
+    return 2.0f0π * j / STEPS, 2.0f0π * m / STRANDS, m / (STRANDS - 1.0f0) - 0.5f0, m
 end
 
-# Orthographic camera. With tilt = π/2 and zero yaw and roll, the screen
-# coordinates are exactly (X,Z) and the depth is -Y.
-function camera(p, yaw, tilt, roll, width)
-    X, Y, Z = p.X + width * p.dx, p.Y + width * p.dy, p.Z + width * p.dz
-    tilt == π / 2 && yaw == 0 && roll == 0 && return (X, Z, -Y)
-    x, y = turn(X, Y, yaw)
-    y, z = turn(y, Z, -tilt)
+# A point of the knot, moved aside by `width` times the distance of its strand, as the camera sees it. With tilt = π/2 and zero yaw and roll, it is exactly
+# at (x, z), and its depth is -y.
+function camera(t, h, yaw, tilt, roll, width)
+    dx, dy, dz = 4cos(2t) + cos(t), 4sin(2t) - sin(t), -3cos(3t)
+    flat = sqrt(dx^2 + dy^2)
+    long = sqrt(flat^2 + dz^2)
+    v, w = flat / long, dz / long
+    u = h + 3t + 0.54f0 * sin(3t)
+    r = width * (0.385f0 + 0.035f0 * sin(4h))
+    x, y, z = center(t)
+    x += r * (-dy / flat * cos(u) - dx / flat * w * sin(u))
+    y += r * (dx / flat * cos(u) - dy / flat * w * sin(u))
+    z += r * v * sin(u)
+    x, y = turn(x, y, yaw)
+    y, z = turn(y, z, -tilt)
     x, y = turn(x, y, roll)
     return x, y, z
 end
@@ -222,127 +228,131 @@ end
 # Slow the rotation as the strands separate, then resume the same orbit.
 function artclock(s)
     # Round off both changes of angular velocity over a short interval.
-    ramp(x) = x <= -0.18 ? 0.0 : x >= 0.18 ? x : (x + 0.18)^2 / 0.72
-    u = (s - 4.58) * 0.63
+    ramp(x) = x <= -0.18f0 ? 0.0f0 : x >= 0.18f0 ? x : (x + 0.18f0)^2 / 0.72f0
+    u = (s - 4.58f0) * 0.63f0
     return s - ramp(u) + ramp(u - KNOTS)
 end
-# ## The tunnel
-#
+
 # Each strand is a ring of the tunnel. Its *lane* says how near it is: the ring grows by the same factor with each step of the lane, and at `PASSED` all of it is
 # outside of the frame. Then it comes from the far end once more, as one of the lines that fill the strokes of the name:
 #
 #     far end  ·  ○  ◯  ◯  passed ──▶ name, from the far end to its full size
-const PASSED, LANES = 2.4, 5.1       # LANES is the way from the first strand to the last one
-const ENTRY, FASTER = 7.52, 0.2     # from this moment on, the flight gets faster and faster
-lane(q, r) = LANES * q - 0.4 + (r < ENTRY ? 1.92 * (smooth(6.24, 8.8, r) - 0.5) : 1.125 * (r - ENTRY) + FASTER * (r - ENTRY)^2)
+const PASSED, LANES = 2.4f0, 5.1f0       # LANES is the way from the first strand to the last one
+const ENTRY, FASTER = 7.52f0, 0.2f0     # from this moment on, the flight gets faster and faster
+lane(q, r) = LANES * q - 0.4f0 + (r < ENTRY ? 1.92f0 * (smooth(6.24f0, 8.8f0, r) - 0.5f0) : 1.125f0 * (r - ENTRY) + FASTER * (r - ENTRY)^2)
 # When a strand leaves the far end as a part of the name, which is after its ring has passed, and how long it takes to arrive.
-returns(q) = 9.5 + 1.1 * (0.5 - q)
-const ARRIVAL = 1.5
+returns(q) = 9.5f0 + 1.1f0 * (0.5f0 - q)
+const ARRIVAL = 1.5f0
 
-function lens(s)
+# How much of the way from the axis to the whole figure the strands have gone.
+leaving(s) = smooth(OPEN, 4.46f0, artclock(s))
+
+# The place, the depth, the color and the size of a marker when the camera has the pose `s`. `name` is its place in the name.
+function shot(s, i, name)
+    t, h, q, m = strand(i)
     r = artclock(s)
-    width = smooth(OPEN, 4.52, r)
-    fleet = pulse(4.62, 6.15, 7.18, 8.85, s)
-    blues = swatch.(DARK ? ("6055ef", "368cff", "46e2ed", "b5ffe1") : ("3420a4", "2151ce", "007fbb", "0b9e91"))
-    prism = swatch.(
-        DARK ? ("12b7de", "5beed5", "4771ff", "9752f2", "ff4889", "ff8c43", "ffe89d") :
-            ("068979", "038dbc", "2551cf", "692ec1", "bc236f", "ec4b24", "ed9610")
-    )
-    ink = swatch.(DARK ? ("6c49ff", "4f8dff", "2adedc", "aff6ec") : ("3420af", "274fe2", "1484c7", "049983"))
+    width = smooth(OPEN, 4.52f0, r)
+    fleet = pulse(4.62f0, 6.15f0, 7.18f0, 8.85f0, s)
     # Rise from the XZ plot. The camera keeps moving as the threads fan out.
-    rise = smooth(OPEN, 5.5, r)
-    swing = smooth(4.01, 7.19, r)
-    yaw = -0.59rise + 1.93swing
-    tilt = π / 2 - 1.1rise + 0.18sin(π * swing)
-    roll = 0.16sin(π * rise) - 0.07swing
-    fan = smooth(4.99, 6.9, r)
-    flight = smooth(5.83, 7.4, r)
-    phase = 0.52 + 1.34smooth(5.58, 8.92, r) + 0.87 * (r - 6.88)
-    # The clock of the colors of the name.
-    w = min(2.42 + 0.53 * (r - 10.56), 3.83)
+    rise = smooth(OPEN, 5.5f0, r)
+    swing = smooth(4.01f0, 7.19f0, r)
+    yaw = -0.59f0rise + 1.93f0swing
+    tilt = π / 2.0f0 - 1.1f0rise + 0.18f0 * sin(1.0f0π * swing)
+    roll = 0.16f0 * sin(1.0f0π * rise) - 0.07f0swing
+    fan = smooth(4.99f0, 6.9f0, r)
+    flight = smooth(5.83f0, 7.4f0, r)
     # Match the labeled view as the camera rises and then the full viewport.
-    zoom = ZBOUND / (ZBOUND + 2.26rise - 0.85rise^2)
-    full = smooth(OPEN, 4.46, r)
-    field = 1.64 / (1.64 + 2.52rise - 0.85rise^2)
-    kx = (W / H) * mix(zoom * (1 - 0.15rise) / XBOUND, field / 3.6, full)
-    ky = mix(zoom / ZBOUND, field / 1.64, full)
-    return function shot(p)
-        t, h, q = p.t, p.h, p.q
-        a = t / π - 1
-        X, Y, Z = camera(p, yaw, tilt, roll, width)
-        # Present exactly the same projected samples on the graph and in 3D.
-        x, y, z = kx * X, ky * Y, Z
-        # Each strand sweeps into its own rotating copy of the trefoil.
-        angle = phase + q * (2.49 + 0.93sin(1.86r))
-        near = min(lane(q, r), PASSED)
-        radius = mix(0.236 + q * 0.154, 0.395exp(near), flight)
-        θ = mix(angle, phase + 0.82near + 0.44sin(2.51r + near), flight)
-        fx, fy = turn(p.X, p.Y, θ)
-        fx = 1.77radius * fx + flight * 0.5sin(2.6r - 0.78near)
-        fy = radius * fy + flight * 0.23cos(2.1r - 0.76near)
-        # After its ring has passed, the strand is a part of the name.
-        arrived = clamp((r - returns(q)) / ARRIVAL, 0, 1)
-        named = arrived > 0
-        if named
-            away = (1 - arrived)^3
-            scale = exp(-4.5away)
-            fx = scale * (p.lx + p.wide * p.bx) + away * 0.5sin(2.6r + 2.3)
-            fy = scale * (p.ly + p.wide * p.by) + away * 0.23cos(2.1r + 2.2)
-        end
-        fz = named ? mix(-2.0, q, arrived) : mix(2q, 0.7near, flight)
-        x, y, z = mix(x, fx, fan), mix(y, fy, fan), mix(z, fz, fan)
-        # Each filament traces one small trefoil. Alternating strands take
-        # opposite sides of the spiral, with the largest loops nearest us.
-        if fleet > 0
-            spin = 2.57 * (s - 6.09) + 1.32h + π * isodd(p.m)
-            size = 0.059 + 0.02cos(spin)
-            # Interpolate camera angles and radii so shrinking strands keep
-            # their three lobes while crossing the frame.
-            split = s < 6.6
-            # The strands leave one pair after the other.
-            delay = 1 - 2abs(q)
-            spread = split ? smooth(4.62 + 0.98delay, 5.2 + 0.98delay, s) : 1 - smooth(7.18 + 0.54 * (0.5 - q), 8.28 + 0.57 * (0.5 - q), s)
-            rot = mix(split ? yaw : θ, 1.75 * (s - 6.15) + 2.15q, spread)
-            pitch = mix(split ? tilt : 0.0, 0.65sin(spin), spread)
-            ax, ay, az = camera(p, rot, pitch, split ? (1 - spread) * roll : 0.0, split ? 1 - spread : 0.0)
-            sx = mix(split ? kx : 1.77radius, size, 1 - (1 - spread)^2)
-            sy = mix(split ? ky : radius, size, 1 - (1 - spread)^2)
-            ox = split ? 0.0 : flight * 0.5sin(2.6r - 0.78near)
-            oy = split ? 0.0 : flight * 0.23cos(2.1r - 0.76near)
-            x = mix(ox, 4.03q + 0.12cos(spin), spread) + sx * ax
-            y = mix(oy, 0.59sin(spin), spread) + sy * ay
-            z = mix(split ? az : 2q, cos(spin) + 0.12az, spread)
-        end
-        base = dye(ink, 0.5 + 0.125p.X + 0.11p.Z + 0.055width * cos(3h))
-        color = dye(prism, 0.51 + 0.41sin(t + 1.67r) + 0.08cos(5h))
-        spiral = dye(prism, 0.5 + 0.38sin(near - 1.93r) + 0.12sin(3t + 0.5near))
-        color = blend(color, spiral, fan)
-        named && (color = dye(prism, 0.5 + 0.4sin(0.94p.lx - 3.8w) + 0.1cos(4h)))
-        miniature = dye(blues, 0.56 + 0.26sin(1.7s + 2h) + 0.16cos(t + h))
-        color = blend(color, miniature, fleet)
-        shine = named * exp(-12 * (p.lx - 7.6 * (w - 3.6))^2)
-        tint = 0.86 + (0.19 + 0.17 * (1 - fan)) * tanh(z) + 0.11sin(h + 3t - 2w) + 0.36shine + 0.14flight * (1 - arrived)
-        col = DARK ? color * Float32(tint) : mix(WHITE, color, Float32(tint))
-        base = DARK ? base * Float32(1 + width * (-0.06 + 0.26tanh(Z))) : mix(WHITE, base, Float32(1 + width * (-0.11 + 0.22tanh(Z))))
-        col = blend(base, col, smooth(2.67, 4.9, r))
-        return Point2f(x, y), Float32(z), RGBAf(shown(col)..., 0.72)
+    zoom = Z_BOUND / (Z_BOUND + 2.26f0rise - 0.85f0rise^2)
+    field = 1.64f0 / (1.64f0 + 2.52f0rise - 0.85f0rise^2)
+    left = leaving(s)
+    kx = ASPECT * mix(zoom * (1 - 0.15f0rise) / X_BOUND, field / 3.6f0, left)
+    ky = mix(zoom / Z_BOUND, field / 1.64f0, left)
+    X, Y, Z = camera(t, h, yaw, tilt, roll, width)
+    x, y, z = kx * X, ky * Y, Z
+
+    # Each strand sweeps into its own rotating copy of the trefoil.
+    near = min(lane(q, r), PASSED)
+    phase = 0.52f0 + 1.34f0 * smooth(5.58f0, 8.92f0, r) + 0.87f0 * (r - 6.88f0)
+    radius = mix(0.236f0 + q * 0.154f0, 0.395f0 * exp(near), flight)
+    θ = mix(phase + q * (2.49f0 + 0.93f0 * sin(1.86f0r)), phase + 0.82f0near + 0.44f0 * sin(2.51f0r + near), flight)
+    px, py, pz = center(t)
+    fx, fy = turn(px, py, θ)
+    ox, oy = flight * 0.5f0 * sin(2.6f0r - 0.78f0near), flight * 0.23f0 * cos(2.1f0r - 0.76f0near)
+    fx, fy, fz = 1.77f0radius * fx + ox, radius * fy + oy, mix(2q, 0.7f0near, flight)
+    # After its ring has passed, the strand is a part of the name.
+    arrived = clamp((r - returns(q)) / ARRIVAL, 0.0f0, 1.0f0)
+    named = arrived > 0
+    if named
+        away = (1 - arrived)^3
+        scale = exp(-4.5f0away)
+        fx = scale * name[1] + away * 0.5f0 * sin(2.6f0r + 2.3f0)
+        fy = scale * name[2] + away * 0.23f0 * cos(2.1f0r + 2.2f0)
+        fz = mix(-2.0f0, q, arrived)
     end
+    x, y, z = mix(x, fx, fan), mix(y, fy, fan), mix(z, fz, fan)
+
+    # Each filament traces one small trefoil. Alternating strands take opposite sides of the spiral, with the largest loops nearest us.
+    if fleet > 0
+        spin = 2.57f0 * (s - 6.09f0) + 1.32f0h + 1.0f0π * (m % Int32(2))
+        size = 0.059f0 + 0.02f0 * cos(spin)
+        # Interpolate camera angles and radii so shrinking strands keep their three lobes while crossing the frame.
+        split = s < 6.6f0
+        # The strands leave one pair after the other.
+        delay = 1 - 2abs(q)
+        spread = split ? smooth(4.62f0 + 0.98f0delay, 5.2f0 + 0.98f0delay, s) : 1 - smooth(7.18f0 + 0.54f0 * (0.5f0 - q), 8.28f0 + 0.57f0 * (0.5f0 - q), s)
+        rot = mix(split ? yaw : θ, 1.75f0 * (s - 6.15f0) + 2.15f0q, spread)
+        pitch = mix(split ? tilt : 0.0f0, 0.65f0 * sin(spin), spread)
+        ax, ay, az = camera(t, h, rot, pitch, split ? (1 - spread) * roll : 0.0f0, split ? 1 - spread : 0.0f0)
+        sx = mix(split ? kx : 1.77f0radius, size, 1 - (1 - spread)^2)
+        sy = mix(split ? ky : radius, size, 1 - (1 - spread)^2)
+        x = mix(split ? 0.0f0 : ox, 4.03f0q + 0.12f0 * cos(spin), spread) + sx * ax
+        y = mix(split ? 0.0f0 : oy, 0.59f0 * sin(spin), spread) + sy * ay
+        z = mix(split ? az : 2q, cos(spin) + 0.12f0az, spread)
+    end
+
+    # The clock of the colors of the name.
+    w = min(2.42f0 + 0.53f0 * (r - 10.56f0), 3.83f0)
+    color = dye(PRISM, 0.51f0 + 0.41f0 * sin(t + 1.67f0r) + 0.08f0 * cos(5h))
+    spiral = dye(PRISM, 0.5f0 + 0.38f0 * sin(near - 1.93f0r) + 0.12f0 * sin(3t + 0.5f0near))
+    color = named ? dye(PRISM, 0.5f0 + 0.4f0 * sin(0.94f0name[1] - 3.8f0w) + 0.1f0 * cos(4h)) : blend(color, spiral, fan)
+    color = blend(color, dye(BLUES, 0.56f0 + 0.26f0 * sin(1.7f0s + 2h) + 0.16f0 * cos(t + h)), fleet)
+    shine = named ? exp(-12 * (name[1] - 7.6f0 * (w - 3.6f0))^2) : 0.0f0
+    tint = 0.86f0 + (0.19f0 + 0.17f0 * (1 - fan)) * tanh(z) + 0.11f0 * sin(h + 3t - 2w) + 0.36f0shine + 0.14f0flight * (1 - arrived)
+    # On the knot of the plot, before the strands part.
+    start = dye(INK, 0.5f0 + 0.125f0px + 0.11f0pz + 0.055f0width * cos(3h))
+    light = DARK ? 1 + width * (-0.06f0 + 0.26f0 * tanh(pz)) : 1 + width * (-0.11f0 + 0.22f0 * tanh(pz))
+    lit(color, light) = DARK ? color * light : mix(WHITE, color, light)
+    color = blend(lit(start, light), lit(color, tint), smooth(2.67f0, 4.9f0, r))
+
+    size = mix(mix(4.27f0, 1.52f0, smooth(OPEN, 3.36f0, r)), 1.9f0 + 1.1f0 * pulse(4.74f0, 5.09f0, 10.2f0, 11.6f0, r), left)
+    return Vec2f(x, y), z, color, size
 end
 
-# The strokes of the name become the curves of the first figure, from left to right. Of the 24 strands that fill a stroke, 8 go to each curve. `place` gives the
-# point of the picture for a point of the first figure.
-const UNWIND = 0.35      # how much later the last letter starts
-function unwind(share, place)
-    name = lens(POSES[end][2])
-    palette = TRACES
-    return function shot(p)
-        point, depth, color = name(p)
-        k = p.m ÷ 8 + 1
-        u = ease(share * (1 + UNWIND) - UNWIND * p.t / 2π)
-        goal = place(Point2f(p.t, center(p.t)[k]))
-        own = swatch(color.r, color.g, color.b)
-        return Point2f(mix(point[1], goal[1], u), mix(point[2], goal[2], u)), Float32(mix(depth, k, u)), RGBAf(shown(blend(own, palette[k], u))..., mix(0.72, 1, u))
-    end
+# The place of a marker in the picture of the whole figure, where x goes from -1 to 1 too. The third number is its depth, from 0 for the nearest to 1.
+in_picture(place, z) = Vec3f(place[1] * 1.0f0H / W, place[2], 0.5f0 - 0.4f0 * tanh(z / 3))
+
+# From the plot through the tunnel to the name, where the markers are in `after`. First the strands lie in the axis, which has its middle at `middle`, and
+# its `reach` from there. Then they spread to the whole figure.
+function fly(before, after, moment, i)
+    s = mix(FIRST_POSE, LAST_POSE, moment)
+    name = after.positions[i]
+    place, z, color, size = shot(s, i, Vec2f(name[1] * ASPECT, name[2]))
+    there = in_picture(place, z)
+    left = leaving(s)
+    x = mix(after.middle[1] + after.reach[1] * there[1], there[1], left)
+    y = mix(after.middle[2] + after.reach[2] * there[2], there[2], left)
+    return (; positions = Vec3f(x, y, there[3]), color = Vec4f(shown(color)..., 0.72f0), markersize = Vec2f(size))
+end
+
+# The strokes of the name become the curves of the first figure, from left to right. At the end, the lines of the plot take their place.
+const UNWIND = 0.35f0      # how much later the last letter starts
+function unwind(before, after, moment, i)
+    t = strand(i)[1]
+    u = ease(moment * (1 + UNWIND) - UNWIND * t / 2.0f0π)
+    from, to = before.color[i], after.color[i]
+    color = blend(swatch(from[1], from[2], from[3]), swatch(to[1], to[2], to[3]), u)
+    opacity = mix(0.72f0, 1.0f0, u) * (1 - smooth(0.85f0, 0.98f0, moment))
+    return (; positions = mix(before.positions[i], after.positions[i], u), color = Vec4f(shown(color)..., opacity))
 end
 
 # ## The plots
@@ -359,7 +369,7 @@ end
 function show_axis!(ax; signals)
     ax.xticks = signals ? (0:1.5:6, [L"0", L"1.5", L"3", L"4.5", L"6"]) : (-3:1.5:3, [L"-3", L"-1.5", L"0", L"1.5", L"3"])
     ax.yticks = signals ? (-3:1:3, [L"-3", L"-2", L"-1", L"0", L"1", L"2", L"3"]) : (-1.5:0.5:1.5, [L"-1.5", L"-1", L"-0.5", L"0", L"0.5", L"1", L"1.5"])
-    ax.limits = signals ? (π - π * XBOUND / 3, π + π * XBOUND / 3, -2ZBOUND, 2ZBOUND) : (-XBOUND, XBOUND, -ZBOUND, ZBOUND)
+    ax.limits = signals ? (π - π * X_BOUND / 3, π + π * X_BOUND / 3, -2Z_BOUND, 2Z_BOUND) : (-X_BOUND, X_BOUND, -Z_BOUND, Z_BOUND)
     ax.xlabel = signals ? L"t" : L"x"
     ax.ylabel = signals ? L"\mathrm{value}" : L"z"
     return
@@ -410,23 +420,18 @@ ax = Axis(
 show_axis!(ax; signals = true)
 labels = coordinate_labels!(fig)
 
-# Give the axis a share of its opacity.
-parts = [(getproperty(ax, name) for name in (:xgridcolor, :ygridcolor, :leftspinecolor, :bottomspinecolor, :xtickcolor, :ytickcolor, :xticklabelcolor, :yticklabelcolor, :xlabelcolor, :ylabelcolor))..., (label.color for label in labels)...]
-part_colors = [Makie.to_color(part[]) for part in parts]
-fade_axis!(share) = foreach((part, color) -> part[] = RGBAf(color.r, color.g, color.b, share * color.alpha), parts, part_colors)
+# Show or hide the axis and the names of the curves, but not the plots in the axis.
+show_frame!(is_visible) = foreach(block -> block.blockscene.visible = is_visible, (ax, labels...))
 
 cloud = samples()
 dots = scatter!(ax, [p.wave for p in cloud]; color = [p.color for p in cloud], markersize = fill(1.6f0, length(cloud)))
 fine = range(0, 2π, length = 1001)
 curve_lines = [lines!(ax, [Point2f(t, center(t)[k]) for t in fine]; linewidth = 3.1, color = RGBAf(shown(TRACES[k])..., 1)) for k in 1:3]
-ribbon = swatch.(DARK ? ("6c49ff", "4f8dff", "2adedc", "aff6ec") : ("3420af", "274fe2", "1484c7", "049983"))
 xz = [Point2f(center(t)[1], center(t)[3]) for t in fine]
-plane_line = lines!(ax, xz; linewidth = 3.6, color = [RGBAf(shown(dye(ribbon, 0.5 + 0.125x + 0.11z))..., 1) for (x, z) in xz], visible = false)
+plane_line = lines!(ax, xz; linewidth = 3.6, color = [RGBAf(shown(dye(INK, 0.5 + 0.125x + 0.11z))..., 1) for (x, z) in xz], visible = false)
 
 # The strands and the caption are drawn over the axis, in units of the figure.
 over = Scene(fig.scene; camera = campixel!)
-strands = particles()
-threads = scatter!(over, fill(Point2f(0), length(strands)); color = fill(RGBAf(0, 0, 0, 1), length(strands)), markersize = 1.9, visible = false)
 caption = text!(over, 94, H - 24; text = "", align = (:left, :center), color = DARK ? "#e6edf3" : "#1f2328", fontsize = 21, font = Makie.MathTeXEngine.texfont())
 
 # ## The first moves
@@ -481,42 +486,59 @@ end
 
 # ## The strands
 
-# Places go from -1 to 1 from the bottom to the top of the figure. These functions give the pixel, and the place of a point of the curves.
-viewport = Rect2f(ax.scene.viewport[])
-limits = Rect2f(ax.finallimits[])
-in_axis((x, y)) = Point2f(viewport.origin + viewport.widths .* (Vec2f(x * H / W, y) .+ 1) ./ 2)
-in_figure((x, y)) = Point2f((x * H / W + 1) * W / 2, (y + 1) * H / 2)
-on_curves(p) = Point2f((2 .* (viewport.origin + viewport.widths .* (p - limits.origin) ./ limits.widths) - Vec2f(W, H)) ./ H)
+# What the figure shows of the strands before and after each move. On the way, the functions above give the places and the colors.
+in_figure((x, y)) = Point2f((x + 1) * W / 2, (y + 1) * H / 2)
+viewport, limits = Rect2f(ax.scene.viewport[]), Rect2f(ax.finallimits[])
+in_axis(p) = Point2f(viewport.origin + viewport.widths .* (p - limits.origin) ./ limits.widths)
+in_space((x, y), z) = Point3f(x, y, z)
 
-# `shot` gives the place, the depth and the color of each marker, and those in front are drawn last.
-function show_strands!(shot, to_pixel, size)
-    markers = Vector{Tuple{Point2f, Float32, RGBAf}}(undef, length(strands))
-    Threads.@threads for i in eachindex(strands)
-        markers[i] = shot(strands[i])
-    end
-    order = sortperm(markers; by = marker -> marker[2])
-    Makie.update!(threads, [to_pixel(markers[i][1]) for i in order]; color = [markers[i][3] for i in order], markersize = size)
+markers = Int32(1):Int32(STRANDS * STEPS)
+letters = lettering(STEPS)
+name_places = map(markers) do i
+    j, m = divrem(i - 1, STRANDS)
+    x, y, bx, by = letters[j + 1]
+    Vec2f(x, y) + 0.075f0 * (m / 23.0f0 - 0.5f0) * Vec2f(bx, by)
+end
+rgba(color, opacity) = RGBAf(shown(color)..., opacity)
+# The strands at the first and at the last pose of the camera.
+at_start, at_end = ([shot(s, i, name_places[i]) for i in markers] for s in (FIRST_POSE, LAST_POSE))
+on_knot = [in_space(viewport.origin + viewport.widths .* (Vec2f(x / ASPECT, y) .+ 1) ./ 2, z) for ((x, y), z) in at_start]
+in_name = [in_space(in_figure((x / ASPECT, y)), z) for ((x, y), z) in at_end]
+# 8 of the 24 strands go to each curve.
+curve_of(i) = (i - 1) % STRANDS ÷ 8 + 1
+on_curves = [in_space(in_axis(Point2f(strand(i)[1], center(strand(i)[1])[curve_of(i)])), curve_of(i)) for i in markers]
+
+threads = scatter!(over, on_knot; color = [rgba(color, 0.72) for (_, _, color) in at_start], markersize = at_start[1][4], visible = false)
+
+function form_name!()
+    Makie.update!(threads, in_name; color = [rgba(color, 0.72) for (_, _, color) in at_end], markersize = at_end[1][4])
+    return
+end
+function join_curves!()
+    Makie.update!(threads, on_curves; color = [rgba(TRACES[curve_of(i)], 0) for i in markers], markersize = 4)
     return
 end
 
-# The camera moves from the plot through the tunnel to the name, for `share` from 0 to 1.
-function fly!(share)
-    s = pose(share)
-    t = artclock(s)
-    ## While the camera leaves the plot, the axis fades and the strands spread from it to the whole figure.
-    left = smooth(OPEN, 4.46, t)
-    fade_axis!(1 - left)
-    size = mix(mix(4.27, 1.52, smooth(OPEN, 3.36, t)), 1.9 + 1.1pulse(4.74, 5.09, 10.2, 11.6, t), left)
-    return show_strands!(lens(s), p -> mix(in_axis(p), in_figure(p), Float32(left)), size)
+# The camera moves from the plot through the tunnel to the name. At the start, the axis fades.
+function fly!()
+    foreach(plot -> plot.visible = false, (dots, plane_line))
+    threads.visible = true
+    middle = Vec2f((2viewport.origin + viewport.widths) ./ Vec2f(W, H)) .- 1
+    way = Transition(elements = fly, parameters = (; middle, reach = Vec2f(viewport.widths ./ Vec2f(W, H))))
+    duration = MOVES[4][2]
+    play!(form_name!, fig, Shader(threads => way); duration, ease = share -> (pose(share) - FIRST_POSE) / (LAST_POSE - FIRST_POSE))
+    play!(() -> show_frame!(false), fig, Shaders.Fade; duration = 2.1, ease = share -> leaving(Float32(pose(share * 2.1 / duration))))
+    return
 end
-
-# The strands of the name become the curves, and pass over into the lines of the first plot.
-function unwind!(share)
-    show_strands!(unwind(share, on_curves), in_figure, mix(1.9, 4.0, smooth(0.3, 0.9, share)))
-    fade_axis!(smooth(0.45, 1, share))
-    new = smooth(0.85, 0.98, share)
-    foreach(plot -> plot.alpha = new, (curve_lines..., dots))
-    threads.alpha = 1 - new
+# The strands become the curves, and pass over into the lines of the first plot.
+function unwind!()
+    duration = MOVES[5][2]
+    foreach(plot -> plot.alpha = 0, (curve_lines..., dots))
+    dots.visible = true
+    gather_on_curves!()
+    play!(join_curves!, fig, Shader(threads => Transition(elements = unwind)); duration)
+    play!(() -> show_frame!(true), fig, Shaders.Fade; duration, ease = share -> smooth(0.45, 1, share))
+    play!(() -> foreach(plot -> plot.alpha = 1, (curve_lines..., dots)), fig; duration, ease = share -> smooth(0.85, 0.98, share))
     return
 end
 
@@ -534,14 +556,6 @@ record(fig, "trefoil.mp4", 0:(frame_at(SECONDS) - 1); framerate = FPS, px_per_un
     frame == frame_at(starts[1]) && next_plot!(spread_samples!, 1)
     frame == frame_at(starts[2]) && next_plot!(plot_z_over_x!, 2; arc = 1.0f0)
     frame == frame_at(starts[3]) && next_plot!(gather_on_line!, 3)
-    if frame == frame_at(starts[4])
-        foreach(plot -> plot.visible = false, (dots, plane_line))
-        threads.visible = true
-    elseif frame == frame_at(starts[5])
-        dots.visible = true
-        gather_on_curves!()
-    end
-    share(n) = (frame - frame_at(starts[n])) / (FPS * MOVES[n][2])
-    0 <= share(4) < 1 && fly!(share(4))
-    share(5) >= 0 && unwind!(share(5))
+    frame == frame_at(starts[4]) && fly!()
+    frame == frame_at(starts[5]) && unwind!()
 end
