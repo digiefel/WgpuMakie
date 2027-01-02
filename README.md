@@ -234,6 +234,8 @@ Without Julia running, the reader can:
 - Pan and zoom 2D camera scenes (`LScene` or `Scene` with `cam2d!`): left-drag zooms to a rectangle (like a Makie `Axis`), right-drag pans, touch pans with one finger (hold briefly to rectangle-zoom) and pinches with two, and double-clicking resets the view.
 - Watch `Animation`s running continuously on the GPU.
 
+The file holds the figure as it is when you call `save`, so what a loop in your script does to the figure afterwards is not in it. To save a movement, give the plot an `Animation`, or save the figure before and after a `play!` and [draw the moments between the two](#scriptable-figures-in-your-own-webpage).
+
 An `Axis` or `Axis3` stays at its saved view, because only Makie in Julia can recompute its ticks and layout after a zoom or rotation.
 
 To embed the file in another webpage, serve both from the same website and match the frame's aspect ratio to the figure:
