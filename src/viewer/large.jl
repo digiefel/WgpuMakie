@@ -90,9 +90,9 @@
 #
 # ## Lines with fewer points
 #
-# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses. For that, the
-# color and the width have to be the same all along the line, and it can't have dashes, because they follow the
-# length through all points.
+# A line that keeps its directions on the screen, as in a 2D axis, is drawn with the points that `thinning.wgsl` chooses: it merges
+# points in a row that lie within half a pixel of a straight line. For that, the color and the width have to be the same all along the
+# line, and it can't have dashes, because they follow the length through all points.
 
 # ## Plots from the newest piece on
 #
@@ -571,9 +571,10 @@ has_one_look(core::At{Core}, plot::At{Plot}) = (roles = KINDS[plot.kind].roles; 
 
 # ## What the computations need
 
-# Pieces are tested in groups of 1024, as in `lists.wgsl`, and points chosen in blocks of up to 4096, as in `thinning.wgsl`.
-const TESTED, POINTS_IN_BLOCK, BLOCK_BYTES_EACH = 1024, 4096, 8 * 341
-const MOST_LISTED = 2^20             # as in `lists.wgsl`
+# Pieces are tested in groups of 1024, as in `lists.wgsl`.
+const TESTED = 1024
+# How many points each part of a line has, as in `thinning.wgsl`. A group chooses the points of 64 parts.
+points_in_part(count::Int) = clamp(1 << (8sizeof(Int) - 1 - leading_zeros(max(count ÷ 2048, 1))), 64, 512)
 const TILE, TILE_DEPTHS = 64, 1365   # as in `farthest.wgsl`
 const CELLS = 64                     # as in `sorted.wgsl`
 
@@ -647,16 +648,18 @@ has_selection(plot::At{Plot}) = plot.way != ALL_PIECES && plot.way != NEWEST_FIR
     count == selection.count && pixels == selection.pixels && selection.is_sorted == is_sorted_now && !selection.is_outdated && return false
     ## A new buffer is full of zeros. So nothing counts as visible in the last frame, and the next one draws all that is visible.
     selection.count, selection.pixels, selection.is_outdated, selection.is_sorted = count, pixels, false, is_sorted_now
+    selection.block_source = (0, 0, 0)
     has_list = pixels == 0 || plot.way == SMALL_AS_PIXELS
     has_pixels = pixels > 0 && core.figure.plots[plot.holder].selection.blocks == selection.blocks
     numbers = has_pixels ? numbers_as_pixels(core, scene, plot) : 1
+    ## In data coordinates, one box per group of 1024 points (2D) or pieces (3D and markers).
+    is_line && (numbers = 4 * cld(count, TESTED))
+    plot.way == IN_PARTS && KINDS[plot.kind].pieces in (EACH_SEGMENT, EACH_POINT) && (numbers = 8 * cld(count, TESTED))
     buffer!(list, selection.bits, has_list ? 4 * 66 * cld(count, TESTED) : 4, STORAGE)
-    ## A large line has a short list, and then the bits of all points: see `lists.wgsl`.
-    listed = is_line && count > 2MOST_LISTED ? MOST_LISTED + 33 * cld(count, TESTED) : count
-    buffer!(list, selection.lists[1], has_list ? 4 * (1 + listed + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
+    buffer!(list, selection.lists[1], has_list ? 4 * (1 + count + (is_sorted_now ? 4 * CELLS^2 : 0)) : 4, STORAGE)
     buffer!(list, selection.lists[2], plot.way == IN_PARTS && !is_sorted_now ? 4 * (count + 1) : 12, STORAGE | INDIRECT)
     buffer!(list, selection.draws, 40, STORAGE | INDIRECT | READ_BACK)
-    buffer!(list, selection.blocks, is_line ? BLOCK_BYTES_EACH * cld(count, POINTS_IN_BLOCK) : 4 * numbers, STORAGE | READ_BACK)
+    buffer!(list, selection.blocks, 4 * numbers, STORAGE | READ_BACK)
     has_pixels && write_whole!(list, selection.blocks, 4 * (numbers - 2), (1, 1))
     return true
 end
@@ -678,7 +681,12 @@ end
         group!(list, selection.test, pipeline_for!(core, plot, kind, THINNING, CHOOSES), resources!(core, plot, kind, CHOOSES))
     else
         tests = test_features(plot, features)
-        group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, tests), resources!(core, plot, kind, tests))
+        visibility = with_boxes(plot, tests)
+        if visibility & BLOCKS != 0
+            had_boxes = selection.block_source[1] != 0
+            refresh_blocks!(core, plot) && had_boxes && clear!(list, selection.blocks)
+        end
+        group!(list, selection.test, pipeline_for!(core, plot, kind, kind.shader, visibility), resources!(core, plot, kind, visibility))
         plot.keeps_nearest && group!(list, selection.block_group, pipeline_for!(core, plot, kind, kind.shader, find_features(core, plot, tests)), resources!(core, plot, kind, find_features(core, plot, tests)))
         plot.keeps_nearest && group!(list, selection.drop_group, pipeline_for!(core, plot, kind, kind.shader, tests | DROPS), resources!(core, plot, kind, tests | DROPS))
         is_sorted(plot) && group!(list, selection.sort_group, pipeline_for!(core, plot, kind, kind.shader, tests | SORTS), resources!(core, plot, kind, tests | SORTS))
@@ -687,7 +695,18 @@ end
     return nothing
 end
 test_features(plot::At{Plot}, features::Features) = TESTS | features & (CUT | TRANSPARENCY) | (plot.keeps_nearest ? NEAREST : Features(0))
-find_features(core::At{Core}, plot::At{Plot}, tests::Features) = tests | FINDS | features_of(core, plot) & VALUES
+find_features(core::At{Core}, plot::At{Plot}, tests::Features) = with_boxes(plot, tests) | FINDS | features_of(core, plot) & VALUES
+
+# A box can reject a whole group only if all pieces have a known reach in pixels. Otherwise keep testing each piece as usual.
+function with_boxes(plot::At{Plot}, tests::Features)
+    kind = KINDS[plot.kind]
+    r = kind.roles
+    has_array(plot, r.position) || return tests
+    kind.pieces == EACH_SEGMENT && !has_array(plot, r.width) && return tests | BLOCKS
+    kind.pieces == EACH_POINT && space_of(plot, r.markerspace) == PIXELS && value_of(plot, kind, r.transform_marker) == 0 || return tests
+    (has_array(plot, r.size) || has_array(plot, r.offset) || has_array(plot, r.marker_offset)) && return tests
+    return tests | BLOCKS
+end
 
 # Whether only the nearest marker with its center in a place is drawn. The markers have to look the same but for their colors. A stroke is
 # all that shows of many markers in a row, so each of them counts. Without layers, the shader can't compare the colors.
@@ -736,17 +755,50 @@ function dispatch_lists!(core::At{Core}, selection::At{Selection})
     return nothing
 end
 
+# Bounds live in data coordinates. Zoom, style and plot order only affect the query.
+# A transition can rewrite its interpolated positions without replacing the array.
+function refresh_blocks!(core::At{Core}, plot::At{Plot})
+    number = Int(plot.arrays[KINDS[plot.kind].roles.position])
+    positions = core.figure.arrays[number]
+    source = (number, positions.made, positions.given)
+    positions.is_between || plot.selection.block_source != source || return false
+    plot.selection.block_source = source
+    return true
+end
+
+# A translation preserves distances to straight runs. Compare with the view that
+# chose the points, so that a series of small pans cannot go past its margin.
+function reuse_points!(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    whole = place(core, scene.area)
+    seen = on_screen(core, whole)
+    m = cut(plot_to_picture(scene, plot), whole, seen)
+    w, h = Float64(seen[3]), Float64(seen[4])
+    view = (m[1], m[6], w, h, m[13], m[14], Float64(core.px))
+    old = plot.selection.line_view
+    if !plot.changed && m[1] == old[1] && m[6] == old[2] && w == old[3] && h == old[4] && core.px == old[7]
+        ## sides_of in thinning.wgsl includes an extra tile on each side.
+        ## In clip coordinates a screen spans two units, so this allows half
+        ## a tile of movement and leaves room for rounding on the card.
+        shift = max(w * abs(m[13] - old[5]), h * abs(m[14] - old[6]))
+        rounding = eps(Float32) * max(w * abs(m[13]), h * abs(m[14]))
+        shift + rounding <= TILE && return true
+    end
+    plot.selection.line_view = view
+    return false
+end
+
 # Choose the points of each large line that changed or moved on the screen.
 @noinline function choose_points!(core::At{Core})
     figure, list, started = core.figure, core.commands, false
     for i in figure.order, k in figure.scenes[i].plots
         scene, plot = figure.scenes[i], figure.plots[k]
         plot.way == WITH_FEWER_POINTS && (scene.changed || plot.changed) && is_drawn(core, scene, plot) || continue
+        reuse_points!(core, scene, plot) && continue
         kind, selection = KINDS[plot.kind], plot.selection
         started || compute!(list)
         started = true
-        plot.changed && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, POINTS_IN_BLOCK))
-        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, TESTED))
+        refresh_blocks!(core, plot) && dispatch!(list, pipeline_for!(core, plot, kind, THINNING, BLOCKS), selection.block_group, cld(selection.count, TESTED))
+        dispatch!(list, pipeline_for!(core, plot, kind, THINNING, CHOOSES), selection.test, cld(selection.count, 64points_in_part(selection.count)))
         dispatch_lists!(core, selection)
     end
     return nothing
@@ -1062,7 +1114,7 @@ end
             kind = KINDS[plot.kind]
             tests = test_features(plot, features_of(core, plot))
             plot.keeps_nearest && core.nearest_of != plot.selection.bits && find_nearest!(core, plot, kind, find_features(core, plot, tests))
-            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, tests), plot.selection.test, cld(plot.selection.count, TESTED))
+            dispatch!(list, pipeline_for!(core, plot, kind, kind.shader, with_boxes(plot, tests)), plot.selection.test, cld(plot.selection.count, TESTED))
             dispatch_lists!(core, plot.selection)
             is_sorted(plot) && sort_visible!(core, plot, kind, tests)
         end

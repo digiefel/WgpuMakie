@@ -71,38 +71,10 @@ fn point_count() -> u32 {
 }
 fn point_number(i: u32) -> u32 {
   //#if THINNED
-  if (uses(THINNED)) {
-    if (i >= MOST_LISTED && position_count() > 2 * MOST_LISTED) { return unlisted_point(i); }
-    return list[1 + i];
-  }
+  if (uses(THINNED)) { return list[1 + i]; }
   //#end
   return i;
 }
-//#if THINNED
-// The list of a line with more than twice as many points has room for these, as in `lists.wgsl`.
-const MOST_LISTED = 1048576u;
-// The point `i` of those to draw, by the bits of all points.
-fn unlisted_point(i: u32) -> u32 {
-  let starts = 1 + MOST_LISTED;
-  let groups = (position_count() + 1023) / 1024;
-  // The last group that starts at `i` or before it.
-  var group = 0u;
-  var end = groups;
-  while (end - group > 1) {
-    let middle = (group + end) / 2;
-    if (list[starts + middle] <= i) { group = middle; } else { end = middle; }
-  }
-  var left = i - list[starts + group];
-  for (var word = 32 * group; word < 32 * group + 32; word++) {
-    var bits = list[starts + groups + word];
-    let count = countOneBits(bits);
-    if (left >= count) { left -= count; continue; }
-    for (; left > 0; left--) { bits &= bits - 1; }
-    return 32 * word + firstTrailingBit(bits);
-  }
-  return 0;
-}
-//#end
 fn point_at(i: u32) -> vec3f { return position_at(point_number(i)); }
 fn has_point(i: i32) -> bool {
   return i >= 0 && i < i32(point_count()) && is_point(point_at(u32(i)));
@@ -114,6 +86,14 @@ fn piece_count() -> u32 { return select(point_count() - 1, point_count() / 2, pl
 // Where the pieces are, for `hidden.wgsl`: around the two points of a segment. This reads each point once, which the corners of the
 // rectangle would do four times.
 const PIECE_CORNERS = 2u;
+//#if BLOCKS
+// A connected segment shares its last point with the next group.
+fn group_points(first: u32, end: u32) -> vec2u {
+  if (plot.segments > 0) { return 2 * vec2u(first, end); }
+  return vec2u(first, end + 1);
+}
+fn group_reach() -> vec2f { return vec2f(1 + piece_reach(0)); }
+//#end
 fn piece_corner(piece: u32, corner: u32) -> vec4f {
   let point = point_at(select(piece, 2 * piece, plot.segments > 0) + corner);
   // Far outside of the picture, so that `piece_reach` doesn't bring it back.

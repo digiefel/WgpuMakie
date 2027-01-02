@@ -8,14 +8,10 @@
 //     ADD       add up the counts before each group             places:  0  3  3     the list has 8 pieces
 //     WRITE     each group writes its pieces from its place on
 //
-// A large line needs few of its points for a frame, so its list has room for `MOST_LISTED` of them. If the frame needs more, `lines.wgsl` finds the others by the
-// bits, which follow in the same buffer: the place of the first piece of each group, and then the bits of all groups.
-//
 // One shader does all three. The number of rows of workgroups tells it the step, and only the first row works.
 const COUNT = 1u;
 const ADD = 2u;
 const WRITE = 3u;
-const MOST_LISTED = 1048576u;
 
 // 32 words for the bits of each group that are visible, then as many for those that are missing, then two sums for each group.
 @group(0) @binding(0) var<storage, read_write> bits: array<u32>;
@@ -27,7 +23,6 @@ const MOST_LISTED = 1048576u;
 fn group_count() -> u32 { return arrayLength(&bits) / 66; }
 fn bits_of(word: u32) -> vec2u { return vec2u(bits[word], bits[32 * group_count() + word]); }
 fn sums_at(group: u32) -> u32 { return 64 * group_count() + 2 * group; }
-fn is_short() -> bool { return arrayLength(&visible) <= 1024 * (group_count() - 1); }
 
 @compute @workgroup_size(32) fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) local: u32, @builtin(num_workgroups) workgroups: vec3u) {
   if (id.y > 0) { return; }
@@ -53,7 +48,6 @@ fn add_counts() {
     let own = vec2u(bits[at], bits[at + 1]);
     bits[at] = sum.x;
     bits[at + 1] = sum.y;
-    if (is_short()) { visible[1 + MOST_LISTED + group] = sum.x; }
     sum += own;
   }
   visible[0] = sum.x;
@@ -67,9 +61,7 @@ fn write_pieces(group: u32, local: u32) {
   var at = 1 + vec2u(bits[sums_at(group)], bits[sums_at(group) + 1]);
   for (var before = 32 * group; before < word; before++) { at += countOneBits(bits_of(before)); }
   let own = bits_of(word);
-  let most = select(arrayLength(&visible), MOST_LISTED + 1, is_short());
-  if (is_short()) { visible[1 + MOST_LISTED + group_count() + word] = own.x; }
-  for (var rest = own.x; rest != 0 && at.x < most; rest &= rest - 1) {
+  for (var rest = own.x; rest != 0; rest &= rest - 1) {
     visible[at.x] = 32 * word + firstTrailingBit(rest);
     at.x++;
   }

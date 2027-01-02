@@ -204,6 +204,17 @@ fn corner_of(i: u32, number: u32) -> Corner {
 //#if TESTS
 // Where the pieces are, for `hidden.wgsl`.
 const PIECE_CORNERS = 4u;
+//#if BLOCKS
+fn group_points(first: u32, end: u32) -> vec2u { return vec2u(first, end); }
+// For markers in pixel space, a rotation can turn any corner towards the edge of the view. Include the stroke, glow and rounding.
+fn group_reach() -> vec2f {
+  let shift = length(plot.scale * plot.marker_offset);
+  let size = length(plot.scale.xy * plot.offset) + length(plot.scale.xy * plot.size);
+  let room = 2 + scene.px * (max(plot.strokewidth, 0) + max(plot.glowwidth, 0));
+  let pixels = scene.to_clip[1];
+  return 0.5 * scene.size * abs(vec2f(pixels[0].x, pixels[1].y)) * (shift + size) + 2 * room;
+}
+//#end
 fn piece_count() -> u32 { return position_count(); }
 fn piece_corner(piece: u32, corner: u32) -> vec4f { return corner_of(piece, corner).at; }
 fn piece_reach(piece: u32) -> f32 { return 0; }
