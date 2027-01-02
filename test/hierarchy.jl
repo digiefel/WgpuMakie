@@ -102,11 +102,12 @@ end
 end
 
 @testset "A camera change brings a cached marker block into view" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     fig = Figure(size = (200, 200))
     ax = LScene(fig[1, 1]; show_axis = false, scenekw = (; camera = scene -> cam3d!(scene; center = false)))
     scatter!(ax, [fill(Point3f(-20, 0, 0), 1024); fill(Point3f(20, 0, 0), 1024)];
         color = [fill(:red, 1024); fill(:blue, 1024)], markersize = 10)
-    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+    direct, parts = OpenViewer(fig, typemax(Int); aaa = false), OpenViewer(fig, 1024; aaa = false)
     for x in (-20, 20, -20)
         update_cam!(ax.scene, Vec3f(x, -2, 2), Vec3f(x, 0, 0))
         expected = draw!(direct, fig)
@@ -155,10 +156,11 @@ end
 end
 
 @testset "Boxes contain every marker and both ends of a segment" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     fig, scene = pixels_scene()
     points(x) = [fill(Point2f(x, 50), 1024); fill(Point2f(150, 25), 1024); [Point2f(10, 90)]]
     plot = scatter!(scene, points(-40); color = :red, markersize = 8)
-    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+    direct, parts = OpenViewer(fig, typemax(Int); aaa = false), OpenViewer(fig, 1024; aaa = false)
     for change! in (nothing, () -> (plot.markersize = 100), () -> (plot[1] = points(50)), () -> (plot.markersize = 8), () -> (plot[1] = points(-40)))
         isnothing(change!) || change!()
         expected = draw!(direct, fig)
@@ -179,7 +181,7 @@ end
     ## The only visible segment is the last of the first group. Its second endpoint starts the next group.
     lines!(ax, [fill(Point3f(-30, 0, 0), 1024); [Point3f(30, 0, 0), Point3f(31, 0, 1)]]; color = :black, linewidth = 5)
     update_cam!(ax.scene, Vec3f(0, -2, 2), Vec3f(0))
-    direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+    direct, parts = OpenViewer(fig, typemax(Int); aaa = false), OpenViewer(fig, 1024; aaa = false)
     expected = draw!(direct, fig)
     @test is_color(expected[100, 100], :black)
     for _ in 1:3
@@ -189,16 +191,17 @@ end
 end
 
 @testset "Scatter capacity reuse clears bounds and keeps counts bounded across frames" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     fig, scene = pixels_scene()
     off_then_on(n) = [fill(Point2f(-40, 50), n - 1000); fill(Point2f(50, 50), 1000)]
     onscreen(n) = [fill(Point2f(25, 50), 1024); fill(Point2f(75, 50), n - 1024)]
     plot = scatter!(scene, off_then_on(2500); color = :red, markersize = 12)
-    parts = OpenViewer(fig, 1024)
+    parts = OpenViewer(fig, 1024; aaa = false)
     draw!(parts, fig)
     ## Shrink within capacity (2500 -> 2000): old offscreen box for group 0 must be cleared.
     plot[1] = onscreen(2000)
-    expected = draw!(OpenViewer(fig, typemax(Int)), fig)
-    fresh = draw!(OpenViewer(fig, 1024), fig)
+    expected = draw!(OpenViewer(fig, typemax(Int); aaa = false), fig)
+    fresh = draw!(OpenViewer(fig, 1024; aaa = false), fig)
     @test draw!(parts, fig) == fresh == expected
     @test is_color(expected[25, 50], :red) && is_color(expected[75, 50], :red)
     ## Repeated frames with capacity > count must not inflate `lists.wgsl` instance counts.
@@ -208,7 +211,7 @@ end
     end
     ## Geometric growth (2000 -> 3000 allocates capacity 5000 > count 3000).
     plot[1] = onscreen(3000)
-    expected = draw!(OpenViewer(fig, typemax(Int)), fig)
+    expected = draw!(OpenViewer(fig, typemax(Int); aaa = false), fig)
     for _ in 1:4
         @test draw!(parts, fig) == expected
         @test only(count_drawn(parts))[1] <= 3000
@@ -216,10 +219,10 @@ end
     ## Starting without own boxes (`transform_marker = true`) and enabling them must reallocate `blocks`.
     fig2, scene2 = pixels_scene()
     plot2 = scatter!(scene2, onscreen(2000); color = :blue, markersize = 10, transform_marker = true)
-    parts2 = OpenViewer(fig2, 1024)
+    parts2 = OpenViewer(fig2, 1024; aaa = false)
     draw!(parts2, fig2)
     plot2.transform_marker = false
-    @test draw!(parts2, fig2) == draw!(OpenViewer(fig2, typemax(Int)), fig2)
+    @test draw!(parts2, fig2) == draw!(OpenViewer(fig2, typemax(Int); aaa = false), fig2)
 end
 
 @testset "Streaming line entering dense mode reallocates Wave 1 storage" begin
@@ -272,6 +275,7 @@ end
 end
 
 @testset "Projection changes recheck selection layout for data-space markers" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     @testset "standard IN_PARTS" begin
         fig = Figure(size = (200, 200))
         ax = LScene(fig[1, 1]; show_axis = false)
@@ -280,7 +284,7 @@ end
         scatter!(ax, [fill(Point3f(-1, 0, 0), 1024); fill(Point3f(1, 0, 0), 1024)];
             color = [fill(:red, 1024); fill(:blue, 1024)], markersize = 0.4, markerspace = :data, rotation = 0.0)
         update_cam!(ax.scene, Vec3f(0, -2, 3), Vec3f(0, 0, 0))
-        direct, parts = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+        direct, parts = OpenViewer(fig, typemax(Int); aaa = false), OpenViewer(fig, 1024; aaa = false)
         plot_of(v) = only(p for p in ViewerCore.core_of(v.core).states[1].plots if p.exists)
 
         expected = draw!(direct, fig)
@@ -310,14 +314,14 @@ end
         scatter!(ax, [fill(Point3f(-1, 0, 0), 125_000); fill(Point3f(1, 0, 0), 125_000)];
             color = :red, marker = :circle, markersize = 0.2, markerspace = :data, rotation = 0.0)
         update_cam!(ax.scene, Vec3f(0, -2, 3), Vec3f(0, 0, 0))
-        parts = OpenViewer(fig, 0)
+        parts = OpenViewer(fig, 0; aaa = false)
         plot_of(v) = only(p for p in ViewerCore.core_of(v.core).states[1].plots if p.exists)
 
         for (projection, wants_boxes) in ((Makie.Orthographic, true), (Makie.Perspective, false), (Makie.Orthographic, true))
             controls.settings.projectiontype[] = projection
             update_cam!(ax.scene)
             seen = draw!(parts, fig)
-            fresh = OpenViewer(fig, 0)
+            fresh = OpenViewer(fig, 0; aaa = false)
             @test seen == draw!(fresh, fig)
             @test plot_of(parts).way == ViewerCore.IN_PARTS && plot_of(parts).keeps_nearest && !plot_of(parts).has_layers
             @test ((plot_of(parts).selection.layout & ViewerCore.LAYOUT_BOXES) != 0) == wants_boxes
@@ -329,12 +333,13 @@ end
 end
 
 @testset "Scatter scheduling forgets departed blocks across disjoint views" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     fig = Figure(size = (240, 180))
     ax = Axis(fig[1, 1]; limits = (1, 500, -2, 2))
     hidedecorations!(ax)
     points = [Point2f(i, sin(i)) for i in 1:65_536]
     plot = scatter!(ax, points; color = :red, marker = :rect, markersize = 6)
-    direct, scheduled = OpenViewer(fig, typemax(Int)), OpenViewer(fig, 1024)
+    direct, scheduled = OpenViewer(fig, typemax(Int); aaa = false), OpenViewer(fig, 1024; aaa = false)
     schedule() = only(show_buffer(scheduled, p -> p.selection.lists[2], 6,
         "fn color(x: u32) -> vec4f { return unpack4x8unorm(numbers[x]); }"))
 
@@ -383,16 +388,17 @@ end
 end
 
 @testset "Scheduled FINDS keeps group_action in uniform control flow" begin
+    ## Without `aaa`, because nothing may show through what hides the others.
     fig = Figure(size = (200, 200))
     ax = Axis(fig[1, 1]; limits = (1, 1000, -2, 2))
     hidedecorations!(ax)
     points = [Point2f(i, sin(i)) for i in 1:250_000]
     scatter!(ax, points; color = :red, markersize = 6)
-    parts = OpenViewer(fig, 1024)
+    parts = OpenViewer(fig, 1024; aaa = false)
     for (lo, hi) in ((1, 1000), (1, 250_000))
         xlims!(ax, lo, hi)
         seen = draw!(parts, fig)
-        fresh = OpenViewer(fig, 1024)
+        fresh = OpenViewer(fig, 1024; aaa = false)
         @test seen == draw!(fresh, fig)
         @test any(p -> !is_color(p, :white), seen)
         Desktop.close(fresh.figure)
