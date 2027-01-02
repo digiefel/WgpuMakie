@@ -88,7 +88,7 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
     end
 
     # The place of the lower left and of the upper right corner of the box around a part of a plot.
-    limits(plot, x) = (box = Makie.data_limits(plot, x); (minimum(box)[Vec(1, 2)]..., maximum(box)[Vec(1, 2)]...))
+    limits(plot, x) = (box = WgpuMakie.data_limits(plot, x); (minimum(box)[Vec(1, 2)]..., maximum(box)[Vec(1, 2)]...))
     is_empty(box) = !all(isfinite, widths(box))
 
     @testset "The limits of a part of a plot" begin
@@ -98,8 +98,8 @@ is_red(color) = Makie.red(color) > 0.9 && Makie.green(color) < 0.1 && Makie.blue
         line = scatterlines!(ax, [0, 10, 20, 30, 40], [0, 100, 0, NaN, 1000])
         @test limits(line, 5 .. 12) == (5, 50, 12, 100)
         @test limits(line, 2 .. 3) == (2, 20, 3, 30)
-        @test is_empty(Makie.data_limits(line, 25 .. 35))
-        @test is_empty(Makie.data_limits(line, 50 .. 60))
+        @test is_empty(WgpuMakie.data_limits(line, 25 .. 35))
+        @test is_empty(WgpuMakie.data_limits(line, 50 .. 60))
         @test limits(scatter!(ax, 1:9, 1:9), 1.5 .. 4) == (2, 2, 4, 4)
         @test limits(band!(ax, [0, 10], [0, 0], [0, 10]), 5 .. 6) == (5, 0, 6, 6)
         ## On an axis with a scale, a line is straight on the screen.

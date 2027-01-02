@@ -71,12 +71,12 @@ WgpuMakie performs culling and thinning directly on the GPU so large plots stay 
 - Dense 2D lines are simplified on the GPU while keeping single-sample spikes visible (see [`examples/06_10m_points_lod.jl`](examples/06_10m_points_lod.jl)).
 - Dense scatter plots skip hidden markers and redundant overlapping markers in the same sub-pixel slot.
 
-`Makie.data_limits(plot, left..right)` computes the bounding box of `plot` within an `x` range (`left..right`). For large or GPU-animated desktop plots, the GPU computes this directly from its buffers. Combined with `ax.finallimits`—a reactive `Observable` that updates whenever the visible axis range changes—the y axis can auto-scale to the visible data as you zoom along x:
+`WgpuMakie.data_limits(plot, left..right)` computes the bounding box of `plot` within an `x` range (`left..right`). For large or GPU-animated desktop plots, the GPU computes this directly from its buffers. Combined with `ax.finallimits`—a reactive `Observable` that updates whenever the visible axis range changes—the y axis can auto-scale to the visible data as you zoom along x:
 
 ```julia
 xlimits = map(box -> (minimum(box)[1], maximum(box)[1]), ax.finallimits; ignore_equal_values = true)
 on(xlimits) do (left, right)
-    box = Makie.data_limits(plot, left..right)
+    box = WgpuMakie.data_limits(plot, left..right)
     isfinite(widths(box)[2]) && ylims!(ax, minimum(box)[2], maximum(box)[2])
 end
 ```
@@ -84,7 +84,7 @@ end
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/large-scale-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/pictures/large-scale-light.png">
-  <img src="docs/pictures/large-scale-light.png" alt="A 10-million-point waveform showing all four single-sample spikes alongside 125x and 2,500x zooms whose y axes auto-scale via Makie.data_limits." width="820">
+  <img src="docs/pictures/large-scale-light.png" alt="A 10-million-point waveform showing all four single-sample spikes alongside 125x and 2,500x zooms whose y axes auto-scale via WgpuMakie.data_limits." width="820">
 </picture>
 
 ### GPU depth-sorted 3D transparency

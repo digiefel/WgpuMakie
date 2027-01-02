@@ -122,7 +122,7 @@ animate(fig, plot, steps...; settings...) = WgpuMakie.play!(fig, Shader(plot => 
         fig, plot = dots(points)
         animate(fig, plot, drift; start = on_a_curve, parameters = (; velocity))
         Makie.colorbuffer(fig)
-        box = Makie.data_limits(plot, 0.21 .. 0.61)
+        box = WgpuMakie.data_limits(plot, 0.21 .. 0.61)
         inside = filter(p -> 0.21 <= p[1] <= 0.61, after((; positions = points, velocity), on_a_curve).positions)
         @test minimum(box)[Vec(1, 2)] ≈ minimum(Rect2f(inside)) && maximum(box)[Vec(1, 2)] ≈ maximum(Rect2f(inside))
     end
