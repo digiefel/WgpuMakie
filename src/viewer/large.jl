@@ -276,9 +276,9 @@ function is_large(core::At{Core}, plot::At{Plot})
     kind, count = KINDS[plot.kind], count_pieces(core, plot)
     count <= MOST_PIECES || return false
     kind.pieces in (EACH_POINT, EACH_SEGMENT, EACH_PLACE) || return false
-    ## A line in a plane is drawn from its newest segment on, except huge opaque uniform-width `linesegments!` which use `IN_PARTS` + `BLOCKS`.
+    ## Of the lines in a plane, only huge opaque `linesegments!` with one width are drawn in parts, and only if they don't mix their edges: a line that does has to be drawn in order.
     if kind.pieces == EACH_SEGMENT && plot.is_flat
-        can_hide(core, plot) && value_of(plot, kind, kind.roles.segments) > 0 && !has_array(plot, kind.roles.width) && count >= LARGE_IN_SPACE || return false
+        can_hide(core, plot) && !(plot.blends_edges && plot.is_level) && value_of(plot, kind, kind.roles.segments) > 0 && !has_array(plot, kind.roles.width) && count >= LARGE_IN_SPACE || return false
     end
     core.fewest_pieces > 0 && return count >= core.fewest_pieces
     kind.pieces == EACH_PLACE || return count >= fewest_in_parts(core, plot)
