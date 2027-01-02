@@ -67,6 +67,28 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
   return whole_sides(0.5 * abs(plot.scale.xy * size) * scene.size * abs(vec2f(markerspace[0].x, markerspace[1].y)) / w);
 }
 
+//#if SHAPED
+// ## Markers with a shape
+//
+// TRIAL: in a plane, the layer of a marker says both which marker it is and how near it is, so one number for each pixel is enough.
+fn first_layer() -> u32 { return 65536u * u32(plot.layers.x) + u32(plot.layers.y); }
+fn radii_of() -> vec2f {
+  let markerspace = scene.to_clip[u32(plot.markerspace)];
+  return 0.25 * plot.filled * abs(plot.scale.xy * plot.size) * scene.size * abs(vec2f(markerspace[0].x, markerspace[1].y)) / markerspace[3].w;
+}
+fn is_inside(p: vec2f, radii: vec2f) -> bool {
+  if (plot.shape == 1) { return all(p >= -radii) && all(p < radii); }
+  let away = p / radii;
+  return dot(away, away) < 1;
+}
+fn center_at(piece: u32) -> vec2f {
+  let clip = to_clip(position_at(piece));
+  let from = scene.from_clip[u32(plot.markerspace)];
+  let markerspace = scene.to_clip[u32(plot.markerspace)];
+  return to_screen(clip / dot(vec4f(from[0].w, from[1].w, from[2].w, from[3].w), clip) + markerspace * vec4f(plot.scale * plot.marker_offset, 0));
+}
+//#end
+
 //#if FIRST
 // Each group has 64 markers, and each row of groups 65535 groups, the most that a browser allows.
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
@@ -88,6 +110,31 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
   if (!(center.w > 1e-5)) { return; }
   let depth = piece_depth(piece, center.z, center.w, plot.depth_shift) / center.w;
   if (!(depth >= 0 && depth <= 1)) { return; }
+  //#if SHAPED
+  let middle = to_screen(center);
+  let radii = radii_of();
+  let low = max(vec2i(ceil(middle - radii - 0.5)), vec2i(0));
+  let high = min(vec2i(floor(middle + radii - 0.5)), vec2i(scene.size) - 1);
+  if (any(low > high) || shows_nothing(color_at(piece))) { return; }
+  let end = vec2u(high + i32(MARGIN)) / TILE;
+  for (var tile = vec2u(low + i32(MARGIN)) / TILE; tile.y <= end.y; tile.y++) {
+    for (var x = tile.x; x <= end.x; x++) {
+      let i = number_of(vec2u(x, tile.y));
+      if (atomicLoad(&pixels[i]) == 0 && atomicExchange(&pixels[i], 1) == 0) {
+        let list = number_of(vec2u(0)) + tile_count();
+        atomicStore(&pixels[list + atomicAdd(&pixels[list + tile_count()], 1)], tile.y * tile_grid().x + x);
+      }
+    }
+  }
+  let own = first_layer() + piece + 1;
+  for (var y = low.y; y <= high.y; y++) {
+    for (var x = low.x; x <= high.x; x++) {
+      if (!is_inside(vec2f(vec2i(x, y)) + 0.5 - middle, radii)) { continue; }
+      let i = pixel_count() + index_of(vec2i(x, y));
+      if (own > atomicLoad(&pixels[i])) { atomicMax(&pixels[i], own); }
+    }
+  }
+  //#else
   let sides = sides_of(size_at(piece), center.w);
   let first = first_pixel(center, sides);
   var low = max(first, vec2f(0));
@@ -129,6 +176,7 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
       //#end
     }
   }
+  //#end
 }
 //#else
 //#if SECOND
@@ -138,7 +186,10 @@ fn sides_of(size: vec2f, w: f32) -> vec2f {
   let tile = vec2u(pixels[list + group.x] % tile_grid().x, pixels[list + group.x] / tile_grid().x);
   let start = (TILE * tile.y + local) * grid_size().x + TILE * tile.x;
   for (var i = start; i < start + TILE; i++) {
+    //#if SHAPED
+    //#else
     pixels[i] = 0;
+    //#end
     pixels[pixel_count() + i] = 0;
     //#if SPREADS
     if (i % 4 == 0) { pixels[2 * pixel_count() + i / 4] = 0; }
@@ -256,6 +307,29 @@ struct Corner { @builtin(position) at: vec4f }
   let place = vec2f(TILE * (tile + vec2u(corner >> 1, corner & 1))) - f32(MARGIN);
   return Corner(vec4f((clamp(place, vec2f(0), scene.size) / scene.size * 2 - 1) * vec2f(1, -1), 0, 1));
 }
+//#if SHAPED
+@fragment fn fs(in: Corner) -> Painted {
+  let place = vec2i(in.at.xy - scene.corner);
+  let layer = pixels[pixel_count() + index_of(place)];
+  // The highest layer of a plot before this one, or of one after it.
+  if (layer <= first_layer() || layer > first_layer() + position_count()) { discard; }
+  let marker = layer - 1 - first_layer();
+  var out: Painted;
+  //#if NUMBERS
+  out.part = numbered(marker);
+  //#else
+  out.color = vec4f(final_color(color_at(marker)).rgb, 1);
+  //#if EDGES
+  let p = vec2f(place) + 0.5 - center_at(marker);
+  let radii = radii_of();
+  if (plot.shape == 1) { out.color.a = edges_of_square(vec2f(p.x, -p.y) / radii, vec2f(1 / radii.x, 0), vec2f(0, -1 / radii.y)); }
+  else { out.color.a = edges_of_circle(p, radii); }
+  //#end
+  //#end
+  out.depth = piece_depth(marker, 0, 1, plot.depth_shift);
+  return out;
+}
+//#else
 @fragment fn fs(in: Corner) -> Painted {
   let nearest = nearest_marker(vec2i(in.at.xy - scene.corner));
   if (nearest.y == 0) { discard; }
@@ -271,6 +345,7 @@ struct Corner { @builtin(position) at: vec4f }
   out.depth = bitcast<f32>(~nearest.y);
   return out;
 }
+//#end
 //#end
 //#end
 //#end

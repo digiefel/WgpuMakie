@@ -512,6 +512,7 @@ is_dense_tests(features::Features) = (features & (TESTS | BLOCKS | THINNED | FIR
 # a circle and a sphere have their color from their corners.
 function stages_of(attribute::At{Attribute}, features::Features)
     features & COMPUTES != 0 && return UInt8(COMPUTING)
+    features & SHAPED != 0 && return UInt8(VERTEX | FRAGMENT)
     if features & (SOLID | ROUND | BALL) != 0
         attribute.name == attr"color" && return UInt8(VERTEX)
         ## A line has several colors between its corners.

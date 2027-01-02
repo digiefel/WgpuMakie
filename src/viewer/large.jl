@@ -223,7 +223,27 @@ is_fast_pixel(plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && value_o
 #     SPREAD_AS_PIXELS      each marker writes one, and two more computations spread it over the others
 #     SMALL_AS_PIXELS       the markers have different sizes: the small ones write all of their pixels, and the large ones are rectangles
 #     ALL_PIECES            all are rectangles
+# TRIAL: circles and rectangles of up to `LONGEST_SIDE` pixels in a plane. Each writes its layer into the pixels that it covers, and the highest layer stays. Then
+# each pixel gets the color and the edges of its marker, as if the marker had been drawn with triangles.
+@noinline function is_shaped(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    kind = KINDS[plot.kind]
+    roles = kind.roles
+    kind.pieces == EACH_POINT && !is_fast_pixel(plot) && plot.is_flat && can_hide(core, plot) || return false
+    count = count_pieces(core, plot)
+    count >= (core.fewest_pieces > 0 ? core.fewest_pieces : LARGE_REVERSED) || return false
+    features = features_of(core, plot, ALL_PIECES)
+    features & (ROUND | SOLID) != 0 && features & (PAINTED | WRITTEN | CUT | SAMPLES | PRESENCE) == 0 && value_of(plot, kind, roles.shape) in (0, 1) || return false
+    (has_array(plot, roles.size) || has_array(plot, roles.offset) || has_array(plot, roles.marker_offset) || has_array(plot, roles.rotation) || has_array(plot, roles.outline) || has_array(plot, roles.triangles)) && return false
+    first = 4 * place(kind, roles.rotation)
+    plot.values[first + 1] == 0 && plot.values[first + 2] == 0 && plot.values[first + 3] == 0 || return false
+    space_of(plot, roles.markerspace) == PIXELS && value_of(plot, kind, roles.transform_marker) == 0 || return false
+    pixels = prod(pixels_of(core, scene))
+    10 * pixels <= core.largest_buffer && prod(pixel_tiles(core, scene)) <= 65535 || return false
+    sides = sides_of(core, scene, plot)
+    return max(sides[1], sides[2]) <= LONGEST_SIDE - 1
+end
 @noinline function way_as_pixels(core::At{Core}, scene::At{Scene}, plot::At{Plot})
+    is_shaped(core, scene, plot) && return SHAPED_AS_PIXELS
     is_fast_pixel(plot) && features_of(core, plot, ALL_PIECES) & SOLID != 0 || return ALL_PIECES
     count = count_pieces(core, plot)
     ## A test draws rectangles, to compare them.
@@ -240,7 +260,7 @@ is_fast_pixel(plot::At{Plot}) = KINDS[plot.kind].pieces == EACH_POINT && value_o
     longest <= LONGEST_SIDE || return ALL_PIECES
     return longest <= 2 ? GATHERED_AS_PIXELS : SPREAD_AS_PIXELS
 end
-is_as_pixels(plot::At{Plot}) = plot.way in (GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS)
+is_as_pixels(plot::At{Plot}) = plot.way in (GATHERED_AS_PIXELS, SPREAD_AS_PIXELS, SMALL_AS_PIXELS, SHAPED_AS_PIXELS)
 # How many pixels of the scene are in the picture, with the margin for markers that begin outside, in whole tiles: see `pixels.wgsl`.
 @noinline function pixels_of(core::At{Core}, scene::At{Scene})
     _, _, width, height = on_screen(core, place(core, scene.area))
@@ -398,6 +418,7 @@ end
         scene = figure.scenes[plot.scene]
         way = way_as_pixels(core, scene, plot)
         ## Without layers, two markers in a plane have one depth, and a large one drawn as a rectangle would not know which comes later.
+        way == SHAPED_AS_PIXELS && !layers && (way = ALL_PIECES)
         way == SMALL_AS_PIXELS && !layers && looks_along_axis(scene, plot) && (way = ALL_PIECES)
         if way != ALL_PIECES
             plot.changed |= plot.selection.pixels != shape_of(pixels_of(core, scene))
@@ -1250,6 +1271,7 @@ end
 function pixel_features(core::At{Core}, plot::At{Plot})
     features = DOTS | features_of(core, plot) & (VALUES | CUT)
     plot.way == SMALL_AS_PIXELS && return features | SOME_LARGE
+    plot.way == SHAPED_AS_PIXELS && return features | SHAPED | features_of(core, plot) & EDGES
     plot.way == GATHERED_AS_PIXELS && return features | ONE_PIXEL
     return features | ONE_PIXEL | SPREADS
 end
@@ -1278,6 +1300,7 @@ end
         for step in (FIRST, FIRST | SECOND), m in scene.plots
             plot = figure.plots[m]
             shares_with(core, scene, plot, k) || continue
+            plot.way == SHAPED_AS_PIXELS && step != FIRST && continue
             groups = cld(plot.selection.count, 64)
             dispatch!(list, pipeline_for!(core, plot, KINDS[plot.kind], PIXELS_SHADER, pixel_features(core, plot) | step), plot.selection.test, min(groups, 65535), cld(groups, 65535))
         end
