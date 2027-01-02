@@ -40,6 +40,7 @@ function drop_frame!(core::At{Core}, out_of_sight::Bool)
     textures = (PICTURE_COLORS, PICTURE_DEPTHS, SUM_COLORS, SUM_HIDES, NEWEST_COLORS, NEWEST_COUNTERS, DEEP_COLORS, DEEP_COUNTERS, PIECE_NUMBERS, PIECE_DEPTHS)
     foreach(id -> drop_texture!(list, id), textures)
     core.frame_size = core.sum_size = core.newest_size = core.deep_size = core.numbers_size = (0, 0)
+    core.has_farthest_under_group = false
     core.finished = true
     out_of_sight || return list
     drop_farthest!(core)
@@ -88,8 +89,22 @@ function prepare!(core::At{Core}, figure::At{Figure}, width::Int, height::Int, p
         end
     end
     has_part(core, LARGE_PART) && core.farthest_size != (0, 0) && !needs_farthest(core, figure) && drop_farthest!(core)
+    has_part(core, LARGE_PART) && bind_paired!(core)
+    if has_part(core, LARGE_PART) && core.farthest_size != (0, 0)
+        columns, rows = tiles(core)
+        needs_hiz_always = false
+        for i in figure.order, k in figure.scenes[i].plots
+            scene, plot = figure.scenes[i], figure.plots[k]
+            plot.way == IN_PARTS && !is_cull_scatter(core, plot) && is_drawn(core, scene, plot) && (needs_hiz_always = true)
+        end
+        write_whole!(list, core.dispatch_hiz, 0, (needs_hiz_always ? columns : 0, rows, 1, columns))
+        write_whole!(list, core.dispatch_nearest, 0, (0, rows, 2, columns))
+    end
     has_part(core, DASHES_PART) && measure_dashes!(core)
-    has_part(core, LARGE_PART) && choose_points!(core)
+    if has_part(core, LARGE_PART)
+        choose_points!(core)
+        cull_blocks!(core)
+    end
     has_part(core, ORDER_PART) && sort_pieces!(core)
     if has_part(core, LARGE_PART)
         write_pixels!(core)
@@ -351,7 +366,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     kind = KINDS[plot.kind]
     roles = kind.roles
     ## Whether each piece is drawn under those before it.
-    goes_under = way == NEWEST_FIRST || way == FARTHEST_FIRST && goes_nearest_first(core, plot)
+    goes_under = way == NEWEST_FIRST || way == WITH_FEWER_POINTS && is_dense_2d_line(core, plot) || way == FARTHEST_FIRST && goes_nearest_first(core, plot)
     features = has_painter(plot) ? PAINTED : Features(0)
     has_array(plot, roles.clip_planes) && (features |= CUT)
     is_picture = false
@@ -374,7 +389,9 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
     end
     if kind.pieces in (EACH_POINT, EACH_SEGMENT) && features & WRITTEN == 0 && !is_picture
         if plot.opaque && !soft && !goes_under && features & (PAINTED | PRESENCE) == 0 && !plot.overdraw && !plot.transparency
-            if features & (RIM | DASHES) == 0 && has_plain_shape(plot, kind)
+            can_solid_values = kind.pieces != EACH_SEGMENT || features & VALUES == 0 ||
+                (plot.values[attr_place(kind, name"lowclip") + 4] > 0 && plot.values[attr_place(kind, name"highclip") + 4] > 0)
+            if features & (RIM | DASHES) == 0 && has_plain_shape(plot, kind) && can_solid_values
                 features = features & ~CURVES | SOLID
             else
                 features |= HARD
@@ -424,18 +441,19 @@ end
 has_triangles(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = kind.pieces == EACH_PLACE && features_of(core, plot) & BALL == 0
 
 # How many corners the graphics card draws for each piece of a plot.
-function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind})
+function corners_of(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, features::Features = features_of(core, plot))
     roles = kind.roles
     kind.pieces == ONE_BOX && return 14
     has_triangles(core, plot, kind) && return 3 * length(array_of(core, plot, roles.faces))
     if kind.pieces == EACH_SEGMENT
-        (features_of(core, plot) & SOLID == 0 || value_of(plot, kind, roles.segments) > 0 && value_of(plot, kind, roles.cap) != 2) && return 4
+        (features & SOLID == 0 || value_of(plot, kind, roles.segments) > 0 && value_of(plot, kind, roles.cap) != 2) && return 4
         ## The strip has the two corners at the sides of the segment twice.
         return round_corners(core.px * value_of(plot, kind, roles.share_of_width) * value_of(plot, kind, roles.largest) / 2) + 2
     end
-    is_filled = kind.pieces == EACH_POINT && features_of(core, plot) & SOLID != 0 && value_of(plot, kind, roles.shape) == 3
+    is_filled = kind.pieces == EACH_POINT && features & SOLID != 0 && value_of(plot, kind, roles.shape) == 3
     return is_filled ? length(array_of(core, plot, roles.triangles)) : 4
 end
+corners_of_dense(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}) = corners_of(core, plot, kind, dense_line_features(core, plot))
 # The fewest corners with which a circle of this radius in pixels looks round. The sides of a polygon with n corners lie up to (π / n)² / 2 of the
 # radius inside of the circle, which has to be less than `ROUGHNESS` pixels. The ends of a line need two corners that lie opposite to each other,
 # above and below the center, and with corners in pairs only the polygons with 6, 10, 14, … have them.
@@ -526,7 +544,7 @@ function update!(core::At{Core}, plot::At{Plot})
     plot.given = given
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
-    kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
+    kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(plot.way == WITH_FEWER_POINTS && is_dense_line(core, plot) ? corners_of_dense(core, plot, kind) : corners_of(core, plot, kind)))
     kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(is_fast_pixel(plot) || !plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
@@ -607,12 +625,17 @@ function buffer_of(core::At{Core}, plot::At{Plot}, name::BufferName, which::Int)
     name == LENGTHS_BUFFER && return plot.lengths.buffer
     name == LIST_BUFFER && plot.way == FARTHEST_FIRST && return core.orderings[plot.ordering].list
     name == DISTANCES_BUFFER && return core.orderings[plot.ordering].distances
+    name == WAVE1_BUFFER && return plot.selection.lists[2]
     name == LIST_BUFFER && return which == 1 || plot.selection.is_sorted ? plot.selection.lists[1] : plot.selection.lists[2]
     name == FARTHEST_BUFFER && return core.farthest
     name == BITS_BUFFER && return plot.selection.bits
     name == LIMITS_BUFFER && return LIMITS_FOUND
-    ## The buffer `blocks` of a line has the pixels of markers.
-    return is_as_pixels(plot) ? core.figure.plots[plot.holder].selection.blocks : plot.selection.blocks
+    name == DRAWS_BUFFER && return plot.selection.draws
+    name == DISPATCH_BUFFER && return plot.selection.dispatch
+    name == HIZ_BUFFER && return core.dispatch_hiz
+    name == NEAR_BUFFER && return core.dispatch_nearest
+    ## The buffer `blocks` has the pixels of markers or the boxes of a line / paired scatter.
+    return is_as_pixels(plot) || (plot.way == IN_PARTS && plot.holder != 0) ? core.figure.plots[plot.holder].selection.blocks : plot.selection.blocks
 end
 
 # The fewest pieces of an opaque plot whose colors replace those behind them, so that the graphics card can skip its hidden layers. The other plots share their shader with
@@ -953,7 +976,7 @@ function has_layers(core::At{Core}, group::Group)
     return false
 end
 
-# Whether a plot of the group is drawn in parts.
+# Whether a plot of the group is drawn in parts or uses 3D/hard dense-line adaptive culling.
 function is_in_parts(core::At{Core}, group::Group)
     figure = core.figure
     for i in figure.order
@@ -961,7 +984,7 @@ function is_in_parts(core::At{Core}, group::Group)
         scene.group == group.scene || continue
         for k in scene.plots
             plot = figure.plots[k]
-            plot.way == IN_PARTS && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
+            (plot.way == IN_PARTS || is_dense_3d_line(core, plot)) && is_in(group, scene, plot) && is_drawn(core, scene, plot) && return true
         end
     end
     return false
@@ -977,7 +1000,8 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     pass == TRANSPARENCY_PASS && return sums(plot)
     (plot.see_through || sums(plot)) && return false
     pass == OPAQUE_PASS && return true
-    pass == MISSING_PASS && return plot.way == IN_PARTS
+    pass == MISSING_PASS && return plot.way == IN_PARTS || is_dense_3d_line(core, plot)
+    pass == HIDING_PASS && is_dense_3d_line(core, plot) && return true
     return hides(core, plot) == (pass == HIDING_PASS)
 end
 
@@ -986,7 +1010,7 @@ end
 function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]))
     figure, ranked = core.figure, empty!(core.ranked)
     ## With layers, the last plot comes first, so that the graphics card skips what it hides.
-    backwards = pass == HIDING_PASS && has_layers(core, group)
+    backwards = pass in (HIDING_PASS, MISSING_PASS) && has_layers(core, group)
     are_flat = backwards || pass in (OPAQUE_PASS, MIXING_PASS)
     for i in figure.order
         scene = figure.scenes[i]
@@ -1021,7 +1045,7 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
     pieces = count_pieces(core, plot)
     if is_as_pixels(plot)
         return draw_pixels!(core, plot, kind, pass == NUMBERS_PASS ? NUMBERS : Features(0))
-    elseif plot.way == NEWEST_FIRST && pass != NUMBERS_PASS
+    elseif uses_newest(core, plot) && pass != NUMBERS_PASS
         ## The plots of a round are on one texture.
         scene = core.figure.scenes[plot.scene]
         plot.round == scene.drawn_round && return nothing
@@ -1066,6 +1090,17 @@ end
 # Draw the pieces of a large plot that are in one of its two lists: those that were visible in the last frame, or those that are missing.
 @noinline function draw_selected!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind}, pass::Pass)
     selection = plot.selection
+    if is_dense_3d_line(core, plot)
+        if pass == HIDING_PASS
+            hides(core, plot) && draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, 0)
+        elseif pass == MISSING_PASS
+            draw_indirect!(core.commands, selection.dense_pipeline, selection.rest, selection.draws, 40)
+            draw_indirect!(core.commands, selection.overflow_pipeline, selection.overflow_group, selection.draws, 60)
+        elseif !hides(core, plot)
+            draw_indirect!(core.commands, plot.pipeline, plot.group, selection.draws, 0)
+        end
+        return nothing
+    end
     is_first = plot.way == WITH_FEWER_POINTS || pass == HIDING_PASS
     pipeline, group = plot.pipeline, plot.group
     offset = is_first ? 0 : 20
@@ -1144,7 +1179,7 @@ function make_frame!(core::At{Core})
         core.sum_size, core.has_deep_group, core.has_deep_over_group, core.has_farthest_group = (0, 0), false, false, false
         is_in_one_pass && foreach(id -> drop_texture!(list, id), (SUM_COLORS, SUM_HIDES))
     end
-    core.farthest_size == core.size && group_farthest!(core)
+    core.farthest_size == core.size && !is_in_one_pass && group_farthest!(core)
     return nothing
 end
 # The feature of all shaders that draw on the frame or read it.

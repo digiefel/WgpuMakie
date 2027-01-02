@@ -31,9 +31,9 @@ fn add_segment(a: vec3f, b: vec3f) {
   add_box(min(p, q), max(p, q));
 }
 
-// A part is a segment of a line, a triangle or a marker, or 4096 points of a large line.
-//#if FIRST
 const PARTS = 16u;
+// A part is a segment of a line, a triangle or a marker.
+//#if FIRST
 fn count_of_parts() -> u32 { return select(max(position_count(), 1) - 1, position_count() / 2, plot.segments > 0); }
 fn add(i: u32) {
   let first = select(i, 2 * i, plot.segments > 0);
@@ -41,7 +41,6 @@ fn add(i: u32) {
 }
 //#end
 //#if SECOND
-const PARTS = 16u;
 fn count_of_parts() -> u32 { return faces_count(); }
 fn add(i: u32) {
   let corners = vec3u(faces_at(i));
@@ -54,48 +53,38 @@ fn add(i: u32) {
 }
 //#end
 //#if THIRD
-const PARTS = 16u;
 fn count_of_parts() -> u32 { return position_count(); }
 fn add(i: u32) {
   let p = position_at(i);
   if (is_point(p) && p.x >= left() && p.x <= right()) { add_box(p.xy, p.xy); }
 }
 //#end
-//#if BLOCKS
-// The boxes of the blocks are there already: see `thinning.wgsl`. Only a block that crosses `left` or `right` is cut into its smaller ones, and
-// of the smallest, each segment counts.
-const PARTS = 1u;
-fn count_of_parts() -> u32 { return (position_count() + POINTS - 1) / POINTS; }
-fn add(i: u32) {
-  let last_point = position_count() - 1;
-  var leaf = 0u;
-  while (leaf < 256 && POINTS * i + 16 * leaf <= last_point) {
-    var size = 0u;
-    for (var level = 4i; level >= 0 && size == 0; level--) {
-      let leaves = 1u << (2 * u32(level));
-      if (leaf % leaves != 0) { continue; }
-      let box = box_of(blocks[BLOCKS_EACH * i + level_start(u32(level)) + leaf / leaves], POINTS * i);
-      let outside = box.high.x < left() || box.low.x > right();
-      let inside = box.low.x >= left() && box.high.x <= right();
-      if (inside && !outside) { add_box(box.low, box.high); }
-      if (inside || outside) { size = leaves; }
-    }
-    let first = POINTS * i + 16 * leaf;
-    // The box has no segment to the next block.
-    var k = first + 16 * size - 1;
-    if (size == 0) { k = first; size = 1; }
-    for (; k < min(first + 16 * size, last_point); k++) { add_segment(position_at(k), position_at(k + 1)); }
-    leaf += size;
-  }
-}
-//#end
 
+//#if BLOCKS
+// The unified 32-byte box covers 1024 points. The last segment goes to
+// the next box and may cross the interval even if neither box touches it.
+struct Block { low: vec3f, flags: u32, high: vec3f, extra: u32 }
+const BLOCK_GAP = 2u;
+//#end
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) local: u32) {
   // Some graphics cards begin with what another computation has left here.
   if (local == 0) { for (var k = 0u; k < 4; k++) { atomicStore(&found[k], 0u); } }
   workgroupBarrier();
   let first = PARTS * (64 * group.x + local);
-  for (var i = first; i < min(first + PARTS, count_of_parts()); i++) { add(i); }
+  //#if BLOCKS
+  let box = blocks[group.x];
+  let inside = box.low.x >= left() && box.high.x <= right();
+  if ((box.flags & BLOCK_GAP) == 0u && (inside || box.high.x < left() || box.low.x > right())) {
+    if (local == 0) {
+      if (inside) { add_box(box.low.xy, box.high.xy); }
+      let last = 1024 * (group.x + 1) - 1;
+      if (last < count_of_parts()) { add(last); }
+    }
+  } else
+  //#end
+  {
+    for (var i = first; i < min(first + PARTS, count_of_parts()); i++) { add(i); }
+  }
   if (low.x <= high.x) {
     atomicMax(&found[0], order(-low.x));
     atomicMax(&found[1], order(-low.y));
