@@ -1,5 +1,5 @@
-// A marker with hard edges is drawn as the triangles that fill its shape: two for a square, and those of `triangles` for any other shape with straight
-// sides, such as a hexagon (see `is_soft` in `large.jl`). The graphics card finds which pixels they cover, so the shader for the pixels only has to give the
+// A marker with aliased edges is drawn as the triangles that fill its shape: two for a square, and those of `triangles` for any other shape with straight
+// sides, such as a hexagon (see `is_antialiased_when_drawn` in `large.jl`). The graphics card finds which pixels they cover, so the shader for the pixels only has to give the
 // color.
 //
 // Any other marker, such as a circle or one with a stroke, and a letter are a rectangle at a point. The shader for the pixels computes what the shape
@@ -142,13 +142,13 @@ fn corner_of(i: u32, number: u32) -> Corner {
   out.piece = i;
   out.pixels = pixels;
   //#if ROUND
-  // All pixels of the circle have one color, and it has no soft edge, so its rectangle needs no room around it.
+  // All pixels of the circle have one color, and it has no antialiased edge, so its rectangle needs no room around it.
   out.color = final_color(color_at(i));
   if (out.color.a <= 0) { return out; }
   out.circle = vec4f(scene.corner + (vec2f(0.5, -0.5) * center.xy / center.w + 0.5) * scene.size, 2 / (plot.filled * pixels));
   let room = vec2f(0);
   //#else
-  // The room around the shape for its soft edge, which ends at 0.7071 pixels (see `soft_step`), its stroke and its glow.
+  // The room around the shape for its antialiased edge, which ends at 0.7071 pixels (see `antialiased_step`), its stroke and its glow.
   var room = vec2f(0.7072 + scene.px * (max(plot.strokewidth, 0) + plot.glowwidth));
   if (plot.shape == 6) { room = vec2f(0); }
   //#if WRITTEN
@@ -296,13 +296,13 @@ fn covered_at(in: Corner, uv: vec2f) -> Covered {
   //#if CURVES
   if (uses(CURVES)) {
     here.share = filled(in, uv, pixel_size());
-    if (plot.hard_edges > 0) { here.share = step(0.5, here.share); }
+    if (plot.aliased > 0) { here.share = step(0.5, here.share); }
     here.inside = inside_outline(in, uv, here.share);
   }
   //#else
   if (lacks(CURVES)) {
     here.inside = inside_formula(in, uv);
-    here.share = soft_step(max(-plot.strokewidth * scene.px, 0), here.inside);
+    here.share = antialiased_step(max(-plot.strokewidth * scene.px, 0), here.inside);
   }
   //#end
   return here;
@@ -352,8 +352,8 @@ fn written(in: Corner) -> f32 {
 var<private> to_right: vec2f;
 var<private> to_below: vec2f;
 fn pixel_size() -> vec2f { return max(abs(to_right) + abs(to_below), vec2f(1e-6)); }
-fn soft_step(edge: f32, far: f32) -> f32 {
-  if (plot.hard_edges > 0) { return step(edge, far); }
+fn antialiased_step(edge: f32, far: f32) -> f32 {
+  if (plot.aliased > 0) { return step(edge, far); }
   return smoothstep(edge - 0.70710678, edge + 0.70710678, far);
 }
 
@@ -396,8 +396,8 @@ fn fill_color(in: Corner) -> vec4f {
   //#if EDGES
   let rises = vec2f(dpdx(here.inside), dpdy(here.inside));
   //#end
-  //#if HARD
-  if (uses(HARD)) {
+  //#if ALIASED
+  if (uses(ALIASED)) {
     // A marker without a color is a hole inside its stroke.
     let hole = select(1e30, max(-stroke, 0), fill.a <= 0);
     if (here.inside <= -max(stroke, 0) || here.inside >= hole) { discard; }
@@ -415,11 +415,11 @@ fn fill_color(in: Corner) -> vec4f {
     //#end
     //#end
     // The colors of the fill and of the stroke are both known here, so they mix at once.
-    let on_stroke = select(0.0, 1 - soft_step(max(-stroke, 0), here.inside), stroke != 0);
+    let on_stroke = select(0.0, 1 - antialiased_step(max(-stroke, 0), here.inside), stroke != 0);
     out.color = vec4f(mix(fill.rgb, strokecolor_at(in.piece).rgb, select(on_stroke, 1, fill.a <= 0)), edges);
   }
   //#else
-  if (lacks(HARD)) {
+  if (lacks(ALIASED)) {
     //#if WRITTEN
     var color = vec4f(fill.rgb, fill.a * written(in));
     //#else
@@ -429,7 +429,7 @@ fn fill_color(in: Corner) -> vec4f {
     if (stroke != 0) {
       // The stroke covers the edge of the fill.
       color.a = select(0.0, fill.a, inside > -0.7072 || stroke < 0);
-      let on_stroke = soft_step(min(-stroke, 0), inside) - soft_step(max(-stroke, 0), inside);
+      let on_stroke = antialiased_step(min(-stroke, 0), inside) - antialiased_step(max(-stroke, 0), inside);
       let line = strokecolor_at(in.piece);
       let behind = select(color, vec4f(line.rgb, 0), inside < -0.5 * stroke);
       color = mix(behind, line, on_stroke);
@@ -437,7 +437,7 @@ fn fill_color(in: Corner) -> vec4f {
     if (plot.glowwidth > 0) {
       let far = (abs(inside) - stroke) / (plot.glowwidth * scene.px);
       let glow = vec4f(plot.glowcolor.rgb, plot.glowcolor.a * clamp(1 - far, 0, 1));
-      color = mix(glow, color, soft_step(-stroke, inside));
+      color = mix(glow, color, antialiased_step(-stroke, inside));
     }
     //#end
     color.a *= presence_at(in.piece);

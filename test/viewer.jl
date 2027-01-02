@@ -24,7 +24,7 @@ function draw!(viewer::TestViewer, fig; px = 1)
     bytes = copy(describe!(viewer.description, fig))
     Desktop.tell!(viewer.figure, bytes, viewer.description.new_arrays)
     Desktop.draw!(viewer.figure, viewer.picture, px)
-    ## The opacity of a frame shows nowhere, and only tells `smooth.wgsl` which edges are soft already.
+    ## The opacity of a frame shows nowhere, and only tells `smooth.wgsl` which edges are antialiased already.
     colors = map(((r, g, b, _),) -> (r, g, b, 0xff), Desktop.pixels(viewer.picture))
     return (; picture = colors, bytes = length(bytes) + sum(Desktop.count_bytes, values(viewer.description.new_arrays); init = 0))
 end
@@ -954,7 +954,7 @@ end
     t = range(0, 1; length = count)
     walk = cumsum(randn(Makie.Random.Xoshiro(1), count))
     for (name, points) in ("a smooth curve" => Point2f.(t, sin.(20t)), "a random walk" => Point2f.(t, walk)), linewidth in (1.5, 6)
-        ## A line in one color, drawn whole, shows which pixels it covers. It is not quite opaque, so that it has soft edges as the other one does.
+        ## A line in one color, drawn whole, shows which pixels it covers. It is not quite opaque, so that it has antialiased edges as the other one does.
         frames = map(((:black, 0.99), fill(RGBAf(0, 0, 0, 1), count))) do color
             fig = Figure(size = (300, 200))
             ax = Axis(fig[1, 1])
@@ -1222,7 +1222,7 @@ end
         @test [count_color(seen, color) for color in names] == [whole^2, whole, whole^2]
     end
 
-    @testset "a see-through marker has hard edges and mixes with what lies behind it" begin
+    @testset "a see-through marker has aliased edges and mixes with what lies behind it" begin
         fig, scene = pixels_scene()
         scatter!(scene, [Point2f(20.3, 50.3), Point2f(22.3, 50.3)]; color = (:black, 0.5), marker, markersize = 4)
         colors = map(pixel -> pixel[1], picture(fig))
@@ -1240,11 +1240,11 @@ end
     end
 end
 
-@testset "A line in 3D is as wide with hard edges as with soft ones" begin
+@testset "A line in 3D is as wide with aliased edges as with antialiased ones" begin
     fig = Figure(size = (300, 200))
     lines!(LScene(fig[1, 1]; show_axis = false), [Point3f(t, 0.3t, 0.2t) for t in range(0, 1; length = 2000)]; color = :black, linewidth = 7)
-    soft, hard = (sum(pixel -> 1 - pixel[1] / 255, draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000))
-    @test soft ≈ hard rtol = 0.02
+    antialiased, aliased = (sum(pixel -> 1 - pixel[1] / 255, draw!(OpenViewer(fig, fewest), fig)) for fewest in (typemax(Int), 1000))
+    @test antialiased ≈ aliased rtol = 0.02
 end
 
 @testset "Many circles in one plot look the same as in several plots" begin

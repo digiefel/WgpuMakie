@@ -60,7 +60,7 @@
 #
 # The parts belong to a group of scenes, which share their depths. A plot *hides* what lies behind it if it is opaque, and all plots of
 # the group that hide something come first. Then come those that mix with what is behind them, such as a text with its
-# soft edges, and at last, in space, those that something shows through (`order.jl`),
+# antialiased edges, and at last, in space, those that something shows through (`order.jl`),
 # and those whose colors are mixed without an order (`draw_transparent!`):
 #
 #     visible in the last frame ──▶ test ──▶ missing ──▶ plots that mix ──▶ plots without an order
@@ -85,7 +85,7 @@
 #
 # ## Markers as pixels
 #
-# The markers `FastPixel()` have no soft edges, and each covers whole pixels. A computation writes them into the picture without triangles, whatever their
+# The markers `FastPixel()` have no antialiased edges, and each covers whole pixels. A computation writes them into the picture without triangles, whatever their
 # number: see `pixels.wgsl`, and "How `FastPixel()` is drawn" below. Large and see-through markers are rectangles that cover the same pixels.
 #
 # ## Lines with fewer points
@@ -296,11 +296,15 @@ function are_small_balls(core::At{Core}, scene::At{Scene}, plot::At{Plot})
 end
 
 # Whether nothing shows through a piece of the plot, not even at its edges.
-hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_soft(core, plot) && can_hide(core, plot)
-# Whether an opaque plot mixes its edges with what lies behind it while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
-# where the order of drawing says what lies behind. In space, a line is drawn once with hard edges, and so is each marker, because of those that it hides. Its
+hides(core::At{Core}, plot::At{Plot}) = plot.way != NEWEST_FIRST && !is_antialiased_when_drawn(core, plot) && can_hide(core, plot)
+# The edge of a plot is *antialiased* in one of two ways. Either the shader gives a pixel at the edge the share of the color that the plot covers of it,
+# while the plot is drawn. Or the plot is drawn with *aliased* edges, where each pixel has the whole color or none, and a later step mixes the pixels
+# at the edges (`gbaa`, `fxaa`) or averages samples (`msaa`). This has nothing to do with the opacity of the plot.
+#
+# Whether an opaque plot is antialiased while it is drawn. That needs what lies behind to be there already, so only a line in a plane does it,
+# where the order of drawing says what lies behind. In space, a line is drawn once with aliased edges, and so is each marker, because of those that it hides. Its
 # shader saves where the edges are, and `smooth.wgsl` mixes them when the frame is finished.
-is_soft(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && plot.way != NEWEST_FIRST
+is_antialiased_when_drawn(core::At{Core}, plot::At{Plot}) = plot.saves_edges && plot.is_level && KINDS[plot.kind].pieces == EACH_SEGMENT && plot.way != NEWEST_FIRST
 # Find the lines that lie in a plane across the view, all at one depth.
 function find_level_lines!(core::At{Core}, figure::At{Figure})
     for plot in figure.plots
@@ -312,8 +316,8 @@ function find_level_lines!(core::At{Core}, figure::At{Figure})
     end
     return nothing
 end
-# Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`. Between two soft edges, the background
-# would show. `FastPixel()` asks for hard edges.
+# Markers with straight sides and a size in the units of the data are often tiles beside each other, such as those of `hexbin`. Between two antialiased edges, the background
+# would show. `FastPixel()` asks for aliased edges.
 function are_tiles(core::At{Core}, plot::At{Plot})
     kind = KINDS[plot.kind]
     kind.pieces == EACH_POINT && has_plain_shape(plot, kind) || return false
@@ -322,7 +326,7 @@ end
 function can_hide(core::At{Core}, plot::At{Plot})
     plot.opaque && !plot.overdraw && !plot.transparency || return false
     features = features_of(core, plot, ALL_PIECES)
-    return features & SOLID != 0 || features & HARD != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
+    return features & SOLID != 0 || features & ALIASED != 0 || KINDS[plot.kind].pieces in (EACH_FACE, EACH_PLACE) && features & (PRESENCE | PAINTED) == 0
 end
 
 # Decide for each plot how it is drawn.
@@ -471,7 +475,7 @@ writes_alike(core::At{Core}, scene::At{Scene}, plot::At{Plot}, other::At{Plot}) 
 
 is_part(core::At{Core}, plot::At{Plot}) = is_large(core, plot) && !has_array(plot, KINDS[plot.kind].roles.pattern) && (sums(plot) || can_hide(core, plot))
 
-# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers. A line with soft edges is left out: the edge of a
+# Whether the last piece of a plot that is drawn whole comes first, once the markers have layers. A line with antialiased edges is left out: the edge of a
 # newer segment would keep the older ones from its pixels, and leave them half empty.
 is_reversible(core::At{Core}, plot::At{Plot}) = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT) && count_pieces(core, plot) >= LARGE_REVERSED && !has_array(plot, KINDS[plot.kind].roles.pattern) && can_hide(core, plot) &&
     !(KINDS[plot.kind].pieces == EACH_SEGMENT && plot.saves_edges && plot.is_level)

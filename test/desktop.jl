@@ -85,7 +85,7 @@ const CORE_GRAPHICS = "/System/Library/Frameworks/CoreGraphics.framework/CoreGra
         @test at(114, 30) == (0, 0, 0)
         @test at(175, 30) == (255, 255, 255)
         @test at(164, 30) == (0, 0, 0)
-        ## The share of a pixel that a curve covers makes soft edges.
+        ## The share of a pixel that a curve covers makes antialiased edges.
         @test any(c -> c[1] == c[2] == c[3] && 50 < c[1] < 200, colors[320:380, 100:180])
         close(figure)
     end

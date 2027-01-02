@@ -26,9 +26,9 @@ fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2 * cross(q.xyz, cross(q.xyz, 
 }
 
 fn inside(p: vec2f, size: vec2f) -> f32 { return 0.5 * min(size.x, size.y) - length(p); }
-fn soft(d: f32) -> f32 { return smoothstep(-0.7071, 0.7071, d); }
+fn covered(d: f32) -> f32 { return smoothstep(-0.7071, 0.7071, d); }
 @fragment fn fs(in: Out) -> @location(0) vec4f {
   let d = inside((in.uv - 0.5) * in.pixels, in.pixels); let w = u.strokewidth * u.px;
-  let outer = soft(d + max(w, 0)); let inner = select(outer, soft(d + min(w, 0)), w != 0);
+  let outer = covered(d + max(w, 0)); let inner = select(outer, covered(d + min(w, 0)), w != 0);
   return painted(in.color, inner) + painted(u.strokecolor, outer - inner);
 }

@@ -3,10 +3,10 @@
 // The alpha of the frame says what the shader does with a pixel:
 //
 //     alpha * 255   the pixel shows                                  the shader
-//     255           the background, or something with hard edges     guesses the edge from the colors
+//     255           the background, or something with aliased edges  guesses the edge from the colors
 //     254           something that has to stay sharp                 only mixes in what a line or a marker beside it covers
 //     1 to 242      an opaque line or marker                         reads where the edges are: see `packed_edges`
-//     0             soft edges, mixed while they were drawn          leaves the pixel as it is
+//     0             edges antialiased while they were drawn          leaves the pixel as it is
 //
 // To guess an edge, the shader looks for a change of the color. It finds in which direction the edge goes, follows it to both ends, and mixes the pixel
 // with its neighbor across the edge, as much as the edge cuts off from the pixel:

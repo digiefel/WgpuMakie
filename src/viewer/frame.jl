@@ -346,8 +346,8 @@ function count_pieces(core::At{Core}, plot::At{Plot})
 end
 
 # `way` is how the plot is drawn: see `Way`.
-features_of(core::At{Core}, plot::At{Plot}) = features_of(core, plot, plot.way, is_soft(core, plot))
-function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = false)
+features_of(core::At{Core}, plot::At{Plot}) = features_of(core, plot, plot.way, is_antialiased_when_drawn(core, plot))
+function features_of(core::At{Core}, plot::At{Plot}, way::Way, antialiased::Bool = false)
     kind = KINDS[plot.kind]
     roles = kind.roles
     ## Whether each piece is drawn under those before it.
@@ -373,11 +373,11 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
         features = features & ~(PRESENCE | RIM) | WRITTEN
     end
     if kind.pieces in (EACH_POINT, EACH_SEGMENT) && features & WRITTEN == 0 && !is_picture
-        if plot.opaque && !soft && !goes_under && features & (PAINTED | PRESENCE) == 0 && !plot.overdraw && !plot.transparency
+        if plot.opaque && !antialiased && !goes_under && features & (PAINTED | PRESENCE) == 0 && !plot.overdraw && !plot.transparency
             if features & (RIM | DASHES) == 0 && has_plain_shape(plot, kind)
                 features = features & ~CURVES | SOLID
             else
-                features |= HARD
+                features |= ALIASED
                 features & (RIM | CURVES | DASHES) == 0 && core.samples == 1 && is_round(core, plot) && (features |= ROUND)
                 ## The distance to the outline tells where the edges are.
                 features & CURVES != 0 && (features |= RIM)
@@ -386,7 +386,7 @@ function features_of(core::At{Core}, plot::At{Plot}, way::Way, soft::Bool = fals
         end
     end
     ## Through a sphere that is cut or mixes its colors without an order, its far side shows.
-    plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | HARD)
+    plot.are_small_balls && (plot.opaque || way == FARTHEST_FIRST) && !plot.overdraw && !plot.transparency && features & (CUT | PICTURE | PRESENCE | PAINTED) == 0 && (features |= BALL | DEPTH | ALIASED)
     plot.see_through && (features |= SEE_THROUGH)
     if kind.pieces in (EACH_FACE, EACH_PLACE) && core.smooths && !plot.fxaa
         plot.opaque && !plot.overdraw && !plot.transparency && features & (PRESENCE | PAINTED) == 0 && (features |= SHARP)
@@ -527,7 +527,7 @@ function update!(core::At{Core}, plot::At{Plot})
     count_pieces(core, plot) == 0 && return nothing
     kind = KINDS[plot.kind]
     kind.pieces == EACH_SEGMENT && set_value!(plot, kind.roles.corners, 1, Float32(corners_of(core, plot, kind)))
-    kind.roles.hard_edges > 0 && set_value!(plot, kind.roles.hard_edges, 1, Float32(is_fast_pixel(plot) || !plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
+    kind.roles.aliased > 0 && set_value!(plot, kind.roles.aliased, 1, Float32(is_fast_pixel(plot) || !plot.saves_edges && !(plot.msaa && features_of(core, plot) & UNDER != 0)))
     plot.changed || return nothing
     plot.shares = false
     features = features_of(core, plot)
@@ -632,7 +632,7 @@ const MANY_LAYERS = 1000
 # and plain shapes need no code for edges of any kind.
 function shares_of(kind::At{<:Kind}, features::Features)
     features & (ROUND | SOLID) == 0 && return kind.shares
-    return kind.shares & ~(PICTURE | CURVES | RIM | (features & SOLID != 0 ? HARD : Features(0)))
+    return kind.shares & ~(PICTURE | CURVES | RIM | (features & SOLID != 0 ? ALIASED : Features(0)))
 end
 # What a plot needs of a shader: the bits of its features that not all plots of its kind have, and of its arrays.
 function needs_of(plot::At{Plot}, kind::At{<:Kind}, features::Features)
@@ -677,7 +677,7 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
     class, all = class_of(core, plot, kind, features, has_many), all_needs(kind, features)
     with = needs_of(plot, kind, features)
     ## Code for plots that lack a feature is long only for these two. So each shared shader has the code for plots that lack any of the others.
-    without = all & ~(with & (HARD | CURVES))
+    without = all & ~(with & (ALIASED | CURVES))
     for shared in core.shared
         covers(shared.coverage, Coverage(class, with, all & ~with)) && return shared.pipeline
     end
@@ -691,7 +691,7 @@ function pipeline_for_several!(core::At{Core}, plot::At{Plot}, kind::At{<:Kind},
         class_of(core, other, kind, its_features & ~SEE_THROUGH, covers_its) == class_of(core, plot, kind, features & ~SEE_THROUGH, has_many) || continue
         needs = needs_of(other, kind, its_features)
         with |= needs
-        without |= all & ~needs & (HARD | CURVES)
+        without |= all & ~needs & (ALIASED | CURVES)
     end
     ## The host may have a shader that covers no more than this.
     needed = Coverage(class, with, without)
@@ -925,7 +925,7 @@ function has_plots(core::At{Core}, group::Group, transparency::Bool = false)
     return false
 end
 
-# Whether the depth alone decides what is in front of the plots that hide something, so that they can come before those with soft edges. A soft edge keeps
+# Whether the depth alone decides what is in front of the plots that hide something, so that they can come before those with antialiased edges. An antialiased edge keeps
 # its depth, and what is drawn later behind it would be missing there.
 function is_in_space(core::At{Core}, group::Group)
     figure = core.figure
@@ -981,7 +981,7 @@ function is_in(pass::Pass, core::At{Core}, plot::At{Plot})
     return hides(core, plot) == (pass == HIDING_PASS)
 end
 
-# In a 2D axis, a plot with soft edges has to come after all that lies behind it, also in other scenes: the frame of an axis after the contents. So flat plots
+# In a 2D axis, a plot with antialiased edges has to come after all that lies behind it, also in other scenes: the frame of an axis after the contents. So flat plots
 # are drawn from the back to the front.
 function draw!(core::At{Core}, group::Group, pass::Pass = OPAQUE_PASS, area::Rectangle = (0, 0, core.size[1], core.size[2]))
     figure, ranked = core.figure, empty!(core.ranked)
@@ -1038,7 +1038,7 @@ function draw!(core::At{Core}, plot::At{Plot}, area::Rectangle, pass::Pass)
     end
     pipeline, own_group = plot.pipeline, plot.group
     if pass == NUMBERS_PASS
-        features = features_of(core, plot) & ~(HARD | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | EDGES | SAMPLES) | NUMBERS
+        features = features_of(core, plot) & ~(ALIASED | ROUND | SEE_THROUGH | TRANSPARENCY | LISTED | THINNED | UNDER | ORDERED | COUNTS | PAINTED | DASHES | SHARP | EDGES | SAMPLES) | NUMBERS
         ## A marker is a rectangle here, but a line keeps its shape.
         kind.pieces == EACH_SEGMENT || (features &= ~SOLID)
         pipeline = pipeline_for!(core, plot, kind, kind.shader, features)
@@ -1114,7 +1114,7 @@ function choose_smoothing!(core::At{Core}, figure::At{Figure})
     smooths, samples = false, 1
     for plot in figure.plots
         plot.exists && plot.visible || continue
-        ## Text and other plots that something shows through have soft edges already.
+        ## Text and other plots that something shows through have antialiased edges already.
         smooths |= plot.fxaa || plot.saves_edges && plot.opaque && KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT)
         plot.msaa && (samples = 4)
     end
@@ -1156,12 +1156,12 @@ function blend_of(core::At{Core}, plot::At{Plot}, features::Features, covers::Bo
     covers && return REPLACE
     return can_hide(core, plot) ? COVER : COVER_COLORS
 end
-# Whether `smooth.wgsl` leaves out the plot, because it has soft edges already, or shows a picture or markers `FastPixel()`, which have to stay sharp.
+# Whether `smooth.wgsl` leaves out the plot, because it has antialiased edges already, or shows a picture or markers `FastPixel()`, which have to stay sharp.
 function stays_as_it_is(core::At{Core}, plot::At{Plot}, features::Features)
     is_fast_pixel(plot) && return true
     has_edges = KINDS[plot.kind].pieces in (EACH_POINT, EACH_SEGMENT, EACH_STRING)
     ## The grid of a 3D axis crosses the edges of the plots in it, which stay smooth.
-    return has_edges && plot.saves_edges && !plot.transparency && features & (HARD | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
+    return has_edges && plot.saves_edges && !plot.transparency && features & (ALIASED | SOLID | ROUND) == 0 || core.smooths && !plot.fxaa
 end
 function smooth_pipeline!(core::At{Core})
     known = find(core.pipelines, UInt64(1) << 63)

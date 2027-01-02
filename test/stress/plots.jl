@@ -422,7 +422,7 @@ stress!("county_map";
 stress!("recording";
     looks = "200,000 samples of a voltage with spikes and pauses, a band for the noise, error bars and 52,000 tick marks for spikes.",
     attacks = "Thinning out a long line: spikes of one sample, NaN gaps, zooms by 1,000, and a dashed copy.",
-    ## At step 3, more than 1,000 points share a pixel column, and the two backends mix so many soft edges differently.
+    ## At step 3, more than 1,000 points share a pixel column, and the two backends mix so many antialiased edges differently.
     judges = (:fresh, :cairo), cairo_steps = [0, 1, 2, 4], steps = 4,
     state = function (k, m)
         r, n = rng(10), many(200_000, m)
@@ -556,7 +556,7 @@ stress!("extreme_numbers";
     looks = "Clock times near 1.7e9 with milliseconds between them, lengths near 1e-12, one lonely point and an empty plot, with linked axes.",
     attacks = "Coordinates that 32-bit numbers can't tell apart, plots without points, and a zoom that changes how Makie rescales them.",
     ## Makie moves the origin of large numbers only after a large change, so the 32-bit positions of a new figure can
-    ## differ in the last digit, which moves a soft edge by a fraction of a pixel.
+    ## differ in the last digit, which moves an antialiased edge by a fraction of a pixel.
     judges = (:fresh, :cairo), loose = 20, steps = 3,
     state = function (k, m)
         r = rng(12)
@@ -587,7 +587,7 @@ stress!("extreme_numbers";
 
 stress!("notes_over_data";
     looks = "A figure for a talk: 60,000 points with a trend, a grey zone, callouts, and plots moved up or down with translate!.",
-    attacks = "Order of drawing in a 2D axis that mixes soft and opaque plots, text, and translations in z.",
+    attacks = "Order of drawing in a 2D axis that mixes opaque plots and plots with antialiased edges, text, and translations in z.",
     judges = (:fresh, :split, :cairo), steps = 2,
     state = function (k, m)
         r, n = rng(13), many(60_000, m)

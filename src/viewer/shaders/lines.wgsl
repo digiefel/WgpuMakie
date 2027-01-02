@@ -1,6 +1,6 @@
 // A line is drawn as one strip of triangles for each segment, in one of two ways.
 //
-// `SOLID`: an opaque line in 3D, with hard edges. The triangles have the shape of the segment with its round ends, and the graphics card finds which
+// `SOLID`: an opaque line in 3D, with aliased edges. The triangles have the shape of the segment with its round ends, and the graphics card finds which
 // pixels they cover. With `gbaa`, each pixel saves where the edges of the line are, for `smooth.wgsl`. Segments overlap where they join, which doesn't show:
 //
 //          3────────────────────────────5
@@ -233,7 +233,7 @@ fn corner_of(piece: u32, corner: u32) -> Corner {
   // A point that comes twice leaves its joint to the segments around it.
   if (length <= 1e-4 && (has_before || has_after)) { return out; }
   let half = 0.5 * widths;
-  // The corners on this side at both ends. The edge of the line is soft, so it reaches half a pixel farther.
+  // The corners on this side at both ends. The edge of the line is antialiased while it is drawn, so it reaches half a pixel farther.
   var ends = array<vec2f, 2>(from_px, to_px);
   // The other end of the segment before, and of the one after.
   var others = array<vec2f, 2>();
@@ -339,13 +339,13 @@ fn distance_to_dash(periods: f32, width: f32) -> f32 {
 
 fn share_of(in: Corner) -> f32 {
   var half = in.within.z;
-  // With hard edges, a line thinner than a pixel would have holes: see `corner_of`. In a shader for one plot, `uses` is true for every feature, so it
+  // With aliased edges, a line thinner than a pixel would have holes: see `corner_of`. In a shader for one plot, `uses` is true for every feature, so it
   // has to stand between `#if` and `#end`.
-  var is_hard = plot.hard_edges > 0;
-  //#if HARD
-  is_hard = is_hard || uses(HARD);
+  var is_aliased = plot.aliased > 0;
+  //#if ALIASED
+  is_aliased = is_aliased || uses(ALIASED);
   //#end
-  if (is_hard && half > 0) {
+  if (is_aliased && half > 0) {
     //#if SAMPLES
     half = max(half, 0.25);
     //#else
@@ -357,7 +357,7 @@ fn share_of(in: Corner) -> f32 {
   // How much of the pixel lies between the two edges. Below 0, it lies outside.
   let covered = min(half + 0.5 - away, min(1, 2 * half));
   let shown = clamp(0.5 - min(in.stops.xz, in.stops.yw), vec2f(0), vec2f(1));
-  if (plot.hard_edges > 0) {
+  if (plot.aliased > 0) {
     var outside = half - away < 0 || any(min(in.stops.xz, in.stops.yw) > vec2f(0));
     //#if DASHES
     outside = outside || distance_to_dash(in.periods, 2 * half) > 0;
@@ -409,8 +409,8 @@ fn edges_of_dashes(in: Corner) -> f32 {
   //#end
   //#else
   var share = share_of(in);
-  //#if HARD
-  if (uses(HARD)) { if (share < 0.5) { discard; } share = 1; }
+  //#if ALIASED
+  if (uses(ALIASED)) { if (share < 0.5) { discard; } share = 1; }
   //#end
   color.a *= share;
   //#if PAINTED
@@ -425,7 +425,7 @@ fn edges_of_dashes(in: Corner) -> f32 {
   //#else
   //#if UNDER
   //#else
-  // A pixel beside the line stays as it is. Otherwise `smooth.wgsl` would take it for a soft edge, and leave the edge of a mesh there jagged.
+  // A pixel beside the line stays as it is. Otherwise `smooth.wgsl` would take it for an antialiased edge, and leave the edge of a mesh there jagged.
   if (color.a <= 0.001) { discard; }
   //#end
   //#end

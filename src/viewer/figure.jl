@@ -168,7 +168,7 @@ struct Plot <: Record
     transparency::Bool
     # Whether `smooth.wgsl` smooths its edges.
     fxaa::Bool
-    # Whether a line or a marker finds its own edges: see `is_soft`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
+    # Whether a line or a marker finds its own edges: see `is_antialiased_when_drawn`. `shows_edges` is false for tiles, and `is_level` is true for a plot in a plane across the view.
     saves_edges::Bool
     shows_edges::Bool
     is_level::Bool

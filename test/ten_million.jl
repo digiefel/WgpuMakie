@@ -43,7 +43,7 @@ figures = [
     "markers in space" => () -> space(ax -> scatter!(ax, randn(random(), Point3f, COUNT); color = 1:COUNT, markersize = 5)),
     "a line in space" => () -> space(ax -> lines!(ax, ball(); color = 1:COUNT)),
 ]
-# The pixels that anyone would see differ. At the soft edge of a thinned line, a pixel can differ a little.
+# The pixels that anyone would see differ. At the antialiased edge of a thinned line, a pixel can differ a little.
 count_different(a, b) = count(((p, q),) -> maximum(abs.(Int.(p) .- Int.(q))) > 130, zip(a, b))
 
 @testset "10M points: $name" for (name, make) in figures

@@ -651,7 +651,7 @@ end
 # values, leaves no trace, so it counts as well.
 function hides_background(plot, attributes)
     haskey(attributes, "color") || return false
-    ## Letters are small, so they keep soft edges.
+    ## Letters are small, so they keep antialiased edges.
     plot isa Makie.Text && return false
     get(attributes, "glowwidth", 0) > 0 && return false
     get(attributes, "strokewidth", 0) == 0 || is_opaque(attributes["strokecolor"]) || return false
