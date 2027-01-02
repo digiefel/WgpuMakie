@@ -63,7 +63,7 @@ include("animations.jl")
 include("transitions.jl")
 include("camera.jl")
 include("scroll.jl")
-include("page.jl")
+include("web_window.jl")
 include("moving.jl")
 include("marks.jl")
 include("tools.jl")
@@ -164,7 +164,7 @@ public Shader, Shaders, Transition, Animation, Each, Add, play!, RunningAnimatio
             end
             ## The user moves the pointer over the figure, zooms and clicks.
             attach!(viewer, figure.scene, figure)
-            viewer.window = Page(identity, 400, 300)
+            viewer.window = WebWindow(identity, 400, 300)
             viewer.tools = Tools(viewer)
             for event in (Desktop.Entered(true), Desktop.Moved(150, 100), Desktop.Scrolled(0, 1, :wheel), Desktop.ButtonPressed(0, true), Desktop.Moved(170, 120), Desktop.ButtonPressed(0, false))
                 use!(viewer.tools, viewer, event) || take_event!(viewer, Makie.events(figure.scene), event)

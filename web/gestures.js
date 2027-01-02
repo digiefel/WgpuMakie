@@ -1,4 +1,4 @@
-// What the user does with the mouse, with fingers and with the keyboard, for a figure that Julia keeps up to date (`page.js`) and for a saved one (`control.js`).
+// What the user does with the mouse, with fingers and with the keyboard, for a figure that Julia keeps up to date (`window.js`) and for a saved one (`control.js`).
 //
 //     browser ── a finger went down, moved, … ──▶ `listen` ──▶ `figure.shift`, `figure.zoom`: move a scene at once
 //             ── the mouse moved, scrolled, … ──▶          ──▶ `figure.tell`: what a mouse does, also for fingers that act as one

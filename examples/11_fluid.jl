@@ -1,4 +1,4 @@
-# A million particles in the wind behind a cylinder. The graphics card computes the fluid and the particles, in a window, a picture or a web page.
+# A million particles in the wind behind a cylinder. The graphics card computes the fluid and the particles, in a window, a picture or a webpage.
 #
 # The fluid is in a grid of cells. Fluid can move from a cell in nine directions: to the eight cells around it, or not at all. Each cell
 # has nine numbers, one for each direction, which say how much of its fluid moves that way. In each step

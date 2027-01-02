@@ -16,7 +16,7 @@ editor_state(screen) = editor(screen)(Dict("cmd" => "read_state"))
 # Show a figure as in a webpage, where the user can point, click, scroll and type without a window.
 show_figure(figure; settings...) = display(WgpuMakie.Screen(identity; settings...), figure)
 
-# The webpage gives four numbers for each event: see `web/page.js`.
+# The webpage gives four numbers for each event: see `web/window.js`.
 function user!(screen::WgpuMakie.Screen, events...)
     WgpuMakie.receive!(screen, reinterpret(UInt8, reduce(vcat, events)))
     @lock WgpuMakie.FIGURE_LOCK WgpuMakie.take_events!(screen)
@@ -80,10 +80,10 @@ count_parts(screen::WgpuMakie.Screen) = (length(screen.description.scenes), leng
     end
 
     @testset "`save` writes a figure as a webpage" begin
-        page = tempname() * ".html"
-        save(page, scatter(1:3); title = "Three points")
-        @test startswith(read(page, String), "<!doctype html>")
-        @test occursin("<title>Three points</title>", read(page, String))
+        file = tempname() * ".html"
+        save(file, scatter(1:3); title = "Three points")
+        @test startswith(read(file, String), "<!doctype html>")
+        @test occursin("<title>Three points</title>", read(file, String))
     end
 
     @testset "A webpage whose figures have hard edges does without the code that smooths" begin

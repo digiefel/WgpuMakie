@@ -22,7 +22,7 @@
 #
 # The answer and its commands stay there until the next call with this core.
 #
-# A program can have many cores, for example one for each canvas of a web page. If a message is not a figure description, the core
+# A program can have many cores, for example one for each canvas of a webpage. If a message is not a figure description, the core
 # ends the program, or in a browser only itself.
 
 function answer!(core::At{Core}, commands::List{UInt32}, next::Int = 0)

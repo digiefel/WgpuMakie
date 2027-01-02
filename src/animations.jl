@@ -7,7 +7,7 @@
 #          │ WebGPU.jl: Julia ──▶ LLVM ──▶ WGSL
 #          ▼
 #     text of a shader                                a part of the figure's description, beside the plots and arrays
-#          │ window, picture or web page
+#          │ window, picture or webpage
 #          ▼
 #     positions ──▶ next positions ──▶ …              on the graphics card. Julia does nothing any more
 #
