@@ -113,8 +113,10 @@ fn center_at(piece: u32) -> vec2f {
   //#if SHAPED
   let middle = to_screen(center);
   let radii = radii_of();
-  let low = max(vec2i(ceil(middle - radii - 0.5)), vec2i(0));
-  let high = min(vec2i(floor(middle + radii - 0.5)), vec2i(scene.size) - 1);
+  let from_side = round(256 * (middle - radii)) / 256;
+  let to_side = round(256 * (middle + radii)) / 256;
+  let low = max(vec2i(ceil(from_side - 0.5)), vec2i(0));
+  let high = min(vec2i(ceil(to_side - 0.5)) - 1, vec2i(scene.size) - 1);
   if (any(low > high) || shows_nothing(color_at(piece))) { return; }
   let end = vec2u(high + i32(MARGIN)) / TILE;
   for (var tile = vec2u(low + i32(MARGIN)) / TILE; tile.y <= end.y; tile.y++) {
@@ -129,7 +131,7 @@ fn center_at(piece: u32) -> vec2f {
   let own = first_layer() + piece + 1;
   for (var y = low.y; y <= high.y; y++) {
     for (var x = low.x; x <= high.x; x++) {
-      if (!is_inside(vec2f(vec2i(x, y)) + 0.5 - middle, radii)) { continue; }
+      if (plot.shape != 1 && !is_inside(vec2f(vec2i(x, y)) + 0.5 - middle, radii)) { continue; }
       let i = pixel_count() + index_of(vec2i(x, y));
       if (own > atomicLoad(&pixels[i])) { atomicMax(&pixels[i], own); }
     }
